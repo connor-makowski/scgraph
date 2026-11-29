@@ -445,8 +445,20 @@ def test_classes_of_roads_and_of_railway_lines_together_are_refused(osm_file):
 
 def test_classes_of_ferries_alone_are_refused(osm_file):
     # A ferry joins two road nodes, so a load of ferries alone keeps no way
-    with pytest.raises(ValueError, match="roads"):
+    with pytest.raises(ValueError, match="vehicle ferries"):
         GeoGraph.load_from_osm(osm_file, classes=["ferry"])
+
+
+def test_an_empty_list_of_classes_is_refused(osm_file):
+    with pytest.raises(ValueError, match="classes is empty"):
+        GeoGraph.load_from_osm(osm_file, classes=[])
+
+
+def test_a_class_of_a_sea_lane_is_refused(osm_file):
+    # `suez` is a class of the sea lanes of Eurostat: no way of OpenStreetMap
+    # has it
+    with pytest.raises(ValueError, match="edge modes"):
+        GeoGraph.load_from_osm(osm_file, classes=["suez"])
 
 
 def test_tag_keys_without_select_are_refused(osm_file):
@@ -469,7 +481,11 @@ def test_the_load_logs_the_classes_that_have_no_edge(osm_file, caplog):
     with caplog.at_level(logging.INFO, logger="scgraph"):
         GeoGraph.load_from_osm(osm_file, classes=["primary", "motoway"])
 
-    assert "motoway" in caplog.text
+    assert [
+        record.levelname
+        for record in caplog.records
+        if "motoway" in record.getMessage()
+    ] == ["INFO"]
 
 
 # A pipeline gives its selects to `locate_ways` by mode, then by kind of way:
