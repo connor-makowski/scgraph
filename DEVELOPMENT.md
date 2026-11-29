@@ -43,6 +43,7 @@ scgraph/
     osm_region_multimodal.py     # Roads, railways, sea lanes and flights of one region, from an OpenStreetMap extract
     osm_world_multimodal.py      # The same network for the world, from the OpenStreetMap planet
     eurostat_sea_lanes.py        # Sea lanes of Eurostat SeaRoute
+    osm_extract_ways.py          # The ways of some classes of one OpenStreetMap extract, by the options of the caller
     network_builder.py           # The runner: build_network_file (download, build, cache); runs with python -m
     derived_networks.py          # derive_network_file: some node modes and a bbox of another network file; runs with python -m
     data/                        # Hub tables: ports, airports, flights and rail terminals (data/README.md)

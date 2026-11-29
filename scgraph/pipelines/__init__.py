@@ -26,6 +26,8 @@ WHAT A PIPELINE MODULE HOLDS
     - `url`: where the source is. The runner replaces `{region}` in it by the `region`
       argument of `build_geograph`. A pipeline needs a region when one of its URLs
       holds `{region}`, and takes none otherwise: the runner refuses another call.
+      Another name between braces, such as `{url}`, is an option that the caller
+      must give (see *The options*).
     - `credit`: the credit line that a user cites with results.
     - `license`: an SPDX identifier. Write `LicenseRef-…` when SPDX has no identifier,
       and `NOASSERTION` when the license could not be established.
@@ -39,7 +41,9 @@ WHAT A PIPELINE MODULE HOLDS
   change. Do not raise it for a change that leaves the graph the same. Never lower it
   after a release. A network release does not read it: its tag names it.
 - `build(files)`: the function that builds the network. `files` gives the path of the
-  downloaded file of each source, by the name of the source. `build` returns one of:
+  downloaded file of each source, by the name of the source. `build` also takes the
+  options of `OPTIONS`, as keyword arguments (see *The options*). `build` returns one
+  of:
     - a GeoGraph. `eurostat_sea_lanes` does this, and so does the example below.
     - `(arrays, node_modes)`. `arrays` holds the arrays of the network file, as
       `network_file.write` takes them. The nodes are already in the order of the
@@ -61,6 +65,10 @@ WHAT A PIPELINE MODULE HOLDS
   own. The default is `download_file`.
 - `CLASSES`, optional: the classes of the pipeline, in place of the classes of this
   package (see *The classes*).
+- `OPTIONS`, optional: the names of the options that a caller may give (see *The
+  options*).
+- `resolve_options(options)`, optional: the function that checks the options of a
+  caller before any download, and returns them in one form (see *The options*).
 - `LAND_MODES` and `EDGE_SOURCE_OF_MODE`, optional: what
   `derived_networks.derive_network_file` reads from the pipeline of a parent file.
   `LAND_MODES` lists the node modes that a bbox cuts. `EDGE_SOURCE_OF_MODE` gives the
@@ -176,7 +184,8 @@ WHAT THE NETWORK FILE RECORDS
 The runner writes the metadata of the build into the header of the network file
 (`build_metadata`). `GeoGraph.get_scgraph_info` reads it back:
 
-- `pipeline`: its `name`, its `region` and its `version`;
+- `pipeline`: its `name`, its `region` and its `version`, and the `options` of the
+  build when it has some;
 - `sources`: the record of each source, with `name`, `url`, `credit`, `license`,
   `license_url`, `sha256` and `bytes` (or what the own `download` of the source
   returns), and `version` if the data has one;
@@ -195,11 +204,11 @@ its land networks inside a bbox. Its header has no `description`. It also record
 `min_component_nodes` of the derivation.
 
 Two builds give the same file, byte for byte, when they have the same pipeline, the
-same sources, the same version of scgraph, the same backend, and the same platform
-with the same C library or macOS version. A test checks this. The C++ build and the
-pure-Python build give the same nodes, the same edges and the same lengths. Two
-things may differ: the order of the edges of a node, and the choice between two
-routes of the same length. A test checks this with `eurostat_sea_lanes` and
+same options, the same sources, the same version of scgraph, the same backend, and
+the same platform with the same C library or macOS version. A test checks this. The
+C++ build and the pure-Python build give the same nodes, the same edges and the same
+lengths. Two things may differ: the order of the edges of a node, and the choice
+between two routes of the same length. A test checks this with `eurostat_sea_lanes` and
 `osm_region_multimodal`, on small inputs. Between two platforms, a few lengths or
 shape points may differ in the last bit, because the math libraries differ.
 
@@ -230,6 +239,43 @@ The cache keeps it under the last part of the name of the module, in
 module under another name: scgraph refuses a module that has the name of one of its
 pipelines. Two modules with the same last name share one cache entry.
 
+THE OPTIONS
+
+An option is a choice of the caller that changes the network, such as the classes of
+the ways to keep. The caller gives the options to `build_geograph` as
+`options={name: value}`. A pipeline declares its options in two places:
+
+- a name between braces in a source URL, other than `{region}`. The caller must
+  give this option, as a string. Example: the source URL `{url}` of
+  `osm_extract_ways`;
+- `OPTIONS`, optional: the names of the options that the caller may give. Each name
+  is a keyword parameter of `build` with a default, which is the default of the
+  option. The default is a JSON value: a list, not a tuple. Example:
+  `OPTIONS = ("classes", "load_turn_restrictions")`.
+
+`build_geograph` refuses a name that the pipeline does not declare, before any
+download. A pipeline checks the values in one of two places:
+
+- `resolve_options(options)`, when the module defines it. The runner calls it before
+  any download, with the options that the caller gave. An option that the caller did
+  not give is absent from the dict. The function raises a `ValueError` for a wrong
+  value. It returns a dict with the same names, in the form that `build` and the
+  cache use.
+  Example: the function of `osm_extract_ways` refuses a misspelt class, and returns
+  the names of the classes sorted. So the same classes in another order are the
+  same options;
+- `build`, as any function checks its arguments. This check comes after the
+  download.
+
+The cache keeps one network for each set of options, in a folder of its own
+(`scgraph.geograph_cache.get_build_folder`). An option with its default value counts
+as an option that is not given. The header of the network file records the options.
+`GeoGraph.list_buildable_geographs` gives the options of each network.
+
+A value is a JSON value: a string, a number, a boolean, None, a list or a dict. A
+tuple counts as a list. Two lists with the same values in another order are two sets
+of options, unless `resolve_options` gives them one order.
+
 HOW TO ADD A NETWORK TO SCGRAPH
 
 1. Add the module to this package, with the names above.
@@ -239,6 +285,7 @@ HOW TO ADD A NETWORK TO SCGRAPH
 3. Add its row to the table of *Building Networks from Their Sources*, in
    `guides/networks.md`.
 4. Add its cases to `steps/step4_validation_cases/cases/` and list them in `VALIDATION`.
+   A network whose sources are an option of the caller has no cases.
 5. Build and validate the network with the command above.
 
 scgraph does not import this package when it is imported. The functions that need it
@@ -266,6 +313,7 @@ def build_metadata(
     version: int,
     sources: list[dict],
     description: str | None = None,
+    options: dict | None = None,
 ) -> dict:
     """Return the metadata of a build, which the runner writes into the header of the
     network file. The docstring of this module lists its fields.
@@ -276,10 +324,11 @@ def build_metadata(
         version: The `PIPELINE_VERSION` of the pipeline.
         sources: The record of each downloaded source.
         description: The docstring of the pipeline.
+        options: The options of the build, or None for a build without options.
 
     Returns:
         A dict with `pipeline`, `sources` and `software`, and with `description` when
-        one is given.
+        one is given. `pipeline` holds `options` when the build has some.
     """
     try:
         scgraph_version = importlib.metadata.version("scgraph")
@@ -291,7 +340,12 @@ def build_metadata(
     macos = platform.mac_ver()[0]
     system = f"macOS {macos}" if macos else libc
     return {
-        "pipeline": {"name": name, "region": region, "version": version},
+        "pipeline": {
+            "name": name,
+            "region": region,
+            "version": version,
+            **({"options": options} if options else {}),
+        },
         "sources": sources,
         "software": {
             "scgraph": scgraph_version,

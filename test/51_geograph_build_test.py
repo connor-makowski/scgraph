@@ -1253,6 +1253,213 @@ def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
     assert class_names[5, 1] == "shuttle_train"
 
 
+# `osm_extract_ways` builds the ways of some classes of one extract. The caller
+# gives the address of the extract and the classes as options. The local server
+# stands for a server of extracts: the strait is its file /strait.osm. Road 1 of
+# the strait is a primary road, and road 2 is a trunk road.
+def _strait_options(source, classes):
+    return {"url": f"{source}/strait.osm", "classes": classes}
+
+
+def _classes_of_the_strait_network(source, cache_dir, classes):
+    """The classes of the edges of the network that `osm_extract_ways` builds
+    from the strait for these classes."""
+    network = GeoGraph.build_geograph(
+        "osm_extract_ways",
+        options=_strait_options(source, classes),
+        cache_dir=cache_dir,
+    )
+    return {edge["edge_class"] for edge in network.get_edges()}
+
+
+def test_the_cache_keeps_one_network_for_each_set_of_options(source, tmp_path):
+    pytest.importorskip("osmium")
+    _classes_of_the_strait_network(source, tmp_path, ["trunk"])
+
+    # A second set of options gets a network of its own, built from a download
+    # of its own.
+    assert _classes_of_the_strait_network(source, tmp_path, ["primary"]) == {
+        "primary"
+    }
+    downloads_of_the_two_builds = list(_Source.served)
+    # A call with the first options loads the first network, without a download.
+    assert _classes_of_the_strait_network(source, tmp_path, ["trunk"]) == {
+        "trunk"
+    }
+    assert _Source.served == downloads_of_the_two_builds
+
+
+@pytest.mark.parametrize(
+    "options_written_another_way",
+    [
+        # `load_turn_restrictions` is True by default
+        {"classes": ["primary", "trunk"], "load_turn_restrictions": True},
+        # The same classes in another order, in a tuple
+        {"classes": ("trunk", "primary")},
+    ],
+)
+def test_the_same_options_written_another_way_find_the_same_build(
+    source, tmp_path, options_written_another_way
+):
+    pytest.importorskip("osmium")
+    _classes_of_the_strait_network(source, tmp_path, ["primary", "trunk"])
+    downloads_of_the_build = list(_Source.served)
+
+    GeoGraph.build_geograph(
+        "osm_extract_ways",
+        options={"url": f"{source}/strait.osm", **options_written_another_way},
+        cache_dir=tmp_path,
+    )
+
+    assert _Source.served == downloads_of_the_build
+
+
+@pytest.mark.parametrize(
+    "wrong_options, message",
+    [
+        # `clases` is a typing mistake for the name of the option
+        pytest.param({"clases": ["trunk"]}, "clases", id="unknown option"),
+        # The address is not a string
+        pytest.param({"url": 5}, "string", id="address not a string"),
+        # The address does not end as an extract. Nothing listens at this
+        # address, so a download would raise another error.
+        pytest.param(
+            {"url": "http://127.0.0.1:9/strait.zip"},
+            "osm.pbf",
+            id="address with another ending",
+        ),
+        # A misspelt class: the message gives the closest name
+        pytest.param(
+            {"classes": ["trunk", "residental"]},
+            "residential",
+            id="misspelt class",
+        ),
+        # The command line gives this string for
+        # `--option load_turn_restrictions=False`. The string is true for
+        # Python, so the network would follow the turn restrictions.
+        pytest.param(
+            {"load_turn_restrictions": "False"},
+            "true or false",
+            id="turn restrictions not a boolean",
+        ),
+    ],
+)
+def test_a_wrong_option_is_refused_before_any_download(
+    source, tmp_path, wrong_options, message
+):
+    options = {**_strait_options(source, ["trunk"]), **wrong_options}
+
+    with pytest.raises(ValueError, match=message):
+        GeoGraph.build_geograph(
+            "osm_extract_ways", options=options, cache_dir=tmp_path
+        )
+
+    assert _Source.served == []
+
+
+def test_a_network_is_refused_without_its_required_option(tmp_path):
+    # `osm_extract_ways` needs `url`, the address of its extract
+    with pytest.raises(ValueError, match="url"):
+        GeoGraph.build_geograph(
+            "osm_extract_ways",
+            options={"classes": ["trunk"]},
+            cache_dir=tmp_path,
+        )
+
+
+def test_a_failed_build_with_options_keeps_its_downloaded_extract(
+    source, tmp_path
+):
+    pytest.importorskip("osmium")
+    # The strait has no cycleway and no footway: `build` keeps no way and
+    # fails, after the download. The classes are a tuple, which the record of a
+    # build stores as a list.
+    options = _strait_options(source, ("cycleway", "footway"))
+    with pytest.raises(ValueError, match="No way of"):
+        GeoGraph.build_geograph(
+            "osm_extract_ways", options=options, cache_dir=tmp_path
+        )
+    downloads_of_the_first_call = list(_Source.served)
+
+    with pytest.raises(ValueError, match="No way of"):
+        GeoGraph.build_geograph(
+            "osm_extract_ways", options=options, cache_dir=tmp_path
+        )
+
+    assert _Source.served == downloads_of_the_first_call
+
+
+def test_a_pipeline_is_refused_when_its_options_are_not_parameters_of_its_build(
+    source, tmp_path
+):
+    pipeline = _lines_pipeline(source)
+    # `build` of this pipeline has no parameter `simplify`
+    pipeline.OPTIONS = ("simplify",)
+
+    with pytest.raises(ValueError, match="simplify"):
+        GeoGraph.build_geograph(pipeline=pipeline, cache_dir=tmp_path)
+
+    assert _Source.served == []
+
+
+def test_a_built_network_records_its_options(source, tmp_path):
+    pytest.importorskip("osmium")
+    options = _strait_options(source, ["trunk"])
+    trunk_roads = GeoGraph.build_geograph(
+        "osm_extract_ways", options=options, cache_dir=tmp_path
+    )
+
+    header = GeoGraph.get_scgraph_info(trunk_roads.scgraph_file)
+    (cached,) = GeoGraph.list_geograph_cache(cache_dir=tmp_path)
+
+    assert header["pipeline"]["options"] == options
+    assert cached["options"] == options
+
+
+def test_list_buildable_geographs_gives_the_options_of_a_network_and_of_its_builds(
+    source, tmp_path
+):
+    pytest.importorskip("osmium")
+    options = _strait_options(source, ["trunk"])
+    GeoGraph.build_geograph(
+        "osm_extract_ways", options=options, cache_dir=tmp_path
+    )
+
+    rows = {
+        row["name"]: row
+        for row in GeoGraph.list_buildable_geographs(cache_dir=tmp_path)
+    }
+    row = rows["osm_extract_ways"]
+
+    assert row["required_options"] == ["url"]
+    assert row["option_defaults"] == {
+        "classes": None,
+        "load_turn_restrictions": True,
+    }
+    assert row["cached_builds"] == [{"region": None, "options": options}]
+    # `osm_region_multimodal` declares no option
+    assert rows["osm_region_multimodal"]["option_defaults"] == {}
+
+
+def test_build_command_takes_the_options_of_a_network(source, tmp_path, capsys):
+    pytest.importorskip("osmium")
+
+    network_builder.main(
+        [
+            "osm_extract_ways",
+            "--option",
+            f"url={source}/strait.osm",
+            "--option",
+            'classes=["trunk"]',
+            "--cache-dir",
+            str(tmp_path),
+        ]
+    )
+
+    trunk_roads = GeoGraph.load_from_scgraph(capsys.readouterr().out.strip())
+    assert {edge["edge_class"] for edge in trunk_roads.get_edges()} == {"trunk"}
+
+
 def _build_coast_network(tmp_path, region="roads"):
     """The network that `osm_region_multimodal` builds from the coast that the
     comment above `_FILES` describes: the road, the railways, the sea lane and
