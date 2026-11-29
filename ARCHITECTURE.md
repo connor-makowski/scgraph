@@ -344,7 +344,7 @@ flowchart TD
 
    A pass-through node also passes the test of the edge difference, so the default rule usually hides more nodes.
 2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node.
-3. **Connect the boundaries**: A boundary node is a kept node with an edge to or from a chain. The reducer adds one contracted edge for each pair of boundary nodes that a route through the chain joins. It also records the distance from each node of the chain to the boundary nodes that it leads to.
+3. **Build the reduction**: A boundary node is a kept node with an edge to or from a chain. The kernel `build_graph_reduction` adds one contracted edge for each pair of boundary nodes that a route through the chain joins. It also adds an edge from each node of the chain to the boundary nodes that it leads to. The result is a reduction: one object of flat arrays, which the graph then reads. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them.
 4. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph.
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.
@@ -353,6 +353,8 @@ flowchart TD
    * **Path expansion**: `@Graph.algorithm` replaces each contracted edge of the result by the nodes of its chain.
 
 `iterations=-1`, the default, repeats the passes until a pass marks no new node. `iterations=1` runs one pass.
+
+The kernel builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric, and two nodes keep every route that no other route dominates: a route dominates another one when its weight is not above the other's in any metric. `Graph.reduce` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed: an edit of a graph drops the reduction that the graph reads.
 
 `GeoGraph.reduce` reduces `graph_object` and the graph of each metric, each with its own weights (section 2, *Classes and Metrics*). A graph of a metric that is built later is reduced the same way, with the same rule. The reduced nodes are the same in every graph, because both rules read the edges and not the weights.
 

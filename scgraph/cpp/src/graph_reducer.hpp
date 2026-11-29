@@ -7,6 +7,8 @@
 #include <optional>
 #include <memory>
 #include <functional>
+#include <span>
+#include "graph_reduction.hpp"
 #include "graph_utils.hpp"
 
 class CHGraph;
@@ -14,46 +16,60 @@ class TNRGraph;
 
 class GraphReducer : public GraphUtils {
 protected:
+    // After reduce(), the graph reads a reduction (graph_reduction.hpp) with the weights of one
+    // of its metrics. The reduction is shared: several graphs can read it, each with its metric,
+    // and no array is copied.
+    // - reduced_graph and reduced_inverse_graph are the two reduced graphs of the reduction with
+    //   the weights of the metric `reduction_metric_id_`. A search reads them as it reads any
+    //   graph.
+    // - is_reduced and reduced_node_chain_ids are the arrays node_is_reduced and node_chain_ids
+    //   of the reduction.
+    // A row of a reduced graph can hold several edges to one kept node, when the reduction has
+    // several metrics. A search reads every edge of a row, so it finds the smallest weight by
+    // itself. The code that needs "the edge from a node to a kept node" calls
+    // find_reduced_edge(), which takes the edge with the smallest weight of the metric of the
+    // graph.
+    // Example, on the reduction of graph_reduction.hpp: the row of node 0 has the edges 0 and 1
+    // to node 1. A graph that reads the hours (1 and 2) takes edge 0, whose hidden node is
+    // node 2. A graph that reads the kg (5 and 3) takes edge 1, whose hidden node is node 3.
     bool has_reduced_graph = false;
-    std::vector<bool> is_reduced;
-    std::vector<int> reduced_node_chain_ids;
+    std::shared_ptr<GraphReduction> reduction_;
+    int reduction_metric_id_ = 0;
+    std::span<const uint8_t> is_reduced;
+    std::span<const int32_t> reduced_node_chain_ids;
     CsrGraph reduced_graph;
     CsrGraph reduced_inverse_graph;
-    // The hidden nodes of the edges of the two reduced graphs. Each array has one number for each
-    // edge, by edge id: the nearest hidden node of the edge, which is the hidden node of its route
-    // next to the node of its row.
-    // - reduced_edge_next_hidden_node_ids: for an edge of the row of node a in reduced_graph, to the
-    //   kept node b, the node after a on the route from a to b.
-    // - reduced_inverse_edge_previous_hidden_node_ids: for an edge of the row of node b in
-    //   reduced_inverse_graph, from the kept node a, the node before b on the route from a to b.
-    // The number is -1 when the route has no hidden node: it is one edge of the original graph.
-    // A hidden node is a reduced node, and its row has an edge to the same kept node (from it, in
-    // reduced_inverse_graph). So hidden_nodes() reads the number of an edge, goes to the row of
-    // this node, and stops at -1.
-    // Example, on the graph of graph_reducer.py, where nodes 4 and 5 are reduced: the path [4, 1]
-    // uses the edge to node 1 of the row of node 4 in reduced_graph. The number of this edge is 5.
-    // In the row of node 5, the number of the edge to node 1 is -1. So the edge hides [5]. In
-    // reduced_inverse_graph, the row of node 5 has an edge from node 0 with the number 4, and the
-    // row of node 4 has an edge from node 0 with the number -1. So the route from 0 to 5 hides [4].
-    std::vector<int32_t> reduced_edge_next_hidden_node_ids;
-    std::vector<int32_t> reduced_inverse_edge_previous_hidden_node_ids;
     double reduced_max_edge_weight = 0.0;
+    double reduced_median_edge_weight = 0.0;
 
 public:
     virtual ~GraphReducer() = default;
 
+    // Makes the graph read `reduction` with the weights of its metric `metric_id`. The graph
+    // keeps the reduction alive. Nothing here reads a whole array of the reduction: the arrays
+    // can be the pages of a mapped file. Throws std::invalid_argument when the reduction is not
+    // one of a graph of this size, or has no such metric.
+    void reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id);
+    const std::shared_ptr<GraphReduction>& get_reduction() const { return reduction_; }
+
     std::vector<int> expand_path(const std::vector<int>& path) const;
-    // Hidden nodes of the reduced edge node -> root, or root -> node if inverse
-    std::vector<int> hidden_nodes(int node, int root, bool inverse) const;
+    // The edge of the row of `node_id` to the kept node `kept_node_id` with the smallest weight,
+    // the first one of two equal weights, or -1. The row is the one of reduced_inverse_graph if
+    // `inverse`: the edge then stands for a route from the kept node.
+    int32_t find_reduced_edge(int node_id, int kept_node_id, bool inverse) const;
+    // The hidden nodes of an edge of reduced_graph (of reduced_inverse_graph if `inverse`), in
+    // the order of the route
+    std::vector<int> hidden_nodes_of_edge(int32_t edge_id, bool inverse) const;
+    // The hidden nodes of the edge that find_reduced_edge() gives, or no node without this edge
+    std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse) const;
 
     // Getters for python bindings
     bool get_has_reduced_graph() const { return has_reduced_graph; }
     const CsrGraph& get_reduced_graph_internal() const { return reduced_graph; }
     const CsrGraph& get_reduced_inverse_graph_internal() const { return reduced_inverse_graph; }
-    const std::vector<bool>& get_is_reduced_internal() const { return is_reduced; }
-    const std::vector<int>& get_reduced_node_chain_ids_internal() const { return reduced_node_chain_ids; }
-    const std::vector<int32_t>& get_reduced_edge_next_hidden_node_ids_internal() const { return reduced_edge_next_hidden_node_ids; }
-    const std::vector<int32_t>& get_reduced_inverse_edge_previous_hidden_node_ids_internal() const { return reduced_inverse_edge_previous_hidden_node_ids; }
+    std::span<const uint8_t> get_is_reduced_internal() const { return is_reduced; }
+    std::span<const int32_t> get_reduced_node_chain_ids_internal() const { return reduced_node_chain_ids; }
+    // The two reduced graphs as dictionaries, with the smallest weight for each kept node
     std::vector<std::unordered_map<int, double>> get_reduced_graph() const;
     std::vector<std::unordered_map<int, double>> get_reduced_inverse_graph() const;
 
@@ -65,8 +81,8 @@ public:
     std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
     std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
 
-    // reduce method. `rule` names the function that marks the nodes to reduce:
-    // "edge_difference" or "pass_through"
+    // Marks the nodes with the reduction rule `rule` ("edge_difference" or "pass_through"),
+    // builds a reduction for the weights of the graph as its one metric, and reads it
     void reduce(int iterations = -1, const std::string& rule = "edge_difference");
 
     // Override reset_cache to clear reduction data

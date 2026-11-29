@@ -42,6 +42,7 @@ nanobind_add_module(
     scgraph/cpp/src/graph.cpp
     scgraph/cpp/src/graph_utils.cpp
     scgraph/cpp/src/graph_reducer.cpp
+    scgraph/cpp/src/graph_reduction.cpp
     scgraph/cpp/src/pass_through_graph_reducer.cpp
     scgraph/cpp/src/edge_difference_graph_reducer.cpp
     scgraph/cpp/src/contraction_hierarchies.cpp

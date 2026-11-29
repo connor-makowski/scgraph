@@ -258,9 +258,9 @@ public:
 
 }  // namespace
 
-std::vector<bool> mark_edge_difference_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations) {
+std::vector<uint8_t> mark_edge_difference_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations) {
     const int node_count = graph.size();
-    std::vector<bool> is_reduced(node_count, false);
+    std::vector<uint8_t> is_reduced(node_count, false);
     NeighborSets sets(graph, inverse_graph);
     std::vector<char> is_dirty(node_count, 1);
 

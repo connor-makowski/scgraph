@@ -1,9 +1,9 @@
 #include <set>
 #include "pass_through_graph_reducer.hpp"
 
-std::vector<bool> mark_pass_through_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations) {
+std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations) {
     size_t n = graph.size();
-    std::vector<bool> is_reduced(n, false);
+    std::vector<uint8_t> is_reduced(n, false);
 
     int current_iter = 0;
     // Nodes to examine in later passes (never read with one pass)

@@ -496,6 +496,14 @@ class GraphAlgorithms:
         if max_edge_weight is not None:
             return math.ceil(max_edge_weight)
         cached_max_edge_weight = getattr(self, "_max_edge_weight", None)
+        if cached_max_edge_weight is None and self._reduction is not None:
+            # A number of the reduction: no search reads every weight of it
+            cached_max_edge_weight = math.ceil(
+                self._reduction.largest_finite_weights[
+                    self._reduction_metric_id
+                ]
+            )
+            self._max_edge_weight = cached_max_edge_weight
         if cached_max_edge_weight is None:
             graph = self.search_graph
             max_edge_weight = max(
@@ -533,14 +541,20 @@ class GraphAlgorithms:
         else:
             width = getattr(self, "_bucket_width", None)
             if width is None:
-                weights = sorted(
-                    w
-                    for edges in self.search_graph
-                    if edges
-                    for w in edges.values()
-                    if math.isfinite(w)
-                )
-                median = weights[len(weights) // 2] if weights else 0
+                if self._reduction is not None:
+                    # A number of the reduction, as its largest weight
+                    median = self._reduction.median_finite_weights[
+                        self._reduction_metric_id
+                    ]
+                else:
+                    weights = sorted(
+                        w
+                        for edges in self.search_graph
+                        if edges
+                        for w in edges.values()
+                        if math.isfinite(w)
+                    )
+                    median = weights[len(weights) // 2] if weights else 0
                 width = 8.0 * median if median > 0 else 1.0
                 self._bucket_width = width
         return max(width, max_edge_weight / 65536)
@@ -1749,7 +1763,8 @@ class Graph(
         self._reduced_graph_connections = None
         self.reduced_inverse_graph = None
         self._reduced_inverse_graph_connections = None
-        self._hidden_next = None
-        self._hidden_previous = None
+        self._reduction = None
+        self._reduced_edge_arrays = None
+        self._reduced_inverse_edge_arrays = None
         self.is_reduced = None
         self.reduced_node_chain_ids = None

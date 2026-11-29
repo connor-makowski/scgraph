@@ -10,45 +10,67 @@ the nodes to hide. Each rule has its module, which explains it:
 | `"edge_difference"`, the default | `scgraph/edge_difference_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
 | `"pass_through"` | `scgraph/pass_through_graph_reducer.py` | A node that offers no choice: a shortest route that enters it has one way to leave it |
 
-This module holds what comes after the marks: the data of the reduced graph, and the
-queries. After `reduce()`, the decorator `algorithm` answers each query on the reduced
-graph and returns the path in the original graph.
+This module holds what comes after the marks: the reduction that a graph reads, and
+the queries. After `reduce()`, the decorator `algorithm` answers each query on the
+reduced graph and returns the path in the original graph.
 
 Example, used in every part: this graph has six nodes, with edges both ways. It is
 reduced with `reduce(rule="pass_through")`.
     0-4: 2, 4-5: 3, 5-1: 4, 0-2: 6, 0-3: 6, 1-2: 6, 1-3: 6, 2-3: 6
-The rule marks nodes 4 and 5, which have two neighbors each. Nodes 0 to 3 have three
-neighbors each, so they stay.
+The reduction rule marks nodes 4 and 5, which have two neighbors each. Nodes 0 to 3
+have three neighbors each, so they stay.
 
 HOW THE DATA IS STORED
 
-`is_reduced[u]` is True for a marked node, a "reduced" node. The other nodes are
-"kept". A chain is a group of reduced nodes joined by edges, and
-`reduced_node_chain_ids[u]` gives its number. A boundary node of a chain is a kept node
-with an edge to or from the chain. `reduced_graph[a][b]` is the length of the shortest
-route from node a to a kept node b whose inner nodes are all reduced. Node a is kept or
-reduced, so the row of a reduced node lists the boundary nodes that it leads to.
-`reduced_inverse_graph[b][a]` is the length of the same kind of route from a kept node
-a to node b. The original `graph` does not change.
+A marked node is a "reduced" node, and the other nodes are "kept". A chain is a group
+of reduced nodes joined by edges. A boundary node of a chain is a kept node with an
+edge to or from the chain. The original `graph` does not change.
 
-The hidden nodes of an edge of `reduced_graph` are the reduced nodes of its route.
-`_hidden_next[x][b]` is the node after x on the route from x to b, and
-`_hidden_previous[x][a]` is the node before x on the route from a to x.
-`reduced_graph_connections[a][b]` lists the hidden nodes of the edge from a to b. It is
-built from these pointers at its first read.
+A reduction is one object of flat arrays, built by the kernel `build_graph_reduction`.
+`scgraph/cpp/src/graph_reduction.hpp` explains its arrays and how they are built. It
+holds two reduced graphs with a row for each node, kept or reduced. An edge of the row
+of node a in the first one stands for one route from a to a kept node b whose inner
+nodes are all reduced: its hidden nodes. An edge of the row of node b in the second one
+stands for such a route from a kept node a to b. An edge has one weight for each metric
+of the reduction. The reduction of `reduce()` has one metric: the weights of the graph.
+
+A reduction can serve several graphs, one for each metric: `_reduce_with(reduction,
+metric_id)` makes a graph read a reduction with the weights of one metric. A row can
+then hold several edges to one kept node, because a route that is longer in one metric
+can be shorter in another. "The edge from a to b" is the one with the smallest weight
+of the metric of the graph, and the first one of two equal weights.
+
+A graph gives its reduction in the form of release 3.6:
+- `is_reduced[u]` is True for a reduced node, and `reduced_node_chain_ids[u]` is the
+  number of its chain, or None for a kept node.
+- `reduced_graph[a][b]` is the weight of the edge from a to b, and
+  `reduced_inverse_graph[b][a]` the weight of the edge from a kept node a to b. The
+  searches of this build read these two lists of dictionaries, so `_reduce_with`
+  builds them from the arrays.
+- `reduced_graph_connections[a][b]` lists the hidden nodes of the edge from a to b. It
+  is built at its first read.
+
+The hidden nodes of an edge are read from two arrays of the reduction, by edge id.
+`edge_nearest_hidden_node_ids` gives the hidden node next to the node of the row, or
+-1. `edge_next_expanded_edge_ids` gives the edge of the row of this hidden node that
+stands for the rest of the route. A reduction of one metric has no such array: the
+next edge is the edge of that row to the same kept node, found by a binary search,
+because a row is sorted by its kept nodes.
 
 Example: `is_reduced` is True for nodes 4 and 5 only, and they form chain 0.
-`reduced_graph[0]` is `{2: 6, 3: 6, 1: 9}`, and the edge from 0 to 1 hides `[4, 5]`.
-`reduced_graph[4]` is `{0: 2, 1: 7}`. `reduced_inverse_graph[5]` is `{0: 5, 1: 4}`.
+`reduced_graph[0]` is `{1: 9, 2: 6, 3: 6}`, and the edge from 0 to 1 hides `[4, 5]`:
+its nearest hidden node is 4, the edge from 4 to 1 has the nearest hidden node 5, and
+the edge from 5 to 1 has none. `reduced_graph[4]` is `{0: 2, 1: 7}`.
+`reduced_inverse_graph[5]` is `{0: 5, 1: 4}`.
 
 HOW A RUN GOES
 
-1. The rule marks the nodes, in passes. With `iterations=-1`, the default, the passes
-   go on until one marks no new node. `iterations=1` runs one pass.
-2. The reducer numbers the chains.
-3. A Dijkstra search from each kept node goes through reduced nodes and stops at kept
-   nodes. A second search on the reversed edges ends at each kept node. These searches
-   fill `reduced_graph`, `reduced_inverse_graph` and the pointers.
+1. The reduction rule marks the nodes, in passes. With `iterations=-1`, the default,
+   the passes go on until one marks no new node. `iterations=1` runs one pass.
+2. The kernel builds the reduction: it numbers the chains, then runs one search from
+   each kept node on the reversed edges for the first reduced graph, and one on the
+   edges for the second. A search goes through reduced nodes and stops at kept nodes.
+3. The graph reads the reduction (`_reduce_with`).
 
 `run_with_reduced` handles four cases.
 - An origin node and a destination node are in the same chain. The pure-Python build
@@ -64,23 +86,29 @@ HOW A RUN GOES
 `contraction_hierarchy` and `tnr` do not go through `run_with_reduced`. Each method
 routes a pair of one chain with `dijkstra_on_graph`, or searches its own hierarchy.
 `expand_path` then puts the hidden nodes back between each pair of nodes of the path.
-When the destination is
-reduced, the nodes from the last boundary node to the destination are added.
+When the destination is reduced, the nodes from the last boundary node to the
+destination are added.
 
 Example: `dijkstra(origin_id=4, destination_id=1)` reads `reduced_graph[4]` and finds
-the path `[4, 1]` of length 7. `_hidden_next[4][1]` is 5, so the result is
-`[4, 5, 1]`. From node 2 to node 5, the destination becomes `{0: 5, 1: 4}`. The search
-reaches node 1 at 6, for a total of 10, and the result is `[2, 1, 5]`.
+the path `[4, 1]` of length 7. The nearest hidden node of the edge from 4 to 1 is 5, so
+the result is `[4, 5, 1]`. From node 2 to node 5, the destination becomes
+`{0: 5, 1: 4}`. The search reaches node 1 at 6, for a total of 10, and the result is
+`[2, 1, 5]`.
 
 WHY THE RESULT IS RIGHT
 
 A route between two kept nodes splits at its kept nodes into pieces whose inner nodes
-are reduced. `reduced_graph` holds the shortest such piece between each pair of nodes,
-so a search on it finds the shortest length. The hidden nodes follow a shortest piece
-too, so the expanded path has this length. A start or an end inside a chain adds the
-exact length of a piece to a boundary node. Two nodes of one chain may be joined by a
-route that never leaves the chain, so this case searches the original graph. Example:
-the edge from 0 to 1 has the length 9 = 2 + 3 + 4 of the route 0, 4, 5, 1.
+are reduced. The reduced graph holds a shortest such piece between each pair of nodes,
+for the metric of the graph, so a search on it finds the shortest length. One search of
+the kernel gives an edge its weight and its hidden nodes together, so the expanded path
+has this length. A start or an end inside a chain adds the exact length of a piece to a
+boundary node. Two nodes of one chain may be joined by a route that never leaves the
+chain, so this case searches the original graph. Example: the edge from 0 to 1 has the
+length 9 = 4 + 3 + 2 of the route 0, 4, 5, 1, added from node 1.
+
+A search by one metric can read a reduction of several metrics, because the shortest
+piece of a metric is never dominated by another piece: the kernel keeps it, or a piece
+with the same weight in this metric.
 """
 
 import gc
@@ -88,6 +116,8 @@ import inspect
 from collections.abc import Callable
 from functools import wraps
 from heapq import heappop, heappush
+from itertools import islice
+from operator import sub
 from typing import TYPE_CHECKING
 
 from scgraph.edge_difference_graph_reducer import mark_edge_difference_nodes
@@ -96,6 +126,11 @@ from scgraph.graph_utils import (
     check_node_input,
     normalize_node_input,
     _last_search_in_thread,
+)
+from scgraph.helpers.graph_reduction import (
+    GraphReduction,
+    build_graph_reduction_from_rows,
+    find_reduced_edge,
 )
 from scgraph.pass_through_graph_reducer import mark_pass_through_nodes
 
@@ -151,51 +186,33 @@ def algorithm(
     return decorator
 
 
-def list_hidden_nodes(
-    pointers: list[dict[int, int] | None], node: int, root: int, inverse: bool
-) -> list[int]:
-    """
-    Function:
-
-    - Hidden nodes of the reduced edge node -> root (root -> node if `inverse`),
-      in path order.
-    - `pointers[x][root]` is the node after x on the path from x to the
-      non-reduced node root (before x on the path from root to x if `inverse`).
-      The pointers toward one root come from one shortest path tree, so
-      following them always ends.
-    """
-    path = []
-    step = pointers[node]
-    while step is not None and root in step:
-        node = step[root]
-        path.append(node)
-        step = pointers[node]
-    if inverse:
-        path.reverse()
-    return path
-
-
-def build_reduced_graph_connections(
-    pointers: list[dict[int, int] | None], inverse: bool
-) -> list[dict[int, list[int]] | None]:
-    """
-    Function:
-
-    - reduced_graph_connections (reduced_inverse_graph_connections if
-      `inverse`) as a list built from the pointers: each node's entry is None
-      or {b: [hidden nodes]} for the reduced edge a -> b (b -> a if `inverse`).
-    """
-    return [
-        (
-            None
-            if roots is None
-            else {
-                root: list_hidden_nodes(pointers, node, root, inverse)
-                for root in roots
-            }
-        )
-        for node, roots in enumerate(pointers)
-    ]
+def _build_row_dictionaries(
+    node_first_edge_ids: memoryview,
+    edge_destination_node_ids: memoryview,
+    weights: memoryview,
+) -> list[dict[int, float]]:
+    # One reduced graph of a reduction as a list of dictionaries, the form that
+    # the searches read. Of several edges to one kept node, a dictionary keeps
+    # the smallest weight.
+    edges = zip(edge_destination_node_ids.tolist(), weights.tolist())
+    edge_counts = list(
+        map(sub, node_first_edge_ids[1:], node_first_edge_ids[:-1])
+    )
+    rows = [dict(islice(edges, edge_count)) for edge_count in edge_counts]
+    if sum(map(len, rows)) != len(edge_destination_node_ids):
+        # A dictionary kept the last weight of each kept node
+        for node_id, edge_count in enumerate(edge_counts):
+            if len(rows[node_id]) != edge_count:
+                first_edge_id = node_first_edge_ids[node_id]
+                row = {}
+                for edge_id in range(first_edge_id, first_edge_id + edge_count):
+                    kept_node_id = edge_destination_node_ids[edge_id]
+                    row[kept_node_id] = min(
+                        weights[edge_id],
+                        row.get(kept_node_id, weights[edge_id]),
+                    )
+                rows[node_id] = row
+    return rows
 
 
 def _without_gc(fn):
@@ -218,18 +235,91 @@ def _without_gc(fn):
 
 
 class GraphReducer:
+    def _list_hidden_nodes(self, edge_id: int, inverse: bool) -> list[int]:
+        """Hidden nodes of an edge of `reduced_graph` (of `reduced_inverse_graph`
+        if `inverse`), in the order of the route."""
+        (
+            node_first_edge_ids,
+            edge_destination_node_ids,
+            weights,
+            edge_nearest_hidden_node_ids,
+            edge_next_expanded_edge_ids,
+        ) = (
+            self._reduced_inverse_edge_arrays
+            if inverse
+            else self._reduced_edge_arrays
+        )
+        kept_node_id = edge_destination_node_ids[edge_id]
+        path = []
+        hidden_node_id = edge_nearest_hidden_node_ids[edge_id]
+        while hidden_node_id != -1:
+            path.append(hidden_node_id)
+            # A reduction of one metric has no array of the next edges: the row
+            # of the hidden node has one edge to the kept node
+            edge_id = (
+                edge_next_expanded_edge_ids[edge_id]
+                if len(edge_next_expanded_edge_ids)
+                else find_reduced_edge(
+                    node_first_edge_ids,
+                    edge_destination_node_ids,
+                    weights,
+                    hidden_node_id,
+                    kept_node_id,
+                )
+            )
+            hidden_node_id = edge_nearest_hidden_node_ids[edge_id]
+        if inverse:
+            path.reverse()
+        return path
+
+    def _find_hidden_nodes(
+        self, node_id: int, kept_node_id: int, inverse: bool
+    ) -> list[int]:
+        """Hidden nodes of the edge from `node_id` to the kept node
+        `kept_node_id` (from the kept node to `node_id` if `inverse`), or no
+        node without this edge. Of several edges, the one with the smallest
+        weight is read."""
+        arrays = (
+            self._reduced_inverse_edge_arrays
+            if inverse
+            else self._reduced_edge_arrays
+        )
+        edge_id = find_reduced_edge(*arrays[:3], node_id, kept_node_id)
+        return (
+            [] if edge_id == -1 else self._list_hidden_nodes(edge_id, inverse)
+        )
+
+    def _build_reduced_graph_connections(
+        self, inverse: bool
+    ) -> list[dict[int, list[int]] | None]:
+        """reduced_graph_connections (reduced_inverse_graph_connections if
+        `inverse`) as a list: each node's entry is None or
+        {kept node: [hidden nodes]}, for each edge of its row with a hidden
+        node."""
+        rows = self.reduced_inverse_graph if inverse else self.reduced_graph
+        connections = []
+        for node_id, row in enumerate(rows):
+            hidden_nodes_of_kept_nodes = {}
+            for kept_node_id in row:
+                hidden_node_ids = self._find_hidden_nodes(
+                    node_id, kept_node_id, inverse
+                )
+                if hidden_node_ids:
+                    hidden_nodes_of_kept_nodes[kept_node_id] = hidden_node_ids
+            connections.append(hidden_nodes_of_kept_nodes or None)
+        return connections
+
     # The two connection lists are built on first read and kept until the next
-    # reduce(): scgraph itself reads the pointers (see list_hidden_nodes)
+    # reduce(): scgraph itself reads the arrays of the reduction
     @property
     def reduced_graph_connections(
         self,
     ) -> list[dict[int, list[int]] | None] | None:
         if getattr(self, "_reduced_graph_connections", None) is None:
-            pointers = getattr(self, "_hidden_next", None)
-            if pointers is None:
+            if getattr(self, "_reduction", None) is None:
                 return None
-            self._reduced_graph_connections = build_reduced_graph_connections(
-                pointers, False
+            self._reduced_graph_connections = (
+                self._build_reduced_graph_connections(False)
             )
         return self._reduced_graph_connections
 
@@ -238,13 +328,61 @@ class GraphReducer:
         self,
     ) -> list[dict[int, list[int]] | None] | None:
         if getattr(self, "_reduced_inverse_graph_connections", None) is None:
-            pointers = getattr(self, "_hidden_previous", None)
-            if pointers is None:
+            if getattr(self, "_reduction", None) is None:
                 return None
             self._reduced_inverse_graph_connections = (
-                build_reduced_graph_connections(pointers, True)
+                self._build_reduced_graph_connections(True)
             )
         return self._reduced_inverse_graph_connections
+
+    def _reduce_with(self, reduction: GraphReduction, metric_id: int) -> None:
+        """
+        Read a reduction with the weights of its metric `metric_id`, in place of
+        a reduction that `reduce()` builds. `GeoGraph` calls this method.
+
+        The graph keeps the reduction. It builds `reduced_graph` and
+        `reduced_inverse_graph` as lists of dictionaries, the form that the
+        searches of this build read.
+
+        Raises:
+            ValueError: The reduction is not one of a graph of this size, or it
+                has no such metric.
+        """
+        if reduction.node_count != len(self._graph):
+            raise ValueError(
+                "the reduction must be the reduction of a graph with the same"
+                " count of nodes"
+            )
+        if not 0 <= metric_id < len(reduction.largest_finite_weights):
+            raise ValueError(f"the reduction has no metric {metric_id}")
+        self.reset_cache()
+        self._reduction = reduction
+        self._reduction_metric_id = metric_id
+        self.is_reduced = list(map(bool, reduction.node_is_reduced))
+        self.reduced_node_chain_ids = [
+            None if chain_id == -1 else chain_id
+            for chain_id in reduction.node_chain_ids
+        ]
+        self._reduced_edge_arrays = (
+            reduction.node_first_edge_ids,
+            reduction.edge_destination_node_ids,
+            reduction.weights_of_metrics[metric_id],
+            reduction.edge_nearest_hidden_node_ids,
+            reduction.edge_next_expanded_edge_ids,
+        )
+        self._reduced_inverse_edge_arrays = (
+            reduction.inverse_node_first_edge_ids,
+            reduction.inverse_edge_destination_node_ids,
+            reduction.inverse_weights_of_metrics[metric_id],
+            reduction.inverse_edge_nearest_hidden_node_ids,
+            reduction.inverse_edge_next_expanded_edge_ids,
+        )
+        self.reduced_graph = _build_row_dictionaries(
+            *self._reduced_edge_arrays[:3]
+        )
+        self.reduced_inverse_graph = _build_row_dictionaries(
+            *self._reduced_inverse_edge_arrays[:3]
+        )
 
     @_without_gc
     def reduce(
@@ -257,7 +395,10 @@ class GraphReducer:
         - Supports iterative reduction passes.
         - Sets self.reduced_graph, self.reduced_graph_connections, self.reduced_inverse_graph,
           self.reduced_inverse_graph_connections, self.reduced_node_chain_ids, and self.is_reduced.
-        - The weights must not be negative: `reduce()` finds the routes through the reduced nodes with Dijkstra searches. On a graph with a negative weight, a search after `reduce()` can return a wrong path.
+        - With the C++ extension, a weight can be negative. `bellman_ford` and `dijkstra_negative` then return a shortest path, as before `reduce()`.
+        - In pure Python, the weights must not be negative. With a negative weight, a search after `reduce()` can raise an error or return a wrong length.
+        - The graph must have no cycle of negative length. With such a cycle, `reduce()` may not end, in both builds.
+        - The other searches need weights that are not negative, with or without `reduce()`.
 
         Optional Arguments:
 
@@ -301,121 +442,21 @@ class GraphReducer:
 
         self._ensure_inverse_graph()
 
-        # 1. Mark the nodes to reduce
+        # The reduction rule marks the nodes. The kernel then builds the
+        # reduction for the weights of the graph as its one metric, and the
+        # graph reads it.
         graph = self._graph
         inverse_graph = self._inverse_graph
         is_reduced = _MARK_NODES_OF_RULE[rule](graph, inverse_graph, iterations)
-        self.is_reduced = is_reduced
-
-        # 2. Assign chain IDs to connected components of reduced nodes
-        self.reduced_node_chain_ids = [None] * len(graph)
-        reduced_node_chain_ids = self.reduced_node_chain_ids
-        current_chain_id = 0
-        for u in range(len(graph)):
-            if is_reduced[u] and reduced_node_chain_ids[u] is None:
-                queue = [u]
-                reduced_node_chain_ids[u] = current_chain_id
-                while queue:
-                    curr = queue.pop()
-                    for v in graph[curr]:
-                        if (
-                            v != curr
-                            and is_reduced[v]
-                            and reduced_node_chain_ids[v] is None
-                        ):
-                            reduced_node_chain_ids[v] = current_chain_id
-                            queue.append(v)
-                    for v in inverse_graph[curr]:
-                        if (
-                            v != curr
-                            and is_reduced[v]
-                            and reduced_node_chain_ids[v] is None
-                        ):
-                            reduced_node_chain_ids[v] = current_chain_id
-                            queue.append(v)
-                current_chain_id += 1
-
-        # 3. Search from each non-reduced node a through reduced nodes: it gives
-        # the reduced_graph edges a -> b to non-reduced nodes b, and the
-        # reduced_inverse_graph edges a -> b into reduced nodes b (whose own
-        # searches would cost O(L) each on a chain of L nodes). Hidden nodes are
-        # stored as pointers from these searches (see list_hidden_nodes).
-        self.reduced_graph = [{} for _ in range(len(graph))]
-        self.reduced_inverse_graph = [{} for _ in range(len(graph))]
-        self._hidden_previous = [None] * len(graph)
-        self._reduced_inverse_graph_connections = None
-        reduced_graph = self.reduced_graph
-        reduced_inverse_graph = self.reduced_inverse_graph
-        previous_nodes = self._hidden_previous
-
-        for a in range(len(graph)):
-            if is_reduced[a]:
-                continue
-            best_dist = {a: 0}
-            predecessor = {}
-            open_leaves = [(0, a)]
-
-            while open_leaves:
-                dist, u = heappop(open_leaves)
-                if dist > best_dist[u]:
-                    continue
-
-                if u != a:
-                    if predecessor[u] != a:
-                        if previous_nodes[u] is None:
-                            previous_nodes[u] = {}
-                        previous_nodes[u][a] = predecessor[u]
-                    if is_reduced[u]:
-                        reduced_inverse_graph[u][a] = dist
-                    else:
-                        # Boundary non-reduced node. Record connection.
-                        reduced_graph[a][u] = dist
-                        continue
-
-                for v, w in graph[u].items():
-                    new_dist = dist + w
-                    if v not in best_dist or new_dist < best_dist[v]:
-                        best_dist[v] = new_dist
-                        predecessor[v] = u
-                        heappush(open_leaves, (new_dist, v))
-
-        # 4. Inverse search into each non-reduced node b: it gives the
-        # reduced_inverse_graph edges a -> b from non-reduced nodes a, and the
-        # reduced_graph edges a -> b from reduced nodes a.
-        self._hidden_next = [None] * len(graph)
-        self._reduced_graph_connections = None  # rebuilt on first read
-        next_nodes = self._hidden_next
-
-        for b in range(len(graph)):
-            if is_reduced[b]:
-                continue
-            best_dist = {b: 0}
-            predecessor = {}
-            open_leaves = [(0, b)]
-
-            while open_leaves:
-                dist, u = heappop(open_leaves)
-                if dist > best_dist[u]:
-                    continue
-
-                if u != b:
-                    if predecessor[u] != b:
-                        if next_nodes[u] is None:
-                            next_nodes[u] = {}
-                        next_nodes[u][b] = predecessor[u]
-                    if is_reduced[u]:
-                        reduced_graph[u][b] = dist
-                    else:
-                        # Boundary non-reduced node reaching b
-                        reduced_inverse_graph[b][u] = dist
-                        continue
-
-                for v, w in inverse_graph[u].items():
-                    new_dist = dist + w
-                    if v not in best_dist or new_dist < best_dist[v]:
-                        best_dist[v] = new_dist
-                        predecessor[v] = u
-                        heappush(open_leaves, (new_dist, v))
+        self._reduce_with(
+            build_graph_reduction_from_rows(
+                [row.items() for row in graph],
+                [row.items() for row in inverse_graph],
+                is_reduced,
+                1,
+            ),
+            0,
+        )
 
     def wrap_heuristic(
         self,
@@ -753,8 +794,6 @@ class GraphReducer:
         """
         if getattr(self, "reduced_graph", None) is None:
             return path
-        next_nodes = self._hidden_next
-        previous_nodes = self._hidden_previous
         new_path = []
         append = new_path.append
         extend = new_path.extend
@@ -763,12 +802,12 @@ class GraphReducer:
             v = path[i + 1]
             append(u)
             expanded = False
-            hidden_ids = list_hidden_nodes(next_nodes, u, v, False)
+            hidden_ids = self._find_hidden_nodes(u, v, False)
             if hidden_ids:
                 extend(hidden_ids)
                 expanded = True
             if not expanded:
-                hidden_ids = list_hidden_nodes(previous_nodes, v, u, True)
+                hidden_ids = self._find_hidden_nodes(v, u, True)
                 if hidden_ids:
                     extend(hidden_ids)
         if path:

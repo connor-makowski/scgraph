@@ -55,11 +55,11 @@ scgraph/
     components.py                # Strongly connected components, and the choice of the ones to keep, for load_from_osm and the pipelines
     hilbert.py, snap_index.py    # Hilbert-curve order of nodes; snapping index, pure-Python version of cpp/src/snap_index.cpp
     edge_selection.py, metric_weights.py, reversed_shapes.py  # Pure-Python versions of cpp/src/edge_selection.cpp (nodes and edges of some node modes of a file), cpp/src/metric_weights.cpp (weights of a metric from weights per km or as a sum) and cpp/src/reversed_shapes.hpp (the shape of a two-way road stored once in a file)
-    pareto_paths.py              # Pure-Python version of cpp/src/pareto_paths.cpp: every Pareto path between two points, for several metrics
+    pareto_paths.py, graph_reduction.py  # Pure-Python versions of cpp/src/pareto_paths.cpp (every Pareto path between two points, for several metrics) and cpp/src/graph_reduction.cpp (the reduction of a graph for one metric or more, which a Graph reads after reduce())
   cpp/
-    src/                         # C++ source: csr_graph, graph, graph_utils, graph_reducer, edge_difference_graph_reducer, pass_through_graph_reducer, contraction_hierarchies,
+    src/                         # C++ source: csr_graph, graph, graph_utils, graph_reducer, graph_reduction, edge_difference_graph_reducer, pass_through_graph_reducer, contraction_hierarchies,
     │                            #   transit_node_routing, snap_index, edge_selection, metric_weights, pareto_paths, coordinates, float4 and reversed_shapes (headers), bmssp (template header), network_assembly (header); pipelines/ (land_mask)
-    bindings/                    # nanobind Python/C++ interface: graph_bindings.cpp (graph classes), geograph_bindings.cpp (snapping, node points, edge shapes and their reversed shapes, edge selection, metric weights, Pareto paths), pipelines_bindings.cpp
+    bindings/                    # nanobind Python/C++ interface: graph_bindings.cpp (graph classes, the reduction of a graph), geograph_bindings.cpp (snapping, node points, edge shapes and their reversed shapes, edge selection, metric weights, Pareto paths), pipelines_bindings.cpp
 test/                            # 50+ numbered files NN_module_feature_test.py; conftest.py (session fixtures), helpers.py
 utils/
   bench.py, compare_versions.py  # Fast benchmark runner (<30s), outputs benchmark.md; before/after of two git refs with bench.py
@@ -98,7 +98,7 @@ README.md, guides/, MIGRATING.md, WRITING.md # User documents: the entry page, o
 | Class | File | Role |
 |---|---|---|
 | `Graph` | `graph.py` | A graph of node ids: the algorithms, `reduce()`, the decorator `@Graph.algorithm`, the shortest path trees |
-| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a rule marks (`edge_difference_graph_reducer.py`, `pass_through_graph_reducer.py`) and expands a path back to the original nodes (ARCHITECTURE.md §4) |
+| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`edge_difference_graph_reducer.py`, `pass_through_graph_reducer.py`), reads the reduction that the kernel builds (`helpers/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
 | `GeoGraph`, `LazyGeoGraph` | `geograph.py`, `geograph_*.py`, `node_snapping.py` | A `Graph` (attribute `graph_object`) with a point for each node: snapping, loaders and savers, cache, network builds. It also holds the class of each edge (`edge_classes.py`) and the metrics (`metrics.py`), with one `Graph` for each metric (`get_graph_object`) |
 | `CHGraph`, `TNRGraph` | `contraction_hierarchies.py`, `transit_node_routing.py` | Hierarchies built once for fast queries (ARCHITECTURE.md §2, *Trees and Hierarchies*) |
 | `GridGraph` | `grid.py` | A 2D grid with obstacles, with 4 or 8 directions |

@@ -79,7 +79,7 @@
 //   same order, and the test of a node reads only the sizes of its sets and the count of
 //   the nodes in both. So both versions give the same marks.
 //
-// Returns one mark for each node: true for a node that the rule marks. `inverse_graph`
+// Returns one mark for each node, as a byte: 1 for a node that the rule marks. `inverse_graph`
 // holds the edges of `graph` reversed. `iterations` is the largest count of passes, 1 or
 // more, or -1 to run passes until one marks no node.
-std::vector<bool> mark_edge_difference_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);
+std::vector<uint8_t> mark_edge_difference_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);
