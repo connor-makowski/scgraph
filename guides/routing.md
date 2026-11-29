@@ -162,7 +162,7 @@ km_of_the_fastest_routes = north_america.distance_matrix(cities, metric="hours",
 
 ### Graph Reduction
 
-Use `reduce()` on a sparse network. The reduction replaces each chain of nodes with two neighbors by one edge. A search then visits fewer nodes, and every route keeps its exact length and its full path:
+Use `reduce()` on a sparse network. The reduction hides the nodes that a search can skip, such as the nodes along a road between two junctions, and joins the other nodes by direct edges. A search then visits fewer nodes, and every route keeps its exact length and its full path:
 
 ```py
 north_america.reduce()
@@ -176,6 +176,15 @@ route = north_america.get_shortest_path(
 ```
 
 `reduce()` repeats its passes until a pass reduces nothing. Pass `iterations=1` for a single pass. It also reduces the graph of each metric of the geograph.
+
+`rule` chooses the nodes that `reduce()` hides:
+
+| `rule` | The nodes that it hides |
+|---|---|
+| `"edge_difference"`, the default | A node whose neighbors can be joined by no more edges than the node has, for example a node with three neighbors on a two-way network |
+| `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. This is the rule of release 3.6 |
+
+The default rule usually hides more nodes. Route lengths are the same with both rules.
 
 A loader does the same at the load with `reduce_iterations=-1`. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#4-graph-reduction) explains the reduction.
 

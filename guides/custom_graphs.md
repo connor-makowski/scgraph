@@ -22,7 +22,7 @@ graph.validate()
 output = graph.dijkstra(origin_id=0, destination_id=5)
 print(output)  #=> {'path': [0, 2, 1, 3, 5], 'length': 10.0}
 
-# reduce() replaces each chain of nodes with two neighbors by one edge: graph.reduced_graph is this reduced graph, and graph.graph stays the original graph
+# reduce() hides the nodes that a search can skip: graph.reduced_graph is this reduced graph, and graph.graph stays the original graph
 graph.reduce(iterations=1)
 ```
 

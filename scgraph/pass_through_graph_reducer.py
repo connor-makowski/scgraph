@@ -14,8 +14,8 @@ depend on the edges and not on the weights.
 
 Example: this graph has six nodes, with edges both ways.
     0-4: 2, 4-5: 3, 5-1: 4, 0-2: 6, 0-3: 6, 1-2: 6, 1-3: 6, 2-3: 6
-Nodes 4 and 5 have two neighbours each, so they are pass-through nodes. Nodes 0 to 3
-have three neighbours each, so they stay.
+Nodes 4 and 5 have two neighbors each, so they are pass-through nodes. Nodes 0 to 3
+have three neighbors each, so they stay.
 
 HOW THE DATA IS STORED
 
@@ -27,7 +27,7 @@ HOW A RUN GOES
 
 1. The first pass marks the pass-through nodes of the graph.
 2. Each later pass looks again at the kept nodes next to a reduced node. It counts as
-   neighbours the kept nodes that a node reaches through reduced nodes. With
+   neighbors the kept nodes that a node reaches through reduced nodes. With
    `iterations=-1` the passes go on until one marks no new node. `iterations=1` runs
    one pass.
 

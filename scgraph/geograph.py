@@ -253,8 +253,9 @@ class GeoGraph(
                 node_first_edge_ids,
                 edge_destination_node_ids,
             )
-        # The argument of the last `reduce`, for the graph of each metric
+        # The arguments of the last `reduce`, for the graph of each metric
         self._reduce_iterations = None
+        self._reduce_rule = "edge_difference"
         self.node_modes = (
             [dict(mode) for mode in node_modes]
             if node_modes
@@ -442,11 +443,13 @@ class GeoGraph(
         self._geokdtree = geokdtree
         self.snap_index = geokdtree
 
-    def reduce(self, iterations: int = -1) -> None:
+    def reduce(
+        self, iterations: int = -1, rule: str = "edge_difference"
+    ) -> None:
         """
         Function:
 
-        - Reduce the graph by bypassing pass-through nodes and summing intermediate weights.
+        - Reduce the graph: hide the nodes that `rule` marks, and join the nodes left by the shortest routes through the reduced nodes.
         - Precomputes and sets reduced graph structures on self.graph_object for faster queries.
         - The graph of each metric is reduced the same way (see `get_graph_object`).
 
@@ -456,6 +459,10 @@ class GeoGraph(
             - Type: int
             - What: Number of reduction iterations to perform. If -1, reduces iteratively until convergence. If 0, no reduction is done.
             - Default: -1
+        - `rule`:
+            - Type: str
+            - What: The rule that marks the nodes to hide: `"edge_difference"` or `"pass_through"`, the rule of release 3.6. `Graph.reduce` describes both. Route lengths are the same with both rules.
+            - Default: "edge_difference"
 
         Returns:
 
@@ -466,14 +473,15 @@ class GeoGraph(
         with log_step(
             logger, "reduce the graph", {"iterations": iterations}
         ) as values:
-            self.graph_object.reduce(iterations)
+            self.graph_object.reduce(iterations, rule)
             is_reduced = self.graph_object.is_reduced or []
             values["nodes"] = len(is_reduced)
             values["kept_nodes"] = len(is_reduced) - sum(is_reduced)
         self._reduce_iterations = iterations
+        self._reduce_rule = rule
         for metric_record in self._read_metrics().values():
             if metric_record.graph_object is not None:
-                metric_record.graph_object.reduce(iterations)
+                metric_record.graph_object.reduce(iterations, rule)
 
     def validate_nodes(self) -> None:
         """

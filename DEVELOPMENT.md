@@ -26,7 +26,7 @@ scgraph/
   __init__.py                    # Exports: Graph, CHGraph, TNRGraph, GeoGraph, GridGraph, PathNotFoundError, NegativeCycleError
   graph.py                       # Core Graph class — Dijkstra, Bidirectional Dijkstra, Bellman-Ford, A*, BMSSP, tree ops
   graph_reducer.py               # GraphReducer + @algorithm decorator (chain contraction, path expansion)
-  pass_through_graph_reducer.py  # Internal: the rule that marks the nodes that reduce() hides (pass-through nodes)
+  edge_difference_graph_reducer.py, pass_through_graph_reducer.py  # Internal: the two rules that mark the nodes that reduce() hides (the default rule of the edge difference, and the pass-through nodes of release 3.6)
   errors.py, files.py, geograph_cache.py, coordinates.py, node_modes.py, array_views.py  # Internal: PathNotFoundError and NegativeCycleError; writing, downloading and offline mode of a file; the folders of the cache directory, cache.json and the guard of the savers; a coordinate in degrees and in units of 1e-7 degree; the table of the node modes (public: build_node_mode_ids); list-like views of the arrays of a network file
   geograph.py                    # GeoGraph + LazyGeoGraph — constructor, properties, snapping, validation of nodes, reduce
   geograph_io.py, geograph_networks.py, geograph_modifiers.py, geograph_edges.py, geograph_metrics.py, geograph_routing.py  # Internal: the mixins of GeoGraph: load and save of files; load, build, list and clear of the networks of scgraph, and the files of the released networks in the cache; edits; edges and their classes; metrics; queries and legs
@@ -57,7 +57,7 @@ scgraph/
     edge_selection.py, metric_weights.py, reversed_shapes.py  # Pure-Python versions of cpp/src/edge_selection.cpp (nodes and edges of some node modes of a file), cpp/src/metric_weights.cpp (weights of a metric from weights per km or as a sum) and cpp/src/reversed_shapes.hpp (the shape of a two-way road stored once in a file)
     pareto_paths.py              # Pure-Python version of cpp/src/pareto_paths.cpp: every Pareto path between two points, for several metrics
   cpp/
-    src/                         # C++ source: csr_graph, graph, graph_utils, graph_reducer, pass_through_graph_reducer, contraction_hierarchies,
+    src/                         # C++ source: csr_graph, graph, graph_utils, graph_reducer, edge_difference_graph_reducer, pass_through_graph_reducer, contraction_hierarchies,
     │                            #   transit_node_routing, snap_index, edge_selection, metric_weights, pareto_paths, coordinates, float4 and reversed_shapes (headers), bmssp (template header), network_assembly (header); pipelines/ (land_mask)
     bindings/                    # nanobind Python/C++ interface: graph_bindings.cpp (graph classes), geograph_bindings.cpp (snapping, node points, edge shapes and their reversed shapes, edge selection, metric weights, Pareto paths), pipelines_bindings.cpp
 test/                            # 50+ numbered files NN_module_feature_test.py; conftest.py (session fixtures), helpers.py
@@ -98,7 +98,7 @@ README.md, guides/, MIGRATING.md, WRITING.md # User documents: the entry page, o
 | Class | File | Role |
 |---|---|---|
 | `Graph` | `graph.py` | A graph of node ids: the algorithms, `reduce()`, the decorator `@Graph.algorithm`, the shortest path trees |
-| `GraphReducer` | `graph_reducer.py` | Contracts chains of pass-through nodes and expands a path back to the original nodes (ARCHITECTURE.md §4) |
+| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a rule marks (`edge_difference_graph_reducer.py`, `pass_through_graph_reducer.py`) and expands a path back to the original nodes (ARCHITECTURE.md §4) |
 | `GeoGraph`, `LazyGeoGraph` | `geograph.py`, `geograph_*.py`, `node_snapping.py` | A `Graph` (attribute `graph_object`) with a point for each node: snapping, loaders and savers, cache, network builds. It also holds the class of each edge (`edge_classes.py`) and the metrics (`metrics.py`), with one `Graph` for each metric (`get_graph_object`) |
 | `CHGraph`, `TNRGraph` | `contraction_hierarchies.py`, `transit_node_routing.py` | Hierarchies built once for fast queries (ARCHITECTURE.md §2, *Trees and Hierarchies*) |
 | `GridGraph` | `grid.py` | A 2D grid with obstacles, with 4 or 8 directions |

@@ -3,17 +3,22 @@
 WHAT IT ANSWERS
 
 `reduce()` builds a smaller graph that gives the same shortest lengths. A rule marks
-the nodes to hide. The rule of the pass-through nodes is in
-`scgraph/pass_through_graph_reducer.py`: a pass-through node offers no choice, because
-a shortest route that enters it has one way to leave it. This module holds what comes
-after the marks: the data of the reduced graph, and the queries. After `reduce()`, the
-decorator `algorithm` answers each query on the reduced graph and returns the path in
-the original graph.
+the nodes to hide. Each rule has its module, which explains it:
 
-Example: this graph has six nodes, with edges both ways.
+| `rule` | Module | The nodes that it marks |
+|---|---|---|
+| `"edge_difference"`, the default | `scgraph/edge_difference_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
+| `"pass_through"` | `scgraph/pass_through_graph_reducer.py` | A node that offers no choice: a shortest route that enters it has one way to leave it |
+
+This module holds what comes after the marks: the data of the reduced graph, and the
+queries. After `reduce()`, the decorator `algorithm` answers each query on the reduced
+graph and returns the path in the original graph.
+
+Example, used in every part: this graph has six nodes, with edges both ways. It is
+reduced with `reduce(rule="pass_through")`.
     0-4: 2, 4-5: 3, 5-1: 4, 0-2: 6, 0-3: 6, 1-2: 6, 1-3: 6, 2-3: 6
-The rule of the pass-through nodes marks nodes 4 and 5, which have two neighbours
-each. Nodes 0 to 3 have three neighbours each, so they stay.
+The rule marks nodes 4 and 5, which have two neighbors each. Nodes 0 to 3 have three
+neighbors each, so they stay.
 
 HOW THE DATA IS STORED
 
@@ -85,6 +90,7 @@ from functools import wraps
 from heapq import heappop, heappush
 from typing import TYPE_CHECKING
 
+from scgraph.edge_difference_graph_reducer import mark_edge_difference_nodes
 from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import (
     check_node_input,
@@ -95,6 +101,13 @@ from scgraph.pass_through_graph_reducer import mark_pass_through_nodes
 
 if TYPE_CHECKING:  # annotations only
     from scgraph.contraction_hierarchies import CHGraph
+
+
+# The function that marks the nodes to reduce, for each value of `rule`
+_MARK_NODES_OF_RULE = {
+    "edge_difference": mark_edge_difference_nodes,
+    "pass_through": mark_pass_through_nodes,
+}
 
 
 def algorithm(
@@ -234,11 +247,13 @@ class GraphReducer:
         return self._reduced_inverse_graph_connections
 
     @_without_gc
-    def reduce(self, iterations: int = -1) -> None:
+    def reduce(
+        self, iterations: int = -1, rule: str = "edge_difference"
+    ) -> None:
         """
         Function:
 
-        - Reduce the graph by bypassing pass-through nodes and summing intermediate weights.
+        - Reduce the graph: hide the nodes that `rule` marks, and join the nodes left by the shortest routes through the reduced nodes.
         - Supports iterative reduction passes.
         - Sets self.reduced_graph, self.reduced_graph_connections, self.reduced_inverse_graph,
           self.reduced_inverse_graph_connections, self.reduced_node_chain_ids, and self.is_reduced.
@@ -252,6 +267,12 @@ class GraphReducer:
               - `-1`: Reduce iteratively until convergence (no new nodes can be reduced).
               - `> 0`: Reduce iteratively up to the minimum of convergence and the specified count.
             - Default: -1
+        - `rule`:
+            - Type: str
+            - What: The rule that marks the nodes to hide. Route lengths are the same with both rules.
+              - `"edge_difference"`: Hide a node when the edges that join its neighbors are not more than its own edges. It usually hides more nodes.
+              - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It is the rule of release 3.6.
+            - Default: "edge_difference"
 
         Returns:
 
@@ -259,13 +280,20 @@ class GraphReducer:
 
         Raises:
 
-        - `TypeError`: `iterations` is not an integer
-        - `ValueError`: `iterations` is below -1
+        - `TypeError`: `iterations` is not an integer, or `rule` is not a string
+        - `ValueError`: `iterations` is below -1, or `rule` is not one of the two rules
         """
         if not isinstance(iterations, int):
             raise TypeError(f"iterations must be an int, not {iterations!r}")
         if iterations < -1:
             raise ValueError(f"iterations must be -1 or more, not {iterations}")
+        if not isinstance(rule, str):
+            raise TypeError(f"rule must be a str, not {rule!r}")
+        if rule not in _MARK_NODES_OF_RULE:
+            raise ValueError(
+                "rule must be 'edge_difference' or 'pass_through', not"
+                f" '{rule}'"
+            )
         self.reset_cache()
         if iterations == 0:
             return
@@ -275,7 +303,7 @@ class GraphReducer:
         # 1. Mark the nodes to reduce
         graph = self._graph
         inverse_graph = self._inverse_graph
-        is_reduced = mark_pass_through_nodes(graph, inverse_graph, iterations)
+        is_reduced = _MARK_NODES_OF_RULE[rule](graph, inverse_graph, iterations)
         self.is_reduced = is_reduced
 
         # 2. Assign chain IDs to connected components of reduced nodes
@@ -710,7 +738,7 @@ class GraphReducer:
         """
         Function:
 
-        - Expand a path of reduced graph nodes to restore all intermediate pass-through nodes.
+        - Expand a path of reduced graph nodes to restore the hidden nodes between two kept nodes.
 
         Required Arguments:
 
@@ -734,14 +762,14 @@ class GraphReducer:
             v = path[i + 1]
             append(u)
             expanded = False
-            pass_throughs = list_hidden_nodes(next_nodes, u, v, False)
-            if pass_throughs:
-                extend(pass_throughs)
+            hidden_ids = list_hidden_nodes(next_nodes, u, v, False)
+            if hidden_ids:
+                extend(hidden_ids)
                 expanded = True
             if not expanded:
-                pass_throughs = list_hidden_nodes(previous_nodes, v, u, True)
-                if pass_throughs:
-                    extend(pass_throughs)
+                hidden_ids = list_hidden_nodes(previous_nodes, v, u, True)
+                if hidden_ids:
+                    extend(hidden_ids)
         if path:
             append(path[-1])
         return new_path

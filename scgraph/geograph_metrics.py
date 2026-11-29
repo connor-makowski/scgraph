@@ -387,9 +387,12 @@ class GeoGraphMetrics:
             )
             if self.graph_object.is_reduced is not None:
                 graph.reduce(
-                    -1
-                    if self._reduce_iterations is None
-                    else self._reduce_iterations
+                    (
+                        -1
+                        if self._reduce_iterations is None
+                        else self._reduce_iterations
+                    ),
+                    self._reduce_rule,
                 )
             metric_record.graph_object = graph
         return metric_record.graph_object

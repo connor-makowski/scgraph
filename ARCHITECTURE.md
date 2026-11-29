@@ -313,7 +313,7 @@ If the search ran on a reduced graph, `run_with_reduced` replaces each contracte
 
 ## 4. Graph Reduction
 
-A pass-through node offers no choice: a route that enters it can only go on to one other node. A chain is a run of such nodes. Graph reduction replaces a chain by one contracted edge with the sum of the weights. A search then visits fewer nodes, and every route keeps its exact length.
+Graph reduction hides the nodes that a search can skip, and joins the nodes that are left by contracted edges. A contracted edge has the length of the shortest route through the hidden nodes. A search then visits fewer nodes, and every route keeps its exact length. The simplest reduced node is a pass-through node. It offers no choice: a route that enters it can only go on to one other node.
 
 `scgraph` has two reductions, for two moments:
 
@@ -333,11 +333,18 @@ flowchart TD
 
 ### Reduction of a Loaded Graph (`GraphReducer`)
 
-`graph.reduce(iterations=-1)` reduces a `Graph` in memory:
+`graph.reduce(iterations=-1, rule="edge_difference")` reduces a `Graph` in memory:
 
-1. **Find the pass-through nodes**: the docstring of `scgraph/pass_through_graph_reducer.py` gives the rule, with examples.
-2. **Group them into chains**: `reduced_node_chain_ids` gives the chain of each node.
-3. **Connect the boundaries**: A boundary node is a kept node at the end of a chain. The reducer adds one contracted edge between the two boundary nodes of a chain. It also records the distance from each node of the chain to its boundary nodes.
+1. **Mark the nodes to hide**: `rule` names the rule. The module of each rule gives it, with examples.
+
+   | `rule` | The nodes that it hides | Module |
+   |---|---|---|
+   | `"edge_difference"`, the default | A node whose neighbors can be joined by no more edges than the node has. A node with edges both ways to three other nodes is reduced, and a node with four is kept | `scgraph/edge_difference_graph_reducer.py` |
+   | `"pass_through"`, the rule of release 3.6 | A pass-through node | `scgraph/pass_through_graph_reducer.py` |
+
+   A pass-through node also passes the test of the edge difference, so the default rule usually hides more nodes.
+2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node.
+3. **Connect the boundaries**: A boundary node is a kept node with an edge to or from a chain. The reducer adds one contracted edge for each pair of boundary nodes that a route through the chain joins. It also records the distance from each node of the chain to the boundary nodes that it leads to.
 4. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph.
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.
@@ -347,7 +354,7 @@ flowchart TD
 
 `iterations=-1`, the default, repeats the passes until a pass marks no new node. `iterations=1` runs one pass.
 
-`GeoGraph.reduce` reduces `graph_object` and the graph of each metric, each with its own weights (section 2, *Classes and Metrics*). A graph of a metric that is built later is reduced the same way. The pass-through nodes are the same in every graph, because they depend on the edges and not on the weights.
+`GeoGraph.reduce` reduces `graph_object` and the graph of each metric, each with its own weights (section 2, *Classes and Metrics*). A graph of a metric that is built later is reduced the same way, with the same rule. The reduced nodes are the same in every graph, because both rules read the edges and not the weights.
 
 ---
 

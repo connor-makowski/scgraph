@@ -1,3 +1,5 @@
+import pytest
+
 from scgraph.graph import Graph as PyGraph
 
 from helpers import CppGraph, needs_the_cpp_extension
@@ -133,12 +135,13 @@ def test_dual_sided_reduction(graph_class):
 
 
 @needs_the_cpp_extension
-def test_dual_sided_reduction_parity_marnet(marnet):
+@pytest.mark.parametrize("rule", ["edge_difference", "pass_through"])
+def test_dual_sided_reduction_parity_marnet(marnet, rule):
     py_g = PyGraph(marnet.graph)
     cpp_g = CppGraph(marnet.graph)
 
-    py_g.reduce()
-    cpp_g.reduce()
+    py_g.reduce(rule=rule)
+    cpp_g.reduce(rule=rule)
 
     # Compare properties
     assert py_g.is_reduced == cpp_g.is_reduced

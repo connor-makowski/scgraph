@@ -287,6 +287,9 @@ CHECKED_GRAPHS = (
 # One pass of reduce(), or passes until nothing changes.
 _ITERATIONS = [1, -1]
 
+# The rules that mark the nodes that reduce() hides.
+_RULES = ["edge_difference", "pass_through"]
+
 
 # reduce() stores, for the searches, links that stand for paths through reduced
 # nodes. Each stored link must be a real path of the original graph.
@@ -402,10 +405,10 @@ def test_reduced_graph_matches_unreduced_graph(
     # original graph with the shortest length of the unreduced graph, for plain
     # node ids, start/exit distances (as GeoGraph passes them) and several
     # destinations
-    for graph in CHECKED_GRAPHS:
+    for graph, rule in itertools.product(CHECKED_GRAPHS, _RULES):
         reference = graph_class(deepcopy(graph))
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations)
+        g.reduce(iterations, rule)
         n = len(graph)
         for o in range(n):
             for d in range(n):
@@ -414,7 +417,7 @@ def test_reduced_graph_matches_unreduced_graph(
                     ({o: 0.5}, {d: 0.25}),
                     (o, {d, (d + 1) % n}),
                 ):
-                    case = (graph, origin, destination)
+                    case = (rule, graph, origin, destination)
                     try:
                         expected = reference.dijkstra(origin, destination)
                     except PathNotFoundError:

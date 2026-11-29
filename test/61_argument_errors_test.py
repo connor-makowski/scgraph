@@ -304,6 +304,13 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
         graph.reduce(-5)
 
 
+def test_reduce_refuses_an_unknown_rule(graph_class):
+    graph = graph_class(_GRAPH)
+
+    with pytest.raises(ValueError, match="not 'contraction'"):
+        graph.reduce(rule="contraction")
+
+
 @pytest.mark.parametrize(
     "name", ["reduced_graph_connections", "reduced_inverse_graph_connections"]
 )

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <tuple>
 #include "graph_reducer.hpp"
+#include "edge_difference_graph_reducer.hpp"
 #include "pass_through_graph_reducer.hpp"
 #include "contraction_hierarchies.hpp"
 #include "transit_node_routing.hpp"
@@ -20,9 +21,13 @@ void GraphReducer::reset_cache() {
     reduced_max_edge_weight = 0.0;
 }
 
-void GraphReducer::reduce(int iterations) {
+void GraphReducer::reduce(int iterations, const std::string& rule) {
     if (iterations < -1) {
         throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
+    }
+    const bool is_edge_difference = rule == "edge_difference";
+    if (!is_edge_difference && rule != "pass_through") {
+        throw std::invalid_argument("rule must be 'edge_difference' or 'pass_through', not '" + rule + "'");
     }
     this->reset_cache();
     if (iterations == 0) {
@@ -32,7 +37,8 @@ void GraphReducer::reduce(int iterations) {
     const CsrGraph& graph = this->graph();
 
     size_t n = graph.size();
-    is_reduced = mark_pass_through_nodes(graph, inverse_graph, iterations);
+    is_reduced = is_edge_difference ? mark_edge_difference_nodes(graph, inverse_graph, iterations)
+                                    : mark_pass_through_nodes(graph, inverse_graph, iterations);
 
     // Assign chain IDs to connected components of reduced nodes
     reduced_node_chain_ids.assign(n, -1);

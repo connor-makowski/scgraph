@@ -286,8 +286,8 @@ NB_MODULE(cpp, m) {
             }
             return self.get_inverse_graph();
         }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else inverse_graph")
-        .def("reduce", &Graph::reduce, nb::arg("iterations") = -1,
-             "Reduce the graph by bypassing pass-through nodes")
+        .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::arg("rule") = "edge_difference",
+             "Reduce the graph: hide the nodes that the rule marks (\"edge_difference\" or \"pass_through\")")
         .def_prop_ro("reduced_graph", [](const Graph& self) -> std::optional<std::vector<std::unordered_map<int, double>>> {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
