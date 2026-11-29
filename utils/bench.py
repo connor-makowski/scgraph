@@ -40,7 +40,7 @@ Subsets (--only) and the changes that need them:
     query      get_shortest_path per algorithm, in each state
                (graph.py, geograph.py queries, cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
-    hierarchy  contraction hierarchies and TNR, in every state but Pass-Through
+    hierarchy  contraction hierarchies and TNR, in each reduction state
     misc       distance matrix, cached shortest path, a metric and a query by it,
                Visvalingam
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
@@ -65,12 +65,13 @@ sequence in one process, so a row's time and memory depend on the rows before it
 compare runs of the same --only and --networks. Reduction states are explicit:
 
     Not Reduced             no reduction (the loads pass reduce_iterations=0)
-    Pass-Through (1 Pass)   one pass of the reduction rule of the pass-through nodes
-    Pass-Through            passes of this reduction rule until a pass hides no node
-    Edge Difference         the reduction rule of the edge difference
+    Pass-Through (Full)     the reduction rule of the pass-through nodes
+    Edge Difference (Full)  the reduction rule of the edge difference
 
-A version without the parameter `reduction_rule` of reduce() has the first three states
-only, and gets no row for the fourth. No row depends on the version's reduction default:
+"Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
+A state of n passes would be named "Pass-Through (n Pass)". A version without the
+parameter `reduction_rule` of reduce() has the first two states only, and gets no row
+for the third. No row depends on the version's reduction default:
 "Load with Reduction" is the time of load_geograph with reduce_iterations=-1, which
 reduces with the default reduction rule of the version.
 """
@@ -168,9 +169,8 @@ ALGORITHMS = [
 # reduce()
 REDUCTION_STATES = [
     ("Not Reduced", 0, None),
-    ("Pass-Through (1 Pass)", 1, "pass_through"),
-    ("Pass-Through", -1, "pass_through"),
-    ("Edge Difference", -1, "edge_difference"),
+    ("Pass-Through (Full)", -1, "pass_through"),
+    ("Edge Difference (Full)", -1, "edge_difference"),
 ]
 # The query rows of the snap section: name, call, and zone of the queries (south, north,
 # west and east bounds in degrees). Closest node is the default of get_shortest_path.
@@ -490,9 +490,7 @@ def bench_hierarchy(results):
         pairs = [(node_id[u], node_id[v]) for u, v in HIERARCHY_PAIRS[net]]
         del geo
         dijkstra_not_reduced = None
-        for state, iterations, reduction_rule in (
-            REDUCTION_STATES[:2] + REDUCTION_STATES[3:]
-        ):
+        for state, iterations, reduction_rule in REDUCTION_STATES:
             g = Graph(adj)
             if (
                 iterations
@@ -1041,7 +1039,7 @@ def side_by_side(base, head, labels):
                 )
             elif c["unit"] in ("ms", "MiB") and (c["section"], c["column"]) != (
                 "reduce",
-                # Mostly noise below 5 MiB, about 0 after Pass-Through (1 Pass)
+                # Mostly noise below 5 MiB, about 0 after the first reduce()
                 "Added",
             ):
                 columns = rows.setdefault(key, [])
