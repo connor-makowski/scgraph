@@ -1,6 +1,6 @@
-"""The rule of the pass-through nodes: one of the rules that `Graph.reduce` marks the
-nodes with. This module is internal. `scgraph/graph_reducer.py` explains what the
-reducer stores for the marked nodes and how a query reads it.
+"""The reduction rule of the pass-through nodes: one of the reduction rules that
+`Graph.reduce` marks the nodes with. This module is internal. `scgraph/graph_reducer.py`
+explains what the reducer stores for the marked nodes and how a query reads it.
 
 WHAT IT ANSWERS
 
@@ -38,9 +38,9 @@ through reduced nodes then ends at node 3, so the second pass reduces node 0.
 WHY THE RESULT IS RIGHT
 
 The reducer gives the right lengths for any marks, because it searches the routes
-through the reduced nodes (`scgraph/graph_reducer.py`). The rule only chooses how many
-nodes a search skips. A pass-through node is a sure choice: a route that enters it
-goes on to one node, so the reduced graph has no more edges than the graph.
+through the reduced nodes (`scgraph/graph_reducer.py`). The reduction rule only chooses
+how many nodes a search skips. A pass-through node is a sure choice: a route that enters
+it goes on to one node, so the reduced graph has no more edges than the graph.
 """
 
 

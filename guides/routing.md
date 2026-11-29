@@ -177,14 +177,14 @@ route = north_america.get_shortest_path(
 
 `reduce()` repeats its passes until a pass reduces nothing. Pass `iterations=1` for a single pass. It also reduces the graph of each metric of the geograph.
 
-`rule` chooses the nodes that `reduce()` hides:
+A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` chooses it:
 
-| `rule` | The nodes that it hides |
+| `reduction_rule` | The nodes that it hides |
 |---|---|
 | `"edge_difference"`, the default | A node whose neighbors can be joined by no more edges than the node has, for example a node with three neighbors on a two-way network |
-| `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. This is the rule of release 3.6 |
+| `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. This is the reduction rule of release 3.6 |
 
-The default rule usually hides more nodes. Route lengths are the same with both rules.
+The default reduction rule usually hides more nodes. Route lengths are the same with both reduction rules.
 
 A loader does the same at the load with `reduce_iterations=-1`. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#4-graph-reduction) explains the reduction.
 

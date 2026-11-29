@@ -3,29 +3,29 @@
 #include "csr_graph.hpp"
 
 // mark_edge_difference_nodes says which nodes of a graph the reducer reduces, with the
-// rule of the edge difference. GraphReducer::reduce calls it for rule = "edge_difference".
-// graph_reducer.py explains what the reducer stores for the marked nodes and how a query
-// reads it.
+// reduction rule of the edge difference. GraphReducer::reduce calls it for
+// reduction_rule = "edge_difference". graph_reducer.py explains what the reducer stores
+// for the marked nodes and how a query reads it.
 //
 // WHAT IT ANSWERS
 //   The in-neighbors of a node are the nodes with an edge into it. Its out-neighbors are
 //   the nodes with an edge from it. A neighbor of the node is one of these nodes.
 //   The reducer may hide a node from a search when it joins the neighbors of the node with
 //   new edges: one edge from each in-neighbor to each out-neighbor. The new edges keep
-//   every route that went through the node. The rule marks the node when these new edges
-//   are not more than the edges of the node, which leave the graph with it. So the graph
-//   that a search reads never gets more edges, and it gets fewer nodes.
+//   every route that went through the node. The reduction rule marks the node when these
+//   new edges are not more than the edges of the node, which leave the graph with it. So
+//   the graph that a search reads never gets more edges, and it gets fewer nodes.
 //   The words of the literature on contraction hierarchies: to hide a node this way is the
 //   "contraction" of the node, a new edge is a "shortcut", and the number of edges added
-//   minus the number of edges removed is the "edge difference" of the node. The rule
-//   contracts the nodes whose edge difference is zero or less.
+//   minus the number of edges removed is the "edge difference" of the node. The
+//   reduction rule contracts the nodes whose edge difference is zero or less.
 //   Example, used in every part: seven nodes, with edges both ways.
 //     0-1, 0-2, 0-3, 0-4, and one edge between each pair of the nodes 1, 2, 3, 5 and 6
-//   The rule marks nodes 0 and 4, and keeps the five other nodes.
+//   The reduction rule marks nodes 0 and 4, and keeps the five other nodes.
 //
 // HOW THE DATA IS STORED
-//   The rule reads the edges and not their weights. An edge of infinite weight counts, and
-//   an edge from a node to itself does not.
+//   The reduction rule reads the edges and not their weights. An edge of infinite weight
+//   counts, and an edge from a node to itself does not.
 //   Each kept node has two sets of node ids. `in_ids` holds its in-neighbors that are
 //   kept, and `out_ids` holds its out-neighbors that are kept. An edge is an edge of the
 //   graph or a new edge.
@@ -35,8 +35,8 @@
 //   becomes one when it changes after its room passed 16 ids, or when it gets more than
 //   16 ids at once. So a node with very many neighbors costs a time in proportion to
 //   their count.
-//   A node is dirty when its sets changed since the rule last looked at it. `is_dirty` is
-//   true for a dirty node. Every node is dirty at the start.
+//   A node is dirty when its sets changed since the reduction rule last looked at it.
+//   `is_dirty` is true for a dirty node. Every node is dirty at the start.
 //   Example: at the start, the two sets of node 0 are {1, 2, 3, 4}, and the two sets of
 //   node 4 are {0}.
 //
@@ -67,8 +67,8 @@
 //
 // WHY THE RESULT IS RIGHT
 //   The reducer gives the right lengths for any marks, because it searches the routes
-//   through the reduced nodes (graph_reducer.py). The rule only chooses how many nodes and
-//   edges a search reads.
+//   through the reduced nodes (graph_reducer.py). The reduction rule only chooses how
+//   many nodes and edges a search reads.
 //   The sets of a kept node hold the kept nodes that it reaches through reduced nodes
 //   only, which are its neighbors in the reduced graph. The sets hold them at the start,
 //   when no node is reduced, and step 4 keeps them so: a route from an in-neighbor through
@@ -79,7 +79,7 @@
 //   same order, and the test of a node reads only the sizes of its sets and the count of
 //   the nodes in both. So both versions give the same marks.
 //
-// Returns one mark for each node, as a byte: 1 for a node that the rule marks. `inverse_graph`
-// holds the edges of `graph` reversed. `iterations` is the largest count of passes, 1 or
-// more, or -1 to run passes until one marks no node.
+// Returns one mark for each node, as a byte: 1 for a node that the reduction rule marks.
+// `inverse_graph` holds the edges of `graph` reversed. `iterations` is the largest count
+// of passes, 1 or more, or -1 to run passes until one marks no node.
 std::vector<uint8_t> mark_edge_difference_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);

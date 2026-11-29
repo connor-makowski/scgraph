@@ -77,31 +77,31 @@ def test_max_paths_keeps_the_paths_with_the_smallest_first_total():
     assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 2, 3], 6, 6)]
 
 
-def test_relative_tolerance_drops_a_path_close_to_a_returned_path():
+def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
     # A (1, 10) is at most twice B (6, 6) in hours and in euros
     results = _example_geograph().get_pareto_paths(
         ORIGIN,
         DESTINATION,
         ["hours", "euros"],
-        relative_tolerance=1,
+        dominance_tolerance=1,
         output_path=True,
     )
 
     assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
 
 
-def test_max_labels_stops_a_search_that_makes_more_labels():
+def test_max_search_labels_stops_a_search_that_makes_more_labels():
     # The search of the example makes 7 labels
     geograph = _example_geograph()
 
     results = geograph.get_pareto_paths(
-        ORIGIN, DESTINATION, ["hours", "euros"], max_labels=7
+        ORIGIN, DESTINATION, ["hours", "euros"], max_search_labels=7
     )
 
     assert len(results) == 3
-    with pytest.raises(MemoryError, match="max_labels=6"):
+    with pytest.raises(MemoryError, match="max_search_labels=6"):
         geograph.get_pareto_paths(
-            ORIGIN, DESTINATION, ["hours", "euros"], max_labels=6
+            ORIGIN, DESTINATION, ["hours", "euros"], max_search_labels=6
         )
 
 
@@ -140,8 +140,8 @@ def test_length_is_a_metric_of_the_pareto_paths():
     [
         {"metrics": ["hours", "hours"]},
         {"max_paths": 0},
-        {"relative_tolerance": -1},
-        {"max_labels": 0},
+        {"dominance_tolerance": -1},
+        {"max_search_labels": 0},
     ],
 )
 def test_a_wrong_argument_raises_a_value_error_that_names_it(wrong_argument):
@@ -181,7 +181,11 @@ def test_both_builds_return_the_same_pareto_paths(us_freeway):
         [miami],
     )
     # 0 sets no limit
-    limits = {"max_paths": 0, "relative_tolerance": 0.0, "max_labels": 0}
+    limits = {
+        "max_paths": 0,
+        "dominance_tolerance": 0.0,
+        "max_search_labels": 0,
+    }
 
     python_paths = find_pareto_paths(*arguments, **limits)
     cpp_paths = [

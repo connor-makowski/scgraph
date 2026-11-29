@@ -320,8 +320,8 @@ GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
 # One pass of reduce(), or passes until nothing changes.
 _ITERATIONS = [1, -1]
 
-# The rules that mark the nodes that reduce() hides.
-_RULES = ["edge_difference", "pass_through"]
+# The reduction rules that mark the nodes that reduce() hides.
+_REDUCTION_RULES = ["edge_difference", "pass_through"]
 
 
 # reduce() stores, for the searches, links that stand for paths through reduced
@@ -418,10 +418,12 @@ def _list_reduced_graphs(
     # The reduced graphs of the general test. Each comes with its graph as
     # dictionaries, with the search that gives the shortest lengths of this
     # graph, and with what an assertion that fails shows.
-    for graph, rule in itertools.product(CHECKED_GRAPHS, _RULES):
+    for graph, reduction_rule in itertools.product(
+        CHECKED_GRAPHS, _REDUCTION_RULES
+    ):
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations, rule)
-        yield graph, g, "dijkstra", rule
+        g.reduce(iterations, reduction_rule)
+        yield graph, g, "dijkstra", reduction_rule
     # One reduction for two metrics, read by a graph of each metric
     reduction = graph_reduction.build_graph_reduction(
         array("i", itertools.accumulate(map(len, TWO_METRIC_GRAPH), initial=0)),
@@ -442,12 +444,13 @@ def _list_reduced_graphs(
         yield graph, g, "dijkstra", f"metric {metric_id} of two"
     # Dijkstra's algorithm does not accept a negative weight, so the shortest
     # lengths of these graphs come from bellman_ford
-    for graph, rule in itertools.product(
-        GRAPHS_WITH_A_NEGATIVE_WEIGHT.get((build, algorithm), []), _RULES
+    for graph, reduction_rule in itertools.product(
+        GRAPHS_WITH_A_NEGATIVE_WEIGHT.get((build, algorithm), []),
+        _REDUCTION_RULES,
     ):
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations, rule)
-        yield graph, g, "bellman_ford", rule
+        g.reduce(iterations, reduction_rule)
+        yield graph, g, "bellman_ford", reduction_rule
 
 
 @pytest.mark.parametrize(
@@ -476,7 +479,7 @@ def test_reduced_graph_matches_unreduced_graph(
     # original graph with the shortest length of the unreduced graph, for plain
     # node ids, start/exit distances (as GeoGraph passes them) and several
     # destinations
-    for graph, g, reference_algorithm, rule in _list_reduced_graphs(
+    for graph, g, reference_algorithm, reduction_rule in _list_reduced_graphs(
         build, graph_class, graph_reduction, iterations, algorithm
     ):
         reference = graph_class(deepcopy(graph))
@@ -488,7 +491,7 @@ def test_reduced_graph_matches_unreduced_graph(
                     ({o: 0.5}, {d: 0.25}),
                     (o, {d, (d + 1) % n}),
                 ):
-                    case = (rule, graph, origin, destination)
+                    case = (reduction_rule, graph, origin, destination)
                     try:
                         expected = getattr(reference, reference_algorithm)(
                             origin, destination

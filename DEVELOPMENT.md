@@ -26,7 +26,7 @@ scgraph/
   __init__.py                    # Exports: Graph, CHGraph, TNRGraph, GeoGraph, GridGraph, PathNotFoundError, NegativeCycleError
   graph.py                       # Core Graph class — Dijkstra, Bidirectional Dijkstra, Bellman-Ford, A*, BMSSP, tree ops
   graph_reducer.py               # GraphReducer + @algorithm decorator (chain contraction, path expansion)
-  edge_difference_graph_reducer.py, pass_through_graph_reducer.py  # Internal: the two rules that mark the nodes that reduce() hides (the default rule of the edge difference, and the pass-through nodes of release 3.6)
+  edge_difference_graph_reducer.py, pass_through_graph_reducer.py  # Internal: the two reduction rules, which mark the nodes that reduce() hides: the edge difference (the default) and the pass-through nodes (release 3.6)
   errors.py, files.py, geograph_cache.py, coordinates.py, node_modes.py, array_views.py  # Internal: PathNotFoundError and NegativeCycleError; writing, downloading and offline mode of a file; the folders of the cache directory, cache.json and the guard of the savers; a coordinate in degrees and in units of 1e-7 degree; the table of the node modes (public: build_node_mode_ids); list-like views of the arrays of a network file
   geograph.py                    # GeoGraph + LazyGeoGraph — constructor, properties, snapping, validation of nodes, reduce
   geograph_io.py, geograph_networks.py, geograph_modifiers.py, geograph_edges.py, geograph_metrics.py, geograph_routing.py  # Internal: the mixins of GeoGraph: load and save of files; load, build, list and clear of the networks of scgraph, and the files of the released networks in the cache; edits; edges and their classes; metrics; queries and legs

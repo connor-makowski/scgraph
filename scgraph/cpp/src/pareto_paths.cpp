@@ -70,12 +70,12 @@ std::vector<ParetoPath> find_pareto_paths(std::span<const int32_t> node_first_ed
                                           const std::vector<std::span<const double>>& weights_of_metrics,
                                           const std::vector<int64_t>& origin_node_ids,
                                           const std::vector<int64_t>& destination_node_ids,
-                                          int64_t max_paths, double relative_tolerance, int64_t max_labels) {
+                                          int64_t max_paths, double dominance_tolerance, int64_t max_search_labels) {
     const int64_t node_count = (int64_t)node_first_edge_ids.size() - 1;
     const size_t edge_count = edge_destination_node_ids.size();
     const size_t metric_count = weights_of_metrics.size();
     // The checks of the Python version, in the same order and with the same messages. The
-    // caller checks max_paths, relative_tolerance and max_labels
+    // caller checks max_paths, dominance_tolerance and max_search_labels
     if (metric_count < 2) throw std::invalid_argument("expected two metrics at least, and one weight per edge");
     for (const auto& weights : weights_of_metrics) {
         if (weights.size() != edge_count) throw std::invalid_argument("expected two metrics at least, and one weight per edge");
@@ -145,8 +145,8 @@ std::vector<ParetoPath> find_pareto_paths(std::span<const int32_t> node_first_ed
         label_predecessor_ids.push_back(predecessor_id);
         label_totals.insert(label_totals.end(), totals, totals + metric_count);
         queue.push((int64_t)label_node_ids.size() - 1);
-        if (max_labels > 0 && (int64_t)label_node_ids.size() > max_labels) {
-            throw label_limit_error("the search made more than max_labels=" + std::to_string(max_labels) + " labels");
+        if (max_search_labels > 0 && (int64_t)label_node_ids.size() > max_search_labels) {
+            throw label_limit_error("the search made more than max_search_labels=" + std::to_string(max_search_labels) + " labels");
         }
     };
 
@@ -162,7 +162,7 @@ std::vector<ParetoPath> find_pareto_paths(std::span<const int32_t> node_first_ed
     // 3. to 5. Take the smallest keys, make the label permanent, extend it
     std::vector<char> is_destination(node_count, 0);
     for (int64_t node_id : destination_node_ids) is_destination[node_id] = 1;
-    const double tolerance_factor = 1.0 + relative_tolerance;
+    const double tolerance_factor = 1.0 + dominance_tolerance;
     // The totals of the permanent labels of each node, and of the found paths, without their
     // first total
     std::vector<std::vector<double>> permanent_totals(node_count);

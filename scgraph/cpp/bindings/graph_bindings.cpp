@@ -438,8 +438,8 @@ NB_MODULE(cpp, m) {
             }
             return self.get_inverse_graph();
         }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else inverse_graph")
-        .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::arg("rule") = "edge_difference",
-             "Reduce the graph: hide the nodes that the rule marks (\"edge_difference\" or \"pass_through\")")
+        .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::arg("reduction_rule") = "edge_difference",
+             "Reduce the graph: hide the nodes that the reduction rule marks (\"edge_difference\" or \"pass_through\")")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
              "reduction that reduce() builds. The graph keeps the reduction alive. GeoGraph calls this method")

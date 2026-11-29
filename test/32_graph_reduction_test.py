@@ -13,7 +13,7 @@ def test_graph_reduction():
         {},  # 3: non-reduced
     ]
     g = Graph(g_data)
-    g.reduce(rule="pass_through")
+    g.reduce(reduction_rule="pass_through")
     assert g.is_reduced == [False, True, True, False]
     assert g.reduced_graph[0] == {3: 18.0}
     assert g.reduced_graph_connections[0] == {3: [1, 2]}

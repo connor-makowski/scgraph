@@ -71,7 +71,8 @@
 //      are found.
 //   5. Otherwise, extend the label along each edge of its node, in the order of the edge
 //      ids. Drop a new label at once with the rules of step 3. Put the others in the queue.
-//      Stop with label_limit_error when the search has made more than max_labels labels.
+//      Stop with label_limit_error when the search has made more than max_search_labels
+//      labels.
 //   6. When the queue is empty, rebuild each path from the predecessors of its label.
 //   Example: the run from node 0 to node 3, with (hours, euros).
 //     round label taken           keys       result
@@ -111,14 +112,14 @@
 //     smallest totals of the first metric.
 //
 // THE TOLERANCE
-//   With a relative_tolerance above 0, a label is also dropped when a Pareto path found so
-//   far has in each metric a total at most (1 + relative_tolerance) times the key of the
-//   label. Each Pareto path then has a returned path within 1 + relative_tolerance of it in
-//   every metric. The tolerance is applied against the returned paths only, never between
-//   two labels of a node, so its error does not grow along a path.
+//   With a dominance_tolerance above 0, a label is also dropped when a Pareto path found
+//   so far has in each metric a total at most (1 + dominance_tolerance) times the key of
+//   the label. Each Pareto path then has a returned path within 1 + dominance_tolerance of
+//   it in every metric. The tolerance is applied against the returned paths only, never
+//   between two labels of a node, so its error does not grow along a path.
 //   Example: in round 5, the label (3, 3) with the keys (6, 6) is tested against A (1, 10).
-//   With a relative_tolerance of 0.5, A has 10 euros, above 1.5 * 6 = 9 euros, so the label
-//   stays and B is returned. With a relative_tolerance of 1, 10 euros is not above
+//   With a dominance_tolerance of 0.5, A has 10 euros, above 1.5 * 6 = 9 euros, so the
+//   label stays and B is returned. With a dominance_tolerance of 1, 10 euros is not above
 //   2 * 6 = 12 euros, so the label is dropped: the result is A and C.
 //
 // THE COST
@@ -130,7 +131,8 @@
 //   cost: a network with many paths of nearly the same
 //   totals keeps many labels at its inner nodes. On a network of roads and of other edge
 //   modes, each road node keeps the labels of many combinations of edge modes, and a path
-//   across a continent makes tens of millions of labels. max_labels bounds this memory.
+//   across a continent makes tens of millions of labels. max_search_labels bounds this
+//   memory.
 //
 // THE SOURCES
 //   The search is the label-setting algorithm of E. Q. V. Martins, "On a multicriteria
@@ -156,20 +158,21 @@
 // One Pareto path: the ids of its nodes, from the origin, and its total in each metric
 using ParetoPath = std::pair<std::vector<int32_t>, std::vector<double>>;
 
-// Thrown when the search makes more than max_labels labels. The binding raises it as a
-// MemoryError, with its message.
+// Thrown when the search makes more than max_search_labels labels. The binding raises it
+// as a MemoryError, with its message.
 struct label_limit_error : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-// max_paths is the largest count of paths to return, and max_labels the largest count of
-// labels that the search makes; 0 means no limit for each. The caller checks max_paths,
-// relative_tolerance and max_labels. Throws std::invalid_argument for fewer than two
-// metrics, for an array of a wrong length or with a wrong value, and for an origin or a
-// destination that is not a node.
+// max_paths is the largest count of paths to return, and max_search_labels the largest
+// count of labels that the search makes; 0 means no limit for each. The caller checks
+// max_paths, dominance_tolerance and max_search_labels. Throws std::invalid_argument for
+// fewer than two metrics, for an array of a wrong length or with a wrong value, and for an
+// origin or a destination that is not a node.
 std::vector<ParetoPath> find_pareto_paths(std::span<const int32_t> node_first_edge_ids,
                                           std::span<const int32_t> edge_destination_node_ids,
                                           const std::vector<std::span<const double>>& weights_of_metrics,
                                           const std::vector<int64_t>& origin_node_ids,
                                           const std::vector<int64_t>& destination_node_ids,
-                                          int64_t max_paths, double relative_tolerance, int64_t max_labels);
+                                          int64_t max_paths, double dominance_tolerance,
+                                          int64_t max_search_labels);

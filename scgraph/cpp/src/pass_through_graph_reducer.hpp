@@ -2,9 +2,10 @@
 #include <vector>
 #include "csr_graph.hpp"
 
-// The rule of the pass-through nodes, one of the rules that GraphReducer::reduce marks the
-// nodes with. A pass-through node offers no choice: a shortest route that enters it has one
-// way to leave it. scgraph/pass_through_graph_reducer.py gives the rule, its passes and an
+// The reduction rule of the pass-through nodes, one of the reduction rules that
+// GraphReducer::reduce marks the nodes with. A pass-through node offers no choice: a
+// shortest route that enters it has one way to leave it.
+// scgraph/pass_through_graph_reducer.py gives this reduction rule, its passes and an
 // example of each. Both versions give the same marks.
 //
 // Returns one mark for each node, as a byte: 1 for a node that the reducer hides. `inverse_graph`

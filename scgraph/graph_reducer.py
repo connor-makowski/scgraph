@@ -2,10 +2,10 @@
 
 WHAT IT ANSWERS
 
-`reduce()` builds a smaller graph that gives the same shortest lengths. A rule marks
-the nodes to hide. Each rule has its module, which explains it:
+`reduce()` builds a smaller graph that gives the same shortest lengths. A reduction rule
+marks the nodes to hide. Each reduction rule has its module, which explains it:
 
-| `rule` | Module | The nodes that it marks |
+| `reduction_rule` | Module | The nodes that it marks |
 |---|---|---|
 | `"edge_difference"`, the default | `scgraph/edge_difference_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
 | `"pass_through"` | `scgraph/pass_through_graph_reducer.py` | A node that offers no choice: a shortest route that enters it has one way to leave it |
@@ -15,7 +15,7 @@ the queries. After `reduce()`, the decorator `algorithm` answers each query on t
 reduced graph and returns the path in the original graph.
 
 Example, used in every part: this graph has six nodes, with edges both ways. It is
-reduced with `reduce(rule="pass_through")`.
+reduced with `reduce(reduction_rule="pass_through")`.
     0-4: 2, 4-5: 3, 5-1: 4, 0-2: 6, 0-3: 6, 1-2: 6, 1-3: 6, 2-3: 6
 The reduction rule marks nodes 4 and 5, which have two neighbors each. Nodes 0 to 3
 have three neighbors each, so they stay.
@@ -138,8 +138,8 @@ if TYPE_CHECKING:  # annotations only
     from scgraph.contraction_hierarchies import CHGraph
 
 
-# The function that marks the nodes to reduce, for each value of `rule`
-_MARK_NODES_OF_RULE = {
+# The function that marks the nodes to reduce, for each value of `reduction_rule`
+_MARK_NODES_OF_REDUCTION_RULE = {
     "edge_difference": mark_edge_difference_nodes,
     "pass_through": mark_pass_through_nodes,
 }
@@ -386,12 +386,12 @@ class GraphReducer:
 
     @_without_gc
     def reduce(
-        self, iterations: int = -1, rule: str = "edge_difference"
+        self, iterations: int = -1, reduction_rule: str = "edge_difference"
     ) -> None:
         """
         Function:
 
-        - Reduce the graph: hide the nodes that `rule` marks, and join the nodes left by the shortest routes through the reduced nodes.
+        - Reduce the graph: hide the nodes that `reduction_rule` marks, and join the nodes left by the shortest routes through the reduced nodes.
         - Supports iterative reduction passes.
         - Sets self.reduced_graph, self.reduced_graph_connections, self.reduced_inverse_graph,
           self.reduced_inverse_graph_connections, self.reduced_node_chain_ids, and self.is_reduced.
@@ -409,11 +409,11 @@ class GraphReducer:
               - `-1`: Reduce iteratively until convergence (no new nodes can be reduced).
               - `> 0`: Reduce iteratively up to the minimum of convergence and the specified count.
             - Default: -1
-        - `rule`:
+        - `reduction_rule`:
             - Type: str
-            - What: The rule that marks the nodes to hide. Route lengths are the same with both rules.
+            - What: The reduction rule that marks the nodes to hide. Route lengths are the same with both reduction rules.
               - `"edge_difference"`: Hide a node when the edges that join its neighbors are not more than its own edges. It usually hides more nodes.
-              - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It is the rule of release 3.6.
+              - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It is the reduction rule of release 3.6.
             - Default: "edge_difference"
 
         Returns:
@@ -422,19 +422,21 @@ class GraphReducer:
 
         Raises:
 
-        - `TypeError`: `iterations` is not an integer, or `rule` is not a string
-        - `ValueError`: `iterations` is below -1, or `rule` is not one of the two rules
+        - `TypeError`: `iterations` is not an integer, or `reduction_rule` is not a string
+        - `ValueError`: `iterations` is below -1, or `reduction_rule` is not one of the two reduction rules
         """
         if not isinstance(iterations, int):
             raise TypeError(f"iterations must be an int, not {iterations!r}")
         if iterations < -1:
             raise ValueError(f"iterations must be -1 or more, not {iterations}")
-        if not isinstance(rule, str):
-            raise TypeError(f"rule must be a str, not {rule!r}")
-        if rule not in _MARK_NODES_OF_RULE:
+        if not isinstance(reduction_rule, str):
+            raise TypeError(
+                f"reduction_rule must be a str, not {reduction_rule!r}"
+            )
+        if reduction_rule not in _MARK_NODES_OF_REDUCTION_RULE:
             raise ValueError(
-                "rule must be 'edge_difference' or 'pass_through', not"
-                f" '{rule}'"
+                "reduction_rule must be 'edge_difference' or 'pass_through',"
+                f" not '{reduction_rule}'"
             )
         self.reset_cache()
         if iterations == 0:
@@ -447,7 +449,9 @@ class GraphReducer:
         # graph reads it.
         graph = self._graph
         inverse_graph = self._inverse_graph
-        is_reduced = _MARK_NODES_OF_RULE[rule](graph, inverse_graph, iterations)
+        is_reduced = _MARK_NODES_OF_REDUCTION_RULE[reduction_rule](
+            graph, inverse_graph, iterations
+        )
         self._reduce_with(
             build_graph_reduction_from_rows(
                 [row.items() for row in graph],

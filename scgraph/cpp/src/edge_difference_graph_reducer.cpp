@@ -126,7 +126,7 @@ class NeighborSets {
         // The id of a slot is a 32-bit number, so that the record of a set stays small.
         // The two graphs hold 2^32 - 2 edges at most, so only a set that moves can pass it
         if (new_first_slot_id + record.capacity > UINT32_MAX) {
-            throw std::length_error("the graph has too many edges for the rule of the edge difference");
+            throw std::length_error("the graph has too many edges for the reduction rule of the edge difference");
         }
         slots_.resize(new_first_slot_id + record.capacity);
         std::copy_n(slots_.data() + record.first_slot_id, record.count, slots_.data() + new_first_slot_id);

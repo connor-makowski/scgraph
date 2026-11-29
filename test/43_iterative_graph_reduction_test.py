@@ -35,7 +35,7 @@ def test_reduce_iterations_python():
     assert g.reduced_graph is None
 
     # iterations = 1 -> pass 1 only
-    g.reduce(1, rule="pass_through")
+    g.reduce(1, reduction_rule="pass_through")
     assert g.reduced_graph is not None
     assert g.is_reduced[1] is True
     assert g.is_reduced[2] is True
@@ -49,11 +49,11 @@ def test_reduce_iterations_python():
     assert g.is_reduced[9] is False  # degree 3
 
     # iterations = 2 -> pass 2 reduces node 3
-    g.reduce(2, rule="pass_through")
+    g.reduce(2, reduction_rule="pass_through")
     assert g.is_reduced[3] is True
 
     # iterations = -1 -> convergence (same as 2 here)
-    g.reduce(-1, rule="pass_through")
+    g.reduce(-1, reduction_rule="pass_through")
     assert g.is_reduced[3] is True
 
     # Query works across multi-iteration reduction
@@ -140,12 +140,13 @@ def test_reduce_by_default_leaves_no_pass_through_node(graph_class):
         ] == [], graph
 
 
-# The rule of the edge difference reduces a node when the new edges between its
-# neighbors are not more than its own edges. The seven nodes have edges both
-# ways: 0-1, 0-2, 0-3, 0-4, and one edge between each pair of the nodes 1, 2, 3,
-# 5 and 6. The first pass reduces node 4: 1 * 1 - 1 = 0 new edges for 2 edges.
-# Node 0 then has three neighbors. The second pass reduces it: 3 * 3 - 3 = 6 new
-# edges for 6 edges. Each other node has four neighbors or more, so it stays.
+# The reduction rule of the edge difference reduces a node when the new edges
+# between its neighbors are not more than its own edges. The seven nodes have
+# edges both ways: 0-1, 0-2, 0-3, 0-4, and one edge between each pair of the
+# nodes 1, 2, 3, 5 and 6. The first pass reduces node 4: 1 * 1 - 1 = 0 new edges
+# for 2 edges. Node 0 then has three neighbors. The second pass reduces it:
+# 3 * 3 - 3 = 6 new edges for 6 edges. Each other node has four neighbors or
+# more, so it stays.
 @pytest.mark.parametrize(
     "iterations, reduced_ids", [(1, [4]), (-1, [0, 4])], ids=["1", "-1"]
 )
@@ -164,7 +165,7 @@ def test_edge_difference_reduces_a_node_that_adds_no_more_edges_than_it_removes(
         ]
     )
 
-    graph.reduce(iterations, rule="edge_difference")
+    graph.reduce(iterations, reduction_rule="edge_difference")
 
     assert [
         node_id for node_id in range(7) if graph.is_reduced[node_id]

@@ -65,13 +65,13 @@ void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int me
     has_reduced_graph = true;
 }
 
-void GraphReducer::reduce(int iterations, const std::string& rule) {
+void GraphReducer::reduce(int iterations, const std::string& reduction_rule) {
     if (iterations < -1) {
         throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
     }
-    const bool is_edge_difference = rule == "edge_difference";
-    if (!is_edge_difference && rule != "pass_through") {
-        throw std::invalid_argument("rule must be 'edge_difference' or 'pass_through', not '" + rule + "'");
+    const bool is_edge_difference = reduction_rule == "edge_difference";
+    if (!is_edge_difference && reduction_rule != "pass_through") {
+        throw std::invalid_argument("reduction_rule must be 'edge_difference' or 'pass_through', not '" + reduction_rule + "'");
     }
     this->reset_cache();
     if (iterations == 0) {

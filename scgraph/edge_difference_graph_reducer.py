@@ -1,13 +1,13 @@
 """
-Pure-Python version of the C++ function `mark_edge_difference_nodes`: the rule of the
-edge difference, one of the rules that `Graph.reduce` marks the nodes with. This module
-is internal. `scgraph/cpp/src/edge_difference_graph_reducer.hpp` explains the rule, its
-data and its passes, with an example. Read it first.
+Pure-Python version of the C++ function `mark_edge_difference_nodes`: the reduction rule
+of the edge difference, one of the reduction rules that `Graph.reduce` marks the nodes
+with. This module is internal. `scgraph/cpp/src/edge_difference_graph_reducer.hpp`
+explains this reduction rule, its data and its passes, with an example. Read it first.
 
-The rule marks a node when the new edges between its neighbors are not more than its
-own edges. Example: a node with edges both ways to three other nodes gets
-3 * 3 - 3 = 6 new edges for 6 edges of its own, so the rule marks it. A node with edges
-both ways to four other nodes gets 12 new edges for 8, so it stays.
+This reduction rule marks a node when the new edges between its neighbors are not more
+than its own edges. Example: a node with edges both ways to three other nodes gets
+3 * 3 - 3 = 6 new edges for 6 edges of its own, so it is marked. A node with edges both
+ways to four other nodes gets 12 new edges for 8, so it stays.
 
 Both versions look at the nodes in the same order, and the test of a node reads only
 the sizes of its two sets and the count of the nodes in both. So they give the same
@@ -25,7 +25,7 @@ def mark_edge_difference_nodes(
     iterations: int,
 ) -> list[bool]:
     """
-    Mark the nodes that the rule of the edge difference reduces.
+    Mark the nodes that the reduction rule of the edge difference reduces.
 
     Args:
         graph: For each node, the nodes that its edges go to, with their weights.

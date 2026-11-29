@@ -81,9 +81,9 @@ public:
     std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
     std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
 
-    // Marks the nodes with the reduction rule `rule` ("edge_difference" or "pass_through"),
+    // Marks the nodes with the reduction rule `reduction_rule` ("edge_difference" or "pass_through"),
     // builds a reduction for the weights of the graph as its one metric, and reads it
-    void reduce(int iterations = -1, const std::string& rule = "edge_difference");
+    void reduce(int iterations = -1, const std::string& reduction_rule = "edge_difference");
 
     // Override reset_cache to clear reduction data
     void reset_cache() override;

@@ -141,10 +141,10 @@ The search keeps several paths at each node, so it takes longer than `get_shorte
 | Argument | What it does | Default |
 |---|---|---|
 | `max_paths` | The result holds the `max_paths` Pareto paths with the smallest totals of the first metric. The search stops when it has found them | Every Pareto path |
-| `relative_tolerance` | The result leaves out a route when a returned route is within this tolerance of it in every metric. With `0.01`, each Pareto path has a returned route within 1 % of it in every metric | `0`: every Pareto path |
-| `max_labels` | A **label** is a path from the origin to one node that the search keeps. More labels than `max_labels` raise a `MemoryError`, with a note that says what to do | 10,000,000 labels |
+| `dominance_tolerance` | The result leaves out a route when a returned route is within this tolerance of it in every metric. With `0.01`, each Pareto path has a returned route within 1 % of it in every metric | `0`: every Pareto path |
+| `max_search_labels` | A **label** is a path from the origin to one node that the search keeps. More labels than `max_search_labels` raise a `MemoryError`, with a note that says what to do | 10,000,000 labels |
 
-On `europe`, each road node keeps the paths of many combinations of road, rail, sea and air. The search for a route between two neighbouring countries returns in a few seconds. A route across the continent makes more labels than the default `max_labels`, also with a `relative_tolerance`. For such a route, `max_paths` gives the fastest Pareto paths. To get them all, load the network without the roads: `GeoGraph.load_geograph("europe", node_modes=["rail", "sea", "port", "airport", "rail_terminal"])`. In `europe`, an airport joins the rest of the network by road only, so a network without the roads has no flight.
+On `europe`, each road node keeps the paths of many combinations of road, rail, sea and air. The search for a route between two neighbouring countries returns in a few seconds. A route across the continent makes more labels than the default `max_search_labels`, also with a `dominance_tolerance`. For such a route, `max_paths` gives the fastest Pareto paths. To get them all, load the network without the roads: `GeoGraph.load_geograph("europe", node_modes=["rail", "sea", "port", "airport", "rail_terminal"])`. In `europe`, an airport joins the rest of the network by road only, so a network without the roads has no flight.
 
 Each query point snaps to its closest node. The docstring of [`get_pareto_paths`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.get_pareto_paths) gives every argument.
 

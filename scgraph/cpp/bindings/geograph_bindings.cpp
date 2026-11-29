@@ -247,8 +247,8 @@ void bind_geograph(nb::module_& m) {
 
     m.def("find_pareto_paths", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                   std::vector<DoubleArray> weights_of_metrics, std::vector<int64_t> origin_node_ids,
-                                  std::vector<int64_t> destination_node_ids, int64_t max_paths, double relative_tolerance,
-                                  int64_t max_labels) {
+                                  std::vector<int64_t> destination_node_ids, int64_t max_paths, double dominance_tolerance,
+                                  int64_t max_search_labels) {
         std::vector<std::span<const double>> weights;
         for (const auto& metric : weights_of_metrics) weights.emplace_back(metric.data(), metric.shape(0));
         std::vector<ParetoPath> paths;
@@ -257,7 +257,7 @@ void bind_geograph(nb::module_& m) {
             nb::gil_scoped_release release;
             paths = find_pareto_paths({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
                                       {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)}, weights,
-                                      origin_node_ids, destination_node_ids, max_paths, relative_tolerance, max_labels);
+                                      origin_node_ids, destination_node_ids, max_paths, dominance_tolerance, max_search_labels);
         } catch (const label_limit_error& error) {
             // A MemoryError of Python, as the pure-Python kernel raises
             PyErr_SetString(PyExc_MemoryError, error.what());
@@ -265,8 +265,8 @@ void bind_geograph(nb::module_& m) {
         }
         return paths;
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
-       nb::arg("origin_node_ids"), nb::arg("destination_node_ids"), nb::kw_only(), nb::arg("max_paths"), nb::arg("relative_tolerance"),
-       nb::arg("max_labels"),
+       nb::arg("origin_node_ids"), nb::arg("destination_node_ids"), nb::kw_only(), nb::arg("max_paths"), nb::arg("dominance_tolerance"),
+       nb::arg("max_search_labels"),
        "Every Pareto path between two sets of nodes, as a list of (node ids, total of each metric); explained in "
        "scgraph/cpp/src/pareto_paths.hpp, same result as scgraph.helpers.pareto_paths.find_pareto_paths");
 

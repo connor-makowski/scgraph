@@ -29,8 +29,8 @@ def find_pareto_paths(
     destination_node_ids: list[int],
     *,
     max_paths: int,
-    relative_tolerance: float,
-    max_labels: int,
+    dominance_tolerance: float,
+    max_search_labels: int,
 ) -> list[tuple[list[int], list[float]]]:
     """
     Return every Pareto path from a node of `origin_node_ids` to a node of
@@ -49,21 +49,23 @@ def find_pareto_paths(
         destination_node_ids: The nodes where a path may end.
         max_paths: The largest count of paths to return, 0 for no limit. The
             search then stops at the paths with the smallest totals.
-        relative_tolerance: A path is not returned when a returned path has, in
-            every metric, a total at most `1 + relative_tolerance` times its own.
-        max_labels: The largest count of labels that the search makes, 0 for no
-            limit. A label is a path from an origin node to one node.
+        dominance_tolerance: A path is not returned when a returned path has,
+            in every metric, a total at most `1 + dominance_tolerance` times its
+            own.
+        max_search_labels: The largest count of labels that the search makes, 0
+            for no limit. A label is a path from an origin node to one node.
 
     Returns:
         One pair (node ids of the path, total of each metric) for each Pareto
         path, sorted by the total of the first metric, then of the next ones.
 
-    The caller checks `max_paths`, `relative_tolerance` and `max_labels`.
+    The caller checks `max_paths`, `dominance_tolerance` and
+    `max_search_labels`.
 
     Raises:
         ValueError: There are fewer than two metrics, an array has a wrong
             length or a wrong value, or a node id is not a node.
-        MemoryError: The search made more than `max_labels` labels.
+        MemoryError: The search made more than `max_search_labels` labels.
     """
     node_count = len(node_first_edge_ids) - 1
     edge_count = len(edge_destination_node_ids)
@@ -73,7 +75,7 @@ def find_pareto_paths(
         weights_of_metrics,
         [*origin_node_ids, *destination_node_ids],
     )
-    label_limit = max_labels or inf
+    label_limit = max_search_labels or inf
     # 1. The lower bound of each node in each metric
     edge_origin_node_ids = array("i")
     for node_id in range(node_count):
@@ -116,14 +118,14 @@ def find_pareto_paths(
             label_node_ids.append(node_id)
             label_predecessor_ids.append(-1)
             if len(label_node_ids) > label_limit:
-                raise MemoryError(_get_label_limit_message(max_labels))
+                raise MemoryError(_get_label_limit_message(max_search_labels))
     heapify(queue)
 
     # 3. to 5. Take the smallest key, make the label permanent, extend it
     is_destination = bytearray(node_count)
     for node_id in destination_node_ids:
         is_destination[node_id] = 1
-    tolerance_factor = 1.0 + relative_tolerance
+    tolerance_factor = 1.0 + dominance_tolerance
     # The last totals of the permanent labels of each node, by node id
     permanent_totals = {}
     found_label_ids, found_totals, paths = [], [], []
@@ -179,7 +181,7 @@ def find_pareto_paths(
             label_node_ids.append(next_node_id)
             label_predecessor_ids.append(label_id)
             if len(label_node_ids) > label_limit:
-                raise MemoryError(_get_label_limit_message(max_labels))
+                raise MemoryError(_get_label_limit_message(max_search_labels))
 
     # 6. The node ids of each path, from its predecessor labels
     for label_id, (path, _) in zip(found_label_ids, paths):
@@ -266,6 +268,9 @@ def _check_arguments(
         raise ValueError("an origin or a destination id is not a node")
 
 
-def _get_label_limit_message(max_labels: int) -> str:
+def _get_label_limit_message(max_search_labels: int) -> str:
     # The message of the C++ kernel
-    return f"the search made more than max_labels={max_labels} labels"
+    return (
+        "the search made more than"
+        f" max_search_labels={max_search_labels} labels"
+    )
