@@ -168,3 +168,9 @@ def download_file(url: str, filename: str | os.PathLike) -> None:
                         "Downloaded %.1f of %.1f MB", done / 1e6, size / 1e6
                     )
                     next_tenth = done * 10 // size + 1
+            # Some versions of urllib3 end a short answer without an error
+            received = response.raw.tell()
+            if size and received < size:
+                raise requests.ConnectionError(
+                    f"The download of {url} stopped at {received} of {size} bytes"
+                )
