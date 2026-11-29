@@ -157,6 +157,7 @@ set of met nodes for the two node modes, pass 1 would meet the way twice: each o
 nodes would be a junction, and the way would be cut at every node.
 """
 
+import difflib
 import gc
 import json
 import logging
@@ -174,7 +175,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING
 
 from scgraph.coordinates import decode_coordinate
-from scgraph.edge_classes import CLASS_IDS
+from scgraph.edge_classes import CLASS_IDS, CLASSES
 from scgraph.helpers.near_nodes import NearNodes
 from scgraph.helpers.polylines import (
     PieceArrays,
@@ -187,6 +188,7 @@ if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
 
 __all__ = [
+    "HIGHWAY_VALUES",
     "get_way_direction",
     "select_main_roads",
     "select_main_roads_with_class",
@@ -214,6 +216,36 @@ FERRY_END_KM = 2
 FERRY_CLASSES = ("ferry", "shuttle_train")
 # The classes of a load that names none: the road classes of the released networks
 DEFAULT_CLASSES = (*sorted(MAIN_ROADS), *FERRY_CLASSES)
+# The `highway` values of a way that the OpenStreetMap wiki gives for a road or a
+# path (https://wiki.openstreetmap.org/wiki/Key:highway). Each one is the name of a
+# class of roads. The values `proposed` and `construction` are roads that are planned
+# or being built. Another name is most often a typing mistake, so a load refuses it.
+HIGHWAY_VALUES = MAIN_ROADS | {
+    "secondary",
+    "secondary_link",
+    "tertiary",
+    "tertiary_link",
+    "unclassified",
+    "residential",
+    "living_street",
+    "service",
+    "pedestrian",
+    "track",
+    "bus_guideway",
+    "escape",
+    "raceway",
+    "road",
+    "busway",
+    "footway",
+    "bridleway",
+    "steps",
+    "corridor",
+    "path",
+    "via_ferrata",
+    "cycleway",
+    "proposed",
+    "construction",
+}
 
 # The values of the tag `except` that except a car. A turn restriction with one of
 # them does not hold for a car, so it is not read.
@@ -328,15 +360,84 @@ def select_rail_with_class(
     return direction, usage.get(tags.get("usage"), "rail_other")
 
 
+def resolve_classes(
+    classes: Iterable[str] | str | None,
+) -> tuple[list[str], str]:
+    """Return the names of the classes of the ways to keep, and their edge mode.
+
+    `classes` is the argument of `GeoGraph.load_from_osm`. The names come back
+    sorted, each one once. So two calls that name the same classes, in any order,
+    keep the same ways with the same class ids.
+
+    Example: `["trunk", "motorway", "trunk"]` gives `(["motorway", "trunk"], "road")`,
+    and `"rail_main"` gives `(["rail_main"], "rail")`.
+
+    Args:
+        classes: One name, several names, or None for the main roads and the vehicle
+            ferries. A name is a class of `CLASSES` or a value of `HIGHWAY_VALUES`.
+
+    Returns:
+        The sorted names, and their edge mode: `rail` for railway lines, and `road`
+        for roads and vehicle ferries.
+
+    Raises:
+        ValueError: No name is given, or a name is not a class. The names have more
+            than one edge mode, or the edge mode of the sea lanes or of the flights.
+            Every name is a class of ferries: a ferry joins two road nodes, so a load
+            of ferries alone keeps no way.
+    """
+    class_names = sorted(
+        DEFAULT_CLASSES
+        if classes is None
+        else {classes} if isinstance(classes, str) else set(classes)
+    )
+    if not class_names:
+        raise ValueError(
+            "classes is empty: name one class at least, or give no classes to "
+            "load the main roads and the vehicle ferries"
+        )
+    known_names = HIGHWAY_VALUES | CLASSES.keys()
+    unknown_names = [
+        f"'{name}'"
+        + "".join(
+            f" (did you mean '{close_name}'?)"
+            for close_name in difflib.get_close_matches(name, known_names, n=1)
+        )
+        for name in class_names
+        if name not in known_names
+    ]
+    if unknown_names:
+        raise ValueError(
+            f"classes names {', '.join(unknown_names)}: not a class of scgraph, "
+            "and not a `highway` value of a road or of a path. "
+            "`scgraph.helpers.osm.HIGHWAY_VALUES` holds these values. Give a "
+            "`select` function to keep the ways of another value"
+        )
+    edge_modes = {CLASSES.get(name, "road") for name in class_names}
+    if len(edge_modes) > 1 or not edge_modes <= {"road", "rail"}:
+        raise ValueError(
+            f"The classes {class_names} have the edge modes {sorted(edge_modes)}. "
+            "One load reads roads and ferries, or railway lines: "
+            "build_geograph('osm_region_multimodal', region=...) builds a network "
+            "with every edge mode"
+        )
+    if set(class_names) <= set(FERRY_CLASSES):
+        raise ValueError(
+            f"The classes {class_names} are vehicle ferries. A ferry joins two "
+            "road nodes: name the classes of the roads with them"
+        )
+    return class_names, edge_modes.pop()
+
+
 def build_selects_for_classes(
     class_names: Iterable[str], edge_mode: str
 ) -> tuple[Callable, Callable | None, tuple[str, ...]]:
     """Return the select functions and the tag keys that keep the ways of some classes.
 
-    The class of a road is its `highway` value, whatever the value: `residential` or
-    `service` as well as `motorway`. So no list holds the classes of the roads, and
-    the function builds their select function. A railway line and a vehicle ferry get
-    their class from `select_rail_with_class` and `select_vehicle_ferries_with_class`.
+    The class of a road is its `highway` value: `residential` or `service` as well
+    as `motorway`. So the function builds the select function of the roads from the
+    names. A railway line and a vehicle ferry get their class from
+    `select_rail_with_class` and `select_vehicle_ferries_with_class`.
 
     Example: with `["motorway", "residential"]` and the edge mode `road`, the first
     function returns `(1, "motorway")` for a motorway, `(0, "residential")` for a
@@ -346,7 +447,8 @@ def build_selects_for_classes(
     `("highway", "route")`.
 
     Args:
-        class_names: The names of the classes to keep, all of one edge mode.
+        class_names: The names of the classes to keep, as `resolve_classes` returns
+            them.
         edge_mode: The edge mode of these classes: `rail` for railway lines, and
             `road` for roads and vehicle ferries.
 
@@ -354,10 +456,6 @@ def build_selects_for_classes(
         The select function of the ways, the select function of the ferries, and the
         tag keys of the ways that reach them. The select function of the ferries is
         None when no name is a class of ferries.
-
-    Raises:
-        ValueError: Every name is a class of ferries. A ferry joins two road nodes, so
-            a load of ferries alone keeps no way.
     """
     class_names = frozenset(class_names)
 
@@ -372,11 +470,6 @@ def build_selects_for_classes(
 
     if edge_mode == "rail":
         return keep_named_classes(select_rail_with_class), None, ("railway",)
-    if class_names <= set(FERRY_CLASSES):
-        raise ValueError(
-            f"The classes {sorted(class_names)} are vehicle ferries. A ferry joins "
-            "two road nodes: name the classes of the roads with them"
-        )
 
     def select_roads(tags):
         highway = tags.get("highway")
