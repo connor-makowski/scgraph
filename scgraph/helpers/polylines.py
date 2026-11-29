@@ -250,7 +250,7 @@ class PieceArrays:
     - `directions` (int8): its direction, as in a polyline (1, -1 or 0);
     - `points` (int32 pairs) and `piece_first_shape_point_ids`: its shape points. The points of piece `i` are
       `points[2 * piece_first_shape_point_ids[i]:2 * piece_first_shape_point_ids[i + 1]]`;
-    - `class_ids` (uint8): the id of its class in `scgraph.pipelines.CLASSES`. The
+    - `class_ids` (uint8): the id of its class in the `class_ids` of `build_way_pieces`. The
       array is empty when the pieces have no class;
     - `way_ids` (int64): the id of its way in the OpenStreetMap file, or 0 for a
       piece of no way. The array is empty when the pieces do not come from ways. A
@@ -312,8 +312,8 @@ class PieceArrays:
         way_id: int | None = None,
     ) -> None:
         """Add one piece. `endpoint_coords` and `shape_points` are `[latitude, longitude]`
-        points in degrees. `class_id` is the id of the class of the piece in
-        `scgraph.pipelines.CLASSES`. It is None for pieces without a class. `way_id`
+        points in degrees. `class_id` is the id of the class of the piece in the
+        `class_ids` of `build_way_pieces`. It is None for pieces without a class. `way_id`
         is the id of the way of the piece in the OpenStreetMap file. It is None for
         pieces that do not come from ways.
         """

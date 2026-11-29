@@ -1205,12 +1205,10 @@ def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
     strait_file.write_bytes(_FILES["/strait.osm"])
     pieces = osm.build_way_pieces(
         str(strait_file),
-        {"road": {"ways": osm_region_multimodal.select_main_roads_with_class}},
+        {"road": {"ways": osm.select_main_roads_with_class}},
         ("highway", "route"),
         max_km_between_nodes=2,
-        ferry_selects={
-            "road": osm_region_multimodal.select_vehicle_ferries_with_class
-        },
+        ferry_selects={"road": osm.select_vehicle_ferries_with_class},
     )
     graph = network_assembly.build_graph_from_pieces(pieces["road"])
 
@@ -1644,7 +1642,7 @@ def test_a_railway_line_takes_its_class_from_highspeed_then_from_usage(
 ):
     tags = {"railway": "rail", **tags}
 
-    assert osm_region_multimodal.select_rail_with_class(tags) == (0, class_name)
+    assert osm.select_rail_with_class(tags) == (0, class_name)
 
 
 def test_the_edges_of_a_lane_of_a_passage_have_the_class_of_the_passage(

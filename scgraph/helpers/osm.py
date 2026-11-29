@@ -17,8 +17,8 @@ direction, it may return a pair: the direction and the name of the class of the 
 A pipeline gives its select functions as `{node mode: {kind: select}}`. A node mode is
 the kind of place where a node is, such as `road` or `rail`. The ways of one node mode
 are cut and joined together: their nodes get this node mode. A node mode has one select
-function for each kind of way. `load_from_osm` gives one select function for all its
-ways.
+function for each kind of way. `load_from_osm` gives one select function for its
+ways, and one for its ferries.
 
 `build_way_pieces` gives the pieces of the kept ways
 (`scgraph.helpers.polylines.PieceArrays`). It takes the select functions of the
@@ -28,6 +28,10 @@ attaches it to the nodes of its node mode.
 A select function may return the direction with the class of the way (docstring of
 `scgraph.pipelines`, *The classes*). Example: for a one-way trunk road,
 `select_main_roads_with_class` returns `(1, "trunk")`.
+
+The module holds the select functions of the main roads, of the vehicle ferries and
+of the railway lines. `build_selects_for_classes` chooses among them from a list of
+class names, for `load_from_osm(classes=...)`.
 
 HOW A FILE IS READ
 
@@ -161,7 +165,7 @@ import os
 from array import array
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Callable, Container, Iterator
+from collections.abc import Callable, Container, Iterable, Iterator
 from typing import NamedTuple
 from contextlib import contextmanager
 from functools import partial
@@ -170,7 +174,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING
 
 from scgraph.coordinates import decode_coordinate
-from scgraph.edge_classes import CLASS_IDS, CLASSES
+from scgraph.edge_classes import CLASS_IDS
 from scgraph.helpers.near_nodes import NearNodes
 from scgraph.helpers.polylines import (
     PieceArrays,
@@ -205,6 +209,11 @@ MAIN_ROADS = {
 MAX_KM_BETWEEN_NODES = 2
 # The farthest that an end of a ferry may be from the road node that it joins, in km
 FERRY_END_KM = 2
+
+# The `route` values of a vehicle ferry, which are also its classes
+FERRY_CLASSES = ("ferry", "shuttle_train")
+# The classes of a load that names none: the road classes of the released networks
+DEFAULT_CLASSES = (*sorted(MAIN_ROADS), *FERRY_CLASSES)
 
 # The values of the tag `except` that except a car. A turn restriction with one of
 # them does not hold for a car, so it is not read.
@@ -259,6 +268,126 @@ def select_main_roads_with_class(
     """
     direction = select_main_roads(tags)
     return None if direction is None else (direction, tags["highway"])
+
+
+def select_vehicle_ferries(tags: "osmium.osm.TagList") -> int | None:
+    """Return 0 (both ways) for a vehicle ferry, and None for any other way. A vehicle
+    ferry is a ferry, or a shuttle train that carries cars and lorries (as in the Channel
+    Tunnel), that is not closed to motor vehicles.
+    """
+    if tags.get("route") in FERRY_CLASSES and "no" not in (
+        tags.get("motor_vehicle"),
+        tags.get("motorcar"),
+    ):
+        return 0
+    return None
+
+
+def select_vehicle_ferries_with_class(
+    tags: "osmium.osm.TagList",
+) -> tuple[int, str] | None:
+    """Return the direction and the class of a vehicle ferry, and None for any other
+    way. The class is the `route` value of the way. Example: a shuttle train gives
+    `(0, "shuttle_train")`.
+    """
+    direction = select_vehicle_ferries(tags)
+    return None if direction is None else (direction, tags["route"])
+
+
+def select_rail(tags: "osmium.osm.TagList") -> int | None:
+    """Return 0 (both ways) for a railway line (`railway=rail`) that is not a siding,
+    a spur or a yard track, and None for any other way.
+    """
+    if tags.get("railway") != "rail":
+        return None
+    # Of the service tracks, only a crossover is kept: it joins the two tracks of a
+    # double line drawn track by track. Without it, one track is an island.
+    if tags.get("service") not in (None, "crossover"):
+        return None
+    # A track carries trains both ways, and the two tracks of a double line have the
+    # same km. A `oneway` tag is not followed: where no crossover lies beyond the end
+    # of a one-way track (a terminus, the edge of an extract), that end would have no
+    # return and would fall out of the strongly connected network.
+    return 0
+
+
+def select_rail_with_class(
+    tags: "osmium.osm.TagList",
+) -> tuple[int, str] | None:
+    """Return the direction and the class of a railway line, and None for any other
+    way. A line with `highspeed=yes` has the class `rail_highspeed`. Another line has
+    the class of its `usage` value: `rail_main` for `main`, `rail_branch` for `branch`,
+    and `rail_other` for any other value or none.
+    """
+    direction = select_rail(tags)
+    if direction is None:
+        return None
+    if tags.get("highspeed") == "yes":
+        return direction, "rail_highspeed"
+    usage = {"main": "rail_main", "branch": "rail_branch"}
+    return direction, usage.get(tags.get("usage"), "rail_other")
+
+
+def build_selects_for_classes(
+    class_names: Iterable[str], edge_mode: str
+) -> tuple[Callable, Callable | None, tuple[str, ...]]:
+    """Return the select functions and the tag keys that keep the ways of some classes.
+
+    The class of a road is its `highway` value, whatever the value: `residential` or
+    `service` as well as `motorway`. So no list holds the classes of the roads, and
+    the function builds their select function. A railway line and a vehicle ferry get
+    their class from `select_rail_with_class` and `select_vehicle_ferries_with_class`.
+
+    Example: with `["motorway", "residential"]` and the edge mode `road`, the first
+    function returns `(1, "motorway")` for a motorway, `(0, "residential")` for a
+    two-way residential street and None for a primary road. The second value is None,
+    and the tag keys are `("highway",)`. With `"ferry"` among the names, the second
+    function returns `(0, "ferry")` for a vehicle ferry, and the tag keys are
+    `("highway", "route")`.
+
+    Args:
+        class_names: The names of the classes to keep, all of one edge mode.
+        edge_mode: The edge mode of these classes: `rail` for railway lines, and
+            `road` for roads and vehicle ferries.
+
+    Returns:
+        The select function of the ways, the select function of the ferries, and the
+        tag keys of the ways that reach them. The select function of the ferries is
+        None when no name is a class of ferries.
+
+    Raises:
+        ValueError: Every name is a class of ferries. A ferry joins two road nodes, so
+            a load of ferries alone keeps no way.
+    """
+    class_names = frozenset(class_names)
+
+    def keep_named_classes(select_with_class):
+        def select(tags):
+            selected = select_with_class(tags)
+            if selected is None or selected[1] not in class_names:
+                return None
+            return selected
+
+        return select
+
+    if edge_mode == "rail":
+        return keep_named_classes(select_rail_with_class), None, ("railway",)
+    if class_names <= set(FERRY_CLASSES):
+        raise ValueError(
+            f"The classes {sorted(class_names)} are vehicle ferries. A ferry joins "
+            "two road nodes: name the classes of the roads with them"
+        )
+
+    def select_roads(tags):
+        highway = tags.get("highway")
+        if highway not in class_names:
+            return None
+        return get_way_direction(tags), highway
+
+    if class_names.isdisjoint(FERRY_CLASSES):
+        return select_roads, None, ("highway",)
+    select_ferries = keep_named_classes(select_vehicle_ferries_with_class)
+    return select_roads, select_ferries, ("highway", "route")
 
 
 @contextmanager
@@ -563,6 +692,7 @@ def build_way_pieces(
     optional_modes: tuple[str, ...] = (),
     shape_tolerance_meters: float | None = 50,
     ferry_selects: dict[str, Callable] | None = None,
+    class_ids: dict[str, int] | None = None,
 ) -> dict[str, PieceArrays]:
     """Read the ways of `source` that the select functions keep, and cut them into pieces.
 
@@ -576,7 +706,9 @@ def build_way_pieces(
     nodes closest its two ends, if both are within FERRY_END_KM
     (`build_ferry_edges`). A ferry joins nodes of its own node mode: the ends of the
     pieces of that node mode. A piece has the class that the select function gave to
-    its way, if it gave one. The shape of a piece is simplified to within
+    its way, if it gave one. `class_ids` gives the id of each class that a select
+    function may give, as `{name: id}`. None takes the ids of
+    `scgraph.pipelines.CLASSES`. The shape of a piece is simplified to within
     `shape_tolerance_meters`, and None keeps every shape point. With `work_dir`, the
     positions of the nodes and the pieces are kept in files of that folder, and a
     later call with the same inputs reuses them. Each step logs its counts at DEBUG.
@@ -596,6 +728,8 @@ def build_way_pieces(
                 f"selects gives ferries for the node mode {mode}. "
                 "Give the select function of the ferries in ferry_selects"
             )
+    if class_ids is None:
+        class_ids = CLASS_IDS
     # One read of the file gives the ways and the ferries, as two kinds of each node
     # mode
     selects = {mode: dict(kinds) for mode, kinds in selects.items()}
@@ -628,7 +762,7 @@ def build_way_pieces(
             "max_km_between_nodes": max_km_between_nodes,
             "shape_tolerance_meters": shape_tolerance_meters,
             # The pieces hold ids of classes of this table
-            "classes": list(CLASSES),
+            "classes": class_ids,
         }
         inputs_file = os.path.join(work_dir, "ways.inputs.json")
         try:
@@ -652,7 +786,7 @@ def build_way_pieces(
             selects,
             tag_keys,
             work_dir=work_dir,
-            class_names=CLASS_IDS,
+            class_names=class_ids,
         )
         pieces = {
             mode: PieceArrays(shape_tolerance_meters, pieces_dirs[mode])
@@ -662,7 +796,7 @@ def build_way_pieces(
         ferries = {mode: defaultdict(list) for mode in selects}
         for mode, kind, direction, class_name, vertices, way_id in ways:
             # A way without a class has no row
-            class_id = CLASS_IDS.get(class_name)
+            class_id = class_ids.get(class_name)
             if kind == "ferries":
                 ferries[mode][class_id].append((direction, vertices))
                 continue
