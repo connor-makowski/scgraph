@@ -5,7 +5,7 @@ import threading
 from array import array
 from copy import deepcopy
 import pytest
-from scgraph import PathNotFoundError
+from scgraph import NegativeCycleError, PathNotFoundError
 from scgraph.graph import Graph as PyGraph
 
 
@@ -317,6 +317,26 @@ GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
     ("cpp", "dijkstra_negative"): [NEGATIVE_WEIGHT_GRAPH],
 }
 
+# Five nodes joined to each other, both ways: both reduction rules keep them all.
+_FIVE_KEPT_NODES = [{v: 1 for v in range(5) if v != u} for u in range(5)]
+
+# Nodes 0 and 1 are reduced, and the cycle 0, 1, 0 has the length -2.
+CYCLE_OF_REDUCED_NODES = [{1: 1, 2: 2}, {0: -3}, {}]
+
+# Node 5 is reduced, and the cycle 0, 5, 0 has the length -2.
+CYCLE_THROUGH_ONE_KEPT_NODE = [
+    {**_FIVE_KEPT_NODES[0], 5: 1},
+    *_FIVE_KEPT_NODES[1:],
+    {0: -3},
+]
+
+# The cycle 0, 1, 0 has the length -2, and node 5 is reduced.
+CYCLE_THROUGH_TWO_KEPT_NODES = [
+    {**_FIVE_KEPT_NODES[0], 1: -3, 5: 1},
+    *_FIVE_KEPT_NODES[1:],
+    {0: 1},
+]
+
 # One pass of reduce(), or passes until nothing changes.
 _ITERATIONS = [1, -1]
 
@@ -530,6 +550,33 @@ def test_reduced_graph_matches_unreduced_graph(
                     assert weight + offsets == pytest.approx(
                         expected["length"]
                     ), case
+
+
+# A search of reduce() on such a cycle would lower its distances without end.
+@pytest.mark.parametrize(
+    "graph",
+    [CYCLE_OF_REDUCED_NODES, CYCLE_THROUGH_ONE_KEPT_NODE],
+    ids=["reduced nodes only", "one kept node"],
+)
+@pytest.mark.parametrize("reduction_rule", _REDUCTION_RULES)
+@_fail_instead_of_looping(seconds=20)
+def test_reduce_refuses_a_cycle_of_negative_length(
+    graph_class, graph, reduction_rule
+):
+    g = graph_class(deepcopy(graph))
+
+    with pytest.raises(NegativeCycleError):
+        g.reduce(reduction_rule=reduction_rule)
+
+
+def test_a_cycle_of_negative_length_through_two_kept_nodes_stays_after_reduce(
+    graph_class,
+):
+    g = graph_class(deepcopy(CYCLE_THROUGH_TWO_KEPT_NODES))
+    g.reduce()
+
+    with pytest.raises(NegativeCycleError):
+        g.bellman_ford(2, 3)
 
 
 # With length_only=True, tnr reads its table of distances and builds no path.

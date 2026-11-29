@@ -23,6 +23,7 @@ from math import isfinite
 from operator import add, le
 
 from scgraph.array_checks import is_sorted_from_zero
+from scgraph.errors import NegativeCycleError
 
 # The edges of a graph as rows: for each node, the pairs (node that the edge goes
 # to, weight of the edge). The weight is a number for one metric, and a tuple
@@ -224,8 +225,7 @@ def build_graph_reduction(
         edge_destination_node_ids: The node that each edge goes to (int32).
         weights_of_metrics: For each metric, one at least, the weight of each
             edge by edge id (float64). Infinity closes an edge. With one
-            metric, a weight can be negative when the graph has no cycle of
-            negative length: with such a cycle, the call may not end.
+            metric, a weight can be negative.
         node_is_reduced: One mark for each node: 1 for a node that a reduction
             rule marked, 0 for a kept node.
 
@@ -236,6 +236,8 @@ def build_graph_reduction(
         ValueError: There is no metric, an array has a wrong length, an edge
             goes to a node that is not in the graph, or a weight is negative
             with several metrics.
+        NegativeCycleError: A search met a cycle of negative length. The nodes
+            of such a cycle are all reduced, or all reduced but one.
     """
     node_count = len(node_is_reduced)
     edge_count = len(edge_destination_node_ids)
@@ -447,7 +449,9 @@ def _search_with_one_metric(
     # Dijkstra's algorithm from each kept node, in ascending node id. A search
     # goes through reduced nodes and stops at kept nodes. Each node that it
     # reaches gets one record in its row: the kept node of the search, the
-    # nearest hidden node or -1, and the weight.
+    # nearest hidden node or -1, and the weight. Before the search gives a
+    # smaller distance to a node that it has taken, it checks that this does
+    # not close a cycle of negative length.
     for kept_node_id, is_reduced in enumerate(node_is_reduced):
         if is_reduced:
             continue
@@ -473,13 +477,46 @@ def _search_with_one_metric(
                     continue
             for next_node_id, weight in searched_rows[node_id]:
                 next_distance = distance + weight
-                if (
-                    next_node_id not in best_distances
-                    or next_distance < best_distances[next_node_id]
-                ):
+                best_distance = best_distances.get(next_node_id)
+                if best_distance is None or next_distance < best_distance:
+                    if best_distance is not None:
+                        # The search has taken the node when it is the kept
+                        # node, or when its row ends with a record of this
+                        # search
+                        next_row = rows[next_node_id]
+                        if next_node_id == kept_node_id or (
+                            next_row and next_row[-3] == kept_node_id
+                        ):
+                            _check_route_has_no_negative_cycle(
+                                previous_node_ids,
+                                node_id,
+                                next_node_id,
+                                kept_node_id,
+                            )
                     best_distances[next_node_id] = next_distance
                     previous_node_ids[next_node_id] = node_id
                     heappush(queue, (next_distance, next_node_id))
+
+
+def _check_route_has_no_negative_cycle(
+    previous_node_ids: dict[int, int],
+    node_id: int,
+    improved_node_id: int,
+    kept_node_id: int,
+) -> None:
+    # Raises NegativeCycleError when the route of `node_id` in the current
+    # search goes through `improved_node_id`: this route and the edge that
+    # improves the node are then a cycle of negative length. The C++ kernel
+    # explains it with an example (check_route_has_no_negative_cycle).
+    while True:
+        if node_id == improved_node_id:
+            raise NegativeCycleError(
+                "reduce() found a cycle of negative length at node"
+                f" {improved_node_id}"
+            )
+        if node_id == kept_node_id:
+            return
+        node_id = previous_node_ids[node_id]
 
 
 def _search_with_labels(

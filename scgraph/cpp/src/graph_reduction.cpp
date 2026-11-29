@@ -8,6 +8,7 @@
 #include <utility>
 #include "csr_graph.hpp"
 #include "graph_reduction.hpp"
+#include "graph_utils.hpp"
 
 namespace {
 
@@ -184,7 +185,8 @@ public:
 
 // What the searches with one metric know of a node. For the current search: its best
 // distance, the node before it on its route, and its record, or -1 before the search takes the
-// node. These three values belong to the current search when last_search_id is the id of this
+// node. The kept node of the search has no record: its value is -2, so that it counts as
+// taken. These three values belong to the current search when last_search_id is the id of this
 // search, so nothing is reset between two searches. For all the searches: the count of records
 // of the row of the node. The values of a node are side by side: a search reads them together.
 struct NodeSearchState {
@@ -206,13 +208,38 @@ struct OwnedArrays {
     OwnedReducedGraph reduced_graph, reduced_inverse_graph;
 };
 
+// Throws NegativeCycleException when the route of `node_id` in the current search goes through
+// `improved_node_id`. The search calls it when the edge from `node_id` gives a smaller distance
+// to a node that it has already taken: the route from the improved node to `node_id`, and this
+// edge, are then a cycle, and the smaller distance says that its length is negative.
+// Example: the edges 1 -> 2 of weight 1, 2 -> 3 of weight 1 and 3 -> 2 of weight -2, on the
+// search from the kept node 1. The search takes node 2 at 1, then node 3 at 2. The edge from
+// node 3 gives node 2 the distance 0. The route of node 3 is 1, 2, 3: it goes through node 2.
+void check_route_has_no_negative_cycle(const NodeSearchState* nodes, int32_t node_id,
+                                       int32_t improved_node_id, int32_t kept_node_id) {
+    while (true) {
+        if (node_id == improved_node_id) {
+            throw NegativeCycleException("reduce() found a cycle of negative length at node " +
+                                         std::to_string(improved_node_id));
+        }
+        if (node_id == kept_node_id) {
+            return;
+        }
+        node_id = nodes[node_id].previous_node_id;
+    }
+}
+
 // Runs one Dijkstra search from each kept node on `searched_edges`, in ascending node id, for
 // a graph with one metric. A search goes through reduced nodes and stops at kept nodes. Each
 // node that it reaches gets one record: an edge to the kept node of the search.
-// A weight can be negative, when the graph has no cycle of negative length. A search can then
-// take a node again, with a smaller distance. It replaces the record of the node, so a row
-// still holds one edge to each kept node. With weights that are not negative, a search takes
-// a node once.
+// A weight can be negative. A search can then take a node again, with a smaller distance. It
+// replaces the record of the node, so a row still holds one edge to each kept node. Before it
+// gives a smaller distance to a node that it has taken, the search checks that this does not
+// close a cycle (check_route_has_no_negative_cycle). So the nodes before each node always form
+// a route with no node twice, and no distance can decrease without end. This gives no limit
+// to the time: with some negative weights, a search takes a node many times, as any Dijkstra
+// search that takes nodes again. With weights that are not negative, a search takes a node
+// once, and it never calls the check.
 // Example, with the hours of the example of graph_reduction.hpp, on the edges reversed: the
 // search from node 1 reaches node 2 at 0.5, node 3 at 1 and node 0 at 1 through node 2. It
 // adds an edge to node 1 to the rows of nodes 2, 0, 3 and 4, in this order.
@@ -237,6 +264,7 @@ void search_from_kept_nodes_with_one_metric(const GraphEdgeArrays& searched_edge
         records.start_search(kept_node_id);
         nodes[kept_node_id].last_search_id = kept_node_id;
         nodes[kept_node_id].best_distance = 0.0;
+        nodes[kept_node_id].record_id = -2;
         queue.push({0.0, kept_node_id});
 
         while (!queue.empty()) {
@@ -267,6 +295,9 @@ void search_from_kept_nodes_with_one_metric(const GraphEdgeArrays& searched_edge
                     if (next_node.last_search_id != kept_node_id) {
                         next_node.last_search_id = kept_node_id;
                         next_node.record_id = -1;
+                    } else if (next_node.record_id != -1) [[unlikely]] {
+                        check_route_has_no_negative_cycle(nodes, node_id, edge_destination_node_ids[edge_id],
+                                                          kept_node_id);
                     }
                     next_node.best_distance = next_distance;
                     next_node.previous_node_id = node_id;

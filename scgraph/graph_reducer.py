@@ -397,7 +397,8 @@ class GraphReducer:
           self.reduced_inverse_graph_connections, self.reduced_node_chain_ids, and self.is_reduced.
         - With the C++ extension, a weight can be negative. `bellman_ford` and `dijkstra_negative` then return a shortest path, as before `reduce()`.
         - In pure Python, the weights must not be negative. With a negative weight, a search after `reduce()` can raise an error or return a wrong length.
-        - The graph must have no cycle of negative length. With such a cycle, `reduce()` may not end, in both builds.
+        - `reduce()` raises `NegativeCycleError` when one of its searches meets a cycle of negative length, in both builds. The nodes of such a cycle are all hidden, or all hidden but one.
+        - `reduce()` does not look for every cycle of negative length. A cycle through two kept nodes or more stays in the reduced graph, and `bellman_ford` raises `NegativeCycleError` on it, as before `reduce()`.
         - The other searches need weights that are not negative, with or without `reduce()`.
 
         Optional Arguments:
@@ -424,6 +425,7 @@ class GraphReducer:
 
         - `TypeError`: `iterations` is not an integer, or `reduction_rule` is not a string
         - `ValueError`: `iterations` is below -1, or `reduction_rule` is not one of the two reduction rules
+        - `NegativeCycleError`: A search of `reduce()` met a cycle of negative length
         """
         if not isinstance(iterations, int):
             raise TypeError(f"iterations must be an int, not {iterations!r}")

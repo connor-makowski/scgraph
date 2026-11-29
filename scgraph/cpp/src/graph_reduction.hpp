@@ -91,10 +91,13 @@
 //      label when a label taken before at the same node dominates it. Otherwise the label
 //      is "permanent": the row of its node gets one edge, and the search extends the label
 //      along each edge that enters a reduced node. With one metric this is Dijkstra's
-//      algorithm, and it has its own loop. This loop also accepts negative weights, when the
-//      graph has no cycle of negative length: a node that it takes again, with a smaller
-//      weight, keeps one edge, with the new weight and the new nearest hidden node. On a
-//      graph with a cycle of negative length, a search may not end.
+//      algorithm, and it has its own loop. This loop also accepts negative weights: a node
+//      that it takes again, with a smaller weight, keeps one edge, with the new weight and
+//      the new nearest hidden node. The loop throws NegativeCycleException when a search
+//      finds a cycle of negative length. Example: with one more edge from node 1 to node 3
+//      of -4 hours, the search from node 1 takes node 3 at 1 hour, by the edge from node 3
+//      to node 1. The new edge then gives node 1 the distance -3. Node 1 is the kept node
+//      of the search, at 0: the cycle 1, 3, 1 has the length -3.
 //   3. Build reduced_inverse_graph in the same way, with searches that follow the edges
 //      forwards.
 //   4. Sort the edges of each reduced graph by row with a counting sort, which keeps the
@@ -123,6 +126,14 @@
 //     and a search by one metric finds the lengths of the original graph. Example: by the
 //     hours, the best edge from node 0 to node 1 is edge 0, with 1 hour. By the kg, it is
 //     edge 1, with 3 kg.
+//   - With one metric and a negative weight, a search gives a node that it has taken a
+//     smaller distance only when the route of the node that improves it does not go through
+//     it. Otherwise this route and the improving edge are a cycle of negative length, and the
+//     search throws. So the nodes before each node always form a route with no node twice,
+//     each distance is at least the length of such a route, and the search ends. A search
+//     does not go through a kept node, so it does not see a cycle through two kept nodes: the
+//     cycle stays in the reduced graph, as it is in the original graph. It does not see a
+//     cycle that no search reaches either.
 //   - A weight is the sum of the weights of the edges of the route, added from the kept
 //     node of the search. The C++ kernel and the pure-Python kernel add in the same order,
 //     so they give the same weights to the last bit.
@@ -169,10 +180,11 @@ struct GraphEdgeArrays {
 };
 
 // Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a
-// reduced node. Infinity closes an edge. With one metric, a weight can be negative when the
-// graph has no cycle of negative length: with such a cycle, the call may not end. Throws
+// reduced node. Infinity closes an edge. With one metric, a weight can be negative. Throws
 // std::invalid_argument for no metric, for an array of a wrong length, for an edge to a node
-// that is not in the graph, and for a negative weight with several metrics.
+// that is not in the graph, and for a negative weight with several metrics. Throws
+// NegativeCycleException (graph_utils.hpp) when a search meets a cycle of negative length. The
+// nodes of such a cycle are all reduced, or all reduced but one.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       std::span<const uint8_t> node_is_reduced);
 
