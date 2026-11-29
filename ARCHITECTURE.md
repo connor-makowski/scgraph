@@ -335,7 +335,7 @@ flowchart TD
 
 `graph.reduce(iterations=-1)` reduces a `Graph` in memory:
 
-1. **Find the pass-through nodes**: the docstring of `scgraph/graph_reducer.py` gives the rule, with examples.
+1. **Find the pass-through nodes**: the docstring of `scgraph/pass_through_graph_reducer.py` gives the rule, with examples.
 2. **Group them into chains**: `reduced_node_chain_ids` gives the chain of each node.
 3. **Connect the boundaries**: A boundary node is a kept node at the end of a chain. The reducer adds one contracted edge between the two boundary nodes of a chain. It also records the distance from each node of the chain to its boundary nodes.
 4. **Answer a query (`run_with_reduced`)**:
