@@ -191,9 +191,9 @@ class _Source(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def _local_server():
+def _local_server(handler=_Source):
     """Serve the sources from a local server, and give its base URL."""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Source)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
     ).start()
@@ -496,6 +496,29 @@ def test_a_failed_download_leaves_the_cached_network_and_says_how_to_load_it(
         "eurostat_sea_lanes", cache_dir=tmp_path, local_files_only=True
     )
     assert len(cached.nodes) == 4
+
+
+def test_a_download_that_stops_leaves_no_file_at_its_name(tmp_path):
+    class StoppedDownload(BaseHTTPRequestHandler):
+        """A server that announces 100 bytes, sends 10 and closes the connection."""
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"0123456789")
+
+        def log_message(self, *args):
+            pass
+
+    with (
+        _local_server(StoppedDownload) as url,
+        pytest.raises(requests.RequestException),
+    ):
+        pipelines.download_file(f"{url}/roads.osm", tmp_path / "roads.osm")
+
+    # A later run that finds `roads.osm` would read the start of a file
+    assert list(tmp_path.iterdir()) == []
 
 
 def _lines_pipeline(source, build=eurostat_sea_lanes.build, expected_km=2.22):
