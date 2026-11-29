@@ -16,8 +16,9 @@ WHAT THE NETWORK HOLDS
   restrictions are read. `scgraph/turn_restrictions.py` explains how a network
   follows them: a junction may have several nodes at the same point, with the same
   id.
-- Vehicle ferries. A vehicle ferry joins two road nodes, both ways, with the length
-  of its route. The pipeline reads as a ferry each way tagged `route=ferry` or
+- Vehicle ferries. A vehicle ferry joins two road nodes, both ways. Its edge has the
+  length of its route, and of the straight line from each end of the route to its
+  road node. The pipeline reads as a ferry each way tagged `route=ferry` or
   `route=shuttle_train` (a train that carries cars and lorries, as in the Channel
   Tunnel). It leaves out a ferry closed to motor vehicles (`motor_vehicle=no` or
   `motorcar=no`). Each end of a ferry joins the closest road node, if that node is

@@ -883,9 +883,15 @@ def build_ferry_edges(
     `ferries`, `ends` and `shapes` are the graph of the ferries, as
     `build_graph_from_polylines` returns it. `closest(point)` returns `(km, road node)`
     for an end of a ferry. An edge is kept when both its ends are within FERRY_END_KM of
-    a road node, and these two road nodes differ. `u` and `v` are these road nodes. `km`
-    is the length of the ferry route. `shape` starts and ends with the ends of the
-    ferry, unless they are the road nodes themselves.
+    a road node, and these two road nodes differ. `u` and `v` are these road nodes.
+    `shape` starts and ends with the ends of the ferry, unless they are the road nodes
+    themselves. `km` is the length of this drawing, from `u` to `v`: the ferry route,
+    and the straight line from each of its ends to its road node. So the edge is never
+    shorter than the straight line between its two nodes, which the heuristics of an A*
+    search rely on.
+
+    Example: a ferry route of 5 km starts 0.6 km from the road node `u` and ends at the
+    road node `v`. Its edge has 5.6 km.
     """
     road = [closest(end) for end in ends]
     for a, row in enumerate(ferries):
@@ -893,7 +899,7 @@ def build_ferry_edges(
             (to_u, u), (to_v, v) = road[a], road[b]
             if u != v and max(to_u, to_v) <= FERRY_END_KM:
                 shape = [ends[a]] * (to_u > 0) + shapes[a].get(b, [])
-                yield u, v, km, shape + [ends[b]] * (to_v > 0)
+                yield u, v, to_u + km + to_v, shape + [ends[b]] * (to_v > 0)
 
 
 def _split_at_unlocated_nodes(way_nodes):

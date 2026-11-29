@@ -1182,13 +1182,12 @@ def test_a_car_ferry_joins_the_road_nodes_closest_its_two_ends(strait_network):
     shapes = _by_osm_ids(strait_network, strait_network.intermediate_nodes)
 
     # From node 1: road 1 to node 2, then ferry 3. The ferry counts for the
-    # length of its own route, from node 10 to node 3. A build that kept
-    # ferry 4, 5 or 6 by mistake would give another length. Ferry 4 is closed
-    # to cars, and ferry 5 starts far from any road: both are shorter than
-    # ferry 3. Ferry 6 is longer than road 1, which joins the same nodes.
-    assert edges[(1, 3)] == pytest.approx(
-        _strait_km(1, 2) + _strait_km(10, 11, 3)
-    )
+    # length of its drawing: the straight line from node 2 to node 10, then
+    # its route to node 3. A build that kept ferry 4, 5 or 6 by mistake would
+    # give another length. Ferry 4 is closed to cars, and ferry 5 starts far
+    # from any road: both are shorter than ferry 3. Ferry 6 is longer than
+    # road 1, which joins the same nodes.
+    assert edges[(1, 3)] == pytest.approx(_strait_km(1, 2, 10, 11, 3))
     # After node 2, the drawing goes to the start of ferry 3, then along it.
     assert shapes[(1, 3)] == [list(_STRAIT_NODES[node]) for node in (2, 10, 11)]
 
@@ -1199,8 +1198,9 @@ def test_a_ferry_that_starts_inside_a_road_cuts_the_road_at_that_node(
     edges = _by_osm_ids(strait_network, strait_network.graph_object.graph)
 
     # Node 5 is a middle point of road 2 and the start of ferry 7. The ferry
-    # joins it to node 1, the road node closest its other end.
-    assert edges[(5, 1)] == pytest.approx(_strait_km(5, 50))
+    # joins it to node 1, the road node closest its other end: its drawing
+    # ends with the straight line from node 50 to node 1.
+    assert edges[(5, 1)] == pytest.approx(_strait_km(5, 50, 1))
     assert edges[(3, 5)] == pytest.approx(_strait_km(3, 5))
 
 

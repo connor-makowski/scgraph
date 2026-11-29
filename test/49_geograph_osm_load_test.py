@@ -396,6 +396,48 @@ def test_a_vehicle_ferry_joins_the_two_roads_at_its_ends(tmp_path, classes):
     }
 
 
+def test_the_edge_of_a_ferry_is_as_long_as_its_drawing_between_two_road_nodes(
+    tmp_path,
+):
+    # A road on each bank, from node 1 to node 2 and from node 5 to node 6. The
+    # ferry runs from node 3 to node 4, each 1.1 km from its road. All the
+    # nodes are on one line.
+    crossing_file = tmp_path / "ferry_off_the_roads.osm"
+    crossing_file.write_text("""<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+<node id="1" version="1" lat="0.0" lon="0.0"/>
+<node id="2" version="1" lat="0.0" lon="0.01"/>
+<node id="3" version="1" lat="0.0" lon="0.02"/>
+<node id="4" version="1" lat="0.0" lon="0.03"/>
+<node id="5" version="1" lat="0.0" lon="0.04"/>
+<node id="6" version="1" lat="0.0" lon="0.05"/>
+<way id="1" version="1">
+<nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/>
+</way>
+<way id="2" version="1">
+<nd ref="3"/><nd ref="4"/><tag k="route" v="ferry"/>
+</way>
+<way id="3" version="1">
+<nd ref="5"/><nd ref="6"/><tag k="highway" v="primary"/>
+</way>
+</osm>""")
+
+    network = GeoGraph.load_from_osm(crossing_file)
+
+    osm_id = list(network.external_node_ids)
+    ferry_km = {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): edge[
+            "length"
+        ]
+        for edge in network.get_edges(edge_class="ferry")
+    }
+    # The ferry joins nodes 2 and 5. Its drawing goes 2, 3, 4, 5 on one line, so
+    # it is as long as the straight line from node 2 to node 5. A search that
+    # trusts straight lines, such as A*, then stays exact.
+    from_2_to_5 = pytest.approx(great_circle_km((0.0, 0.01), (0.0, 0.04)))
+    assert ferry_km == {(2, 5): from_2_to_5, (5, 2): from_2_to_5}
+
+
 def test_classes_of_roads_and_of_railway_lines_together_are_refused(osm_file):
     with pytest.raises(ValueError, match="build_geograph"):
         GeoGraph.load_from_osm(osm_file, classes=["primary", "rail_main"])
