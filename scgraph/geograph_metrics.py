@@ -1,12 +1,88 @@
-"""The metrics of a `GeoGraph`.
+"""The metrics of a `GeoGraph`, and the reduction that the graphs of its metrics read.
 
 This module is internal. `GeoGraphMetrics` is the mixin of `GeoGraph` that creates, reads and
 removes the metrics, and builds the graph that a search by a metric runs on. It reads the
 arrays of the edges with the methods of `GeoGraphEdges`: a mixin calls a method of another
 mixin through `self`.
+
+THE REDUCTION OF A GEOGRAPH
+
+What it answers. A geograph has one `Graph` for each metric. After `reduce()`, each of these
+graphs searches a reduced graph. One reduction serves all of them. The kernel
+`build_graph_reduction` builds it once for a list of metrics, and the graph of each metric
+reads it with the weights of its metric (`Graph._reduce_with`).
+`scgraph/cpp/src/graph_reduction.hpp` explains the reduction: a row of a reduced graph holds,
+for a node and a kept node, every route that no other route dominates.
+
+The words. A "plain sum" is a metric that `create_metric` made with `weighted_sum_of` and
+without `edge_weights`, while each metric that it names keeps the weights that it had when the
+sum was created. The record of a plain sum holds its coefficients in `plain_sum_of`. The
+other metrics are the "metrics of the reduction": the kernel gets their weights.
+
+How the data is stored. The geograph owns two attributes:
+- `_reduction`: the reduction that the kernel built, or None. Its metrics are `length` first,
+  then the metrics of the reduction, in the order of `metrics`. The id of a metric in the
+  reduction is its position in this list.
+- `_reduction_metrics`: the records of the metrics of `_reduction` after `length`. The record
+  `_reduction_metrics[k]` has the metric id k + 1.
+`graph_object` reads `_reduction` with the metric id 0. The graph of a metric of the reduction
+reads it with the id of its metric. The graph of a plain sum reads a reduction of its own.
+This reduction reads the arrays of `_reduction` in place, and adds one array of weights for
+each reduced graph. The weight of an edge in it is the same sum of the weights of the edge
+in the metrics that the sum names.
+
+Example, with the routes of `scgraph/cpp/src/graph_reduction.hpp`. A geograph has the metrics
+`hours`, `kg` and `score`, a plain sum with `weighted_sum_of={"hours": 1, "kg": 1}`. The
+metrics of the reduction are `length`, `hours` and `kg`, with the ids 0, 1 and 2. Three routes
+join node 0 to the kept node 1: (10 km, 1 hour, 5 kg), (12 km, 2 hours, 3 kg) and (14 km,
+3 hours, 4 kg). The row of node 0 holds the first two, because the second one dominates the
+third in the three metrics, and neither of the first two dominates the other. Their scores are
+6 and 5, so a search by the score takes the second edge.
+
+How a run goes.
+1. `reduce()` marks the nodes with the reduction rule. With `length` alone, it calls
+   `graph_object.reduce()`, which marks the nodes and builds a reduction of one metric. With
+   other metrics, `graph_object._mark_reduced_nodes` gives the marks, and the kernel runs once
+   with the weights of each metric of the reduction.
+2. Every query gets its graph from `get_graph_object`, which first calls `_read_reduction`.
+   The reduction fits while `graph_object` reads `_reduction` and the metrics of the
+   reduction are the records of `_reduction_metrics`. A metric that is created, created again
+   or removed changes this list. The next query then builds the reduction again, with the
+   marks of the reduction that `graph_object` reads: no reduction rule runs. Two reasons:
+   - One build serves several changes: a user who creates three metrics pays one build.
+   - The paths of a query depend on the metrics that the geograph has, not on the order of
+     the calls that made them.
+3. A build drops the graph of each metric, so that no graph keeps the replaced reduction
+   alive. `get_graph_object` builds the graph of a metric again at its next query, and this
+   graph reads the new reduction. A build also empties the caches of `graph_object`
+   (`reset_cache`): its trees and its hierarchies were built on the replaced reduction.
+4. A plain sum changes nothing in this list. Creating one replaces its record, and the graph
+   of the new record reads the arrays of `_reduction` with the weights of the sum. No search
+   runs: the weights of the sum take one pass over the arrays of the reduction.
+5. The geograph is reduced when `graph_object` is reduced. When `graph_object` reads no
+   reduction (after `graph_object.reset_cache()` or an edit), the geograph drops
+   `_reduction`. When it reads a reduction that is not `_reduction` (after
+   `graph_object.reduce()`), two cases follow. With `length` and plain sums only, the
+   geograph takes that reduction as its own and builds nothing. With other metrics, it builds
+   its reduction from the marks of that one.
+6. A build that fails leaves the geograph not reduced, because the replaced reduction was
+   released before the kernel ran: the two reductions are never in memory together. The error
+   gets a note that says so, and the next query runs on the graph that is not reduced.
+
+Why the result is right. The kernel keeps every route that no other route dominates in the
+metrics of the reduction. A shortest route of one of these metrics is such a route, or has the
+weight of such a route in this metric. So the graph of each metric finds the lengths of the
+graph that is not reduced. A route that dominates another one is not above it in any metric,
+so its weighted sum with coefficients above zero is not above either. So a route with the
+smallest weighted sum is an edge of the reduction, or has the weights of an edge of the
+reduction: the arrays of the reduction are enough for a plain sum.
+A sum that is not plain has weights that are no sum of the weights of the reduction: the kernel
+gets its weights, as for any other metric.
 """
 
 from dataclasses import replace
+from operator import is_
+from scgraph.step_logs import log_step
 from scgraph.utils import check_units, get_units_per_km
 from scgraph.metrics import (
     Metric,
@@ -19,6 +95,7 @@ from scgraph.metrics import (
     check_weights,
 )
 from scgraph import network_file
+import logging
 import warnings
 import re
 from array import array
@@ -26,9 +103,25 @@ from collections.abc import Callable
 from scgraph import Graph
 
 try:
-    from scgraph.cpp import compute_weights_from_km
+    from scgraph.cpp import (
+        GraphReduction,
+        build_graph_reduction,
+        compute_weighted_sum,
+        compute_weights_from_km,
+        find_largest_and_median_finite_weight,
+    )
 except ImportError:
-    from scgraph.helpers.metric_weights import compute_weights_from_km
+    from scgraph.helpers.graph_reduction import (
+        GraphReduction,
+        build_graph_reduction,
+        find_largest_and_median_finite_weight,
+    )
+    from scgraph.helpers.metric_weights import (
+        compute_weighted_sum,
+        compute_weights_from_km,
+    )
+
+logger = logging.getLogger(__name__)
 
 
 class GeoGraphMetrics:
@@ -36,7 +129,9 @@ class GeoGraphMetrics:
 
     def _remove_metrics(self) -> None:
         # Remove every metric other than `length`, at an edit of the network, and
-        # warn with their names.
+        # warn with their names. The edit dropped the reduction of
+        # `graph_object`, so the geograph drops its own reduction too.
+        self._drop_reduction()
         if self._metrics:
             warnings.warn(
                 "An edit of the network removed its metrics "
@@ -139,6 +234,7 @@ class GeoGraphMetrics:
         - Create a metric: one weight for each edge, under a name. `get_shortest_path(metric=name)` then finds the route with the smallest total of these weights
         - Every optional argument is None by default. A call gives exactly one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`. A weight is a number of zero or more. None in place of a weight closes its edges: no route by this metric takes them. An edge mode is the kind of transport of an edge: `road`, `rail`, `sea` or `air`
         - The weights are computed at the call. A metric of the same name is replaced, and no other metric changes. An edit of the network removes the metric (see `add_edge`)
+        - On a reduced geograph, the next query builds the reduction again for the new metric, unless it is a weighted sum of metrics (see `reduce`)
         - Example: `geograph.create_metric("hours", weight_per_km={"road": 1 / 60, "rail": 1 / 40}, off_graph_weight_per_km=1 / 30, class_weight_per_km={"motorway": 1 / 90}, weight_at_hub={"rail_terminal": {"rail": 4}}, units="h")`
 
         Required Arguments:
@@ -220,7 +316,20 @@ class GeoGraphMetrics:
             description,
             weights,
             parse_off_graph_weight_per_km(name, off_graph_weight_per_km),
+            plain_sum_of=(
+                None
+                if weighted_sum_of is None or edge_weights
+                else dict(weighted_sum_of)
+            ),
         )
+        # A sum keeps its weights when a metric that it names is created
+        # again, so it is no longer a plain sum
+        for metric_record in self._metrics.values():
+            if (
+                metric_record.plain_sum_of
+                and name in metric_record.plain_sum_of
+            ):
+                metric_record.plain_sum_of = None
 
     def _check_metric_name(self, name: str) -> None:
         """Raise a ValueError when `name` cannot name a metric: small letters,
@@ -358,13 +467,23 @@ class GeoGraphMetrics:
         """
         self._read_metric(metric)
         del self._metrics[metric]
+        # A sum keeps its weights when a metric that it names is removed, so it
+        # is no longer a plain sum
+        for metric_record in self._metrics.values():
+            if (
+                metric_record.plain_sum_of
+                and metric in metric_record.plain_sum_of
+            ):
+                metric_record.plain_sum_of = None
 
     def get_graph_object(self, metric: str | None = None) -> Graph:
         """
         Function:
 
         - Get the `Graph` that a search by a metric runs on: the edges of the geograph, with the weights of the metric. A search called on it returns the total of the metric under the key `length`
-        - For `length`, it is `graph_object`. For another metric, the graph is built at the first call and kept until the metric is created again or removed. It is reduced when `graph_object` is reduced (see `reduce`)
+        - For `length`, it is `graph_object`. For another metric, the graph is built at the first call and kept until the metric is created again or removed
+        - On a reduced geograph (see `reduce`), the graph reads the reduction of the geograph. When a metric was created, created again or removed since the reduction was built, this call first builds the reduction again for the metrics of the geograph, which takes about the time of `reduce` with these metrics.
+        - The graph of a metric is also replaced when the reduction is built again or dropped: at `reduce`, at an edit, at `graph_object.reset_cache()`, and when another metric changes. A graph that the caller kept still reads the replaced reduction and keeps it in memory: call `get_graph_object` again after such a change. A new metric made with `weighted_sum_of` needs no new reduction, unless it has `edge_weights` or a metric that it names was created again or removed
         - Example: `geograph.get_graph_object("hours").dijkstra(origin_id=0, destination_id=2)`
 
         Optional Arguments:
@@ -374,6 +493,7 @@ class GeoGraphMetrics:
         if metric is None:
             metric = self.default_metric
         metric_record = self._read_metric(metric)
+        reduction = self._read_reduction()
         if metric_record.graph_object is None:
             node_first_edge_ids, edge_destination_node_ids, _ = (
                 self._read_edge_arrays()
@@ -385,14 +505,223 @@ class GeoGraphMetrics:
                 metric_record.weights,
                 copy=False,
             )
-            if self.graph_object.is_reduced is not None:
-                graph.reduce(
-                    (
-                        -1
-                        if self._reduce_iterations is None
-                        else self._reduce_iterations
-                    ),
-                    self._reduction_rule,
+            if reduction is not None and metric_record.plain_sum_of is None:
+                graph._reduce_with(
+                    reduction, self._find_reduction_metric_id(metric_record)
+                )
+            elif reduction is not None:
+                graph._reduce_with(
+                    self._build_reduction_of_sum(reduction, metric_record), 0
                 )
             metric_record.graph_object = graph
         return metric_record.graph_object
+
+    def _list_reduction_metrics(self) -> list[Metric]:
+        # The records of the metrics of the reduction after `length`: the
+        # metrics that are not plain sums, in the order of `metrics`
+        return [
+            metric_record
+            for metric_record in self._read_metrics().values()
+            if metric_record.plain_sum_of is None
+        ]
+
+    def _find_reduction_metric_id(self, metric_record: Metric) -> int:
+        # The id of a metric of the reduction: 0 for `length`, then 1 for the
+        # first record of `_reduction_metrics`, and so on
+        if metric_record.name == "length":
+            return 0
+        for metric_id, reduction_metric in enumerate(
+            self._reduction_metrics, start=1
+        ):
+            if reduction_metric is metric_record:
+                return metric_id
+        raise ValueError(
+            f"{metric_record.name!r} is no metric of the reduction"
+        )
+
+    def _drop_reduction(self) -> None:
+        # Drop the reduction of the geograph and the graph of each metric, which
+        # may read it. `get_graph_object` builds a graph again at its next call.
+        self._reduction = None
+        self._reduction_metrics = []
+        for metric_record in self._metrics.values():
+            metric_record.graph_object = None
+
+    def _build_reduction(
+        self, node_is_reduced: bytes, metric_records: list[Metric]
+    ) -> "GraphReduction":
+        # Build the reduction for `length` and the metrics of `metric_records`,
+        # from the marks of a reduction rule (one byte for each node, 1 for a
+        # reduced node), and make `graph_object` read it. The reduction that
+        # `graph_object` read is released before the kernel runs, so that the
+        # two reductions are never in memory together.
+        self._drop_reduction()
+        self.graph_object.reset_cache()
+        node_first_edge_ids, edge_destination_node_ids, lengths = (
+            self._read_edge_arrays()
+        )
+        try:
+            reduction = build_graph_reduction(
+                node_first_edge_ids,
+                edge_destination_node_ids,
+                [
+                    lengths,
+                    *(
+                        metric_record.weights
+                        for metric_record in metric_records
+                    ),
+                ],
+                node_is_reduced,
+            )
+        except Exception as error:
+            # The geograph and `graph_object` read no reduction now: the next
+            # query runs on the graph that is not reduced
+            error.add_note(
+                "The reduction could not be built for the metrics of the "
+                "geograph, so the geograph is no longer reduced."
+            )
+            raise
+        self.graph_object._reduce_with(reduction, 0)
+        self._reduction = reduction
+        self._reduction_metrics = metric_records
+        return reduction
+
+    def _read_reduction(self) -> "GraphReduction | None":
+        # Return the reduction of the geograph, or None when `graph_object` is
+        # not reduced. The reduction is built again when it does not fit the
+        # metrics of the geograph (steps 2, 5 and 6 of the module docstring).
+        graph_reduction = self.graph_object._reduction
+        if graph_reduction is None and self._reduction is None:
+            return None
+        metric_records = self._list_reduction_metrics()
+        if (
+            graph_reduction is self._reduction
+            and len(metric_records) == len(self._reduction_metrics)
+            and all(map(is_, metric_records, self._reduction_metrics))
+        ):
+            return graph_reduction
+        if graph_reduction is None or (
+            graph_reduction is not self._reduction and not metric_records
+        ):
+            # `graph_object` is not reduced, or `graph_object.reduce()` built
+            # its reduction for the lengths alone: the geograph takes it
+            self._drop_reduction()
+            self._reduction = graph_reduction
+            return graph_reduction
+        node_is_reduced = bytes(graph_reduction.node_is_reduced)
+        # The replaced reduction is released before the build
+        del graph_reduction
+        with log_step(
+            logger,
+            "build the reduction again",
+            {"metrics": 1 + len(metric_records)},
+        ) as values:
+            reduction = self._build_reduction(node_is_reduced, metric_records)
+            values.update(get_reduction_counts(reduction))
+        return reduction
+
+    def _get_reduction_weights_of_metric(
+        self, reduction: "GraphReduction", metric_record: Metric
+    ) -> tuple[array | memoryview, array | memoryview]:
+        # The weight of each edge of the two reduced graphs of `reduction` in a
+        # metric: `reduced_graph` first, then `reduced_inverse_graph`. A plain
+        # sum adds the weights of the metrics that it names, with the
+        # coefficients of its creation, in the order of the kernel of
+        # `create_metric`.
+        if metric_record.plain_sum_of is None:
+            metric_id = self._find_reduction_metric_id(metric_record)
+            return (
+                reduction.weights_of_metrics[metric_id],
+                reduction.inverse_weights_of_metrics[metric_id],
+            )
+        summed_weights = [
+            self._get_reduction_weights_of_metric(
+                reduction, self._read_metric(name)
+            )
+            for name in metric_record.plain_sum_of
+        ]
+        coefficients = array("d", metric_record.plain_sum_of.values())
+        return (
+            compute_weighted_sum(
+                [weights for weights, _ in summed_weights], coefficients
+            ),
+            compute_weighted_sum(
+                [weights for _, weights in summed_weights], coefficients
+            ),
+        )
+
+    def _build_reduction_of_sum(
+        self, reduction: "GraphReduction", metric_record: Metric
+    ) -> "GraphReduction":
+        # The reduction that the graph of a plain sum reads: the arrays of
+        # `reduction`, read in place, and the weights of the sum as its one
+        # metric. It keeps `reduction` alive, and no other reduction.
+        weights, inverse_weights = self._get_reduction_weights_of_metric(
+            reduction, metric_record
+        )
+        largest_finite_weight, median_finite_weight = (
+            find_largest_and_median_finite_weight(weights)
+        )
+        return GraphReduction(
+            node_is_reduced=reduction.node_is_reduced,
+            node_chain_ids=reduction.node_chain_ids,
+            node_first_edge_ids=reduction.node_first_edge_ids,
+            edge_destination_node_ids=reduction.edge_destination_node_ids,
+            edge_nearest_hidden_node_ids=reduction.edge_nearest_hidden_node_ids,
+            edge_next_expanded_edge_ids=reduction.edge_next_expanded_edge_ids,
+            weights_of_metrics=[weights],
+            inverse_node_first_edge_ids=reduction.inverse_node_first_edge_ids,
+            inverse_edge_destination_node_ids=(
+                reduction.inverse_edge_destination_node_ids
+            ),
+            inverse_edge_nearest_hidden_node_ids=(
+                reduction.inverse_edge_nearest_hidden_node_ids
+            ),
+            inverse_edge_next_expanded_edge_ids=(
+                reduction.inverse_edge_next_expanded_edge_ids
+            ),
+            inverse_weights_of_metrics=[inverse_weights],
+            kept_node_count=reduction.kept_node_count,
+            chain_count=reduction.chain_count,
+            largest_finite_weights=[largest_finite_weight],
+            median_finite_weights=[median_finite_weight],
+        )
+
+    def _get_reduction_with_weights(
+        self, metric_names: list[str]
+    ) -> "tuple[GraphReduction, list, list] | None":
+        """Return what a search by several metrics reads on a reduced geograph:
+        the reduction that fits the metrics of the geograph, then the weights
+        of each metric of `metric_names` in `reduced_graph`, then in
+        `reduced_inverse_graph`, by edge id. Return None when the geograph is
+        not reduced. A metric of the reduction gives its arrays of the
+        reduction, and a plain sum gives new arrays. Like a query, the call
+        builds the reduction again when the metrics changed.
+
+        Raises:
+            ValueError: A name is not a metric of the geograph.
+        """
+        metric_records = [self._read_metric(name) for name in metric_names]
+        reduction = self._read_reduction()
+        if reduction is None:
+            return None
+        weights_of_metrics = [
+            self._get_reduction_weights_of_metric(reduction, metric_record)
+            for metric_record in metric_records
+        ]
+        return (
+            reduction,
+            [weights for weights, _ in weights_of_metrics],
+            [weights for _, weights in weights_of_metrics],
+        )
+
+
+def get_reduction_counts(reduction: "GraphReduction") -> dict[str, int]:
+    """Return the counts that the log of a build of a reduction gives: the
+    nodes, the kept nodes, and the edges of the two reduced graphs."""
+    return {
+        "nodes": reduction.node_count,
+        "kept_nodes": reduction.kept_node_count,
+        "edges": len(reduction.edge_destination_node_ids)
+        + len(reduction.inverse_edge_destination_node_ids),
+    }

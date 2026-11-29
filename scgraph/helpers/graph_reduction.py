@@ -209,6 +209,25 @@ def find_reduced_edge(
     return best_edge_id
 
 
+def find_largest_and_median_finite_weight(
+    weights: array | memoryview,
+) -> tuple[float, float]:
+    """
+    Return the largest and the median finite weight of `weights`, 0.0 for each
+    when no weight is finite. The median is the weight in the middle of the
+    sorted finite weights. The searches with buckets read these two numbers of
+    each metric of a reduction. Example: the finite weights 1, 2, 0.5, 1, 2
+    have the median 1, the third of 0.5, 1, 1, 2, 2.
+    """
+    finite_weights = sorted(filter(isfinite, weights))
+    if not finite_weights:
+        return 0.0, 0.0
+    return (
+        max(0.0, finite_weights[-1]),
+        finite_weights[len(finite_weights) // 2],
+    )
+
+
 def build_graph_reduction(
     node_first_edge_ids: array | memoryview,
     edge_destination_node_ids: array | memoryview,
@@ -330,13 +349,11 @@ def build_graph_reduction_from_rows(
     )
     largest_finite_weights, median_finite_weights = [], []
     for weights in reduced_graph[4]:
-        finite_weights = sorted(filter(isfinite, weights))
-        largest_finite_weights.append(
-            max(0.0, finite_weights[-1]) if finite_weights else 0.0
+        largest_finite_weight, median_finite_weight = (
+            find_largest_and_median_finite_weight(weights)
         )
-        median_finite_weights.append(
-            finite_weights[len(finite_weights) // 2] if finite_weights else 0.0
-        )
+        largest_finite_weights.append(largest_finite_weight)
+        median_finite_weights.append(median_finite_weight)
     return GraphReduction(
         node_is_reduced=node_is_reduced,
         node_chain_ids=node_chain_ids,

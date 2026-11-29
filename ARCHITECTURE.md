@@ -193,6 +193,7 @@ Two docstrings explain this code with an example:
 * **One `Graph` for each metric**: For `length`, `get_graph_object(metric)` returns `graph_object`. For another metric, it builds a `Graph` from `node_first_edge_ids`, `edge_destination_node_ids` and the weights of the metric, at the first query by this metric.
   * In the C++ build, the graphs of all the metrics share `node_first_edge_ids` and `edge_destination_node_ids`.
   * A search on the graph of a metric returns `{"path", "length"}`, and `length` holds the total of the metric.
+  * On a reduced geograph, the graph of each metric reads the one reduction of the geograph (section 4).
 
 **After an edit.** An edit of the graph changes the ids of the edges, so an array by edge id is out of date. This table gives what scgraph does with each part:
 
@@ -356,7 +357,9 @@ flowchart TD
 
 The kernel builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric, and two nodes keep every route that no other route dominates: a route dominates another one when its weight is not above the other's in any metric. `Graph.reduce` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed: an edit of a graph drops the reduction that the graph reads.
 
-`GeoGraph.reduce` reduces `graph_object` and the graph of each metric, each with its own weights (section 2, *Classes and Metrics*). A graph of a metric that is built later is reduced the same way, with the same reduction rule. The reduced nodes are the same in every graph, because both reduction rules read the edges and not the weights.
+`GeoGraph.reduce` builds one reduction for every metric of the geograph (section 2, *Classes and Metrics*). The reduction rule runs once, because both reduction rules read the edges and not the weights. The kernel then runs once, with the weights of `length` and of each metric that is not a plain sum. A plain sum is a metric that `create_metric` made with `weighted_sum_of` and without `edge_weights`, while each metric that it names keeps its weights. `graph_object` and the graph of each metric read this reduction with the weights of their metric. The graph of a plain sum reads the same arrays, with one array of weights for each reduced graph: the same sum of the weights of the metrics that it names. With `length` alone, `GeoGraph.reduce` calls `graph_object.reduce()`.
+
+When a metric is created, created again or removed, the reduction no longer fits the metrics of the geograph. The next query builds it again for the new list, with the marks of the reduction that it replaces: no reduction rule runs. A plain sum needs no new reduction. The docstring of [`geograph_metrics.py`](scgraph/geograph_metrics.py) explains the reduction of a geograph, with an example.
 
 ---
 
@@ -449,7 +452,8 @@ An edit drops `inverse_graph`, and the next read builds it again.
 | The record of `length` | At the first read of `length` | When `graph_object` or `geograph_units` changes |
 | `graph`, the original graph (`_graph`) | At the first read of `graph` | By an assignment to `graph`. An edit of `graph_object` does not drop it |
 | `geokdtree` (`_geokdtree`) | At the first read of `geokdtree` | With `snap_index`, when its setter gets `None` |
-| The `Graph` of each metric other than `length`, with its reduced graph, its trees and its hierarchies | At the first query by this metric | With its metric: at an edit of the network, at `remove_metric`, and when `create_metric` makes this metric again |
+| The `Graph` of each metric other than `length`, with its trees and its hierarchies | At the first query by this metric | With its metric: at an edit of the network, at `remove_metric`, and when `create_metric` makes this metric again. Also when the reduction of the geograph is dropped or built again |
+| The reduction of the geograph (`_reduction`), which `graph_object` and the graph of each metric read (section 4) | At `reduce()`. At the first query after a change of the metrics other than plain sums, or after `graph_object.reduce()` | When `graph_object` reads no reduction: after an edit, or after `graph_object.reset_cache()`. A new build replaces it. The graphs of the metrics that read it are dropped, and the caches of `graph_object` are emptied (`reset_cache()`), so that it leaves the memory |
 
 **Of the validation cases.** `_read_all_cases`, in `step4_validation_cases/validation.py`, reads the files `cases/*.csv` once in a process and keeps their cases.
 

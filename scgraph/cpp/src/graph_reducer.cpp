@@ -9,6 +9,8 @@
 
 namespace {
 
+using MarkNodesFunction = std::vector<uint8_t> (*)(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);
+
 // The rows of a reduced graph as dictionaries. Of several edges to one kept node, a
 // dictionary keeps the smallest weight.
 std::vector<std::unordered_map<int, double>> rows_to_dictionaries(const CsrGraph& rows) {
@@ -22,6 +24,21 @@ std::vector<std::unordered_map<int, double>> rows_to_dictionaries(const CsrGraph
         }
     }
     return result;
+}
+
+// The function of the reduction rule `reduction_rule`, which marks the nodes to reduce. Throws
+// std::invalid_argument for a count of iterations below -1 or an unknown reduction rule.
+MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& reduction_rule) {
+    if (iterations < -1) {
+        throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
+    }
+    if (reduction_rule == "edge_difference") {
+        return mark_edge_difference_nodes;
+    }
+    if (reduction_rule != "pass_through") {
+        throw std::invalid_argument("reduction_rule must be 'edge_difference' or 'pass_through', not '" + reduction_rule + "'");
+    }
+    return mark_pass_through_nodes;
 }
 
 }  // namespace
@@ -65,23 +82,26 @@ void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int me
     has_reduced_graph = true;
 }
 
+std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std::string& reduction_rule) {
+    const MarkNodesFunction mark_nodes = find_mark_nodes_function(iterations, reduction_rule);
+    this->ensure_inverse_graph();
+    std::vector<uint8_t> node_is_reduced = mark_nodes(this->graph(), inverse_graph, iterations);
+    // The caller builds a reduction from the marks, and a search on a reduced graph does not
+    // read the inverse graph. A search that needs it builds it again (ensure_inverse_graph).
+    inverse_graph.clear();
+    inverse_graph_computed = false;
+    return node_is_reduced;
+}
+
 void GraphReducer::reduce(int iterations, const std::string& reduction_rule) {
-    if (iterations < -1) {
-        throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
-    }
-    const bool is_edge_difference = reduction_rule == "edge_difference";
-    if (!is_edge_difference && reduction_rule != "pass_through") {
-        throw std::invalid_argument("reduction_rule must be 'edge_difference' or 'pass_through', not '" + reduction_rule + "'");
-    }
+    const MarkNodesFunction mark_nodes = find_mark_nodes_function(iterations, reduction_rule);
     this->reset_cache();
     if (iterations == 0) {
         return;
     }
     this->ensure_inverse_graph();
     const CsrGraph& graph = this->graph();
-    const std::vector<uint8_t> node_is_reduced =
-        is_edge_difference ? mark_edge_difference_nodes(graph, inverse_graph, iterations)
-                           : mark_pass_through_nodes(graph, inverse_graph, iterations);
+    const std::vector<uint8_t> node_is_reduced = mark_nodes(graph, inverse_graph, iterations);
 
     const auto view = [](const CsrGraph& rows) {
         return GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}};

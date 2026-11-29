@@ -32,7 +32,7 @@ from scgraph import geograph_io, geograph_networks
 from scgraph.geograph_io import GeoGraphIO
 from scgraph.geograph_modifiers import GeoGraphModifiers
 from scgraph.geograph_edges import GeoGraphEdges
-from scgraph.geograph_metrics import GeoGraphMetrics
+from scgraph.geograph_metrics import GeoGraphMetrics, get_reduction_counts
 from scgraph.geograph_networks import GeoGraphNetworks
 from scgraph.geograph_routing import (
     GeoGraphUtils,
@@ -253,9 +253,10 @@ class GeoGraph(
                 node_first_edge_ids,
                 edge_destination_node_ids,
             )
-        # The arguments of the last `reduce`, for the graph of each metric
-        self._reduce_iterations = None
-        self._reduction_rule = "edge_difference"
+        # The reduction that the graphs of the metrics read, and the records of
+        # its metrics after `length` (`scgraph/geograph_metrics.py`)
+        self._reduction = None
+        self._reduction_metrics = []
         self.node_modes = (
             [dict(mode) for mode in node_modes]
             if node_modes
@@ -451,7 +452,10 @@ class GeoGraph(
 
         - Reduce the graph: hide the nodes that `reduction_rule` marks, and join the nodes left by the shortest routes through the reduced nodes.
         - Precomputes and sets reduced graph structures on self.graph_object for faster queries.
-        - The graph of each metric is reduced the same way (see `get_graph_object`).
+        - One reduction serves `length` and every other metric: the graph of each metric reads it (see `get_graph_object`). With other metrics, the reduction keeps several routes between two nodes: each route that no other route dominates. A route dominates another one when it is not above it in any metric. So this reduction takes more time and memory than a reduction for `length` alone, and less than one reduction for each metric.
+        - After `reduce()`, a metric that is created, created again or removed makes the next query build the reduction again, with the same reduced nodes. This build takes about the time of `reduce()` with these metrics. A new metric made with `weighted_sum_of` needs no new reduction, unless it has `edge_weights` or a metric that it names was created again or removed.
+        - With metrics other than `length`, a negative length raises a ValueError: a reduction for several metrics needs weights that are not negative. A query that builds the reduction again raises it too. After a build that fails, the geograph is no longer reduced.
+        - A build of the reduction empties the caches of `graph_object` and of the graph of each metric: their shortest path trees and their hierarchies are built again, with their default arguments, at the next query that needs them. To keep them, create the metrics before `reduce()`.
 
         Optional Arguments:
 
@@ -467,21 +471,36 @@ class GeoGraph(
         Returns:
 
         - None
+
+        Raises:
+
+        - `ValueError`: A length is negative and the geograph has other metrics, or an argument is wrong (see `Graph.reduce`)
         """
         if iterations == 0:
             return
+        metric_records = self._list_reduction_metrics()
         with log_step(
-            logger, "reduce the graph", {"iterations": iterations}
+            logger,
+            "reduce the graph",
+            {"iterations": iterations, "metrics": 1 + len(metric_records)},
         ) as values:
-            self.graph_object.reduce(iterations, reduction_rule)
-            is_reduced = self.graph_object.is_reduced or []
-            values["nodes"] = len(is_reduced)
-            values["kept_nodes"] = len(is_reduced) - sum(is_reduced)
-        self._reduce_iterations = iterations
-        self._reduction_rule = reduction_rule
-        for metric_record in self._read_metrics().values():
-            if metric_record.graph_object is not None:
-                metric_record.graph_object.reduce(iterations, reduction_rule)
+            if metric_records:
+                # The reduction rule runs once, and the kernel runs once with
+                # the weights of every metric (`scgraph/geograph_metrics.py`)
+                reduction = self._build_reduction(
+                    self.graph_object._mark_reduced_nodes(
+                        iterations, reduction_rule
+                    ),
+                    metric_records,
+                )
+            else:
+                # A reduction of an earlier call is released before the new
+                # one is built. The geograph then takes the reduction that
+                # `graph_object` built.
+                self._drop_reduction()
+                self.graph_object.reduce(iterations, reduction_rule)
+                reduction = self._read_reduction()
+            values.update(get_reduction_counts(reduction))
 
     def validate_nodes(self) -> None:
         """

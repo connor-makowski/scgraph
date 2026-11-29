@@ -10,14 +10,9 @@
 #include "graph_reduction.hpp"
 #include "graph_utils.hpp"
 
-namespace {
-
-// The largest and the median finite weight of `weights`, 0 for each when no weight is finite.
-// The median is the weight in the middle of the sorted finite weights. A first pass counts the
-// weights of each of 16,384 ranges, which gives the range of the median. A second pass copies
-// the weights of this range, and only these are sorted. The range of a weight is the first
-// 14 bits of a number that grows with the weight.
-// Example: the finite weights 1, 2, 0.5, 1, 2 have the median 1, the third of 0.5, 1, 1, 2, 2.
+// A first pass counts the weights of each of 16,384 ranges, which gives the range of the
+// median. A second pass copies the weights of this range, and only these are sorted. The range
+// of a weight is the first 14 bits of a number that grows with the weight.
 std::pair<double, double> find_largest_and_median_finite_weight(std::span<const double> weights) {
     const auto get_range = [](double weight) {
         uint64_t bits;
@@ -53,6 +48,8 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
     std::nth_element(range_weights.begin(), range_weights.begin() + rank, range_weights.end());
     return {largest_finite_weight, range_weights[rank]};
 }
+
+namespace {
 
 // The edges of one reduced graph while its searches run. A row gets its edges from several
 // searches, so each search adds records, and sort_records_by_row() sorts them by row.

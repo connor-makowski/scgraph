@@ -379,6 +379,12 @@ NB_MODULE(cpp, m) {
        "The reduction of a graph for one metric or more, from its edges by origin, the weights of each metric by edge "
        "id and one mark per node; explained in scgraph/cpp/src/graph_reduction.hpp, same result as "
        "scgraph.helpers.graph_reduction.build_graph_reduction");
+    m.def("find_largest_and_median_finite_weight", [](DoubleArray weights) {
+        return find_largest_and_median_finite_weight(as_span(weights));
+    }, nb::arg("weights"),
+       "The largest and the median finite weight of the weights, 0 for each when no weight is finite; explained in "
+       "scgraph/cpp/src/graph_reduction.hpp, same result as "
+       "scgraph.helpers.graph_reduction.find_largest_and_median_finite_weight");
 
     nb::exception<PathNotFoundException>(m, "PathNotFoundError", PyExc_RuntimeError);
     nb::exception<NegativeCycleException>(m, "NegativeCycleError", PyExc_RuntimeError);
@@ -440,6 +446,12 @@ NB_MODULE(cpp, m) {
         }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else inverse_graph")
         .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::arg("reduction_rule") = "edge_difference",
              "Reduce the graph: hide the nodes that the reduction rule marks (\"edge_difference\" or \"pass_through\")")
+        .def("_mark_reduced_nodes", [](Graph& self, int iterations, const std::string& reduction_rule) {
+            const std::vector<uint8_t> node_is_reduced = self.mark_reduced_nodes(iterations, reduction_rule);
+            return nb::bytes(node_is_reduced.data(), node_is_reduced.size());
+        }, nb::arg("iterations"), nb::arg("reduction_rule"),
+             "The marks of the reduction rule, one byte for each node: 1 for a node to reduce. The graph builds no "
+             "reduction. GeoGraph calls this method")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
              "reduction that reduce() builds. The graph keeps the reduction alive. GeoGraph calls this method")

@@ -145,6 +145,23 @@ _MARK_NODES_OF_REDUCTION_RULE = {
 }
 
 
+def _find_mark_nodes_function(iterations: int, reduction_rule: str) -> Callable:
+    # Return the function of the reduction rule `reduction_rule`, which marks
+    # the nodes to reduce. Raise the errors of the arguments of `reduce()`.
+    if not isinstance(iterations, int):
+        raise TypeError(f"iterations must be an int, not {iterations!r}")
+    if iterations < -1:
+        raise ValueError(f"iterations must be -1 or more, not {iterations}")
+    if not isinstance(reduction_rule, str):
+        raise TypeError(f"reduction_rule must be a str, not {reduction_rule!r}")
+    if reduction_rule not in _MARK_NODES_OF_REDUCTION_RULE:
+        raise ValueError(
+            "reduction_rule must be 'edge_difference' or 'pass_through',"
+            f" not '{reduction_rule}'"
+        )
+    return _MARK_NODES_OF_REDUCTION_RULE[reduction_rule]
+
+
 def algorithm(
     func: Callable | None = None,
     *,
@@ -427,19 +444,7 @@ class GraphReducer:
         - `ValueError`: `iterations` is below -1, or `reduction_rule` is not one of the two reduction rules
         - `NegativeCycleError`: A search of `reduce()` met a cycle of negative length
         """
-        if not isinstance(iterations, int):
-            raise TypeError(f"iterations must be an int, not {iterations!r}")
-        if iterations < -1:
-            raise ValueError(f"iterations must be -1 or more, not {iterations}")
-        if not isinstance(reduction_rule, str):
-            raise TypeError(
-                f"reduction_rule must be a str, not {reduction_rule!r}"
-            )
-        if reduction_rule not in _MARK_NODES_OF_REDUCTION_RULE:
-            raise ValueError(
-                "reduction_rule must be 'edge_difference' or 'pass_through',"
-                f" not '{reduction_rule}'"
-            )
+        mark_nodes = _find_mark_nodes_function(iterations, reduction_rule)
         self.reset_cache()
         if iterations == 0:
             return
@@ -451,9 +456,7 @@ class GraphReducer:
         # graph reads it.
         graph = self._graph
         inverse_graph = self._inverse_graph
-        is_reduced = _MARK_NODES_OF_REDUCTION_RULE[reduction_rule](
-            graph, inverse_graph, iterations
-        )
+        is_reduced = mark_nodes(graph, inverse_graph, iterations)
         self._reduce_with(
             build_graph_reduction_from_rows(
                 [row.items() for row in graph],
@@ -463,6 +466,19 @@ class GraphReducer:
             ),
             0,
         )
+
+    def _mark_reduced_nodes(
+        self, iterations: int, reduction_rule: str
+    ) -> bytes:
+        """
+        Return the marks of the reduction rule `reduction_rule`, one byte for
+        each node: 1 for a node to reduce. The graph builds no reduction:
+        `GeoGraph` builds one from the marks for several metrics. The arguments
+        are those of `reduce()`, and raise the same errors.
+        """
+        mark_nodes = _find_mark_nodes_function(iterations, reduction_rule)
+        self._ensure_inverse_graph()
+        return bytes(mark_nodes(self._graph, self._inverse_graph, iterations))
 
     def wrap_heuristic(
         self,

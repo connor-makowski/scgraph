@@ -3,6 +3,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 // build_graph_reduction builds the reduction of a graph: two smaller graphs that give the
@@ -178,6 +179,13 @@ struct GraphEdgeArrays {
     std::span<const int32_t> edge_destination_node_ids;
     std::vector<std::span<const double>> weights_of_metrics;
 };
+
+// The largest and the median finite weight of `weights`, 0 for each when no weight is finite.
+// The median is the weight in the middle of the sorted finite weights. The kernel computes the
+// two numbers of each metric of a reduction with this function, and GeoGraph computes them for
+// the weights of a weighted sum of these metrics.
+// Example: the finite weights 1, 2, 0.5, 1, 2 have the median 1, the third of 0.5, 1, 1, 2, 2.
+std::pair<double, double> find_largest_and_median_finite_weight(std::span<const double> weights);
 
 // Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a
 // reduced node. Infinity closes an edge. With one metric, a weight can be negative. Throws
