@@ -134,8 +134,15 @@ def download_file(url: str, filename: str | os.PathLike) -> None:
     WARNING above `LARGE_DOWNLOAD_BYTES`, at INFO below. When the server gives the size, it
     then logs at INFO the megabytes done at each tenth of the download.
 
+    The function writes to a temporary file in the folder of `filename`, and renames it
+    to `filename` when the download is complete. A download that stops leaves
+    `filename` as it was, and removes the temporary file. A process that is killed
+    during the download leaves the temporary file: its name starts with a dot and ends
+    with `.download`.
+
     Raises:
         requests.HTTPError: The server refuses the request.
+        requests.RequestException: The download stops before its end.
     """
     with requests.get(url, stream=True, timeout=60) as response:
         response.raise_for_status()
@@ -147,7 +154,10 @@ def download_file(url: str, filename: str | os.PathLike) -> None:
             size / 1e6,
         )
         next_tenth = 1
-        with open(filename, "wb") as file:
+        with (
+            write_atomically(filename, "download") as download,
+            open(download, "wb") as file,
+        ):
             for chunk in response.iter_content(chunk_size=1 << 20):
                 file.write(chunk)
                 # The raw stream counts the bytes received, as Content-Length does,
@@ -158,3 +168,9 @@ def download_file(url: str, filename: str | os.PathLike) -> None:
                         "Downloaded %.1f of %.1f MB", done / 1e6, size / 1e6
                     )
                     next_tenth = done * 10 // size + 1
+            # Some versions of urllib3 end a short answer without an error
+            received = response.raw.tell()
+            if size and received < size:
+                raise requests.ConnectionError(
+                    f"The download of {url} stopped at {received} of {size} bytes"
+                )
