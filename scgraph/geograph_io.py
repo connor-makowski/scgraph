@@ -11,7 +11,7 @@ from scgraph.step_logs import log_step
 from scgraph.helpers.geojson import parse_geojson, simplify_geojson
 from scgraph.helpers.polylines import build_graph_from_polylines
 from scgraph.helpers.hilbert import get_hilbert_order
-from scgraph.helpers.osm import MAX_KM_BETWEEN_NODES
+from scgraph.helpers.osm import MAX_KM_BETWEEN_NODES, resolve_classes
 from scgraph.edge_classes import CLASSES
 from scgraph.metrics import Metric, check_weights
 from scgraph.coordinates import (
@@ -573,12 +573,13 @@ class GeoGraphIO:
         - `classes`
             - Type: list[str] | str
             - What: The names of the classes of the ways to keep
-                - Roads: the class of a road is its `highway` value in OpenStreetMap, and any value is a name. `["motorway", "motorway_link"]` keeps the motorways. The guide *Networks* gives the list for the streets of a city
+                - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`: `scgraph.helpers.osm.HIGHWAY_VALUES` holds them. The guide *Networks* gives the list for the streets of a city
                 - Vehicle ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
                 - Railway lines: `rail_highspeed` is a line with `highspeed=yes`. Of the other lines, `rail_main` has `usage=main`, `rail_branch` has `usage=branch`, and `rail_other` has another `usage` value or none
                 - One name may be given as a string
             - Default: None: the main roads (`motorway`, `trunk`, `primary` and their links) and the vehicle ferries
             - Note: One call reads roads and ferries, or railway lines. `build_geograph("osm_region_multimodal", region=...)` builds a network that joins roads and railway lines
+            - Note: A name that is not a class raises a ValueError before the file is read, with the closest name: `residental` gives `residential`. For another `highway` value, pass `select`: these ways then have no class
             - Note: A name may have no edge in the geograph: no way of the file has this class, or its ways are in a dropped component (`min_component_nodes`). The load logs these names at INFO
         - `select`
             - Type: Callable (tags -> int | tuple[int, str] | None), the tags of a way read as `tags.get(key)` or `key in tags`
@@ -625,7 +626,7 @@ class GeoGraphIO:
 
         - `ImportError` if the optional dependency `osmium` is not installed
         - `ValueError` if `classes` comes with `select`, or `tag_keys` without `select`
-        - `ValueError` if `classes` is empty, names roads and railway lines together, names vehicle ferries alone, or names a class of a sea lane or of a flight
+        - `ValueError` if `classes` is empty, holds a name that is not a class, names roads and railway lines together, names vehicle ferries alone, or names a class of a sea lane or of a flight
         - `ValueError` if no way of the file is kept
         - `ValueError` if `select` returns a value that is not 1, -1, 0, None, or a pair of a direction and a name of `scgraph.pipelines.CLASSES`. `True` and `False` are refused too
         - `ValueError` if `select` gives a class to some of the kept ways only
@@ -638,6 +639,10 @@ class GeoGraphIO:
             raise ValueError(
                 "tag_keys is read with select only: remove tag_keys, or give select"
             )
+        if select is None and classes is not None:
+            # A wrong name is refused now, and not at the first use of a lazy load.
+            # The names are read once, here, so `classes` may be an iterator.
+            classes, _ = resolve_classes(classes)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osm(
@@ -655,7 +660,6 @@ class GeoGraphIO:
             )
         from scgraph import network_assembly
         from scgraph.helpers.osm import (
-            DEFAULT_CLASSES,
             build_selects_for_classes,
             build_way_pieces,
         )
@@ -663,32 +667,12 @@ class GeoGraphIO:
         from scgraph.turn_restrictions import list_forbidden_turns
 
         if select is None:
-            # The names are sorted, so that a set gives the same class ids at each load
-            class_names = sorted(
-                DEFAULT_CLASSES
-                if classes is None
-                else {classes} if isinstance(classes, str) else set(classes)
-            )
-            if not class_names:
-                raise ValueError(
-                    "classes is empty: name one class at least, or give no "
-                    "classes to load the main roads and the vehicle ferries"
-                )
-            # A name that `CLASSES` does not hold is a `highway` value: a road
+            class_names, edge_mode = resolve_classes(classes)
             geograph_classes = [
-                {"name": name, "edge_mode": CLASSES.get(name, "road")}
-                for name in class_names
+                {"name": name, "edge_mode": edge_mode} for name in class_names
             ]
-            edge_modes = {row["edge_mode"] for row in geograph_classes}
-            if len(edge_modes) > 1 or not edge_modes <= {"road", "rail"}:
-                raise ValueError(
-                    f"The classes {class_names} have the edge modes "
-                    f"{sorted(edge_modes)}. One load reads roads and ferries, or "
-                    "railway lines: build_geograph('osm_region_multimodal', "
-                    "region=...) builds a network with every edge mode"
-                )
             select, select_ferries, tag_keys = build_selects_for_classes(
-                class_names, *edge_modes
+                class_names, edge_mode
             )
             class_ids = {
                 name: class_id for class_id, name in enumerate(class_names)

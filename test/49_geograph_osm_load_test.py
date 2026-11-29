@@ -326,8 +326,10 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
     }
 
 
-# One name may be given as a string.
-@pytest.mark.parametrize("classes", ["rail_main", ["rail_main"]])
+# One name may be given as a string. An iterator can be read once only.
+@pytest.mark.parametrize(
+    "classes", ["rail_main", ["rail_main"], iter(["rail_main"])]
+)
 def test_classes_of_railway_lines_keep_these_lines_in_both_directions(
     tmp_path, classes
 ):
@@ -449,6 +451,17 @@ def test_classes_of_ferries_alone_are_refused(osm_file):
         GeoGraph.load_from_osm(osm_file, classes=["ferry"])
 
 
+@pytest.mark.parametrize("lazy", [False, True])
+def test_a_misspelt_class_is_refused_at_the_call_with_the_closest_name(
+    osm_file, lazy
+):
+    # `residental` is a typing mistake for `residential`
+    with pytest.raises(ValueError, match="did you mean 'residential'"):
+        GeoGraph.load_from_osm(
+            osm_file, classes=["primary", "residental"], lazy=lazy
+        )
+
+
 def test_an_empty_list_of_classes_is_refused(osm_file):
     with pytest.raises(ValueError, match="classes is empty"):
         GeoGraph.load_from_osm(osm_file, classes=[])
@@ -477,14 +490,14 @@ def test_classes_and_select_together_are_refused(osm_file):
 
 
 def test_the_load_logs_the_classes_that_have_no_edge(osm_file, caplog):
-    # The name `motoway` is a typing mistake: no way has this `highway` value
+    # The roads of the file are primary roads: it has no cycleway
     with caplog.at_level(logging.INFO, logger="scgraph"):
-        GeoGraph.load_from_osm(osm_file, classes=["primary", "motoway"])
+        GeoGraph.load_from_osm(osm_file, classes=["primary", "cycleway"])
 
     assert [
         record.levelname
         for record in caplog.records
-        if "motoway" in record.getMessage()
+        if "cycleway" in record.getMessage()
     ] == ["INFO"]
 
 

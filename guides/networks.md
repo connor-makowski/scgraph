@@ -269,7 +269,7 @@ michigan_waterways = GeoGraph.load_from_osm(
 
 The notebook [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb) shows a complete load.
 
-`classes` names the classes of the ways to keep: the docstring of `load_from_osm` lists them. A `select` that returns directions alone, as the example of the waterways above, gives a geograph without classes.
+`classes` names the classes of the ways to keep: the docstring of `load_from_osm` gives them. A name that is not a class raises a `ValueError` before the file is read, with the closest name. A `select` that returns directions alone, as the example of the waterways above, gives a geograph without classes.
 
 A **weight per km** is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as `minutes` above.
 
