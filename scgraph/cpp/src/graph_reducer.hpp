@@ -18,13 +18,25 @@ protected:
     std::vector<bool> is_reduced;
     std::vector<int> reduced_node_chain_ids;
     CsrGraph reduced_graph;
-    // Hidden nodes of the reduced edges, stored once per chain: a pair (root, y) in
-    // reduced_graph_connections[x] means that y is the node after x on the path from x
-    // to the non-reduced node root; in reduced_inverse_graph_connections[x], the node
-    // before x on the path from root to x (see hidden_nodes)
-    std::vector<std::vector<std::pair<int, int>>> reduced_graph_connections;
     CsrGraph reduced_inverse_graph;
-    std::vector<std::vector<std::pair<int, int>>> reduced_inverse_graph_connections;
+    // The hidden nodes of the edges of the two reduced graphs. Each array has one number for each
+    // edge, by edge id: the nearest hidden node of the edge, which is the hidden node of its route
+    // next to the node of its row.
+    // - reduced_edge_next_hidden_node_ids: for an edge of the row of node a in reduced_graph, to the
+    //   kept node b, the node after a on the route from a to b.
+    // - reduced_inverse_edge_previous_hidden_node_ids: for an edge of the row of node b in
+    //   reduced_inverse_graph, from the kept node a, the node before b on the route from a to b.
+    // The number is -1 when the route has no hidden node: it is one edge of the original graph.
+    // A hidden node is a reduced node, and its row has an edge to the same kept node (from it, in
+    // reduced_inverse_graph). So hidden_nodes() reads the number of an edge, goes to the row of
+    // this node, and stops at -1.
+    // Example, on the graph of graph_reducer.py, where nodes 4 and 5 are reduced: the path [4, 1]
+    // uses the edge to node 1 of the row of node 4 in reduced_graph. The number of this edge is 5.
+    // In the row of node 5, the number of the edge to node 1 is -1. So the edge hides [5]. In
+    // reduced_inverse_graph, the row of node 5 has an edge from node 0 with the number 4, and the
+    // row of node 4 has an edge from node 0 with the number -1. So the route from 0 to 5 hides [4].
+    std::vector<int32_t> reduced_edge_next_hidden_node_ids;
+    std::vector<int32_t> reduced_inverse_edge_previous_hidden_node_ids;
     double reduced_max_edge_weight = 0.0;
 
 public:
@@ -40,8 +52,8 @@ public:
     const CsrGraph& get_reduced_inverse_graph_internal() const { return reduced_inverse_graph; }
     const std::vector<bool>& get_is_reduced_internal() const { return is_reduced; }
     const std::vector<int>& get_reduced_node_chain_ids_internal() const { return reduced_node_chain_ids; }
-    const std::vector<std::vector<std::pair<int, int>>>& get_reduced_graph_connections_internal() const { return reduced_graph_connections; }
-    const std::vector<std::vector<std::pair<int, int>>>& get_reduced_inverse_graph_connections_internal() const { return reduced_inverse_graph_connections; }
+    const std::vector<int32_t>& get_reduced_edge_next_hidden_node_ids_internal() const { return reduced_edge_next_hidden_node_ids; }
+    const std::vector<int32_t>& get_reduced_inverse_edge_previous_hidden_node_ids_internal() const { return reduced_inverse_edge_previous_hidden_node_ids; }
     std::vector<std::unordered_map<int, double>> get_reduced_graph() const;
     std::vector<std::unordered_map<int, double>> get_reduced_inverse_graph() const;
 

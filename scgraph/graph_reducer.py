@@ -257,6 +257,7 @@ class GraphReducer:
         - Supports iterative reduction passes.
         - Sets self.reduced_graph, self.reduced_graph_connections, self.reduced_inverse_graph,
           self.reduced_inverse_graph_connections, self.reduced_node_chain_ids, and self.is_reduced.
+        - The weights must not be negative: `reduce()` finds the routes through the reduced nodes with Dijkstra searches. On a graph with a negative weight, a search after `reduce()` can return a wrong path.
 
         Optional Arguments:
 

@@ -13,6 +13,7 @@
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/unique_ptr.h>
 #include <nanobind/operators.h>
+#include <algorithm>
 #include <string>
 #include <stdexcept>
 #include <memory>
@@ -200,18 +201,32 @@ static nb::tuple graph_csr(const Graph& graph, std::optional<std::vector<int32_t
 }
 
 // reduced_graph_connections or reduced_inverse_graph_connections as a list: None or
-// {b: [hidden nodes]} per node, built from the pointers (GraphReducer::hidden_nodes)
+// {b: [hidden nodes]} per node, built from the nearest hidden node of each edge
+// (GraphReducer::hidden_nodes).
+// The keys of a dictionary are in ascending order, as in the pure-Python build.
 static nb::list reduced_connections(const Graph& graph, bool inverse) {
-    const auto& pointers = inverse ? graph.get_reduced_inverse_graph_connections_internal()
-                                   : graph.get_reduced_graph_connections_internal();
+    const CsrGraph& rows = inverse ? graph.get_reduced_inverse_graph_internal() : graph.get_reduced_graph_internal();
+    const std::vector<int32_t>& edge_hidden_node_ids =
+        inverse ? graph.get_reduced_inverse_edge_previous_hidden_node_ids_internal()
+                : graph.get_reduced_edge_next_hidden_node_ids_internal();
+    const auto node_first_edge_ids = rows.all_node_first_edge_ids();
+    const auto edge_destination_node_ids = rows.all_edge_destination_node_ids();
     nb::list res;
-    for (size_t i = 0; i < pointers.size(); ++i) {
-        if (pointers[i].empty()) {
+    std::vector<int32_t> kept_node_ids;
+    for (int node_id = 0; node_id < rows.size(); ++node_id) {
+        kept_node_ids.clear();
+        for (int32_t edge_id = node_first_edge_ids[node_id]; edge_id < node_first_edge_ids[node_id + 1]; ++edge_id) {
+            if (edge_hidden_node_ids[edge_id] != -1) {
+                kept_node_ids.push_back(edge_destination_node_ids[edge_id]);
+            }
+        }
+        if (kept_node_ids.empty()) {
             res.append(nb::none());
         } else {
+            std::sort(kept_node_ids.begin(), kept_node_ids.end());
             nb::dict d;
-            for (const auto& [root, _] : pointers[i]) {
-                d[nb::cast(root)] = graph.hidden_nodes((int)i, root, inverse);
+            for (int32_t kept_node_id : kept_node_ids) {
+                d[nb::cast(kept_node_id)] = graph.hidden_nodes(node_id, kept_node_id, inverse);
             }
             res.append(d);
         }
