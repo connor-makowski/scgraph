@@ -9,7 +9,7 @@ A `GeoGraph` holds this table in its attribute `node_modes`, and a network file
 stores it in its header. A network with one node mode without a name has the table
 of `get_default_node_modes`. The header of its file holds no table.
 
-This module is internal, except `build_node_mode_ids`.
+This module is internal.
 
 Example: the table `[{"name": "road"}, {"name": "port"}]` gives the node mode id 0
 to a road node and 1 to a port node.
@@ -17,8 +17,6 @@ to a road node and 1 to a port node.
 
 from array import array
 from collections.abc import Iterable
-
-__all__ = ["build_node_mode_ids"]
 
 
 def get_default_node_modes() -> list[dict]:
@@ -45,8 +43,13 @@ def list_node_mode_names(
         The name of each row of `node_modes`, in the order of the rows.
 
     Raises:
+        TypeError: `names` is a string: a list of names is expected.
         ValueError: A name of `names` is not the name of a row of `node_modes`.
     """
+    if isinstance(names, str):
+        raise TypeError(
+            f"{argument} must be a list of names, not the string {names!r}"
+        )
     node_mode_names = [row.get("name") for row in node_modes]
     unknown = [name for name in names if name not in node_mode_names]
     if unknown:
@@ -58,7 +61,7 @@ def list_node_mode_names(
 
 
 def build_node_mode_ids(
-    node_modes: list[dict], kept_node_mode_names: str | list[str] | None = None
+    node_modes: list[dict], kept_node_mode_names: list[str] | None = None
 ) -> array:
     """Return the node mode id of each node of a file, from the rows of its header.
 
@@ -74,8 +77,6 @@ def build_node_mode_ids(
         row in `node_modes`. Example: the rows `road` (2 nodes), `port` (1 node) and
         `sea` (2 nodes) give [0, 0, 1, 2, 2], and [0, 0, 2, 2] for the road and the sea.
     """
-    if isinstance(kept_node_mode_names, str):
-        kept_node_mode_names = [kept_node_mode_names]
     return array(
         "B",
         b"".join(

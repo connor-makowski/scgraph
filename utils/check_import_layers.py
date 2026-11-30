@@ -112,8 +112,8 @@ ALLOWED = [
     (
         "geograph_networks",
         "pipelines.network_builder",
-        "`build_network` runs the build of a network, and "
-        "`list_buildable_networks` reads which pipelines need a region. The "
+        "`build_geograph` runs the build of a network, and "
+        "`list_buildable_geographs` reads which pipelines need a region. The "
         "pipelines import `geograph_networks` at the top, so these imports are "
         "inside the functions.",
     ),

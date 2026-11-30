@@ -77,6 +77,7 @@ class GeoGraph(
         default_off_graph_circuity: float = 1,
         default_node_addition_circuity: float = 4,
         geograph_units: Literal["km", "m", "mi", "ft"] = "km",
+        *,
         external_node_ids: list[int] | None = None,
         node_mode_ids: list[int] | None = None,
         node_modes: list[dict] | None = None,

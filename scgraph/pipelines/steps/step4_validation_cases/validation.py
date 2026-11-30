@@ -397,11 +397,7 @@ def load_validation_cases(
 
 
 def _load_on_node_modes(network, node_modes: tuple) -> GeoGraph:
-    """Load the network file `network` with the nodes and edges of `node_modes` only.
-    A GeoGraph is returned unchanged. The caller must then give only cases of the
-    node modes of that GeoGraph."""
-    if isinstance(network, GeoGraph):
-        return network
+    """Load the network file `network` with the nodes and edges of `node_modes` only."""
     file_modes = {
         m["name"]
         for m in GeoGraph.get_scgraph_info(network).get("node_modes", [])
@@ -417,7 +413,7 @@ def _load_on_node_modes(network, node_modes: tuple) -> GeoGraph:
 
 
 def validate_network(
-    network: GeoGraph | str | os.PathLike, cases: list[dict]
+    network: str | os.PathLike, cases: list[dict]
 ) -> ValidationResult:
     """Check `network` against `cases`. Each case is checked by the rule of its
     kind. A case that fails is logged and recorded in the result. A coverage case
@@ -431,18 +427,15 @@ def validate_network(
     road node.
 
     Args:
-        network: The path of a network file, or a loaded GeoGraph. A file is read
-            again for each set of node modes, one at a time, to limit the memory used.
-            A route in a GeoGraph may take the edges of every node mode: only the two
-            ends of a case snap to the node modes of its kind. In a GeoGraph with
-            roads and flights, a flight can then replace a road. Give the path of the
-            file to search each kind on its node modes only.
-            The coverage rule deletes the stored shortest path trees of a loaded GeoGraph.
+        network: The path of a network file. The function reads the file again for
+            each set of node modes, one at a time, to limit the memory used, and
+            searches each kind of case on its node modes only.
         cases: The cases, as `load_validation_cases` returns them.
 
     Returns:
         A `ValidationResult`: the number of cases that passed and failed, and one
-        record (`id`, `kind`, `error`) for each case that failed.
+        record (`id`, `kind`, `error`) for each case that failed. A failed case
+        raises no error: the caller reads `is_success` of the result.
     """
     result = ValidationResult(total=len(cases))
 

@@ -15,7 +15,7 @@ from scgraph.helpers.osm import MAX_KM_BETWEEN_NODES, resolve_classes
 from scgraph.edge_classes import CLASSES
 from scgraph.metrics import Metric, check_weights
 from scgraph.coordinates import (
-    COORDINATE_DTYPES,
+    check_query_point,
     encode_coordinates,
     get_coordinate_dtype_for_precision,
 )
@@ -49,34 +49,6 @@ logger = logging.getLogger("scgraph.geograph")
 
 
 class GeoGraphIO:
-    def _get_edge_coordinates(
-        self,
-        origin_idx: int,
-        destination_idx: int,
-        sequence: str,
-        save_intermediate_nodes: bool,
-    ) -> list[list[float]]:
-        """Build the coordinates for one exported edge."""
-        origin = self.nodes[origin_idx]
-        destination = self.nodes[destination_idx]
-        if sequence == "lon_lat":
-            coordinates = [[origin[1], origin[0]]]
-            final_pair = [destination[1], destination[0]]
-        else:
-            coordinates = [origin]
-            final_pair = destination
-
-        if self.intermediate_nodes is not None and save_intermediate_nodes:
-            coordinates.extend(
-                self._get_intermediate_nodes(
-                    origin_idx=origin_idx,
-                    destination_idx=destination_idx,
-                    sequence=sequence,
-                )
-            )
-        coordinates.append(final_pair)
-        return coordinates
-
     # Save Methods
 
     def save_as_geojson(
@@ -84,7 +56,8 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         compact: bool = False,
         save_intermediate_nodes: bool = True,
-        metrics: list[str] | str | None = None,
+        *,
+        metrics: list[str] | None = None,
     ) -> None:
         """
         Function:
@@ -115,8 +88,8 @@ class GeoGraphIO:
                     - Note: If False, each feature also has one property `metric_<name>` for each metric of `metrics`, such as `metric_hours`: the weight of the edge in this metric, or null for an edge that the metric closes
             - Default: False
         - `metrics`
-            - Type: list[str] | str | None
-            - What: The names of the metrics whose weights the file holds, or one name; `length` is always written as `distance`
+            - Type: list[str] | None
+            - What: The names of the metrics whose weights the file holds; `length` is always written as `distance`
             - Default: None, which writes every metric of the geograph
             - Note: An unknown name raises a ValueError, as in `get_shortest_path`
             - Note: With `compact=True`, the file holds the lines only, so `metrics` has no effect
@@ -124,8 +97,6 @@ class GeoGraphIO:
         """
         if metrics is None:
             metrics = list(self._read_metrics())
-        elif isinstance(metrics, str):
-            metrics = [metrics]
         # An unknown name raises the ValueError of a query by this metric
         for metric in metrics:
             self._read_metric(metric)
@@ -147,12 +118,19 @@ class GeoGraphIO:
             f.write(head)
             separator = ""
             for edge in self._iter_edge_dicts(self._iter_edges()):
-                coordinates = self._get_edge_coordinates(
-                    edge["origin_id"],
-                    edge["destination_id"],
-                    "lon_lat",
-                    save_intermediate_nodes,
-                )
+                path = [edge["origin_id"], edge["destination_id"]]
+                coordinates = [
+                    [point[1], point[0]]
+                    for point in array_views.get_coordinate_path(
+                        (
+                            self.intermediate_nodes
+                            if save_intermediate_nodes
+                            else None
+                        ),
+                        path,
+                        [self.nodes[node_id] for node_id in path],
+                    )
+                ]
                 if compact:
                     item = coordinates
                 else:
@@ -248,7 +226,8 @@ class GeoGraphIO:
         self,
         filename: str | os.PathLike,
         save_intermediate_nodes: bool = True,
-        metadata: dict | Literal["auto"] | None = "auto",
+        *,
+        metadata: dict | None = None,
         coordinate_dtype: Literal["auto", "float64", "int32"] = "auto",
     ) -> str:
         """
@@ -266,7 +245,7 @@ class GeoGraphIO:
             - Type: str
             - What: The filename to save the network file as
             - Note: The filename must end with .scgraph
-            - Note: The file does not hold `default_node_addition_circuity` and `default_off_graph_circuity`: a geograph loaded from it has the defaults (4 and 1); a `.graphjson` file keeps them
+            - Note: The file keeps `default_node_addition_circuity` and `default_off_graph_circuity`, and `load_from_scgraph` reads them back. A file without them, such as a file of a pipeline, loads with the defaults of the constructor (4 and 1)
             - Note: A file inside the `networks/` folder of the default cache directory, or inside a folder `networks/` that holds the `CACHEDIR.TAG` of a build, raises a ValueError: save it elsewhere
             - Note: On Windows (C++ build), a file that a live GeoGraph (or its `snap_index`) was loaded from raises a PermissionError: save to another name
 
@@ -277,12 +256,12 @@ class GeoGraphIO:
             - What: Whether to include the intermediate nodes in the saved file (if they exist)
             - Default: True
         - `metadata`
-            - Type: dict | 'auto' | None
-            - What: What the file header says about how the network was built, so that it travels with the file: the build metadata, whose fields `scgraph.pipelines` and ARCHITECTURE.md (section "Network File Format") describe, for example its `sources`, each with a `name`; 'auto' writes the geograph's own `metadata` (read from the file it was loaded from), None writes none
-            - Default: 'auto'
+            - Type: dict | None
+            - What: What the file header says about how the network was built, so that it travels with the file: the build metadata, whose fields `scgraph.pipelines` and ARCHITECTURE.md (section "Network File Format") describe, for example its `sources`, each with a `name`; None writes the geograph's own `metadata` (read from the file it was loaded from), and `{}` writes none
+            - Default: None
             - Note: Changes made to a geograph after loading are not recorded in it (its `content_sha256` changes); a merge adds the other geograph's `sources`
-            - Note: A key scgraph writes itself (`crs`, `metrics`, `node_modes`, `node_order`, ...), or a node mode whose `source` names no entry of `sources` (also with None), raises a ValueError
-            - Note: A string other than 'auto' raises a ValueError, and a value that is not a dict, a string or None raises a TypeError
+            - Note: A key scgraph writes itself (`crs`, `metrics`, `node_modes`, `node_order`, ...), or a node mode whose `source` names no entry of `sources` (also with `{}`), raises a ValueError
+            - Note: A value that is not a dict or None raises a TypeError
         - `coordinate_dtype`
             - Type: str
             - What: How coordinates are stored: 'float64' exactly, 'int32' rounded to 1e-7 degree (OSM's encoding, about 1 cm; 8 bytes less per node), 'auto' as the geograph's `coordinate_dtype`
@@ -297,17 +276,9 @@ class GeoGraphIO:
             raise ValueError(
                 f"Filename must end with .scgraph, not {filename!r}"
             )
-        if isinstance(metadata, str) and metadata != "auto":
-            raise ValueError(
-                f"metadata must be a dict, 'auto' or None, not {metadata!r}"
-            )
-        if not (metadata is None or isinstance(metadata, (str, dict))):
+        if not (metadata is None or isinstance(metadata, dict)):
             raise TypeError(
-                f"metadata must be a dict, 'auto' or None, not {metadata!r}"
-            )
-        if coordinate_dtype not in ("auto", *COORDINATE_DTYPES):
-            raise ValueError(
-                "coordinate_dtype must be 'auto', 'float64' or 'int32'"
+                f"metadata must be a dict or None, not {metadata!r}"
             )
         if self.default_metric != "length":
             warnings.warn(
@@ -380,13 +351,19 @@ class GeoGraphIO:
         # With one node mode, every node keeps the node mode id 0
         if len(self.node_modes) > 1:
             node_mode_ids = array("B", (node_mode_ids[i] for i in old))
-        metadata = network_file.build_header_metadata(
-            self.metadata if metadata == "auto" else metadata or {},
-            node_modes=self.node_modes,
-            node_mode_ids=node_mode_ids,
-            metrics=self.metrics,
-            classes=classes,
-        )
+        metadata = {
+            **network_file.build_header_metadata(
+                self.metadata if metadata is None else metadata,
+                node_modes=self.node_modes,
+                node_mode_ids=node_mode_ids,
+                metrics=self.metrics,
+                classes=classes,
+            ),
+            **{
+                key: getattr(self, key)
+                for key in network_file.GEOGRAPH_DEFAULT_KEYS
+            },
+        }
         shapes = self.intermediate_nodes if save_intermediate_nodes else None
         if shapes is not None:
             starts, points = array("i", [0]), array("d")
@@ -875,7 +852,9 @@ class GeoGraphIO:
 
         Returns:
 
-        - The dict of `scgraph.network_file.get_scgraph_info`: its docstring gives the keys, such as `attribution`, the credit line to cite with results
+        - A dict with the keys of the metadata of the file (`metrics`, `sources`, `node_modes` with the `node_count` of each node mode, `classes`, `pipeline`, ...), then `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`, `has_intermediate_nodes` and `has_external_node_ids`
+            - `nodes` and `edges` are counts. `has_intermediate_nodes` and `has_external_node_ids` are True when the file holds these arrays
+            - With `sources`, the dict also has `attribution`, the credit line to cite with results ("credit (license); ..."), and `data_up_to`, the newest `version` of a source that is a date, or None if no source has one
         """
         return network_file.get_scgraph_info(filename)
 
@@ -884,7 +863,8 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         reduce_iterations: int = -1,
         lazy: bool = False,
-        node_modes: list[str] | str | None = None,
+        *,
+        node_modes: list[str] | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -920,7 +900,7 @@ class GeoGraphIO:
             - What: Whether to delay loading the geograph until its first use
             - Default: False
         - `node_modes`
-            - Type: list[str] | str | None
+            - Type: list[str] | None
             - What: The names of the node modes to load (see `node_modes`): only their nodes and the edges between them, in the order of the file; `node_modes` is the file's list, which `node_mode_ids` indexes, and the file's metadata (sources, attribution, as `scgraph_info` gives it) stays the whole file's
             - Note: This parameter is a list of names. The parameter `node_modes` of the constructor, and the attribute `node_modes`, are the table of the node modes: one dict for each node mode
             - Default: None (every node mode)
@@ -988,6 +968,11 @@ class GeoGraphIO:
                 else None
             ),
             geograph_units=metadata["metrics"][0]["units"],
+            **{
+                key: metadata[key]
+                for key in network_file.GEOGRAPH_DEFAULT_KEYS
+                if key in metadata
+            },
             external_node_ids=arrays.get("external_node_ids"),
             # A count of nodes would be wrong after an edit: the save counts them
             node_modes=[
@@ -1311,120 +1296,17 @@ class GeoGraphIO:
             raise ValueError("Routes must be a list")
         if not (all([isinstance(i, dict) for i in routes])):
             raise ValueError("Routes must be a list of dictionaries")
-        if not (all([isinstance(i.get("geograph"), GeoGraph) for i in routes])):
-            raise ValueError(
-                "All routes must have a 'geograph' key with a GeoGraph object"
-            )
-        if not (all([isinstance(i.get("origin"), dict) for i in routes])):
-            raise ValueError(
-                "All routes must have an 'origin' key with a dictionary"
-            )
-        if not (all([isinstance(i.get("destination"), dict) for i in routes])):
-            raise ValueError(
-                "All routes must have a 'destination' key with a dictionary"
-            )
-        if not (all([isinstance(i.get("properties"), dict) for i in routes])):
-            raise ValueError(
-                "All routes must have a 'properties' key with a dictionary"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["origin"].get("latitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All origins must have a 'latitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["origin"].get("longitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All origins must have a 'longitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["destination"].get("latitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destinations must have a 'latitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["destination"].get("longitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destinations must have a 'longitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    (
-                        i["origin"].get("latitude") >= -90
-                        and i["origin"].get("latitude") <= 90
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError("All origin latitudes must be between -90 and 90")
-        if not (
-            all(
-                [
-                    (
-                        i["origin"].get("longitude") >= -180
-                        and i["origin"].get("longitude") <= 180
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All origin longitudes must be between -180 and 180"
-            )
-        if not (
-            all(
-                [
-                    (
-                        i["destination"].get("latitude") >= -90
-                        and i["destination"].get("latitude") <= 90
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destination latitudes must be between -90 and 90"
-            )
-        if not (
-            all(
-                [
-                    (
-                        i["destination"].get("longitude") >= -180
-                        and i["destination"].get("longitude") <= 180
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destination longitudes must be between -180 and 180"
-            )
+        for route in routes:
+            if not isinstance(route.get("geograph"), GeoGraph):
+                raise ValueError(
+                    "All routes must have a 'geograph' key with a GeoGraph object"
+                )
+            if not isinstance(route.get("properties"), dict):
+                raise ValueError(
+                    "All routes must have a 'properties' key with a dictionary"
+                )
+            check_query_point(route.get("origin"), "origin")
+            check_query_point(route.get("destination"), "destination")
 
         output = {"type": "FeatureCollection", "features": []}
         len_routes = len(routes)
@@ -1517,23 +1399,10 @@ def renumber_in_hilbert_order(geograph):
     new_id = [0] * len(order)
     for new, old in enumerate(order):
         new_id[old] = new
-    # Not a choice of kernel: the test chooses a layout of the data.
-    if Graph.__module__ == "scgraph.cpp":
-        # Renumbered as arrays (read as dicts, the C++ graph would be copied whole), which
-        # the new graph keeps instead of copying them again
-        graph = Graph._from_edge_arrays(
-            *geograph.graph_object._get_edge_arrays(order)
-        )
-    else:
-        # Renumbered dicts, sharing the graph's weight objects (_from_edge_arrays would not)
-        rows = geograph.graph_object.graph
-        graph = [
-            {
-                new_id[destination_id]: weight
-                for destination_id, weight in rows[old].items()
-            }
-            for old in order
-        ]
+    # The new graph keeps the renumbered arrays instead of copying them again
+    graph = Graph._from_edge_arrays(
+        *geograph.graph_object._get_edge_arrays(order)
+    )
     shapes = geograph.intermediate_nodes
     renumbered = GeoGraph(
         graph=graph,

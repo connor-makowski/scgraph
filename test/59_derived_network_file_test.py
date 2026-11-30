@@ -304,9 +304,8 @@ def test_a_derived_file_keeps_every_node_of_a_junction(tmp_path):
     )
     derived_file = str(tmp_path / "derived.scgraph")
 
-    # `node_modes` takes one name, as `GeoGraph.load_from_scgraph` does
     derived_networks.derive_network_file(
-        parent_file, derived_file, node_modes="road", min_component_nodes=2
+        parent_file, derived_file, node_modes=["road"], min_component_nodes=2
     )
 
     # A route that starts at J takes the street to B

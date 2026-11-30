@@ -293,7 +293,7 @@ def test_a_file_loaded_on_one_node_mode_has_the_nodes_of_that_node_mode_only(
 ):
     # Loaded lazily: the file is read when the nodes are first asked for
     roads = GeoGraph.load_from_scgraph(
-        road_and_sea_file, lazy=True, node_modes="road"
+        road_and_sea_file, lazy=True, node_modes=["road"]
     )
 
     assert sorted(roads.nodes) == [[0, 0], [0, 1], [0, 2]]
@@ -305,7 +305,7 @@ def test_a_file_loaded_on_one_node_mode_routes_on_that_node_mode(
     # The destination is a sea node of the file. On roads only, the route
     # ends at the road node closest to it, (0, 1).
     roads = GeoGraph.load_from_scgraph(
-        road_and_sea_file, lazy=True, node_modes="road"
+        road_and_sea_file, lazy=True, node_modes=["road"]
     )
 
     route = roads.get_shortest_path(
@@ -408,6 +408,21 @@ def _small_with_fine_coordinates(coordinate_dtype):
     geograph.nodes[3] = [1.0, 1.000000001]
     geograph.intermediate_nodes = [{1: [[0.0029000001, 0.0058]]}, {}, {}, {}]
     return geograph
+
+
+def test_a_loaded_file_keeps_the_circuity_defaults_of_the_saved_geograph(
+    tmp_path,
+):
+    path = str(tmp_path / "small.scgraph")
+    geograph = _small()
+    geograph.default_off_graph_circuity = 2
+    geograph.default_node_addition_circuity = 3
+    geograph.save_as_scgraph(path)
+
+    loaded = GeoGraph.load_from_scgraph(path)
+
+    assert loaded.default_off_graph_circuity == 2
+    assert loaded.default_node_addition_circuity == 3
 
 
 # A file stores its coordinates as the geograph does, unless `save_as_scgraph`
@@ -587,7 +602,7 @@ def test_a_coordinate_beyond_the_range_of_int32_is_refused_as_int32(tmp_path):
 
 
 def test_an_unknown_coordinate_dtype_is_refused(tmp_path):
-    with pytest.raises(ValueError, match="must be 'auto', 'float64' or"):
+    with pytest.raises(ValueError, match="must be 'float64' or 'int32'"):
         _small().save_as_scgraph(
             str(tmp_path / "small.scgraph"), coordinate_dtype="int16"
         )
@@ -1213,7 +1228,7 @@ def test_loading_one_node_mode_gives_its_nodes_and_the_edges_between_them(
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, "d")
 
-    roads = GeoGraph.load_from_scgraph(path, node_modes="road")
+    roads = GeoGraph.load_from_scgraph(path, node_modes=["road"])
 
     assert list(roads.external_node_ids) == [10, 11]
     assert roads.nodes == [[10, -10], [11, -11]]
@@ -1267,7 +1282,7 @@ def test_loading_some_modes_keeps_the_dtype_of_the_coordinates(
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, coordinate_typecode)
 
-    roads = GeoGraph.load_from_scgraph(path, node_modes="road")
+    roads = GeoGraph.load_from_scgraph(path, node_modes=["road"])
 
     assert roads.coordinate_dtype == coordinate_dtype
 

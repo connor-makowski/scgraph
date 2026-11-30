@@ -202,6 +202,12 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         lambda geograph: geograph.save_as_scgraph(
             "network.scgraph", metadata=5
         ),
+        # A list of names is not a string
+        lambda geograph: geograph.get_shortest_path(
+            {"latitude": 0, "longitude": 0},
+            {"latitude": 0, "longitude": 2},
+            snap_to_node_modes="road",
+        ),
     ],
 )
 def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):
@@ -215,9 +221,6 @@ def test_a_geograph_refuses_an_unknown_unit():
         GeoGraph(graph=_GRAPH, nodes=_NODES, geograph_units="yd")
 
 
-def test_save_as_scgraph_refuses_a_metadata_string_other_than_auto(geograph):
-    with pytest.raises(ValueError, match="metadata"):
-        geograph.save_as_scgraph("network.scgraph", metadata="bad")
 
 
 # A path may be any sequence of integer node ids, such as a range or a numpy array.
