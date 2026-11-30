@@ -138,8 +138,8 @@ class GeoGraphReduction:
     def reduce(
         self,
         iterations: int = -1,
-        reduction_rule: str = "edge_difference",
         *,
+        reduction_rule: str = "edge_difference",
         lazy: bool = False,
     ) -> None:
         """

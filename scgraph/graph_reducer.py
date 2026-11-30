@@ -409,7 +409,10 @@ class GraphReducer:
 
     @_without_gc
     def reduce(
-        self, iterations: int = -1, reduction_rule: str = "edge_difference"
+        self,
+        iterations: int = -1,
+        *,
+        reduction_rule: str = "edge_difference",
     ) -> None:
         """
         Function:

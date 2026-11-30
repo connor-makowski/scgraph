@@ -442,7 +442,7 @@ def _list_reduced_graphs(
         CHECKED_GRAPHS, _REDUCTION_RULES
     ):
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations, reduction_rule)
+        g.reduce(iterations, reduction_rule=reduction_rule)
         yield graph, g, "dijkstra", reduction_rule
     # One reduction for two metrics, read by a graph of each metric
     reduction = graph_reduction.build_graph_reduction(
@@ -469,7 +469,7 @@ def _list_reduced_graphs(
         _REDUCTION_RULES,
     ):
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations, reduction_rule)
+        g.reduce(iterations, reduction_rule=reduction_rule)
         yield graph, g, "bellman_ford", reduction_rule
 
 

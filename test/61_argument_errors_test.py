@@ -7,6 +7,7 @@ from array import array
 import pytest
 
 from scgraph import GeoGraph
+from scgraph.helpers.geojson import simplify_geojson
 
 # Three nodes on a line, linked both ways.
 _GRAPH = [{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}]
@@ -216,11 +217,20 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             "eurostat_sea_lanes", node_modes="sea"
         ),
         lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
+        # The algorithm of a simplification is passed by keyword
+        lambda geograph: simplify_geojson(
+            "a.geojson", None, 4, 100, 3, None, "douglas_peucker"
+        ),
     ],
 )
 def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):
     with pytest.raises(TypeError):
         call(geograph)
+
+
+def test_a_reduction_rule_is_passed_by_keyword(graph_class):
+    with pytest.raises(TypeError):
+        graph_class(_GRAPH).reduce(-1, "pass_through")
 
 
 def test_a_geograph_refuses_an_unknown_unit():

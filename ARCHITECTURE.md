@@ -334,7 +334,7 @@ flowchart TD
 
 ### Reduction of a Loaded Graph (`GraphReducer`)
 
-`graph.reduce(iterations=-1, reduction_rule="edge_difference")` reduces a `Graph` in memory:
+`graph.reduce(iterations=-1, *, reduction_rule="edge_difference")` reduces a `Graph` in memory:
 
 1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. The module of each reduction rule gives it, with examples.
 
