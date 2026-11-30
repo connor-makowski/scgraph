@@ -452,6 +452,14 @@ NB_MODULE(cpp, m) {
         }, nb::arg("iterations"), nb::arg("reduction_rule"),
              "The marks of the reduction rule, one byte for each node: 1 for a node to reduce. The graph builds no "
              "reduction. GeoGraph calls this method")
+        .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced) {
+            if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
+                throw std::invalid_argument("expected one mark per node");
+            }
+            return self.build_reduction_from_marks(as_span(node_is_reduced));
+        }, nb::arg("node_is_reduced"),
+             "The reduction of the weights of the graph, as its one metric, from the marks of a reduction rule (one "
+             "byte for each node, 1 for a reduced node). The graph does not read it. GeoGraph calls this method")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
              "reduction that reduce() builds. The graph keeps the reduction alive. GeoGraph calls this method")

@@ -33,7 +33,7 @@ Two uses of one script:
 
 Subsets (--only) and the changes that need them:
     load       load_geograph as each version does it (snap index included), first query,
-               and the load with a full reduction (reduce_iterations=-1)
+               and the time to a reduced geograph (Load with Reduction)
                (loaders, file formats, graph construction, snapping index)
     reduce     reduce() to each reduced state: time and results (graph_reducer and
                its two reduction rules)
@@ -72,8 +72,10 @@ compare runs of the same --only and --networks. Reduction states are explicit:
 A state of n passes would be named "Pass-Through (n Pass)". A version without the
 parameter `reduction_rule` of reduce() has the first two states only, and gets no row
 for the third. No row depends on the version's reduction default:
-"Load with Reduction" is the time of load_geograph with reduce_iterations=-1, which
-reduces with the default reduction rule of the version.
+"Load with Reduction" is the time of load_geograph with reduce_iterations=-1, then of
+reduce(lazy=False), which builds the reduction that the load asked for. A version without
+the parameter `lazy` builds it in the load. Both reduce with the default reduction rule of
+the version.
 """
 
 import argparse
@@ -295,6 +297,19 @@ def time_reduce(graph_object, iterations, reduction_rule):
         return timed(graph_object.reduce, iterations=iterations)[0]
 
 
+def load_reduced_geograph(net):
+    """The geograph of a network, loaded and reduced with the default reduction rule."""
+    from scgraph import GeoGraph
+
+    geo = GeoGraph.load_geograph(net, cache_dir=CACHE_DIR, reduce_iterations=-1)
+    try:
+        geo.reduce(lazy=False)
+    except TypeError:
+        # A version without the parameter `lazy` reduced the network in the load
+        pass
+    return geo
+
+
 def reduced_counts(graph_object):
     is_red = graph_object.is_reduced
     rg = graph_object.reduced_graph
@@ -424,12 +439,7 @@ def bench_networks(results, networks):
         gc.collect()
         if "load" in sections:
             # A second load, after the rows above: it does not change their memory
-            ms, geo = timed(
-                GeoGraph.load_geograph,
-                net,
-                cache_dir=CACHE_DIR,
-                reduce_iterations=-1,
-            )
+            ms, geo = timed(load_reduced_geograph, net)
             results.cell("load", [net], "Load with Reduction", ms)
             del geo
             gc.collect()

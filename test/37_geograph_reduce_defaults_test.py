@@ -1,4 +1,5 @@
 import json
+import logging
 import tempfile
 from scgraph import GeoGraph
 
@@ -31,9 +32,58 @@ def test_a_loader_reduces_its_network_by_default():
 
     reference = GeoGraph.load_geograph("marnet", reduce_iterations=0)
     reference.reduce()
+    # `get_graph_object` gives the graph of a query, which reads the reduction
     assert (
-        loaded.graph_object.reduced_graph
-        == reference.graph_object.reduced_graph
+        loaded.get_graph_object().reduced_graph
+        == reference.get_graph_object().reduced_graph
+    )
+
+
+# A query from Shanghai to Savannah by sea. Its two ends are in two different
+# chains of the reduction of `marnet`, so the search reads the edges of the
+# reduction.
+SHANGHAI = {"latitude": 31.23, "longitude": 121.47}
+SAVANNAH = {"latitude": 32.08, "longitude": -81.09}
+
+
+def _read_builds_of_the_reduction(caplog):
+    """The step and the count of metrics of each build of the reduction that
+    the log gave, in their order."""
+    return [
+        (record.scgraph["step"], record.scgraph["metrics"])
+        for record in caplog.records
+        if getattr(record, "scgraph", {}).get("step")
+        in ("reduce the graph", "build the reduction again")
+    ]
+
+
+def test_the_first_query_after_a_load_builds_the_reduction_once_for_every_metric(
+    caplog,
+):
+    with caplog.at_level(logging.INFO, logger="scgraph"):
+        marnet = GeoGraph.load_geograph("marnet")
+        marnet.create_metric("hours", weight_per_km=1 / 30)
+        marnet.create_metric("euros", weight_per_km=0.02)
+        marnet.get_shortest_path(SHANGHAI, SAVANNAH, metric="hours")
+
+    # The load builds nothing. The query builds one reduction, for `length`,
+    # `hours` and `euros`.
+    assert _read_builds_of_the_reduction(caplog) == [("reduce the graph", 3)]
+
+
+def test_reduce_with_lazy_false_builds_the_reduction_at_the_call(caplog):
+    marnet = GeoGraph.load_geograph("marnet")
+    marnet.create_metric("hours", weight_per_km=1 / 30)
+    with caplog.at_level(logging.INFO, logger="scgraph"):
+        marnet.reduce(lazy=False)
+        builds_of_the_call = _read_builds_of_the_reduction(caplog)
+        marnet.get_shortest_path(SHANGHAI, SAVANNAH, metric="hours")
+
+    # The query builds nothing more
+    assert (
+        _read_builds_of_the_reduction(caplog)
+        == builds_of_the_call
+        == [("reduce the graph", 2)]
     )
 
 
@@ -61,8 +111,8 @@ def test_geograph_reduce_default_runs_until_convergence():
         nodes=geo.nodes, graph=geo.graph_object.unreduced_graph
     )
     reference.reduce(iterations=-1)
-    assert list(geo.graph_object.is_reduced) == list(
-        reference.graph_object.is_reduced
+    assert list(geo.get_graph_object().is_reduced) == list(
+        reference.get_graph_object().is_reduced
     )
 
 

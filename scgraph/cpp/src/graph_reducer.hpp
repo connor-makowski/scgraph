@@ -83,8 +83,15 @@ public:
 
     // The marks of the reduction rule `reduction_rule` ("edge_difference" or "pass_through"), one
     // byte for each node: 1 for a node to reduce. The graph builds no reduction: GeoGraph builds
-    // one from the marks for several metrics. The graph frees its inverse graph after the marks.
+    // one from the marks. The graph keeps its inverse graph, which build_reduction_from_marks
+    // reads, until reset_cache().
     std::vector<uint8_t> mark_reduced_nodes(int iterations, const std::string& reduction_rule);
+
+    // The reduction of the weights of the graph, as its one metric, from the marks of a reduction
+    // rule: one byte for each node, 1 for a reduced node. The kernel reads the edges and the
+    // inverse edges that the graph holds, and frees the inverse edges when it has read them. The
+    // graph does not read the reduction: GeoGraph calls this method.
+    std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced);
 
     // Marks the nodes with the reduction rule `reduction_rule` ("edge_difference" or "pass_through"),
     // builds a reduction for the weights of the graph as its one metric, and reads it

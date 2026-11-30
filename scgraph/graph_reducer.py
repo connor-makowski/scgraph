@@ -352,6 +352,7 @@ class GraphReducer:
             )
         return self._reduced_inverse_graph_connections
 
+    @_without_gc
     def _reduce_with(self, reduction: GraphReduction, metric_id: int) -> None:
         """
         Read a reduction with the weights of its metric `metric_id`, in place of
@@ -454,27 +455,37 @@ class GraphReducer:
         # The reduction rule marks the nodes. The kernel then builds the
         # reduction for the weights of the graph as its one metric, and the
         # graph reads it.
-        graph = self._graph
-        inverse_graph = self._inverse_graph
-        is_reduced = mark_nodes(graph, inverse_graph, iterations)
-        self._reduce_with(
-            build_graph_reduction_from_rows(
-                [row.items() for row in graph],
-                [row.items() for row in inverse_graph],
-                is_reduced,
-                1,
-            ),
-            0,
+        is_reduced = mark_nodes(self._graph, self._inverse_graph, iterations)
+        self._reduce_with(self._build_reduction_from_marks(is_reduced), 0)
+
+    @_without_gc
+    def _build_reduction_from_marks(
+        self, node_is_reduced: bytes | list[bool]
+    ) -> GraphReduction:
+        """
+        Return the reduction of the graph, with its weights as the one metric,
+        from the marks of a reduction rule: one mark for each node, true for a
+        node to reduce. The kernel reads the dictionaries of the graph in
+        place. The graph does not read the reduction. `GeoGraph` calls this
+        method.
+        """
+        self._ensure_inverse_graph()
+        return build_graph_reduction_from_rows(
+            [row.items() for row in self._graph],
+            [row.items() for row in self._inverse_graph],
+            node_is_reduced,
+            1,
         )
 
+    @_without_gc
     def _mark_reduced_nodes(
         self, iterations: int, reduction_rule: str
     ) -> bytes:
         """
         Return the marks of the reduction rule `reduction_rule`, one byte for
         each node: 1 for a node to reduce. The graph builds no reduction:
-        `GeoGraph` builds one from the marks for several metrics. The arguments
-        are those of `reduce()`, and raise the same errors.
+        `GeoGraph` builds one from the marks. The arguments are those of
+        `reduce()`, and raise the same errors.
         """
         mark_nodes = _find_mark_nodes_function(iterations, reduction_rule)
         self._ensure_inverse_graph()

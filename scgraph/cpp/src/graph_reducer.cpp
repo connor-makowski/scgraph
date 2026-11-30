@@ -45,6 +45,10 @@ MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& re
 
 void GraphReducer::reset_cache() {
     GraphUtils::reset_cache();
+    // A search on a reduced graph does not read the inverse graph. A search that needs it builds
+    // it again (ensure_inverse_graph).
+    inverse_graph.clear();
+    inverse_graph_computed = false;
     has_reduced_graph = false;
     reduction_.reset();
     reduction_metric_id_ = 0;
@@ -85,12 +89,7 @@ void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int me
 std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std::string& reduction_rule) {
     const MarkNodesFunction mark_nodes = find_mark_nodes_function(iterations, reduction_rule);
     this->ensure_inverse_graph();
-    std::vector<uint8_t> node_is_reduced = mark_nodes(this->graph(), inverse_graph, iterations);
-    // The caller builds a reduction from the marks, and a search on a reduced graph does not
-    // read the inverse graph. A search that needs it builds it again (ensure_inverse_graph).
-    inverse_graph.clear();
-    inverse_graph_computed = false;
-    return node_is_reduced;
+    return mark_nodes(this->graph(), inverse_graph, iterations);
 }
 
 void GraphReducer::reduce(int iterations, const std::string& reduction_rule) {
@@ -100,20 +99,20 @@ void GraphReducer::reduce(int iterations, const std::string& reduction_rule) {
         return;
     }
     this->ensure_inverse_graph();
-    const CsrGraph& graph = this->graph();
-    const std::vector<uint8_t> node_is_reduced = mark_nodes(graph, inverse_graph, iterations);
+    reduce_with(build_reduction_from_marks(mark_nodes(this->graph(), inverse_graph, iterations)), 0);
+}
 
+std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::span<const uint8_t> node_is_reduced) {
+    this->ensure_inverse_graph();
     const auto view = [](const CsrGraph& rows) {
         return GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}};
     };
     // A search on the reduced graphs does not read the inverse graph, so the kernel frees it
     // when it has read it. A search that needs it builds it again (ensure_inverse_graph).
-    reduce_with(build_graph_reduction(view(graph), view(inverse_graph), node_is_reduced,
-                                        [this] {
-                                            inverse_graph.clear();
-                                            inverse_graph_computed = false;
-                                        }),
-                  0);
+    return build_graph_reduction(view(this->graph()), view(inverse_graph), node_is_reduced, [this] {
+        inverse_graph.clear();
+        inverse_graph_computed = false;
+    });
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {
