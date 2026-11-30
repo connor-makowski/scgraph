@@ -202,7 +202,9 @@ static nb::tuple graph_csr(const Graph& graph, std::optional<std::vector<int32_t
 }
 
 // The rows of a reduced graph as a list of dictionaries, in the order of the edges of each
-// row. Of several edges to one kept node, a dictionary keeps the smallest weight.
+// row. A row lists its edges in the ascending order of their kept nodes (graph_reduction.hpp),
+// so the keys of a dictionary are in ascending order, as in the pure-Python build. Of several
+// edges to one kept node, a dictionary keeps the smallest weight.
 static nb::list reduced_rows_to_list(const CsrGraph& rows) {
     nb::list res;
     for (int node_id = 0; node_id < rows.size(); ++node_id) {
@@ -438,11 +440,11 @@ NB_MODULE(cpp, m) {
             return self.get_has_reduced_graph() ? reduced_rows_to_list(self.get_reduced_graph_internal())
                                                 : rows_to_list(self.edges());
         }, "The graph searched by the algorithms: reduced_graph after reduce(), else graph")
-        .def_prop_ro("search_inverse_graph", [](Graph& self) -> std::vector<std::unordered_map<int, double>> {
+        .def_prop_ro("search_inverse_graph", [](Graph& self) -> nb::object {
             if (self.get_has_reduced_graph()) {
-                return self.get_reduced_inverse_graph();
+                return reduced_rows_to_list(self.get_reduced_inverse_graph_internal());
             }
-            return self.get_inverse_graph();
+            return nb::cast(self.get_inverse_graph());
         }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else inverse_graph")
         .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::arg("reduction_rule") = "edge_difference",
              "Reduce the graph: hide the nodes that the reduction rule marks (\"edge_difference\" or \"pass_through\")")
@@ -465,11 +467,11 @@ NB_MODULE(cpp, m) {
              "reduction that reduce() builds. The graph keeps the reduction alive. GeoGraph calls this method")
         .def_prop_ro("_reduction", &Graph::get_reduction,
              "The reduction that the graph reads, or None")
-        .def_prop_ro("reduced_graph", [](const Graph& self) -> std::optional<std::vector<std::unordered_map<int, double>>> {
+        .def_prop_ro("reduced_graph", [](const Graph& self) -> std::optional<nb::list> {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
             }
-            return self.get_reduced_graph();
+            return reduced_rows_to_list(self.get_reduced_graph_internal());
         })
         .def_prop_ro("is_reduced", [](const Graph& self) -> std::optional<std::vector<bool>> {
             if (!self.get_has_reduced_graph()) {
@@ -505,11 +507,11 @@ NB_MODULE(cpp, m) {
             }
             return reduced_connections(self, false);
         })
-        .def_prop_ro("reduced_inverse_graph", [](const Graph& self) -> std::optional<std::vector<std::unordered_map<int, double>>> {
+        .def_prop_ro("reduced_inverse_graph", [](const Graph& self) -> std::optional<nb::list> {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
             }
-            return self.get_reduced_inverse_graph();
+            return reduced_rows_to_list(self.get_reduced_inverse_graph_internal());
         })
         .def_prop_ro("reduced_inverse_graph_connections", [](const Graph& self) -> std::optional<nb::list> {
             if (!self.get_has_reduced_graph()) {

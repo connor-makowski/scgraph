@@ -502,6 +502,10 @@ def test_reduced_graph_matches_unreduced_graph(
     for graph, g, reference_algorithm, reduction_rule in _list_reduced_graphs(
         build, graph_class, graph_reduction, iterations, algorithm
     ):
+        # The keys of each dictionary of the reduced graphs are in ascending
+        # order
+        for row in [*g.reduced_graph, *g.reduced_inverse_graph]:
+            assert list(row) == sorted(row), (reduction_rule, graph)
         reference = graph_class(deepcopy(graph))
         n = len(graph)
         for o in range(n):
