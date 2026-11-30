@@ -721,6 +721,7 @@ def planet_folder(osm_file, tmp_path_factory):
     folder = tmp_path_factory.mktemp("planet")
     header = osmium.io.Header()
     header.set("osmosis_replication_timestamp", "2026-11-02T00:00:00Z")
+    header.set("sorting", "Type_then_ID")
     pbf = osmium.io.File(
         str(folder / "planet.osm.pbf"), "pbf,pbf_compression=none"
     )
@@ -886,6 +887,23 @@ def test_a_pbf_that_the_server_forbids_stops_the_download_of_its_layout(
     with pytest.raises(requests.HTTPError, match="403"):
         step1_osm_sources.StreamedPbf.download(
             planet_url, str(tmp_path / "layout.json")
+        )
+
+
+def test_a_pbf_that_does_not_declare_its_order_is_not_read_by_byte_ranges(
+    planet_url, planet_folder, tmp_path
+):
+    # osmium writes the order Type_then_ID in a header only when it is told to
+    with osmium.SimpleWriter(str(planet_folder / "unsorted.osm.pbf")) as writer:
+        writer.add_node(osmium.osm.mutable.Node(id=1, location=(0, 0)))
+    (planet_folder / "unsorted.osm.pbf.md5").write_text(
+        "9a8b  unsorted.osm.pbf\n"
+    )
+
+    with pytest.raises(ValueError, match="Type_then_ID"):
+        step1_osm_sources.StreamedPbf.download(
+            planet_url.replace("planet", "unsorted"),
+            str(tmp_path / "layout.json"),
         )
 
 

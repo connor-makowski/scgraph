@@ -119,6 +119,12 @@ class StreamedPbf:
 
         Returns:
             `{version, bytes, md5}`, without the values that the server does not give.
+
+        Raises:
+            ValueError: The header of the file does not declare the order
+                `Type_then_ID`. A build reads such a file by groups of blobs, which
+                needs the nodes, then the ways, each by increasing id
+                (`scgraph.helpers.osm_id_filter`).
         """
         osmium = require_osmium()
         session = files.create_retry_session()
@@ -153,12 +159,18 @@ class StreamedPbf:
             return content
 
         header = get(0, get_blob_length(get(0, 1 << 16)))
-        blob = osmium.io.FileBuffer(header, "pbf")
-        version = osmium.FileProcessor(blob).header.get(
-            "osmosis_replication_timestamp"
-        )
+        about_file = osmium.FileProcessor(
+            osmium.io.FileBuffer(header, "pbf")
+        ).header
+        version = about_file.get("osmosis_replication_timestamp")
 
         try:
+            if about_file.get("sorting") != "Type_then_ID":
+                raise ValueError(
+                    f"{url} does not declare the order Type_then_ID in its header: "
+                    "scgraph reads by byte ranges only a file sorted by kind, then "
+                    "by id. osmium-tool sorts a file: osmium sort FILE -o SORTED_FILE"
+                )
             layout = find_pbf_layout(osmium, get, size)
             md5_val = None
             try:
