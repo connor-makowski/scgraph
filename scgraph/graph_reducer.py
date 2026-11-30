@@ -236,6 +236,36 @@ def _build_row_dictionaries(
     return rows
 
 
+def _replace_reduced_nodes(
+    node_distances: dict[int, float],
+    is_reduced: list[bool],
+    reduced_rows: list[dict[int, float]],
+) -> tuple[dict[int, float], dict[int, int]]:
+    # Replace each reduced node of an origin or a destination of a search,
+    # given as {node id: distance}, by the kept nodes of its row of
+    # `reduced_rows`: `reduced_graph` for an origin, `reduced_inverse_graph`
+    # for a destination. A kept node gets the distance of the node plus the
+    # weight of the edge, the smallest one when two nodes reach it. Return the
+    # new distances, and the node that each kept node stands for. Raise
+    # PathNotFoundError when no kept node is left.
+    kept_node_distances, replaced_node_ids = {}, {}
+    for node_id, distance in node_distances.items():
+        row = reduced_rows[node_id] if is_reduced[node_id] else {node_id: 0.0}
+        for kept_node_id, weight in row.items():
+            total = distance + weight
+            if (
+                kept_node_id not in kept_node_distances
+                or total < kept_node_distances[kept_node_id]
+            ):
+                kept_node_distances[kept_node_id] = total
+                replaced_node_ids[kept_node_id] = node_id
+    if not kept_node_distances:
+        raise PathNotFoundError(
+            "Something went wrong, the origin and destination nodes are not connected."
+        )
+    return kept_node_distances, replaced_node_ids
+
+
 def _without_gc(fn):
     # reduce() allocates one dict per node and per direction; the cyclic garbage
     # collector, triggered by these allocations, has nothing to collect there and
@@ -563,25 +593,9 @@ class GraphReducer:
             and origin_dict is not None
             and any(is_reduced[oid] for oid in origin_dict)
         ):
-            effective_origin_dict = {}
-            for oid, odist in origin_dict.items():
-                exits = (
-                    self.reduced_graph[oid].items()
-                    if is_reduced[oid]
-                    else [(oid, 0.0)]
-                )
-                for exit_u, exit_dist in exits:
-                    tot = odist + exit_dist
-                    if (
-                        exit_u not in effective_origin_dict
-                        or tot < effective_origin_dict[exit_u]
-                    ):
-                        effective_origin_dict[exit_u] = tot
-                        origin_map[exit_u] = oid
-            if not effective_origin_dict:
-                raise PathNotFoundError(
-                    "Something went wrong, the origin and destination nodes are not connected."
-                )
+            effective_origin_dict, origin_map = _replace_reduced_nodes(
+                origin_dict, is_reduced, self.reduced_graph
+            )
             args = list(args)
             if "origin_id" in kwargs or not args:
                 kwargs = dict(kwargs)
@@ -607,35 +621,10 @@ class GraphReducer:
                 res["path"] = self.expand_path(restore_origin(res["path"]))
             return res
 
-        # 3. Reduced destination(s)
-        # Build effective destination dict expanding reduced destination nodes into boundary entries
-        boundary_entries_map = {}
-        effective_dest_dict = {}
-        for did, ddist in dest_dict.items():
-            if not is_reduced[did]:
-                if (
-                    did not in effective_dest_dict
-                    or ddist < effective_dest_dict[did]
-                ):
-                    effective_dest_dict[did] = ddist
-                    boundary_entries_map[did] = (did, did)
-            else:
-                entry_nodes = self.reduced_inverse_graph[did]
-                if not entry_nodes:
-                    continue
-                for entry_u, entry_dist in entry_nodes.items():
-                    tot = ddist + entry_dist
-                    if (
-                        entry_u not in effective_dest_dict
-                        or tot < effective_dest_dict[entry_u]
-                    ):
-                        effective_dest_dict[entry_u] = tot
-                        boundary_entries_map[entry_u] = (did, entry_u)
-
-        if not effective_dest_dict:
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
+        # 3. Reduced destination(s), replaced by their boundary entry nodes
+        effective_dest_dict, destination_map = _replace_reduced_nodes(
+            dest_dict, is_reduced, self.reduced_inverse_graph
+        )
 
         call_kwargs = dict(kwargs)
         call_args = list(args)
@@ -653,13 +642,15 @@ class GraphReducer:
         if "path" in res and res["path"]:
             expanded_path = self.expand_path(restore_origin(res["path"]))
             reached_boundary = expanded_path[-1]
-            if reached_boundary in boundary_entries_map:
-                orig_did, best_entry = boundary_entries_map[reached_boundary]
-                if orig_did != reached_boundary:
-                    # Hidden nodes of the reduced edge best_entry -> orig_did,
-                    # best_entry being the last node of expanded_path
-                    tail = self.expand_path([best_entry, orig_did])[1:]
-                    expanded_path = expanded_path + tail
+            destination = destination_map.get(
+                reached_boundary, reached_boundary
+            )
+            if destination != reached_boundary:
+                # The hidden nodes of the reduced edge from the reached
+                # boundary node to the reduced destination
+                expanded_path += self.expand_path(
+                    [reached_boundary, destination]
+                )[1:]
             res["path"] = expanded_path
 
         return res
