@@ -262,7 +262,7 @@ void bind_geograph(nb::module_& m) {
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
        nb::arg("origin_node_ids"), nb::arg("destination_node_ids"), nb::kw_only(), nb::arg("max_paths"), nb::arg("dominance_tolerance"),
        nb::arg("max_search_labels"),
-       "Every Pareto path between two sets of nodes, as a list of node ids, and the first key "
+       "Every Pareto path between two sets of nodes, as a list of (node ids, edge ids), and the first key "
        "of the next label when the search stopped at max_search_labels (else infinity); explained in "
        "scgraph/cpp/src/pareto_paths.hpp, same result as scgraph.helpers.pareto_paths.find_pareto_paths");
 

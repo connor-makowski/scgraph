@@ -1415,7 +1415,7 @@ class GeoGraphRouting:
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels,
             )
-            return found_paths, first_key_at_stop
+            return [node_ids for node_ids, _ in found_paths], first_key_at_stop
         found_paths, first_key_at_stop = find_pareto_paths_on_reduction(
             kept_node_graph,
             reduction,

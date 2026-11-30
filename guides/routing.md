@@ -303,7 +303,7 @@ world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude
 - `node_scans` is the size of the search: the number of times that the search read the edges of a node. Dijkstra, bidirectional Dijkstra, A* and the bucket searches report it.
 - `origin_snap_distance` and `destination_snap_distance` are the distances from each query point to the closest node that it snaps to, in `distance_units`.
 - `kept_nodes` is the number of nodes left after the reduction. `metrics` is the number of metrics that the reduction holds, and `edges` the number of edges of its two reduced graphs.
-- `get_pareto_paths` on a reduced geograph searches the graph of the kept nodes of the reduction. `parallel_edge_nodes` is the number of nodes that this graph adds on a parallel edge (a second edge between two kept nodes), and `kept_node_graph_edges` the number of its edges.
+- `get_pareto_paths` on a reduced geograph searches the graph of the kept nodes of the reduction. `kept_node_graph_edges` is the number of its edges.
 - `mapped` is true when the load maps the file and reads it in place. `sorted_for_the_index` is true when scgraph had to sort a copy of the nodes.
 
 | Step | Values |
@@ -313,7 +313,7 @@ world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude
 | `build the snapping index` | `nodes`, `node_mode` (the name of the node mode, only for the index of one node mode), `sorted_for_the_index`, `duration_ms` |
 | `reduce the graph` (at INFO, at `reduce()`, or at the first query after a load, after `reduce(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
 | `build the reduction again` (at INFO, at the first query after a change of the metrics) | `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
-| `build the graph of the kept nodes` (at the first `get_pareto_paths` after a build of the reduction) | `nodes`, `kept_nodes`, `parallel_edge_nodes`, `kept_node_graph_edges`, `duration_ms` |
+| `build the graph of the kept nodes` (at the first `get_pareto_paths` after a build of the reduction) | `nodes`, `kept_nodes`, `kept_node_graph_edges`, `duration_ms` |
 | `find the shortest path` | `algorithm`, `distance_units`, `origin_snap_distance`, `destination_snap_distance`, `node_scans` |
 
 `build_geograph` also logs one line for each step of the OSM pipelines, with its counts and `duration_ms`. A step that removes nodes logs the counts that it received and the counts that it kept (`kept_nodes`, `kept_edges`).

@@ -29,7 +29,7 @@ def find_pareto_paths(
     max_paths: int,
     dominance_tolerance: float,
     max_search_labels: int,
-) -> tuple[list[list[int]], float]:
+) -> tuple[list[tuple[list[int], list[int]]], float]:
     """
     Return every Pareto path from a node of `origin_node_ids` to a node of
     `destination_node_ids`: every path that no other path dominates. A path
@@ -54,9 +54,10 @@ def find_pareto_paths(
             label is a path from an origin node to one node.
 
     Returns:
-        The paths and `first_key_at_stop`. The paths are the node ids of each
-        Pareto path found, sorted by the total of the first metric, then of the
-        next ones.
+        The paths and `first_key_at_stop`. The paths are one pair (node ids,
+        edge ids) for each Pareto path found, sorted by the total of the first
+        metric, then of the next ones. Two edges can join the same two nodes:
+        the edge ids say which one the path takes.
         `first_key_at_stop` is the first key of the next label when the search
         stopped at `max_search_labels`, and infinity otherwise. The paths then
         hold every Pareto path whose first total is below it.
@@ -98,6 +99,7 @@ def find_pareto_paths(
 
     # 2. One label at each origin node, with zero totals
     label_node_ids, label_predecessor_ids = array("i"), array("i")
+    label_edge_ids = array("i")
     zero_totals = (0.0,) * len(weights_of_metrics)
     queue = []
     for node_id in origin_node_ids:
@@ -108,6 +110,7 @@ def find_pareto_paths(
             queue.append((key, len(label_node_ids), zero_totals))
             label_node_ids.append(node_id)
             label_predecessor_ids.append(-1)
+            label_edge_ids.append(-1)
     heapify(queue)
 
     # 3. to 5. Take the smallest key, make the label permanent, extend it
@@ -138,7 +141,7 @@ def find_pareto_paths(
         if is_destination[node_id]:
             found_label_ids.append(label_id)
             found_totals.append(totals[1:])
-            paths.append([])
+            paths.append(([], []))
             if len(paths) == max_paths:
                 break
             continue
@@ -175,13 +178,18 @@ def find_pareto_paths(
             heappush(queue, (next_key, len(label_node_ids), next_totals))
             label_node_ids.append(next_node_id)
             label_predecessor_ids.append(label_id)
+            label_edge_ids.append(edge_id)
 
-    # 6. The node ids of each path, from its predecessor labels
-    for label_id, path in zip(found_label_ids, paths):
+    # 6. The node ids and the edge ids of each path, from its predecessor
+    # labels
+    for label_id, (node_ids, edge_ids) in zip(found_label_ids, paths):
         while label_id != -1:
-            path.append(label_node_ids[label_id])
+            node_ids.append(label_node_ids[label_id])
+            edge_ids.append(label_edge_ids[label_id])
             label_id = label_predecessor_ids[label_id]
-        path.reverse()
+        node_ids.reverse()
+        edge_ids.pop()
+        edge_ids.reverse()
     return paths, first_key_at_stop
 
 

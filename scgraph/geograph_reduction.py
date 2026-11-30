@@ -404,13 +404,7 @@ class GeoGraphReduction:
                 },
             ) as values:
                 self._kept_node_graph = build_kept_node_graph(reduction)
-                _, node_first_edge_ids, edge_destination_node_ids, _ = (
-                    self._kept_node_graph
-                )
-                values["parallel_edge_nodes"] = (
-                    len(node_first_edge_ids) - 1 - reduction.kept_node_count
-                )
-                values["kept_node_graph_edges"] = len(edge_destination_node_ids)
+                values["kept_node_graph_edges"] = len(self._kept_node_graph[2])
         weights_of_metrics = [
             self._get_reduction_weights_of_metric(reduction, metric_record)
             for metric_record in metric_records

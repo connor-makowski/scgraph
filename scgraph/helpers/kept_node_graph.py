@@ -4,13 +4,8 @@ Pure-Python version of the C++ kernels `build_kept_node_graph` and
 a search on the kept nodes of its reduction. This module is internal.
 `scgraph/cpp/src/kept_node_graph.hpp` explains the graph of the kept nodes, the
 steps of a query and why the result is right, with an example. Read it first.
-A parallel edge is a second edge between the same two nodes in a row of the
-reduction. The graph of the kept nodes splits it in two halves, with a new node
-between them: a parallel edge node. The first half holds the weights of the
-edge, and the second half holds zero weights. A parallel edge node is not a node
-of the network. A query also adds an end node for each reduced origin node and
-each reduced destination node: a node that stands for this end in the arrays of
-the query.
+A query adds an end node for each reduced origin node and each reduced
+destination node: a node that stands for this end in the arrays of the query.
 
 This version differs in one way: it builds the arrays of a query from slices of
 the arrays of the graph of the kept nodes, because the copy of a slice runs in
@@ -30,8 +25,7 @@ def build_kept_node_graph(
 ) -> tuple[array, array, array, array]:
     """
     Return the graph of the kept nodes of a reduction: the kept nodes, each with
-    its row of `reduced_graph`. A second edge to one kept node goes through a
-    parallel edge node of its own, between the two halves of this parallel edge.
+    its row of `reduced_graph`.
 
     Args:
         reduction: A `GraphReduction`, read in place.
@@ -40,8 +34,7 @@ def build_kept_node_graph(
         Four arrays of int32: `kept_node_ids` (the node id of each kept node,
         in ascending order), `node_first_edge_ids`,
         `edge_destination_node_ids`, and `edge_reduction_edge_ids` (the edge of
-        `reduced_graph` of each edge, or -1 for the second half of a parallel
-        edge).
+        `reduced_graph` of each edge).
     """
     reduced_first_edge_ids = reduction.node_first_edge_ids
     reduced_destination_node_ids = reduction.edge_destination_node_ids
@@ -58,38 +51,20 @@ def build_kept_node_graph(
     node_kept_ids = array("i", repeat(-1, reduction.node_count))
     for kept_id, node_id in enumerate(kept_node_ids):
         node_kept_ids[node_id] = kept_id
-    kept_node_count = len(kept_node_ids)
-    # 2. The row of each kept node. A parallel edge goes to a new parallel edge
-    # node. parallel_edge_node_destination_ids gives the kept node at the end of
-    # the second half of each parallel edge, by parallel edge node, from the id
-    # kept_node_count.
+    # 2. The row of each kept node
     node_first_edge_ids = array("i", [0])
     edge_destination_node_ids = array("i")
     edge_reduction_edge_ids = array("i")
-    parallel_edge_node_destination_ids = array("i")
     for node_id in kept_node_ids:
         first_edge_id = reduced_first_edge_ids[node_id]
         end_edge_id = reduced_first_edge_ids[node_id + 1]
-        row = reduced_destination_node_ids[first_edge_id:end_edge_id]
-        destination_ids = [node_kept_ids[destination] for destination in row]
-        for position in range(1, len(row)):
-            if row[position - 1] == row[position]:
-                parallel_edge_node_destination_ids.append(
-                    destination_ids[position]
-                )
-                destination_ids[position] = (
-                    kept_node_count
-                    + len(parallel_edge_node_destination_ids)
-                    - 1
-                )
-        edge_destination_node_ids.extend(destination_ids)
+        edge_destination_node_ids.extend(
+            map(
+                node_kept_ids.__getitem__,
+                reduced_destination_node_ids[first_edge_id:end_edge_id],
+            )
+        )
         edge_reduction_edge_ids.extend(range(first_edge_id, end_edge_id))
-        node_first_edge_ids.append(len(edge_destination_node_ids))
-    # 3. The row of each parallel edge node: the second half of its parallel
-    # edge, with no edge of the reduction
-    for destination_id in parallel_edge_node_destination_ids:
-        edge_destination_node_ids.append(destination_id)
-        edge_reduction_edge_ids.append(-1)
         node_first_edge_ids.append(len(edge_destination_node_ids))
     return (
         kept_node_ids,
@@ -146,12 +121,10 @@ def find_pareto_paths_on_reduction(
     graph_node_count = len(graph_first_edge_ids) - 1
 
     # 1. The node of each end, and the edges that the reduced ends add. The
-    # query adds end nodes and parallel edge nodes after the graph of the kept
-    # nodes. added_node_ids[k] is the node of the network of the node
-    # graph_node_count + k: the reduced end of an end node, or -1 for a
-    # parallel edge node. The added edges of a node
-    # are tuples (destination, edge of the reduction or -1, whether it is an
-    # edge of reduced_inverse_graph), in the order in which they were added.
+    # query adds end nodes after the graph of the kept nodes. added_node_ids[k]
+    # is the reduced end of the end node graph_node_count + k. The added edges
+    # of a node are tuples (destination, edge of the reduction, whether it is
+    # an edge of reduced_inverse_graph), in the order in which they were added.
     added_node_ids = []
     added_edges_by_node = {}
 
@@ -165,22 +138,14 @@ def find_pareto_paths_on_reduction(
         )
 
     def add_row(first_edge_ids, destination_ids, node_id, end_id, is_inverse):
-        # The edges of the row of a reduced end, in one reduced graph. A
-        # parallel edge is split in two halves, with a parallel edge node
-        # between them.
-        first_edge_id = first_edge_ids[node_id]
-        for edge_id in range(first_edge_id, first_edge_ids[node_id + 1]):
+        # The edges of the row of a reduced end, in one reduced graph
+        for edge_id in range(
+            first_edge_ids[node_id], first_edge_ids[node_id + 1]
+        ):
             kept_id = bisect_left(kept_node_ids, destination_ids[edge_id])
             origin_id, destination_id = (
                 (kept_id, end_id) if is_inverse else (end_id, kept_id)
             )
-            if (
-                edge_id > first_edge_id
-                and destination_ids[edge_id - 1] == destination_ids[edge_id]
-            ):
-                parallel_edge_node_id = add_node(-1)
-                add_edge(parallel_edge_node_id, destination_id, -1, is_inverse)
-                destination_id = parallel_edge_node_id
             add_edge(origin_id, destination_id, edge_id, is_inverse)
 
     query_end_ids = ([], [])
@@ -217,24 +182,10 @@ def find_pareto_paths_on_reduction(
     # With no reduced end, the query reads the arrays of the graph of the kept
     # nodes. An end node can have no edge, so the test reads the added nodes,
     # not the added edges.
-    # The second halves of the parallel edges are the last edges of the graph
-    # of the kept nodes, and they have no edge of the reduction: their weights
-    # are 0.
-    parallel_edge_node_count = graph_node_count - len(kept_node_ids)
-    kept_row_edge_count = (
-        len(graph_reduction_edge_ids) - parallel_edge_node_count
-    )
-    graph_weights = []
-    for weights in weights_of_metrics:
-        graph_metric_weights = array(
-            "d",
-            map(
-                weights.__getitem__,
-                graph_reduction_edge_ids[:kept_row_edge_count],
-            ),
-        )
-        graph_metric_weights.extend(repeat(0.0, parallel_edge_node_count))
-        graph_weights.append(graph_metric_weights)
+    graph_weights = [
+        array("d", map(weights.__getitem__, graph_reduction_edge_ids))
+        for weights in weights_of_metrics
+    ]
     if not added_node_ids:
         node_first_edge_ids = graph_first_edge_ids
         edge_destination_node_ids = graph_destination_node_ids
@@ -294,11 +245,7 @@ def find_pareto_paths_on_reduction(
                         else weights_of_metrics
                     ),
                 ):
-                    query_metric_weights.append(
-                        0.0
-                        if reduction_edge_id == -1
-                        else weights[reduction_edge_id]
-                    )
+                    query_metric_weights.append(weights[reduction_edge_id])
             node_first_edge_ids[-1] = len(edge_destination_node_ids)
 
         start_node_id = 0
@@ -328,46 +275,38 @@ def find_pareto_paths_on_reduction(
         max_search_labels=max_search_labels,
     )
 
-    # 4. The nodes of the network of each path
-    kept_node_count = len(kept_node_ids)
-
-    def append_node(node_id, node_ids):
-        if node_id < kept_node_count:
-            node_ids.append(kept_node_ids[node_id])
-        elif (
-            node_id >= graph_node_count
-            and added_node_ids[node_id - graph_node_count] != -1
-        ):
-            node_ids.append(added_node_ids[node_id - graph_node_count])
+    # 4. The nodes of the network of each path. Each edge of the reduction
+    # that the path takes gives its hidden nodes.
+    def get_network_node_id(node_id):
+        if node_id < graph_node_count:
+            return kept_node_ids[node_id]
+        return added_node_ids[node_id - graph_node_count]
 
     network_paths = []
-    for path in paths:
-        node_ids = []
-        append_node(path[0], node_ids)
-        for origin_id, destination_id in zip(path, path[1:]):
-            edge_id = node_first_edge_ids[origin_id]
-            while edge_destination_node_ids[edge_id] != destination_id:
-                edge_id += 1
+    for node_ids_of_query, edge_ids in paths:
+        node_ids = [get_network_node_id(node_ids_of_query[0])]
+        for edge_id in edge_ids:
             reduction_edge_id = query_reduction_edge_ids[edge_id]
-            if reduction_edge_id != -1:
-                if query_edge_is_inverse[edge_id]:
-                    hidden_node_ids = list_hidden_nodes(
-                        reduction.inverse_node_first_edge_ids,
-                        reduction.inverse_edge_destination_node_ids,
-                        reduction.inverse_edge_nearest_hidden_node_ids,
-                        reduction.inverse_edge_next_expanded_edge_ids,
-                        reduction_edge_id,
-                    )
-                    hidden_node_ids.reverse()
-                else:
-                    hidden_node_ids = list_hidden_nodes(
-                        reduction.node_first_edge_ids,
-                        reduction.edge_destination_node_ids,
-                        reduction.edge_nearest_hidden_node_ids,
-                        reduction.edge_next_expanded_edge_ids,
-                        reduction_edge_id,
-                    )
-                node_ids.extend(hidden_node_ids)
-            append_node(destination_id, node_ids)
+            if query_edge_is_inverse[edge_id]:
+                hidden_node_ids = list_hidden_nodes(
+                    reduction.inverse_node_first_edge_ids,
+                    reduction.inverse_edge_destination_node_ids,
+                    reduction.inverse_edge_nearest_hidden_node_ids,
+                    reduction.inverse_edge_next_expanded_edge_ids,
+                    reduction_edge_id,
+                )
+                hidden_node_ids.reverse()
+            else:
+                hidden_node_ids = list_hidden_nodes(
+                    reduction.node_first_edge_ids,
+                    reduction.edge_destination_node_ids,
+                    reduction.edge_nearest_hidden_node_ids,
+                    reduction.edge_next_expanded_edge_ids,
+                    reduction_edge_id,
+                )
+            node_ids.extend(hidden_node_ids)
+            node_ids.append(
+                get_network_node_id(edge_destination_node_ids[edge_id])
+            )
         network_paths.append(node_ids)
     return network_paths, first_key_at_stop

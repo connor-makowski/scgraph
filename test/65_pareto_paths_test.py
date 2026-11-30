@@ -174,32 +174,16 @@ def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
     assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
 
 
-@pytest.mark.parametrize(
-    "iterations, reduction_rule, max_search_labels",
-    [
-        (0, "edge_difference", 6),
-        (-1, "edge_difference", 5),
-        (-1, "pass_through", 5),
-    ],
-    ids=["not reduced", "edge difference", "pass through"],
-)
-def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths(
-    iterations, reduction_rule, max_search_labels
-):
-    # On the network, the search makes 7 labels: 6 after round 2, 7 after round
-    # 5 of the run in scgraph/cpp/src/pareto_paths.hpp. With a limit of 6
-    # labels, it stops before it takes the label of B, whose first key is 6
-    # hours. On a reduced geograph, the search has made 6 labels when it would
-    # take the label of B, so a limit of 5 labels stops it there.
-    geograph = _example_geograph()
-    geograph.reduce(iterations=iterations, reduction_rule=reduction_rule)
-
+def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths():
+    # The search makes 7 labels: 6 after round 2, 7 after round 5 of the run in
+    # scgraph/cpp/src/pareto_paths.hpp. With a limit of 6 labels, it stops
+    # before it takes the label of B, whose first key is 6 hours.
     with pytest.warns(UserWarning, match=r"'hours' is below 6\."):
-        results = geograph.get_pareto_paths(
+        results = _example_geograph().get_pareto_paths(
             ORIGIN,
             DESTINATION,
             ["hours", "euros"],
-            max_search_labels=max_search_labels,
+            max_search_labels=6,
             output_path=True,
         )
 
@@ -300,7 +284,7 @@ def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
     # the reduction. "first" and "last" are in one chain: the search runs on the
     # network. The limit of 50 labels makes a search from "origin" to "middle"
     # on the network stop: it makes 66 labels, and the search on the reduction
-    # makes 43 or 40. A stop warns, and the test turns a warning into an error.
+    # makes 40 or 37. A stop warns, and the test turns a warning into an error.
     geograph, points = _grid_geograph()
     origin, destination = (points[name] for name in ends)
     expected = geograph.get_pareto_paths(

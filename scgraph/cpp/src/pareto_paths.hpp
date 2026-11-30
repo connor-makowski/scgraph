@@ -12,7 +12,7 @@
 //   metric, and below it in one metric at least. A "Pareto path" is a path that no other
 //   path dominates. The totals of the Pareto paths form the "Pareto front".
 //   find_pareto_paths returns every Pareto path from a set of origin nodes to a set of
-//   destination nodes, as the ids of its nodes. The paths are sorted by their total
+//   destination nodes, as the ids of its nodes and of its edges. The paths are sorted by their total
 //   of the first metric, then of the second, and so on. Of several paths with the same
 //   totals, it returns one.
 //   Example, used in every part: four nodes and six edges, with two metrics, hours and
@@ -46,7 +46,7 @@
 //     and of node 3 (0, 0).
 //   - A "label" is a path from an origin node to a node, with its total in each metric. A
 //     label is stored in arrays by label id: its node, the id of the label before it on
-//     the path (its predecessor) and its totals. The "key" of a label in a metric is its
+//     the path (its predecessor), the edge that it took from there and its totals. The "key" of a label in a metric is its
 //     total plus the lower bound of its node: no path that continues the label has a
 //     smaller total. The kernel computes the keys when it needs them, and does not store
 //     them.
@@ -73,7 +73,8 @@
 //      When the search has made more than max_search_labels labels, it stops before it
 //      takes the next label. It then returns the first key of this next label, beside the
 //      paths found so far.
-//   6. When the queue is empty, rebuild each path from the predecessors of its label.
+//   6. When the queue is empty, rebuild the nodes and the edges of each path from the
+//      predecessors of its label.
 //   Example: the run from node 0 to node 3, with (hours, euros).
 //     round label taken           keys       result
 //     1     node 0, (0, 0)        (1, 1)     permanent; adds node 1 (0.5, 5), node 2
@@ -137,7 +138,7 @@
 //   Step 1 runs Dijkstra's algorithm once for each metric. The search then takes a time of
 //   label_count * log(label_count) for label_count labels, plus the tests of dominance: one
 //   comparison for two metrics, and metric_count - 1 comparisons for each permanent label
-//   of the node for more metrics. A label takes 8 bytes for each metric and 12 bytes more,
+//   of the node for more metrics. A label takes 8 bytes for each metric and 16 bytes more,
 //   and 8 bytes in the queue. The count of labels, not the count of Pareto paths, sets the
 //   cost: a network with many paths of nearly the same
 //   totals keeps many labels at its inner nodes. On a network of roads and of other edge
@@ -165,8 +166,9 @@
 //   add the weights in the same order. This file is compiled without fused multiply-add
 //   (CMakeLists.txt), so both versions compute the same doubles.
 
-// One Pareto path: the ids of its nodes, from the origin
-using ParetoPath = std::vector<int32_t>;
+// One Pareto path: the ids of its nodes, from the origin, and the ids of its edges. Two
+// edges can join the same two nodes: the edge ids say which one the path takes.
+using ParetoPath = std::pair<std::vector<int32_t>, std::vector<int32_t>>;
 
 // Returns the Pareto paths found, and first_key_at_stop: the first key of the next label
 // when the search stopped at max_search_labels, or infinity when it did not stop there.
