@@ -836,17 +836,28 @@ def test_a_metric_keeps_its_weights_when_a_metric_that_it_was_computed_from_is_c
     }
 
 
-def test_an_edge_without_a_class_has_the_weight_per_km_of_an_off_graph_leg(
+def test_an_edge_without_a_class_has_the_weight_per_km_of_the_edge_mode_none(
     network,
 ):
     network.add_edge(WEST_TOWN, PORT, 80.0)
 
-    network.create_metric("minutes", **MINUTES)
+    network.create_metric(
+        "minutes", **MINUTES | {"weight_per_km": MINUTES_PER_KM | {None: 4.0}}
+    )
 
-    # The new road has no class, so it takes the weight per km of an
-    # off-graph leg: 80 km × 4 minutes = 320 minutes.
+    # The new road has no class, so it takes the weight per km of the edge
+    # mode None: 80 km × 4 minutes = 320 minutes.
     weights = _get_weight_of_each_edge(network, "minutes")
     assert weights[WEST_TOWN, PORT] == 320.0
+
+
+def test_a_dict_without_the_edge_mode_none_refuses_an_edge_without_a_class(
+    network,
+):
+    network.add_edge(WEST_TOWN, PORT, 80.0)
+
+    with pytest.raises(ValueError, match="key None"):
+        network.create_metric("minutes", **MINUTES)
 
 
 # create_metric: the calls that it refuses

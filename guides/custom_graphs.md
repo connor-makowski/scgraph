@@ -154,9 +154,9 @@ world_sea.create_metric("days", weight_per_km={"sea": 1 / 600}, off_graph_weight
 | A new edge added by | Its class | Its weight per km in a later metric |
 |---|---|---|
 | A geograph method, with `edge_class` | That class | The weight of its class |
-| A geograph method, without `edge_class` | None: `edge_class` and `edge_mode` are `None` | `off_graph_weight_per_km`, with a dict of `weight_per_km` |
+| A geograph method, without `edge_class` | None: `edge_class` and `edge_mode` are `None` | The weight of the key `None`, with a dict of `weight_per_km` |
 | `graph_object.add_edge`, between the two nodes of an existing edge | The class of the replaced edge | The weight of its class |
-| `graph_object.add_edge`, between two other nodes | None | `off_graph_weight_per_km`, with a dict of `weight_per_km` |
+| `graph_object.add_edge`, between two other nodes | None | The weight of the key `None`, with a dict of `weight_per_km` |
 
 With this weight, a route by a metric can take an edge that you add without a class.
 
