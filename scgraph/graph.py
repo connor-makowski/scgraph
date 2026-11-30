@@ -93,7 +93,11 @@ from heapq import heappop, heappush
 from math import asin, ceil, cos, isfinite, sin
 from scgraph.array_checks import is_sorted_from_zero
 from scgraph.deprecations import warn_deprecated
-from scgraph.errors import NegativeCycleError, PathNotFoundError
+from scgraph.errors import (
+    NOT_CONNECTED_MESSAGE,
+    NegativeCycleError,
+    PathNotFoundError,
+)
 from scgraph.graph_utils import (
     _last_search_in_thread,
     GraphUtils,
@@ -113,10 +117,6 @@ from scgraph.helpers.graph_reduction import (
 # Dijkstra on the built-in networks. The heuristic is then the smallest exit
 # distance, and the search scans the nodes in the order of Dijkstra.
 _MAX_DESTINATION_NODES_WITH_HEURISTIC = 4
-
-_NOT_CONNECTED_MESSAGE = (
-    "Something went wrong, the origin and destination nodes are not connected."
-)
 
 
 class GraphTrees:
@@ -246,7 +246,7 @@ class GraphTrees:
                     best_dest_node = did
 
         if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(_NOT_CONNECTED_MESSAGE)
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
         if length_only:
             return {"path": [], "length": best_dist}
         current_id = best_dest_node
@@ -288,7 +288,7 @@ class GraphAlgorithms:
         """The path and the length that a search gives. Raises
         `PathNotFoundError` when no destination was reached."""
         if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(_NOT_CONNECTED_MESSAGE)
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
         return {
             "path": self._reconstruct_path(best_dest_node, predecessor),
             "length": best_dist,
@@ -482,7 +482,7 @@ class GraphAlgorithms:
 
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(_NOT_CONNECTED_MESSAGE)
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
 
         forward_path = self._reconstruct_path(meeting_node, forward_pred)
         # The backward predecessors lead from the meeting node to the destination
@@ -502,7 +502,7 @@ class GraphAlgorithms:
         search does not read every weight of a reduction. Same rule as
         Graph::get_largest_and_median_finite_weight (C++).
         """
-        finite_weights = getattr(self, "_finite_weights", None)
+        finite_weights = self._finite_weights
         if finite_weights is None:
             if self._reduction is not None:
                 metric_id = self._reduction_metric_id
@@ -860,7 +860,7 @@ class GraphAlgorithms:
 
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(_NOT_CONNECTED_MESSAGE)
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
 
         forward_path = self._reconstruct_path(meeting_node, forward_pred)
         # The backward predecessors lead from the meeting node to the destination
@@ -1255,7 +1255,7 @@ class GraphAlgorithms:
         except Exception as error:  # noqa: BLE001
             if "not connected" not in str(error):
                 raise
-            raise PathNotFoundError(_NOT_CONNECTED_MESSAGE) from error
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE) from error
         return {
             "path": output["path"],
             "length": output["length"],

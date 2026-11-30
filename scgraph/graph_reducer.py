@@ -121,7 +121,7 @@ from operator import sub
 from typing import TYPE_CHECKING
 
 from scgraph.edge_difference_graph_reducer import mark_edge_difference_nodes
-from scgraph.errors import PathNotFoundError
+from scgraph.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
 from scgraph.graph_utils import (
     check_node_input,
     normalize_node_input,
@@ -252,9 +252,7 @@ def _replace_reduced_nodes(
                 kept_node_distances[kept_node_id] = total
                 replaced_node_ids[kept_node_id] = node_id
     if not kept_node_distances:
-        raise PathNotFoundError(
-            "Something went wrong, the origin and destination nodes are not connected."
-        )
+        raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
     return kept_node_distances, replaced_node_ids
 
 
@@ -757,9 +755,7 @@ class GraphReducer:
                             )
         _last_search_in_thread.node_scans = node_scans
         if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
 
         path = []
         curr = best_dest_node

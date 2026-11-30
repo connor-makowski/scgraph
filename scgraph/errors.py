@@ -4,8 +4,13 @@ This module is internal. `PathNotFoundError` means that no path joins the origin
 the destination. `NegativeCycleError` means that the graph has a cycle of negative
 length. With the C++ extension, the two names are the exceptions that the extension
 raises, so that one `except` catches the error of both builds. Users import them from
-`scgraph`.
+`scgraph`. `NOT_CONNECTED_MESSAGE` is the message of a `PathNotFoundError` that the
+pure-Python searches raise.
 """
+
+NOT_CONNECTED_MESSAGE = (
+    "Something went wrong, the origin and destination nodes are not connected."
+)
 
 try:
     from scgraph.cpp import PathNotFoundError

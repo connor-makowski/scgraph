@@ -170,7 +170,7 @@ def list_hidden_nodes(
 
 
 def find_largest_and_median_finite_weight(
-    weights: array | memoryview,
+    weights: Iterable[float],
 ) -> tuple[float, float]:
     """
     Return the largest and the median finite weight of `weights`, 0.0 for each
