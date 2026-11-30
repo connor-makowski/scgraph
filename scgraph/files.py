@@ -174,3 +174,25 @@ def download_file(url: str, filename: str | os.PathLike) -> None:
                 raise requests.ConnectionError(
                     f"The download of {url} stopped at {received} of {size} bytes"
                 )
+
+
+def download_published_file(url: str, filename: str | os.PathLike) -> None:
+    """Download a file that scgraph publishes, as `download_file` does, and turn a
+    refusal of the server into a plain error.
+
+    Raises:
+        FileNotFoundError: The server answers 404: it has no file at `url`.
+        ConnectionError: The server answers another error status.
+        requests.RequestException: The download stops before its end.
+    """
+    try:
+        download_file(url, filename)
+    except requests.HTTPError as error:
+        status_code = error.response.status_code
+        if status_code == 404:
+            raise FileNotFoundError(
+                f"The server has no file at {url}"
+            ) from error
+        raise ConnectionError(
+            f"Failed to download '{url}'. HTTP status: {status_code}."
+        ) from error

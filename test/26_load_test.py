@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import tempfile
@@ -7,6 +8,13 @@ import pytest
 import requests
 
 from scgraph import GeoGraph
+
+
+def _answer(status_code, content):
+    """The answer of a server, as `requests.get(stream=True)` gives it."""
+    answer = requests.Response()
+    answer.status_code, answer.raw = status_code, io.BytesIO(content)
+    return answer
 
 
 def test_list_geographs_returns_list():
@@ -142,14 +150,8 @@ def test_a_download_that_fails_while_written_leaves_nothing_in_the_cache(
 ):
     resource = pytest.importorskip("resource")  # Windows has no such limit.
 
-    class Response:
-        status_code, ok, content = (
-            200,
-            True,
-            b'{"type": "GeoGraph"' + b" " * 1000,
-        )
-
-    monkeypatch.setattr(requests, "get", lambda *a, **k: Response())
+    answer = _answer(200, b'{"type": "GeoGraph"' + b" " * 1000)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: answer)
     soft_limit, hard_limit = resource.getrlimit(resource.RLIMIT_FSIZE)
     resource.setrlimit(resource.RLIMIT_FSIZE, (500, hard_limit))
     try:
@@ -164,10 +166,8 @@ def test_a_download_that_fails_while_written_leaves_nothing_in_the_cache(
 def test_a_download_that_answers_an_error_status_leaves_nothing_in_the_cache(
     tmp_path, monkeypatch
 ):
-    class ServerError:
-        status_code, ok, content = 500, False, b"<html>Server error</html>"
-
-    monkeypatch.setattr(requests, "get", lambda *a, **k: ServerError())
+    answer = _answer(500, b"<html>Server error</html>")
+    monkeypatch.setattr(requests, "get", lambda *a, **k: answer)
 
     with pytest.raises(ConnectionError, match="HTTP status: 500"):
         GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
@@ -312,17 +312,14 @@ def requested(monkeypatch):
     """The URLs that scgraph requests. The fake download answers each request
     with a geograph of one node. SCGRAPH_OFFLINE is unset."""
 
-    class OneNodeGeograph:
-        status_code, ok = 200, True
-        content = json.dumps(
-            {"type": "GeoGraph", "graph": [{}], "nodes": [[0, 0]]}
-        ).encode()
-
+    content = json.dumps(
+        {"type": "GeoGraph", "graph": [{}], "nodes": [[0, 0]]}
+    ).encode()
     urls = []
     monkeypatch.setattr(
         requests,
         "get",
-        lambda url, **kwargs: urls.append(url) or OneNodeGeograph(),
+        lambda url, **kwargs: urls.append(url) or _answer(200, content),
     )
     monkeypatch.delenv("SCGRAPH_OFFLINE", raising=False)
     return urls

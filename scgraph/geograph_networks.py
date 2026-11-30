@@ -149,18 +149,7 @@ def fetch_released_file(
                 with log_step(
                     logger, "download the released network", {"url": url}
                 ):
-                    try:
-                        files.download_file(url, compressed)
-                    except requests.HTTPError as error:
-                        if error.response.status_code == 404:
-                            raise FileNotFoundError(
-                                f"The network release '{tag}' has no file "
-                                f"'{stem}.scgraph.gz' ({url})"
-                            ) from error
-                        raise ConnectionError(
-                            f"Failed to download '{url}'. "
-                            f"HTTP status: {error.response.status_code}."
-                        ) from error
+                    files.download_published_file(url, compressed)
                     logger.info("Decompressing %s.scgraph.gz", stem)
                     try:
                         with (
@@ -275,8 +264,8 @@ def _load_network(
                 f"Geograph '{name}' is not in the cache ({cache_path}) and "
                 "local_files_only=True (or SCGRAPH_OFFLINE=1) forbids downloading it"
             )
-        built_in_geographs.fetch_built_in_geograph(
-            name, cached_file, geograph_url
+        files.download_published_file(
+            f"{geograph_url}/{name}.graphjson", cached_file
         )
     # Written in Hilbert order (nodes close on the globe get close ids): node ids
     # differ from the .graphjson's, which the nodes keep as their external_node_ids
