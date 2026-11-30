@@ -407,8 +407,12 @@ def _load_on_node_modes(network, node_modes: tuple) -> GeoGraph:
         for m in GeoGraph.get_scgraph_info(network).get("node_modes", [])
     }
     restrict = bool(node_modes) and not file_modes <= set(node_modes)
+    # No reduction: each kind of case other than coverage makes a few queries,
+    # and the coverage rule calls `reset_cache`, which drops a reduction.
     return GeoGraph.load_from_scgraph(
-        str(network), node_modes=sorted(node_modes) if restrict else None
+        str(network),
+        reduce_iterations=0,
+        node_modes=sorted(node_modes) if restrict else None,
     )
 
 

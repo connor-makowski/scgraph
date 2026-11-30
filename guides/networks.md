@@ -181,7 +181,7 @@ Two versions of scgraph can use one cache. If their pipelines differ, each versi
 
 - Its sources are newer than the sources of a released network. So its nodes and its results differ.
 - A multimodal network has node modes and hubs. Each edge has a class, and `geograph.classes` lists the classes.
-- `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `reduce_iterations=-1` removes the nodes that routing does not need.
+- `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `build_geograph` reduces the network that it loads, and the reduction hides these nodes from a search.
 - The build simplifies the shape of each road, ferry or railway edge. The length of the edge is the length of its full shape.
 - `build_geograph` takes `node_modes`, as `load_geograph` does.
 

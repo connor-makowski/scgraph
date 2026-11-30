@@ -107,7 +107,7 @@ One query needs no preparation. For many queries, choose a way by the form of yo
 |---|---|---|
 | Many destinations from one origin | `algorithm_fn='cached_shortest_path'` | The first query from an origin computes the tree of this origin |
 | Every pair of a list of places | `distance_matrix` | One tree for each place |
-| Any queries on a sparse network: roads, railways, sea lanes | `reduce()`, once | One pass over the graph. The lengths stay exact |
+| Any queries on a sparse network: roads, railways, sea lanes | The reduction of the network | Nothing for a loaded network: its loader reduces it. Call `reduce()` once on a geograph that you create or edit. The lengths stay exact |
 | Very many queries between any points of a large network | A hierarchy: `'contraction_hierarchy'` or `'tnr'` | A preprocessing of seconds to minutes. An edit of the graph removes the hierarchy |
 | A program that names several networks and uses only some of them | `lazy=True` at the load | Nothing before the first use |
 
@@ -162,18 +162,21 @@ km_of_the_fastest_routes = north_america.distance_matrix(cities, metric="hours",
 
 ### Graph Reduction
 
-Use `reduce()` on a sparse network. The reduction hides the nodes that a search can skip, such as the nodes along a road between two junctions, and joins the other nodes by direct edges. A search then visits fewer nodes, and every route keeps its exact length and its full path:
+A loaded network is already reduced: every loader reduces the network that it loads. The reduction hides the nodes that a search can skip, such as the nodes along a road between two junctions, and joins the other nodes by direct edges. A search then visits fewer nodes, and every route keeps its exact length and its full path:
 
 ```py
-north_america.reduce()
-
-# Every algorithm now searches the reduced graph, and returns the path on the original nodes
+# north_america was loaded above, so it is reduced. Every algorithm searches
+# the reduced graph, and returns the path on the original nodes
 route = north_america.get_shortest_path(
     origin_node={"latitude": 34.05, "longitude": -118.24},      # Los Angeles
     destination_node={"latitude": 40.71, "longitude": -74.01},  # New York City
     algorithm_fn="bidirectional_dijkstra",
 )
 ```
+
+Pass `reduce_iterations=0` to a loader to load the network with no reduction. Use it when the reduction costs more time than it saves: for a few queries on a network, or for a large network when time or memory is short, above all with the pure-Python build.
+
+Call `reduce()` yourself in two cases. A geograph that you create with `GeoGraph(...)` is not reduced. An edit of a geograph, such as `add_edge`, removes its reduction.
 
 `reduce()` repeats its passes until a pass reduces nothing. Pass `iterations=1` for a single pass. One reduction serves every metric of the geograph. After `reduce()`, a new metric makes the next query build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
 
@@ -186,7 +189,7 @@ A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` cho
 
 The default reduction rule usually hides more nodes. Route lengths are the same with both reduction rules.
 
-A loader does the same at the load with `reduce_iterations=-1`. [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#4-graph-reduction) explains the reduction.
+[ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#4-graph-reduction) explains the reduction.
 
 ### Lazy Loading
 
@@ -273,13 +276,15 @@ Each conversion uses 1 mile = 1.609344 km and 1 foot = 0.3048 m.
 
 scgraph prints nothing. It reports through the `logging` module of Python, on the logger `scgraph`.
 
-Show the INFO messages to see the progress of a long call. Four calls can be long: the first load of a released network, `build_geograph`, `load_from_geojson` and `get_multi_path_geojson`. A download then logs its progress at each tenth of its size:
+Show the INFO messages to see the progress of a long call. Four calls can be long: the first load of a released network, `build_geograph`, `load_from_geojson` and `get_multi_path_geojson`. A download then logs its progress at each tenth of its size. A build of the reduction also logs one line, with its duration. A loader builds the reduction at the end of the load, and the first query after a change of the metrics builds it again:
 
 ```py
 import logging
 
 logging.basicConfig()  # send log messages to the console
 logging.getLogger("scgraph").setLevel(logging.INFO)
+world_sea = GeoGraph.load_geograph("world_sea")
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'edge_difference', 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
 ```
 
 Show the DEBUG messages to see how much work a load or a query did. Each step then logs one line:
@@ -289,6 +294,7 @@ logging.getLogger("scgraph").setLevel(logging.DEBUG)
 world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
 # DEBUG:scgraph.geograph:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'edge_difference', 'metrics': 1, ...}
 # DEBUG:scgraph.geograph:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}
 # DEBUG:scgraph.geograph:find the shortest path: {'algorithm': 'bidirectional_buckets', 'node_scans': ..., ...}
 ```
@@ -304,8 +310,8 @@ world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude
 | `read the network file` | `file`, `mapped`, `nodes`, `edges`, `duration_ms` |
 | `convert the built-in network` | `name`, `duration_ms` |
 | `build the snapping index` | `nodes`, `node_mode` (the name of the node mode, only for the index of one node mode), `sorted_for_the_index`, `duration_ms` |
-| `reduce the graph` | `iterations`, `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
-| `build the reduction again` (at the first query after a change of the metrics) | `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
+| `reduce the graph` (at INFO) | `iterations`, `reduction_rule`, `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
+| `build the reduction again` (at INFO, at the first query after a change of the metrics) | `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
 | `build the graph of the kept nodes` (at the first `get_pareto_paths` after a build of the reduction) | `nodes`, `kept_nodes`, `parallel_edge_nodes`, `kept_node_graph_edges`, `duration_ms` |
 | `find the shortest path` | `algorithm`, `distance_units`, `origin_snap_distance`, `destination_snap_distance`, `node_scans` |
 

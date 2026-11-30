@@ -405,7 +405,7 @@ class GeoGraphIO:
         min_points: int = 3,
         load_intermediate_nodes: bool = True,
         silent: bool | None = None,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
         max_km_between_nodes: float | None = None,
     ) -> "GeoGraph":
@@ -456,8 +456,9 @@ class GeoGraphIO:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the load longer and each query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -539,7 +540,7 @@ class GeoGraphIO:
         max_km_between_nodes: float | None = MAX_KM_BETWEEN_NODES,
         min_component_nodes: int | None = None,
         load_intermediate_nodes: bool = True,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
         load_turn_restrictions: bool = True,
     ) -> "GeoGraph":
@@ -609,8 +610,9 @@ class GeoGraphIO:
             - Default: True
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the load longer and each query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -766,7 +768,7 @@ class GeoGraphIO:
     @staticmethod
     def load_from_graphjson(
         filename: str | os.PathLike,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
@@ -788,8 +790,9 @@ class GeoGraphIO:
 
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the load longer and each query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -857,7 +860,7 @@ class GeoGraphIO:
     @staticmethod
     def load_from_scgraph(
         filename: str | os.PathLike,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
         node_modes: list[str] | str | None = None,
     ) -> "GeoGraph":
@@ -887,8 +890,9 @@ class GeoGraphIO:
 
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the load longer and each query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -1007,7 +1011,7 @@ class GeoGraphIO:
         off_graph_travel_speed: float | None = None,
         load_intermediate_nodes: bool = True,
         silent: bool | None = None,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
@@ -1069,8 +1073,9 @@ class GeoGraphIO:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the load longer and each query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use

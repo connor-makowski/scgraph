@@ -129,11 +129,9 @@ Two guides give more detail: [Networks](https://github.com/connor-makowski/scgra
 
 ### Faster Repeated Queries
 
-`reduce()` prepares a network once, and every later query is faster. With `cached_shortest_path`, the first query from an origin stores its shortest paths, and a later query from this origin reads them.
+A loader reduces its network once, and every query is then faster. With `cached_shortest_path`, the first query from an origin stores its shortest paths, and a later query from this origin reads them.
 
 ```py
-roads.reduce()
-
 for city in cities[1:]:  # many destinations from one origin
     roads.get_shortest_path(origin_node=cities[0], destination_node=city, algorithm_fn="cached_shortest_path")
 ```

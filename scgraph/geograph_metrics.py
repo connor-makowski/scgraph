@@ -619,10 +619,13 @@ class GeoGraphMetrics:
         node_is_reduced = bytes(graph_reduction.node_is_reduced)
         # The replaced reduction is released before the build
         del graph_reduction
+        # The step is logged at INFO, as `reduce()`: a loaded network is
+        # reduced, so the first query after `create_metric` pays this build.
         with log_step(
             logger,
             "build the reduction again",
             {"metrics": 1 + len(metric_records)},
+            logging.INFO,
         ) as values:
             reduction = self._build_reduction(node_is_reduced, metric_records)
             values.update(get_reduction_counts(reduction))

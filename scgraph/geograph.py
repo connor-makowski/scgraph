@@ -454,6 +454,7 @@ class GeoGraph(
 
         - Reduce the graph: hide the nodes that `reduction_rule` marks, and join the nodes left by the shortest routes through the reduced nodes.
         - Precomputes and sets reduced graph structures on self.graph_object for faster queries.
+        - Every loader calls `reduce()` by default (`reduce_iterations=-1`), so a loaded geograph is already reduced. A second call builds the reduction again.
         - One reduction serves `length` and every other metric: the graph of each metric reads it (see `get_graph_object`). With other metrics, the reduction keeps several routes between two nodes: each route that no other route dominates. A route dominates another one when it is not above it in any metric. So this reduction takes more time and memory than a reduction for `length` alone, and less than one reduction for each metric.
         - After `reduce()`, a metric that is created, created again or removed makes the next query build the reduction again, with the same reduced nodes. This build takes about the time of `reduce()` with these metrics. A new metric made with `weighted_sum_of` needs no new reduction, unless it has `edge_weights` or a metric that it names was created again or removed.
         - With metrics other than `length`, a negative length raises a ValueError: a reduction for several metrics needs weights that are not negative. A query that builds the reduction again raises it too. After a build that fails, the geograph is no longer reduced.
@@ -481,10 +482,17 @@ class GeoGraph(
         if iterations == 0:
             return
         metric_records = self._list_reduction_metrics()
+        # The step is logged at INFO: every loader reduces its network by
+        # default, and this step can take most of the time of a load.
         with log_step(
             logger,
             "reduce the graph",
-            {"iterations": iterations, "metrics": 1 + len(metric_records)},
+            {
+                "iterations": iterations,
+                "reduction_rule": reduction_rule,
+                "metrics": 1 + len(metric_records),
+            },
+            logging.INFO,
         ) as values:
             if metric_records:
                 # The reduction rule runs once, and the kernel runs once with
