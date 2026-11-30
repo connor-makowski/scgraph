@@ -565,6 +565,7 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         max_edge_weight: float | None = None,
+        *,
         bucket_width: float | None = None,
     ) -> dict:
         """
@@ -701,6 +702,7 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         max_edge_weight: float | None = None,
+        *,
         bucket_width: float | None = None,
     ) -> dict:
         """

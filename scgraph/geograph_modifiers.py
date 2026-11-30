@@ -207,8 +207,8 @@ class GeoGraphModifiers:
         lat_lon_bound: float = 5,
         silent: bool | None = None,
         temp_node: bool = False,
-        node_mode: str | None = None,
         *,
+        node_mode: str | None = None,
         edge_class: str | None = None,
     ) -> int:
         """
@@ -408,6 +408,7 @@ class GeoGraphModifiers:
         node_addition_type_current_geograph: str = "closest",
         node_addition_type_other_geograph: str = "closest",
         node_addition_math: str = "euclidean",
+        *,
         node_mode: str | None = None,
     ) -> None:
         """

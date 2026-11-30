@@ -55,6 +55,7 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         compact: bool = False,
         save_intermediate_nodes: bool = True,
+        *,
         metrics: list[str] | None = None,
     ) -> None:
         """
@@ -224,6 +225,7 @@ class GeoGraphIO:
         self,
         filename: str | os.PathLike,
         save_intermediate_nodes: bool = True,
+        *,
         metadata: dict | None = None,
         coordinate_dtype: Literal["float64", "int32"] = "float64",
     ) -> str:
@@ -850,6 +852,7 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         reduce_iterations: int = -1,
         lazy: bool = False,
+        *,
         node_modes: list[str] | None = None,
     ) -> "GeoGraph":
         """
