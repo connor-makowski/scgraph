@@ -1389,23 +1389,10 @@ def renumber_in_hilbert_order(geograph):
     new_id = [0] * len(order)
     for new, old in enumerate(order):
         new_id[old] = new
-    # Not a choice of kernel: the test chooses a layout of the data.
-    if Graph.__module__ == "scgraph.cpp":
-        # Renumbered as arrays (read as dicts, the C++ graph would be copied whole), which
-        # the new graph keeps instead of copying them again
-        graph = Graph.from_edge_arrays(
-            *geograph.graph_object._get_edge_arrays(order), copy=False
-        )
-    else:
-        # Renumbered dicts, sharing the graph's weight objects (from_edge_arrays would not)
-        rows = geograph.graph_object.unreduced_graph
-        graph = [
-            {
-                new_id[destination_id]: weight
-                for destination_id, weight in rows[old].items()
-            }
-            for old in order
-        ]
+    # The new graph keeps the renumbered arrays instead of copying them again
+    graph = Graph.from_edge_arrays(
+        *geograph.graph_object._get_edge_arrays(order), copy=False
+    )
     shapes = geograph.intermediate_nodes
     renumbered = GeoGraph(
         graph=graph,
