@@ -27,9 +27,9 @@ the file in `metadata["metrics"]`, and `length` is the first one. The file holds
 array `metric_<name>` for each metric. Example: a file with the metrics `length` and
 `travel_time` holds `metric_length` and `metric_travel_time`.
 
-The public functions are `read`, `write`, `get_scgraph_info`, `check_content` and
-`build_header_metadata`. `scgraph.node_modes.build_node_mode_ids` gives the node mode
-id of each node from the rows of the header.
+This module is internal. Its functions are `read`, `write`, `get_scgraph_info`,
+`check_content` and `build_header_metadata`. `scgraph.node_modes.build_node_mode_ids`
+gives the node mode id of each node from the rows of the header.
 """
 
 import hashlib
@@ -56,14 +56,6 @@ try:
 except ImportError:
     from scgraph.helpers.edge_selection import select_edges
     from scgraph.helpers.reversed_shapes import remove_reversed_shapes
-
-__all__ = [
-    "build_header_metadata",
-    "check_content",
-    "get_scgraph_info",
-    "read",
-    "write",
-]
 
 MAGIC = b"SCGRAPH1"
 # The coordinate system of every network file: WGS84 latitude and longitude
@@ -411,15 +403,8 @@ def get_scgraph_info(filename: str | os.PathLike) -> dict:
         filename: The path of the `.scgraph` file.
 
     Returns:
-        The keys of the metadata of the file (`metrics`, `sources`, `node_modes`
-        with the `node_count` of each node mode, `classes`, `pipeline`, ...), then
-        `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`,
-        `has_intermediate_nodes` and `has_external_node_ids`. `nodes` and `edges`
-        are counts. `has_intermediate_nodes` and `has_external_node_ids` are True
-        when the file holds these arrays. With `sources`, the dict also has
-        `attribution`, the credit line to cite with results ("credit (license);
-        ..."). It also has `data_up_to`, the newest `version` of a source that is
-        a date, or None if no source has one.
+        The dict that `GeoGraph.get_scgraph_info` returns: its docstring gives the
+        keys.
 
     Raises:
         ValueError: The header of the file is not valid.

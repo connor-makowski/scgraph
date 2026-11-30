@@ -841,7 +841,9 @@ class GeoGraphIO:
 
         Returns:
 
-        - The dict of `scgraph.network_file.get_scgraph_info`: its docstring gives the keys, such as `attribution`, the credit line to cite with results
+        - A dict with the keys of the metadata of the file (`metrics`, `sources`, `node_modes` with the `node_count` of each node mode, `classes`, `pipeline`, ...), then `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`, `has_intermediate_nodes` and `has_external_node_ids`
+            - `nodes` and `edges` are counts. `has_intermediate_nodes` and `has_external_node_ids` are True when the file holds these arrays
+            - With `sources`, the dict also has `attribution`, the credit line to cite with results ("credit (license); ..."), and `data_up_to`, the newest `version` of a source that is a date, or None if no source has one
         """
         return network_file.get_scgraph_info(filename)
 

@@ -9,7 +9,7 @@ A `GeoGraph` holds this table in its attribute `node_modes`, and a network file
 stores it in its header. A network with one node mode without a name has the table
 of `get_default_node_modes`. The header of its file holds no table.
 
-This module is internal, except `build_node_mode_ids`.
+This module is internal.
 
 Example: the table `[{"name": "road"}, {"name": "port"}]` gives the node mode id 0
 to a road node and 1 to a port node.
@@ -17,8 +17,6 @@ to a road node and 1 to a port node.
 
 from array import array
 from collections.abc import Iterable
-
-__all__ = ["build_node_mode_ids"]
 
 
 def get_default_node_modes() -> list[dict]:
