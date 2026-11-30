@@ -38,12 +38,8 @@ struct pair_hash {
     }
 };
 
-// Helper functions to get IDs and entries from variant
-std::vector<int> get_node_ids(const NodeIdVariant& node_id);
+// The ids of an origin or a destination, each with its start distance
 std::vector<std::pair<int, double>> get_node_entries(const NodeIdVariant& node_id);
-bool node_variant_contains(const NodeIdVariant& node_variant, int node_id);
-std::vector<int> get_origin_ids(const NodeIdVariant& origin_id);
-bool origin_id_contains(const NodeIdVariant& origin_id, int node_id);
 // Throws std::invalid_argument (ValueError in Python) when node_id is not the id of
 // one of the node_count nodes of a graph. name names the node in the message, such as
 // "Origin node". The pure-Python twin is check_node_id in graph_utils.py.
@@ -90,8 +86,6 @@ protected:
     mutable bool max_edge_weight_computed = false;
 
     // Helper methods for conversion
-    static std::vector<std::vector<std::pair<int, double>>> serialize_graph(
-        const std::vector<std::unordered_map<int, double>>& input_graph);
     std::unordered_map<int, double> get_adjacency_dict(int idx) const;
 
     // Utility methods

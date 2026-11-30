@@ -4,23 +4,6 @@
 #include <cmath>
 #include <string>
 
-std::vector<int> get_node_ids(const NodeIdVariant& node_id) {
-    if (std::holds_alternative<int>(node_id)) {
-        return {std::get<int>(node_id)};
-    } else if (std::holds_alternative<std::set<int>>(node_id)) {
-        const auto& origins = std::get<std::set<int>>(node_id);
-        return std::vector<int>(origins.begin(), origins.end());
-    } else {
-        const auto& node_map = std::get<std::unordered_map<int, double>>(node_id);
-        std::vector<int> res;
-        res.reserve(node_map.size());
-        for (const auto& [k, v] : node_map) {
-            res.push_back(k);
-        }
-        return res;
-    }
-}
-
 std::vector<std::pair<int, double>> get_node_entries(const NodeIdVariant& node_id) {
     if (std::holds_alternative<int>(node_id)) {
         return {{std::get<int>(node_id), 0.0}};
@@ -43,50 +26,13 @@ std::vector<std::pair<int, double>> get_node_entries(const NodeIdVariant& node_i
     }
 }
 
-bool node_variant_contains(const NodeIdVariant& node_variant, int node_id) {
-    if (std::holds_alternative<int>(node_variant)) {
-        return std::get<int>(node_variant) == node_id;
-    } else if (std::holds_alternative<std::set<int>>(node_variant)) {
-        return std::get<std::set<int>>(node_variant).count(node_id) != 0;
-    } else {
-        return std::get<std::unordered_map<int, double>>(node_variant).count(node_id) != 0;
-    }
-}
-
-std::vector<int> get_origin_ids(const NodeIdVariant& origin_id) {
-    return get_node_ids(origin_id);
-}
-
-bool origin_id_contains(const NodeIdVariant& origin_id, int node_id) {
-    return node_variant_contains(origin_id, node_id);
-}
-
 void check_node_id(int node_id, int node_count, const std::string& name) {
     if (node_id < 0 || node_id >= node_count) {
         throw std::invalid_argument(name + " (" + std::to_string(node_id) + ") is not in this graph");
     }
 }
 
-std::vector<std::vector<std::pair<int, double>>> GraphUtils::serialize_graph(
-    const std::vector<std::unordered_map<int, double>>& input_graph) {
-    std::vector<std::vector<std::pair<int, double>>> serialized;
-    serialized.reserve(input_graph.size());
-
-    for (const auto& node_dict : input_graph) {
-        std::vector<std::pair<int, double>> edges;
-        edges.reserve(node_dict.size());
-        for (const auto& [dest, dist] : node_dict) {
-            edges.emplace_back(dest, dist);
-        }
-        serialized.push_back(std::move(edges));
-    }
-
-    return serialized;
-}
-
 std::unordered_map<int, double> GraphUtils::get_adjacency_dict(int idx) const {
-    check_node_id(idx, size(), "Node");
-
     std::unordered_map<int, double> result;
     for (const auto& [dest, dist] : graph()[idx]) {
         result[dest] = dist;

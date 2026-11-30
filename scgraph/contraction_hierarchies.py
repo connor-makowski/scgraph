@@ -468,7 +468,6 @@ class CHGraphPreprocessing:
             # date, as other nodes were contracted since.
             if (
                 evaluated_now
-                and 0 <= node_id < len(self._shortcuts_cache_table)
                 and self._shortcuts_cache_table[node_id] is not None
             ):
                 found_shortcuts = self._shortcuts_cache_table[node_id]

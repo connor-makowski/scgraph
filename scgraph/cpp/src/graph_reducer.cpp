@@ -199,8 +199,8 @@ bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::opti
     if (!destination_id.has_value() || reduced_node_chain_ids.empty()) {
         return false;
     }
-    auto orig_ids = get_node_ids(origin_id);
-    auto dest_ids = get_node_ids(destination_id.value());
+    auto orig_entries = get_node_entries(origin_id);
+    auto dest_entries = get_node_entries(destination_id.value());
 
     for (int orig : orig_ids) {
         if (orig < 0 || orig >= (int)reduced_node_chain_ids.size()) {

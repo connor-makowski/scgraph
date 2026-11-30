@@ -223,7 +223,7 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
         // Reuse the shortcuts that default_heuristic counted for this node during the
         // heuristic call above. A list counted earlier can be out of date, as other nodes
         // were contracted since.
-        if (evaluated_now && node_id >= 0 && node_id < static_cast<int>(shortcuts_cache_table.size()) && shortcuts_cache_table[node_id].has_value()) {
+        if (evaluated_now && shortcuts_cache_table[node_id].has_value()) {
             found_shortcuts = std::move(*shortcuts_cache_table[node_id]);
         } else {
             found_shortcuts = count_shortcuts(node_id).second;
