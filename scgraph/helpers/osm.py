@@ -365,7 +365,7 @@ def select_rail_with_class(
 
 
 def resolve_classes(
-    classes: Iterable[str] | str | None,
+    classes: Iterable[str] | None,
 ) -> tuple[list[str], str]:
     """Return the names of the classes of the ways to keep, and their edge mode.
 
@@ -374,11 +374,10 @@ def resolve_classes(
     keep the same ways with the same class ids.
 
     Example: `["trunk", "motorway", "trunk"]` gives `(["motorway", "trunk"], "road")`,
-    and `"rail_main"` gives `(["rail_main"], "rail")`.
+    and `["rail_main"]` gives `(["rail_main"], "rail")`.
 
     Args:
-        classes: One name, several names, or None for the main roads and the vehicle
-            ferries. A name is a class of `CLASSES` or a value of `HIGHWAY_VALUES`.
+        classes: A list of names, or None for the main roads and the vehicle ferries. A name is a class of `CLASSES` or a value of `HIGHWAY_VALUES`.
 
     Returns:
         The sorted names, and their edge mode: `rail` for railway lines, and `road`

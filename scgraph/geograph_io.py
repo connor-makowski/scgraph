@@ -556,7 +556,7 @@ class GeoGraphIO:
     @staticmethod
     def load_from_osm(
         filename: str | os.PathLike,
-        classes: list[str] | str | None = None,
+        classes: list[str] | None = None,
         select: Callable | None = None,
         tag_keys: tuple[str, ...] | None = None,
         max_km_between_nodes: float | None = MAX_KM_BETWEEN_NODES,
@@ -594,12 +594,11 @@ class GeoGraphIO:
         Optional Arguments:
 
         - `classes`
-            - Type: list[str] | str
+            - Type: list[str]
             - What: The names of the classes of the ways to keep
                 - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`: `scgraph.helpers.osm.HIGHWAY_VALUES` holds them. The guide *Networks* gives the list for the streets of a city
                 - Vehicle ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
                 - Railway lines: `rail_highspeed` is a line with `highspeed=yes`. Of the other lines, `rail_main` has `usage=main`, `rail_branch` has `usage=branch`, and `rail_other` has another `usage` value or none
-                - One name may be given as a string
             - Default: None: the main roads (`motorway`, `trunk`, `primary` and their links) and the vehicle ferries
             - Note: One call reads roads and ferries, or railway lines. `build_geograph("osm_region_multimodal", region=...)` builds a network that joins roads and railway lines
             - Note: A name that is not a class raises a ValueError before the file is read, with the closest name: `residental` gives `residential`. For another `highway` value, pass `select`: these ways then have no class

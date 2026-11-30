@@ -326,10 +326,8 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
     }
 
 
-# One name may be given as a string. An iterator can be read once only.
-@pytest.mark.parametrize(
-    "classes", ["rail_main", ["rail_main"], iter(["rail_main"])]
-)
+# An iterator can be read once only.
+@pytest.mark.parametrize("classes", [["rail_main"], iter(["rail_main"])])
 def test_classes_of_railway_lines_keep_these_lines_in_both_directions(
     tmp_path, classes
 ):
@@ -508,7 +506,7 @@ def test_a_load_finds_every_point_of_a_road_whose_node_ids_are_far_apart(
                 )
             )
 
-    road = GeoGraph.load_from_osm(road_file, classes="primary")
+    road = GeoGraph.load_from_osm(road_file, classes=["primary"])
 
     # Each of the 2,000 segments of the road is an edge each way. A node that the load
     # misses would cut the road, and remove its two segments.
