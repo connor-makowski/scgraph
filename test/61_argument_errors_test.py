@@ -231,6 +231,10 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             "eurostat_sea_lanes", node_modes="sea"
         ),
         lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
+        # math.inf is the value for no cut by length
+        lambda geograph: GeoGraph.load_from_osm(
+            "a.osm.pbf", max_km_between_nodes=None
+        ),
         # The algorithm of a simplification is passed by keyword
         lambda geograph: simplify_geojson(
             "a.geojson", None, 4, 100, 3, None, "douglas_peucker"

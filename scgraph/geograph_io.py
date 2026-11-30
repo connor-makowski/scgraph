@@ -26,6 +26,7 @@ from scgraph import array_views, network_file
 import json
 import os
 import warnings
+from numbers import Real
 from array import array
 from collections import Counter
 from math import isfinite
@@ -466,8 +467,8 @@ class GeoGraphIO:
             - Default: False
         - `max_km_between_nodes`
             - Type: float | int | None
-            - What: If set, nodes are only the points where polylines meet or end, and a polyline is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`; the other points become the shape of the edges, whose length is the length of their full polyline
-            - Default: None (every point is a node)
+            - What: With None, every point of a polyline is a node. With a number of km, the nodes are the points where polylines meet or end. A polyline is also cut at the first point where the edge since the previous node reaches this length. The other points become the shape of the edges, whose length is the length of their full polyline
+            - Default: None
             - Note: Useful for sources with many points per line, such as rail or road networks, to keep the graph small
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
@@ -598,7 +599,7 @@ class GeoGraphIO:
             - Note: Give the tag keys that `select` reads, for example `("waterway",)`. A call without `select` gives no `tag_keys`: the load knows the tag keys of its classes
         - `max_km_between_nodes`
             - Type: float
-            - What: Length in kilometers at which a way is cut into a new edge (at the next point of the way), so that origins and destinations can attach close to where they are. `math.inf` cuts a way only where it meets another kept way or ends
+            - What: Length in kilometers at which a way is cut into a new edge (at the next point of the way), so that origins and destinations can attach close to where they are. Pass `math.inf` to cut a way only where it meets another kept way or ends. None is refused with a TypeError
             - Default: 2 (`scgraph.helpers.osm.MAX_KM_BETWEEN_NODES`)
             - Note: This differs from `load_from_geojson`, where None makes every point a node
         - `min_component_nodes`
@@ -629,7 +630,7 @@ class GeoGraphIO:
         Raises:
 
         - `ImportError` if the optional dependency `osmium` is not installed
-        - `TypeError` if `classes` is a string: give a list of names
+        - `TypeError` if `classes` is a string: give a list of names, or if `max_km_between_nodes` is not a number
         - `ValueError` if `classes` comes with `select`, or `tag_keys` without `select`
         - `ValueError` if `classes` is empty, holds a name that is not a class, names roads and railway lines together, names vehicle ferries alone, or names a class of a sea lane or of a flight
         - `ValueError` if no way of the file is kept
@@ -638,6 +639,12 @@ class GeoGraphIO:
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
+        if not isinstance(max_km_between_nodes, Real):
+            raise TypeError(
+                f"max_km_between_nodes must be a number of km, not "
+                f"{max_km_between_nodes!r}: pass math.inf to cut a way only "
+                "where it meets another way or ends"
+            )
         if classes is not None and select is not None:
             raise ValueError("load_from_osm takes classes or select, not both")
         if tag_keys is not None and select is None:
