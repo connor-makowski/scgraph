@@ -6,7 +6,7 @@ with an example. Read it first.
 
 Both versions take the labels from the queue in the same order, visit the edges of a
 node in the same order and add the weights in the same order. So they return the same
-paths, in the same order, with the same totals, bit for bit.
+paths, in the same order.
 
 This version differs in one way: a label holds its keys and its totals in its entry of
 the queue, not in an array of labels, because a Python tuple is already one object.
@@ -17,8 +17,6 @@ from heapq import heapify, heappop, heappush
 from itertools import accumulate, repeat
 from math import inf
 from operator import le
-
-from scgraph.array_checks import is_sorted_from_zero
 
 
 def find_pareto_paths(
@@ -31,7 +29,7 @@ def find_pareto_paths(
     max_paths: int,
     dominance_tolerance: float,
     max_search_labels: int,
-) -> tuple[list[tuple[list[int], list[float]]], float]:
+) -> tuple[list[tuple[list[int], list[int]]], float]:
     """
     Return every Pareto path from a node of `origin_node_ids` to a node of
     `destination_node_ids`: every path that no other path dominates. A path
@@ -43,8 +41,7 @@ def find_pareto_paths(
             node_first_edge_ids[u] to node_first_edge_ids[u + 1] - 1 (int32).
         edge_destination_node_ids: The node that each edge goes to (int32).
         weights_of_metrics: For each metric, two at least, the weight of each
-            edge by edge id (float64, zero or more: the caller checks it).
-            Infinity closes an edge.
+            edge by edge id (float64, zero or more). Infinity closes an edge.
         origin_node_ids: The nodes where a path may start.
         destination_node_ids: The nodes where a path may end.
         max_paths: The largest count of paths to return, 0 for no limit. The
@@ -57,28 +54,19 @@ def find_pareto_paths(
             label is a path from an origin node to one node.
 
     Returns:
-        The paths and `first_key_at_stop`. The paths are one pair (node ids of
-        the path, total of each metric) for each Pareto path found, sorted by
-        the total of the first metric, then of the next ones.
+        The paths and `first_key_at_stop`. The paths are one pair (node ids,
+        edge ids) for each Pareto path found, sorted by the total of the first
+        metric, then of the next ones. Two edges can join the same two nodes:
+        the edge ids say which one the path takes.
         `first_key_at_stop` is the first key of the next label when the search
         stopped at `max_search_labels`, and infinity otherwise. The paths then
         hold every Pareto path whose first total is below it.
 
-    The caller checks `max_paths`, `dominance_tolerance` and
-    `max_search_labels`.
-
-    Raises:
-        ValueError: There are fewer than two metrics, an array has a wrong
-            length or a wrong value, or a node id is not a node.
+    The caller checks every argument: the arrays of a graph, nodes of this
+    graph as ends, `max_paths`, `dominance_tolerance` and `max_search_labels`.
     """
     node_count = len(node_first_edge_ids) - 1
     edge_count = len(edge_destination_node_ids)
-    _check_arguments(
-        node_first_edge_ids,
-        edge_destination_node_ids,
-        weights_of_metrics,
-        [*origin_node_ids, *destination_node_ids],
-    )
     label_limit = max_search_labels or inf
     # 1. The lower bound of each node in each metric
     edge_origin_node_ids = array("i")
@@ -111,6 +99,7 @@ def find_pareto_paths(
 
     # 2. One label at each origin node, with zero totals
     label_node_ids, label_predecessor_ids = array("i"), array("i")
+    label_edge_ids = array("i")
     zero_totals = (0.0,) * len(weights_of_metrics)
     queue = []
     for node_id in origin_node_ids:
@@ -121,6 +110,7 @@ def find_pareto_paths(
             queue.append((key, len(label_node_ids), zero_totals))
             label_node_ids.append(node_id)
             label_predecessor_ids.append(-1)
+            label_edge_ids.append(-1)
     heapify(queue)
 
     # 3. to 5. Take the smallest key, make the label permanent, extend it
@@ -151,7 +141,7 @@ def find_pareto_paths(
         if is_destination[node_id]:
             found_label_ids.append(label_id)
             found_totals.append(totals[1:])
-            paths.append(([], list(totals)))
+            paths.append(([], []))
             if len(paths) == max_paths:
                 break
             continue
@@ -188,13 +178,18 @@ def find_pareto_paths(
             heappush(queue, (next_key, len(label_node_ids), next_totals))
             label_node_ids.append(next_node_id)
             label_predecessor_ids.append(label_id)
+            label_edge_ids.append(edge_id)
 
-    # 6. The node ids of each path, from its predecessor labels
-    for label_id, (path, _) in zip(found_label_ids, paths):
+    # 6. The node ids and the edge ids of each path, from its predecessor
+    # labels
+    for label_id, (node_ids, edge_ids) in zip(found_label_ids, paths):
         while label_id != -1:
-            path.append(label_node_ids[label_id])
+            node_ids.append(label_node_ids[label_id])
+            edge_ids.append(label_edge_ids[label_id])
             label_id = label_predecessor_ids[label_id]
-        path.reverse()
+        node_ids.reverse()
+        edge_ids.pop()
+        edge_ids.reverse()
     return paths, first_key_at_stop
 
 
@@ -241,34 +236,3 @@ def _find_lower_bounds(
                 lower_bounds[origin_id] = next_lower_bound
                 heappush(queue, (next_lower_bound, origin_id))
     return lower_bounds
-
-
-def _check_arguments(
-    node_first_edge_ids: array | memoryview,
-    edge_destination_node_ids: array | memoryview,
-    weights_of_metrics: list[array | memoryview],
-    node_ids: list[int],
-) -> None:
-    # The checks of the C++ kernel, with the same messages. The arrays may come
-    # from a mapped file that nothing has checked.
-    node_count = len(node_first_edge_ids) - 1
-    edge_count = len(edge_destination_node_ids)
-    if len(weights_of_metrics) < 2 or any(
-        len(weights) != edge_count for weights in weights_of_metrics
-    ):
-        raise ValueError(
-            "expected two metrics at least, and one weight per edge"
-        )
-    if (
-        node_count < 0
-        or not is_sorted_from_zero(node_first_edge_ids)
-        or node_first_edge_ids[-1] != edge_count
-    ):
-        raise ValueError("invalid node_first_edge_ids")
-    if edge_count and not (
-        0 <= min(edge_destination_node_ids)
-        and max(edge_destination_node_ids) < node_count
-    ):
-        raise ValueError("edge to a missing node")
-    if not all(0 <= node_id < node_count for node_id in node_ids):
-        raise ValueError("an origin or a destination id is not a node")

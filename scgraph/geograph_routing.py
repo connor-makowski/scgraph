@@ -49,6 +49,15 @@ if TYPE_CHECKING:  # Only for annotations.
 logger = logging.getLogger("scgraph.geograph")
 
 
+def _add_path_weights(
+    weights: array | memoryview, edge_ids: list[int]
+) -> float:
+    # The total of the weights of the edges of a path, added one after the other in
+    # the order of the path, as a search adds them. sum() of floats rounds otherwise
+    # since Python 3.12.
+    return reduce(add, map(weights.__getitem__, edge_ids), 0.0)
+
+
 def _cut_legs(edges: list[dict]) -> list[dict]:
     """Cut the edges of a path into legs, and total each leg. A "leg" is a part of
     a route on one edge mode: consecutive edges whose classes have the same edge
@@ -521,9 +530,8 @@ class GeoGraphRouting:
 
     def _get_path_total(self, path: list[int], metric: str) -> float:
         # The total of a metric along the edges of a path
-        weights = self._read_metric_weights(metric)
-        return sum(
-            weights[edge_id] for edge_id in self._find_path_edge_ids(path)
+        return _add_path_weights(
+            self._read_metric_weights(metric), self._find_path_edge_ids(path)
         )
 
     def _get_metric_totals(
@@ -543,7 +551,7 @@ class GeoGraphRouting:
         )
         edge_ids = self._find_path_edge_ids(path)
         return {
-            name: sum(metric_record.weights[edge_id] for edge_id in edge_ids)
+            name: _add_path_weights(metric_record.weights, edge_ids)
             + off_graph_km * metric_record.off_graph_weight_per_km
             for name, metric_record in self._read_metrics().items()
         }
@@ -1407,7 +1415,7 @@ class GeoGraphRouting:
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels,
             )
-            return [path for path, _ in found_paths], first_key_at_stop
+            return [node_ids for node_ids, _ in found_paths], first_key_at_stop
         found_paths, first_key_at_stop = find_pareto_paths_on_reduction(
             kept_node_graph,
             reduction,
@@ -1419,29 +1427,27 @@ class GeoGraphRouting:
             dominance_tolerance=dominance_tolerance,
             max_search_labels=max_search_labels,
         )
-        # The totals of each path along the edges of the network, added one
-        # weight after the other in the order of the path, as the search on
-        # the network adds them (sum() of floats rounds otherwise since Python
-        # 3.12). The totals of the reduction add the weights of a route from
-        # its kept node, so they can differ in the last bit, and two paths can
-        # then both stay. A path is dropped when another path is not above it
-        # in any metric: of two paths with the same totals, the first one
-        # stays.
+        # The totals of each path along the edges of the network, as the
+        # search on the network adds them. The totals of the reduction add the
+        # weights of a route from its kept node, so they can differ in the last
+        # bit, and two paths can then both stay. A path is dropped when another
+        # path is not above it in any metric: of two paths with the same
+        # totals, the first one stays.
         metric_weights = [
             self._read_metric_weights(metric) for metric in metrics
         ]
         totals_of_paths = []
-        for path, _ in found_paths:
+        for path in found_paths:
             edge_ids = self._find_path_edge_ids(path)
             totals_of_paths.append(
                 tuple(
-                    reduce(add, map(weights.__getitem__, edge_ids), 0.0)
+                    _add_path_weights(weights, edge_ids)
                     for weights in metric_weights
                 )
             )
         kept_paths = [
             (totals, path)
-            for path_id, ((path, _), totals) in enumerate(
+            for path_id, (path, totals) in enumerate(
                 zip(found_paths, totals_of_paths)
             )
             if not any(

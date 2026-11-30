@@ -101,7 +101,7 @@ class Metric:
     # `create_metric` made with `weighted_sum_of` and without `edge_weights`.
     # A sum stops being a plain sum when a metric that it names is created
     # again or removed, because the sum keeps its weights: this field is then
-    # None, as for every other metric (`scgraph/geograph_metrics.py`).
+    # None, as for every other metric (`scgraph/geograph_reduction.py`).
     plain_sum_of: dict[str, float] | None = None
 
     def get_info(self) -> dict:
@@ -214,25 +214,31 @@ def resolve_weights_per_km(
                 "weight_per_km has the key 'off_graph': give the weight of 1 km "
                 "of an off-graph leg as off_graph_weight_per_km"
             )
-        _refuse_unknown_edge_modes(weight_per_km, "weight_per_km", edge_modes)
+        # The edge mode of an edge without a class is None
+        _refuse_unknown_edge_modes(
+            weight_per_km, "weight_per_km", [*edge_modes, None]
+        )
         if off_graph_weight_per_km is None:
             raise ValueError(
                 "A dict of weight_per_km needs off_graph_weight_per_km: the "
                 "weight of 1 km between a query point and its node"
             )
         weight_per_km_of_edge_mode = weight_per_km
-        # An edge without a class takes the weight per km of the off-graph legs.
-        no_class_weight_per_km = off_graph_weight_per_km
     else:
         if off_graph_weight_per_km is None:
             off_graph_weight_per_km = weight_per_km
         weight_per_km_of_edge_mode = dict.fromkeys(
             [*edge_modes, None], weight_per_km
         )
-        no_class_weight_per_km = weight_per_km
     count_edges_of_class_id = bytes(edge_class_ids).count
     class_weights_per_km = array("d", [nan] * class_id_count)
-    class_weights_per_km[NO_CLASS_ID] = no_class_weight_per_km
+    if None in weight_per_km_of_edge_mode:
+        class_weights_per_km[NO_CLASS_ID] = weight_per_km_of_edge_mode[None]
+    elif count_edges_of_class_id(NO_CLASS_ID):
+        raise ValueError(
+            "weight_per_km gives no weight for the edge mode None of the edges "
+            "without a class: give the key None"
+        )
     for class_id, class_row in enumerate(classes):
         class_name, edge_mode = class_row["name"], class_row["edge_mode"]
         if class_name in class_weight_per_km:

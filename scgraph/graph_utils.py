@@ -30,7 +30,7 @@ def normalize_node_input(
         return {oid: 0.0 for oid in node_input}
     elif isinstance(node_input, dict):
         return {oid: float(dist) for oid, dist in node_input.items()}
-    raise ValueError(
+    raise TypeError(
         "node_input must be an int, set of ints, or dict mapping int to float"
     )
 
@@ -504,18 +504,16 @@ class GraphUtils:
 
 
 class GraphModifiers:
-    @property
-    def _edit_count(self) -> int:
-        """The number of calls of `add_node`, `add_edge`, `remove_node` and
-        `remove_edge` that changed the graph. A GeoGraph reads it to know that its
-        graph was edited. An assignment into `graph` does not change it."""
-        return getattr(self, "_edit_counter", 0)
+    # The number of calls of `add_node`, `add_edge`, `remove_node` and
+    # `remove_edge` that changed the graph. A GeoGraph reads it to know that its
+    # graph was edited. An assignment into `graph` does not change it.
+    _edit_count = 0
 
     def _record_edit(self) -> None:
         """Count one more edit, and forget the inverse graph and the cached
         trees. Each edit method calls it after it changed the graph."""
         self._inverse_graph = None
-        self._edit_counter = self._edit_count + 1
+        self._edit_count += 1
         self.reset_cache()
 
     def add_node(

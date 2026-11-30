@@ -186,7 +186,7 @@ Two docstrings explain this code with an example:
   * Without these arguments, a geograph made from a list of dictionaries has no classes.
 * **The array of the class ids**: A network file and the weights per km of `create_metric` need a `uint8` array by edge id: the class id of each edge. The geograph keeps this array beside the arrays of the edges.
 * **The metrics**: Each metric is one record, with a `float64` array of weights by edge id and the weight per km of the off-graph legs (`off_graph_weight_per_km`). The record of `length` has no array: its weights are those of `graph_object`. The geograph builds this record without a read of the edges, and builds it again when `graph_object` or `geograph_units` changes.
-* **An edge without a class**: Its class id is 255, and it has no weight at a hub. Its weight per km in `create_metric` depends on the type of `weight_per_km`. With a number, the edge takes this number. With a dict by edge mode, the edge takes `off_graph_weight_per_km`, the weight per km of the off-graph legs.
+* **An edge without a class**: Its class id is 255, its edge mode is `None`, and it has no weight at a hub. In `create_metric`, it takes the weight per km of the edge mode `None`: a number of `weight_per_km` gives it, and a dict by edge mode gives it with the key `None`.
 * **The kernels**: The kernels of the weights have a C++ version (`scgraph/cpp/src/metric_weights.hpp`) and a pure-Python version (`scgraph/helpers/metric_weights.py`).
 * **The default metric**: `default_metric` names the metric of a query that names no metric. It is `length`, until a loader or the caller sets it. For example, `load_from_osmnx_graph` sets it to `travel_time` with `weight_key="travel_time"`, and the `length` of this geograph is still in km.
   * A query raises a `ValueError` while the geograph does not have its default metric, for example after an edit.
@@ -359,7 +359,7 @@ The kernel builds a reduction for one metric or for several. An edge of a reduct
 
 Every loader of `GeoGraph` calls `GeoGraph.reduce` at the end of its load, unless it gets `reduce_iterations=0`. Every loader calls it with `lazy=True`: it records the reduction rule and the iterations, and builds nothing. The first query that needs the reduction builds one reduction for every metric of the geograph (section 2, *Classes and Metrics*). So a user who creates metrics after the load pays one build. The reduction rule runs once, because both reduction rules read the edges and not the weights. The kernel then runs once, with the weights of `length` and of each metric that is not a plain sum. A plain sum is a metric that `create_metric` made with `weighted_sum_of` and without `edge_weights`, while each metric that it names keeps its weights. `graph_object` and the graph of each metric read this reduction with the weights of their metric. The graph of a plain sum reads the same arrays, with one array of weights for each reduced graph: the same sum of the weights of the metrics that it names. Called without `lazy=True`, `reduce()` builds the reduction at the call.
 
-When a metric is created, created again or removed, the reduction no longer fits the metrics of the geograph. The next query builds it again for the new list, with the marks of the reduction rule that the geograph kept: no reduction rule runs. A plain sum needs no new reduction. An edit drops the reduction and the marks, and the next query runs the reduction rule again. The docstring of [`geograph_metrics.py`](scgraph/geograph_metrics.py) explains the reduction of a geograph, with an example.
+When a metric is created, created again or removed, the reduction no longer fits the metrics of the geograph. The next query builds it again for the new list, with the marks of the reduction rule that the geograph kept: no reduction rule runs. A plain sum needs no new reduction. An edit drops the reduction and the marks, and the next query runs the reduction rule again. The docstring of [`geograph_reduction.py`](scgraph/geograph_reduction.py) explains the reduction of a geograph, with an example.
 
 ---
 
@@ -434,7 +434,7 @@ flowchart TD
 
 **Of a `Graph`.** `reset_cache()` empties the caches below. `add_node`, `remove_node`, `add_edge` and `remove_edge` call it:
 * the shortest path trees of `cached_shortest_path`;
-* the reduced graph, its chains, its connections and its hidden-node pointers;
+* the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 
@@ -455,7 +455,6 @@ An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it ag
 | The `Graph` of each metric other than `length`, with its trees and its hierarchies | At the first query by this metric | With its metric: at an edit of the network, at `remove_metric`, and when `create_metric` makes this metric again. Also when the reduction of the geograph is dropped or built again |
 | The graph of the kept nodes of the reduction (`_kept_node_graph`), which `get_pareto_paths` reads | At the first `get_pareto_paths` on a reduced geograph | With the reduction of the geograph (`_drop_reduction`) |
 | The reduction of the geograph (`_reduction`), which `graph_object` and the graph of each metric read (section 4) | At `reduce()`, or at the first query after `reduce(lazy=True)`, which every loader calls by default. Again at the first query after a change of the metrics other than plain sums, after an edit, or after `graph_object.reduce()` | When `graph_object` reads no reduction: after an edit, or after `graph_object.reset_cache()`. Also at `reduce()` with other arguments. A new build replaces it. The graphs of the metrics that read it are dropped, and the caches of `graph_object` are emptied (`reset_cache()`), so that it leaves the memory |
-| The marks of the reduction rule (`_node_is_reduced`), one byte for each node, which a new build after a change of the metrics reads | At the first build after `reduce()`, or after an edit | With the reduction, after an edit or after `graph_object.reset_cache()`. Also at `reduce()` with other arguments |
 
 **Of the validation cases.** `_read_all_cases`, in `step4_validation_cases/validation.py`, reads the files `cases/*.csv` once in a process and keeps their cases.
 

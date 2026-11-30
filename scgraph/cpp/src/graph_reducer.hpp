@@ -32,7 +32,6 @@ protected:
     // Example, on the reduction of graph_reduction.hpp: the row of node 0 has the edges 0 and 1
     // to node 1. A graph that reads the hours (1 and 2) takes edge 0, whose hidden node is
     // node 2. A graph that reads the kg (5 and 3) takes edge 1, whose hidden node is node 3.
-    bool has_reduced_graph = false;
     std::shared_ptr<GraphReduction> reduction_;
     int reduction_metric_id_ = 0;
     std::span<const uint8_t> is_reduced;
@@ -64,7 +63,7 @@ public:
     std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse) const;
 
     // Getters for python bindings
-    bool get_has_reduced_graph() const { return has_reduced_graph; }
+    bool get_has_reduced_graph() const { return reduction_ != nullptr; }
     const CsrGraph& get_reduced_graph_internal() const { return reduced_graph; }
     const CsrGraph& get_reduced_inverse_graph_internal() const { return reduced_inverse_graph; }
     std::span<const uint8_t> get_is_reduced_internal() const { return is_reduced; }

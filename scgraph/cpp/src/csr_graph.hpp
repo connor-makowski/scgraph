@@ -163,6 +163,35 @@ public:
     void clear() { *this = CsrGraph(); }
 };
 
+// The edges of a graph reversed: the row of a node lists the edges that end at it, in the order
+// of their edge ids. A counting sort builds it. Example: the edges 0 -> 2, 1 -> 2 and 2 -> 0 give
+// node_first_edge_ids [0, 1, 1, 3], origin_node_ids [2, 0, 1] and edge_ids [2, 0, 1].
+struct ReversedEdges {
+    std::vector<int32_t> node_first_edge_ids;
+    // For each reversed edge: the node where its edge starts, and the id of its edge
+    std::vector<int32_t> origin_node_ids, edge_ids;
+};
+
+inline ReversedEdges reverse_edges(std::span<const int32_t> node_first_edge_ids,
+                                   std::span<const int32_t> edge_destination_node_ids) {
+    const size_t node_count = node_first_edge_ids.size() - 1;
+    const size_t edge_count = edge_destination_node_ids.size();
+    ReversedEdges reversed{std::vector<int32_t>(node_count + 1, 0), std::vector<int32_t>(edge_count),
+                           std::vector<int32_t>(edge_count)};
+    std::vector<int32_t>& first_ids = reversed.node_first_edge_ids;
+    for (const int32_t destination_node_id : edge_destination_node_ids) ++first_ids[destination_node_id + 1];
+    for (size_t node_id = 0; node_id < node_count; ++node_id) first_ids[node_id + 1] += first_ids[node_id];
+    std::vector<int32_t> next_ids(first_ids.begin(), first_ids.end() - 1);
+    for (size_t node_id = 0; node_id < node_count; ++node_id) {
+        for (int32_t edge_id = node_first_edge_ids[node_id]; edge_id < node_first_edge_ids[node_id + 1]; ++edge_id) {
+            const int32_t reversed_id = next_ids[edge_destination_node_ids[edge_id]]++;
+            reversed.origin_node_ids[reversed_id] = static_cast<int32_t>(node_id);
+            reversed.edge_ids[reversed_id] = edge_id;
+        }
+    }
+    return reversed;
+}
+
 // Pending edits over a CsrGraph: the rows changed since it was packed (each copied as a
 // vector at its first change) and the number of nodes. Indexed and resized as a vector of
 // rows, so that the edit functions read as on one

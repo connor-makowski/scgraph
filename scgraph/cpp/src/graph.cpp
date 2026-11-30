@@ -116,7 +116,7 @@ GraphResult Graph::run_query_with_reducer(
     QueryFn&& query_fn,
     bool bidirectional
 ) {
-    if (!has_reduced_graph) {
+    if (!reduction_) {
         return query_fn(this->graph(), origin_id, destination_id);
     }
     if (is_same_chain(origin_id, destination_id)) {
@@ -1396,7 +1396,7 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
                               const CsrGraph& g,
                               const NodeIdVariant& orig_v,
                               const NodeIdVariant& dest) -> GraphResult {
-            if (has_reduced_graph && is_same_chain(origin_id, destination_id)) {
+            if (reduction_ && is_same_chain(origin_id, destination_id)) {
                 // Same chain: solved on the original graph, not cached
                 auto res = dijkstra(orig_v, dest);
                 if (length_only) {
@@ -1439,7 +1439,7 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
         create_contraction_hierarchy();
     }
     auto res = ch_graph_->search(origin_id, destination_id, length_only);
-    if (has_reduced_graph && !length_only) {
+    if (reduction_ && !length_only) {
         res.path = expand_path(res.path);
     }
     return res;
@@ -1469,7 +1469,7 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
         create_tnr_hierarchy();
     }
     auto res = tnr_graph_->search(origin_id, destination_id, length_only);
-    if (has_reduced_graph && !length_only) {
+    if (reduction_ && !length_only) {
         res.path = expand_path(res.path);
     }
     return res;
