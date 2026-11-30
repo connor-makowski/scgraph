@@ -133,9 +133,7 @@ def test_geograph_reduce_default_runs_until_convergence():
         ],
     )
     geo.reduce()
-    reference = GeoGraph(
-        nodes=geo.nodes, graph=geo.graph_object.graph
-    )
+    reference = GeoGraph(nodes=geo.nodes, graph=geo.graph_object.graph)
     reference.reduce(iterations=-1)
     assert list(geo.get_graph_object().is_reduced) == list(
         reference.get_graph_object().is_reduced

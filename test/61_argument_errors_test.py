@@ -221,8 +221,6 @@ def test_a_geograph_refuses_an_unknown_unit():
         GeoGraph(graph=_GRAPH, nodes=_NODES, geograph_units="yd")
 
 
-
-
 # A path may be any sequence of integer node ids, such as a range or a numpy array.
 @pytest.mark.parametrize(
     "path", [range(3), (0, 1, 2), [_NodeId(0), _NodeId(1), _NodeId(2)]]
