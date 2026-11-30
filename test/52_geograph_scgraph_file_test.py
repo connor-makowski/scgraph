@@ -198,7 +198,7 @@ def test_a_loaded_file_is_saved_again_as_the_same_file(
     tmp_path, coordinate_dtype
 ):
     # The second file has the digest of the first: the same bytes, so the
-    # same order of nodes and the same ids
+    # same order of nodes, the same ids and the same dtype of coordinates
     path, again = str(tmp_path / "small.scgraph"), str(
         tmp_path / "again.scgraph"
     )
@@ -206,9 +206,7 @@ def test_a_loaded_file_is_saved_again_as_the_same_file(
         path, coordinate_dtype=coordinate_dtype
     )
 
-    digest_again = GeoGraph.load_from_scgraph(path).save_as_scgraph(
-        again, coordinate_dtype=coordinate_dtype
-    )
+    digest_again = GeoGraph.load_from_scgraph(path).save_as_scgraph(again)
 
     assert digest_again == digest
 
@@ -401,10 +399,12 @@ def test_a_geograph_whose_external_node_ids_or_node_mode_ids_do_not_fit_is_refus
         GeoGraph(graph=[{}, {}, {}, {}], nodes=SMALL_NODES, **columns)
 
 
-def _small_with_fine_coordinates():
+def _small_with_fine_coordinates(coordinate_dtype):
     """The small network with two coordinates that are not multiples of 1e-7
-    degree: the longitude of node 3 and the latitude of the shape point."""
+    degree: the longitude of node 3 and the latitude of the shape point.
+    `coordinate_dtype` is how the geograph says its coordinates are stored."""
     geograph = _small()
+    geograph.coordinate_dtype = coordinate_dtype
     geograph.nodes[3] = [1.0, 1.000000001]
     geograph.intermediate_nodes = [{1: [[0.0029000001, 0.0058]]}, {}, {}, {}]
     return geograph
@@ -425,9 +425,25 @@ def test_a_loaded_file_keeps_the_circuity_defaults_of_the_saved_geograph(
     assert loaded.default_node_addition_circuity == 3
 
 
-def test_a_file_stored_as_float64_keeps_the_exact_coordinates(tmp_path):
+# A file stores its coordinates as the geograph does, unless `save_as_scgraph`
+# gets a `coordinate_dtype`. The two cases of each test below give the dtype
+# in these two ways.
+@pytest.mark.parametrize(
+    "dtype_of_the_geograph, save_options",
+    [
+        pytest.param("float64", {}, id="a float64 geograph"),
+        pytest.param(
+            "int32", {"coordinate_dtype": "float64"}, id="saved as float64"
+        ),
+    ],
+)
+def test_a_file_stored_as_float64_keeps_the_exact_coordinates(
+    tmp_path, dtype_of_the_geograph, save_options
+):
     path = str(tmp_path / "small.scgraph")
-    _small_with_fine_coordinates().save_as_scgraph(path)
+    _small_with_fine_coordinates(dtype_of_the_geograph).save_as_scgraph(
+        path, **save_options
+    )
 
     loaded = GeoGraph.load_from_scgraph(path)
 
@@ -436,10 +452,21 @@ def test_a_file_stored_as_float64_keeps_the_exact_coordinates(tmp_path):
     assert loaded.intermediate_nodes[0][1] == [[0.0029000001, 0.0058]]
 
 
-def test_a_file_stored_as_int32_rounds_the_coordinates_to_1e_7_degree(tmp_path):
+@pytest.mark.parametrize(
+    "dtype_of_the_geograph, save_options",
+    [
+        pytest.param("int32", {}, id="an int32 geograph"),
+        pytest.param(
+            "float64", {"coordinate_dtype": "int32"}, id="saved as int32"
+        ),
+    ],
+)
+def test_a_file_stored_as_int32_rounds_the_coordinates_to_1e_7_degree(
+    tmp_path, dtype_of_the_geograph, save_options
+):
     path = str(tmp_path / "small.scgraph")
-    _small_with_fine_coordinates().save_as_scgraph(
-        path, coordinate_dtype="int32"
+    _small_with_fine_coordinates(dtype_of_the_geograph).save_as_scgraph(
+        path, **save_options
     )
 
     loaded = GeoGraph.load_from_scgraph(path)
@@ -1242,6 +1269,22 @@ def test_loading_two_modes_gives_their_nodes_in_the_order_of_the_file(
     ]
     classes = [edge["edge_class"] for edge in geograph.get_edges()]
     assert classes == ["motorway", "primary", "lane", "strait"]
+
+
+# The typecode "i" stores a coordinate as an int32, in 1e-7 degree. The
+# typecode "d" stores it as a float64, in degrees.
+@pytest.mark.parametrize(
+    "coordinate_typecode, coordinate_dtype", [("i", "int32"), ("d", "float64")]
+)
+def test_loading_some_modes_keeps_the_dtype_of_the_coordinates(
+    tmp_path, coordinate_typecode, coordinate_dtype
+):
+    path = str(tmp_path / "modes.scgraph")
+    _write_road_port_and_sea(path, coordinate_typecode)
+
+    roads = GeoGraph.load_from_scgraph(path, node_modes="road")
+
+    assert roads.coordinate_dtype == coordinate_dtype
 
 
 # An int32 coordinate is in units of 1e-7 degree. The decoding divides by 1e7:

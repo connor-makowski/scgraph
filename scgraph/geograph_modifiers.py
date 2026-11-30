@@ -534,6 +534,9 @@ class GeoGraphModifiers:
         )
         # Its node modes follow this graph's, renumbered
         offset = len(self.node_modes)
+        # The finer precision of the two is kept
+        if other_geograph.coordinate_dtype == "float64":
+            self.coordinate_dtype = "float64"
         self.node_modes += [
             dict(row)
             for row in other_geograph.node_modes[:original_other_modes]

@@ -24,6 +24,7 @@ holds the seven networks of scgraph 3.6.0.
 from scgraph.edge_classes import EdgeClasses
 from scgraph.node_snapping import SnapIndexes
 from scgraph.metrics import Metric
+from scgraph.coordinates import COORDINATE_DTYPES
 from scgraph.node_modes import get_default_node_modes, list_node_mode_names
 from scgraph import array_views
 from scgraph import geograph_io, geograph_networks
@@ -77,6 +78,7 @@ class GeoGraph(
         external_node_ids: list[int] | None = None,
         node_mode_ids: list[int] | None = None,
         node_modes: list[dict] | None = None,
+        coordinate_dtype: Literal["float64", "int32"] = "float64",
         classes: list[dict] | None = None,
         edge_classes: list[dict[int, str]] | None = None,
     ) -> None:
@@ -146,6 +148,10 @@ class GeoGraph(
             - Note: At most 256 node modes; two node modes may have the same name (two sea networks merged)
             - Note: A node mode with `"has_turn_restrictions": True` follows turn restrictions: some of its junctions have more than one node (`scgraph/turn_restrictions.py`). The nodes of a junction come one right after the other, with the same external id and the same point. A query point that is connected to one node of a junction is connected to each of them
             - Default: None (one node mode, without a name: `[{"name": None}]`)
+        - `coordinate_dtype`
+            - Type: str
+            - What: The coordinate dtype `save_as_scgraph` uses by default, 'float64' or 'int32' (see there); loaders that round to 7 decimals or fewer, and int32 network files, give 'int32'
+            - Default: 'float64'
         - `classes`
             - Type: list of dicts | None
             - What: The classes of the edges, each a dict with its `name` (str) and the `edge_mode` of its edges; read back as `classes`
@@ -206,6 +212,9 @@ class GeoGraph(
             ),
             nodes,
         )
+        if coordinate_dtype not in COORDINATE_DTYPES:
+            raise ValueError("coordinate_dtype must be 'float64' or 'int32'")
+        self.coordinate_dtype = coordinate_dtype
         # How the network was built, as read from a network file (see save_as_scgraph)
         self.metadata = {}
         # The network file that the geograph was read from, if any (load_from_scgraph)

@@ -140,3 +140,18 @@ def test_node_added_after_a_merge_gets_the_next_negative_id():
     road.add_coord_node({"latitude": 2, "longitude": 2})
 
     assert road.external_node_ids[-1] == -2
+
+
+def test_merge_keeps_the_finer_coordinate_type_of_the_two_geographs():
+    # road stores its coordinates as 32-bit integers. sea stores them as
+    # 64-bit floats, the default, which is the finer type.
+    road = GeoGraph(
+        graph=[{1: 1.0}, {0: 1.0}],
+        nodes=[[0, 0], [0, 1]],
+        coordinate_dtype="int32",
+    )
+    sea = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[1, 0], [1, 1]])
+
+    road.merge_with_other_geograph(sea, connection_nodes=[[0.5, 0.5]])
+
+    assert road.coordinate_dtype == "float64"

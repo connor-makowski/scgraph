@@ -161,6 +161,16 @@ def test_osmnx_nodes_keep_their_osm_ids_in_hilbert_order():
     assert geograph.nodes == [[0.0, 0.0], [0.0, 0.01]]
 
 
+def test_osmnx_coordinates_rounded_to_7_decimals_or_fewer_are_integers():
+    # The default is 5 decimals. A network file then stores each coordinate
+    # as an int32, in 1e-7 degree.
+    osmnx_graph = _OSMnxGraph(PLACES, [(WEST, EAST, STRAIGHT_EDGE)])
+
+    geograph = GeoGraph.load_from_osmnx_graph(osmnx_graph)
+
+    assert geograph.coordinate_dtype == "int32"
+
+
 # A town of three nodes, as OSMnx gives it after `add_edge_travel_times`: an
 # edge has its length in meters, its travel time in seconds, and the
 # `highway` value of its way.

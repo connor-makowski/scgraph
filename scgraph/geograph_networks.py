@@ -277,6 +277,7 @@ def _load_network(
     geograph.node_modes = [{"name": None, "source": cached_file.name}]
     # To 1e-7 degree, as OSM: the file's compact encoding (a few published ports
     # have 9 decimals, from arcseconds)
+    geograph.coordinate_dtype = "int32"
     for node in geograph.nodes:
         node[:] = round(node[0], 7), round(node[1], 7)
     with open(cached_file, "rb") as file:
@@ -291,7 +292,7 @@ def _load_network(
         with log_step(
             _geograph_logger, "convert the built-in network", {"name": name}
         ):
-            geograph.save_as_scgraph(str(converted), coordinate_dtype="int32")
+            geograph.save_as_scgraph(str(converted))
     except OSError:
         # A cache that can't be written: the .graphjson is read at every load, its
         # nodes ordered as the file would have them

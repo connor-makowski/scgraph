@@ -611,6 +611,9 @@ def test_load_from_osm_stores_its_nodes_in_hilbert_order_with_their_osm_ids(
 
     assert get_hilbert_order(nodes) == list(range(len(nodes)))
     assert places_of_external_node_ids == [tuple(node) for node in nodes]
+    # OSM stores a coordinate as an integer, in 1e-7 degree. A network file
+    # stores it the same way, as an int32.
+    assert whole_network.coordinate_dtype == "int32"
 
 
 # A long build keeps files between its steps in a work folder. The next

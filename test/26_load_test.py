@@ -250,6 +250,7 @@ def test_load_geograph_reads_the_graphjson_when_the_cache_is_read_only(
     finally:
         cache_with_marnet.chmod(0o755)  # The folder can be removed again.
     assert geo.nodes == [[-45, -90], [45, -90], [45, 90]]
+    assert geo.coordinate_dtype == "int32"
     assert not (cache_with_marnet / "marnet.scgraph").exists()
 
 

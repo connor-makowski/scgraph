@@ -63,9 +63,9 @@ def parent_file(tmp_path_factory):
         external_node_ids=list(NODES),
         node_mode_ids=[0] * 4 + [1] + [2] * 2 + [3] * 2,  # rows of MODES
         node_modes=MODES,
+        coordinate_dtype="int32",
     ).save_as_scgraph(
         path,
-        coordinate_dtype="int32",
         metadata=pipelines.build_metadata(
             "osm_world_multimodal", None, 1, SOURCES
         ),
@@ -293,11 +293,11 @@ def test_a_derived_file_keeps_every_node_of_a_junction(tmp_path):
             {"name": "road", "source": "osm", "has_turn_restrictions": True},
             {"name": "sea", "source": "sea"},
         ],
+        coordinate_dtype="int32",
     )
     parent_file = str(tmp_path / "fork.scgraph")
     fork.save_as_scgraph(
         parent_file,
-        coordinate_dtype="int32",
         metadata=pipelines.build_metadata(
             "osm_world_multimodal", None, 1, SOURCES
         ),
@@ -331,11 +331,11 @@ def test_a_derivation_with_min_component_nodes_0_keeps_every_edge(tmp_path):
             {"name": "road", "source": "osm"},
             {"name": "sea", "source": "sea"},
         ],
+        coordinate_dtype="int32",
     )
     parent_file = str(tmp_path / "dead_end.scgraph")
     parent.save_as_scgraph(
         parent_file,
-        coordinate_dtype="int32",
         metadata=pipelines.build_metadata(
             "osm_world_multimodal", None, 1, SOURCES
         ),
@@ -374,7 +374,6 @@ def test_a_parent_file_of_a_pipeline_without_land_modes_is_refused(
     other_parent_file = str(tmp_path / "other_parent.scgraph")
     GeoGraph.load_from_scgraph(parent_file).save_as_scgraph(
         other_parent_file,
-        coordinate_dtype="int32",
         metadata=pipelines.build_metadata(pipeline_name, None, 1, SOURCES),
     )
 
@@ -424,9 +423,9 @@ def denmark_file(tmp_path_factory):
         intermediate_nodes=[{}, {}, {}, {}],
         node_mode_ids=[0, 1, 0, 0],
         node_modes=[{"name": "road"}, {"name": "port"}],
+        coordinate_dtype="int32",
     ).save_as_scgraph(
         path,
-        coordinate_dtype="int32",
         metadata=pipelines.build_metadata(
             "osm_region_multimodal", "europe/denmark", 1, []
         ),
@@ -519,9 +518,9 @@ def _write_small_world(path, pipeline_name):
         intermediate_nodes=shapes,
         node_mode_ids=node_mode_ids,
         node_modes=WORLD_MODES,
+        coordinate_dtype="int32",
     ).save_as_scgraph(
         path,
-        coordinate_dtype="int32",
         metadata=pipelines.build_metadata(
             pipeline_name, None, 1, [WORLD_SOURCE], WORLD_DESCRIPTION
         ),

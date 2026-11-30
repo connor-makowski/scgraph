@@ -364,7 +364,11 @@ A geograph loaded from a file keeps this metadata (`geograph.metadata`) and the 
 
 **Where a file may be saved.** `save_as_scgraph` and `save_as_graphjson` raise a `ValueError` for a file under `networks/` of the cache directory. Save an edited network in another folder.
 
-**Coordinates.** A file stores its coordinates as float64, or as int32 in 1e-7 degree (about 1 cm). The `coordinate_dtype` parameter of `save_as_scgraph` chooses the form: `"float64"`, the default, keeps every coordinate as it is. Pass `"int32"` for a network that comes from OSM or from an int32 file: the file is smaller, and it keeps every coordinate. For a network with finer coordinates, `"int32"` rounds them to 1e-7 degree.
+**Coordinates.** A file stores its coordinates as float64, or as int32 in 1e-7 degree (about 1 cm). The `coordinate_dtype` parameter of `save_as_scgraph` chooses the form: `"float64"`, `"int32"` or `"auto"`, the default. With `"auto"`, a geograph keeps its own `coordinate_dtype`:
+
+- `"int32"` for a network read from an int32 file;
+- `"int32"` for a network loaded from OSM, OSMnx or GeoJSON, with coordinates rounded to 7 decimals or fewer;
+- `"float64"` otherwise.
 
 **Mapped files.** In the C++ build, `load_from_scgraph` maps the file and reads it in place as long as the geograph exists. On Windows, such a file can then be neither replaced nor deleted: `save_as_scgraph` onto it raises `PermissionError`.
 
