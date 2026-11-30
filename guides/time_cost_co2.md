@@ -1,6 +1,6 @@
 # Routes by Time, Cost and CO2
 
-This guide shows how to find the fastest route, the cheapest route or the route with the least CO2. You give each edge your own weight, read the legs of a route, and close a canal.
+This guide shows how to find the fastest route, the cheapest route or the route with the least CO2. You give each edge your own weight, follow the slopes of the streets, read the legs of a route, and close a canal.
 
 ```py
 from scgraph import GeoGraph
@@ -119,6 +119,55 @@ A weighted sum can also add two metrics of different units: `weighted_sum_of={"c
 - **The name.** A metric of the same name is replaced, and `remove_metric(metric)` removes a metric.
 
 The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.create_metric) gives every argument.
+
+## Routes on Slopes
+
+A truck burns more fuel uphill. `create_elevation_metrics` gives each edge the metres that it climbs and the metres that it descends, as two metrics. A metric of fuel then reads them in its function:
+
+```py
+STREETS = ["primary", "secondary", "tertiary", "residential"]
+city = GeoGraph.build_geograph(
+    "osm_extract_ways",
+    options={"url": "https://download.bbbike.org/osm/bbbike/MexicoCity/MexicoCity.osm.pbf", "classes": STREETS},
+)
+city.create_elevation_metrics()  # the metrics "elevation_gain" and "elevation_loss", in metres
+
+# Litres of diesel of a truck of 6 t: 0.25 L for each km, and 0.009 L for each metre of climb
+def get_litres(edge):
+    return 0.25 * edge["length"] + 0.009 * edge["metric_weights"]["elevation_gain"]
+
+city.create_metric("litres", edge_weight_fn=get_litres, off_graph_weight_per_km=0.25, units="L")
+
+market = {"latitude": 19.3724, "longitude": -99.0907}  # in the east of the city, on flat ground
+customer = {"latitude": 19.4462, "longitude": -99.2669}  # on the hills of the west
+route = city.get_shortest_path(origin_node=market, destination_node=customer, metric="litres")
+route["metric_totals"]  # {'length': ..., 'elevation_gain': ..., 'elevation_loss': ..., 'litres': ...}
+```
+
+| Metric | The weight of an edge |
+|---|---|
+| `elevation_gain` | The metres that the edge climbs along its line. The line of an edge is its two nodes and its shape points. The call reads the elevation every 30 m along it |
+| `elevation_loss` | The metres that the edge descends along its line |
+
+The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: its weight is 0 in both metrics. The numbers of `get_litres` are an example: scgraph gives no fuel model.
+
+**The elevation tiles.** The elevations come from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). A tile holds the elevations of a square of 1 x 1 degree, on a grid of about 30 m.
+
+| Case | What `create_elevation_metrics` does |
+|---|---|
+| First call | Downloads the tiles of the area of the geograph into the cache directory: about 13 MB for each tile, two tiles for Mexico City |
+| Later call | Reads the tiles from the cache, without network access |
+| The missing tiles pass 100 MB | Logs one warning with their count and their size, then downloads them |
+| `SCGRAPH_OFFLINE=1`, and a tile is missing | Raises a `FileNotFoundError` that names the tile. No metric is created |
+
+**The credit.** The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. The `description` of each metric in `city.metrics` holds them.
+
+**The limits.**
+
+- An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
+- A bridge gets the elevations of the ground under it, and a tunnel those of the ground above it.
+- A grid of 30 m misses a climb that is shorter than the grid step.
+- An edit of the network removes the two metrics, as it removes every metric. Call `create_elevation_metrics` again: it reads the tiles from the cache.
 
 ## Every Best Trade-Off: Pareto Paths
 
