@@ -587,7 +587,7 @@ def test_a_coordinate_beyond_the_range_of_int32_is_refused_as_int32(tmp_path):
 
 
 def test_an_unknown_coordinate_dtype_is_refused(tmp_path):
-    with pytest.raises(ValueError, match="must be 'auto', 'float64' or"):
+    with pytest.raises(ValueError, match="must be 'float64' or 'int32'"):
         _small().save_as_scgraph(
             str(tmp_path / "small.scgraph"), coordinate_dtype="int16"
         )

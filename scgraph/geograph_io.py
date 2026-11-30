@@ -15,7 +15,6 @@ from scgraph.helpers.osm import MAX_KM_BETWEEN_NODES, resolve_classes
 from scgraph.edge_classes import CLASSES
 from scgraph.metrics import Metric, check_weights
 from scgraph.coordinates import (
-    COORDINATE_DTYPES,
     check_query_point,
     encode_coordinates,
     get_coordinate_dtype_for_precision,
@@ -284,10 +283,6 @@ class GeoGraphIO:
         if not (metadata is None or isinstance(metadata, (str, dict))):
             raise TypeError(
                 f"metadata must be a dict, 'auto' or None, not {metadata!r}"
-            )
-        if coordinate_dtype not in ("auto", *COORDINATE_DTYPES):
-            raise ValueError(
-                "coordinate_dtype must be 'auto', 'float64' or 'int32'"
             )
         if self.default_metric != "length":
             warnings.warn(
