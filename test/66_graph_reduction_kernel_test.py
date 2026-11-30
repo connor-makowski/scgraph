@@ -27,7 +27,6 @@ _ARRAYS = [
 ]
 _NUMBERS = [
     "kept_node_count",
-    "chain_count",
     "largest_finite_weights",
     "median_finite_weights",
 ]

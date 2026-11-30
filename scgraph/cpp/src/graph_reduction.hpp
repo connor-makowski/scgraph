@@ -158,7 +158,6 @@ struct GraphReduction {
     std::shared_ptr<const void> owner;
     int32_t node_count = 0;
     int32_t kept_node_count = 0;
-    int32_t chain_count = 0;
     std::span<const uint8_t> node_is_reduced;
     std::span<const int32_t> node_chain_ids;
     ReducedGraphArrays reduced_graph;

@@ -744,7 +744,6 @@ class GeoGraphMetrics:
             ),
             inverse_weights_of_metrics=[inverse_weights],
             kept_node_count=reduction.kept_node_count,
-            chain_count=reduction.chain_count,
             largest_finite_weights=[largest_finite_weight],
             median_finite_weights=[median_finite_weight],
         )

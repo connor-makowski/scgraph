@@ -311,12 +311,11 @@ NB_MODULE(cpp, m) {
                             Int32Array inverse_edge_nearest_hidden_node_ids,
                             Int32Array inverse_edge_next_expanded_edge_ids,
                             std::vector<DoubleArray> inverse_weights_of_metrics, int32_t kept_node_count,
-                            int32_t chain_count, std::vector<double> largest_finite_weights,
+                            std::vector<double> largest_finite_weights,
                             std::vector<double> median_finite_weights) {
             new (self) GraphReduction();
             self->node_count = static_cast<int32_t>(node_is_reduced.shape(0));
             self->kept_node_count = kept_node_count;
-            self->chain_count = chain_count;
             self->node_is_reduced = as_span(node_is_reduced);
             self->node_chain_ids = as_span(node_chain_ids);
             self->reduced_graph = view_reduced_graph(node_first_edge_ids, edge_destination_node_ids,
@@ -342,11 +341,10 @@ NB_MODULE(cpp, m) {
              nb::arg("weights_of_metrics"), nb::arg("inverse_node_first_edge_ids"),
              nb::arg("inverse_edge_destination_node_ids"), nb::arg("inverse_edge_nearest_hidden_node_ids"),
              nb::arg("inverse_edge_next_expanded_edge_ids"), nb::arg("inverse_weights_of_metrics"),
-             nb::arg("kept_node_count"), nb::arg("chain_count"), nb::arg("largest_finite_weights"),
+             nb::arg("kept_node_count"), nb::arg("largest_finite_weights"),
              nb::arg("median_finite_weights"))
         .def_ro("node_count", &GraphReduction::node_count)
         .def_ro("kept_node_count", &GraphReduction::kept_node_count)
-        .def_ro("chain_count", &GraphReduction::chain_count)
         .def_ro("largest_finite_weights", &GraphReduction::largest_finite_weights)
         .def_ro("median_finite_weights", &GraphReduction::median_finite_weights)
 #define SCGRAPH_REDUCTION_ARRAY(name, member) \

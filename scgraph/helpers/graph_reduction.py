@@ -69,7 +69,6 @@ class GraphReduction:
         inverse_weights_of_metrics: For each metric, the weight of each edge of
             the reduced inverse graph.
         kept_node_count: The count of kept nodes.
-        chain_count: The count of chains.
         largest_finite_weights: For each metric, the largest finite weight of
             the reduced graph, 0 when it has none.
         median_finite_weights: For each metric, the median finite weight of the
@@ -96,7 +95,6 @@ class GraphReduction:
         inverse_edge_next_expanded_edge_ids: array | memoryview,
         inverse_weights_of_metrics: list[array | memoryview],
         kept_node_count: int,
-        chain_count: int,
         largest_finite_weights: list[float],
         median_finite_weights: list[float],
     ) -> None:
@@ -105,7 +103,6 @@ class GraphReduction:
 
         self.node_count = len(node_is_reduced)
         self.kept_node_count = kept_node_count
-        self.chain_count = chain_count
         self.largest_finite_weights = list(largest_finite_weights)
         self.median_finite_weights = list(median_finite_weights)
         self.node_is_reduced = view(node_is_reduced)
@@ -336,9 +333,7 @@ def build_graph_reduction_from_rows(
         metric_count: The count of metrics.
     """
     node_is_reduced = bytes(node_is_reduced)
-    node_chain_ids, chain_count = _number_chains(
-        rows, inverse_rows, node_is_reduced
-    )
+    node_chain_ids = _number_chains(rows, inverse_rows, node_is_reduced)
     # The searches on the inverse rows find the routes that end at a kept
     # node, and the searches on the rows find the routes that start at one.
     reduced_graph = _build_reduced_graph(
@@ -368,7 +363,6 @@ def build_graph_reduction_from_rows(
         inverse_edge_next_expanded_edge_ids=reduced_inverse_graph[3],
         inverse_weights_of_metrics=reduced_inverse_graph[4],
         kept_node_count=node_is_reduced.count(0),
-        chain_count=chain_count,
         largest_finite_weights=largest_finite_weights,
         median_finite_weights=median_finite_weights,
     )
@@ -376,10 +370,9 @@ def build_graph_reduction_from_rows(
 
 def _number_chains(
     rows: Rows, inverse_rows: Rows, node_is_reduced: bytes
-) -> tuple[array, int]:
+) -> array:
     # Numbers the chains: the groups of reduced nodes joined by edges, in any
-    # direction. Returns the chain of each node, -1 for a kept node, and the
-    # count of chains.
+    # direction. Returns the chain of each node, -1 for a kept node.
     node_chain_ids = array("i", [-1]) * len(node_is_reduced)
     chain_count = 0
     for first_node_id, is_reduced in enumerate(node_is_reduced):
@@ -398,7 +391,7 @@ def _number_chains(
                         node_chain_ids[next_node_id] = chain_count
                         open_node_ids.append(next_node_id)
         chain_count += 1
-    return node_chain_ids, chain_count
+    return node_chain_ids
 
 
 def _build_reduced_graph(

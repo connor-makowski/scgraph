@@ -513,10 +513,9 @@ void sort_records_by_row(const ReducedGraphRecords& records, size_t metric_count
     }
 }
 
-// Numbers the chains: the groups of reduced nodes joined by edges, in any direction. Returns
-// the count of chains.
-int32_t number_chains(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
-                      std::span<const uint8_t> node_is_reduced, std::vector<int32_t>& node_chain_ids) {
+// Numbers the chains: the groups of reduced nodes joined by edges, in any direction
+void number_chains(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
+                   std::span<const uint8_t> node_is_reduced, std::vector<int32_t>& node_chain_ids) {
     const int32_t node_count = static_cast<int32_t>(node_is_reduced.size());
     node_chain_ids.assign(node_count, -1);
     int32_t chain_count = 0;
@@ -543,7 +542,6 @@ int32_t number_chains(const GraphEdgeArrays& edges, const GraphEdgeArrays& inver
         }
         ++chain_count;
     }
-    return chain_count;
 }
 
 ReducedGraphArrays view_reduced_graph(const OwnedReducedGraph& reduced_graph) {
@@ -622,7 +620,7 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
     reduction->node_count = static_cast<int32_t>(node_is_reduced.size());
     reduction->kept_node_count =
         static_cast<int32_t>(std::count(node_is_reduced.begin(), node_is_reduced.end(), uint8_t{0}));
-    reduction->chain_count = number_chains(edges, inverse_edges, node_is_reduced, arrays->node_chain_ids);
+    number_chains(edges, inverse_edges, node_is_reduced, arrays->node_chain_ids);
 
     // A row can hold two edges to one kept node only with two metrics or more
     const bool with_next_expanded_edge_ids = metric_count > 1;
