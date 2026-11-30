@@ -2,6 +2,7 @@
 path dominates, for several metrics."""
 
 import random
+import re
 from array import array
 from math import inf
 
@@ -9,7 +10,8 @@ import pytest
 
 from helpers import great_circle_km, needs_the_cpp_extension
 
-from scgraph import GeoGraph, PathNotFoundError
+from scgraph import GeoGraph, Graph, PathNotFoundError
+from scgraph.helpers import graph_reduction, kept_node_graph
 from scgraph.helpers.pareto_paths import find_pareto_paths
 
 # The network of the example of scgraph/cpp/src/pareto_paths.hpp: four nodes, and
@@ -29,12 +31,28 @@ ORIGIN = {"latitude": 0, "longitude": 0}  # the point of node 0
 DESTINATION = {"latitude": 1, "longitude": 1}  # the point of node 3
 
 
-def _example_geograph(edges_closed_in_euros=()):
-    """The example network, with a length of 1 km for each edge. An edge of
-    `edges_closed_in_euros` gets an infinite weight in the metric `euros`."""
+# The three states of the example network in the tests below. reduce() with
+# iterations=0 leaves the geograph as it is. The edge difference reduces the
+# nodes 0, 1 and 2, and the pass through reduces the nodes 1 and 2. On a reduced
+# geograph, the paths A, B and C are then three edges from node 0 to node 3,
+# two of them parallel edges: in the row of the reduced origin, or in the row
+# of the kept node 0.
+REDUCTIONS = pytest.mark.parametrize(
+    "iterations, reduction_rule",
+    [(0, "edge_difference"), (-1, "edge_difference"), (-1, "pass_through")],
+    ids=["not reduced", "edge difference", "pass through"],
+)
+
+
+def _example_geograph(edges_closed_in_euros=(), km_are_hours=False):
+    """The example network, with a length of 1 km for each edge, or as many km
+    as hours with `km_are_hours`. An edge of `edges_closed_in_euros` gets an
+    infinite weight in the metric `euros`."""
     graph = [{}, {}, {}, {}]
     for origin_id, destination_id in EDGES:
-        graph[origin_id][destination_id] = 1.0
+        graph[origin_id][destination_id] = (
+            EDGES[(origin_id, destination_id)][0] if km_are_hours else 1.0
+        )
     geograph = GeoGraph(graph=graph, nodes=[[0, 0], [0, 1], [1, 0], [1, 1]])
     for metric_id, name in enumerate(["hours", "euros"]):
         edge_weights = {
@@ -44,6 +62,67 @@ def _example_geograph(edges_closed_in_euros=()):
             edge_weights.update(dict.fromkeys(edges_closed_in_euros, inf))
         geograph.create_metric(name, weight_per_km=1, edge_weights=edge_weights)
     return geograph
+
+
+def _grid_geograph():
+    """A grid of 6 x 6 hubs, 0.01 degree apart, with the ids 0 to 35 row after
+    row. A road joins two neighbouring hubs, both ways, through one node of its
+    own. The road from hub 27 to hub 28 is one way, through three nodes of its
+    own. Road k has
+    1 + k % 4 hours and 4 - k % 4 euros. The last road is a second road from
+    hub 8 to hub 14, with the hours and the euros of the first one swapped.
+    Return the geograph and the points of four nodes, by name: "origin", the
+    node of the road from hub 7 to hub 8, and "first", "middle" and "last", the
+    three nodes of the road from hub 27 to hub 28."""
+    nodes = [
+        [row * 0.01, column * 0.01] for row in range(6) for column in range(6)
+    ]
+    roads = [(hub, hub + 1) for hub in range(36) if hub % 6 < 5]
+    roads += [(hub, hub + 6) for hub in range(30)] + [(8, 14)]
+    graph = [{} for _ in range(len(nodes) + len(roads) + 2)]
+    hours, euros = {}, {}
+    for road_id, (hub, other_hub) in enumerate(roads):
+        road_hours, road_euros = 1 + road_id % 4, 4 - road_id % 4
+        if road_id == len(roads) - 1:
+            first_road_id = roads.index((8, 14))
+            road_hours, road_euros = (
+                4 - first_road_id % 4,
+                1 + first_road_id % 4,
+            )
+        is_one_way = (hub, other_hub) == (27, 28)
+        road_node_count = 3 if is_one_way else 1
+        route = [hub]
+        for position in range(1, road_node_count + 1):
+            share = position / (road_node_count + 1)
+            nodes.append(
+                [
+                    a + (b - a) * share
+                    for a, b in zip(nodes[hub], nodes[other_hub])
+                ]
+            )
+            route.append(len(nodes) - 1)
+        route.append(other_hub)
+        if (hub, other_hub) == (7, 8):
+            points = {"origin": nodes[route[1]]}
+        if is_one_way:
+            points |= {
+                name: nodes[node_id]
+                for name, node_id in zip(
+                    ["first", "middle", "last"], route[1:-1]
+                )
+            }
+        for edge in zip(route, route[1:]):
+            for u, v in [edge] if is_one_way else [edge, edge[::-1]]:
+                graph[u][v] = 1.0
+                hours[(u, v)] = road_hours / (road_node_count + 1)
+                euros[(u, v)] = road_euros / (road_node_count + 1)
+    geograph = GeoGraph(graph=graph, nodes=nodes)
+    geograph.create_metric("hours", weight_per_km=1, edge_weights=hours)
+    geograph.create_metric("euros", weight_per_km=1, edge_weights=euros)
+    return geograph, {
+        name: dict(zip(["latitude", "longitude"], point))
+        for name, point in points.items()
+    }
 
 
 def _paths_and_totals(results):
@@ -57,8 +136,14 @@ def _paths_and_totals(results):
     ]
 
 
-def test_pareto_paths_include_the_path_that_no_weighted_sum_finds():
-    results = _example_geograph().get_pareto_paths(
+@REDUCTIONS
+def test_pareto_paths_include_the_path_that_no_weighted_sum_finds(
+    iterations, reduction_rule
+):
+    geograph = _example_geograph()
+    geograph.reduce(iterations=iterations, reduction_rule=reduction_rule)
+
+    results = geograph.get_pareto_paths(
         ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
     )
 
@@ -90,16 +175,32 @@ def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
     assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
 
 
-def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths():
-    # The search of the example makes 7 labels: 6 after round 2, 7 after round 5
-    # of the run in scgraph/cpp/src/pareto_paths.hpp. With a limit of 6 labels,
-    # it stops before it takes the label of B, whose first key is 6 hours.
-    with pytest.warns(UserWarning, match=r"along its edges is below 6\."):
-        results = _example_geograph().get_pareto_paths(
+@pytest.mark.parametrize(
+    "iterations, reduction_rule, max_search_labels",
+    [
+        (0, "edge_difference", 6),
+        (-1, "edge_difference", 5),
+        (-1, "pass_through", 5),
+    ],
+    ids=["not reduced", "edge difference", "pass through"],
+)
+def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths(
+    iterations, reduction_rule, max_search_labels
+):
+    # On the network, the search makes 7 labels: 6 after round 2, 7 after round
+    # 5 of the run in scgraph/cpp/src/pareto_paths.hpp. With a limit of 6
+    # labels, it stops before it takes the label of B, whose first key is 6
+    # hours. On a reduced geograph, the search has made 6 labels when it would
+    # take the label of B, so a limit of 5 labels stops it there.
+    geograph = _example_geograph()
+    geograph.reduce(iterations=iterations, reduction_rule=reduction_rule)
+
+    with pytest.warns(UserWarning, match=r"'hours' is below 6\."):
+        results = geograph.get_pareto_paths(
             ORIGIN,
             DESTINATION,
             ["hours", "euros"],
-            max_search_labels=6,
+            max_search_labels=max_search_labels,
             output_path=True,
         )
 
@@ -125,11 +226,50 @@ def test_pareto_paths_take_no_edge_that_a_metric_closes():
     assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 2, 3], 6, 6)]
 
 
-def test_no_path_with_open_edges_raises_path_not_found():
+@REDUCTIONS
+@pytest.mark.parametrize(
+    "points", [(ORIGIN, DESTINATION), (DESTINATION, ORIGIN)], ids=["0-3", "3-0"]
+)
+def test_no_path_with_open_edges_raises_path_not_found(
+    iterations, reduction_rule, points
+):
+    # The edges into node 3 are closed in euros, and no edge enters node 0. The
+    # edge difference reduces node 0, which then has no route from a kept node.
     geograph = _example_geograph(edges_closed_in_euros=[(0, 3), (1, 3), (2, 3)])
+    geograph.reduce(iterations=iterations, reduction_rule=reduction_rule)
 
     with pytest.raises(PathNotFoundError):
-        geograph.get_pareto_paths(ORIGIN, DESTINATION, ["hours", "euros"])
+        geograph.get_pareto_paths(*points, ["hours", "euros"])
+
+
+def test_the_bound_of_a_stopped_search_is_the_total_of_the_next_pareto_path():
+    # Each edge is as many km long as it has hours, so the length orders the
+    # paths as the hours do. Each point is 0.01 degree from its node: each path
+    # has two off-graph legs. With 6 labels, the search stops before it takes
+    # the label of B. The bound is the length of B, in metres with its legs.
+    geograph = _example_geograph(km_are_hours=True)
+    origin = {"latitude": 0, "longitude": -0.01}
+    destination = {"latitude": 1, "longitude": 1.01}
+    length_of_b = 1000 * (
+        6
+        + great_circle_km([0, -0.01], [0, 0])
+        + great_circle_km([1, 1], [1, 1.01])
+    )
+
+    with pytest.warns(UserWarning) as warning:
+        geograph.get_pareto_paths(
+            origin,
+            destination,
+            ["length", "euros"],
+            max_search_labels=6,
+            output_units="m",
+        )
+
+    bound = float(
+        re.search(r"is below ([^ ]+)\. ", str(warning[0].message)).group(1)
+    )
+    # Six digits, rounded down
+    assert length_of_b * (1 - 1e-5) < bound <= length_of_b
 
 
 def test_length_is_a_metric_of_the_pareto_paths():
@@ -142,6 +282,121 @@ def test_length_is_a_metric_of_the_pareto_paths():
         (result["path"], result["length"], result["metric_totals"]["euros"])
         for result in results
     ] == [([0, 3], 1, 1)]
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("reduction_rule", ["edge_difference", "pass_through"])
+@pytest.mark.parametrize(
+    "ends",
+    [("origin", "middle"), ("first", "last")],
+    ids=["two chains", "one chain"],
+)
+def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
+    reduction_rule, ends
+):
+    # Both reduction rules reduce the four named nodes. "origin" and "middle"
+    # are in two chains: the search reads the reduction. The route into
+    # "middle" passes a hidden node, which reduced_inverse_graph gives. One
+    # Pareto path takes the second road from hub 8 to hub 14, a parallel edge of
+    # the reduction. "first" and "last" are in one chain: the search runs on the
+    # network. The limit of 50 labels makes a search from "origin" to "middle"
+    # on the network stop: it makes 66 labels, and the search on the reduction
+    # makes 43 or 40. A stop warns, and the test turns a warning into an error.
+    geograph, points = _grid_geograph()
+    origin, destination = (points[name] for name in ends)
+    expected = geograph.get_pareto_paths(
+        origin, destination, ["hours", "euros"], output_path=True
+    )
+    geograph.reduce(reduction_rule=reduction_rule)
+
+    results = geograph.get_pareto_paths(
+        origin,
+        destination,
+        ["hours", "euros"],
+        max_search_labels=50,
+        output_path=True,
+    )
+
+    assert _paths_and_totals(results) == _paths_and_totals(expected)
+
+
+def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
+    # The pass through keeps the nodes 0 and 3, and the row of node 0 holds A, B
+    # and C: A dominates D = 0-1-2-3. The metric "tolls" has 1 euro on the edges
+    # of D and 10 on the other edges, so D becomes a Pareto path. The geograph
+    # builds its reduction again, and the search must read the graph of the
+    # kept nodes of the new reduction, not the one of the first search.
+    geograph = _example_geograph()
+    geograph.reduce(reduction_rule="pass_through")
+    geograph.get_pareto_paths(ORIGIN, DESTINATION, ["hours", "euros"])
+    geograph.create_metric(
+        "tolls",
+        weight_per_km=1,
+        edge_weights={
+            edge: 1 if edge in [(0, 1), (1, 2), (2, 3)] else 10
+            for edge in EDGES
+        },
+    )
+
+    results = geograph.get_pareto_paths(
+        ORIGIN, DESTINATION, ["hours", "tolls"], output_path=True
+    )
+
+    assert [
+        (
+            result["path"],
+            result["metric_totals"]["hours"],
+            result["metric_totals"]["tolls"],
+        )
+        for result in results
+    ] == [([0, 1, 3], 1, 11), ([0, 1, 2, 3], 5.5, 3)]
+
+
+def test_a_second_edge_to_one_kept_node_goes_through_a_parallel_edge_node():
+    # The example of scgraph/cpp/src/kept_node_graph.hpp: nodes 0 and 1 are
+    # kept, and nodes 2, 3 and 4 are reduced. Two routes join node 0 to node 1,
+    # through node 2 (1 hour, 5 kg) and through node 3 (2 hours, 3 kg)
+    edges = [
+        (0, 2, 0.5, 2),
+        (0, 3, 1, 1),
+        (0, 4, 1, 2),
+        (1, 0, 1, 1),
+        (2, 1, 0.5, 3),
+        (3, 1, 1, 2),
+        (4, 1, 2, 2),
+    ]
+    reduction = graph_reduction.build_graph_reduction(
+        array("i", [0, 3, 4, 5, 6, 7]),
+        array("i", [destination for _, destination, *_ in edges]),
+        [
+            array("d", [edge[metric_id] for edge in edges])
+            for metric_id in (2, 3)
+        ],
+        bytes([0, 0, 1, 1, 1]),
+    )
+
+    graph = kept_node_graph.build_kept_node_graph(reduction)
+
+    # The edge 1 of the kept node 0 goes to the parallel edge node 2, which goes
+    # on to the kept node 1. The path 0, 2, 1 of this graph is the route 0, 3,
+    # 1 of the network.
+    assert [list(values) for values in graph] == [
+        [0, 1],
+        [0, 2, 3, 4],
+        [1, 2, 0, 1],
+        [0, 1, 2, -1],
+    ]
+    assert kept_node_graph.find_pareto_paths_on_reduction(
+        graph,
+        reduction,
+        reduction.weights_of_metrics,
+        reduction.inverse_weights_of_metrics,
+        [0],
+        [1],
+        max_paths=0,
+        dominance_tolerance=0.0,
+        max_search_labels=0,
+    ) == ([([0, 2, 1], [1, 5]), ([0, 3, 1], [2, 3])], inf)
 
 
 @pytest.mark.parametrize(
@@ -208,3 +463,61 @@ def test_both_builds_return_the_same_pareto_paths(us_freeway):
         python_paths,
         python_first_key_at_stop,
     )
+
+
+@needs_the_cpp_extension
+def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
+    from scgraph import cpp
+
+    # The three metrics of the test above. Each end is the reduced node closest
+    # to its city.
+    node_first_edge_ids, edge_destination_node_ids, lengths = (
+        us_freeway._read_edge_arrays()
+    )
+    generator = random.Random(1)
+    weights_of_metrics = [lengths] + [
+        array("d", (km * generator.uniform(0.5, 1.5) for km in lengths))
+        for _ in range(2)
+    ]
+    # The marks of the edge difference, from a graph of its own: the shared
+    # geograph stays as it is
+    graph = Graph(graph=[dict(row) for row in us_freeway.graph])
+    graph.reduce()
+    marks = bytes(graph.is_reduced)
+    nodes = us_freeway.nodes
+    seattle, miami = [
+        min(
+            (node_id for node_id in range(len(nodes)) if marks[node_id]),
+            key=lambda node_id: great_circle_km(nodes[node_id], point),
+        )
+        for point in ([47.6, -122.33], [25.76, -80.19])
+    ]
+
+    def search(build, kernel):
+        # The graph of the kept nodes and the Pareto paths of one build
+        reduction = build.build_graph_reduction(
+            node_first_edge_ids,
+            edge_destination_node_ids,
+            weights_of_metrics,
+            marks,
+        )
+        graph = kernel.build_kept_node_graph(reduction)
+        return [list(values) for values in graph], (
+            kernel.find_pareto_paths_on_reduction(
+                graph,
+                reduction,
+                reduction.weights_of_metrics,
+                reduction.inverse_weights_of_metrics,
+                [seattle],
+                [miami],
+                max_paths=0,
+                dominance_tolerance=0.0,
+                max_search_labels=0,
+            )
+        )
+
+    python_graph, (python_paths, _) = search(graph_reduction, kept_node_graph)
+    cpp_graph, (cpp_paths, _) = search(cpp, cpp)
+
+    assert len(python_paths) > 2
+    assert (cpp_graph, cpp_paths) == (python_graph, python_paths)

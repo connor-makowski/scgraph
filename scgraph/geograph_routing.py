@@ -20,7 +20,9 @@ import logging
 import warnings
 import types
 from array import array
-from functools import partial
+from functools import partial, reduce
+from operator import add, itemgetter, le
+from decimal import ROUND_FLOOR, Context
 from math import inf, isfinite
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
@@ -33,9 +35,10 @@ from scgraph.turn_restrictions import (
 )
 
 try:
-    from scgraph.cpp import find_pareto_paths
+    from scgraph.cpp import find_pareto_paths, find_pareto_paths_on_reduction
 except ImportError:
     from scgraph.helpers.pareto_paths import find_pareto_paths
+    from scgraph.helpers.kept_node_graph import find_pareto_paths_on_reduction
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph import Graph
@@ -1161,7 +1164,8 @@ class GeoGraphRouting:
             - Of several paths with the same totals in the metrics of `metrics`, one is returned
             - Each query point snaps to its closest node. When the straight line between the two points is not longer than the line from a point to its node, the result is this straight line alone, as in `get_shortest_path`
             - The search keeps several paths at each node, so it takes longer than `get_shortest_path` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the path. `max_paths` and `dominance_tolerance` bound a large front. `max_search_labels` bounds the memory of the search
-            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes. A path across a continent can then need more labels than `max_search_labels`. The search then returns the Pareto paths with the smallest totals of the first metric, and warns. For every Pareto path of such a route, load the network without the node mode `road`. A `dominance_tolerance` is not enough for such a route
+            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes. A path across a continent can then need more labels than `max_search_labels`. The search then returns the Pareto paths with the smallest totals of the first metric, and warns. For every Pareto path of such a route, call `reduce()` first, or load the network without the node mode `road`. A `dominance_tolerance` is not enough for such a route
+            - On a reduced geograph (`reduce()`), the search runs on the kept nodes of the reduction and returns the same Pareto paths, with fewer labels. Of several paths with the same totals, it may return another one. The first search after `reduce()`, or after a change of the metrics, builds the graph of the kept nodes once. A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
             - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*
 
         Required Arguments:
@@ -1260,23 +1264,32 @@ class GeoGraphRouting:
         ):
             paths = [[]]
         else:
-            node_first_edge_ids, edge_destination_node_ids, _ = (
-                self._read_edge_arrays()
-            )
-            found_paths, first_key_at_stop = find_pareto_paths(
-                node_first_edge_ids,
-                edge_destination_node_ids,
-                [self._read_metric_weights(metric) for metric in metrics],
-                sorted(origin_node_distances),
-                sorted(destination_node_distances),
+            origin_node_ids = sorted(origin_node_distances)
+            destination_node_ids = sorted(destination_node_distances)
+            reduction_with_weights = self._get_reduction_with_weights(metrics)
+            paths, first_key_at_stop = self._search_pareto_paths(
+                metrics,
+                origin_node_ids,
+                destination_node_ids,
+                reduction_with_weights,
                 max_paths=max_paths or 0,
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels or 0,
             )
-            paths = [path for path, _ in found_paths]
             # The search stopped at max_search_labels: the paths found are the
             # Pareto paths whose first total is below first_key_at_stop
             if first_key_at_stop < inf:
+                advice = (
+                    "give a larger max_search_labels, or load the network with "
+                    "fewer node modes"
+                    + (
+                        ", or call reduce() on the geograph first: the search "
+                        "then runs on its kept nodes"
+                        if reduction_with_weights is None
+                        else ""
+                    )
+                    + "."
+                )
                 if not paths:
                     error = MemoryError(
                         "The search made more than max_search_labels="
@@ -1284,19 +1297,39 @@ class GeoGraphRouting:
                     )
                     error.add_note(
                         "A label is a path from the origin to one node that the "
-                        "search keeps. Give a larger max_search_labels, or load "
-                        "the network with fewer node modes."
+                        f"search keeps. To find a path, {advice}"
                     )
                     raise error
+                # The bound in the units of `metric_totals`. Each path also has
+                # two off-graph legs, which weigh at least the shortest legs of
+                # the query: with turn restrictions, the legs of every pair of
+                # an origin node and a destination node are compared.
+                first_metric = self._read_metric(metrics[0])
+                off_graph_km = off_graph_circuity * min(
+                    self._get_off_graph_km(
+                        [origin_id, destination_id], origin, destination
+                    )
+                    for origin_id in origin_node_ids
+                    for destination_id in destination_node_ids
+                )
+                bound = first_metric.convert_total(
+                    first_key_at_stop
+                    + off_graph_km * first_metric.off_graph_weight_per_km,
+                    output_units,
+                )
+                # Six digits, rounded down: the printed bound is never above
+                # the true one
+                bound_text = format(
+                    Context(prec=6, rounding=ROUND_FLOOR).create_decimal(bound),
+                    "g",
+                )
                 warnings.warn(
                     "The search stopped at max_search_labels="
-                    f"{max_search_labels} labels. The {len(paths)} path(s) "
-                    "returned are every Pareto path whose total of "
-                    f"{metrics[0]!r} along its edges is below "
-                    f"{first_key_at_stop:g}. Paths above it may be missing. "
-                    "For every Pareto path, give a larger max_search_labels, "
-                    "or load the network with fewer node modes. For the first "
-                    "Pareto paths only, give max_paths.",
+                    f"{max_search_labels} labels. The result holds "
+                    f"{len(paths)} path(s): every Pareto path whose total of "
+                    f"{metrics[0]!r} is below {bound_text}. Paths above it may "
+                    f"be missing. For every Pareto path, {advice} For the "
+                    "first Pareto paths only, give max_paths.",
                     stacklevel=2,
                 )
             if not paths:
@@ -1321,6 +1354,96 @@ class GeoGraphRouting:
             )
             for path in paths
         ]
+
+    def _search_pareto_paths(
+        self,
+        metrics: list[str],
+        origin_node_ids: list[int],
+        destination_node_ids: list[int],
+        reduction_with_weights: tuple | None,
+        *,
+        max_paths: int,
+        dominance_tolerance: float,
+        max_search_labels: int,
+    ) -> tuple[list[list[int]], float]:
+        """Return the node ids of each Pareto path from a node of
+        `origin_node_ids` to a node of `destination_node_ids`, and
+        `first_key_at_stop` of the search. `reduction_with_weights` is what
+        `_get_reduction_with_weights` returned for `metrics`. A reduced geograph
+        searches the graph of the kept nodes of its reduction. It searches the
+        network when an origin node and a destination node are in one chain,
+        or when its reduction has the lengths alone: the metrics of the query
+        are then lengths and sums of lengths."""
+        if reduction_with_weights is not None:
+            reduction, kept_node_graph, weights, inverse_weights = (
+                reduction_with_weights
+            )
+        if (
+            reduction_with_weights is None
+            or len(reduction.weights_of_metrics) == 1
+            or self.graph_object.is_same_chain(
+                set(origin_node_ids), set(destination_node_ids)
+            )
+        ):
+            node_first_edge_ids, edge_destination_node_ids, _ = (
+                self._read_edge_arrays()
+            )
+            found_paths, first_key_at_stop = find_pareto_paths(
+                node_first_edge_ids,
+                edge_destination_node_ids,
+                [self._read_metric_weights(metric) for metric in metrics],
+                origin_node_ids,
+                destination_node_ids,
+                max_paths=max_paths,
+                dominance_tolerance=dominance_tolerance,
+                max_search_labels=max_search_labels,
+            )
+            return [path for path, _ in found_paths], first_key_at_stop
+        found_paths, first_key_at_stop = find_pareto_paths_on_reduction(
+            kept_node_graph,
+            reduction,
+            weights,
+            inverse_weights,
+            origin_node_ids,
+            destination_node_ids,
+            max_paths=max_paths,
+            dominance_tolerance=dominance_tolerance,
+            max_search_labels=max_search_labels,
+        )
+        # The totals of each path along the edges of the network, added one
+        # weight after the other in the order of the path, as the search on
+        # the network adds them (sum() of floats rounds otherwise since Python
+        # 3.12). The totals of the reduction add the weights of a route from
+        # its kept node, so they can differ in the last bit, and two paths can
+        # then both stay. A path is dropped when another path is not above it
+        # in any metric: of two paths with the same totals, the first one
+        # stays.
+        metric_weights = [
+            self._read_metric_weights(metric) for metric in metrics
+        ]
+        totals_of_paths = []
+        for path, _ in found_paths:
+            edge_ids = self._find_path_edge_ids(path)
+            totals_of_paths.append(
+                tuple(
+                    reduce(add, map(weights.__getitem__, edge_ids), 0.0)
+                    for weights in metric_weights
+                )
+            )
+        kept_paths = [
+            (totals, path)
+            for path_id, ((path, _), totals) in enumerate(
+                zip(found_paths, totals_of_paths)
+            )
+            if not any(
+                other_id != path_id
+                and all(map(le, other_totals, totals))
+                and (other_totals != totals or other_id < path_id)
+                for other_id, other_totals in enumerate(totals_of_paths)
+            )
+        ]
+        kept_paths.sort(key=itemgetter(0))
+        return [path for _, path in kept_paths], first_key_at_stop
 
     def _check_pareto_arguments(
         self,

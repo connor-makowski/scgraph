@@ -19,12 +19,16 @@ without `edge_weights`, while each metric that it names keeps the weights that i
 sum was created. The record of a plain sum holds its coefficients in `plain_sum_of`. The
 other metrics are the "metrics of the reduction": the kernel gets their weights.
 
-How the data is stored. The geograph owns two attributes:
+How the data is stored. The geograph owns three attributes:
 - `_reduction`: the reduction that the kernel built, or None. Its metrics are `length` first,
   then the metrics of the reduction, in the order of `metrics`. The id of a metric in the
   reduction is its position in this list.
 - `_reduction_metrics`: the records of the metrics of `_reduction` after `length`. The record
   `_reduction_metrics[k]` has the metric id k + 1.
+- `_kept_node_graph`: the graph of the kept nodes of `_reduction`, or None. The search for
+  several metrics (`get_pareto_paths`) reads it, and `scgraph/cpp/src/kept_node_graph.hpp`
+  explains it. The first search after a build of the reduction builds it, and
+  `_drop_reduction` drops it with the reduction. Its arrays hold node ids and edge ids only.
 `graph_object` reads `_reduction` with the metric id 0. The graph of a metric of the reduction
 reads it with the id of its metric. The graph of a plain sum reads a reduction of its own.
 This reduction reads the arrays of `_reduction` in place, and adds one array of weights for
@@ -106,6 +110,7 @@ try:
     from scgraph.cpp import (
         GraphReduction,
         build_graph_reduction,
+        build_kept_node_graph,
         compute_weighted_sum,
         compute_weights_from_km,
         find_largest_and_median_finite_weight,
@@ -116,6 +121,7 @@ except ImportError:
         build_graph_reduction,
         find_largest_and_median_finite_weight,
     )
+    from scgraph.helpers.kept_node_graph import build_kept_node_graph
     from scgraph.helpers.metric_weights import (
         compute_weighted_sum,
         compute_weights_from_km,
@@ -540,10 +546,12 @@ class GeoGraphMetrics:
         )
 
     def _drop_reduction(self) -> None:
-        # Drop the reduction of the geograph and the graph of each metric, which
-        # may read it. `get_graph_object` builds a graph again at its next call.
+        # Drop the reduction of the geograph, its graph of the kept nodes, and the
+        # graph of each metric, which may read it. `get_graph_object` builds a
+        # graph again at its next call.
         self._reduction = None
         self._reduction_metrics = []
+        self._kept_node_graph = None
         for metric_record in self._metrics.values():
             metric_record.graph_object = None
 
@@ -689,14 +697,20 @@ class GeoGraphMetrics:
 
     def _get_reduction_with_weights(
         self, metric_names: list[str]
-    ) -> "tuple[GraphReduction, list, list] | None":
-        """Return what a search by several metrics reads on a reduced geograph:
-        the reduction that fits the metrics of the geograph, then the weights
-        of each metric of `metric_names` in `reduced_graph`, then in
-        `reduced_inverse_graph`, by edge id. Return None when the geograph is
-        not reduced. A metric of the reduction gives its arrays of the
-        reduction, and a plain sum gives new arrays. Like a query, the call
-        builds the reduction again when the metrics changed.
+    ) -> "tuple[GraphReduction, tuple, list, list] | None":
+        """Return what a search by several metrics reads on a reduced geograph,
+        as four items, in this order:
+        1. the reduction that fits the metrics of the geograph;
+        2. its graph of the kept nodes, the four arrays of
+           `build_kept_node_graph`;
+        3. the weights of each metric of `metric_names` in `reduced_graph`, by
+           edge id;
+        4. the same weights in `reduced_inverse_graph`.
+        Return None when the geograph is not reduced. A metric of the reduction
+        gives its arrays of the reduction, and a plain sum gives new arrays.
+        Like a query, the call builds the reduction again when the metrics
+        changed. The first call after a build of the reduction builds the graph
+        of the kept nodes, and logs this step.
 
         Raises:
             ValueError: A name is not a metric of the geograph.
@@ -705,12 +719,30 @@ class GeoGraphMetrics:
         reduction = self._read_reduction()
         if reduction is None:
             return None
+        if self._kept_node_graph is None:
+            with log_step(
+                logger,
+                "build the graph of the kept nodes",
+                {
+                    "nodes": reduction.node_count,
+                    "kept_nodes": reduction.kept_node_count,
+                },
+            ) as values:
+                self._kept_node_graph = build_kept_node_graph(reduction)
+                _, node_first_edge_ids, edge_destination_node_ids, _ = (
+                    self._kept_node_graph
+                )
+                values["parallel_edge_nodes"] = (
+                    len(node_first_edge_ids) - 1 - reduction.kept_node_count
+                )
+                values["kept_node_graph_edges"] = len(edge_destination_node_ids)
         weights_of_metrics = [
             self._get_reduction_weights_of_metric(reduction, metric_record)
             for metric_record in metric_records
         ]
         return (
             reduction,
+            self._kept_node_graph,
             [weights for weights, _ in weights_of_metrics],
             [weights for _, weights in weights_of_metrics],
         )

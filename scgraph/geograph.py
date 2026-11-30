@@ -253,10 +253,12 @@ class GeoGraph(
                 node_first_edge_ids,
                 edge_destination_node_ids,
             )
-        # The reduction that the graphs of the metrics read, and the records of
-        # its metrics after `length` (`scgraph/geograph_metrics.py`)
+        # The reduction that the graphs of the metrics read, the records of its
+        # metrics after `length`, and its graph of the kept nodes
+        # (`scgraph/geograph_metrics.py`)
         self._reduction = None
         self._reduction_metrics = []
+        self._kept_node_graph = None
         self.node_modes = (
             [dict(mode) for mode in node_modes]
             if node_modes
