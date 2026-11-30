@@ -1759,6 +1759,10 @@ class Graph(
             delattr(self, "_max_edge_weight")
         if hasattr(self, "_bucket_width"):
             delattr(self, "_bucket_width")
+        # A search on a reduced graph does not read the inverse graph, and a
+        # search that needs it builds it again, as in the C++ build. Its
+        # memory is free when the kernel of a reduction of several metrics runs.
+        self._inverse_graph = None
         self.reduced_graph = None
         self._reduced_graph_connections = None
         self.reduced_inverse_graph = None

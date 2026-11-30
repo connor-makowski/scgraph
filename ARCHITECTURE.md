@@ -438,7 +438,7 @@ flowchart TD
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 
-An edit drops `inverse_graph`, and the next read builds it again.
+An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again.
 
 **Of a `GeoGraph`.** A `GeoGraph` keeps what it builds from its nodes and from its edges:
 

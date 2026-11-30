@@ -631,10 +631,10 @@ class GeoGraphMetrics:
                 )
             self._drop_reduction()
             # `reset_cache()` releases the reduction that `graph_object` reads,
-            # so that two reductions are never in memory together. In the C++
-            # build, it also frees the inverse graph that the reduction rule
-            # built. A kernel of one metric reads that inverse graph, so it
-            # stays when `graph_object` reads no reduction.
+            # so that two reductions are never in memory together. It also
+            # frees the inverse graph that the reduction rule built. A kernel
+            # of one metric reads that inverse graph, so it stays when
+            # `graph_object` reads no reduction.
             if metric_records or self.graph_object._reduction is not None:
                 self.graph_object.reset_cache()
             try:
