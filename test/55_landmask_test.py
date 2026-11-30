@@ -7,7 +7,6 @@ from helpers import great_circle_km, needs_the_cpp_extension
 
 from scgraph import Graph
 from scgraph.pipelines.steps import step2_land_mask
-from scgraph.utils import has_cpp
 
 # These tests call the land mask, a step of the builds that joins ports to
 # water. No public call runs it alone: a build needs the download of its maps.
