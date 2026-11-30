@@ -496,6 +496,14 @@ class GraphAlgorithms:
         if max_edge_weight is not None:
             return math.ceil(max_edge_weight)
         cached_max_edge_weight = getattr(self, "_max_edge_weight", None)
+        if cached_max_edge_weight is None and self._reduction is not None:
+            # A number of the reduction: no search reads every weight of it
+            cached_max_edge_weight = math.ceil(
+                self._reduction.largest_finite_weights[
+                    self._reduction_metric_id
+                ]
+            )
+            self._max_edge_weight = cached_max_edge_weight
         if cached_max_edge_weight is None:
             graph = self.search_graph
             max_edge_weight = max(
@@ -533,14 +541,20 @@ class GraphAlgorithms:
         else:
             width = getattr(self, "_bucket_width", None)
             if width is None:
-                weights = sorted(
-                    w
-                    for edges in self.search_graph
-                    if edges
-                    for w in edges.values()
-                    if math.isfinite(w)
-                )
-                median = weights[len(weights) // 2] if weights else 0
+                if self._reduction is not None:
+                    # A number of the reduction, as its largest weight
+                    median = self._reduction.median_finite_weights[
+                        self._reduction_metric_id
+                    ]
+                else:
+                    weights = sorted(
+                        w
+                        for edges in self.search_graph
+                        if edges
+                        for w in edges.values()
+                        if math.isfinite(w)
+                    )
+                    median = weights[len(weights) // 2] if weights else 0
                 width = 8.0 * median if median > 0 else 1.0
                 self._bucket_width = width
         return max(width, max_edge_weight / 65536)
@@ -1338,7 +1352,7 @@ class GraphAlgorithms:
 
         - Get the shortest path between two nodes in the graph attempting to use a cached shortest path tree if available
         - If a cached shortest path tree is not available, it will compute the shortest path tree and cache it for future use if specified by `cache`
-        - Builds each tree with Dijkstra on the searched graph and reads it with get_tree_path: after `reduce()`, the cached trees are those of the reduced graph (`inf` on contracted nodes), in both builds
+        - Builds each tree with Dijkstra on the searched graph and reads it with get_tree_path: after `reduce()`, the cached trees are those of the reduced graph (`inf` on reduced nodes), in both builds
         - Stores cached shortest path trees in a list (self._cache) where the index corresponds to the origin node id
         - Note: If you modify this graph after caching shortest path trees, the cached trees may become invalid
 
@@ -1745,11 +1759,16 @@ class Graph(
             delattr(self, "_max_edge_weight")
         if hasattr(self, "_bucket_width"):
             delattr(self, "_bucket_width")
+        # A search on a reduced graph does not read the inverse graph, and a
+        # search that needs it builds it again, as in the C++ build. Its
+        # memory is free when the kernel of a reduction of several metrics runs.
+        self._inverse_graph = None
         self.reduced_graph = None
         self._reduced_graph_connections = None
         self.reduced_inverse_graph = None
         self._reduced_inverse_graph_connections = None
-        self._hidden_next = None
-        self._hidden_previous = None
+        self._reduction = None
+        self._reduced_edge_arrays = None
+        self._reduced_inverse_edge_arrays = None
         self.is_reduced = None
         self.reduced_node_chain_ids = None

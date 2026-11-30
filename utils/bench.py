@@ -32,13 +32,15 @@ Two uses of one script:
    re-run.
 
 Subsets (--only) and the changes that need them:
-    load       load_geograph as each version does it (snap index included), first query
+    load       load_geograph as each version does it (snap index included), first query,
+               and the time to a reduced geograph (Load with Reduction)
                (loaders, file formats, graph construction, snapping index)
-    reduce     reduce(1) and reduce(-1) times and results (graph_reducer)
-    query      get_shortest_path per algorithm, unreduced and reduced
+    reduce     reduce() to each reduced state: time and results (graph_reducer and
+               its two reduction rules)
+    query      get_shortest_path per algorithm, in each state
                (graph.py, geograph.py queries, cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
-    hierarchy  contraction hierarchies and TNR
+    hierarchy  contraction hierarchies and TNR, in each reduction state
     misc       distance matrix, cached shortest path, a metric and a query by it,
                Visvalingam
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
@@ -60,9 +62,20 @@ asks glibc to give its free memory back (malloc_trim), so that the build cannot 
 it; Python's own free blocks stay. OrderedSnapIndex is built as a load builds it, from the
 coordinates of the network, and GeoKDTree from plain lists, as in 3.6.0. Rows run in
 sequence in one process, so a row's time and memory depend on the rows before it:
-compare runs of the same --only and --networks. Reduction states are explicit
-(Original, Reduced = 1 pass, Fully Reduced = until no change): no row depends on the
-version's reduction default.
+compare runs of the same --only and --networks. Reduction states are explicit:
+
+    Not Reduced             no reduction (the loads pass reduce_iterations=0)
+    Pass-Through (Full)     the reduction rule of the pass-through nodes
+    Edge Difference (Full)  the reduction rule of the edge difference
+
+"Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
+A state of n passes would be named "Pass-Through (n Pass)". A version without the
+parameter `reduction_rule` of reduce() has the first two states only, and gets no row
+for the third. No row depends on the version's reduction default:
+"Load with Reduction" is the time of load_geograph with reduce_iterations=-1, then of
+reduce(lazy=False), which builds the reduction that the load asked for. A version without
+the parameter `lazy` builds it in the load. Both reduce with the default reduction rule of
+the version.
 """
 
 import argparse
@@ -154,7 +167,13 @@ ALGORITHMS = [
     ("bidirectional_buckets", "BiBuckets"),
     ("bmssp", "BMSSP"),
 ]
-STATES = [("Original", 0), ("Reduced", 1), ("Fully Reduced", -1)]
+# A state of a network: its name, then the iterations and the reduction rule of its
+# reduce()
+REDUCTION_STATES = [
+    ("Not Reduced", 0, None),
+    ("Pass-Through (Full)", -1, "pass_through"),
+    ("Edge Difference (Full)", -1, "edge_difference"),
+]
 # The query rows of the snap section: name, call, and zone of the queries (south, north,
 # west and east bounds in degrees). Closest node is the default of get_shortest_path.
 # Per quadrant is the default of add_coord_node, and an option of get_shortest_path.
@@ -261,6 +280,36 @@ def point(coordinates):
     return {"latitude": coordinates[0], "longitude": coordinates[1]}
 
 
+def time_reduce(graph_object, iterations, reduction_rule):
+    """The time of reduce() in ms, or None for a reduction rule that the version does
+    not have."""
+    try:
+        return timed(
+            graph_object.reduce,
+            iterations=iterations,
+            reduction_rule=reduction_rule,
+        )[0]
+    except TypeError:
+        # A version without the parameter `reduction_rule` has the reduction rule of
+        # the pass-through nodes only
+        if reduction_rule != "pass_through":
+            return None
+        return timed(graph_object.reduce, iterations=iterations)[0]
+
+
+def load_reduced_geograph(net):
+    """The geograph of a network, loaded and reduced with the default reduction rule."""
+    from scgraph import GeoGraph
+
+    geo = GeoGraph.load_geograph(net, cache_dir=CACHE_DIR, reduce_iterations=-1)
+    try:
+        geo.reduce(lazy=False)
+    except TypeError:
+        # A version without the parameter `lazy` reduced the network in the load
+        pass
+    return geo
+
+
 def reduced_counts(graph_object):
     is_red = graph_object.is_reduced
     rg = graph_object.reduced_graph
@@ -335,12 +384,14 @@ def bench_networks(results, networks):
         results.cell("load", [net], "Peak", peak, unit="MiB")
 
         if "reduce" in sections or ("query" in sections and net in QUERY_PAIRS):
-            for state, iterations in STATES:
+            for state, iterations, reduction_rule in REDUCTION_STATES:
                 if iterations:
                     before = memory_mark()
-                    ms, _ = timed(
-                        geo.graph_object.reduce, iterations=iterations
+                    ms = time_reduce(
+                        geo.graph_object, iterations, reduction_rule
                     )
+                    if ms is None:
+                        continue
                     added = (
                         memory_read() - before if before is not None else None
                     )
@@ -386,6 +437,12 @@ def bench_networks(results, networks):
                     )
         del geo
         gc.collect()
+        if "load" in sections:
+            # A second load, after the rows above: it does not change their memory
+            ms, geo = timed(load_reduced_geograph, net)
+            results.cell("load", [net], "Load with Reduction", ms)
+            del geo
+            gc.collect()
 
 
 def bench_gridgraphs(results):
@@ -442,12 +499,15 @@ def bench_hierarchy(results):
         node_id = {(p[0], p[1]): i for i, p in enumerate(geo.nodes)}
         pairs = [(node_id[u], node_id[v]) for u, v in HIERARCHY_PAIRS[net]]
         del geo
-        dijkstra_original = None
-        for state, iterations in STATES[:2]:
-            print(f"  - {net} ({state})")
+        dijkstra_not_reduced = None
+        for state, iterations, reduction_rule in REDUCTION_STATES:
             g = Graph(adj)
-            if iterations:
-                g.reduce(iterations=iterations)
+            if (
+                iterations
+                and time_reduce(g, iterations, reduction_rule) is None
+            ):
+                continue
+            print(f"  - {net} ({state})")
             row = [net, state]
             key = f"{net}|{state}"
             mean_time(
@@ -483,13 +543,13 @@ def bench_hierarchy(results):
             )
             cells = results.cells
             dijkstra = cells.get(("hierarchy", tuple(row), "Dijkstra"), {})
-            if dijkstra_original is None:
-                dijkstra_original = dijkstra.get("value")
+            if dijkstra_not_reduced is None:
+                dijkstra_not_reduced = dijkstra.get("value")
             for query in ["CH", "TNR"]:
                 q = cells.get(("hierarchy", tuple(row), f"{query} Query"), {})
                 speedup = (
-                    dijkstra_original / q["value"]
-                    if dijkstra_original and q.get("value")
+                    dijkstra_not_reduced / q["value"]
+                    if dijkstra_not_reduced and q.get("value")
                     else None
                 )
                 # Relative to the unreduced Dijkstra of the same network
@@ -504,7 +564,7 @@ def bench_hierarchy(results):
             x_size=50, y_size=50, blocks=[], add_exterior_walls=True
         ).graph
     )
-    row = ["50x50 Open Grid", "Original"]
+    row = ["50x50 Open Grid", "Not Reduced"]
     ms, _ = timed(g.create_contraction_hierarchy)
     results.cell("hierarchy", row, "CH Prep", ms)
     ms, _ = timed(g.create_tnr_hierarchy, num_transit_nodes=20)
@@ -989,7 +1049,8 @@ def side_by_side(base, head, labels):
                 )
             elif c["unit"] in ("ms", "MiB") and (c["section"], c["column"]) != (
                 "reduce",
-                "Added",  # mostly noise below 5 MiB, about 0 after Reduced
+                # Mostly noise below 5 MiB, about 0 after the first reduce()
+                "Added",
             ):
                 columns = rows.setdefault(key, [])
                 if (c["column"], c["unit"]) not in columns:
@@ -1219,12 +1280,13 @@ def compare(base_pattern, head_pattern, labels=None):
         print(f"{steady} memory rows: no clear change.")
     for line in missing:
         print(f"Not comparable: {line}")
-    for key in sorted(set(failed_b) | set(failed_h), key=str):
-        if failed_b.get(key, 0) != failed_h.get(key, 0):
+    # A row that one version lacks is listed above as not comparable
+    for key in sorted(set(failed_b) & set(failed_h), key=str):
+        if failed_b[key] != failed_h[key]:
             section, row, column = key
             print(
                 f"Failures differ: {section}: {', '.join(row)}, {column}: "
-                f"{failed_b.get(key, 0)} → {failed_h.get(key, 0)}"
+                f"{failed_b[key]} → {failed_h[key]}"
             )
 
     checks_b, checks_h = checks_of(base), checks_of(head)

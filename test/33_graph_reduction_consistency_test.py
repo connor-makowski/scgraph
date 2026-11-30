@@ -2,9 +2,10 @@ import functools
 import itertools
 import random
 import threading
+from array import array
 from copy import deepcopy
 import pytest
-from scgraph import PathNotFoundError
+from scgraph import NegativeCycleError, PathNotFoundError
 from scgraph.graph import Graph as PyGraph
 
 
@@ -284,8 +285,63 @@ CHECKED_GRAPHS = (
 )
 
 
+# A graph with two metrics, hours and kg: each edge has one weight for each.
+# Nodes 0, 1 and 7 are kept, and the other nodes are reduced. Three routes
+# through one reduced node join nodes 0 and 1: 1 hour and 5 kg through node 2,
+# 2 hours and 3 kg through node 3, 3 hours and 4 kg through node 4. One
+# reduction for both metrics keeps the first two, so a graph that reads the kg
+# must take another edge than a graph that reads the hours.
+TWO_METRIC_GRAPH = [
+    {2: (0.5, 2), 3: (1, 1), 4: (1, 2), 5: (4, 4)},
+    {2: (0.5, 3), 3: (1, 2), 4: (2, 2), 6: (1, 9), 7: (2, 1)},
+    {0: (0.5, 2), 1: (0.5, 3)},
+    {0: (1, 1), 1: (1, 2)},
+    {0: (1, 2), 1: (2, 2)},
+    {0: (4, 4), 6: (1, 1)},
+    {5: (1, 1), 1: (1, 9)},
+    {1: (2, 1), 8: (3, 0)},
+    {7: (3, 0)},
+]
+TWO_METRIC_REDUCED_NODES = bytes([0, 0, 1, 1, 1, 1, 1, 0, 1])
+
+# A graph with negative weights and no cycle. The shortest route from node 0 to
+# node 2 goes through node 1, with the length -4. A search of reduce() takes
+# node 2 at -3 first, by the edge from node 0, then finds the shorter route.
+NEGATIVE_WEIGHT_GRAPH = [{1: -1, 2: -3}, {2: -3}, {}, {}]
+
+# The graphs with a negative weight that the general test checks, for each build
+# and each search that accepts a negative weight. reduce() accepts a negative
+# weight with the C++ extension only (see its docstring).
+GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
+    ("cpp", "bellman_ford"): [NEGATIVE_WEIGHT_GRAPH],
+    ("cpp", "dijkstra_negative"): [NEGATIVE_WEIGHT_GRAPH],
+}
+
+# Five nodes joined to each other, both ways: both reduction rules keep them all.
+_FIVE_KEPT_NODES = [{v: 1 for v in range(5) if v != u} for u in range(5)]
+
+# Nodes 0 and 1 are reduced, and the cycle 0, 1, 0 has the length -2.
+CYCLE_OF_REDUCED_NODES = [{1: 1, 2: 2}, {0: -3}, {}]
+
+# Node 5 is reduced, and the cycle 0, 5, 0 has the length -2.
+CYCLE_THROUGH_ONE_KEPT_NODE = [
+    {**_FIVE_KEPT_NODES[0], 5: 1},
+    *_FIVE_KEPT_NODES[1:],
+    {0: -3},
+]
+
+# The cycle 0, 1, 0 has the length -2, and node 5 is reduced.
+CYCLE_THROUGH_TWO_KEPT_NODES = [
+    {**_FIVE_KEPT_NODES[0], 1: -3, 5: 1},
+    *_FIVE_KEPT_NODES[1:],
+    {0: 1},
+]
+
 # One pass of reduce(), or passes until nothing changes.
 _ITERATIONS = [1, -1]
+
+# The reduction rules that mark the nodes that reduce() hides.
+_REDUCTION_RULES = ["edge_difference", "pass_through"]
 
 
 # reduce() stores, for the searches, links that stand for paths through reduced
@@ -376,6 +432,47 @@ def test_searches_on_a_reduced_graph_read_the_reduced_links(
         assert g.search_inverse_graph == g.reduced_inverse_graph
 
 
+def _list_reduced_graphs(
+    build, graph_class, graph_reduction, iterations, algorithm
+):
+    # The reduced graphs of the general test. Each comes with its graph as
+    # dictionaries, with the search that gives the shortest lengths of this
+    # graph, and with what an assertion that fails shows.
+    for graph, reduction_rule in itertools.product(
+        CHECKED_GRAPHS, _REDUCTION_RULES
+    ):
+        g = graph_class(deepcopy(graph))
+        g.reduce(iterations, reduction_rule)
+        yield graph, g, "dijkstra", reduction_rule
+    # One reduction for two metrics, read by a graph of each metric
+    reduction = graph_reduction.build_graph_reduction(
+        array("i", itertools.accumulate(map(len, TWO_METRIC_GRAPH), initial=0)),
+        array("i", itertools.chain.from_iterable(TWO_METRIC_GRAPH)),
+        [
+            array("d", [w[m] for row in TWO_METRIC_GRAPH for w in row.values()])
+            for m in range(2)
+        ],
+        TWO_METRIC_REDUCED_NODES,
+    )
+    for metric_id in range(2):
+        graph = [
+            {v: weights[metric_id] for v, weights in row.items()}
+            for row in TWO_METRIC_GRAPH
+        ]
+        g = graph_class(deepcopy(graph))
+        g._reduce_with(reduction, metric_id)
+        yield graph, g, "dijkstra", f"metric {metric_id} of two"
+    # Dijkstra's algorithm does not accept a negative weight, so the shortest
+    # lengths of these graphs come from bellman_ford
+    for graph, reduction_rule in itertools.product(
+        GRAPHS_WITH_A_NEGATIVE_WEIGHT.get((build, algorithm), []),
+        _REDUCTION_RULES,
+    ):
+        g = graph_class(deepcopy(graph))
+        g.reduce(iterations, reduction_rule)
+        yield graph, g, "bellman_ford", reduction_rule
+
+
 @pytest.mark.parametrize(
     "algorithm",
     [
@@ -396,16 +493,20 @@ def test_searches_on_a_reduced_graph_read_the_reduced_links(
 # The slowest case takes about 0.7 s: 20 s leaves a margin for slow runners.
 @_fail_instead_of_looping(seconds=20)
 def test_reduced_graph_matches_unreduced_graph(
-    graph_class, iterations, algorithm
+    build, graph_class, graph_reduction, iterations, algorithm
 ):
     # Every search on a reduced graph finds, for every pair, a path of the
     # original graph with the shortest length of the unreduced graph, for plain
     # node ids, start/exit distances (as GeoGraph passes them) and several
     # destinations
-    for graph in CHECKED_GRAPHS:
+    for graph, g, reference_algorithm, reduction_rule in _list_reduced_graphs(
+        build, graph_class, graph_reduction, iterations, algorithm
+    ):
+        # The keys of each dictionary of the reduced graphs are in ascending
+        # order
+        for row in [*g.reduced_graph, *g.reduced_inverse_graph]:
+            assert list(row) == sorted(row), (reduction_rule, graph)
         reference = graph_class(deepcopy(graph))
-        g = graph_class(deepcopy(graph))
-        g.reduce(iterations)
         n = len(graph)
         for o in range(n):
             for d in range(n):
@@ -414,9 +515,11 @@ def test_reduced_graph_matches_unreduced_graph(
                     ({o: 0.5}, {d: 0.25}),
                     (o, {d, (d + 1) % n}),
                 ):
-                    case = (graph, origin, destination)
+                    case = (reduction_rule, graph, origin, destination)
                     try:
-                        expected = reference.dijkstra(origin, destination)
+                        expected = getattr(reference, reference_algorithm)(
+                            origin, destination
+                        )
                     except PathNotFoundError:
                         continue  # not connected in the original graph
                     if algorithm == "bmssp" and (
@@ -451,6 +554,33 @@ def test_reduced_graph_matches_unreduced_graph(
                     assert weight + offsets == pytest.approx(
                         expected["length"]
                     ), case
+
+
+# A search of reduce() on such a cycle would lower its distances without end.
+@pytest.mark.parametrize(
+    "graph",
+    [CYCLE_OF_REDUCED_NODES, CYCLE_THROUGH_ONE_KEPT_NODE],
+    ids=["reduced nodes only", "one kept node"],
+)
+@pytest.mark.parametrize("reduction_rule", _REDUCTION_RULES)
+@_fail_instead_of_looping(seconds=20)
+def test_reduce_refuses_a_cycle_of_negative_length(
+    graph_class, graph, reduction_rule
+):
+    g = graph_class(deepcopy(graph))
+
+    with pytest.raises(NegativeCycleError):
+        g.reduce(reduction_rule=reduction_rule)
+
+
+def test_a_cycle_of_negative_length_through_two_kept_nodes_stays_after_reduce(
+    graph_class,
+):
+    g = graph_class(deepcopy(CYCLE_THROUGH_TWO_KEPT_NODES))
+    g.reduce()
+
+    with pytest.raises(NegativeCycleError):
+        g.bellman_ford(2, 3)
 
 
 # With length_only=True, tnr reads its table of distances and builds no path.

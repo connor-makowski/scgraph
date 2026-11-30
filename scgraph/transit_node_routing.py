@@ -591,6 +591,11 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
                         {int(k): v for k, v in d.items()} for d in ch_data[key]
                     ]
             super().__init__(settled_limit=settled_limit, **ch_data)
+            # A search from a node added after the load reads these flags
+            self.transit_nodes_bool = [
+                node_id in self.transit_nodes
+                for node_id in range(self.nodes_count)
+            ]
         else:
             # Preprocess from original graph
             super().__init__(

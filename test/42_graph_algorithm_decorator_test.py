@@ -96,12 +96,12 @@ def test_custom_algorithm_without_an_origin_runs_on_a_reduced_graph(
     assert _count_nodes(g)["length"] == 8
 
 
-def test_registered_algorithm():
-    @PyGraph.algorithm(name="my_plugin_algo")
+def test_registered_algorithm(graph_class):
+    @graph_class.algorithm(name="my_plugin_algo")
     def my_plugin(self, origin_id: int, destination_id: int) -> dict:
         return self.dijkstra(origin_id, destination_id)
 
-    g = PyGraph(_build_test_graph())
+    g = graph_class(_build_test_graph())
     assert hasattr(g, "my_plugin_algo")
     res = g.my_plugin_algo(0, 6)
     assert abs(res["length"] - 14.0) < 1e-6

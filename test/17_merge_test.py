@@ -44,7 +44,9 @@ def test_merge_and_route():
         origin_node=_ATLANTA, destination_node=_LONDON
     )
     # The merged GeoGraph must route like a GeoGraph built from scratch on the
-    # merged network (whose constructor indexes every node for snapping)
+    # merged network (whose constructor indexes every node for snapping). The
+    # merge keeps the reduction that the load of `freeway` asked for, so the
+    # rebuilt GeoGraph is reduced too.
     rebuilt = GeoGraph(
         graph=deepcopy(freeway.graph_object.graph),
         nodes=deepcopy(freeway.nodes),
@@ -52,6 +54,7 @@ def test_merge_and_route():
         default_node_addition_circuity=freeway.default_node_addition_circuity,
         geograph_units=freeway.geograph_units,
     )
+    rebuilt.reduce()
     assert freeway_result == rebuilt.get_shortest_path(
         origin_node=_ATLANTA, destination_node=_LONDON
     )

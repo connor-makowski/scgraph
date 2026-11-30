@@ -698,7 +698,9 @@ def test_a_network_file_gives_the_route_of_the_graph_where_two_tie(
     )
     geograph.save_as_scgraph(path)
 
-    loaded = GeoGraph.load_from_scgraph(path)
+    # The geograph of the graph is not reduced, so the loaded one is not either:
+    # a reduction can break the tie the other way
+    loaded = GeoGraph.load_from_scgraph(path, reduce_iterations=0)
 
     assert _route_west_to_east(loaded) == _route_west_to_east(geograph)
 

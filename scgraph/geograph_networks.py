@@ -583,7 +583,11 @@ def _load_network(
         GeoGraph._fetch_geograph_to_cache(name, cached_file, geograph_url)
     # Written in Hilbert order (nodes close on the globe get close ids): node ids
     # differ from the .graphjson's, which the nodes keep as their external_node_ids
-    geograph = GeoGraph.load_from_graphjson(str(cached_file))
+    # The network is reduced after the save: by the load of the network file,
+    # or below when the cache can't be written. So this load does not reduce.
+    geograph = GeoGraph.load_from_graphjson(
+        str(cached_file), reduce_iterations=0
+    )
     geograph.node_modes = [{"name": None, "source": cached_file.name}]
     # To 1e-7 degree, as OSM: the file's compact encoding (a few published ports
     # have 9 decimals, from arcseconds)
@@ -607,7 +611,7 @@ def _load_network(
         # A cache that can't be written: the .graphjson is read at every load, its
         # nodes ordered as the file would have them
         geograph = renumber_in_hilbert_order(geograph)
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         if len(geograph.nodes):  # as load_from_scgraph
             geograph.snap_index  # noqa: B018 (reading it builds the index)
         return geograph
@@ -709,7 +713,7 @@ class GeoGraphNetworks:
         name: str,
         cache_dir: str | os.PathLike | None = None,
         geograph_url: str = built_in_geographs.GEOGRAPH_URL,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
         *,
         local_files_only: bool | None = None,
@@ -754,8 +758,9 @@ class GeoGraphNetworks:
             - Note: Deprecated. A call that passes another URL than the default gets a `DeprecationWarning`, and scgraph 5.0 removes the parameter. To load your own network, use `load_from_graphjson` or `load_from_scgraph`
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading/fetching the geograph until its first use
@@ -931,7 +936,7 @@ class GeoGraphNetworks:
         ) = None,
         region: str | None = None,
         cache_dir: str | os.PathLike | None = None,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
         *,
         pipeline: types.ModuleType | None = None,
@@ -947,7 +952,7 @@ class GeoGraphNetworks:
         - Download the online sources of a reference network once, build the network on this machine and keep it in the local cache; later calls load it from the cache, without any network request, until an upgrade of scgraph changes how that network is built
         - With `local_files_only=True` (or the environment variable `SCGRAPH_OFFLINE=1`), nothing is downloaded: a network built with another version of its pipeline is loaded with a warning (one of another file format is refused), and one that is not in the cache raises a FileNotFoundError
         - Sources can take several GB (an OpenStreetMap extract of a country): a download above 100 MB is announced with a logging warning before it starts; `logging.basicConfig(level=logging.INFO)` shows each download and the credit to cite, and the DEBUG level shows each step of the build with its counts
-        - These networks are not the files that `load_geograph` returns: their node numbers differ, and the road and rail networks have more nodes, which `reduce_iterations=-1` removes for routing
+        - These networks are not the files that `load_geograph` returns: their node numbers differ, and the road and rail networks have more nodes, which the reduction at the load hides from a search
         - The network file's header says what built it (pipeline, sources and the time their data is up to, software): `GeoGraph.get_scgraph_info(file)` reads it
         - The cache keeps one network for each name, region and set of `options`
         - `GeoGraph.list_buildable_geographs()` lists the networks, their options, who to credit and what is already in the cache
@@ -982,8 +987,9 @@ class GeoGraphNetworks:
             - Default: None: the `SCGRAPH_CACHE_DIR` environment variable if set, else the platform's cache directory (as in `load_geograph`)
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay downloading or loading the geograph until its first use

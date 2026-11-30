@@ -84,6 +84,7 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         compact: bool = False,
         save_intermediate_nodes: bool = True,
+        metrics: list[str] | str | None = None,
     ) -> None:
         """
         Function:
@@ -91,6 +92,8 @@ class GeoGraphIO:
         - Save the current geograph object as a geojson file specifed by `filename`
         - This is useful for understanding the underlying geograph and for debugging purposes
         - The file holds the lines of the edges only: a geograph loaded from it follows no turn restriction
+        - To save a part of a network, load only some node modes with `node_modes` (`load_geograph`, `load_from_scgraph`), then save it
+        - The file is written one edge at a time, so a large network does not need the whole file in memory
         - Returns None
 
         Required Arguments:
@@ -107,58 +110,77 @@ class GeoGraphIO:
                 - If True, saves the geojson as a compact multiline string without distances or other properties
                 - If False, saves the geojson as a feature collection with each line as a separate feature
                     - Note: If False, the resulting file can be loaded with the legacy load_geojson_as_geograph function
+                    - Note: If False, each feature has the properties `origin_idx`, `destination_idx` and `distance`, the length of the edge in `geograph_units`
+                    - Note: If False and the geograph has classes, each feature also has `edge_class` and `edge_mode`, as `get_edges` gives them
+                    - Note: If False, each feature also has one property `metric_<name>` for each metric of `metrics`, such as `metric_hours`: the weight of the edge in this metric, or null for an edge that the metric closes
             - Default: False
+        - `metrics`
+            - Type: list[str] | str | None
+            - What: The names of the metrics whose weights the file holds, or one name; `length` is always written as `distance`
+            - Default: None, which writes every metric of the geograph
+            - Note: An unknown name raises a ValueError, as in `get_shortest_path`
+            - Note: With `compact=True`, the file holds the lines only, so `metrics` has no effect
 
         """
-        graph = self.graph_object.unreduced_graph
+        if metrics is None:
+            metrics = list(self._read_metrics())
+        elif isinstance(metrics, str):
+            metrics = [metrics]
+        # An unknown name raises the ValueError of a query by this metric
+        for metric in metrics:
+            self._read_metric(metric)
+        metrics = [metric for metric in metrics if metric != "length"]
+        has_classes = bool(self.classes)
         if compact:
-            multiline = []
-            for origin_idx, destinations in enumerate(graph):
-                for destination_idx in destinations:
-                    multiline.append(
-                        self._get_edge_coordinates(
-                            origin_idx,
-                            destination_idx,
-                            "lon_lat",
-                            save_intermediate_nodes,
-                        )
-                    )
-            out_dict = {
-                "type": "GeometryCollection",
-                "geometries": [
-                    {
-                        "type": "MultiLineString",
-                        "coordinates": multiline,
-                    }
-                ],
-            }
-
+            head = (
+                '{"type": "GeometryCollection", "geometries": '
+                '[{"type": "MultiLineString", "coordinates": ['
+            )
+            tail = "]}]}"
         else:
-            features = []
-            for origin_idx, destinations in enumerate(graph):
-                for destination_idx, distance in destinations.items():
-                    features.append(
-                        {
-                            "type": "Feature",
-                            "properties": {
-                                "origin_idx": origin_idx,
-                                "destination_idx": destination_idx,
-                                "distance": distance,
-                            },
-                            "geometry": {
-                                "type": "LineString",
-                                "coordinates": self._get_edge_coordinates(
-                                    origin_idx,
-                                    destination_idx,
-                                    "lon_lat",
-                                    save_intermediate_nodes,
-                                ),
-                            },
-                        }
-                    )
-            out_dict = {"type": "FeatureCollection", "features": features}
+            head = '{"type": "FeatureCollection", "features": ['
+            tail = "]}"
+        # The text of each edge is written as soon as it is built. The
+        # separators are those of `json.dump`, so a geograph without classes
+        # and metrics gives the same file as scgraph 3.6.
         with open(filename, "w") as f:
-            json.dump(out_dict, f)
+            f.write(head)
+            separator = ""
+            for edge in self._iter_edge_dicts(self._iter_edges()):
+                coordinates = self._get_edge_coordinates(
+                    edge["origin_id"],
+                    edge["destination_id"],
+                    "lon_lat",
+                    save_intermediate_nodes,
+                )
+                if compact:
+                    item = coordinates
+                else:
+                    properties = {
+                        "origin_idx": edge["origin_id"],
+                        "destination_idx": edge["destination_id"],
+                        "distance": edge["length"],
+                    }
+                    if has_classes:
+                        properties["edge_class"] = edge["edge_class"]
+                        properties["edge_mode"] = edge["edge_mode"]
+                    for metric in metrics:
+                        # JSON has no infinity: a closed edge gets null
+                        weight = edge["metric_weights"][metric]
+                        properties["metric_" + metric] = (
+                            weight if isfinite(weight) else None
+                        )
+                    item = {
+                        "type": "Feature",
+                        "properties": properties,
+                        "geometry": {
+                            "type": "LineString",
+                            "coordinates": coordinates,
+                        },
+                    }
+                f.write(separator + json.dumps(item, allow_nan=False))
+                separator = ", "
+            f.write(tail)
 
     def save_as_graphjson(
         self,
@@ -405,7 +427,7 @@ class GeoGraphIO:
         min_points: int = 3,
         load_intermediate_nodes: bool = True,
         silent: bool | None = None,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
         max_km_between_nodes: float | None = None,
     ) -> "GeoGraph":
@@ -456,8 +478,9 @@ class GeoGraphIO:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -510,7 +533,7 @@ class GeoGraphIO:
                 intermediate_nodes=shapes if load_intermediate_nodes else None,
                 coordinate_dtype=get_coordinate_dtype_for_precision(precision),
             )
-            geograph.reduce(reduce_iterations)
+            geograph.reduce(reduce_iterations, lazy=True)
             return geograph
         data = parse_geojson(
             filename_in=filename,
@@ -527,7 +550,7 @@ class GeoGraphIO:
                 coordinate_dtype=get_coordinate_dtype_for_precision(precision),
             )
         )
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         return geograph
 
     @staticmethod
@@ -539,7 +562,7 @@ class GeoGraphIO:
         max_km_between_nodes: float | None = MAX_KM_BETWEEN_NODES,
         min_component_nodes: int | None = None,
         load_intermediate_nodes: bool = True,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
         load_turn_restrictions: bool = True,
     ) -> "GeoGraph":
@@ -609,8 +632,9 @@ class GeoGraphIO:
             - Default: True
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -760,13 +784,13 @@ class GeoGraphIO:
                 else None
             ),
         )
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         return geograph
 
     @staticmethod
     def load_from_graphjson(
         filename: str | os.PathLike,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
@@ -788,8 +812,9 @@ class GeoGraphIO:
 
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -831,7 +856,7 @@ class GeoGraphIO:
             # Files saved by scgraph 3.0 to 3.6 repeat each edge's two nodes in its shape
             _keep_interior_points(data["intermediate_nodes"], data["nodes"])
         geograph = GeoGraph(**data)
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         return geograph
 
     @staticmethod
@@ -857,7 +882,7 @@ class GeoGraphIO:
     @staticmethod
     def load_from_scgraph(
         filename: str | os.PathLike,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
         node_modes: list[str] | str | None = None,
     ) -> "GeoGraph":
@@ -887,8 +912,9 @@ class GeoGraphIO:
 
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -963,11 +989,6 @@ class GeoGraphIO:
             ),
             geograph_units=metadata["metrics"][0]["units"],
             external_node_ids=arrays.get("external_node_ids"),
-            node_mode_ids=(
-                build_node_mode_ids(metadata["node_modes"], node_modes)
-                if "node_modes" in metadata
-                else None
-            ),
             # A count of nodes would be wrong after an edit: the save counts them
             node_modes=[
                 {
@@ -981,6 +1002,13 @@ class GeoGraphIO:
             coordinate_dtype=network_file.get_coordinate_dtype(arrays),
             classes=metadata["classes"] if "edge_class_ids" in arrays else None,
         )
+        # The read checked that the node counts of the node modes add up to the
+        # nodes, so these ids are valid. The constructor would check each id again
+        # in a Python loop, which takes 6 ms for 570,000 nodes.
+        if "node_modes" in metadata:
+            geograph.node_mode_ids = build_node_mode_ids(
+                metadata["node_modes"], node_modes
+            )
         geograph.metadata = {
             key: value
             for key, value in metadata.items()
@@ -988,7 +1016,7 @@ class GeoGraphIO:
         }
         geograph.scgraph_file = filename
         geograph._length_description = metadata["metrics"][0].get("description")
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         # Every route snaps its points (node ids depend on how the file was sorted): the
         # index is built now, not at the first query (an empty network has none)
         if len(geograph.nodes):
@@ -1007,7 +1035,7 @@ class GeoGraphIO:
         off_graph_travel_speed: float | None = None,
         load_intermediate_nodes: bool = True,
         silent: bool | None = None,
-        reduce_iterations: int = 0,
+        reduce_iterations: int = -1,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
@@ -1069,8 +1097,9 @@ class GeoGraphIO:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If 0, no reduction is done. If -1, reduces iteratively until convergence.
-            - Default: 0
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - Default: -1
+            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -1227,7 +1256,7 @@ class GeoGraphIO:
         # The list of dicts itself, as for a geograph built from a list
         geograph.graph = graph
         geograph.default_metric = weight_key
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         return geograph
 
     # Misc IO Methods
