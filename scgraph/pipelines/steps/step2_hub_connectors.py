@@ -236,7 +236,7 @@ def join_networks_at_hubs(
     both its airports have a connector.
 
     The joined network holds the nodes of each layer, in the order of `layers`, then
-    the hubs. Each node keeps its edges, and its connectors and flights come after
+    the hubs. The first layer keeps its node ids. Each node keeps its edges, and its connectors and flights come after
     them. The connectors and the flights go to hubs, so the edges of a node stay
     sorted by destination id. Example: road node 7 of the first layer has edges to
     the road nodes 3 and 9. A port that becomes node 50,000 joins node 7. Node 7 then

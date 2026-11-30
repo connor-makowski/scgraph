@@ -736,13 +736,10 @@ class GeoGraphIO:
                 )
             )
         arrays = network_assembly.build_graph_from_pieces(pieces)
-        forbidden_turns = (
-            list_forbidden_turns(arrays, read_turn_restrictions(filename))
-            if load_turn_restrictions
-            else []
+        forbidden_turns = list_forbidden_turns(
+            arrays,
+            read_turn_restrictions(filename) if load_turn_restrictions else [],
         )
-        # Only `list_forbidden_turns` reads the way of an edge
-        arrays.pop("edge_way_ids", None)
         arrays = network_assembly.forbid_turns(arrays, forbidden_turns)
         arrays = network_assembly.keep_components(arrays, min_component_nodes)
         if given_class_ids:
