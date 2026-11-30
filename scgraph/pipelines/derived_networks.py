@@ -126,11 +126,11 @@ __all__ = ["derive_network_file"]
 
 # The bbox of a call without a bbox: every point is inside it.
 _WHOLE_GLOBE = (-90, -180, 90, 180)
-# The networks that a network release derives from the file of `world_multimodal`.
 # The node modes that the bbox of a derived network cuts. The nodes of the other node
 # modes (`sea`, `port`, `airport`) all stay. A route can then leave the bbox by sea or
 # by air, and reach a port or an airport outside it.
 _LAND_NODE_MODES = ["road", "rail", "rail_terminal"]
+# The networks that a network release derives from the file of `world_multimodal`.
 # An entry gives the arguments of `derive_network_file` for one network. `node_modes`
 # names the node modes to keep. `bbox` is the rectangle that cuts the nodes of
 # `bbox_node_modes`, as (south, west, north, east) in degrees.
