@@ -111,9 +111,9 @@ def read_with_id_filter(
     objects of `ids`, and together they give every object of `ids` of the section of
     `entities` (`osmium.osm.NODE` or `WAY`). The module docstring explains how.
 
-    `source` is the path of an OSM file, or a source object with the methods
-    `stream(entities)` and `close(stop)`, such as `StreamedPbf`. An input is the bytes
-    of a group of blobs, or the path of the file.
+    `source` is the path of an OSM file, or a source object with the method
+    `stream(entities)`, such as `StreamedPbf`. An input is the bytes of a group of
+    blobs, or the path of the file.
     """
     blobs = _open_sorted_section(osmium, source, entities)
     if blobs is None:
@@ -198,13 +198,8 @@ def _read_file_section(osmium, path, entities, header):
 
 def _read_source_object(source, entities):
     # The source writes the header blob, then the section
-    stream = source.stream(entities)
-    try:
+    with source.stream(entities) as stream:
         yield from _read_blobs(stream)
-    except BaseException:
-        source.close(stop=True)
-        raise
-    source.close()
 
 
 def _read_blobs(stream, size=None):

@@ -2,16 +2,21 @@ import math
 import random
 from array import array
 from itertools import groupby
+from types import SimpleNamespace
 
 import pytest
 from helpers import great_circle_km, needs_the_cpp_extension
 
 from scgraph import network_assembly
+from scgraph.helpers.douglas_peucker import simplify_shapes
 from scgraph.helpers.near_nodes import NearNodes
 from scgraph.helpers.polylines import PieceArrays
 from scgraph.utils import has_cpp
 
-BACKENDS = {"python": network_assembly.python}
+PYTHON = SimpleNamespace(
+    **vars(network_assembly.python), simplify_shapes=simplify_shapes
+)
+BACKENDS = {"python": PYTHON}
 if has_cpp():
     from scgraph import cpp
 
@@ -1045,5 +1050,5 @@ def test_the_cpp_kernel_simplifies_random_walks_as_the_python_kernel():
         ends, interior = _random_shape(seed)
 
         assert _simplify(cpp, ends, interior, 20) == _simplify(
-            network_assembly.python, ends, interior, 20
+            PYTHON, ends, interior, 20
         ), f"seed {seed}"

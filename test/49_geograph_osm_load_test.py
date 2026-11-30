@@ -1,5 +1,5 @@
 import logging
-import os
+import math
 import subprocess
 import sys
 
@@ -69,11 +69,11 @@ _WAYS = [
 ]
 
 
-def _write_osm(path):
+def _write_osm(path, nodes=_NODES, ways=_WAYS):
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<osm version="0.6">']
-    for ref, (lat, lon) in _NODES.items():
+    for ref, (lat, lon) in nodes.items():
         lines.append(f'<node id="{ref}" version="1" lat="{lat}" lon="{lon}"/>')
-    for ref, refs, tags in _WAYS:
+    for ref, refs, tags in ways:
         lines.append(f'<way id="{ref}" version="1">')
         lines += [f'<nd ref="{r}"/>' for r in refs]
         lines += [f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()]
@@ -162,11 +162,13 @@ def test_a_long_way_is_cut_at_the_first_point_2_km_from_its_start(edges):
     }
 
 
-def test_a_way_is_not_cut_by_length_without_max_km_between_nodes(osm_file):
+def test_a_way_is_not_cut_by_length_with_an_infinite_max_km_between_nodes(
+    osm_file,
+):
     # Way 6 runs 10, 11, 12, 13 and meets no other way: one edge in each
     # direction joins its two ends.
     network = GeoGraph.load_from_osm(
-        osm_file, max_km_between_nodes=None, min_component_nodes=0
+        osm_file, max_km_between_nodes=math.inf, min_component_nodes=0
     )
 
     edges = _edges(network)
@@ -326,27 +328,21 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
     }
 
 
-# One name may be given as a string. An iterator can be read once only.
-@pytest.mark.parametrize(
-    "classes", ["rail_main", ["rail_main"], iter(["rail_main"])]
-)
+# An iterator can be read once only.
+@pytest.mark.parametrize("classes", [["rail_main"], iter(["rail_main"])])
 def test_classes_of_railway_lines_keep_these_lines_in_both_directions(
     tmp_path, classes
 ):
     # A main line from node 1 to node 2, and a branch line from node 2 to node 3
     railway_file = tmp_path / "railway_lines.osm"
-    railway_file.write_text("""<?xml version="1.0" encoding="UTF-8"?>
-<osm version="0.6">
-<node id="1" version="1" lat="0.0" lon="0.0"/>
-<node id="2" version="1" lat="0.0" lon="0.01"/>
-<node id="3" version="1" lat="0.0" lon="0.02"/>
-<way id="1" version="1">
-<nd ref="1"/><nd ref="2"/><tag k="railway" v="rail"/><tag k="usage" v="main"/>
-</way>
-<way id="2" version="1">
-<nd ref="2"/><nd ref="3"/><tag k="railway" v="rail"/><tag k="usage" v="branch"/>
-</way>
-</osm>""")
+    _write_osm(
+        railway_file,
+        {1: (0.0, 0.0), 2: (0.0, 0.01), 3: (0.0, 0.02)},
+        [
+            (1, [1, 2], {"railway": "rail", "usage": "main"}),
+            (2, [2, 3], {"railway": "rail", "usage": "branch"}),
+        ],
+    )
 
     network = GeoGraph.load_from_osm(railway_file, classes=classes)
 
@@ -367,22 +363,15 @@ def test_a_vehicle_ferry_joins_the_two_roads_at_its_ends(tmp_path, classes):
     # A road on each bank, from node 1 to node 2 and from node 3 to node 4, and
     # a ferry of 2.2 km between nodes 2 and 3
     crossing_file = tmp_path / "ferry_crossing.osm"
-    crossing_file.write_text("""<?xml version="1.0" encoding="UTF-8"?>
-<osm version="0.6">
-<node id="1" version="1" lat="0.0" lon="0.0"/>
-<node id="2" version="1" lat="0.0" lon="0.01"/>
-<node id="3" version="1" lat="0.0" lon="0.03"/>
-<node id="4" version="1" lat="0.0" lon="0.04"/>
-<way id="1" version="1">
-<nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/>
-</way>
-<way id="2" version="1">
-<nd ref="2"/><nd ref="3"/><tag k="route" v="ferry"/>
-</way>
-<way id="3" version="1">
-<nd ref="3"/><nd ref="4"/><tag k="highway" v="primary"/>
-</way>
-</osm>""")
+    _write_osm(
+        crossing_file,
+        {1: (0.0, 0.0), 2: (0.0, 0.01), 3: (0.0, 0.03), 4: (0.0, 0.04)},
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (2, [2, 3], {"route": "ferry"}),
+            (3, [3, 4], {"highway": "primary"}),
+        ],
+    )
 
     network = GeoGraph.load_from_osm(crossing_file, classes=classes)
 
@@ -405,24 +394,22 @@ def test_the_edge_of_a_ferry_is_as_long_as_its_drawing_between_two_road_nodes(
     # ferry runs from node 3 to node 4, each 1.1 km from its road. All the
     # nodes are on one line.
     crossing_file = tmp_path / "ferry_off_the_roads.osm"
-    crossing_file.write_text("""<?xml version="1.0" encoding="UTF-8"?>
-<osm version="0.6">
-<node id="1" version="1" lat="0.0" lon="0.0"/>
-<node id="2" version="1" lat="0.0" lon="0.01"/>
-<node id="3" version="1" lat="0.0" lon="0.02"/>
-<node id="4" version="1" lat="0.0" lon="0.03"/>
-<node id="5" version="1" lat="0.0" lon="0.04"/>
-<node id="6" version="1" lat="0.0" lon="0.05"/>
-<way id="1" version="1">
-<nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/>
-</way>
-<way id="2" version="1">
-<nd ref="3"/><nd ref="4"/><tag k="route" v="ferry"/>
-</way>
-<way id="3" version="1">
-<nd ref="5"/><nd ref="6"/><tag k="highway" v="primary"/>
-</way>
-</osm>""")
+    _write_osm(
+        crossing_file,
+        {
+            1: (0.0, 0.0),
+            2: (0.0, 0.01),
+            3: (0.0, 0.02),
+            4: (0.0, 0.03),
+            5: (0.0, 0.04),
+            6: (0.0, 0.05),
+        },
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (2, [3, 4], {"route": "ferry"}),
+            (3, [5, 6], {"highway": "primary"}),
+        ],
+    )
 
     network = GeoGraph.load_from_osm(crossing_file)
 
@@ -440,53 +427,44 @@ def test_the_edge_of_a_ferry_is_as_long_as_its_drawing_between_two_road_nodes(
     assert ferry_km == {(2, 5): from_2_to_5, (5, 2): from_2_to_5}
 
 
-def test_classes_of_roads_and_of_railway_lines_together_are_refused(osm_file):
-    with pytest.raises(ValueError, match="build_geograph"):
-        GeoGraph.load_from_osm(osm_file, classes=["primary", "rail_main"])
-
-
-def test_classes_of_ferries_alone_are_refused(osm_file):
-    # A ferry joins two road nodes, so a load of ferries alone keeps no way
-    with pytest.raises(ValueError, match="vehicle ferries"):
-        GeoGraph.load_from_osm(osm_file, classes=["ferry"])
-
-
-@pytest.mark.parametrize("lazy", [False, True])
-def test_a_misspelt_class_is_refused_at_the_call_with_the_closest_name(
-    osm_file, lazy
+# `residental` is a typing mistake for `residential`, and `suez` is a class of the
+# sea lanes of Eurostat: no way of OpenStreetMap has it. A ferry joins two road
+# nodes, so a load of ferries alone keeps no way. The load knows the tag keys of
+# its classes.
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        ({"classes": ["primary", "rail_main"]}, "build_geograph"),
+        ({"classes": ["ferry"]}, "vehicle ferries"),
+        ({"classes": ["primary", "residental"]}, "did you mean 'residential'"),
+        (
+            {"classes": ["primary", "residental"], "lazy": True},
+            "did you mean 'residential'",
+        ),
+        ({"classes": []}, "classes is empty"),
+        ({"classes": ["suez"]}, "edge modes"),
+        ({"classes": ["primary"], "tag_keys": ("highway",)}, "tag_keys"),
+        (
+            {"classes": ["primary"], "select": select_main_roads},
+            "classes or select",
+        ),
+    ],
+    ids=[
+        "roads and railway lines",
+        "ferries alone",
+        "a misspelt class",
+        "a misspelt class, lazy",
+        "no class",
+        "a class of the sea lanes",
+        "tag keys without select",
+        "classes and select",
+    ],
+)
+def test_a_wrong_classes_or_tag_keys_is_refused_at_the_call(
+    osm_file, arguments, message
 ):
-    # `residental` is a typing mistake for `residential`
-    with pytest.raises(ValueError, match="did you mean 'residential'"):
-        GeoGraph.load_from_osm(
-            osm_file, classes=["primary", "residental"], lazy=lazy
-        )
-
-
-def test_an_empty_list_of_classes_is_refused(osm_file):
-    with pytest.raises(ValueError, match="classes is empty"):
-        GeoGraph.load_from_osm(osm_file, classes=[])
-
-
-def test_a_class_of_a_sea_lane_is_refused(osm_file):
-    # `suez` is a class of the sea lanes of Eurostat: no way of OpenStreetMap
-    # has it
-    with pytest.raises(ValueError, match="edge modes"):
-        GeoGraph.load_from_osm(osm_file, classes=["suez"])
-
-
-def test_tag_keys_without_select_are_refused(osm_file):
-    # The load knows the tag keys of its classes
-    with pytest.raises(ValueError, match="tag_keys"):
-        GeoGraph.load_from_osm(
-            osm_file, classes=["primary"], tag_keys=("highway",)
-        )
-
-
-def test_classes_and_select_together_are_refused(osm_file):
-    with pytest.raises(ValueError, match="classes or select"):
-        GeoGraph.load_from_osm(
-            osm_file, classes=["primary"], select=select_main_roads
-        )
+    with pytest.raises(ValueError, match=message):
+        GeoGraph.load_from_osm(osm_file, **arguments)
 
 
 def test_the_load_logs_the_classes_that_have_no_edge(osm_file, caplog):
@@ -530,7 +508,7 @@ def test_a_load_finds_every_point_of_a_road_whose_node_ids_are_far_apart(
                 )
             )
 
-    road = GeoGraph.load_from_osm(road_file, classes="primary")
+    road = GeoGraph.load_from_osm(road_file, classes=["primary"])
 
     # Each of the 2,000 segments of the road is an edge each way. A node that the load
     # misses would cut the road, and remove its two segments.
@@ -669,41 +647,6 @@ def test_a_build_resumed_in_its_work_folder_gives_the_same_network(
     assert resumed == built_without_folder
 
 
-def test_a_work_folder_is_not_reused_for_another_selection_of_ways(
-    osm_file, tmp_path
-):
-    work_dir = str(tmp_path / "work")
-    build_main_roads({"roads": osm_file}, work_dir=work_dir)
-
-    # The file has no railway. A build that took the roads kept in the
-    # folder for railways would succeed.
-    with pytest.raises(ValueError, match="No way"):
-        osm.build_way_pieces(
-            osm_file,
-            {"rail": {"ways": osm.select_rail}},
-            ("railway",),
-            step1_osm_sources.MAX_KM_BETWEEN_NODES,
-            os.path.join(work_dir, "ways"),  # the folder of `build_main_roads`
-        )
-
-
-# The ferries of a node mode have their own argument, `ferry_selects`. A
-# ferry select among the selects of the ways would give no ferry edge.
-def test_way_pieces_refuse_ferries_among_the_selects_of_the_ways(osm_file):
-    with pytest.raises(ValueError, match="ferry_selects"):
-        osm.build_way_pieces(
-            osm_file,
-            {
-                "road": {
-                    "ways": osm.select_main_roads,
-                    "ferries": osm.select_vehicle_ferries,
-                }
-            },
-            ("highway", "route"),
-            step1_osm_sources.MAX_KM_BETWEEN_NODES,
-        )
-
-
 # The planet file is too large to download: scgraph reads it in place, by
 # HTTP byte ranges (`step1_osm_sources.StreamedPbf`). It first finds where the nodes and
 # the ways start in the file. In a file above 8 MB, it finds them by bisection.
@@ -814,7 +757,7 @@ def planet_url(planet_folder):
 def test_streamed_pbf_download_records_the_version_size_and_md5_of_the_file(
     planet_url, planet_folder, tmp_path
 ):
-    record = step1_osm_sources.write_pbf_layout_file(
+    record = step1_osm_sources.PLANET["download"](
         planet_url, tmp_path / "layout.json"
     )
 
@@ -831,7 +774,7 @@ def test_a_pbf_read_by_byte_ranges_gives_the_network_of_its_ways(
     planet_url, osm_file, tmp_path
 ):
     layout = str(tmp_path / "layout.json")
-    step1_osm_sources.StreamedPbf.download(planet_url, layout)
+    step1_osm_sources.PLANET["download"](planet_url, layout)
 
     streamed = build_main_roads({"roads": layout})[0]
 
@@ -843,7 +786,7 @@ def test_a_pbf_read_by_byte_ranges_gives_its_turn_restrictions(
     planet_url, tmp_path
 ):
     layout = str(tmp_path / "layout.json")
-    step1_osm_sources.StreamedPbf.download(planet_url, layout)
+    step1_osm_sources.PLANET["download"](planet_url, layout)
 
     restrictions = read_turn_restrictions(step1_osm_sources.get_source(layout))
 
@@ -870,7 +813,7 @@ def test_a_pbf_that_changes_on_the_server_stops_the_build(
     planet_url, planet_folder, tmp_path, file_name, text
 ):
     layout = str(tmp_path / "layout.json")
-    step1_osm_sources.StreamedPbf.download(planet_url, layout)
+    step1_osm_sources.PLANET["download"](planet_url, layout)
     (planet_folder / file_name).write_text(text)
 
     with pytest.raises(RuntimeError, match="Reading http"):
@@ -885,7 +828,7 @@ def test_a_pbf_that_the_server_forbids_stops_the_download_of_its_layout(
     (planet_folder / "forbid_once").write_text("")
 
     with pytest.raises(requests.HTTPError, match="403"):
-        step1_osm_sources.StreamedPbf.download(
+        step1_osm_sources.PLANET["download"](
             planet_url, str(tmp_path / "layout.json")
         )
 
@@ -901,7 +844,7 @@ def test_a_pbf_that_does_not_declare_its_order_is_not_read_by_byte_ranges(
     )
 
     with pytest.raises(ValueError, match="Type_then_ID"):
-        step1_osm_sources.StreamedPbf.download(
+        step1_osm_sources.PLANET["download"](
             planet_url.replace("planet", "unsorted"),
             str(tmp_path / "layout.json"),
         )

@@ -162,12 +162,10 @@ nodes would be a junction, and the way would be cut at every node.
 
 import difflib
 import gc
-import json
 import logging
 import math
 import os
 from array import array
-from collections import defaultdict
 from collections.abc import Callable, Container, Iterable, Iterator
 from typing import NamedTuple
 from contextlib import contextmanager
@@ -186,7 +184,6 @@ from scgraph.helpers.osm_id_filter import (
 )
 from scgraph.helpers.polylines import (
     PieceArrays,
-    build_graph_from_polylines,
     cut_polylines,
 )
 from scgraph.step_logs import log_step
@@ -368,7 +365,7 @@ def select_rail_with_class(
 
 
 def resolve_classes(
-    classes: Iterable[str] | str | None,
+    classes: Iterable[str] | None,
 ) -> tuple[list[str], str]:
     """Return the names of the classes of the ways to keep, and their edge mode.
 
@@ -377,11 +374,10 @@ def resolve_classes(
     keep the same ways with the same class ids.
 
     Example: `["trunk", "motorway", "trunk"]` gives `(["motorway", "trunk"], "road")`,
-    and `"rail_main"` gives `(["rail_main"], "rail")`.
+    and `["rail_main"]` gives `(["rail_main"], "rail")`.
 
     Args:
-        classes: One name, several names, or None for the main roads and the vehicle
-            ferries. A name is a class of `CLASSES` or a value of `HIGHWAY_VALUES`.
+        classes: A list of names, or None for the main roads and the vehicle ferries. A name is a class of `CLASSES` or a value of `HIGHWAY_VALUES`.
 
     Returns:
         The sorted names, and their edge mode: `rail` for railway lines, and `road`
@@ -493,17 +489,12 @@ def build_selects_for_classes(
 @contextmanager
 def _open_source(source, entities):
     # `source` is a path, an osmium input, or a source object. A source object gives
-    # a new input for each pass, and the pass closes it at its end (see `locate_ways`).
-    if not hasattr(source, "file"):
+    # a new stream for each pass (see `locate_ways`).
+    if not hasattr(source, "stream"):
         yield source
         return
-    file = source.file(entities)
-    try:
-        yield file
-    except BaseException:
-        source.close(stop=True)
-        raise
-    source.close()
+    with source.stream(entities) as stream:
+        yield require_osmium().io.File(f"/dev/fd/{stream.fileno()}", "pbf")
 
 
 def _select_ways(osmium, source, selects, tag_keys, *filters, class_names=()):
@@ -575,10 +566,11 @@ def locate_ways(
 
     Args:
         source: The path of an OSM file, or a source object such as `StreamedPbf`. A
-            source object has a method `file(entities)`. It returns a new input for
-            `osmium.FileProcessor` at each call: one per pass, for the entities that the
-            pass reads (`osmium.osm.WAY` or `NODE`). The function calls `close(stop)` at
-            the end of each pass. `stop` is true when the pass ended on an exception.
+            source object has a method `stream(entities)`. It returns a context manager
+            that gives the bytes of a new input for `osmium.FileProcessor`: one per pass,
+            for the entities that the pass reads (`osmium.osm.WAY` or `NODE`). The context
+            manager ends the input when the pass ends, and stops it when the pass ended on
+            an exception.
         selects: The select functions, as `{node mode: {kind: select}}`. In a node
             mode, a way goes to the first function that keeps it, in the order of the
             dict. A way that two node modes keep goes to each of them.
@@ -720,7 +712,7 @@ def locate_ways(
 
 def build_way_pieces(
     source: "str | os.PathLike | object",
-    selects: dict[str, dict[str, Callable]],
+    selects: dict[str, Callable],
     tag_keys: tuple[str, ...],
     max_km_between_nodes: float,
     work_dir: str | os.PathLike | None = None,
@@ -732,7 +724,7 @@ def build_way_pieces(
     """Read the ways of `source` that the select functions keep, and cut them into pieces.
 
     `selects` gives the select function of the ways of each node mode, as
-    `{mode: {"ways": select}}`. One call reads the file once for all the node modes.
+    `{mode: select}`. One call reads the file once for all the node modes.
     A way is cut at the junctions of its node mode, and at the first point where a piece
     reaches `max_km_between_nodes` (`cut_polylines`). `ferry_selects` gives the
     select function of the ferries of a node mode, as `{mode: select}`. The
@@ -746,7 +738,8 @@ def build_way_pieces(
     `scgraph.pipelines.CLASSES`. The shape of a piece is simplified to within
     `shape_tolerance_meters`, and None keeps every shape point. With `work_dir`, the
     positions of the nodes and the pieces are kept in files of that folder, and a
-    later call with the same inputs reuses them. Each step logs its counts at DEBUG.
+    later call reuses them. A folder serves one set of arguments: the caller empties it
+    before a call with other arguments. Each step logs its counts at DEBUG.
 
     Returns:
         The pieces of each node mode, by name (`scgraph.helpers.polylines.PieceArrays`).
@@ -754,97 +747,58 @@ def build_way_pieces(
     Raises:
         ValueError: The select functions of a node mode keep no way, and the node mode
             is not in `optional_modes`. The message names the node mode. An optional
-            node mode without a way has no piece. Or `selects` has the kind
-            `ferries`, which belongs in `ferry_selects`.
+            node mode without a way has no piece.
     """
-    for mode, kinds in selects.items():
-        if "ferries" in kinds:
-            raise ValueError(
-                f"selects gives ferries for the node mode {mode}. "
-                "Give the select function of the ferries in ferry_selects"
-            )
     if class_ids is None:
         class_ids = CLASS_IDS
     # One read of the file gives the ways and the ferries, as two kinds of each node
     # mode
-    selects = {mode: dict(kinds) for mode, kinds in selects.items()}
+    kinds = {mode: {"ways": select} for mode, select in selects.items()}
     for mode, select in (ferry_selects or {}).items():
-        selects.setdefault(mode, {})["ferries"] = select
+        kinds.setdefault(mode, {})["ferries"] = select
     # `PieceArrays` names its files by column, so two node modes cannot share a folder.
     pieces_dirs = {
         mode: os.path.join(work_dir, f"pieces_{mode}") if work_dir else None
-        for mode in selects
+        for mode in kinds
     }
     if work_dir:
         os.makedirs(work_dir, exist_ok=True)
         done_marker = os.path.join(work_dir, "ways.done")
-        # A work directory serves one build: what it holds is reused only for
-        # the same source, selection and cut
-        inputs = {
-            "source": (
-                os.fspath(source)
-                if isinstance(source, (str, os.PathLike))
-                else source.about
-            ),
-            "selects": {
-                mode: {
-                    kind: getattr(select, "__qualname__", type(select).__name__)
-                    for kind, select in kinds.items()
-                }
-                for mode, kinds in selects.items()
-            },
-            "tag_keys": list(tag_keys),
-            "max_km_between_nodes": max_km_between_nodes,
-            "shape_tolerance_meters": shape_tolerance_meters,
-            # The pieces hold ids of classes of this table
-            "classes": class_ids,
-        }
-        inputs_file = os.path.join(work_dir, "ways.inputs.json")
-        try:
-            with open(inputs_file) as f:
-                same_inputs = json.load(f) == inputs
-        except (OSError, ValueError):
-            same_inputs = False
-        if not same_inputs:
-            for marker in ("pass2.done", "ways.done"):
-                Path(work_dir, marker).unlink(missing_ok=True)
-            with open(inputs_file, "w") as f:
-                json.dump(inputs, f)
         if os.path.isfile(done_marker):
             return {
                 mode: PieceArrays(work_dir=pieces_dirs[mode], truncate=False)
-                for mode in selects
+                for mode in kinds
             }
     with log_step(logger, "read and cut the ways", {}) as counts:
         junctions, ways = locate_ways(
             source,
-            selects,
+            kinds,
             tag_keys,
             work_dir=work_dir,
             class_names=class_ids,
         )
         pieces = {
             mode: PieceArrays(shape_tolerance_meters, pieces_dirs[mode])
-            for mode in selects
+            for mode in kinds
         }
-        # The ferries of each node mode, by the id of their class
-        ferries = {mode: defaultdict(list) for mode in selects}
+        # The ferries of each node mode, as (class id, direction, vertices)
+        ferries = {mode: [] for mode in kinds}
         for mode, kind, direction, class_name, vertices, way_id in ways:
             # A way without a class has no row
             class_id = class_ids.get(class_name)
             if kind == "ferries":
-                ferries[mode][class_id].append((direction, vertices))
+                ferries[mode].append((class_id, direction, vertices))
                 continue
             vertex_points = dict(vertices)
-            for origin_id, destination_id, km, way, shape in cut_polylines(
-                [(direction, vertices)], junctions[mode], max_km_between_nodes
+            for origin_id, destination_id, km, _, shape in cut_polylines(
+                (direction, vertices), junctions[mode], max_km_between_nodes
             ):
                 ends = vertex_points[origin_id], vertex_points[destination_id]
                 pieces[mode].append(
                     origin_id,
                     destination_id,
                     km,
-                    way,
+                    direction,
                     ends,
                     shape,
                     class_id,
@@ -872,21 +826,25 @@ def build_way_pieces(
             longitudes = mode_pieces.ends[1::2]
             ids = (mode_pieces.origins, mode_pieces.destinations)
             near = NearNodes(latitudes, longitudes)
-            # The ferries of one class give the edges of that class
+            closest = partial(near.find_closest, km=FERRY_END_KM)
+            # A ferry is cut at its junctions only. Each piece gives edges of its class.
             edges = []
-            for class_id, polylines in ferries[mode].items():
-                rows, ends, shapes, _, _ = build_graph_from_polylines(
-                    polylines, junctions[mode], math.inf
-                )
-                edges += (
-                    (*edge, class_id)
-                    for edge in build_ferry_edges(
-                        rows,
-                        ends,
-                        shapes,
-                        partial(near.find_closest, km=FERRY_END_KM),
+            for class_id, direction, vertices in ferries[mode]:
+                vertex_points = dict(vertices)
+                for origin_id, destination_id, km, _, shape in cut_polylines(
+                    (direction, vertices), junctions[mode], math.inf
+                ):
+                    edges += (
+                        (*edge, class_id)
+                        for edge in build_ferry_edges(
+                            vertex_points[origin_id],
+                            vertex_points[destination_id],
+                            km,
+                            direction,
+                            shape,
+                            closest,
+                        )
                     )
-                )
             for u, v, km, shape, class_id in edges:
                 road = [
                     [
@@ -908,33 +866,37 @@ def build_way_pieces(
 
 
 def build_ferry_edges(
-    ferries: list[dict[int, float]],
-    ends: list[list[float]],
-    shapes: list[dict[int, list[list[float]]]],
+    origin: list[float],
+    destination: list[float],
+    km: float,
+    direction: int,
+    shape: list[list[float]],
     closest: Callable,
 ) -> Iterator[tuple[int, int, float, list[list[float]]]]:
-    """Yield `(u, v, km, shape)` for each ferry edge that joins two road nodes.
+    """Yield `(u, v, km, shape)` for each ferry edge that a piece of a ferry gives.
 
-    `ferries`, `ends` and `shapes` are the graph of the ferries, as
-    `build_graph_from_polylines` returns it. `closest(point)` returns `(km, road node)`
-    for an end of a ferry. An edge is kept when both its ends are within FERRY_END_KM of
-    a road node, and these two road nodes differ. `u` and `v` are these road nodes.
+    `origin`, `destination`, `km`, `direction` and `shape` are one piece, as
+    `cut_polylines` returns it, with the points of its two ends. `closest(point)`
+    returns `(km, road node)` for an end of a ferry. The piece gives no edge unless
+    both its ends are within FERRY_END_KM of a road node, and these two road nodes
+    differ. It then gives the edge from `u` to `v` if `direction` is 0 or 1, and the
+    edge from `v` to `u` if `direction` is 0 or -1. `u` and `v` are these road nodes.
     `shape` starts and ends with the ends of the ferry, unless they are the road nodes
-    themselves. `km` is the length of this drawing, from `u` to `v`: the ferry route,
-    and the straight line from each of its ends to its road node. So the edge is never
-    shorter than the straight line between its two nodes, which the heuristics of an A*
-    search rely on.
+    themselves. `km` is the length of this drawing: the ferry route, and the straight
+    line from each of its ends to its road node. So the edge is never shorter than the
+    straight line between its two nodes, which the heuristics of an A* search rely on.
 
     Example: a ferry route of 5 km starts 0.6 km from the road node `u` and ends at the
     road node `v`. Its edge has 5.6 km.
     """
-    road = [closest(end) for end in ends]
-    for a, row in enumerate(ferries):
-        for b, km in row.items():
-            (to_u, u), (to_v, v) = road[a], road[b]
-            if u != v and max(to_u, to_v) <= FERRY_END_KM:
-                shape = [ends[a]] * (to_u > 0) + shapes[a].get(b, [])
-                yield u, v, to_u + km + to_v, shape + [ends[b]] * (to_v > 0)
+    (to_u, u), (to_v, v) = closest(origin), closest(destination)
+    if u == v or max(to_u, to_v) > FERRY_END_KM:
+        return
+    drawing = [origin] * (to_u > 0) + shape + [destination] * (to_v > 0)
+    if direction >= 0:
+        yield u, v, to_u + km + to_v, drawing
+    if direction <= 0:
+        yield v, u, to_v + km + to_u, drawing[::-1]
 
 
 def _split_at_unlocated_nodes(way_nodes):
@@ -974,7 +936,7 @@ def read_turn_restrictions(
 
     Args:
         source: The path of an OSM file, or a source object, as `locate_ways`
-            takes. The function calls `source.file(osmium.osm.RELATION)` once.
+            takes. The function calls `source.stream(osmium.osm.RELATION)` once.
 
     Returns:
         The turn restrictions that the rules of the module docstring keep.

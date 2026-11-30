@@ -726,6 +726,7 @@ class GeoGraphNetworks:
         *,
         pipeline: types.ModuleType | None = None,
         options: dict | None = None,
+        work_dir: str | os.PathLike | None = None,
         refresh: bool = False,
         local_files_only: bool | None = None,
         node_modes: list[str] | None = None,
@@ -740,7 +741,7 @@ class GeoGraphNetworks:
         - These networks are not the files that `load_geograph` returns: their node numbers differ, and the road and rail networks have more nodes, which the reduction at the load hides from a search
         - The network file's header says what built it (pipeline, sources and the time their data is up to, software): `GeoGraph.get_scgraph_info(file)` reads it
         - The cache keeps one network for each name, region and set of `options`
-        - `GeoGraph.list_buildable_geographs()` lists the networks, their options, who to credit and what is already in the cache
+        - `GeoGraph.list_buildable_geographs()` lists the networks, their options and who to credit
 
         Required Arguments: one of `name` and `pipeline`
 
@@ -750,8 +751,6 @@ class GeoGraphNetworks:
         - `pipeline`
             - Type: module | None
             - What: A pipeline module of your own, with the contract of `scgraph.pipelines` (for example a copy of one, adapted); it is cached under its last name (`my.cycleways` in `networks/cycleways/`), which must not be the name of a network of scgraph; two modules with the same last name share that cache entry, and `list_buildable_geographs` does not list it
-
-        - The runner behind this function, `scgraph.pipelines.network_builder.build_network_file`, has one more argument, `work_dir`: it keeps the work folder of a long build, to resume it.
 
         Optional Arguments:
 
@@ -779,9 +778,15 @@ class GeoGraphNetworks:
             - Type: bool
             - What: Whether to delay downloading or loading the geograph until its first use
             - Default: False
+        - `work_dir`
+            - Type: str | os.PathLike | None
+            - What: The work folder, where the build keeps the downloaded sources and the files of its steps, so that a long build can be resumed
+            - Default: None: a folder in the cache directory, which the build removes after it succeeds
+            - Note: The build does not remove a folder that you give. A build that fails keeps its work folder, and the next call resumes from it
+            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the region, the options and the version of scgraph. When it records other values, the files of the folder may follow old rules. The build then empties its own folder, and refuses a `work_dir` that you give, with a RuntimeError, unless you pass `refresh=True`
         - `refresh`
             - Type: bool
-            - What: Whether to download the sources and build the network again even if the cache holds a current build
+            - What: Whether to download the sources and build the network again even if the cache holds a current build. The build empties the work folder first, also a `work_dir` that you give
             - Default: False
         - `local_files_only`
             - Type: bool | None
@@ -802,7 +807,7 @@ class GeoGraphNetworks:
 
         Raises:
 
-        - `RuntimeError` with `run_validation_cases` if the network fails a validation case
+        - `RuntimeError` with `run_validation_cases` if the network fails a validation case, or if `work_dir` holds the files of a build of another version and `refresh` is false
         - `ValueError` if `node_modes` names a node mode that the network does not have
         - `ValueError` for not one of `name` and `pipeline`, an unknown name, a pipeline module named like a network of scgraph, a missing, refused or invalid region, a region without a source, an option that the network does not have, or a missing option, before any large download; with `local_files_only`, for `refresh=True` or a cached network of another file format
         - `FileNotFoundError` with `local_files_only` if the network is not in the cache
@@ -821,6 +826,7 @@ class GeoGraphNetworks:
                     lazy=False,
                     pipeline=pipeline,
                     options=options,
+                    work_dir=work_dir,
                     refresh=refresh,
                     local_files_only=local_files_only,
                     node_modes=node_modes,
@@ -836,6 +842,7 @@ class GeoGraphNetworks:
                 cache_dir,
                 pipeline=pipeline,
                 options=options,
+                work_dir=work_dir,
                 refresh=refresh,
                 local_files_only=local_files_only,
                 run_validation_cases=run_validation_cases,
@@ -845,21 +852,13 @@ class GeoGraphNetworks:
         )
 
     @staticmethod
-    def list_buildable_geographs(
-        cache_dir: str | os.PathLike | None = None,
-    ) -> list[dict]:
+    def list_buildable_geographs() -> list[dict]:
         """
         Function:
 
         - List the networks that `build_geograph` builds from their online sources, without any network request
         - Unlike `list_geographs`, which lists the published files that `load_geograph` returns
-
-        Optional Arguments:
-
-        - `cache_dir`
-            - Type: str | None
-            - What: Path to the local cache directory to check for built networks
-            - Default: None: the `SCGRAPH_CACHE_DIR` environment variable if set, else the platform's cache directory (as in `load_geograph`)
+        - `list_geograph_cache` lists the builds that the cache already holds, with their options
 
         Returns:
 
@@ -871,22 +870,18 @@ class GeoGraphNetworks:
             - `needs_region`: bool — whether `build_geograph` needs a `region`
             - `required_options`: list[str] — the options that `build_geograph` needs for this network
             - `option_defaults`: dict — the default of each option that a caller may give
-            - `cached`: bool — whether a build is already in the cache
-            - `cached_builds`: list[dict] — one dict `{"region", "options"}` for each build in the cache: its region, or None, and its options, or an empty dict
         """
         from scgraph.pipelines.network_builder import (
             find_pipeline_options,
-            find_region_url,
+            find_url_names,
             join_source_values,
         )
 
-        built_networks = _list_built_networks(resolve_cache_dir(cache_dir))
         listing = []
         for name in BUILDABLE_NETWORKS:
             network = importlib.import_module(f"scgraph.pipelines.{name}")
-            needs_region = find_region_url(network) is not None
+            needs_region = "region" in find_url_names(network)
             required_options, option_defaults = find_pipeline_options(network)
-            built = [row for row in built_networks if row["name"] == name]
             listing.append(
                 {
                     "name": name,
@@ -898,11 +893,6 @@ class GeoGraphNetworks:
                     "needs_region": needs_region,
                     "required_options": required_options,
                     "option_defaults": option_defaults,
-                    "cached": bool(built),
-                    "cached_builds": [
-                        {"region": row["region"], "options": row["options"]}
-                        for row in built
-                    ],
                 }
             )
         return listing

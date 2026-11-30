@@ -74,7 +74,7 @@ def build_main_roads(files, *, work_dir=None):
 
     pieces = osm.build_way_pieces(
         step1_osm_sources.get_source(files["roads"]),
-        {"road": {"ways": osm.select_main_roads}},
+        {"road": osm.select_main_roads},
         ("highway", "route"),
         step1_osm_sources.MAX_KM_BETWEEN_NODES,
         os.path.join(work_dir, "ways") if work_dir else None,

@@ -28,7 +28,7 @@ import os
 import warnings
 from array import array
 from collections import Counter
-from math import inf, isfinite
+from math import isfinite
 from operator import eq
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable
@@ -406,6 +406,7 @@ class GeoGraphIO:
         silent: bool | None = None,
         reduce_iterations: int = -1,
         lazy: bool = False,
+        *,
         max_km_between_nodes: float | None = None,
     ) -> "GeoGraph":
         """
@@ -501,7 +502,7 @@ class GeoGraphIO:
                 vertex_id for vertex_id, count in uses.items() if count > 1
             }
             # A GeoGraph numbers its nodes by index, so the node ids are dropped
-            graph, nodes, shapes, _, _ = build_graph_from_polylines(
+            graph, nodes, shapes = build_graph_from_polylines(
                 ((0, line) for line in lines), junctions, max_km_between_nodes
             )
             geograph = GeoGraph(
@@ -533,10 +534,11 @@ class GeoGraphIO:
     @staticmethod
     def load_from_osm(
         filename: str | os.PathLike,
-        classes: list[str] | str | None = None,
+        *,
+        classes: list[str] | None = None,
         select: Callable | None = None,
         tag_keys: tuple[str, ...] | None = None,
-        max_km_between_nodes: float | None = MAX_KM_BETWEEN_NODES,
+        max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
         min_component_nodes: int | None = None,
         load_intermediate_nodes: bool = True,
         reduce_iterations: int = -1,
@@ -571,12 +573,11 @@ class GeoGraphIO:
         Optional Arguments:
 
         - `classes`
-            - Type: list[str] | str
+            - Type: list[str]
             - What: The names of the classes of the ways to keep
                 - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`: `scgraph.helpers.osm.HIGHWAY_VALUES` holds them. The guide *Networks* gives the list for the streets of a city
                 - Vehicle ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
                 - Railway lines: `rail_highspeed` is a line with `highspeed=yes`. Of the other lines, `rail_main` has `usage=main`, `rail_branch` has `usage=branch`, and `rail_other` has another `usage` value or none
-                - One name may be given as a string
             - Default: None: the main roads (`motorway`, `trunk`, `primary` and their links) and the vehicle ferries
             - Note: One call reads roads and ferries, or railway lines. `build_geograph("osm_region_multimodal", region=...)` builds a network that joins roads and railway lines
             - Note: A name that is not a class raises a ValueError before the file is read, with the closest name: `residental` gives `residential`. For another `highway` value, pass `select`: these ways then have no class
@@ -595,9 +596,10 @@ class GeoGraphIO:
             - Default: None: `("highway",)`
             - Note: Give the tag keys that `select` reads, for example `("waterway",)`. A call without `select` gives no `tag_keys`: the load knows the tag keys of its classes
         - `max_km_between_nodes`
-            - Type: float | int | None
-            - What: Length in kilometers at which a way is cut into a new edge (at the next point of the way), so that origins and destinations can attach close to where they are. None cuts a way only where it meets another kept way or ends
+            - Type: float
+            - What: Length in kilometers at which a way is cut into a new edge (at the next point of the way), so that origins and destinations can attach close to where they are. `math.inf` cuts a way only where it meets another kept way or ends
             - Default: 2 (`scgraph.helpers.osm.MAX_KM_BETWEEN_NODES`)
+            - Note: This differs from `load_from_geojson`, where None makes every point a node
         - `min_component_nodes`
             - Type: int | None
             - What: The smallest number of nodes of a kept strongly connected component: a part of the network where every node can reach every other. A dropped part holds one-way dead ends, or fragments that the border of the extract cut off
@@ -640,10 +642,12 @@ class GeoGraphIO:
             raise ValueError(
                 "tag_keys is read with select only: remove tag_keys, or give select"
             )
-        if select is None and classes is not None:
+        if select is None:
             # A wrong name is refused now, and not at the first use of a lazy load.
             # The names are read once, here, so `classes` may be an iterator.
-            classes, _ = resolve_classes(classes)
+            class_names, edge_mode = resolve_classes(classes)
+            if classes is not None:
+                classes = class_names
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osm(
@@ -668,7 +672,6 @@ class GeoGraphIO:
         from scgraph.turn_restrictions import list_forbidden_turns
 
         if select is None:
-            class_names, edge_mode = resolve_classes(classes)
             geograph_classes = [
                 {"name": name, "edge_mode": edge_mode} for name in class_names
             ]
@@ -695,9 +698,9 @@ class GeoGraphIO:
         # are kept as they are.
         pieces = build_way_pieces(
             filename,
-            {"ways": {"ways": select}},
+            {"ways": select},
             tag_keys,
-            inf if max_km_between_nodes is None else max_km_between_nodes,
+            max_km_between_nodes,
             optional_modes=("ways",),
             shape_tolerance_meters=None,
             ferry_selects={"ways": select_ferries} if select_ferries else None,
@@ -713,13 +716,10 @@ class GeoGraphIO:
                 )
             )
         arrays = network_assembly.build_graph_from_pieces(pieces)
-        forbidden_turns = (
-            list_forbidden_turns(arrays, read_turn_restrictions(filename))
-            if load_turn_restrictions
-            else []
+        forbidden_turns = list_forbidden_turns(
+            arrays,
+            read_turn_restrictions(filename) if load_turn_restrictions else [],
         )
-        # Only `list_forbidden_turns` reads the way of an edge
-        arrays.pop("edge_way_ids", None)
         arrays = network_assembly.forbid_turns(arrays, forbidden_turns)
         arrays = network_assembly.keep_components(arrays, min_component_nodes)
         if given_class_ids:

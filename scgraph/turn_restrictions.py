@@ -388,14 +388,16 @@ def list_forbidden_turns(
     Args:
         graph: The graph, as a dict of arrays with `edge_way_ids` and
             `external_node_ids`. A graph without `edge_way_ids` gives no forbidden
-            turn.
+            turn. The function removes `edge_way_ids` from the dict, because no later
+            step reads it.
         restrictions: The turn restrictions, as `read_turn_restrictions` returns
             them.
 
     Returns:
         The forbidden turns, each as a list of node ids of the graph.
     """
-    if "edge_way_ids" not in graph or not restrictions:
+    edge_way_ids = graph.pop("edge_way_ids", None)
+    if edge_way_ids is None or not restrictions:
         return []
     node_first_edge_ids = graph["node_first_edge_ids"]
     edge_destination_node_ids = graph["edge_destination_node_ids"]
@@ -411,7 +413,6 @@ def list_forbidden_turns(
         via_node_ids.add(restriction.via_node_id)
     # The edges of each named way, as (origin id, destination id)
     edges_of_way = {way_id: [] for way_id in named_way_ids}
-    edge_way_ids = graph["edge_way_ids"]
     for origin_id in range(len(node_first_edge_ids) - 1):
         for edge_id in range(
             node_first_edge_ids[origin_id], node_first_edge_ids[origin_id + 1]

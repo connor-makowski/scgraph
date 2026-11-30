@@ -6,8 +6,9 @@ The network `world_multimodal` holds the roads, the railways, the sea lanes and 
 flights of the world. `derive_network_file` takes a network file, the "parent file". It
 writes a smaller network as a new network file, the "derived file". The node mode of a
 node is the kind of place where the node is, such as `road` or `port`. The derived file
-holds some node modes of the parent file, and its land networks inside a "bbox". A bbox
-is a rectangle of latitudes and longitudes: `(south, west, north, east)`, in degrees. A
+holds some node modes of the parent file, and the nodes of some node modes inside a
+"bbox". A bbox is a rectangle of latitudes and longitudes: `(south, west, north, east)`,
+in degrees. `bbox_node_modes` names the node modes that the bbox cuts. A
 network release publishes `world_multimodal` and the networks derived from it.
 `DERIVED_NETWORKS` names each derived network, with its node modes or its bbox.
 `derive_network_release_files` writes all the derived files of a network release.
@@ -24,10 +25,10 @@ maps the parent file, and copies into memory only the nodes and the edges that i
 HOW A RUN GOES
 
 1. Select the nodes. A node is selected when its node mode is one of `node_modes`. A
-   node of a land node mode must also be inside `bbox`. The pipeline of the parent file
-   lists its land node modes in `LAND_MODES`. The bbox does not cut the other node
-   modes: their nodes all stay. A `node_modes` of None keeps every node mode. A `bbox`
-   of None cuts nothing.
+   node of a node mode of `bbox_node_modes` must also be inside `bbox`. The bbox does
+   not cut the other node modes: their nodes all stay. A `node_modes` of None keeps
+   every node mode. A `bbox_node_modes` of None lets the bbox cut every node mode. A
+   `bbox` of None cuts nothing.
 2. Cut the graph. An edge stays when its two ends are selected.
 3. Keep each strongly connected component of at least `min_component_nodes` nodes.
    An edge between two components is dropped. With `min_component_nodes=0`, every
@@ -43,11 +44,11 @@ Example: a two-way road joins the nodes 1, 2 and 3 along the equator, with 3 km
 between two nodes. A second two-way road goes from node 2 to node 4, which is two
 degrees north. Node 10 is a port, 1 km from node 3 and 11 km from the sea node 20. A
 sea lane of 5550 km joins node 20 to the sea node 21, at 50 degrees east. The call
-gives the bbox (-1, -1, 1, 1) and `min_component_nodes=1`.
+gives the bbox (-1, -1, 1, 1), `bbox_node_modes=["road"]` and `min_component_nodes=1`.
 
 - Step 1 selects the nodes 1, 2 and 3: they are road nodes inside the bbox. It selects
-  the nodes 10, 20 and 21: the bbox does not cut their node modes, and node 21 is
-  outside it. Node 4 is a road node outside the bbox, so it is not selected.
+  the nodes 10, 20 and 21: `bbox_node_modes` does not name their node modes, and node
+  21 is outside the bbox. Node 4 is a road node outside the bbox, so it is not selected.
 - Step 2 drops the two edges between the nodes 2 and 4.
 - Step 3 keeps the six nodes. Every edge has an edge back, so they are one component.
   Node 2 stays between the nodes 1 and 3.
@@ -69,14 +70,14 @@ WHAT THE HEADER OF A DERIVED FILE RECORDS
   description of the parent file names networks that the derived file may not hold;
 - `sources`: the sources of the parent file that serve the derived file. A node mode
   uses the source of its node ids, which the node modes table names. It also uses the
-  source of its edges, which `EDGE_SOURCE_OF_MODE` of the pipeline gives. For example,
+  source of its edges, which the key `edge_source` of its row gives. For example,
   the node mode `airport` uses the source `flights`, because a flight joins two
   airports. A source is removed when only removed node modes use it. A source that no
   node mode uses is kept, because the header does not record what uses it. For
   example, the land mask of the connectors uses Natural Earth;
 - `software`: the software that derived the file;
-- `derivation`: the `parent_content_sha256`, and the `node_modes`, the `bbox` and the
-  `min_component_nodes` of the call.
+- `derivation`: the `parent_content_sha256`, and the `node_modes`, the `bbox`, the
+  `bbox_node_modes` and the `min_component_nodes` of the call.
 
 HOW A DERIVED FILE IS VALIDATED
 
@@ -126,20 +127,29 @@ __all__ = ["derive_network_file"]
 # The bbox of a call without a bbox: every point is inside it.
 _WHOLE_GLOBE = (-90, -180, 90, 180)
 # The networks that a network release derives from the file of `world_multimodal`.
+# The node modes that the bbox of a derived network cuts. The nodes of the other node
+# modes (`sea`, `port`, `airport`) all stay. A route can then leave the bbox by sea or
+# by air, and reach a port or an airport outside it.
+_LAND_NODE_MODES = ["road", "rail", "rail_terminal"]
 # An entry gives the arguments of `derive_network_file` for one network. `node_modes`
-# names the node modes to keep. `bbox` is the rectangle that cuts the land networks, as
-# (south, west, north, east) in degrees.
+# names the node modes to keep. `bbox` is the rectangle that cuts the nodes of
+# `bbox_node_modes`, as (south, west, north, east) in degrees.
 DERIVED_NETWORKS: dict[str, dict] = {
     "world_sea": {"node_modes": ["sea", "port"]},
     "world_rail": {"node_modes": ["rail", "rail_terminal"]},
-    "europe": {"bbox": (34, -25, 72, 45)},
-    "north_america": {"bbox": (7, -170, 84, -50)},
-    "south_america": {"bbox": (-57, -82, 13, -34)},
-    "africa": {"bbox": (-35, -18, 38, 52)},
-    "west_south_asia": {"bbox": (5, 25, 45, 98)},
-    "east_southeast_asia": {"bbox": (-11, 92, 55, 150)},
-    "north_asia": {"bbox": (40, 45, 78, 180)},
-    "oceania": {"bbox": (-50, 110, 0, 180)},
+    **{
+        name: {"bbox": bbox, "bbox_node_modes": _LAND_NODE_MODES}
+        for name, bbox in {
+            "europe": (34, -25, 72, 45),
+            "north_america": (7, -170, 84, -50),
+            "south_america": (-57, -82, 13, -34),
+            "africa": (-35, -18, 38, 52),
+            "west_south_asia": (5, 25, 45, 98),
+            "east_southeast_asia": (-11, 92, 55, 150),
+            "north_asia": (40, 45, 78, 180),
+            "oceania": (-50, 110, 0, 180),
+        }.items()
+    },
 }
 # The description of each derived network that keeps some node modes of the world.
 # `describe_derived_network` writes the sentence of a network with a bbox.
@@ -178,20 +188,25 @@ def derive_network_file(
     node_modes: list[str] | None = None,
     bbox: Sequence[float] | None = None,
     *,
+    bbox_node_modes: list[str] | None = None,
     save_intermediate_nodes: bool = True,
     min_component_nodes: int = 10,
 ) -> str:
     """Write a smaller network file from a network file: some of its node modes, and
-    its land networks inside a bbox. The module docstring gives the steps.
+    the nodes of some node modes inside a bbox. The module docstring gives the steps.
 
     Args:
         parent_file: The network file to derive from. It holds several node modes, the
             shapes of its edges, and int32 coordinates.
         derived_file: The path of the network file to write.
-        node_modes: The names of the node modes to keep. None keeps every node mode.
-        bbox: `(south, west, north, east)`, in degrees. A node of a land node mode
-            (`LAND_MODES` of the pipeline) outside the bbox is removed. None removes
-            no node.
+        node_modes: The names of the node modes to keep. None keeps every node
+            mode.
+        bbox: `(south, west, north, east)`, in degrees. A node of a node mode of
+            `bbox_node_modes` outside the bbox is removed. None removes no node.
+        bbox_node_modes: The names of the node modes that the bbox cuts. A node mode
+            that the list does not name keeps all its nodes. None lets the bbox cut
+            every node mode. Example: `["road", "rail"]` keeps every sea node of a
+            network that has sea lanes, wherever it is.
         save_intermediate_nodes: False writes the same network without the
             intermediate nodes of its edges.
         min_component_nodes: The smallest number of nodes of a kept strongly
@@ -205,9 +220,8 @@ def derive_network_file(
     Raises:
         ValueError: The south of the bbox is above its north, or its west is beyond
             its east. Or the parent file has one node mode only, no edge shapes, or
-            float64 coordinates. Or its pipeline does not declare `LAND_MODES` and
-            `EDGE_SOURCE_OF_MODE`. Or `node_modes` names a node mode that the parent
-            file does not have. Or the derived file would hold no node.
+            float64 coordinates. Or `node_modes` or `bbox_node_modes` names a node mode
+            that the parent file does not have. Or the derived file would hold no node.
     """
     # The bbox takes the unit of the node points: 1e-7 degree
     south, west, north, east = (
@@ -228,21 +242,15 @@ def derive_network_file(
             f"{parent_file} has one node mode, no edge shapes or float64 coordinates: "
             "a parent file needs several node modes, edge shapes and int32 coordinates"
         )
-    pipeline_name = parent_metadata["pipeline"]["name"]
-    try:
-        pipeline = importlib.import_module(f"scgraph.pipelines.{pipeline_name}")
-        land_modes = pipeline.LAND_MODES
-        edge_source_of_mode = pipeline.EDGE_SOURCE_OF_MODE
-    except (ModuleNotFoundError, AttributeError):
-        raise ValueError(
-            f"{parent_file} was built by the pipeline '{pipeline_name}': "
-            "derive_network_file needs a pipeline of scgraph.pipelines that "
-            "declares LAND_MODES and EDGE_SOURCE_OF_MODE"
-        ) from None
     node_mode_names = list_node_mode_names(
         parent_metadata["node_modes"],
         node_modes or (),
         f"{parent_file}: node_modes",
+    )
+    list_node_mode_names(  # only to refuse a name that the parent file lacks
+        parent_metadata["node_modes"],
+        bbox_node_modes or (),
+        f"{parent_file}: bbox_node_modes",
     )
     # The graphs of the pipelines hold the node mode id of each node
     parent_arrays["node_mode_ids"] = build_node_mode_ids(
@@ -260,10 +268,11 @@ def derive_network_file(
         network_assembly.count_nodes_and_edges(parent_arrays),
     ) as counts:
         # 1. Select the nodes
-        land_node_mode_ids = {
+        cut_node_mode_ids = {
             node_mode_id
             for node_mode_id in kept_node_mode_ids
-            if node_mode_names[node_mode_id] in land_modes
+            if bbox_node_modes is None
+            or node_mode_names[node_mode_id] in bbox_node_modes
         }
         node_points = parent_arrays["node_points"]
         latitudes, longitudes = node_points[0::2], node_points[1::2]
@@ -274,7 +283,7 @@ def derive_network_file(
                 for u, node_mode_id in enumerate(parent_arrays["node_mode_ids"])
                 if node_mode_id in kept_node_mode_ids
                 and (
-                    node_mode_id not in land_node_mode_ids
+                    node_mode_id not in cut_node_mode_ids
                     or (
                         (south <= latitudes[u] <= north)
                         and (west <= longitudes[u] <= east)
@@ -315,7 +324,7 @@ def derive_network_file(
 
     def find_used_sources(node_modes):
         return {mode.get("source") for mode in node_modes} | {
-            edge_source_of_mode.get(mode["name"]) for mode in node_modes
+            mode.get("edge_source") for mode in node_modes
         }
 
     removed_sources = find_used_sources(
@@ -333,6 +342,7 @@ def derive_network_file(
         "parent_content_sha256": parent_metadata["content_sha256"],
         "node_modes": node_modes,
         "bbox": bbox,
+        "bbox_node_modes": bbox_node_modes,
         "min_component_nodes": min_component_nodes,
     }
     return network_file.write(

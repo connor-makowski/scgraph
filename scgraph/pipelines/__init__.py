@@ -11,7 +11,7 @@ load.
 WHAT IS STABLE
 
 scgraph keeps these names working from one release to the next: the contract below,
-the four pipeline modules, `network_builder.build_network_file`,
+the four pipeline modules, the command `python -m scgraph.pipelines.network_builder`,
 `derived_networks.derive_network_file`, and the names in the `__all__` of
 `steps.step1_osm_sources` and of `steps.step4_validation_cases`. The other functions of
 `steps` are internal. A copy of a pipeline of scgraph that calls them follows one
@@ -44,7 +44,7 @@ WHAT A PIPELINE MODULE HOLDS
   downloaded file of each source, by the name of the source. `build` also takes the
   options of `OPTIONS`, as keyword arguments (see *The options*). `build` returns one
   of:
-    - a GeoGraph. `eurostat_sea_lanes` does this, and so does the example below.
+    - a GeoGraph. The example below does this.
     - `(arrays, node_modes)`. `arrays` holds the arrays of the network file, as
       `network_file.write` takes them. The nodes are already in the order of the
       file: by node mode, then along a Hilbert curve (`scgraph.network_assembly.assemble_network`
@@ -69,11 +69,6 @@ WHAT A PIPELINE MODULE HOLDS
   options*).
 - `resolve_options(options)`, optional: the function that checks the options of a
   caller before any download, and returns them in one form (see *The options*).
-- `LAND_MODES` and `EDGE_SOURCE_OF_MODE`, optional: what
-  `derived_networks.derive_network_file` reads from the pipeline of a parent file.
-  `LAND_MODES` lists the node modes that a bbox cuts. `EDGE_SOURCE_OF_MODE` gives the
-  source of the edges of a node mode, when it is not the source of its node ids:
-  `{"airport": "flights"}`.
 
 The runner reads no other name. Names such as `MODES`, `MARGIN_DEGREES` or
 `MAX_KM_BETWEEN_NODES` are choices of one pipeline.
@@ -82,7 +77,7 @@ THE DOWNLOAD FUNCTIONS
 
 A download function is `download(url, filename)`. It writes to `filename` what `build`
 reads. This is the source itself, or a small file that says how to read the source in
-place (`step1_osm_sources.write_pbf_layout_file` does this for the planet, which is never stored).
+place (the download function of `step1_osm_sources.PLANET` does this for the planet, which is never stored).
 
 The function may return a dict. The runner adds it to the record of the source: the
 entry of the source in the header of the network file. For example, `step1_osm_sources.download`
@@ -91,8 +86,8 @@ returns the `version` of an OpenStreetMap extract, the time that its data is up 
 The runner also puts the `sha256` and the `bytes` of the downloaded file in the
 record. There is one exception. A source can have its own `download` in `SOURCES`.
 When that function returns a dict, the dict must identify the source, and the runner
-does not compute `sha256` and `bytes`. `step1_osm_sources.write_pbf_layout_file` gives the `bytes` and
-the `md5` that the server publishes.
+does not compute `sha256` and `bytes`. The download function of
+`step1_osm_sources.PLANET` gives the `bytes` and the `md5` that the server publishes.
 
 THE NODE MODES
 
@@ -100,6 +95,13 @@ The node mode of a node is the kind of place where the node is: on a network (`r
 `rail`, `sea`) or at a hub (`port`, `airport`, `rail_terminal`). `node_modes`,
 the second value of `build`, lists the node modes: one dict for each node mode, with its
 `name` and the `source` that gives the ids of its nodes. A network with one node mode gives `[{"name": None}]`.
+
+A row may also have `edge_source`: the source of the edges of the node mode, when it is
+not the source of its node ids. Example: the nodes of the node mode `airport` come from
+the source `airports`, and its edges, the flights, from the source `flights`. Its row is
+`{"name": "airport", "source": "airports", "edge_source": "flights"}`.
+`derive_network_file` reads `edge_source` in the header of the parent file: a derived
+file with no airport does not cite the source `flights`.
 
 THE CLASSES
 
@@ -270,7 +272,8 @@ download. A pipeline checks the values in one of two places:
 The cache keeps one network for each set of options, in a folder of its own
 (`scgraph.geograph_cache.get_build_folder`). An option with its default value counts
 as an option that is not given. The header of the network file records the options.
-`GeoGraph.list_buildable_geographs` gives the options of each network.
+`GeoGraph.list_buildable_geographs` gives the options of each network, and
+`GeoGraph.list_geograph_cache` gives the options of each build in the cache.
 
 A value is a JSON value: a string, a number, a boolean, None, a list or a dict. A
 tuple counts as a list. Two lists with the same values in another order are two sets

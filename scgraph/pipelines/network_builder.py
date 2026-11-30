@@ -1,5 +1,6 @@
 """The runner of the pipelines. `build_network_file` downloads the sources of a network, builds
-the network and keeps it in the cache. `GeoGraph.build_geograph` calls it.
+the network and keeps it in the cache. `GeoGraph.build_geograph` calls it, and its
+docstring gives the arguments.
 
 `python -m scgraph.pipelines.network_builder NAME [--region R] [--cache-dir D] [--validate]`
 builds a network without loading it, and prints the path of its file. `--help` lists
@@ -41,7 +42,7 @@ from scgraph.utils import resolve_cache_dir
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["build_network_file"]
+__all__: list[str] = []
 
 
 def join_source_values(pipeline, key: str) -> str:
@@ -130,13 +131,20 @@ def _resolve_pipeline(
     return importlib.import_module(f"scgraph.pipelines.{name}"), name
 
 
-def find_region_url(pipeline: types.ModuleType) -> str | None:
-    """Return the first source URL of the pipeline that holds `{region}`, or None.
-    A pipeline declares this way that it needs a region (`scgraph.pipelines`).
+def find_url_names(pipeline: types.ModuleType) -> list[str]:
+    """Return the names between braces in the source URLs of the pipeline, sorted, each
+    once. A pipeline declares with `region` that it needs a region, and with another
+    name that it has a required option (`scgraph.pipelines`).
+
+    Example: the URLs `https://host/{region}.pbf` and `{url}` give `["region", "url"]`.
     """
-    return next(
-        (s["url"] for s in pipeline.SOURCES.values() if "{region}" in s["url"]),
-        None,
+    return sorted(
+        {
+            name
+            for source in pipeline.SOURCES.values()
+            for _, name, _, _ in string.Formatter().parse(source["url"])
+            if name
+        }
     )
 
 
@@ -144,13 +152,13 @@ def _check_region(
     pipeline: types.ModuleType, name: str, region: str | None
 ) -> None:
     """Raise a ValueError when `region` does not fit what the pipeline declares."""
-    region_url = find_region_url(pipeline)
-    if region_url is not None and region is None:
+    needs_region = "region" in find_url_names(pipeline)
+    if needs_region and region is None:
         raise ValueError(
             f"The pipeline '{name}' needs a region: the value of {{region}} in "
-            f"{region_url}"
+            "a URL of its sources"
         )
-    if region_url is None and region is not None:
+    if not needs_region and region is not None:
         raise ValueError(
             f"The pipeline '{name}' takes no region: no URL of its sources "
             "holds {region}"
@@ -182,14 +190,7 @@ def find_pipeline_options(
     Raises:
         ValueError: A name of `OPTIONS` is not a parameter of `build` with a default.
     """
-    required = sorted(
-        {
-            field
-            for source in pipeline.SOURCES.values()
-            for _, field, _, _ in string.Formatter().parse(source["url"])
-            if field and field != "region"
-        }
-    )
+    required = [name for name in find_url_names(pipeline) if name != "region"]
     parameters = inspect.signature(pipeline.build).parameters
     declared = getattr(pipeline, "OPTIONS", ())
     without_default = [

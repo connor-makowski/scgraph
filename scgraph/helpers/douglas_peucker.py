@@ -158,51 +158,35 @@ def simplify_shapes(
             "edge_first_shape_point_ids must rise from 0 to the number of items"
         )
 
-    tolerance2 = tolerance_meters * tolerance_meters
     kept, kept_edge_first_shape_point_ids = array("i"), array("i", [0])
     for s in range(shapes):
         lat0, lon0 = endpoint_coords[4 * s], endpoint_coords[4 * s + 1]
         kx = _METRES * math.cos(lat0 * math.pi / (180 * UNITS_PER_DEGREE))
-        x, y = [], []
         line = shape_points[
             2
             * edge_first_shape_point_ids[s] : 2
             * edge_first_shape_point_ids[s + 1]
         ]
-        for latitude, longitude in zip(
-            [lat0, *line[::2], endpoint_coords[4 * s + 2]],
-            [lon0, *line[1::2], endpoint_coords[4 * s + 3]],
+        # The points of the shape on a flat map, in meters, with their position
+        # along the shape: the ends are the positions 0 and `last`.
+        flat_points = []
+        for position, (latitude, longitude) in enumerate(
+            zip(
+                [lat0, *line[::2], endpoint_coords[4 * s + 2]],
+                [lon0, *line[1::2], endpoint_coords[4 * s + 3]],
+            )
         ):
             dlon = longitude - lon0
             if dlon > 1800000000:
                 dlon -= 3600000000
             elif dlon < -1800000000:
                 dlon += 3600000000
-            x.append(dlon * kx)
-            y.append((latitude - lat0) * _METRES)
-        last = len(x) - 1
-        keep, stack = [False] * (last + 1), [(0, last)]
-        while stack:
-            a, b = stack.pop()
-            dx, dy = x[b] - x[a], y[b] - y[a]
-            length2 = dx * dx + dy * dy
-            farthest, worst = -1, tolerance2
-            for i in range(a + 1, b):
-                px, py = x[i] - x[a], y[i] - y[a]
-                if length2 > 0:
-                    t = (px * dx + py * dy) / length2
-                    t = 0 if t < 0 else 1 if t > 1 else t
-                    px = px - t * dx
-                    py = py - t * dy
-                d2 = px * px + py * py
-                if d2 > worst:
-                    farthest, worst = i, d2
-            if farthest >= 0:
-                keep[farthest] = True
-                stack.append((a, farthest))
-                stack.append((farthest, b))
-        for i in range(1, last):
-            if keep[i]:
-                kept.extend(line[2 * i - 2 : 2 * i])
+            flat_points.append(
+                [dlon * kx, (latitude - lat0) * _METRES, position]
+            )
+        for _, _, position in douglas_peucker(flat_points, tolerance_meters)[
+            1:-1
+        ]:
+            kept.extend(line[2 * position - 2 : 2 * position])
         kept_edge_first_shape_point_ids.append(len(kept) // 2)
     return kept, kept_edge_first_shape_point_ids

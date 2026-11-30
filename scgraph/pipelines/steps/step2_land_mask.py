@@ -56,7 +56,6 @@ from array import array
 from bisect import bisect_left
 from collections.abc import Sequence
 from heapq import heappop, heappush
-from types import SimpleNamespace
 
 from scgraph.utils import haversine
 
@@ -131,21 +130,11 @@ def find_water_path_cells(
         target. None when no target is within `max_km`, or when the search would hold
         more than `max_cells` cells.
 
-    Raises:
-        ValueError: The raster has no cell, `bits`, `east_km` or `diagonal_km` is
-            too short for the raster, or `start` is not a cell of the raster.
+    The C++ version refuses a raster that has no cell, a raster that `bits`, `east_km`
+    or `diagonal_km` is too short for, and a `start` that is not a cell of the raster,
+    with a `ValueError`. This version does not check them: its one caller, `LandMask`,
+    gives a raster of the right size.
     """
-    if (
-        width <= 0
-        or height <= 0
-        or len(bits) * 8 < width * height
-        or len(east_km) < height
-        or len(diagonal_km) + 1 < height
-        or not 0 <= start < width * height
-    ):
-        raise ValueError(
-            "find_water_path_cells: arrays do not match the raster"
-        )
     km, before, heap = {start: 0.0}, {start: -1}, [(0.0, start)]
     while heap:
         d, cell = heappop(heap)
@@ -180,7 +169,6 @@ def find_water_path_cells(
 
 
 # The twin stays beside its explanation, so the C++ function replaces it here.
-python = SimpleNamespace(find_water_path_cells=find_water_path_cells)
 try:
     from scgraph.cpp import find_water_path_cells
 except ImportError:

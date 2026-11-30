@@ -410,7 +410,7 @@ def test_a_built_network_keeps_the_junction_of_a_turn_restriction(tmp_path):
         },
     )
     pieces = osm.build_way_pieces(
-        streets, {"road": {"ways": select_main_roads}}, ("highway",), 2
+        streets, {"road": select_main_roads}, ("highway",), 2
     )
     graph = network_assembly.build_graph_from_pieces(pieces["road"])
     graph = network_assembly.forbid_turns(

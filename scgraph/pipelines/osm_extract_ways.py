@@ -108,7 +108,7 @@ def resolve_options(options: dict) -> dict:
 def build(
     files: dict[str, str],
     *,
-    classes: list[str] | str | None = None,
+    classes: list[str] | None = None,
     load_turn_restrictions: bool = True,
 ) -> GeoGraph:
     """Load the ways of the extract, as `GeoGraph.load_from_osm` does.
@@ -127,4 +127,7 @@ def build(
         files["extract"],
         classes=classes,
         load_turn_restrictions=load_turn_restrictions,
+        # The network file does not keep a reduction, and `build_geograph` reduces
+        # when it loads the file.
+        reduce_iterations=0,
     )
