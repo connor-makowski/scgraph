@@ -490,17 +490,12 @@ def build_selects_for_classes(
 @contextmanager
 def _open_source(source, entities):
     # `source` is a path, an osmium input, or a source object. A source object gives
-    # a new input for each pass, and the pass closes it at its end (see `locate_ways`).
-    if not hasattr(source, "file"):
+    # a new stream for each pass (see `locate_ways`).
+    if not hasattr(source, "stream"):
         yield source
         return
-    file = source.file(entities)
-    try:
-        yield file
-    except BaseException:
-        source.close(stop=True)
-        raise
-    source.close()
+    with source.stream(entities) as stream:
+        yield require_osmium().io.File(f"/dev/fd/{stream.fileno()}", "pbf")
 
 
 def _select_ways(osmium, source, selects, tag_keys, *filters, class_names=()):
@@ -572,10 +567,11 @@ def locate_ways(
 
     Args:
         source: The path of an OSM file, or a source object such as `StreamedPbf`. A
-            source object has a method `file(entities)`. It returns a new input for
-            `osmium.FileProcessor` at each call: one per pass, for the entities that the
-            pass reads (`osmium.osm.WAY` or `NODE`). The function calls `close(stop)` at
-            the end of each pass. `stop` is true when the pass ended on an exception.
+            source object has a method `stream(entities)`. It returns a context manager
+            that gives the bytes of a new input for `osmium.FileProcessor`: one per pass,
+            for the entities that the pass reads (`osmium.osm.WAY` or `NODE`). The context
+            manager ends the input when the pass ends, and stops it when the pass ended on
+            an exception.
         selects: The select functions, as `{node mode: {kind: select}}`. In a node
             mode, a way goes to the first function that keeps it, in the order of the
             dict. A way that two node modes keep goes to each of them.
@@ -941,7 +937,7 @@ def read_turn_restrictions(
 
     Args:
         source: The path of an OSM file, or a source object, as `locate_ways`
-            takes. The function calls `source.file(osmium.osm.RELATION)` once.
+            takes. The function calls `source.stream(osmium.osm.RELATION)` once.
 
     Returns:
         The turn restrictions that the rules of the module docstring keep.

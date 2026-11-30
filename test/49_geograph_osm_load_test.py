@@ -779,7 +779,7 @@ def planet_url(planet_folder):
 def test_streamed_pbf_download_records_the_version_size_and_md5_of_the_file(
     planet_url, planet_folder, tmp_path
 ):
-    record = step1_osm_sources.write_pbf_layout_file(
+    record = step1_osm_sources.PLANET["download"](
         planet_url, tmp_path / "layout.json"
     )
 
@@ -796,7 +796,7 @@ def test_a_pbf_read_by_byte_ranges_gives_the_network_of_its_ways(
     planet_url, osm_file, tmp_path
 ):
     layout = str(tmp_path / "layout.json")
-    step1_osm_sources.StreamedPbf.download(planet_url, layout)
+    step1_osm_sources.PLANET["download"](planet_url, layout)
 
     streamed = build_main_roads({"roads": layout})[0]
 
@@ -808,7 +808,7 @@ def test_a_pbf_read_by_byte_ranges_gives_its_turn_restrictions(
     planet_url, tmp_path
 ):
     layout = str(tmp_path / "layout.json")
-    step1_osm_sources.StreamedPbf.download(planet_url, layout)
+    step1_osm_sources.PLANET["download"](planet_url, layout)
 
     restrictions = read_turn_restrictions(step1_osm_sources.get_source(layout))
 
@@ -835,7 +835,7 @@ def test_a_pbf_that_changes_on_the_server_stops_the_build(
     planet_url, planet_folder, tmp_path, file_name, text
 ):
     layout = str(tmp_path / "layout.json")
-    step1_osm_sources.StreamedPbf.download(planet_url, layout)
+    step1_osm_sources.PLANET["download"](planet_url, layout)
     (planet_folder / file_name).write_text(text)
 
     with pytest.raises(RuntimeError, match="Reading http"):
@@ -850,7 +850,7 @@ def test_a_pbf_that_the_server_forbids_stops_the_download_of_its_layout(
     (planet_folder / "forbid_once").write_text("")
 
     with pytest.raises(requests.HTTPError, match="403"):
-        step1_osm_sources.StreamedPbf.download(
+        step1_osm_sources.PLANET["download"](
             planet_url, str(tmp_path / "layout.json")
         )
 
@@ -866,7 +866,7 @@ def test_a_pbf_that_does_not_declare_its_order_is_not_read_by_byte_ranges(
     )
 
     with pytest.raises(ValueError, match="Type_then_ID"):
-        step1_osm_sources.StreamedPbf.download(
+        step1_osm_sources.PLANET["download"](
             planet_url.replace("planet", "unsorted"),
             str(tmp_path / "layout.json"),
         )
