@@ -317,29 +317,21 @@ class GraphUtils:
         """
         self._ensure_inverse_graph()
 
-        graph = self._graph
-        inverse_graph = self._inverse_graph
-
-        visited = [0] * len(graph)
-        open_leaves = [origin_id]
-
-        while open_leaves:
-            current_id = open_leaves.pop()
-            visited[current_id] = 1
-            for connected_id in graph[current_id]:
-                if visited[connected_id] == 0:
-                    open_leaves.append(connected_id)
-
-        inverse_visited = [0] * len(inverse_graph)
-        inverse_open_leaves = [origin_id]
-        while inverse_open_leaves:
-            current_id = inverse_open_leaves.pop()
-            inverse_visited[current_id] = 1
-            for connected_id in inverse_graph[current_id]:
-                if inverse_visited[connected_id] == 0:
-                    inverse_open_leaves.append(connected_id)
-
-        return min(visited) == 1 and min(inverse_visited) == 1
+        # Every node reaches the origin and is reached from it when a traversal
+        # of the graph and a traversal of its inverse both visit every node
+        for searched_graph in (self._graph, self._inverse_graph):
+            visited = [False] * len(searched_graph)
+            visited[origin_id] = True
+            open_leaves = [origin_id]
+            while open_leaves:
+                current_id = open_leaves.pop()
+                for connected_id in searched_graph[current_id]:
+                    if not visited[connected_id]:
+                        visited[connected_id] = True
+                        open_leaves.append(connected_id)
+            if not all(visited):
+                return False
+        return True
 
     def _symmetric_check(self) -> bool:
         """

@@ -118,40 +118,29 @@ void GraphUtils::ensure_inverse_graph() {
 
 bool GraphUtils::connected_check(int origin_id) {
     ensure_inverse_graph();
-    const CsrGraph& graph = this->graph();
-
-    // Forward traversal
-    std::vector<int> visited(graph.size(), 0);
-    std::vector<int> open_leaves = {origin_id};
-    visited[origin_id] = 1;
-    while (!open_leaves.empty()) {
-        int current_id = open_leaves.back();
-        open_leaves.pop_back();
-        for (const auto& [connected_id, _] : graph[current_id]) {
-            if (visited[connected_id] == 0) {
-                visited[connected_id] = 1;
-                open_leaves.push_back(connected_id);
+    // Every node reaches the origin and is reached from it when a traversal of the graph and a
+    // traversal of its inverse both visit every node
+    const CsrGraph& forward_graph = this->graph();
+    const CsrGraph& backward_graph = inverse_graph;
+    for (const CsrGraph* searched_graph : {&forward_graph, &backward_graph}) {
+        std::vector<char> visited(searched_graph->size(), 0);
+        std::vector<int> open_leaves = {origin_id};
+        visited[origin_id] = 1;
+        while (!open_leaves.empty()) {
+            int current_id = open_leaves.back();
+            open_leaves.pop_back();
+            for (const auto& [connected_id, _] : (*searched_graph)[current_id]) {
+                if (visited[connected_id] == 0) {
+                    visited[connected_id] = 1;
+                    open_leaves.push_back(connected_id);
+                }
             }
         }
-    }
-
-    // Inverse traversal
-    std::vector<int> inverse_visited(inverse_graph.size(), 0);
-    std::vector<int> inverse_open_leaves = {origin_id};
-    inverse_visited[origin_id] = 1;
-    while (!inverse_open_leaves.empty()) {
-        int current_id = inverse_open_leaves.back();
-        inverse_open_leaves.pop_back();
-        for (const auto& [connected_id, _] : inverse_graph[current_id]) {
-            if (inverse_visited[connected_id] == 0) {
-                inverse_visited[connected_id] = 1;
-                inverse_open_leaves.push_back(connected_id);
-            }
+        if (std::find(visited.begin(), visited.end(), 0) != visited.end()) {
+            return false;
         }
     }
-
-    return *std::min_element(visited.begin(), visited.end()) == 1 &&
-           *std::min_element(inverse_visited.begin(), inverse_visited.end()) == 1;
+    return true;
 }
 
 bool GraphUtils::symmetric_check() const {
