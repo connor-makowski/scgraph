@@ -321,7 +321,7 @@ class GeoGraphIO:
         # value for each edge, at the id of the edge. A geograph without classes
         # and without metrics does not read the arrays of its edges here.
         classes, edge_value_arrays = None, {}
-        if self.classes or self._read_metrics():
+        if self.classes or self._read_metrics() or self._edge_elevations_dm:
             geograph_node_first_edge_ids = self._read_edge_arrays(
                 check_edge_count=True
             )[0]
@@ -331,6 +331,10 @@ class GeoGraphIO:
                 edge_value_arrays["edge_class_ids"] = edge_class_ids
             for name, metric_record in self._read_metrics().items():
                 edge_value_arrays[f"metric_{name}"] = metric_record.weights
+            if self._edge_elevations_dm is not None:
+                edge_value_arrays.update(
+                    zip(network_file.ELEVATION_ARRAYS, self._edge_elevations_dm)
+                )
         check_save_path(filename)
         # Written in Hilbert order within each node mode (nodes close on the globe get
         # close ids, and the nodes of a node mode stay together); the geograph is not
@@ -1016,6 +1020,10 @@ class GeoGraphIO:
             if key not in network_file.RESERVED_METADATA_KEYS
         }
         geograph.scgraph_file = filename
+        if network_file.ELEVATION_ARRAYS[0] in arrays:
+            geograph._edge_elevations_dm = tuple(
+                arrays[name] for name in network_file.ELEVATION_ARRAYS
+            )
         geograph._length_description = metadata["metrics"][0].get("description")
         geograph.reduce(reduce_iterations, lazy=True)
         # Every route snaps its points (node ids depend on how the file was sorted): the

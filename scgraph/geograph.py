@@ -224,6 +224,10 @@ class GeoGraph(
         # method reads them with `_read_metrics`: an edit of `graph_object`
         # removes them.
         self._metrics = {}
+        # The elevation gain and loss of each edge in decimetres, two uint16
+        # arrays by edge id that a network file held, or None. An edit drops them
+        # (`_remove_metrics`).
+        self._edge_elevations_dm = None
         # The record of `length`, as `_read_metric("length")` last built it
         self._length_metric = None
         # The description of the lengths in the network file of the geograph

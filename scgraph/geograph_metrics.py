@@ -160,6 +160,8 @@ class GeoGraphMetrics:
         # edges, and keeps the reduction rule for the next build.
         self._drop_reduction()
         self._node_is_reduced = None
+        # The elevations of a network file are by edge id too
+        self._edge_elevations_dm = None
         if self._metrics:
             warnings.warn(
                 "An edit of the network removed its metrics "
@@ -509,6 +511,7 @@ class GeoGraphMetrics:
         - Create two metrics from the elevation of the ground: `elevation_gain`, the metres that each edge climbs along its line, and `elevation_loss`, the metres that it descends. Their units are `m`
         - Example: `city.create_elevation_metrics()`, then `city.get_shortest_path(origin_node, destination_node, metric="elevation_gain")` finds the route that climbs the fewest metres. A metric of fuel reads both values of an edge in its function, as `edge["metric_weights"]["elevation_gain"]` (see `create_metric`)
         - The line of an edge is its origin node, its shape points and its destination node. The call reads the elevation every 30 m along this line, so a climb between two nodes counts. Each edge reads its own line in its own direction, so the two edges of a two-way street get each other's gain and loss
+        - A geograph loaded from a network file that holds the elevations of its edges reads them from the file, in decimetres, and reads no tile
         - The elevations come from the AWS Terrain Tiles (format `skadi`, a grid of about 30 m). The first call downloads the tiles of the area of the geograph into the cache directory: about 13 MB for each square of 1 x 1 degree. A later call reads them from the cache. `clear_geograph_cache` does not remove them
         - Before it downloads, the call counts the missing tiles. When they pass 100 MB (`scgraph.files.LARGE_DOWNLOAD_BYTES`), it logs one warning with their count and their size. The roads of Brazil need at most 821 tiles, up to 10.8 GB
         - The call holds one tile at a time in memory (26 MB), and 16 bytes for each edge. It reads each tile once. Its time grows with the km of the edges: a few seconds for the streets of a large city
@@ -556,9 +559,18 @@ class GeoGraphMetrics:
             line = [nodes[origin_id], *shape.get(destination_id, ())]
             return line + [nodes[destination_id]]
 
-        gains, losses = elevation_tiles.compute_elevation_changes(
-            get_edge_line, edge_count, cache_dir, self._edge_is_bridge_or_tunnel
-        )
+        if self._edge_elevations_dm is not None:
+            gains, losses = (
+                array("d", (dm / 10 for dm in values))
+                for values in self._edge_elevations_dm
+            )
+        else:
+            gains, losses = elevation_tiles.compute_elevation_changes(
+                get_edge_line,
+                edge_count,
+                cache_dir,
+                self._edge_is_bridge_or_tunnel,
+            )
         for name, verb, weights in (
             ("elevation_gain", "climbs", gains),
             ("elevation_loss", "descends", losses),
