@@ -136,7 +136,11 @@ def check_byte_range_answer(
         raise ValueError(f"{response.url} changed or ignores byte ranges")
 
 
-def download_file(url: str, filename: str | os.PathLike) -> None:
+def download_file(
+    url: str,
+    filename: str | os.PathLike,
+    session: requests.Session | None = None,
+) -> None:
     """Download `url` to `filename`. The function first logs the size of the file: at
     WARNING above `LARGE_DOWNLOAD_BYTES`, at INFO below. For a file of 50 MB or more,
     when the server gives the size, it then logs at INFO the megabytes done at each
@@ -146,13 +150,14 @@ def download_file(url: str, filename: str | os.PathLike) -> None:
     to `filename` when the download is complete. A download that stops leaves
     `filename` as it was, and removes the temporary file. A process that is killed
     during the download leaves the temporary file: its name starts with a dot and ends
-    with `.download`.
+    with `.download`. `session`, such as `create_retry_session()`, sends the request
+    in place of `requests.get`.
 
     Raises:
         requests.HTTPError: The server refuses the request.
         requests.RequestException: The download stops before its end.
     """
-    with requests.get(url, stream=True, timeout=60) as response:
+    with (session or requests).get(url, stream=True, timeout=60) as response:
         response.raise_for_status()
         size = int(response.headers.get("Content-Length", 0))
         logger.log(

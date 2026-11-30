@@ -313,11 +313,13 @@ def build(
     # a junction that still has one node, and each added node gets the connectors
     # of its junction.
     graph = network_assembly.forbid_turns(graph, forbidden_turns)
-    # 8. The elevation gain and loss of each edge, before the contraction
+    # 8. The elevation gain and loss of each edge, before the contraction. The
+    # flag of the bridges and the tunnels leaves the graph in every case.
+    flags = graph.pop("edge_is_bridge_or_tunnel", None)
     if elevation:
         with log_step(logger, "add the elevations", {}) as counts:
             step3_elevation.add_elevations(
-                graph, NODE_MODE_TABLE, cache_dir, keep_tiles
+                graph, flags, NODE_MODE_TABLE, cache_dir, keep_tiles
             )
             counts["edges"] = len(graph["edge_destination_node_ids"])
     # 9. Keep the connected network, contract its chains, number its nodes

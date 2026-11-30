@@ -48,9 +48,8 @@ A tile is downloaded once into the folder `elevation/skadi/` of the cache direct
 
 Before it downloads, a call counts the tiles that the cache does not hold. Their size
 may pass `scgraph.files.LARGE_DOWNLOAD_BYTES` (100 MB). The call then logs one warning
-with their count and their size, at `LARGEST_TILE_BYTES` for each tile. Example: the
-roads of Brazil touch at most 821 tiles, so the warning says "821 elevation tiles, up
-to 10.8 GB".
+with their count and their size, at `LARGEST_TILE_BYTES` (19 MB) for each tile: an
+upper bound.
 
 HOW AN ELEVATION IS READ
 
@@ -72,8 +71,7 @@ once. A "group" holds the ids of the edges whose samples fall in one tile. A "bo
 edge" has samples in two tiles or more.
 
 1. For each edge, take "samples" along its line: its points, and one point every
-   `SAMPLE_SPACING_M` metres between two of them. An edge that the caller marks,
-   such as a bridge, a tunnel or a connector, takes the two ends of its line only.
+   `SAMPLE_SPACING_M` metres between two of them.
    Put the edge in the group of the tile of each sample, and each node in the group
    of the tile of its point.
 2. Warn if the missing tiles are large, then download them.
@@ -112,16 +110,9 @@ WHY THE RESULT IS RIGHT
 - A border edge sums its samples in their order along the line, after every tile is
   read. So it gets the same values as an edge in one tile.
 - The tiles are a model of the ground with a grid of 30 m. They give the ground under
-  a bridge, and the ground above a tunnel. So an edge on a bridge or in a tunnel
-  reads its two ends only: its gain is the rise from its first end to its last end.
-
-WHAT A METRIC DOES WITH THEM
-
-A metric of fuel reads the length, the elevation gain and the elevation loss of an
-edge. Example: the fuel model of Bektas and Laporte (2011) and Demir et al. (2012),
-with no fuel given back downhill (Moradi, Arts and Velazquez-Martinez, 2025, Eq. 5),
-gives a truck of 6,000 kg at 30 km/h 0.260 L on the street above uphill, 0.019 L
-downhill, and 0.037 L on flat ground. scgraph ships no fuel model: the guide shows one.
+  a bridge, and the ground above a tunnel. So `create_elevation_metrics` gives a
+  bridge, a tunnel and a connector an empty line here, and computes their gain and
+  loss from the elevations of their two end nodes.
 """
 
 import gzip
@@ -141,9 +132,9 @@ logger = logging.getLogger(__name__)
 
 # The subfolder of the cache folder `elevation/`: the format of the tiles
 TILE_FORMAT = "skadi"
-# In bytes: a tile of mountains, the largest kind, such as `N19W100`. A tile of
-# sea is about 1.2 MB. So the warning before a download gives an upper bound.
-LARGEST_TILE_BYTES = 13.2e6
+# In bytes: the largest tiles, of high mountains, such as `N27E086` (18.9 MB). A tile
+# of sea is about 1.2 MB. So the warning before a download gives an upper bound.
+LARGEST_TILE_BYTES = 19e6
 VOID = -32768
 # In metres: the step of the grid of the tiles, 1 arc-second
 SAMPLE_SPACING_M = 30
@@ -180,15 +171,13 @@ _MAX_DECIMETRES = 65535
 
 
 def compute_elevation_changes(
+    *,
     get_edge_line: Callable[[int], Sequence[Sequence[float]]],
     edge_count: int,
-    cache_dir: str | os.PathLike | None = None,
-    edge_takes_its_two_ends: Sequence[int] | None = None,
-    keep_tiles: bool = True,
-    get_node_point: Callable[
-        [int], Sequence[float] | None
-    ] = lambda node_id: None,
-    node_count: int = 0,
+    get_node_point: Callable[[int], Sequence[float] | None],
+    node_count: int,
+    cache_dir: str | os.PathLike | None,
+    keep_tiles: bool,
 ) -> tuple[array, array, array]:
     """Return the elevation gain and the elevation loss of each edge, in metres,
     and the elevation of each node, in the same reads of the tiles.
@@ -203,93 +192,93 @@ def compute_elevation_changes(
             gives 0 and 0, and reads no tile.
         edge_count: The count of the edges. Their ids go from 0 to
             edge_count - 1.
+        get_node_point: A function that returns the point of a node from its id,
+            or None for a node that gets 0 and reads no tile.
+        node_count: The count of the nodes. Their ids go from 0 to
+            node_count - 1.
         cache_dir: The cache directory that holds the folder `elevation/`.
             None is the cache directory of scgraph.
-        edge_takes_its_two_ends: 1 for each edge that takes its two ends as
-            its only samples, such as a bridge, by edge id, or None.
         keep_tiles: False downloads each missing tile just before its read and
             deletes it just after, so the disk holds one downloaded tile at a
             time. The tiles that the cache held before the call stay.
-        get_node_point: A function that returns the point of a node from its id,
-            or None for a node at sea level, which gets 0.
-        node_count: The count of the nodes. Their ids go from 0 to
-            node_count - 1.
 
     Returns:
         Two float64 arrays by edge id: the elevation gains, then the elevation
         losses. Then an int16 array by node id: the elevation of the node in
-        metres, rounded, or `VOID` next to a void.
+        metres, rounded to the nearest metre, or `VOID` next to a void.
 
     Raises:
         FileNotFoundError: `SCGRAPH_OFFLINE` is `1`, and the cache does not
             hold a tile.
         requests.RequestException: A download failed.
     """
-
-    def take_samples(edge_id, line):
-        # A bridge or a tunnel does not follow the ground
-        if edge_takes_its_two_ends and edge_takes_its_two_ends[edge_id]:
-            return [line[0], line[-1]]
-        return _sample_line(line)
-
-    # 1. Put each edge in the group of each tile of its samples
-    groups: dict[tuple[int, int], array] = {}
-    tiles_left = {}  # by border edge: the count of its tiles not yet read
+    # 1. Put each edge in the group of each tile of its samples, and each node in
+    # the group of the tile of its point. A "border edge" has samples in two
+    # tiles or more: `border_tiles_left` counts its tiles that are not yet read.
+    edge_groups: dict[tuple[int, int], array] = {}
+    border_tiles_left = {}
     for edge_id in range(edge_count):
         line = get_edge_line(edge_id)
         if not line:
             continue
         tiles = {_find_tile(point) for point in line}
         if len(tiles) > 1:
-            tiles = {_find_tile(point) for point in take_samples(edge_id, line)}
-            tiles_left[edge_id] = len(tiles)
+            tiles = {_find_tile(point) for point in _sample_line(line)}
+            border_tiles_left[edge_id] = len(tiles)
         for tile in tiles:
-            groups.setdefault(tile, array("i")).append(edge_id)
-    node_groups: dict[tuple[int, int], array] = {}  # the nodes of each tile
+            edge_groups.setdefault(tile, array("i")).append(edge_id)
+    node_groups: dict[tuple[int, int], array] = {}
     for node_id in range(node_count):
         point = get_node_point(node_id)
         if point is not None:
             node_groups.setdefault(_find_tile(point), array("i")).append(
                 node_id
             )
-    # 2. Download the missing tiles
+    # 2. Check the missing tiles, then download them when the call keeps them
     folder = resolve_cache_dir(cache_dir) / ELEVATION_FOLDER / TILE_FORMAT
     paths = {
         tile: folder / f"{_name_tile(tile)}.hgt.gz"
-        for tile in {*groups, *node_groups}
+        for tile in {*edge_groups, *node_groups}
     }
-    missing = _find_missing_tiles(paths, folder)
-    for tile in missing if keep_tiles else ():
-        _download_tile(tile, paths[tile])
+    missing = _check_missing_tiles(paths, folder)
+    session = files.create_retry_session()
+    if keep_tiles:
+        for tile in missing:
+            _download_tile(tile, paths[tile], session)
     # 3. Read each tile once. Sum the rises and falls of the edges of its group.
     gains = array("d", bytes(8 * edge_count))
     losses = array("d", bytes(8 * edge_count))
     node_elevations = array("h", bytes(2 * node_count))
-    # 4. By border edge: the elevation of each sample, None for a sample of a
-    # tile not yet read
+    # By border edge: the elevation of each sample, or None before its tile
     kept_elevations = {}
     for tile in sorted(paths):
-        is_downloaded_now = not keep_tiles and tile in missing
+        is_downloaded_now = tile in missing and not keep_tiles
         if is_downloaded_now:
-            _download_tile(tile, paths[tile])
-        grid = _read_tile(paths[tile])
+            _download_tile(tile, paths[tile], session)
+        tile_grid = _read_tile(paths[tile])
         if is_downloaded_now:
             paths[tile].unlink()
         for node_id in node_groups.get(tile, ()):
-            elevation = _get_elevation(grid, tile, get_node_point(node_id))
+            point = get_node_point(node_id)
+            elevation = _get_elevation(tile_grid, tile, point)
             node_elevations[node_id] = (
                 VOID if elevation is None else round(elevation)
             )
-        for edge_id in groups.get(tile, ()):
-            samples = take_samples(edge_id, get_edge_line(edge_id))
+        for edge_id in edge_groups.get(tile, ()):
+            samples = _sample_line(get_edge_line(edge_id))
+            is_border_edge = edge_id in border_tiles_left
             elevations = kept_elevations.pop(edge_id, [None] * len(samples))
             for sample_id, point in enumerate(samples):
-                if edge_id not in tiles_left or _find_tile(point) == tile:
-                    elevations[sample_id] = _get_elevation(grid, tile, point)
-            if tiles_left.get(edge_id, 1) > 1:
-                tiles_left[edge_id] -= 1
-                kept_elevations[edge_id] = elevations
-                continue
+                if not is_border_edge or _find_tile(point) == tile:
+                    elevations[sample_id] = _get_elevation(
+                        tile_grid, tile, point
+                    )
+            if is_border_edge:
+                border_tiles_left[edge_id] -= 1
+                if border_tiles_left[edge_id]:
+                    # 4. Keep the elevations until the last tile of the edge
+                    kept_elevations[edge_id] = elevations
+                    continue
             known = [
                 elevation for elevation in elevations if elevation is not None
             ]
@@ -297,7 +286,7 @@ def compute_elevation_changes(
             gains[edge_id] = sum(rise for rise in rises if rise > 0)
             losses[edge_id] = -sum(rise for rise in rises if rise < 0)
         # Release this tile before the next read, so that one tile is in memory
-        del grid
+        del tile_grid
     return gains, losses, node_elevations
 
 
@@ -342,10 +331,13 @@ def _sample_line(line: Sequence[Sequence[float]]) -> list[Sequence[float]]:
     samples = []
     for start, end in zip(line, line[1:]):
         parts = max(1, math.ceil(haversine(start, end, "m") / SAMPLE_SPACING_M))
+        # A part that crosses the meridian 180 goes the short way round, and its
+        # samples come back into the longitudes from -180 to 180
+        east = (end[1] - start[1] + 180) % 360 - 180
         samples += (
             [
                 start[0] + (end[0] - start[0]) * part / parts,
-                start[1] + (end[1] - start[1]) * part / parts,
+                (start[1] + east * part / parts + 180) % 360 - 180,
             ]
             for part in range(parts)
         )
@@ -353,9 +345,10 @@ def _sample_line(line: Sequence[Sequence[float]]) -> list[Sequence[float]]:
     return samples
 
 
-def _find_missing_tiles(paths: dict, folder: Path) -> set[tuple[int, int]]:
-    """Return the tiles of `paths` that the cache does not hold. Raise offline,
-    and warn when their size passes `files.LARGE_DOWNLOAD_BYTES`."""
+def _check_missing_tiles(paths: dict, folder: Path) -> set[tuple[int, int]]:
+    """Return the tiles of `paths` that the cache does not hold. Raise offline when
+    a tile is missing, and warn when their size passes
+    `files.LARGE_DOWNLOAD_BYTES`."""
     missing = {tile for tile, path in paths.items() if not path.is_file()}
     if missing and files.is_offline():
         raise FileNotFoundError(
@@ -374,11 +367,12 @@ def _find_missing_tiles(paths: dict, folder: Path) -> set[tuple[int, int]]:
     return missing
 
 
-def _download_tile(tile: tuple[int, int], path: Path) -> None:
-    """Download one tile into its folder of the cache."""
+def _download_tile(tile: tuple[int, int], path: Path, session) -> None:
+    """Download one tile into its folder of the cache, with the session that tries
+    a request again (`files.create_retry_session`)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     name = _name_tile(tile)
-    files.download_file(TILE_URL.format(name[:3], name), path)
+    files.download_file(TILE_URL.format(name[:3], name), path, session)
 
 
 def _read_tile(path: Path) -> tuple[array, int]:

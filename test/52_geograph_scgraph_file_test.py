@@ -1309,6 +1309,8 @@ def test_loading_one_node_mode_keeps_the_elevations_of_its_edges(
     assert _elevations_by_external_ids(roads) == {
         edge: every_edge[edge] for edge in [(10, 11), (11, 10)]
     }
+    elevations = roads.get_node_elevations()
+    assert dict(zip(roads.external_node_ids, elevations)) == {10: 10, 11: 11}
 
 
 def test_an_edit_drops_the_elevations_of_the_file(tmp_path, monkeypatch):

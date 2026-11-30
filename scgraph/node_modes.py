@@ -23,6 +23,9 @@ from scgraph.utils import check_is_not_string
 # The node modes whose nodes are at 0 m: the elevation tiles give the sea floor, and
 # a ship floats at sea level (`GeoGraph.get_node_elevations`)
 NODE_MODES_AT_SEA_LEVEL = frozenset({"sea"})
+# The node modes whose nodes are at sea level or above: a port on the water would
+# read the sea floor of the tiles
+NODE_MODES_AT_OR_ABOVE_SEA_LEVEL = frozenset({"port"})
 
 
 def get_default_node_mode_table() -> list[dict]:

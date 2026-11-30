@@ -992,13 +992,14 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
         [0.01, 0.005],
     ]
     # The file holds the elevations. A road node has the elevation of its
-    # ground, and a node of a sea lane is at sea level.
+    # ground, as an airport, but a port or a node of a sea lane is at sea level.
     arrays, _ = network_file.read(strait.scgraph_file)
     assert set(network_file.ELEVATION_ARRAYS) <= set(arrays)
     modes = _get_node_mode_names(strait)
-    elevations = zip(modes, strait.get_node_elevations())
-    assert {pair for pair in elevations if pair[0] in ("road", "sea")} == {
+    assert set(zip(modes, strait.get_node_elevations())) == {
         ("road", -40),
+        ("airport", -40),
+        ("port", 0),
         ("sea", 0),
     }
 

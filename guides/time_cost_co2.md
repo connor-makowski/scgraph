@@ -151,27 +151,18 @@ route["metric_totals"]  # {'length': ..., 'elevation_gain': ..., 'elevation_loss
 
 The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: its weight is 0 in both metrics. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Routes that Save Fuel on the Slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb) uses a published fuel model of a truck, with its load.
 
-**The elevation tiles.** The elevations come from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). A tile holds the elevations of a square of 1 x 1 degree, on a grid of about 30 m.
+**A network that you build once.** With `options={"url": ..., "classes": STREETS, "elevation": True}`, `build_geograph("osm_extract_ways", ...)` reads the tiles during the build, and the cached network keeps the values. In a later session, `create_elevation_metrics()` after the load reads them from the file, and reads no tile. `osm_region_multimodal` has the same option. The released network `world_multimodal` keeps the values from the next network release. Until then, `create_elevation_metrics` on a released network reads the tiles.
 
-| Case | What `create_elevation_metrics` does |
-|---|---|
-| First call | Downloads the tiles of the area of the geograph into the cache directory: about 13 MB for each tile, two tiles for Mexico City |
-| Later call | Reads the tiles from the cache, without network access |
-| The missing tiles pass 100 MB | Logs one warning with their count and their size, then downloads them |
-| `SCGRAPH_OFFLINE=1`, and a tile is missing | Raises a `FileNotFoundError` that names the tile. No metric is created |
+**The elevation of the nodes.** `city.get_node_elevations([node_id])` gives the metres above the mean sea level of a node, such as `[2370]`. With these values, you can close the roads above 2,000 m in winter, or find the depots below the level of a flood. A network file that keeps the elevations of its edges keeps those of its nodes too.
 
-**A network that you build once.** With `options={"url": ..., "classes": STREETS, "elevation": True}`, `build_geograph("osm_extract_ways", ...)` reads the tiles during the build, and the cached network keeps the values. In a later session, `create_elevation_metrics()` after the load reads them from the file, and reads no tile. `osm_region_multimodal` has the same option. The released networks of `osm_world_multimodal` always keep the values.
-
-**The elevation of the nodes.** `city.get_node_elevations([node_id])` gives the metres above the mean sea level of a node, such as `[2370]`. With these values, you can close the roads above a pass in winter, or find the depots below the level of a flood. A network file that keeps the elevations of its edges keeps those of its nodes too.
-
-**The credit.** The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. The `description` of each metric in `city.metric_table` holds them.
+**The credit.** The elevations come from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. The `description` of each metric in `city.metric_table` holds them.
 
 **The limits.**
 
 - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
-- A bridge, a tunnel and a connector get the elevations of their two ends only. A connector is the straight line that a pipeline draws from a port or a terminal to a road. This rule needs to know which edges are bridges. `load_from_osm` knows it in the session where it loads the network, and the builds of the pipelines know it too. A network file stores the elevations, but not the bridges. So a network file without elevations gives a bridge the elevations of the ground under it, and a tunnel those of the ground above it.
-- A grid of 30 m misses a climb that is shorter than the grid step.
-- An edit of the network removes the two metrics and their values, as it removes every metric. Call `create_elevation_metrics` again: it reads the tiles from the cache.
+- An edit of the network removes the two metrics and their values, as it removes every metric. Call `create_elevation_metrics` again. It reads the tiles again, and downloads the ones that the cache does not hold.
+
+The docstring of [`create_elevation_metrics`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.create_elevation_metrics) gives the other rules: the bridges, the tunnels and the connectors, the downloads and their size, and the calls offline.
 
 ## Every Best Trade-Off: Pareto Paths
 

@@ -238,8 +238,8 @@ orders the nodes.
   that are near on the map are then near in the file, so a search reads nearby memory.
 - **Add the elevations.** With the option `elevation`, `step3_elevation` gives each edge its
   elevation gain and loss, in decimetres, from the
-  [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The contraction adds up
-  the values of each chain, which the step reads before the contraction. The header credits the tiles with the lines of their
+  [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The step runs before
+  the contraction. The contraction then adds up the values of the edges of each chain. The header credits the tiles with the lines of their
   [attribution page](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
 
 Where to read more: the docstring at the top of `scgraph/network_assembly.py`.
