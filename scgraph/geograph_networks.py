@@ -437,7 +437,7 @@ def list_buildable_networks(
     """
     from scgraph.pipelines.network_builder import (
         find_pipeline_options,
-        find_region_url,
+        find_url_names,
         join_source_values,
     )
 
@@ -445,7 +445,7 @@ def list_buildable_networks(
     listing = []
     for name in BUILDABLE_NETWORKS:
         network = importlib.import_module(f"scgraph.pipelines.{name}")
-        needs_region = find_region_url(network) is not None
+        needs_region = "region" in find_url_names(network)
         required_options, option_defaults = find_pipeline_options(network)
         built = [row for row in built_networks if row["name"] == name]
         listing.append(
