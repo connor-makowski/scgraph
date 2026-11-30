@@ -27,8 +27,8 @@ from math import inf, isfinite
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
 from scgraph.errors import PathNotFoundError
+from scgraph.node_snapping import get_connected_node_distances
 from scgraph.turn_restrictions import (
-    connect_to_nodes_of_junctions,
     find_route_end_at_junction,
     find_nodes_of_junction,
     has_turn_restrictions,
@@ -42,7 +42,6 @@ except ImportError:
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph import Graph
-    from scgraph.node_snapping import QuerySnapIndex
 
 # The records keep the logger name that they had in `scgraph.geograph`: the documents
 # show this name, and a user filters on it.
@@ -92,122 +91,6 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
 
 
 class GeoGraphUtils:
-    def _get_quadrant_node_indices(
-        self,
-        node: list,
-        snap_index: "QuerySnapIndex",
-    ) -> set[int]:
-        indices = snap_index.closest_idx_per_quadrant(point=node)
-        node_indices = {idx for idx in indices.values() if idx is not None}
-        if not node_indices:
-            node_indices.add(snap_index.closest_idx(point=node))
-        return node_indices
-
-    def _get_node_distances(
-        self,
-        node: list,
-        circuity: float,
-        node_addition_type: str,
-        lat_lon_bound: float,
-        snap_index: "QuerySnapIndex",
-    ) -> dict[int, float]:
-        """
-        Function:
-
-        - Get distances from a new node to graph nodes selected for connection
-
-        Required Arguments:
-
-        - `node`
-            - Type: list
-            - What: A list of the latitude and longitude of the node
-            - EG: [latitude, longitude] -> [31.23, 121.47]
-        - `circuity`
-            - Type: int | float
-            - What: The circuity to apply to any distance calculations
-            - Note: This defaults to 4 to prevent the algorithm from taking a direct route in direction of the destination over some impassible terrain (EG: a maritime network that goes through land)
-        - `node_addition_type`
-            - Type: str
-            - What: The type of node addition to use
-            - Options:
-                - 'closest' / 'kdclosest': Connect to the closest node with the snapping index (`snap_index`)
-                - 'quadrant' / 'kdquadrant': Connect to closest nodes in each quadrant with the snapping index (`snap_index`)
-                - 'all': Connect to every node inside the latitude/longitude bound
-            - Notes:
-                - The snapping index searches the full graph; the bound applies only to 'all'
-        - `lat_lon_bound`
-            - Type: int | float
-            - What: Forms a bounding box around the node that is to be added to graph. Only selects graph nodes to consider joining that are within this bounding box.
-        - `snap_index`
-            - Type: QuerySnapIndex
-            - What: The snapping index of the nodes that may be selected (see `scgraph/node_snapping.py`)
-
-        """
-        if node_addition_type in ["kdclosest", "closest"]:
-            closest_idx = snap_index.closest_idx(point=node)
-            closest_point = self.nodes[closest_idx]
-            return {
-                closest_idx: haversine(
-                    node,
-                    closest_point,
-                    circuity=circuity,
-                    units=self.geograph_units,
-                ),
-            }
-        if node_addition_type in ["kdquadrant", "quadrant"]:
-            return {
-                idx: haversine(
-                    node,
-                    self.nodes[idx],
-                    circuity=circuity,
-                    units=self.geograph_units,
-                )
-                for idx in self._get_quadrant_node_indices(node, snap_index)
-            }
-        if not (node_addition_type == "all"):
-            raise ValueError(
-                f"Invalid node addition type provided ({node_addition_type})"
-            )
-        # Get only bounded nodes
-        # Find the only keep nodes that are within the bounding latitude
-        top_lat = node[0] + lat_lon_bound
-        bottom_lat = node[0] - lat_lon_bound
-        top_lon = node[1] + lat_lon_bound
-        bottom_lon = node[1] - lat_lon_bound
-        nodes = {
-            node_idx: node_i
-            for node_idx, node_i in snap_index.list_nodes()
-            if node_i[0] >= bottom_lat
-            and node_i[0] <= top_lat
-            and node_i[1] >= bottom_lon
-            and node_i[1] <= top_lon
-        }
-        if len(nodes) == 0:
-            logger.debug(
-                "No node within %s degrees of %s; the closest node is used",
-                lat_lon_bound,
-                node,
-            )
-            closest_idx = snap_index.closest_idx(point=node)
-            closest_point = self.nodes[closest_idx]
-            return {
-                closest_idx: haversine(
-                    node,
-                    closest_point,
-                    circuity=circuity,
-                    units=self.geograph_units,
-                )
-            }
-        return {
-            node_idx: haversine(
-                node,
-                node_i,
-                circuity=circuity,
-                units=self.geograph_units,
-            )
-            for node_idx, node_i in nodes.items()
-        }
-
     def _format_coordinates(
         self,
         coordinate_path: list[list[int | float]],
@@ -896,14 +779,16 @@ class GeoGraphRouting:
             units=self.geograph_units,
         )
         # Snap the origin and destination to their closest nodes in the graph
-        origin_id = self._get_connected_node_distances(
+        origin_id = get_connected_node_distances(
+            self,
             origin,
             node_addition_type,
             node_addition_circuity,
             node_addition_lat_lon_bound,
             snap_index,
         )
-        destination_id = self._get_connected_node_distances(
+        destination_id = get_connected_node_distances(
+            self,
             destination,
             destination_node_addition_type,
             node_addition_circuity,
@@ -1061,28 +946,6 @@ class GeoGraphRouting:
             del route["path"]
         return route
 
-    def _get_connected_node_distances(
-        self,
-        point: Sequence[float],
-        node_addition_type: str,
-        circuity: float,
-        lat_lon_bound: float,
-        snap_index: "QuerySnapIndex",
-    ) -> dict[int, float]:
-        """Return the distance from a query point to each node that it is
-        connected to, by node id, times `circuity`. These nodes are the nodes of
-        `_get_node_distances`, and the other nodes of their junctions."""
-        return connect_to_nodes_of_junctions(
-            self,
-            self._get_node_distances(
-                node=point,
-                circuity=circuity,
-                node_addition_type=node_addition_type,
-                lat_lon_bound=lat_lon_bound,
-                snap_index=snap_index,
-            ),
-        )
-
     def get_pareto_paths(
         self,
         origin_node: dict[str, float],
@@ -1196,7 +1059,8 @@ class GeoGraphRouting:
         # Each point snaps to its closest node. With turn restrictions, a path may
         # start or end at each node of the junction of this node
         origin_node_distances, destination_node_distances = (
-            self._get_connected_node_distances(
+            get_connected_node_distances(
+                self,
                 point,
                 node_addition_type="closest",
                 circuity=1,
