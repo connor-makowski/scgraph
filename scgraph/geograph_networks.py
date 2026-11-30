@@ -15,8 +15,6 @@ Each method holds its own code. The module also holds these:
   cache directory;
 - `_load_network`, which loads a network of `load_geograph` at once. A lazy geograph
   calls it at its first use.
-- `_list_built_networks`, which reads the networks that `build_geograph` built in the
-  cache. `list_geograph_cache` and `list_buildable_geographs` both call it.
 
 `scgraph.geograph_cache` gives the layout of the cache directory, and the name of a
 file of a released network.
@@ -309,45 +307,6 @@ def _load_network(
     return GeoGraph.load_from_scgraph(
         str(converted), reduce_iterations=reduce_iterations, lazy=False
     )
-
-
-def _list_built_networks(cache_path: Path) -> list[dict]:
-    """Return the rows of kind `built` of `list_geograph_cache`: one row for each
-    network that the cache folder `cache_path` holds. The key `options` holds the
-    options that the header records, or an empty dict when the header has none or
-    cannot be read.
-    """
-    rows = []
-    root = cache_path.joinpath(NETWORKS_FOLDER)
-    for pointer in sorted(
-        root.rglob(CACHE_JSON), key=lambda pointer: pointer.parent
-    ):
-        file = find_cached_file(pointer)
-        if file is None:
-            continue  # not cached
-        name, *folders = pointer.parent.relative_to(root).parts
-        try:
-            header = network_file.get_scgraph_info(file)
-            versions = (
-                header["pipeline"]["version"],
-                header["software"]["scgraph"],
-            )
-            options = header["pipeline"].get("options", {})
-        except (ValueError, KeyError, TypeError, AttributeError):
-            versions, options = (None, None), {}
-        rows.append(
-            {
-                "kind": "built",
-                "name": name,
-                "region": find_build_region(tuple(folders)),
-                "options": options,
-                "file": str(file),
-                "bytes": file.stat().st_size,
-                "pipeline_version": versions[0],
-                "scgraph": versions[1],
-            }
-        )
-    return rows
 
 
 class GeoGraphNetworks:
@@ -695,7 +654,36 @@ class GeoGraphNetworks:
                     "network_release": file.parent.name,
                 }
             )
-        info.extend(_list_built_networks(cache_path))
+        root = cache_path.joinpath(NETWORKS_FOLDER)
+        for pointer in sorted(
+            root.rglob(CACHE_JSON), key=lambda pointer: pointer.parent
+        ):
+            file = find_cached_file(pointer)
+            if file is None:
+                continue  # not cached
+            name, *folders = pointer.parent.relative_to(root).parts
+            try:
+                header = network_file.get_scgraph_info(file)
+                versions = (
+                    header["pipeline"]["version"],
+                    header["software"]["scgraph"],
+                )
+                options = header["pipeline"].get("options", {})
+            except (ValueError, KeyError, TypeError, AttributeError):
+                # A header that cannot be read gives no versions and no options
+                versions, options = (None, None), {}
+            info.append(
+                {
+                    "kind": "built",
+                    "name": name,
+                    "region": find_build_region(tuple(folders)),
+                    "options": options,
+                    "file": str(file),
+                    "bytes": file.stat().st_size,
+                    "pipeline_version": versions[0],
+                    "scgraph": versions[1],
+                }
+            )
         for work in sorted(cache_path.glob(f"{WORK_FOLDER}/*")):
             info.append(
                 {
