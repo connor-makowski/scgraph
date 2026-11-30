@@ -192,6 +192,7 @@ class GeoGraph(
                 - 'm': Meters
                 - 'mi': Miles
                 - 'ft': Feet
+            - Note: A value set on the attribute `geograph_units` after the constructor is not checked: a value that is not one of these units raises a KeyError at the next query
         """
         if isinstance(graph, Graph) or (
             hasattr(graph, "get_shortest_path") and not isinstance(graph, list)
