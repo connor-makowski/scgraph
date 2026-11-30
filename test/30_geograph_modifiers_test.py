@@ -353,26 +353,6 @@ def test_remove_edge_of_a_missing_edge_keeps_the_reduced_graph(graph_class):
     assert graph.reduced_graph is not None
 
 
-_WRONG_POINTS = [
-    {"latitude": 91, "longitude": 0},
-    {"latitude": 0, "longitude": 181},
-    {"latitude": 0},
-    {"latitude": "0", "longitude": 0},
-    [0, 0],
-]
-
-
-@pytest.mark.parametrize("point", _WRONG_POINTS)
-def test_add_coord_node_refuses_a_wrong_point(point):
-    with pytest.raises(ValueError):
-        _fresh().add_coord_node(point)
-
-
-def test_add_coord_edge_refuses_a_wrong_point():
-    with pytest.raises(ValueError, match="destination node latitude"):
-        _fresh().add_coord_edge(_ORIGIN, {"latitude": 91, "longitude": 0})
-
-
 def test_get_multi_path_geojson_refuses_a_wrong_point():
     route = {
         "geograph": _fresh(),

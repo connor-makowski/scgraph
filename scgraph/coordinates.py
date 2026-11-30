@@ -101,14 +101,18 @@ def check_query_point(point: object, role: str) -> None:
         role: What the point is for, such as "origin". The error message names it.
 
     Raises:
-        ValueError: `point` is not a valid point.
+        TypeError: A coordinate of `point` is not a number.
+        ValueError: `point` is not a dict, lacks a coordinate, or has a coordinate
+            out of range.
     """
     if not isinstance(point, dict):
         raise ValueError(f"The {role} must be a dictionary")
     for key, limit in (("latitude", 90), ("longitude", 180)):
-        value = point.get(key)
+        if key not in point:
+            raise ValueError(f"The {role} must have a {key}")
+        value = point[key]
         if not isinstance(value, Real):
-            raise ValueError(f"The {role} must have a {key} that is a number")
+            raise TypeError(f"The {role} {key} must be a number, not {value!r}")
         if not -limit <= value <= limit:
             raise ValueError(
                 f"The {role} {key} must be between {-limit} and {limit}"

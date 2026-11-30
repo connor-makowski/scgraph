@@ -179,6 +179,13 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
     [
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 91}),
         lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
+        lambda geograph: geograph.add_coord_node(
+            coord_dict={"latitude": 0, "longitude": 181}
+        ),
+        lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 0}),
+        lambda geograph: geograph.add_coord_edge(
+            {"latitude": 0, "longitude": 0}, {"latitude": 91, "longitude": 0}
+        ),
         lambda geograph: geograph.add_haversine_edge(
             origin_idx=0, destination_idx=9
         ),
@@ -196,6 +203,13 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
     "call",
     [
         lambda geograph: geograph.get_path_edges([0, 1.0]),
+        # A coordinate is a number
+        lambda geograph: geograph.add_coord_node(
+            coord_dict={"latitude": "0", "longitude": 0}
+        ),
+        lambda geograph: geograph.add_coord_edge(
+            {"latitude": 0, "longitude": "0"}, {"latitude": 0, "longitude": 1}
+        ),
         # A set has no order: it is not a path
         lambda geograph: geograph.get_path_edges({0, 1}),
         lambda geograph: geograph.get_path_edges(bytearray([0, 1])),
