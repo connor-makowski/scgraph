@@ -323,9 +323,7 @@ class GraphAlgorithms:
         - None
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
 
         # Variable Initialization
         graph = self.search_graph
@@ -407,9 +405,7 @@ class GraphAlgorithms:
         - None
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
 
         graph = self.search_graph
         inverse_graph = self.search_inverse_graph
@@ -593,9 +589,7 @@ class GraphAlgorithms:
             - Default: None
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         graph = self.search_graph
 
         max_edge_weight = self._get_max_edge_weight(max_edge_weight)
@@ -721,14 +715,12 @@ class GraphAlgorithms:
             - Default: None
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         # A node at an infinite distance has no bucket. On a reduced graph, a
         # boundary node gets this distance when its path to the node of the query
         # takes an edge whose weight is infinite.
         origin_dict = {
-            oid: odist
-            for oid, odist in normalize_node_input(origin_id).items()
-            if isfinite(odist)
+            oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
         }
         dest_dict = {
             did: ddist
@@ -919,9 +911,7 @@ class GraphAlgorithms:
             - Default: None (Then set to the number of nodes in the graph)
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         graph = self.search_graph
 
         # Variable Initialization
@@ -1003,9 +993,7 @@ class GraphAlgorithms:
                 destination_id=destination_id,
             )
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
 
         # Variable Initialization
         graph = self.search_graph
@@ -1165,9 +1153,7 @@ class GraphAlgorithms:
         - None
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         graph = self.search_graph
 
         # Variable Initialization

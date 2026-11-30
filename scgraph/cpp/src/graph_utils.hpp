@@ -44,6 +44,10 @@ std::vector<std::pair<int, double>> get_node_entries(const NodeIdVariant& node_i
 // one of the node_count nodes of a graph. name names the node in the message, such as
 // "Origin node". The pure-Python twin is check_node_id in graph_utils.py.
 void check_node_id(int node_id, int node_count, const std::string& name);
+// Checks an origin or a destination of a search, as check_node_input in graph_utils.py does,
+// and returns its entries as get_node_entries does. name is "Origin" or "Destination".
+std::vector<std::pair<int, double>> check_node_input(const NodeIdVariant& node_input, int node_count,
+                                                     const std::string& name);
 
 class GraphUtils {
 private:

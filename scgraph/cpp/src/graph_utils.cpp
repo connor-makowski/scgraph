@@ -40,22 +40,25 @@ std::unordered_map<int, double> GraphUtils::get_adjacency_dict(int idx) const {
     return result;
 }
 
+std::vector<std::pair<int, double>> check_node_input(const NodeIdVariant& node_input, int node_count,
+                                                     const std::string& name) {
+    auto entries = get_node_entries(node_input);
+    if (entries.empty()) {
+        throw std::invalid_argument(name + " must not be empty");
+    }
+    const std::string node_name = name + " node";
+    for (const auto& [node, dist] : entries) {
+        check_node_id(node, node_count, node_name);
+        if (!(dist >= 0.0)) {
+            throw std::invalid_argument(name + " distance for node (" + std::to_string(node) + ") must be a non-negative number");
+        }
+    }
+    return entries;
+}
+
 void GraphUtils::input_check(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) const {
-    auto validate_variant = [this](const NodeIdVariant& v, const std::string& name) {
-        auto entries = get_node_entries(v);
-        if (entries.empty()) {
-            throw std::invalid_argument(name + " must not be empty");
-        }
-        const std::string node_name = name + " node";
-        for (const auto& [node, dist] : entries) {
-            check_node_id(node, size(), node_name);
-            if (!(dist >= 0.0)) {
-                throw std::invalid_argument(name + " distance for node (" + std::to_string(node) + ") must be a non-negative number");
-            }
-        }
-    };
-    validate_variant(origin_id, "Origin");
-    validate_variant(destination_id, "Destination");
+    check_node_input(origin_id, size(), "Origin");
+    check_node_input(destination_id, size(), "Destination");
 }
 
 std::vector<int> GraphUtils::reconstruct_path(int destination_id, const std::vector<int>& predecessor) const {

@@ -412,8 +412,9 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
 }
 
 GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
-    auto origin_entries = get_node_entries(origin_id);
-    auto dest_entries = get_node_entries(destination_id);
+    const int node_count = static_cast<int>(original_graph.size());
+    auto origin_entries = check_node_input(origin_id, node_count, "Origin");
+    auto dest_entries = check_node_input(destination_id, node_count, "Destination");
 
     std::unordered_map<int, double> f_access, b_access;
 

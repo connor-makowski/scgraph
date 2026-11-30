@@ -254,6 +254,16 @@ def test_a_search_refuses_a_node_that_is_not_in_the_graph(
         getattr(graph, algorithm)(origin_id, destination_id)
 
 
+def test_a_ch_query_refuses_a_node_that_is_not_in_the_graph(ch_class):
+    with pytest.raises(ValueError, match="is not in this graph"):
+        ch_class(_GRAPH).get_shortest_path(0, 99)
+
+
+def test_a_tnr_query_refuses_a_node_that_is_not_in_the_graph(tnr_class):
+    with pytest.raises(ValueError, match="is not in this graph"):
+        tnr_class(_GRAPH).get_shortest_path(-1, 2)
+
+
 # An origin is a node id, a set of node ids, or a dict of node ids and start
 # distances. A dict is never read as the set of its node ids.
 @pytest.mark.parametrize("origin_id", [1.5, [0], {"a": 1.0}, {0: "x"}])

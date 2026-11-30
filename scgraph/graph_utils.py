@@ -76,14 +76,20 @@ def check_number(value: object, name: str) -> None:
         raise ValueError(f"{name} must not be NaN")
 
 
-def check_node_input(node_input: object, node_count: int, name: str) -> None:
-    """Check an origin or a destination of a search.
+def check_node_input(
+    node_input: object, node_count: int, name: str
+) -> dict[int, float]:
+    """Check an origin or a destination of a search, and read it.
 
     Args:
         node_input: A node id, a set of node ids, or a dict of node ids and
             start distances.
         node_count: The number of nodes of the graph.
         name: "Origin" or "Destination", for the message.
+
+    Returns:
+        The start distance of each node id, as floats. The distance of a node id
+        or of a set is 0.0.
 
     Raises:
         TypeError: `node_input`, a node id or a distance has a wrong type.
@@ -92,23 +98,27 @@ def check_node_input(node_input: object, node_count: int, name: str) -> None:
         ValueError: A node id is not in the graph, the set or the dict is
             empty, or a distance is negative or NaN.
     """
+    node_name = f"{name} node"
     if isinstance(node_input, set):
         if len(node_input) == 0:
             raise ValueError(f"{name} set cannot be empty")
-        for oid in node_input:
-            check_node_id(oid, node_count, f"{name} node")
-    elif isinstance(node_input, dict):
+        return {
+            check_node_id(oid, node_count, node_name): 0.0 for oid in node_input
+        }
+    if isinstance(node_input, dict):
         if len(node_input) == 0:
             raise ValueError(f"{name} dictionary cannot be empty")
+        start_distances = {}
         for oid, dist in node_input.items():
-            check_node_id(oid, node_count, f"{name} node")
+            oid = check_node_id(oid, node_count, node_name)
             check_number(dist, f"{name} distance for node ({oid})")
             if dist < 0:
                 raise ValueError(
                     f"{name} distance for node ({oid}) must be a non-negative number"
                 )
-    else:
-        check_node_id(node_input, node_count, f"{name} node")
+            start_distances[oid] = float(dist)
+        return start_distances
+    return {check_node_id(node_input, node_count, node_name): 0.0}
 
 
 class GraphUtils:
@@ -188,7 +198,7 @@ class GraphUtils:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-    ) -> None:
+    ) -> tuple[dict[int, float], dict[int, float]]:
         """
         Function:
 
@@ -204,12 +214,14 @@ class GraphUtils:
             - Type: int | set[int] | dict[int, int | float]
             - What: The id(s) of the destination node(s) (with optional exit distances) from the graph dictionary to end the shortest path at
 
-        Optional Arguments:
+        Returns:
 
-        - None
+        - The origin and the destination, each as a dict of node ids and distances
         """
-        check_node_input(origin_id, len(self.graph), "Origin")
-        check_node_input(destination_id, len(self.graph), "Destination")
+        return (
+            check_node_input(origin_id, len(self.graph), "Origin"),
+            check_node_input(destination_id, len(self.graph), "Destination"),
+        )
 
     def get_path_weight(self, path: list[int]) -> int | float:
         """
