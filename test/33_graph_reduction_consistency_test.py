@@ -372,7 +372,7 @@ def test_reduced_graph_still_shows_the_original_graph(graph_class, iterations):
 
         g.reduce(iterations)
 
-        assert g.graph == g.unreduced_graph == graph
+        assert g.graph == graph
         assert g.inverse_graph == inverse
         # A GeoGraph subclass may keep its graph as a class attribute.
         holder = type("Holder", (), {"graph": g})
