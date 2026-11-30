@@ -41,11 +41,12 @@ private:
                                 const NodeIdVariant& origin_id) const;
 
 public:
-    // Edges stored by origin (CSR), each node with its edges in the order a search visits them
-    Graph(std::vector<int32_t> node_first_edge_ids, std::vector<int32_t> edge_destination_node_ids,
-          std::vector<double> weights, bool validate = false);
-    // Replace the adjacency with edges stored by origin (CSR), as in a .scgraph file: read in
-    // place if an owner keeps them alive, else copied
+    // A graph without nodes: load_csr gives it its edges
+    Graph() = default;
+    // Replace the adjacency with edges stored by origin (CSR), as in a .scgraph file, each
+    // node with its edges in the order a search visits them. The edges are read in place if an
+    // owner keeps them alive, else copied. Throws std::invalid_argument for arrays that are not
+    // edges by origin, or an edge to a node outside the graph
     void load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_destination_node_ids, const double* weights, int n, int64_t m,
                   std::shared_ptr<const void> owner = nullptr);
 

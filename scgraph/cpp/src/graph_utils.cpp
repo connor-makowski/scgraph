@@ -172,10 +172,6 @@ void GraphUtils::validate(bool check_symmetry, bool check_connected) {
     }
     for (size_t origin_id = 0; origin_id < len_graph; ++origin_id) {
         for (const auto& [dest_id, distance] : graph[origin_id]) {
-            if (dest_id < 0 || dest_id >= static_cast<int>(len_graph)) {
-                throw std::invalid_argument("Destination id " + std::to_string(dest_id) +
-                    " at origin " + std::to_string(origin_id) + " is invalid");
-            }
             // A NaN distance fails this test too.
             if (!(distance >= 0)) {
                 throw std::invalid_argument("Distance must be non-negative at origin " +

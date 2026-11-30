@@ -8,31 +8,6 @@
 #include "graph.hpp"
 #include "bmssp.hpp"
 
-// Constructor
-Graph::Graph(std::vector<int32_t> node_first_edge_ids, std::vector<int32_t> edge_destination_node_ids,
-             std::vector<double> weights, bool validate) {
-    const int n = (int)node_first_edge_ids.size() - 1;
-    for (int i = 0; i < n; ++i) {
-        for (int32_t j = node_first_edge_ids[i]; j < node_first_edge_ids[i + 1]; ++j) {
-            // An edge to a node outside the graph would be indexed out of bounds
-            // by every algorithm (undefined behaviour, a crash in reduce()). It raises
-            // the type that validate() raises for this graph. With validate=True,
-            // validate() reports it with its own message.
-            const int node = edge_destination_node_ids[j];
-            if (!validate && (node < 0 || node >= n)) {
-                throw std::invalid_argument(
-                    "Destination id " + std::to_string(node) + " at origin " +
-                    std::to_string(i) + " is not in the graph");
-            }
-        }
-    }
-    this->set_graph(CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights)));
-    this->reset_cache();
-    if (validate) {
-        this->validate();
-    }
-}
-
 void Graph::load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_destination_node_ids, const double* weights, int n, int64_t m,
                      std::shared_ptr<const void> owner) {
     if (n < 0 || node_first_edge_ids[0] != 0 || node_first_edge_ids[n] != m) {

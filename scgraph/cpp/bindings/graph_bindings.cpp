@@ -157,7 +157,7 @@ static std::unique_ptr<Graph> csr_graph(Int32Array node_first_edge_ids, Int32Arr
     }
     std::shared_ptr<const void> owner =
         std::make_shared<std::tuple<Int32Array, Int32Array, DoubleArray>>(node_first_edge_ids, edge_destination_node_ids, weights);
-    auto graph = std::make_unique<Graph>(std::vector<int32_t>{0}, std::vector<int32_t>{}, std::vector<double>{});
+    auto graph = std::make_unique<Graph>();
     graph->load_csr(node_first_edge_ids.data(), edge_destination_node_ids.data(), weights.data(),
                     (int)node_first_edge_ids.shape(0) - 1, (int64_t)edge_destination_node_ids.shape(0), owner);
     return graph;
@@ -393,14 +393,25 @@ NB_MODULE(cpp, m) {
     nb::class_<Graph>(m, "Graph")
         // Constructor
         .def("__init__", [](Graph* self, nb::handle graph, bool validate) {
-            std::vector<int32_t> node_first_edge_ids{0}, edge_destination_node_ids;
-            std::vector<double> weights;
+            // The graph reads these arrays in place and keeps them alive
+            auto arrays = std::make_shared<std::tuple<std::vector<int32_t>, std::vector<int32_t>, std::vector<double>>>();
+            auto& [node_first_edge_ids, edge_destination_node_ids, weights] = *arrays;
+            node_first_edge_ids.push_back(0);
             for (nb::handle row : graph) {
                 read_row(row, edge_destination_node_ids, weights);
                 if (edge_destination_node_ids.size() > INT32_MAX) throw std::length_error("a graph holds at most 2^31 - 1 edges");
                 node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
             }
-            new (self) Graph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights), validate);
+            new (self) Graph();
+            try {
+                self->load_csr(node_first_edge_ids.data(), edge_destination_node_ids.data(), weights.data(),
+                               static_cast<int>(node_first_edge_ids.size()) - 1,
+                               static_cast<int64_t>(edge_destination_node_ids.size()), arrays);
+                if (validate) self->validate();
+            } catch (...) {
+                self->~Graph();
+                throw;
+            }
         }, nb::arg("graph"), nb::arg("validate") = false,
              "Initialize a Graph object with adjacency list representation")
 
