@@ -354,6 +354,7 @@ def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
 @pytest.mark.parametrize(
     "wrong_argument",
     [
+        {"metrics": ["hours"]},
         {"metrics": ["hours", "hours"]},
         {"max_paths": 0},
         {"dominance_tolerance": -1},
