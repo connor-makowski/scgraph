@@ -212,8 +212,8 @@ def build(
     pieces = build_way_pieces(
         step1_osm_sources.get_source(files["osm"]),
         {
-            "rail": {"ways": select_rail_with_class},
-            "road": {"ways": select_main_roads_with_class},
+            "rail": select_rail_with_class,
+            "road": select_main_roads_with_class,
         },
         ("railway", "highway", "route"),
         max_km_between_nodes,

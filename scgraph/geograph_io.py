@@ -718,7 +718,7 @@ class GeoGraphIO:
         # are kept as they are.
         pieces = build_way_pieces(
             filename,
-            {"ways": {"ways": select}},
+            {"ways": select},
             tag_keys,
             inf if max_km_between_nodes is None else max_km_between_nodes,
             optional_modes=("ways",),

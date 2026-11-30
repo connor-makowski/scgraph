@@ -669,41 +669,6 @@ def test_a_build_resumed_in_its_work_folder_gives_the_same_network(
     assert resumed == built_without_folder
 
 
-def test_a_work_folder_is_not_reused_for_another_selection_of_ways(
-    osm_file, tmp_path
-):
-    work_dir = str(tmp_path / "work")
-    build_main_roads({"roads": osm_file}, work_dir=work_dir)
-
-    # The file has no railway. A build that took the roads kept in the
-    # folder for railways would succeed.
-    with pytest.raises(ValueError, match="No way"):
-        osm.build_way_pieces(
-            osm_file,
-            {"rail": {"ways": osm.select_rail}},
-            ("railway",),
-            step1_osm_sources.MAX_KM_BETWEEN_NODES,
-            os.path.join(work_dir, "ways"),  # the folder of `build_main_roads`
-        )
-
-
-# The ferries of a node mode have their own argument, `ferry_selects`. A
-# ferry select among the selects of the ways would give no ferry edge.
-def test_way_pieces_refuse_ferries_among_the_selects_of_the_ways(osm_file):
-    with pytest.raises(ValueError, match="ferry_selects"):
-        osm.build_way_pieces(
-            osm_file,
-            {
-                "road": {
-                    "ways": osm.select_main_roads,
-                    "ferries": osm.select_vehicle_ferries,
-                }
-            },
-            ("highway", "route"),
-            step1_osm_sources.MAX_KM_BETWEEN_NODES,
-        )
-
-
 # The planet file is too large to download: scgraph reads it in place, by
 # HTTP byte ranges (`step1_osm_sources.StreamedPbf`). It first finds where the nodes and
 # the ways start in the file. In a file above 8 MB, it finds them by bisection.

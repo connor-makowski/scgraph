@@ -1228,7 +1228,7 @@ def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
     strait_file.write_bytes(_FILES["/strait.osm"])
     pieces = osm.build_way_pieces(
         str(strait_file),
-        {"road": {"ways": osm.select_main_roads_with_class}},
+        {"road": osm.select_main_roads_with_class},
         ("highway", "route"),
         max_km_between_nodes=2,
         ferry_selects={"road": osm.select_vehicle_ferries_with_class},
