@@ -663,10 +663,12 @@ class GeoGraphIO:
             raise ValueError(
                 "tag_keys is read with select only: remove tag_keys, or give select"
             )
-        if select is None and classes is not None:
+        if select is None:
             # A wrong name is refused now, and not at the first use of a lazy load.
             # The names are read once, here, so `classes` may be an iterator.
-            classes, _ = resolve_classes(classes)
+            class_names, edge_mode = resolve_classes(classes)
+            if classes is not None:
+                classes = class_names
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osm(
@@ -691,7 +693,6 @@ class GeoGraphIO:
         from scgraph.turn_restrictions import list_forbidden_turns
 
         if select is None:
-            class_names, edge_mode = resolve_classes(classes)
             geograph_classes = [
                 {"name": name, "edge_mode": edge_mode} for name in class_names
             ]
