@@ -336,19 +336,7 @@ def test_a_built_network_is_a_folder_with_cache_json_and_the_file_it_names(
     assert tag.startswith("Signature: 8a477f597d28d172789f06886806bc55")
 
 
-def test_list_buildable_geographs_tells_which_networks_are_in_the_cache(
-    tmp_path, sea_lanes_are_the_local_lines
-):
-    GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
-
-    listing = {
-        n["name"]: n for n in GeoGraph.list_buildable_geographs(tmp_path)
-    }
-    assert listing["eurostat_sea_lanes"]["cached"]
-    assert not listing["osm_world_multimodal"]["cached"]
-
-
-def test_list_buildable_geographs_does_not_count_a_network_without_its_file(
+def test_list_geograph_cache_does_not_count_a_network_without_its_file(
     tmp_path, sea_lanes_are_the_local_lines
 ):
     built_file = Path(
@@ -358,10 +346,7 @@ def test_list_buildable_geographs_does_not_count_a_network_without_its_file(
     )
     built_file.unlink()
 
-    listing = {
-        n["name"]: n for n in GeoGraph.list_buildable_geographs(tmp_path)
-    }
-    assert not listing["eurostat_sea_lanes"]["cached"]
+    assert GeoGraph.list_geograph_cache(cache_dir=tmp_path) == []
 
 
 def _cut_short(file):
@@ -1064,10 +1049,8 @@ def test_build_geograph_calls_the_download_hook_of_a_source(tmp_path):
     assert (record["bytes"], record["md5"]) == (10**11, "0" * 32)
 
 
-def test_list_buildable_geographs_matches_the_names_build_geograph_takes(
-    tmp_path,
-):
-    listing = GeoGraph.list_buildable_geographs(str(tmp_path))
+def test_list_buildable_geographs_matches_the_names_build_geograph_takes():
+    listing = GeoGraph.list_buildable_geographs()
     names = [n["name"] for n in listing]
     annotation = typing.get_type_hints(GeoGraph.build_geograph)["name"]
     literal = typing.get_args(annotation)[0]  # Literal[...] | None
@@ -1416,19 +1399,8 @@ def test_a_built_network_records_its_options(source, tmp_path):
     assert cached["options"] == options
 
 
-def test_list_buildable_geographs_gives_the_options_of_a_network_and_of_its_builds(
-    source, tmp_path
-):
-    pytest.importorskip("osmium")
-    options = _strait_options(source, ["trunk"])
-    GeoGraph.build_geograph(
-        "osm_extract_ways", options=options, cache_dir=tmp_path
-    )
-
-    rows = {
-        row["name"]: row
-        for row in GeoGraph.list_buildable_geographs(cache_dir=tmp_path)
-    }
+def test_list_buildable_geographs_gives_the_options_of_a_network():
+    rows = {row["name"]: row for row in GeoGraph.list_buildable_geographs()}
     row = rows["osm_extract_ways"]
 
     assert row["required_options"] == ["url"]
@@ -1436,7 +1408,6 @@ def test_list_buildable_geographs_gives_the_options_of_a_network_and_of_its_buil
         "classes": None,
         "load_turn_restrictions": True,
     }
-    assert row["cached_builds"] == [{"region": None, "options": options}]
     # `osm_region_multimodal` declares no option
     assert rows["osm_region_multimodal"]["option_defaults"] == {}
 

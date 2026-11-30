@@ -114,15 +114,13 @@ def test_cache_dir_argument_wins_over_scgraph_cache_dir(
 
 
 # A built network is a folder whose cache.json names a file that exists.
-def test_list_buildable_geographs_looks_in_scgraph_cache_dir(
-    environment_cache,
-):
+def test_list_geograph_cache_looks_in_scgraph_cache_dir(environment_cache):
     built = environment_cache / "networks" / "eurostat_sea_lanes"
     built.mkdir(parents=True)
     (built / "cache.json").write_text('{"file": "built.scgraph"}')
     (built / "built.scgraph").write_bytes(b"")
-    listing = {n["name"]: n for n in GeoGraph.list_buildable_geographs()}
-    assert listing["eurostat_sea_lanes"]["cached"]
+    (row,) = GeoGraph.list_geograph_cache()
+    assert row["name"] == "eurostat_sea_lanes"
 
 
 def test_clear_geograph_cache_clears_only_the_cache_of_scgraph_cache_dir(

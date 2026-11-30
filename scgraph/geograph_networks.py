@@ -428,12 +428,10 @@ def _list_built_networks(cache_path: Path) -> list[dict]:
     return rows
 
 
-def list_buildable_networks(
-    cache_dir: str | os.PathLike | None = None,
-) -> list[dict]:
+def list_buildable_networks() -> list[dict]:
     """List the networks that `GeoGraph.build_geograph` builds.
 
-    The docstring of `GeoGraph.list_buildable_geographs` gives the arguments and the result.
+    The docstring of `GeoGraph.list_buildable_geographs` gives the result.
     """
     from scgraph.pipelines.network_builder import (
         find_pipeline_options,
@@ -441,13 +439,11 @@ def list_buildable_networks(
         join_source_values,
     )
 
-    built_networks = _list_built_networks(resolve_cache_dir(cache_dir))
     listing = []
     for name in BUILDABLE_NETWORKS:
         network = importlib.import_module(f"scgraph.pipelines.{name}")
         needs_region = "region" in find_url_names(network)
         required_options, option_defaults = find_pipeline_options(network)
-        built = [row for row in built_networks if row["name"] == name]
         listing.append(
             {
                 "name": name,
@@ -459,11 +455,6 @@ def list_buildable_networks(
                 "needs_region": needs_region,
                 "required_options": required_options,
                 "option_defaults": option_defaults,
-                "cached": bool(built),
-                "cached_builds": [
-                    {"region": row["region"], "options": row["options"]}
-                    for row in built
-                ],
             }
         )
     return listing
@@ -955,7 +946,7 @@ class GeoGraphNetworks:
         - These networks are not the files that `load_geograph` returns: their node numbers differ, and the road and rail networks have more nodes, which the reduction at the load hides from a search
         - The network file's header says what built it (pipeline, sources and the time their data is up to, software): `GeoGraph.get_scgraph_info(file)` reads it
         - The cache keeps one network for each name, region and set of `options`
-        - `GeoGraph.list_buildable_geographs()` lists the networks, their options, who to credit and what is already in the cache
+        - `GeoGraph.list_buildable_geographs()` lists the networks, their options and who to credit
 
         Required Arguments: one of `name` and `pipeline`
 
@@ -1039,21 +1030,13 @@ class GeoGraphNetworks:
         )
 
     @staticmethod
-    def list_buildable_geographs(
-        cache_dir: str | os.PathLike | None = None,
-    ) -> list[dict]:
+    def list_buildable_geographs() -> list[dict]:
         """
         Function:
 
         - List the networks that `build_geograph` builds from their online sources, without any network request
         - Unlike `list_geographs`, which lists the published files that `load_geograph` returns
-
-        Optional Arguments:
-
-        - `cache_dir`
-            - Type: str | None
-            - What: Path to the local cache directory to check for built networks
-            - Default: None: the `SCGRAPH_CACHE_DIR` environment variable if set, else the platform's cache directory (as in `load_geograph`)
+        - `list_geograph_cache` lists the builds that the cache already holds, with their options
 
         Returns:
 
@@ -1065,7 +1048,5 @@ class GeoGraphNetworks:
             - `needs_region`: bool — whether `build_geograph` needs a `region`
             - `required_options`: list[str] — the options that `build_geograph` needs for this network
             - `option_defaults`: dict — the default of each option that a caller may give
-            - `cached`: bool — whether a build is already in the cache
-            - `cached_builds`: list[dict] — one dict `{"region", "options"}` for each build in the cache: its region, or None, and its options, or an empty dict
         """
-        return list_buildable_networks(cache_dir=cache_dir)
+        return list_buildable_networks()

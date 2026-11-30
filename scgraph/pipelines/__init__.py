@@ -270,7 +270,8 @@ download. A pipeline checks the values in one of two places:
 The cache keeps one network for each set of options, in a folder of its own
 (`scgraph.geograph_cache.get_build_folder`). An option with its default value counts
 as an option that is not given. The header of the network file records the options.
-`GeoGraph.list_buildable_geographs` gives the options of each network.
+`GeoGraph.list_buildable_geographs` gives the options of each network, and
+`GeoGraph.list_geograph_cache` gives the options of each build in the cache.
 
 A value is a JSON value: a string, a number, a boolean, None, a list or a dict. A
 tuple counts as a list. Two lists with the same values in another order are two sets

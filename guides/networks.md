@@ -151,11 +151,10 @@ monaco_streets = GeoGraph.build_geograph(
     },
 )
 
-# What can be built, with which options, who to credit, and what is already in the cache
+# What can be built, with which options, and who to credit
 GeoGraph.list_buildable_geographs()
 # [{"name": "eurostat_sea_lanes", "description": "...", "credit": "...", "license": "EUPL-1.2",
-#   "needs_region": False, "required_options": [], "option_defaults": {},
-#   "cached": False, "cached_builds": []}, ...]
+#   "needs_region": False, "required_options": [], "option_defaults": {}}, ...]
 ```
 
 Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring describes the network, its rules and its limits. The **class** of an edge is its category in the source, such as `motorway`, `ferry`, `rail_main`, `suez` or `flight`.
@@ -169,7 +168,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 
 **The region.** The region of `osm_region_multimodal` is the path of a [Geofabrik extract](https://download.geofabrik.de) in its download URL: `europe/luxembourg`, `europe/france/bretagne`, `north-america/us/texas`. Geofabrik lists [all its extracts](https://download.geofabrik.de/index-v1-nogeom.json) in a JSON file. A region that Geofabrik does not have raises a `ValueError` before the download of the extract.
 
-**The options.** An **option** is a choice of the caller that changes the network. `osm_extract_ways` has three: `url`, the address of its extract, which it needs; `classes`, the names of the classes of the ways to keep, as in `load_from_osm`; and `load_turn_restrictions`. `list_buildable_geographs()` gives the options of each network, and the builds that the cache holds with their options.
+**The options.** An **option** is a choice of the caller that changes the network. `osm_extract_ways` has three: `url`, the address of its extract, which it needs; `classes`, the names of the classes of the ways to keep, as in `load_from_osm`; and `load_turn_restrictions`. `list_buildable_geographs()` gives the options of each network, and `list_geograph_cache()` gives the builds that the cache holds with their options.
 
 - The cache keeps one network for each set of options, so two lists of classes give two networks. The same classes in another order are the same options. An option with its default value counts as an option that is not given.
 - The address of any server works. It must end with `.osm.pbf`, `.osm` or `.osm.bz2`.
