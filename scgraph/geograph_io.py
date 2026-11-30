@@ -768,6 +768,7 @@ class GeoGraphIO:
         geograph = GeoGraph._build_from_edge_arrays(
             edge_arrays,
             arrays.get("edge_class_ids"),
+            edge_is_bridge_or_tunnel=arrays.get("edge_is_bridge_or_tunnel"),
             graph=Graph.from_edge_arrays(*edge_arrays, copy=False),
             nodes=array_views.NodePoints(arrays["node_points"]),
             intermediate_nodes=(

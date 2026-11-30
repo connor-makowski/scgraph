@@ -167,7 +167,7 @@ The reverse edge of an edge climbs what the edge descends. An off-graph leg clim
 **The limits.**
 
 - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
-- A bridge gets the elevations of the ground under it, and a tunnel those of the ground above it.
+- A bridge or a tunnel gets the elevations of its two ends only, when `load_from_osm` built the network in this session, or when the option `elevation` of `osm_extract_ways` created the metrics. A network file does not keep which edges are bridges. So on a network loaded from a file, `create_elevation_metrics` gives a bridge the elevations of the ground under it, and a tunnel those of the ground above it.
 - A grid of 30 m misses a climb that is shorter than the grid step.
 - An edit of the network removes the two metrics, as it removes every metric. Call `create_elevation_metrics` again: it reads the tiles from the cache.
 

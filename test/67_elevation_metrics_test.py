@@ -114,3 +114,25 @@ def test_a_ferry_climbs_nothing(tmp_path):
     )
     ferry.create_elevation_metrics(cache_dir=tmp_path)
     assert _metric_weights(ferry) == {(0, 1): (0, 0), (1, 0): (0, 0)}
+
+
+def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path):
+    pytest.importorskip("osmium")
+    # A valley at 0 m in the columns 4 to 6, and ground at 100 m elsewhere
+    valley = [[0 if 4 <= column <= 6 else 100 for column in range(11)]] * 11
+    write_elevation_tile(tmp_path, "N00E000", valley)
+    # A primary road on a bridge, from 0.2 E to 0.8 E, over the valley
+    osm_file = tmp_path / "bridge.osm"
+    osm_file.write_text(
+        '<osm version="0.6">'
+        '<node id="1" version="1" lat="0.5" lon="0.2"/>'
+        '<node id="2" version="1" lat="0.5" lon="0.8"/>'
+        '<way id="1" version="1"><nd ref="1"/><nd ref="2"/>'
+        '<tag k="highway" v="primary"/><tag k="bridge" v="yes"/></way>'
+        "</osm>"
+    )
+    bridge = GeoGraph.load_from_osm(osm_file, classes=["primary"])
+    bridge.create_elevation_metrics(cache_dir=tmp_path)
+    # Both ends are at 100 m. The ground under the bridge falls 100 m and
+    # climbs 100 m, but the bridge does not follow it.
+    assert _metric_weights(bridge) == {(0, 1): (0, 0), (1, 0): (0, 0)}

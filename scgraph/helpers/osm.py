@@ -547,6 +547,11 @@ def _select_ways(osmium, source, selects, tag_keys, *filters, class_names=()):
                     break
 
 
+def _is_bridge_or_tunnel(tags):
+    """Return True when the tag `bridge` or `tunnel` has a value other than `no`."""
+    return tags.get("bridge", "no") != "no" or tags.get("tunnel", "no") != "no"
+
+
 def _read_sorted_ids(filename):
     """Return the sorted ids that a file of the work folder holds, 8 bytes each."""
     ids = array("q")
@@ -564,7 +569,9 @@ def locate_ways(
 ) -> tuple[
     dict[str, SortedIds],
     Iterator[
-        tuple[str, str, int, str | None, list[tuple[int, list[float]]], int]
+        tuple[
+            str, str, int, str | None, list[tuple[int, list[float]]], int, bool
+        ]
     ],
 ]:
     """Locate the ways of `source` that the select functions keep.
@@ -599,12 +606,12 @@ def locate_ways(
         `(junctions, polylines)`. `junctions[mode]` holds the OSM ids of the nodes
         where kept ways of the node mode `mode` meet, or where one of them crosses
         itself. `id in junctions[mode]` tests one id. `polylines` is a generator of
-        `(node mode, kind, direction, class_name, vertices, way_id)`. `class_name` is
-        the class that the select function gave to the way, or None. `vertices` is a
-        list of `(id, [latitude, longitude])`. The pair `(direction, vertices)` is a
-        polyline, in the form that `cut_polylines` takes. `way_id` is the id of the
-        way in the file. A way is split where one of its nodes is missing from the
-        file.
+        `(node mode, kind, direction, class_name, vertices, way_id, flag)`.
+        `class_name` is the class that the select function gave to the way, or None.
+        `vertices` is a list of `(id, [latitude, longitude])`. The pair `(direction,
+        vertices)` is a polyline, in the form that `cut_polylines` takes. `way_id` is
+        the id of the way in the file. `flag` is true for a way on a bridge or in a
+        tunnel. A way is split where one of its nodes is missing from the file.
 
     Memory: 8 bytes for each node of each kept way while pass 1 sorts them, then 8
     bytes for each node id that pass 2 looks for, 16 bytes for each node position in
@@ -712,8 +719,9 @@ def locate_ways(
                 locations,
                 class_names=class_names,
             ):
+                flag = _is_bridge_or_tunnel(way.tags)
                 for piece in _split_at_unlocated_nodes(way.nodes):
-                    yield mode, kind, direction, class_name, piece, way.id
+                    yield mode, kind, direction, class_name, piece, way.id, flag
 
     return junctions, polylines(osmium.NodeLocationsForWays(store))
 
@@ -827,13 +835,14 @@ def build_way_pieces(
             mode: PieceArrays(shape_tolerance_meters, pieces_dirs[mode])
             for mode in selects
         }
-        # The ferries of each node mode, by the id of their class
+        # The ferries of each node mode, by the id of their class and by
+        # whether they are on a bridge or in a tunnel
         ferries = {mode: defaultdict(list) for mode in selects}
-        for mode, kind, direction, class_name, vertices, way_id in ways:
+        for mode, kind, direction, class_name, vertices, way_id, flag in ways:
             # A way without a class has no row
             class_id = class_ids.get(class_name)
             if kind == "ferries":
-                ferries[mode][class_id].append((direction, vertices))
+                ferries[mode][class_id, flag].append((direction, vertices))
                 continue
             vertex_points = dict(vertices)
             for origin_id, destination_id, km, way, shape in cut_polylines(
@@ -849,6 +858,7 @@ def build_way_pieces(
                     shape,
                     class_id,
                     way_id,
+                    flag,
                 )
         for mode_pieces in pieces.values():
             mode_pieces.flush()
@@ -874,12 +884,12 @@ def build_way_pieces(
             near = NearNodes(latitudes, longitudes)
             # The ferries of one class give the edges of that class
             edges = []
-            for class_id, polylines in ferries[mode].items():
+            for (class_id, flag), polylines in ferries[mode].items():
                 rows, ends, shapes, _, _ = build_graph_from_polylines(
                     polylines, junctions[mode], math.inf
                 )
                 edges += (
-                    (*edge, class_id)
+                    (*edge, class_id, flag)
                     for edge in build_ferry_edges(
                         rows,
                         ends,
@@ -887,7 +897,7 @@ def build_way_pieces(
                         partial(near.find_closest, km=FERRY_END_KM),
                     )
                 )
-            for u, v, km, shape, class_id in edges:
+            for u, v, km, shape, class_id, flag in edges:
                 road = [
                     [
                         decode_coordinate(latitudes[w]),
@@ -897,7 +907,9 @@ def build_way_pieces(
                 ]
                 end_ids = ids[u % 2][u // 2], ids[v % 2][v // 2]
                 # A ferry edge joins two road nodes: it is the piece of no way
-                mode_pieces.append(*end_ids, km, 1, road, shape, class_id, 0)
+                mode_pieces.append(
+                    *end_ids, km, 1, road, shape, class_id, 0, flag
+                )
             mode_pieces.flush()
             counts["edges"] = len(edges)
     if work_dir:

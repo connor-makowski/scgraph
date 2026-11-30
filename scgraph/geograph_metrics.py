@@ -515,7 +515,7 @@ class GeoGraphMetrics:
         - The two metrics replace the metrics of the same names. An edit of the network removes them, as it removes every metric (see `add_edge`)
         - An off-graph leg climbs nothing: its weight is 0 in both metrics
         - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: its weight is 0 in both metrics, because the tiles give the sea floor under a ship. A geograph without classes reads the tiles for every edge
-        - A bridge gets the elevations of the ground under it, and a tunnel those of the ground above it
+        - A bridge or a tunnel gets the elevations of its two ends only, when `load_from_osm` built the geograph in this session. The option `elevation` of `osm_extract_ways` uses this rule. A network file does not keep which edges are bridges, and an edit drops this knowledge. So on a geograph loaded from a file, a bridge gets the elevations of the ground under it, and a tunnel those of the ground above it
         - A grid point without an elevation (a void) is skipped
         - Credit: the description of each metric (see `metrics`) gives the credit lines of the tiles. Give them where you show a result
 
@@ -557,7 +557,7 @@ class GeoGraphMetrics:
             return line + [nodes[destination_id]]
 
         gains, losses = elevation_tiles.compute_elevation_changes(
-            get_edge_line, edge_count, cache_dir
+            get_edge_line, edge_count, cache_dir, self._edge_is_bridge_or_tunnel
         )
         for name, verb, weights in (
             ("elevation_gain", "climbs", gains),

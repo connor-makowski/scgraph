@@ -68,8 +68,9 @@ once. A "group" holds the ids of the edges whose samples fall in one tile. A "bo
 edge" has samples in two tiles or more.
 
 1. For each edge, take "samples" along its line: its points, and one point every
-   `SAMPLE_SPACING_M` metres between two of them. Put the edge in the group of the
-   tile of each sample.
+   `SAMPLE_SPACING_M` metres between two of them. An edge on a bridge or in a
+   tunnel takes the two ends of its line only, when the caller gives these flags.
+   Put the edge in the group of the tile of each sample.
 2. Warn if the missing tiles are large, then download them.
 3. Read the tiles one after the other. For each edge of the group of a tile, read the
    elevation of each sample in this tile. Add each rise between two samples to the
@@ -105,7 +106,8 @@ WHY THE RESULT IS RIGHT
 - A border edge sums its samples in their order along the line, after every tile is
   read. So it gets the same values as an edge in one tile.
 - The tiles are a model of the ground with a grid of 30 m. They give the ground under
-  a bridge, and the ground above a tunnel.
+  a bridge, and the ground above a tunnel. So an edge on a bridge or in a tunnel
+  reads its two ends only: its gain is the rise from its first end to its last end.
 
 WHAT A METRIC DOES WITH THEM
 
@@ -170,6 +172,7 @@ def compute_elevation_changes(
     get_edge_line: Callable[[int], Sequence[Sequence[float]]],
     edge_count: int,
     cache_dir: str | os.PathLike | None = None,
+    edge_is_bridge_or_tunnel: Sequence[int] | None = None,
 ) -> tuple[array, array]:
     """Return the elevation gain and the elevation loss of each edge, in metres.
 
@@ -184,6 +187,8 @@ def compute_elevation_changes(
             edge_count - 1.
         cache_dir: The cache directory that holds the folder `elevation/`.
             None is the cache directory of scgraph.
+        edge_is_bridge_or_tunnel: 1 for each edge on a bridge or in a tunnel,
+            by edge id, or None. Such an edge takes its two ends as samples.
 
     Returns:
         Two float64 arrays by edge id: the elevation gains, then the elevation
@@ -194,6 +199,13 @@ def compute_elevation_changes(
             hold a tile.
         requests.RequestException: A download failed.
     """
+
+    def take_samples(edge_id, line):
+        # A bridge or a tunnel does not follow the ground
+        if edge_is_bridge_or_tunnel and edge_is_bridge_or_tunnel[edge_id]:
+            return [line[0], line[-1]]
+        return _sample_line(line)
+
     # 1. Put each edge in the group of each tile of its samples
     groups: dict[tuple[int, int], array] = {}
     tiles_left = {}  # by border edge: the count of its tiles not yet read
@@ -203,7 +215,7 @@ def compute_elevation_changes(
             continue
         tiles = {_find_tile(point) for point in line}
         if len(tiles) > 1:
-            tiles = {_find_tile(point) for point in _sample_line(line)}
+            tiles = {_find_tile(point) for point in take_samples(edge_id, line)}
             tiles_left[edge_id] = len(tiles)
         for tile in tiles:
             groups.setdefault(tile, array("i")).append(edge_id)
@@ -220,7 +232,7 @@ def compute_elevation_changes(
     for tile in sorted(groups):
         grid = _read_tile(paths[tile])
         for edge_id in groups[tile]:
-            samples = _sample_line(get_edge_line(edge_id))
+            samples = take_samples(edge_id, get_edge_line(edge_id))
             elevations = kept_elevations.pop(edge_id, [None] * len(samples))
             for sample_id, point in enumerate(samples):
                 if edge_id not in tiles_left or _find_tile(point) == tile:
