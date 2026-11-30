@@ -97,6 +97,12 @@ class Metric:
     min_weight_per_length_unit: float | None = None
     # The Graph that a search by this metric runs on. Built at the first query.
     graph_object: "Graph | None" = None
+    # The coefficients of a plain sum, by name of a metric: a sum that
+    # `create_metric` made with `weighted_sum_of` and without `edge_weights`.
+    # A sum stops being a plain sum when a metric that it names is created
+    # again or removed, because the sum keeps its weights: this field is then
+    # None, as for every other metric (`scgraph/geograph_metrics.py`).
+    plain_sum_of: dict[str, float] | None = None
 
     def get_info(self) -> dict:
         """Return the info of the metric: what describes it, without its weights."""

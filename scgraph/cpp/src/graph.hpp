@@ -22,9 +22,9 @@ class Graph : public GraphReducer {
 private:
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
-    // Default bucket width of the bucket algorithms (base and reduced graph), -1 until computed
+    // Default bucket width of the bucket algorithms on the graph that is not reduced, -1 until
+    // computed
     double bucket_width_cache_ = -1.0;
-    double reduced_bucket_width_cache_ = -1.0;
     double resolve_bucket_width(const CsrGraph& g,
                                 std::optional<double> bucket_width, double max_weight);
 

@@ -5,13 +5,15 @@ import pytest
 
 from scgraph.utils import hard_round
 
-# The classes of the C++ extension, or None when the extension is not built.
+# The classes of the C++ extension, and the extension itself as the module of
+# the kernel of the reductions, or None when the extension is not built.
 try:
+    from scgraph import cpp as cpp_graph_reduction
     from scgraph.cpp import CHGraph as CppCHGraph
     from scgraph.cpp import Graph as CppGraph
     from scgraph.cpp import TNRGraph as CppTNRGraph
 except ImportError:
-    CppGraph = CppCHGraph = CppTNRGraph = None
+    CppGraph = CppCHGraph = CppTNRGraph = cpp_graph_reduction = None
 
 # The mark of a test that compares the C++ classes with the pure-Python ones,
 # or that checks a behaviour of the C++ classes alone. Any other test takes
@@ -59,7 +61,6 @@ def build_main_roads(files, *, work_dir=None):
     """
     from scgraph import network_assembly
     from scgraph.helpers import osm
-    from scgraph.pipelines import osm_region_multimodal
     from scgraph.pipelines.steps import step1_osm_sources
 
     pieces = osm.build_way_pieces(
@@ -68,7 +69,7 @@ def build_main_roads(files, *, work_dir=None):
         ("highway", "route"),
         step1_osm_sources.MAX_KM_BETWEEN_NODES,
         os.path.join(work_dir, "ways") if work_dir else None,
-        ferry_selects={"road": osm_region_multimodal.select_vehicle_ferries},
+        ferry_selects={"road": osm.select_vehicle_ferries},
     )
     graph = network_assembly.build_graph_from_pieces(pieces["road"])
     arrays = network_assembly.assemble_network(

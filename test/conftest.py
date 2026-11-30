@@ -3,9 +3,10 @@ import os
 import pytest
 from scgraph import GeoGraph
 from scgraph.graph import Graph as PythonGraph
+from scgraph.helpers import graph_reduction as python_graph_reduction
 from scgraph.contraction_hierarchies import CHGraph as PythonCHGraph
 from scgraph.transit_node_routing import TNRGraph as PythonTNRGraph
-from helpers import CppCHGraph, CppGraph, CppTNRGraph
+from helpers import CppCHGraph, CppGraph, CppTNRGraph, cpp_graph_reduction
 from scgraph.utils import resolve_cache_dir
 
 # The graph classes of each build of scgraph that can be tested here.
@@ -14,10 +15,16 @@ _CLASSES = {
         "graph": PythonGraph,
         "ch": PythonCHGraph,
         "tnr": PythonTNRGraph,
+        "graph_reduction": python_graph_reduction,
     }
 }
 if CppGraph is not None:
-    _CLASSES["cpp"] = {"graph": CppGraph, "ch": CppCHGraph, "tnr": CppTNRGraph}
+    _CLASSES["cpp"] = {
+        "graph": CppGraph,
+        "ch": CppCHGraph,
+        "tnr": CppTNRGraph,
+        "graph_reduction": cpp_graph_reduction,
+    }
 
 
 @pytest.fixture(params=_CLASSES)
@@ -32,6 +39,14 @@ def build(request):
 @pytest.fixture
 def graph_class(build):
     return _CLASSES[build]["graph"]
+
+
+@pytest.fixture
+def graph_reduction(build):
+    # The module that holds the kernel build_graph_reduction and the class
+    # GraphReduction of the build. A graph of graph_class reads a reduction of
+    # the same build.
+    return _CLASSES[build]["graph_reduction"]
 
 
 @pytest.fixture

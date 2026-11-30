@@ -69,13 +69,13 @@ void Graph::reset_cache() {
     ch_graph_ = nullptr;
     tnr_graph_ = nullptr;
     bucket_width_cache_ = -1.0;
-    reduced_bucket_width_cache_ = -1.0;
 }
 
 // Width of the buckets of dijkstra_buckets and bidirectional_buckets: the given width, else
 // 8 times the median finite edge weight of the searched graph (1 if that median is 0), and
 // never so small that a bucket ring would exceed 2^16 + 1 buckets. Same rule as
-// GraphAlgorithms._get_bucket_width in graph.py
+// GraphAlgorithms._get_bucket_width in graph.py. The median of a reduced graph is a number of
+// its reduction: the search does not read every weight of a reduction.
 double Graph::resolve_bucket_width(const CsrGraph& g,
                                    std::optional<double> bucket_width, double max_weight) {
     double width;
@@ -84,8 +84,10 @@ double Graph::resolve_bucket_width(const CsrGraph& g,
         if (!(std::isfinite(width) && width > 0.0)) {
             throw std::invalid_argument("bucket_width must be a finite number greater than 0.");
         }
+    } else if (&g == &this->reduced_graph) {
+        width = reduced_median_edge_weight > 0.0 ? 8.0 * reduced_median_edge_weight : 1.0;
     } else {
-        double& cache = (&g == &this->reduced_graph) ? reduced_bucket_width_cache_ : bucket_width_cache_;
+        double& cache = bucket_width_cache_;
         if (cache < 0.0) {
             std::vector<double> weights;
             weights.reserve(g.all_weights().size());
@@ -195,12 +197,17 @@ GraphResult Graph::run_query_with_reducer(
                 boundary_reconstruct[did] = {did, {}};
             }
         } else {
-            const auto& entries = reduced_inverse_graph[did];
-            for (const auto& [entry_u, entry_dist] : entries) {
-                double total_exit = d_exit + entry_dist;
+            // Each edge of the row is a route from a boundary node. Of several edges from one
+            // boundary node, the one with the smallest weight stays.
+            const auto node_first_edge_ids = reduced_inverse_graph.all_node_first_edge_ids();
+            const auto edge_destination_node_ids = reduced_inverse_graph.all_edge_destination_node_ids();
+            const auto weights = reduced_inverse_graph.all_weights();
+            for (int32_t edge_id = node_first_edge_ids[did]; edge_id < node_first_edge_ids[did + 1]; ++edge_id) {
+                const int entry_u = edge_destination_node_ids[edge_id];
+                double total_exit = d_exit + weights[edge_id];
                 if (boundary_dests.find(entry_u) == boundary_dests.end() || total_exit < boundary_dests[entry_u]) {
                     boundary_dests[entry_u] = total_exit;
-                    boundary_reconstruct[entry_u] = {did, hidden_nodes(did, entry_u, true)};
+                    boundary_reconstruct[entry_u] = {did, hidden_nodes_of_edge(edge_id, true)};
                 }
             }
         }

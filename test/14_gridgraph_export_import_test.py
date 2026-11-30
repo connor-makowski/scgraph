@@ -94,6 +94,15 @@ def test_import_keeps_cache_and_cached_path_matches_dijkstra(tmp_path):
     assert imported_output == dijkstra_output
 
 
+def test_export_object_writes_a_file_name_without_a_folder_in_the_current_folder(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    GridGraph(x_size=3, y_size=3, blocks=[]).export_object("grid")
+
+    assert (tmp_path / "grid.gridgraph").is_file()
+
+
 def test_grid_save_as_geojson_writes_each_edge_from_x_y_to_x_y(tmp_path):
     # Three cells in a row, with the moves right and left: 4 edges
     grid = GridGraph(

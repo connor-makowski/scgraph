@@ -41,6 +41,28 @@ def test_save_load_geojson(tmp_graph, reduce):
     assert edges == [set(d) for d in _GRAPH]
 
 
+def test_save_as_geojson_writes_a_node_added_to_a_geograph_with_shapes(
+    tmp_path,
+):
+    # The edge between nodes 0 and 1 bends through the point (0.001, 0.01)
+    geo = GeoGraph(
+        graph=[{1: 2.0}, {0: 2.0}],
+        nodes=[[0, 0], [0, 0.02]],
+        intermediate_nodes=[{1: [[0.001, 0.01]]}, {0: [[0.001, 0.01]]}],
+    )
+    # The added node 2 has no shape, so its edges are straight lines
+    geo.add_coord_node({"latitude": 0.01, "longitude": 0.01})
+    geojson_path = tmp_path / "test.geojson"
+    geo.save_as_geojson(str(geojson_path))
+
+    lines = [
+        line["geometry"]["coordinates"]
+        for line in json.loads(geojson_path.read_text())["features"]
+    ]
+    # The edge from node 2 to node 0, as [longitude, latitude] pairs
+    assert [[0.01, 0.01], [0, 0]] in lines
+
+
 @pytest.mark.parametrize("reduce", [False, True])
 def test_save_load_graphjson(tmp_graph, reduce):
     geo, tmp = tmp_graph

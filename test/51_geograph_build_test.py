@@ -191,9 +191,9 @@ class _Source(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def _local_server():
+def _local_server(handler=_Source):
     """Serve the sources from a local server, and give its base URL."""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Source)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
     ).start()
@@ -496,6 +496,29 @@ def test_a_failed_download_leaves_the_cached_network_and_says_how_to_load_it(
         "eurostat_sea_lanes", cache_dir=tmp_path, local_files_only=True
     )
     assert len(cached.nodes) == 4
+
+
+def test_a_download_that_stops_leaves_no_file_at_its_name(tmp_path):
+    class StoppedDownload(BaseHTTPRequestHandler):
+        """A server that announces 100 bytes, sends 10 and closes the connection."""
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"0123456789")
+
+        def log_message(self, *args):
+            pass
+
+    with (
+        _local_server(StoppedDownload) as url,
+        pytest.raises(requests.RequestException),
+    ):
+        pipelines.download_file(f"{url}/roads.osm", tmp_path / "roads.osm")
+
+    # A later run that finds `roads.osm` would read the start of a file
+    assert list(tmp_path.iterdir()) == []
 
 
 def _lines_pipeline(source, build=eurostat_sea_lanes.build, expected_km=2.22):
@@ -1159,13 +1182,12 @@ def test_a_car_ferry_joins_the_road_nodes_closest_its_two_ends(strait_network):
     shapes = _by_osm_ids(strait_network, strait_network.intermediate_nodes)
 
     # From node 1: road 1 to node 2, then ferry 3. The ferry counts for the
-    # length of its own route, from node 10 to node 3. A build that kept
-    # ferry 4, 5 or 6 by mistake would give another length. Ferry 4 is closed
-    # to cars, and ferry 5 starts far from any road: both are shorter than
-    # ferry 3. Ferry 6 is longer than road 1, which joins the same nodes.
-    assert edges[(1, 3)] == pytest.approx(
-        _strait_km(1, 2) + _strait_km(10, 11, 3)
-    )
+    # length of its drawing: the straight line from node 2 to node 10, then
+    # its route to node 3. A build that kept ferry 4, 5 or 6 by mistake would
+    # give another length. Ferry 4 is closed to cars, and ferry 5 starts far
+    # from any road: both are shorter than ferry 3. Ferry 6 is longer than
+    # road 1, which joins the same nodes.
+    assert edges[(1, 3)] == pytest.approx(_strait_km(1, 2, 10, 11, 3))
     # After node 2, the drawing goes to the start of ferry 3, then along it.
     assert shapes[(1, 3)] == [list(_STRAIT_NODES[node]) for node in (2, 10, 11)]
 
@@ -1176,8 +1198,9 @@ def test_a_ferry_that_starts_inside_a_road_cuts_the_road_at_that_node(
     edges = _by_osm_ids(strait_network, strait_network.graph_object.graph)
 
     # Node 5 is a middle point of road 2 and the start of ferry 7. The ferry
-    # joins it to node 1, the road node closest its other end.
-    assert edges[(5, 1)] == pytest.approx(_strait_km(5, 50))
+    # joins it to node 1, the road node closest its other end: its drawing
+    # ends with the straight line from node 50 to node 1.
+    assert edges[(5, 1)] == pytest.approx(_strait_km(5, 50, 1))
     assert edges[(3, 5)] == pytest.approx(_strait_km(3, 5))
 
 
@@ -1205,12 +1228,10 @@ def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
     strait_file.write_bytes(_FILES["/strait.osm"])
     pieces = osm.build_way_pieces(
         str(strait_file),
-        {"road": {"ways": osm_region_multimodal.select_main_roads_with_class}},
+        {"road": {"ways": osm.select_main_roads_with_class}},
         ("highway", "route"),
         max_km_between_nodes=2,
-        ferry_selects={
-            "road": osm_region_multimodal.select_vehicle_ferries_with_class
-        },
+        ferry_selects={"road": osm.select_vehicle_ferries_with_class},
     )
     graph = network_assembly.build_graph_from_pieces(pieces["road"])
 
@@ -1644,7 +1665,7 @@ def test_a_railway_line_takes_its_class_from_highspeed_then_from_usage(
 ):
     tags = {"railway": "rail", **tags}
 
-    assert osm_region_multimodal.select_rail_with_class(tags) == (0, class_name)
+    assert osm.select_rail_with_class(tags) == (0, class_name)
 
 
 def test_the_edges_of_a_lane_of_a_passage_have_the_class_of_the_passage(

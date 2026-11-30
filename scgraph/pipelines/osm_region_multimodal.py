@@ -16,8 +16,9 @@ WHAT THE NETWORK HOLDS
   restrictions are read. `scgraph/turn_restrictions.py` explains how a network
   follows them: a junction may have several nodes at the same point, with the same
   id.
-- Vehicle ferries. A vehicle ferry joins two road nodes, both ways, with the length
-  of its route. The pipeline reads as a ferry each way tagged `route=ferry` or
+- Vehicle ferries. A vehicle ferry joins two road nodes, both ways. Its edge has the
+  length of its route, and of the straight line from each end of the route to its
+  road node. The pipeline reads as a ferry each way tagged `route=ferry` or
   `route=shuttle_train` (a train that carries cars and lorries, as in the Channel
   Tunnel). It leaves out a ferry closed to motor vehicles (`motor_vehicle=no` or
   `motorcar=no`). Each end of a ferry joins the closest road node, if that node is
@@ -102,14 +103,13 @@ SOURCES AND LIMITS
 - A region without a railway, such as `europe/malta`, has no rail node. Its hubs join
   the roads and the sea lanes.
 - `GeoGraph.load_from_osm` gives another graph from the same extract. That loader
-  reads one network, attaches no ferry, contracts no chain and simplifies no shape.
+  reads one network, contracts no chain and simplifies no shape.
 - Not for navigation, timetables, the capacity of a terminal, or inland navigation
   between two points of a river.
 """
 
 import logging
 import os
-from typing import TYPE_CHECKING
 
 from scgraph import network_assembly
 from scgraph.coordinates import decode_coordinate
@@ -119,6 +119,8 @@ from scgraph.helpers.osm import (
     build_way_pieces,
     read_turn_restrictions,
     select_main_roads_with_class,
+    select_rail_with_class,
+    select_vehicle_ferries_with_class,
 )
 from scgraph.pipelines import eurostat_sea_lanes
 from scgraph.pipelines.steps import step1_osm_sources
@@ -126,9 +128,6 @@ from scgraph.pipelines.steps import step2_hub_connectors
 from scgraph.pipelines.steps.step2_land_mask import LandMask
 from scgraph.step_logs import log_step
 from scgraph.turn_restrictions import list_forbidden_turns
-
-if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
-    import osmium
 
 logger = logging.getLogger(__name__)
 
@@ -179,64 +178,6 @@ MARGIN_DEGREES = 2
 download = (
     step1_osm_sources.download
 )  # for the sources without their own download: checks osmium first
-
-
-def select_vehicle_ferries(tags: "osmium.osm.TagList") -> int | None:
-    """Return 0 (both ways) for a vehicle ferry, and None for any other way. A vehicle
-    ferry is a ferry, or a shuttle train that carries cars and lorries (as in the Channel
-    Tunnel), that is not closed to motor vehicles.
-    """
-    if tags.get("route") in ("ferry", "shuttle_train") and "no" not in (
-        tags.get("motor_vehicle"),
-        tags.get("motorcar"),
-    ):
-        return 0
-    return None
-
-
-def select_vehicle_ferries_with_class(
-    tags: "osmium.osm.TagList",
-) -> tuple[int, str] | None:
-    """Return the direction and the class of a vehicle ferry, and None for any other
-    way. The class is the `route` value of the way. Example: a shuttle train gives
-    `(0, "shuttle_train")`.
-    """
-    direction = select_vehicle_ferries(tags)
-    return None if direction is None else (direction, tags["route"])
-
-
-def select_rail(tags: "osmium.osm.TagList") -> int | None:
-    """Return 0 (both ways) for a railway line (`railway=rail`) that is not a siding,
-    a spur or a yard track, and None for any other way.
-    """
-    if tags.get("railway") != "rail":
-        return None
-    # Of the service tracks, only a crossover is kept: it joins the two tracks of a
-    # double line drawn track by track. Without it, one track is an island.
-    if tags.get("service") not in (None, "crossover"):
-        return None
-    # A track carries trains both ways, and the two tracks of a double line have the
-    # same km. A `oneway` tag is not followed: where no crossover lies beyond the end
-    # of a one-way track (a terminus, the edge of an extract), that end would have no
-    # return and would fall out of the strongly connected network.
-    return 0
-
-
-def select_rail_with_class(
-    tags: "osmium.osm.TagList",
-) -> tuple[int, str] | None:
-    """Return the direction and the class of a railway line, and None for any other
-    way. A line with `highspeed=yes` has the class `rail_highspeed`. Another line has
-    the class of its `usage` value: `rail_main` for `main`, `rail_branch` for `branch`,
-    and `rail_other` for any other value or none.
-    """
-    direction = select_rail(tags)
-    if direction is None:
-        return None
-    if tags.get("highspeed") == "yes":
-        return direction, "rail_highspeed"
-    usage = {"main": "rail_main", "branch": "rail_branch"}
-    return direction, usage.get(tags.get("usage"), "rail_other")
 
 
 def build(

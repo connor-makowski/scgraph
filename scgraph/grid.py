@@ -732,8 +732,8 @@ class GridGraph:
         if include_blocks:
             export_data["graph_attributes"]["blocks"] = self.blocks
 
-        if not os.path.exists(os.path.dirname(filename)):
-            os.makedirs(os.path.dirname(filename))
+        # A file name without a folder goes to the current folder
+        os.makedirs(os.path.dirname(filename) or ".", exist_ok=True)
         with open(filename, "wb") as f:
             f.write(zlib.compress(pickle.dumps(export_data)))
 
