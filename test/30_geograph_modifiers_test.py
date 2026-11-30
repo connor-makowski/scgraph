@@ -351,3 +351,14 @@ def test_remove_edge_of_a_missing_edge_keeps_the_reduced_graph(graph_class):
     graph.remove_edge(0, 2, symmetric=True)
 
     assert graph.reduced_graph is not None
+
+
+def test_get_multi_path_geojson_refuses_a_wrong_point():
+    route = {
+        "geograph": _fresh(),
+        "origin": {"latitude": 0, "longitude": 181},
+        "destination": _DEST,
+        "properties": {},
+    }
+    with pytest.raises(ValueError, match="origin longitude"):
+        GeoGraph.get_multi_path_geojson([route])

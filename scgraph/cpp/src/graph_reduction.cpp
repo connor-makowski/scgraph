@@ -49,6 +49,24 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
     return {largest_finite_weight, range_weights[rank]};
 }
 
+void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_id, std::vector<int32_t>& node_ids) {
+    const std::span<const int32_t> edge_destination_node_ids = reduced_graph.edge_destination_node_ids;
+    const int32_t kept_node_id = edge_destination_node_ids[edge_id];
+    for (int32_t hidden_node_id = reduced_graph.edge_nearest_hidden_node_ids[edge_id]; hidden_node_id != -1;
+         hidden_node_id = reduced_graph.edge_nearest_hidden_node_ids[edge_id]) {
+        node_ids.push_back(hidden_node_id);
+        if (!reduced_graph.edge_next_expanded_edge_ids.empty()) {
+            edge_id = reduced_graph.edge_next_expanded_edge_ids[edge_id];
+        } else {
+            // The edges of a row are sorted by their kept node
+            const auto row_begin = edge_destination_node_ids.begin() + reduced_graph.node_first_edge_ids[hidden_node_id];
+            const auto row_end = edge_destination_node_ids.begin() + reduced_graph.node_first_edge_ids[hidden_node_id + 1];
+            edge_id = static_cast<int32_t>(std::lower_bound(row_begin, row_end, kept_node_id) -
+                                           edge_destination_node_ids.begin());
+        }
+    }
+}
+
 namespace {
 
 // The edges of one reduced graph while its searches run. A row gets its edges from several
@@ -513,10 +531,9 @@ void sort_records_by_row(const ReducedGraphRecords& records, size_t metric_count
     }
 }
 
-// Numbers the chains: the groups of reduced nodes joined by edges, in any direction. Returns
-// the count of chains.
-int32_t number_chains(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
-                      std::span<const uint8_t> node_is_reduced, std::vector<int32_t>& node_chain_ids) {
+// Numbers the chains: the groups of reduced nodes joined by edges, in any direction
+void number_chains(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
+                   std::span<const uint8_t> node_is_reduced, std::vector<int32_t>& node_chain_ids) {
     const int32_t node_count = static_cast<int32_t>(node_is_reduced.size());
     node_chain_ids.assign(node_count, -1);
     int32_t chain_count = 0;
@@ -543,7 +560,6 @@ int32_t number_chains(const GraphEdgeArrays& edges, const GraphEdgeArrays& inver
         }
         ++chain_count;
     }
-    return chain_count;
 }
 
 ReducedGraphArrays view_reduced_graph(const OwnedReducedGraph& reduced_graph) {
@@ -555,61 +571,25 @@ ReducedGraphArrays view_reduced_graph(const OwnedReducedGraph& reduced_graph) {
     return arrays;
 }
 
-// The edges of `edges` reversed, by destination, in the order of their edge ids
+// The edges of `edges` reversed, by destination, in the order of their edge ids, with their
+// weights
 struct InverseEdges {
-    std::vector<int32_t> node_first_edge_ids, edge_destination_node_ids;
+    ReversedEdges reversed;
     std::vector<std::vector<double>> weights_of_metrics;
 
-    explicit InverseEdges(const GraphEdgeArrays& edges) {
-        const size_t node_count = edges.node_first_edge_ids.size() - 1;
-        const size_t edge_count = edges.edge_destination_node_ids.size();
-        node_first_edge_ids.assign(node_count + 1, 0);
-        for (const int32_t destination_node_id : edges.edge_destination_node_ids) {
-            node_first_edge_ids[destination_node_id + 1]++;
-        }
-        for (size_t node_id = 0; node_id < node_count; ++node_id) {
-            node_first_edge_ids[node_id + 1] += node_first_edge_ids[node_id];
-        }
-        edge_destination_node_ids.resize(edge_count);
-        weights_of_metrics.resize(edges.weights_of_metrics.size());
-        for (std::vector<double>& weights : weights_of_metrics) {
-            weights.resize(edge_count);
-        }
-        std::vector<int32_t> next_edge_ids(node_first_edge_ids.begin(), node_first_edge_ids.end() - 1);
-        for (size_t node_id = 0; node_id < node_count; ++node_id) {
-            for (int32_t edge_id = edges.node_first_edge_ids[node_id]; edge_id < edges.node_first_edge_ids[node_id + 1];
-                 ++edge_id) {
-                const int32_t inverse_edge_id = next_edge_ids[edges.edge_destination_node_ids[edge_id]]++;
-                edge_destination_node_ids[inverse_edge_id] = static_cast<int32_t>(node_id);
-                for (size_t metric_id = 0; metric_id < weights_of_metrics.size(); ++metric_id) {
-                    weights_of_metrics[metric_id][inverse_edge_id] = edges.weights_of_metrics[metric_id][edge_id];
-                }
+    explicit InverseEdges(const GraphEdgeArrays& edges)
+        : reversed(reverse_edges(edges.node_first_edge_ids, edges.edge_destination_node_ids)) {
+        for (const std::span<const double>& weights : edges.weights_of_metrics) {
+            std::vector<double>& inverse_weights = weights_of_metrics.emplace_back(reversed.edge_ids.size());
+            for (size_t reversed_id = 0; reversed_id < inverse_weights.size(); ++reversed_id) {
+                inverse_weights[reversed_id] = weights[reversed.edge_ids[reversed_id]];
             }
         }
+        reversed.edge_ids = {};
     }
 };
 
 }  // namespace
-
-void GraphReduction::check_lengths() const {
-    const size_t metric_count = largest_finite_weights.size();
-    bool is_valid = node_count >= 0 && node_is_reduced.size() == static_cast<size_t>(node_count) &&
-                    node_chain_ids.size() == node_is_reduced.size() && metric_count >= 1 &&
-                    median_finite_weights.size() == metric_count;
-    for (const ReducedGraphArrays* arrays : {&reduced_graph, &reduced_inverse_graph}) {
-        const size_t edge_count = arrays->edge_destination_node_ids.size();
-        is_valid = is_valid && arrays->node_first_edge_ids.size() == node_is_reduced.size() + 1 &&
-                   arrays->edge_nearest_hidden_node_ids.size() == edge_count &&
-                   (arrays->edge_next_expanded_edge_ids.empty() || arrays->edge_next_expanded_edge_ids.size() == edge_count) &&
-                   arrays->weights_of_metrics.size() == metric_count;
-        for (const std::span<const double>& weights : arrays->weights_of_metrics) {
-            is_valid = is_valid && weights.size() == edge_count;
-        }
-    }
-    if (!is_valid) {
-        throw std::invalid_argument("the arrays of a reduction must have one value per node or per edge, for one metric at least");
-    }
-}
 
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       const GraphEdgeArrays& inverse_edges,
@@ -622,7 +602,7 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
     reduction->node_count = static_cast<int32_t>(node_is_reduced.size());
     reduction->kept_node_count =
         static_cast<int32_t>(std::count(node_is_reduced.begin(), node_is_reduced.end(), uint8_t{0}));
-    reduction->chain_count = number_chains(edges, inverse_edges, node_is_reduced, arrays->node_chain_ids);
+    number_chains(edges, inverse_edges, node_is_reduced, arrays->node_chain_ids);
 
     // A row can hold two edges to one kept node only with two metrics or more
     const bool with_next_expanded_edge_ids = metric_count > 1;
@@ -677,28 +657,6 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
 
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       std::span<const uint8_t> node_is_reduced) {
-    const size_t node_count = node_is_reduced.size();
-    const size_t edge_count = edges.edge_destination_node_ids.size();
-    bool is_valid = !edges.weights_of_metrics.empty() && edges.node_first_edge_ids.size() == node_count + 1 &&
-                    edges.node_first_edge_ids[0] == 0 && edges.node_first_edge_ids[node_count] >= 0 &&
-                    static_cast<size_t>(edges.node_first_edge_ids[node_count]) == edge_count;
-    for (const std::span<const double>& weights : edges.weights_of_metrics) {
-        is_valid = is_valid && weights.size() == edge_count;
-    }
-    if (!is_valid) {
-        throw std::invalid_argument(
-            "expected one first edge id per node plus one, one mark per node, and one weight per edge for one metric at least");
-    }
-    for (size_t node_id = 0; node_id < node_count; ++node_id) {
-        if (edges.node_first_edge_ids[node_id] > edges.node_first_edge_ids[node_id + 1]) {
-            throw std::invalid_argument("node_first_edge_ids must be non-decreasing");
-        }
-    }
-    for (const int32_t destination_node_id : edges.edge_destination_node_ids) {
-        if (destination_node_id < 0 || static_cast<size_t>(destination_node_id) >= node_count) {
-            throw std::invalid_argument("an edge goes to a node that is not in the graph");
-        }
-    }
     if (edges.weights_of_metrics.size() > 1) {
         for (const std::span<const double>& weights : edges.weights_of_metrics) {
             for (const double weight : weights) {
@@ -709,7 +667,8 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
         }
     }
     auto inverse_edges = std::make_unique<InverseEdges>(edges);
-    GraphEdgeArrays inverse_edge_arrays{inverse_edges->node_first_edge_ids, inverse_edges->edge_destination_node_ids, {}};
+    GraphEdgeArrays inverse_edge_arrays{inverse_edges->reversed.node_first_edge_ids,
+                                        inverse_edges->reversed.origin_node_ids, {}};
     for (const std::vector<double>& weights : inverse_edges->weights_of_metrics) {
         inverse_edge_arrays.weights_of_metrics.emplace_back(weights);
     }

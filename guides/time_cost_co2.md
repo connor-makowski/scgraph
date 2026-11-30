@@ -116,7 +116,7 @@ A weighted sum can also add two metrics of different units: `weighted_sum_of={"c
 - **The off-graph legs.** `off_graph_weight_per_km` gives the weight of 1 km of an off-graph leg. A call with `edge_weight_fn` or with a dict of `weight_per_km` gives it. Without it, a number of `weight_per_km` gives this weight, and a weighted sum adds the weights of its metrics.
 - **The classes.** Each class that has an edge needs a weight per km: its own, or that of its edge mode. A geograph without classes takes one number as `weight_per_km`.
 - **The values.** A weight is a number of zero or more. A wrong argument raises a `ValueError` that names it.
-- **The name.** A metric of the same name is replaced, and `remove_metric(metric)` removes a metric.
+- **The name.** A metric of the same name is replaced, and `remove_metric(name)` removes a metric.
 
 The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.create_metric) gives every argument.
 
@@ -162,7 +162,7 @@ The reverse edge of an edge climbs what the edge descends. An off-graph leg clim
 
 **A network that you build once.** With `options={"url": ..., "classes": STREETS, "elevation": True}`, `build_geograph("osm_extract_ways", ...)` creates the two metrics during the build, and the cached network keeps them. A later session loads them and reads no tile.
 
-**The credit.** The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. The `description` of each metric in `city.metrics` holds them.
+**The credit.** The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. The `description` of each metric in `city.metric_table` holds them.
 
 **The limits.**
 
@@ -222,12 +222,17 @@ To close one edge, name it in `edge_weights`: `edge_weights={(origin_id, destina
 
 ## Listing Nodes and Edges
 
-A geograph lists its node modes, classes, metrics, nodes and edges:
+A geograph lists its node modes, classes, metrics, nodes and edges. A plural name gives names, and a name that ends with `_table` gives rows:
 
 ```py
-europe.node_modes  # [{'name': 'road', ...}, ...]: the node modes
-europe.classes  # [{'name': 'motorway', 'edge_mode': 'road'}, ...]: each class with its edge mode
-europe.metrics  # [{'name': 'length', 'units': 'km', ...}, {'name': 'hours', 'units': 'h', ...}, ...]
+europe.node_modes  # ['road', 'rail', ...]: the names of the node modes
+europe.classes  # ['motorway', 'motorway_link', ...]: the names of the classes
+europe.metrics  # ['length', 'hours', ...]: the names of the metrics
+
+# One row for each: the source of a node mode, the edge mode of a class, the units of a metric
+europe.node_mode_table  # [{'name': 'road', 'source': 'osm', ...}, ...]
+europe.class_table  # [{'name': 'motorway', 'edge_mode': 'road'}, ...]
+europe.metric_table  # [{'name': 'length', 'units': 'km', ...}, {'name': 'hours', 'units': 'h', ...}, ...]
 
 # The airports around Paris: bbox is (south, west, north, east) in degrees
 europe.get_nodes(node_mode="airport", bbox=(48, 1, 50, 4))

@@ -15,7 +15,6 @@ from pathlib import Path
 
 from scgraph.errors import PathNotFoundError
 from scgraph.geograph import GeoGraph
-from scgraph.node_modes import list_node_mode_names
 from scgraph.utils import haversine
 
 logger = logging.getLogger(__name__)
@@ -55,7 +54,7 @@ def _list_snap_to_node_modes(network, case) -> list[str] | None:
     its kind that the network has. A kind without node modes gives every named
     node mode of the network. None, when the network has none of them, leaves the
     default rule of a query."""
-    names = list_node_mode_names(network.node_modes)
+    names = network.node_modes
     kind_modes = RULES[case["kind"]][0]
     return [
         name
@@ -100,16 +99,14 @@ def _find_closest_node(network, point, node_mode=None) -> tuple:
     as `road` or `port`. With `node_mode`, only the nodes of that node mode are candidates.
     When the network does not have that node mode, all its nodes are candidates. This is
     the case of a published network and of a file with a single node mode."""
-    node_mode_names = list_node_mode_names(network.node_modes)
+    node_mode_names = network.node_modes
     if node_mode is None or node_mode not in node_mode_names:
         node = network.nodes[network.snap_index.closest_idx(point=list(point))]
         return haversine(point, node), tuple(node)
     wanted = node_mode_names.index(node_mode)
     return min(
         (haversine(point, node), tuple(node))
-        for node, node_mode_id in zip(
-            network.nodes, network._read_node_mode_ids()
-        )
+        for node, node_mode_id in zip(network.nodes, network.node_mode_ids)
         if node_mode_id == wanted
     )
 
@@ -267,7 +264,7 @@ def _check_hub(network, case) -> str | None:
     km, hub = _find_closest_node(network, case["origin"], case["hub_kind"])
     if km > 5.0:
         return f"the closest {case['hub_kind']} is {km:.1f} km away"
-    names = list_node_mode_names(network.node_modes)
+    names = network.node_modes
     for mode in case["reference"].split():
         if mode == "air":
             first_mode = "airport"
@@ -288,10 +285,7 @@ def _check_hub(network, case) -> str | None:
             )["path"]
         except PathNotFoundError:
             return f"no route to the {mode} network"
-        if (
-            len(path) < 2
-            or names[network._read_node_mode_ids()[path[1]]] != first_mode
-        ):
+        if len(path) < 2 or names[network.node_mode_ids[path[1]]] != first_mode:
             return f"no connector to the {mode} network"
         # A direct flight is the shortest route between two airports: a stop
         # or a road between them is longer
@@ -397,11 +391,7 @@ def load_validation_cases(
 
 
 def _load_on_node_modes(network, node_modes: tuple) -> GeoGraph:
-    """Load the network file `network` with the nodes and edges of `node_modes` only.
-    A GeoGraph is returned unchanged. The caller must then give only cases of the
-    node modes of that GeoGraph."""
-    if isinstance(network, GeoGraph):
-        return network
+    """Load the network file `network` with the nodes and edges of `node_modes` only."""
     file_modes = {
         m["name"]
         for m in GeoGraph.get_scgraph_info(network).get("node_modes", [])
@@ -417,7 +407,7 @@ def _load_on_node_modes(network, node_modes: tuple) -> GeoGraph:
 
 
 def validate_network(
-    network: GeoGraph | str | os.PathLike, cases: list[dict]
+    network: str | os.PathLike, cases: list[dict]
 ) -> ValidationResult:
     """Check `network` against `cases`. Each case is checked by the rule of its
     kind. A case that fails is logged and recorded in the result. A coverage case
@@ -431,18 +421,15 @@ def validate_network(
     road node.
 
     Args:
-        network: The path of a network file, or a loaded GeoGraph. A file is read
-            again for each set of node modes, one at a time, to limit the memory used.
-            A route in a GeoGraph may take the edges of every node mode: only the two
-            ends of a case snap to the node modes of its kind. In a GeoGraph with
-            roads and flights, a flight can then replace a road. Give the path of the
-            file to search each kind on its node modes only.
-            The coverage rule deletes the stored shortest path trees of a loaded GeoGraph.
+        network: The path of a network file. The function reads the file again for
+            each set of node modes, one at a time, to limit the memory used, and
+            searches each kind of case on its node modes only.
         cases: The cases, as `load_validation_cases` returns them.
 
     Returns:
         A `ValidationResult`: the number of cases that passed and failed, and one
-        record (`id`, `kind`, `error`) for each case that failed.
+        record (`id`, `kind`, `error`) for each case that failed. A failed case
+        raises no error: the caller reads `is_success` of the result.
     """
     result = ValidationResult(total=len(cases))
 

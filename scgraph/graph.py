@@ -87,14 +87,17 @@ weights only. Example: with the weight `inf` on the edge from node 2 to node 1,
 weight -2 on the edge from node 2 to node 1, both return `[0, 2, 1, 3]` and the length 0.
 """
 
-import math
 from array import array
 from collections.abc import Callable
 from heapq import heappop, heappush
 from math import asin, ceil, cos, isfinite, sin
 from scgraph.array_checks import is_sorted_from_zero
 from scgraph.deprecations import warn_deprecated
-from scgraph.errors import NegativeCycleError, PathNotFoundError
+from scgraph.errors import (
+    NOT_CONNECTED_MESSAGE,
+    NegativeCycleError,
+    PathNotFoundError,
+)
 from scgraph.graph_utils import (
     _last_search_in_thread,
     GraphUtils,
@@ -105,6 +108,9 @@ from scgraph.contraction_hierarchies import CHGraph
 from scgraph.transit_node_routing import TNRGraph
 from bmsspy import Bmssp
 from scgraph.graph_reducer import GraphReducer, algorithm
+from scgraph.helpers.graph_reduction import (
+    find_largest_and_median_finite_weight,
+)
 
 # A* computes the heuristic of a node with one call of heuristic_fn per
 # destination node. Above this number of destination nodes, A* is slower than
@@ -240,9 +246,7 @@ class GraphTrees:
                     best_dest_node = did
 
         if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
         if length_only:
             return {"path": [], "length": best_dist}
         current_id = best_dest_node
@@ -258,6 +262,38 @@ class GraphTrees:
 
 
 class GraphAlgorithms:
+    @staticmethod
+    def _find_best_destination(
+        distance_matrix: list[int | float],
+        dest_dict: dict[int, int | float],
+    ) -> tuple[int, int | float]:
+        """The destination node with the smallest distance plus its exit distance,
+        and that total. Returns -1 and infinity when no destination is reached.
+        """
+        best_dist = float("inf")
+        best_dest_node = -1
+        for did, ddist in dest_dict.items():
+            cand = distance_matrix[did] + ddist
+            if cand < best_dist:
+                best_dist = cand
+                best_dest_node = did
+        return best_dest_node, best_dist
+
+    def _get_search_result(
+        self,
+        best_dest_node: int,
+        best_dist: float,
+        predecessor: list[int],
+    ) -> dict:
+        """The path and the length that a search gives. Raises
+        `PathNotFoundError` when no destination was reached."""
+        if best_dest_node == -1 or best_dist == float("inf"):
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
+        return {
+            "path": self._reconstruct_path(best_dest_node, predecessor),
+            "length": best_dist,
+        }
+
     @algorithm
     def dijkstra(
         self,
@@ -287,9 +323,7 @@ class GraphAlgorithms:
         - None
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
 
         # Variable Initialization
         graph = self.search_graph
@@ -340,15 +374,7 @@ class GraphAlgorithms:
                             )
 
         _last_search_in_thread.node_scans = node_scans
-        if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
-
-        return {
-            "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
-        }
+        return self._get_search_result(best_dest_node, best_dist, predecessor)
 
     @algorithm(bidirectional=True)
     def bidirectional_dijkstra(
@@ -379,11 +405,7 @@ class GraphAlgorithms:
         - None
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
-        origin_ids = set(origin_dict.keys())
-        dest_ids = set(dest_dict.keys())
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
 
         graph = self.search_graph
         inverse_graph = self.search_inverse_graph
@@ -460,67 +482,52 @@ class GraphAlgorithms:
 
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
 
-        forward_path = []
-        curr = meeting_node
-        while curr != -1:
-            forward_path.append(curr)
-            if curr in origin_ids and forward_pred[curr] == -1:
-                break
-            curr = forward_pred[curr]
-        forward_path.reverse()
-
-        backward_path = []
-        curr = meeting_node
-        while not (curr in dest_ids and backward_pred[curr] == -1):
-            curr = backward_pred[curr]
-            if curr != -1:
-                backward_path.append(curr)
-            else:
-                break
+        forward_path = self._reconstruct_path(meeting_node, forward_pred)
+        # The backward predecessors lead from the meeting node to the destination
+        backward_path = self._reconstruct_path(meeting_node, backward_pred)[
+            -2::-1
+        ]
 
         return {
             "path": forward_path + backward_path,
             "length": best_dist,
         }
 
+    def _get_largest_and_median_finite_weight(self) -> tuple[float, float]:
+        """The largest and the median finite weight of the searched graph, which
+        the bucket searches read. An infinite weight closes its edge, so it does
+        not count. For a reduced graph, they are numbers of its reduction: a
+        search does not read every weight of a reduction. Same rule as
+        Graph::get_largest_and_median_finite_weight (C++).
+        """
+        finite_weights = self._finite_weights
+        if finite_weights is None:
+            if self._reduction is not None:
+                metric_id = self._reduction_metric_id
+                finite_weights = (
+                    self._reduction.largest_finite_weights[metric_id],
+                    self._reduction.median_finite_weights[metric_id],
+                )
+            else:
+                finite_weights = find_largest_and_median_finite_weight(
+                    weight
+                    for edges in self.search_graph
+                    for weight in edges.values()
+                )
+            self._finite_weights = finite_weights
+        return finite_weights
+
     def _get_max_edge_weight(
         self,
         max_edge_weight: float | None,
     ) -> int:
-        """Infer and round up the maximum edge weight for bucket allocation. An infinite
-        weight closes its edge, so the maximum is that of the finite weights."""
-        if max_edge_weight is not None:
-            return math.ceil(max_edge_weight)
-        cached_max_edge_weight = getattr(self, "_max_edge_weight", None)
-        if cached_max_edge_weight is None and self._reduction is not None:
-            # A number of the reduction: no search reads every weight of it
-            cached_max_edge_weight = math.ceil(
-                self._reduction.largest_finite_weights[
-                    self._reduction_metric_id
-                ]
-            )
-            self._max_edge_weight = cached_max_edge_weight
-        if cached_max_edge_weight is None:
-            graph = self.search_graph
-            max_edge_weight = max(
-                0,
-                max(
-                    (
-                        weight
-                        for edges in graph
-                        for weight in edges.values()
-                        if math.isfinite(weight)
-                    ),
-                    default=0,
-                ),
-            )
-            cached_max_edge_weight = math.ceil(max_edge_weight)
-            self._max_edge_weight = cached_max_edge_weight
-        return cached_max_edge_weight
+        """Round up the maximum edge weight for bucket allocation: the given
+        weight, else the largest finite weight of the searched graph."""
+        if max_edge_weight is None:
+            max_edge_weight = self._get_largest_and_median_finite_weight()[0]
+        return ceil(max_edge_weight)
 
     def _get_bucket_width(
         self,
@@ -533,30 +540,14 @@ class GraphAlgorithms:
         (C++).
         """
         if bucket_width is not None:
-            if not (math.isfinite(bucket_width) and bucket_width > 0):
+            if not (isfinite(bucket_width) and bucket_width > 0):
                 raise ValueError(
                     "bucket_width must be a finite number greater than 0."
                 )
             width = float(bucket_width)
         else:
-            width = getattr(self, "_bucket_width", None)
-            if width is None:
-                if self._reduction is not None:
-                    # A number of the reduction, as its largest weight
-                    median = self._reduction.median_finite_weights[
-                        self._reduction_metric_id
-                    ]
-                else:
-                    weights = sorted(
-                        w
-                        for edges in self.search_graph
-                        if edges
-                        for w in edges.values()
-                        if math.isfinite(w)
-                    )
-                    median = weights[len(weights) // 2] if weights else 0
-                width = 8.0 * median if median > 0 else 1.0
-                self._bucket_width = width
+            median = self._get_largest_and_median_finite_weight()[1]
+            width = 8.0 * median if median > 0 else 1.0
         return max(width, max_edge_weight / 65536)
 
     @algorithm
@@ -565,6 +556,7 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         max_edge_weight: float | None = None,
+        *,
         bucket_width: float | None = None,
     ) -> dict:
         """
@@ -598,9 +590,7 @@ class GraphAlgorithms:
             - Default: None
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         graph = self.search_graph
 
         max_edge_weight = self._get_max_edge_weight(max_edge_weight)
@@ -685,15 +675,7 @@ class GraphAlgorithms:
                         nodes_in_buckets += 1
 
         _last_search_in_thread.node_scans = node_scans
-        if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
-
-        return {
-            "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
-        }
+        return self._get_search_result(best_dest_node, best_dist, predecessor)
 
     @algorithm(bidirectional=True)
     def bidirectional_buckets(
@@ -701,6 +683,7 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         max_edge_weight: float | None = None,
+        *,
         bucket_width: float | None = None,
     ) -> dict:
         """
@@ -734,22 +717,16 @@ class GraphAlgorithms:
             - Default: None
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         # A node at an infinite distance has no bucket. On a reduced graph, a
         # boundary node gets this distance when its path to the node of the query
         # takes an edge whose weight is infinite.
         origin_dict = {
-            oid: odist
-            for oid, odist in normalize_node_input(origin_id).items()
-            if isfinite(odist)
+            oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
         }
         dest_dict = {
-            did: ddist
-            for did, ddist in normalize_node_input(destination_id).items()
-            if isfinite(ddist)
+            did: ddist for did, ddist in dest_dict.items() if isfinite(ddist)
         }
-        origin_ids = set(origin_dict.keys())
-        dest_ids = set(dest_dict.keys())
 
         graph = self.search_graph
         inverse_graph = self.search_inverse_graph
@@ -883,27 +860,13 @@ class GraphAlgorithms:
 
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
 
-        forward_path = []
-        curr = meeting_node
-        while curr != -1:
-            forward_path.append(curr)
-            if curr in origin_ids and forward_pred[curr] == -1:
-                break
-            curr = forward_pred[curr]
-        forward_path.reverse()
-
-        backward_path = []
-        curr = meeting_node
-        while not (curr in dest_ids and backward_pred[curr] == -1):
-            curr = backward_pred[curr]
-            if curr != -1:
-                backward_path.append(curr)
-            else:
-                break
+        forward_path = self._reconstruct_path(meeting_node, forward_pred)
+        # The backward predecessors lead from the meeting node to the destination
+        backward_path = self._reconstruct_path(meeting_node, backward_pred)[
+            -2::-1
+        ]
 
         return {
             "path": forward_path + backward_path,
@@ -948,9 +911,7 @@ class GraphAlgorithms:
             - Default: None (Then set to the number of nodes in the graph)
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         graph = self.search_graph
 
         # Variable Initialization
@@ -986,23 +947,10 @@ class GraphAlgorithms:
                         predecessor[connected_id] = current_id
                         heappush(open_leaves, (possible_distance, connected_id))
 
-        best_dist = float("inf")
-        best_dest_node = -1
-        for did, ddist in dest_dict.items():
-            cand = distance_matrix[did] + ddist
-            if cand < best_dist:
-                best_dist = cand
-                best_dest_node = did
-
-        if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
-
-        return {
-            "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
-        }
+        best_dest_node, best_dist = self._find_best_destination(
+            distance_matrix, dest_dict
+        )
+        return self._get_search_result(best_dest_node, best_dist, predecessor)
 
     @algorithm
     def a_star(
@@ -1045,9 +993,7 @@ class GraphAlgorithms:
                 destination_id=destination_id,
             )
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
 
         # Variable Initialization
         graph = self.search_graph
@@ -1117,15 +1063,7 @@ class GraphAlgorithms:
                             (connected_key, possible_distance, connected_id),
                         )
         _last_search_in_thread.node_scans = node_scans
-        if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
-
-        return {
-            "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
-        }
+        return self._get_search_result(best_dest_node, best_dist, predecessor)
 
     def _a_star_great_circle(
         self,
@@ -1215,9 +1153,7 @@ class GraphAlgorithms:
         - None
         """
         # Input Validation
-        self._input_check(origin_id=origin_id, destination_id=destination_id)
-        origin_dict = normalize_node_input(origin_id)
-        dest_dict = normalize_node_input(destination_id)
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         graph = self.search_graph
 
         # Variable Initialization
@@ -1248,23 +1184,10 @@ class GraphAlgorithms:
                             )
             if not updated:
                 break
-        best_dist = float("inf")
-        best_dest_node = -1
-        for did, ddist in dest_dict.items():
-            cand = distance_matrix[did] + ddist
-            if cand < best_dist:
-                best_dist = cand
-                best_dest_node = did
-
-        if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
-
-        return {
-            "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
-        }
+        best_dest_node, best_dist = self._find_best_destination(
+            distance_matrix, dest_dict
+        )
+        return self._get_search_result(best_dest_node, best_dist, predecessor)
 
     @algorithm
     def bmssp(
@@ -1310,7 +1233,7 @@ class GraphAlgorithms:
             return self.dijkstra(
                 origin_id=origin_id, destination_id=destination_id
             )
-        if not hasattr(self, "_bmssp_graph"):
+        if self._bmssp_graph is None:
             self._bmssp_graph = Bmssp(
                 # BMSSPy cannot round an infinite weight: it gets the rows without
                 # the edges that such a weight closes.
@@ -1332,9 +1255,7 @@ class GraphAlgorithms:
         except Exception as error:  # noqa: BLE001
             if "not connected" not in str(error):
                 raise
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            ) from error
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE) from error
         return {
             "path": output["path"],
             "length": output["length"],
@@ -1449,7 +1370,7 @@ class GraphAlgorithms:
                 instead="It has no effect. Pass `settled_limit` and "
                 "`heuristic_fn`.",
             )
-        if not hasattr(self, "_ch_graph"):
+        if self._ch_graph is None:
             self._ch_graph = CHGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1500,7 +1421,7 @@ class GraphAlgorithms:
                 instead="It has no effect. Pass `settled_limit` and "
                 "`heuristic_fn`.",
             )
-        if not hasattr(self, "_tnr_graph"):
+        if self._tnr_graph is None:
             self._tnr_graph = TNRGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1515,7 +1436,6 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         length_only: bool = False,
-        **kwargs,
     ) -> dict:
         """
         Function:
@@ -1544,7 +1464,7 @@ class GraphAlgorithms:
             return self._dijkstra_on_same_chain(
                 origin_id, destination_id, length_only
             )
-        self.create_tnr_hierarchy(num_transit_nodes=50)
+        self.create_tnr_hierarchy()
         res = self._tnr_graph.search(
             origin_id, destination_id, length_only=length_only
         )
@@ -1669,17 +1589,17 @@ class Graph(
             self.validate()
 
     @staticmethod
-    def from_edge_arrays(
+    def _from_edge_arrays(
         node_first_edge_ids: array | memoryview,
         edge_destination_node_ids: array | memoryview,
         weights: array | memoryview,
-        copy: bool = True,
     ) -> "Graph":
         """
         Function:
 
         - Create a Graph from its edges stored by origin (compressed sparse rows), as in a `.scgraph` network file
         - The edges of node `u` go to `edge_destination_node_ids[node_first_edge_ids[u]:node_first_edge_ids[u + 1]]`, with the same slice of `weights`
+        - `GeoGraph` calls this method: it is not in the public API and may change
 
         Required Arguments:
 
@@ -1690,12 +1610,7 @@ class Graph(
         - `weights`
             - Type: sequence of floats (float64 array in the C++ backend), one per edge
 
-        Optional Arguments:
-
-        - `copy`
-            - Type: bool
-            - What: Whether the graph copies the three arrays. If False, the C++ backend reads the arrays in place and keeps them alive: do not modify them afterwards. The pure-Python backend always copies them
-            - Default: True
+        Note: The C++ backend reads the three arrays in place and keeps them alive: do not modify them afterwards. The pure-Python backend copies them
         """
         n = len(node_first_edge_ids) - 1
         if (
@@ -1749,26 +1664,12 @@ class Graph(
 
     def reset_cache(self) -> None:
         super().reset_cache()
-        if hasattr(self, "_ch_graph"):
-            delattr(self, "_ch_graph")
-        if hasattr(self, "_tnr_graph"):
-            delattr(self, "_tnr_graph")
-        if hasattr(self, "_bmssp_graph"):
-            delattr(self, "_bmssp_graph")
-        if hasattr(self, "_max_edge_weight"):
-            delattr(self, "_max_edge_weight")
-        if hasattr(self, "_bucket_width"):
-            delattr(self, "_bucket_width")
+        # The hierarchies, the graph of `bmssp` and the largest and the median
+        # finite weights: each one is built again at its first use
+        self._ch_graph = self._tnr_graph = self._bmssp_graph = None
+        self._finite_weights = None
         # A search on a reduced graph does not read the inverse graph, and a
         # search that needs it builds it again, as in the C++ build. Its
         # memory is free when the kernel of a reduction of several metrics runs.
         self._inverse_graph = None
-        self.reduced_graph = None
-        self._reduced_graph_connections = None
-        self.reduced_inverse_graph = None
-        self._reduced_inverse_graph_connections = None
-        self._reduction = None
-        self._reduced_edge_arrays = None
-        self._reduced_inverse_edge_arrays = None
-        self.is_reduced = None
-        self.reduced_node_chain_ids = None
+        self._drop_reduction()

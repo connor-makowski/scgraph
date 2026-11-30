@@ -6,7 +6,6 @@ conversion of a `.graphjson` file to a `.scgraph` file, which `geograph_networks
 - `BUILT_IN_GEOGRAPHS`, their names. Each one has its description and the released
   network that covers the same need with newer data;
 - `GEOGRAPH_URL`, where their `.graphjson` files are published;
-- `fetch_built_in_geograph`, which downloads one of these files into the cache;
 - `warn_deprecated_load` and `warn_deprecated_url`, the deprecation warnings of
   these networks and of `geograph_url`.
 
@@ -15,11 +14,6 @@ scgraph 5.0 removes these networks: this module and its calls then go.
 `GeoGraph.load_geograph` and `GeoGraph.list_geographs` call this module.
 """
 
-from pathlib import Path
-
-import requests
-
-from scgraph import files
 from scgraph.deprecations import warn_deprecated
 
 GEOGRAPH_URL = (
@@ -91,35 +85,3 @@ def warn_deprecated_load(name: str, geograph_url: str) -> None:
             instead=f"scgraph 5.0 removes it. Use '{replacement}', a released "
             "network with newer data. Its results differ (MIGRATING.md).",
         )
-
-
-def fetch_built_in_geograph(
-    name: str, cached_file: Path, geograph_url: str
-) -> None:
-    """Download the `.graphjson` file of a built-in geograph into the cache.
-
-    Args:
-        name: The name of the built-in geograph.
-        cached_file: The path of the file to write, in the cache.
-        geograph_url: The URL of the folder that holds `<name>.graphjson`.
-
-    Raises:
-        FileNotFoundError: The URL has no file of this name.
-        ConnectionError: The server answers with another error status.
-    """
-    url = f"{geograph_url}/{name}.graphjson"
-    response = requests.get(url, timeout=60)
-    if response.status_code == 404:
-        raise FileNotFoundError(
-            f"Geograph '{name}' not found at '{url}'. "
-            f"Check that the name is correct and the file exists in the scgraph GitHub repository."
-        )
-    if not response.ok:
-        raise ConnectionError(
-            f"Failed to download geograph '{name}' from '{url}'. "
-            f"HTTP status: {response.status_code}."
-        )
-    # The download is written next to the cache file, then moved onto it. A download that
-    # fails never leaves a part of a file under the name that later loads read.
-    with files.write_atomically(cached_file, "download") as download:
-        download.write_bytes(response.content)

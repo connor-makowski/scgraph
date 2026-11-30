@@ -5,11 +5,11 @@ on. The table of the node modes has one row for each node mode: a dict with its
 `name` and, if a source gave the node ids of the node mode, the name of that
 `source`. The node mode id of a node is the position of its row in the table.
 
-A `GeoGraph` holds this table in its attribute `node_modes`, and a network file
+A `GeoGraph` holds this table in its attribute `node_mode_table`, and a network file
 stores it in its header. A network with one node mode without a name has the table
-of `get_default_node_modes`. The header of its file holds no table.
+of `get_default_node_mode_table`. The header of its file holds no table.
 
-This module is internal, except `build_node_mode_ids`.
+This module is internal.
 
 Example: the table `[{"name": "road"}, {"name": "port"}]` gives the node mode id 0
 to a road node and 1 to a port node.
@@ -18,10 +18,10 @@ to a road node and 1 to a port node.
 from array import array
 from collections.abc import Iterable
 
-__all__ = ["build_node_mode_ids"]
+from scgraph.utils import check_is_not_string
 
 
-def get_default_node_modes() -> list[dict]:
+def get_default_node_mode_table() -> list[dict]:
     """Return the table of a network with one node mode without a name:
     `[{"name": None}]`. Each call returns a new list, so a caller may change it.
     """
@@ -29,7 +29,7 @@ def get_default_node_modes() -> list[dict]:
 
 
 def list_node_mode_names(
-    node_modes: list[dict],
+    node_mode_table: list[dict],
     names: Iterable[str | None] = (),
     argument: str = "node_modes",
 ) -> list[str | None]:
@@ -37,17 +37,19 @@ def list_node_mode_names(
     in the table.
 
     Args:
-        node_modes: The table of the node modes.
+        node_mode_table: The table of the node modes.
         names: The names that an argument of the caller gives.
         argument: The name of that argument, for the message of the error.
 
     Returns:
-        The name of each row of `node_modes`, in the order of the rows.
+        The name of each row of `node_mode_table`, in the order of the rows.
 
     Raises:
-        ValueError: A name of `names` is not the name of a row of `node_modes`.
+        TypeError: `names` is a string: a list of names is expected.
+        ValueError: A name of `names` is not the name of a row of `node_mode_table`.
     """
-    node_mode_names = [row.get("name") for row in node_modes]
+    check_is_not_string(names, argument)
+    node_mode_names = [row.get("name") for row in node_mode_table]
     unknown = [name for name in names if name not in node_mode_names]
     if unknown:
         raise ValueError(
@@ -58,12 +60,12 @@ def list_node_mode_names(
 
 
 def build_node_mode_ids(
-    node_modes: list[dict], kept_node_mode_names: str | list[str] | None = None
+    node_mode_table: list[dict], kept_node_mode_names: list[str] | None = None
 ) -> array:
     """Return the node mode id of each node of a file, from the rows of its header.
 
     Args:
-        node_modes: The rows of `metadata["node_modes"]` that `network_file.read`
+        node_mode_table: The rows of `metadata["node_modes"]` that `network_file.read`
             returns, each with its `node_count`.
         kept_node_mode_names: The names of the node modes that a read kept, as
             `network_file.read` takes them. The default, None, gives the ids of
@@ -71,16 +73,14 @@ def build_node_mode_ids(
 
     Returns:
         An array of uint8: for each node, in the order of the file, the position of its
-        row in `node_modes`. Example: the rows `road` (2 nodes), `port` (1 node) and
+        row in `node_mode_table`. Example: the rows `road` (2 nodes), `port` (1 node) and
         `sea` (2 nodes) give [0, 0, 1, 2, 2], and [0, 0, 2, 2] for the road and the sea.
     """
-    if isinstance(kept_node_mode_names, str):
-        kept_node_mode_names = [kept_node_mode_names]
     return array(
         "B",
         b"".join(
             bytes([node_mode_id]) * row["node_count"]
-            for node_mode_id, row in enumerate(node_modes)
+            for node_mode_id, row in enumerate(node_mode_table)
             if kept_node_mode_names is None
             or row["name"] in kept_node_mode_names
         ),

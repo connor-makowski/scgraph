@@ -9,8 +9,9 @@ open only part of the year.
 The class of an edge is the `pass` of its lane, for example `suez`. It is `open_sea`
 for a lane outside a passage.
 
-`build_sea_lane_arrays` gives the same network as the arrays of a graph, for a pipeline
-that joins the sea lanes to other networks.
+`build_sea_lane_arrays` gives the network as the arrays of a graph. `build` returns
+these arrays, and a pipeline that joins the sea lanes to other networks takes them from
+that function.
 """
 
 import contextlib
@@ -18,26 +19,23 @@ import struct
 from array import array
 
 from scgraph import network_assembly
-from scgraph.coordinates import (
-    encode_coordinate,
-    get_coordinate_dtype_for_precision,
-)
-from scgraph.edge_classes import CLASS_IDS, CLASSES
-from scgraph.geograph import GeoGraph
-from scgraph.geograph_io import renumber_in_hilbert_order
+from scgraph.coordinates import encode_coordinate
+from scgraph.edge_classes import CLASS_IDS
 from scgraph.helpers.geojson import format_coord_list
+from scgraph.node_modes import get_default_node_mode_table
 from scgraph.utils import hard_round, haversine
 
 PIPELINE_VERSION = 1
 
-SOURCES = {
-    "sea_lanes": {
+SOURCE_TABLE = [
+    {
+        "name": "sea_lanes",
         "url": "https://raw.githubusercontent.com/eurostat/searoute/88a2e568a8e0144d1f5a81c3931a7bc2bcce6901/modules/core/src/main/resources/marnet/marnet_plus_5km.gpkg",
         "credit": "Eurostat, SeaRoute maritime network (from the Oak Ridge National Laboratory Global Shipping Lane Network, 2000, enriched with AIS-based lines around European coasts)",
         "license": "EUPL-1.2",
         "license_url": "https://github.com/eurostat/searoute/blob/88a2e568a8e0144d1f5a81c3931a7bc2bcce6901/LICENSE",
     }
-}
+]
 # The decimal places that the coordinates of the lanes are rounded to: about 1 m
 COORDINATE_DECIMALS = 5
 
@@ -117,8 +115,8 @@ def _read_lane_graph(files):
     return points, weights, class_ids
 
 
-def build(files: dict[str, str]) -> GeoGraph:
-    """Build the sea lanes as a GeoGraph, with the class of each edge.
+def build(files: dict[str, str]) -> tuple[dict[str, array], list[dict]]:
+    """Build the sea lanes, with the class of each edge.
 
     A lane gives one node for each of its points, and one edge each way between two
     consecutive points. The two edges have the class of the lane.
@@ -130,45 +128,18 @@ def build(files: dict[str, str]) -> GeoGraph:
         files: The path of the downloaded file of the source `sea_lanes`.
 
     Returns:
-        The GeoGraph of the lanes.
+        `(arrays, node_mode_table)`: the arrays that `build_sea_lane_arrays` gives, and the
+        table of one node mode without a name.
     """
-    points, weights, class_ids = _read_lane_graph(files)
-    sea = renumber_in_hilbert_order(
-        GeoGraph(
-            graph=weights,
-            nodes=points,
-            coordinate_dtype=get_coordinate_dtype_for_precision(
-                COORDINATE_DECIMALS
-            ),
-        )
-    )
-    # `external_node_ids` gives the node id of each node before the Hilbert order
-    old_ids = list(sea.external_node_ids)
-    new_id = {old_id: node_id for node_id, old_id in enumerate(old_ids)}
-    class_names = list(CLASSES)
-    # The same graph and the same nodes, with the class of each edge
-    return GeoGraph(
-        graph=sea.graph_object,
-        nodes=sea.nodes,
-        external_node_ids=old_ids,
-        coordinate_dtype=sea.coordinate_dtype,
-        classes=[
-            {"name": name, "edge_mode": edge_mode}
-            for name, edge_mode in CLASSES.items()
-        ],
-        edge_classes=[
-            {new_id[v]: class_names[c] for v, c in class_ids[old_id].items()}
-            for old_id in old_ids
-        ],
-    )
+    return build_sea_lane_arrays(files), get_default_node_mode_table()
 
 
 def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
     """Build the sea lanes as the arrays of a graph, for a pipeline that joins them
-    to other networks.
+    to other networks, or to write the file of the sea lanes.
 
-    The nodes and the edges are those of the GeoGraph that `build` returns, with
-    the nodes in the same order. The edges of a node are sorted by destination id.
+    The nodes are in the order of the network file: along a Hilbert curve. The edges of
+    a node are sorted by destination id.
 
     Args:
         files: The path of the downloaded file of the source `sea_lanes`.
@@ -202,7 +173,6 @@ def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
             ),
         ),
     }
-    # The Hilbert order of `build`, which `order_nodes` also gives
     return network_assembly.order_nodes(graph)
 
 

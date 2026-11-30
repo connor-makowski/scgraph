@@ -14,15 +14,23 @@ class GeoGraphEdges:
     """The edges of a `GeoGraph`, each with its class."""
 
     @property
-    def classes(self) -> list[dict]:
+    def class_table(self) -> list[dict]:
         """
         The classes of the edges, as rows `{"name": ..., "edge_mode": ...}`. A class
         is the category of an edge, such as `motorway`. Its edge mode is the kind of
-        transport of its edges, such as `road`. A loader, the arguments `classes` and
-        `edge_classes` of the constructor, or a merge gives classes to a geograph.
+        transport of its edges, such as `road`. A loader, the arguments `class_table`
+        and `edge_classes` of the constructor, or a merge gives classes to a geograph.
         Without them, the list is empty. `get_edges` gives the class of each edge.
         """
-        return self._edge_classes.classes
+        return self._edge_classes.class_table
+
+    @property
+    def classes(self) -> list[str]:
+        """
+        The name of each class of the edges, in the order of `class_table`. The list
+        is empty for a geograph without classes.
+        """
+        return [class_row["name"] for class_row in self.class_table]
 
     def _read_edge_arrays(
         self, check_edge_count: bool = False

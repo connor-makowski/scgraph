@@ -30,7 +30,7 @@ def _two_way_road(start, end, shape=None, edge_class=None):
         intermediate_nodes=(
             None if shape is None else [{1: shape}, {0: shape[::-1]}]
         ),
-        classes=edge_class and [{"name": edge_class, "edge_mode": "road"}],
+        class_table=edge_class and [{"name": edge_class, "edge_mode": "road"}],
         edge_classes=edge_class and [{1: edge_class}, {0: edge_class}],
     )
 
@@ -97,7 +97,7 @@ def test_create_elevation_metrics_offline_without_the_tile_raises(
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
     with pytest.raises(FileNotFoundError, match="N00E000"):
         road.create_elevation_metrics(cache_dir=tmp_path)
-    assert [metric["name"] for metric in road.metrics] == ["length"]
+    assert road.metrics == ["length"]
 
 
 def test_a_void_grid_point_adds_no_climb(tmp_path):

@@ -151,9 +151,9 @@ def _build_network(nodes, two_way_edges, classes):
     return GeoGraph(
         graph=graph,
         nodes=[[latitude, longitude] for _, latitude, longitude in nodes],
-        node_modes=[{"name": name} for name in node_modes],
+        node_mode_table=[{"name": name} for name in node_modes],
         node_mode_ids=[node_modes.index(mode) for mode, _, _ in nodes],
-        classes=[
+        class_table=[
             {"name": name, "edge_mode": edge_mode}
             for name, edge_mode in classes.items()
         ],
@@ -465,7 +465,7 @@ def test_an_edge_added_without_a_class_adds_no_class_to_the_geograph(network):
     # A read of every edge reads the class of the two new edges.
     network.get_edges()
 
-    assert network.classes == [
+    assert network.class_table == [
         {"name": name, "edge_mode": edge_mode}
         for name, edge_mode in CLASSES.items()
     ]
@@ -482,7 +482,7 @@ def test_a_saved_and_loaded_geograph_gives_no_class_to_an_edge_without_a_class(
     # The file has the classes of the network, and no class for the two new
     # edges, which are the only edges of 85 km.
     loaded = GeoGraph.load_from_scgraph(path)
-    assert loaded.classes == network.classes
+    assert loaded.class_table == network.class_table
     assert [
         edge["length"]
         for edge in loaded.get_edges()
@@ -503,16 +503,13 @@ def test_a_merge_that_is_refused_changes_nothing(network_with_minutes):
         )
 
     # The network keeps its metric.
-    assert [row["name"] for row in network_with_minutes.metrics] == [
-        "length",
-        "minutes",
-    ]
+    assert network_with_minutes.metrics == ["length", "minutes"]
 
 
 def test_the_constructor_gives_each_edge_the_class_that_edge_classes_names():
     # Three nodes on the equator. The edge from the node 0 to the node 2 is
     # in no dict of `edge_classes`.
-    classes = [
+    class_table = [
         {"name": "ferry", "edge_mode": "sea"},
         {"name": "motorway", "edge_mode": "road"},
     ]
@@ -520,11 +517,12 @@ def test_the_constructor_gives_each_edge_the_class_that_edge_classes_names():
     geograph = GeoGraph(
         graph=[{1: 30.0, 2: 50.0}, {0: 30.0}, {}],
         nodes=[[0.0, 0.0], [0.0, 0.3], [0.0, 0.5]],
-        classes=classes,
+        class_table=class_table,
         edge_classes=[{1: "ferry"}, {0: "motorway"}, {}],
     )
 
-    assert geograph.classes == classes
+    assert geograph.class_table == class_table
+    assert geograph.classes == ["ferry", "motorway"]
     assert _get_class_of_each_edge(geograph) == {
         (0, 1): "ferry",
         (0, 2): None,
@@ -537,20 +535,20 @@ def test_the_constructor_gives_each_edge_the_class_that_edge_classes_names():
 FERRY_CLASSES = [{"name": "ferry", "edge_mode": "road"}]
 REFUSED_CLASS_ARGUMENTS = {
     "a class that is not in classes": (
-        {"classes": FERRY_CLASSES, "edge_classes": [{1: "motorway"}, {}]},
+        {"class_table": FERRY_CLASSES, "edge_classes": [{1: "motorway"}, {}]},
         "edge_classes.*'motorway'",
     ),
     "a destination that is no edge of the graph": (
-        {"classes": FERRY_CLASSES, "edge_classes": [{}, {0: "ferry"}]},
+        {"class_table": FERRY_CLASSES, "edge_classes": [{}, {0: "ferry"}]},
         "edge_classes.*from node 1 to node 0",
     ),
     "edge_classes without classes": (
         {"edge_classes": [{1: "ferry"}, {}]},
-        "edge_classes needs classes",
+        "edge_classes needs class_table",
     ),
     "a 256th class": (
         {
-            "classes": [
+            "class_table": [
                 {"name": f"class_{class_id}", "edge_mode": "road"}
                 for class_id in range(256)
             ]
@@ -558,12 +556,12 @@ REFUSED_CLASS_ARGUMENTS = {
         "255 classes",
     ),
     "not one dict for each node": (
-        {"classes": FERRY_CLASSES, "edge_classes": [{1: "ferry"}]},
+        {"class_table": FERRY_CLASSES, "edge_classes": [{1: "ferry"}]},
         "edge_classes.*one dict for each node",
     ),
     "a class without a name": (
-        {"classes": [{"edge_mode": "road"}]},
-        "classes.*name",
+        {"class_table": [{"edge_mode": "road"}]},
+        "class_table.*name",
     ),
 }
 
@@ -736,7 +734,7 @@ def test_an_a_star_search_by_length_finds_the_shortest_path(heuristic_name):
     assert route["length"] == pytest.approx(2 * one_degree_km)
 
 
-def test_metrics_lists_the_row_of_each_metric_after_the_length(network):
+def test_metric_table_lists_the_row_of_each_metric_after_the_length(network):
     network.create_metric(
         "minutes",
         weight_per_km=3.0,
@@ -756,7 +754,7 @@ def test_metrics_lists_the_row_of_each_metric_after_the_length(network):
     toll_call = (
         "create_metric(edge_weight_fn=_get_toll, off_graph_weight_per_km=0.25)"
     )
-    assert network.metrics == [
+    assert network.metric_table == [
         {"name": "length", "units": "km"},
         {
             "name": "minutes",
@@ -796,7 +794,7 @@ def test_off_graph_weight_per_km_gives_the_weight_of_an_off_graph_km(
 ):
     network.create_metric("fare", **way, off_graph_weight_per_km=0.75)
 
-    assert network.metrics[-1]["off_graph_weight_per_km"] == 0.75
+    assert network.metric_table[-1]["off_graph_weight_per_km"] == 0.75
 
 
 def _get_cost(edge):
@@ -836,17 +834,28 @@ def test_a_metric_keeps_its_weights_when_a_metric_that_it_was_computed_from_is_c
     }
 
 
-def test_an_edge_without_a_class_has_the_weight_per_km_of_an_off_graph_leg(
+def test_an_edge_without_a_class_has_the_weight_per_km_of_the_edge_mode_none(
     network,
 ):
     network.add_edge(WEST_TOWN, PORT, 80.0)
 
-    network.create_metric("minutes", **MINUTES)
+    network.create_metric(
+        "minutes", **MINUTES | {"weight_per_km": MINUTES_PER_KM | {None: 4.0}}
+    )
 
-    # The new road has no class, so it takes the weight per km of an
-    # off-graph leg: 80 km × 4 minutes = 320 minutes.
+    # The new road has no class, so it takes the weight per km of the edge
+    # mode None: 80 km × 4 minutes = 320 minutes.
     weights = _get_weight_of_each_edge(network, "minutes")
     assert weights[WEST_TOWN, PORT] == 320.0
+
+
+def test_a_dict_without_the_edge_mode_none_refuses_an_edge_without_a_class(
+    network,
+):
+    network.add_edge(WEST_TOWN, PORT, 80.0)
+
+    with pytest.raises(ValueError, match="key None"):
+        network.create_metric("minutes", **MINUTES)
 
 
 # create_metric: the calls that it refuses
@@ -1015,7 +1024,7 @@ def test_a_metric_with_a_name_that_is_not_allowed_is_refused(network, name):
 
 
 def test_a_route_has_no_total_of_a_removed_metric(network_with_minutes):
-    network_with_minutes.remove_metric(metric="minutes")
+    network_with_minutes.remove_metric(name="minutes")
 
     route = network_with_minutes.get_shortest_path(WEST_POINT, EAST_POINT)
     assert route["metric_totals"] == {"length": route["length"]}
@@ -1060,7 +1069,7 @@ def test_an_edit_removes_the_metrics_and_warns_with_their_names(
     with pytest.warns(UserWarning, match="'minutes', 'cost'.*create_metric"):
         edit(network_read_with_minutes, ferry)
 
-    assert network_read_with_minutes.metrics == [
+    assert network_read_with_minutes.metric_table == [
         {"name": "length", "units": "km"}
     ]
 
@@ -1072,8 +1081,8 @@ def test_an_edit_made_on_the_graph_object_removes_the_metrics_at_their_next_read
 
     # The geograph detects the edit when it reads its metrics.
     with pytest.warns(UserWarning, match="'minutes'.*create_metric"):
-        metrics = network_with_minutes.metrics
-    assert metrics == [{"name": "length", "units": "km"}]
+        metric_table = network_with_minutes.metric_table
+    assert metric_table == [{"name": "length", "units": "km"}]
 
 
 def test_create_metric_refuses_an_edge_written_into_the_graph_list():
@@ -1855,7 +1864,10 @@ def test_a_saved_and_loaded_geograph_keeps_its_metrics(
 ):
     # The fixture `network_read_with_minutes` saved the same network with the
     # same metric, and loaded the file.
-    assert network_read_with_minutes.metrics == network_with_minutes.metrics
+    assert (
+        network_read_with_minutes.metric_table
+        == network_with_minutes.metric_table
+    )
     assert network_read_with_minutes.get_shortest_path(
         WEST_POINT, EAST_POINT, metric="minutes"
     ) == network_with_minutes.get_shortest_path(

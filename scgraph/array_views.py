@@ -29,7 +29,51 @@ except ImportError:
     _coordinate_lists = _shape_path = None
 
 
-class EdgeShapes(Sequence):
+def get_coordinate_path(
+    intermediate_nodes: "Sequence[dict] | EdgeShapes | None",
+    path: Sequence[int],
+    coordinates: list[list[float]],
+) -> list[list[float]]:
+    """Return `coordinates` with the shape of each edge of `path` between them.
+
+    Args:
+        intermediate_nodes: The shapes of a geograph: for each origin id, a mapping
+            {destination id: shape} (a list of dicts, or `EdgeShapes`). None if the
+            geograph has no shapes. A node added after the load has no shape.
+        path: The node ids of the path.
+        coordinates: One [latitude, longitude] for each node of `path`.
+
+    Returns:
+        A new list of points: each node, with the points of the shape of the edge
+        that leaves it, in the order of the path. `coordinates` itself if there are
+        no shapes or `path` is empty.
+    """
+    if intermediate_nodes is None or not path:
+        return coordinates
+    if isinstance(intermediate_nodes, EdgeShapes):
+        return intermediate_nodes.coordinate_path(path, coordinates)
+    result = [coordinates[0]]
+    for i in range(len(path) - 1):
+        if path[i] < len(intermediate_nodes):
+            result += intermediate_nodes[path[i]].get(path[i + 1], [])
+        result.append(coordinates[i + 1])
+    return result
+
+
+class _ListView:
+    """The comparison and the text that the three views share with the list that
+    each one replaces: equal to a list or a view with the same items."""
+
+    def __eq__(self, other):
+        if not isinstance(other, (list, type(self))):
+            return NotImplemented
+        return len(self) == len(other) and all(map(eq, self, other))
+
+    def __repr__(self):
+        return repr(list(self))
+
+
+class EdgeShapes(_ListView, Sequence):
     """
     The `intermediate_nodes` of a GeoGraph read from a network file: for each origin, a
     read-only mapping {destination: shape}, read from the file's arrays when asked for
@@ -137,11 +181,6 @@ class EdgeShapes(Sequence):
             result.append(coordinates[i + 1])
         return result
 
-    def __eq__(self, other):
-        if not isinstance(other, (list, EdgeShapes)):
-            return NotImplemented
-        return len(self) == len(other) and all(map(eq, self, other))
-
     def __repr__(self):
         return repr([dict(row) for row in self])
 
@@ -150,7 +189,7 @@ class EdgeShapes(Sequence):
         return list, ([dict(row) for row in self],)
 
 
-class ExternalNodeIds(Sequence):
+class ExternalNodeIds(_ListView, Sequence):
     """
     The `external_node_ids` of a GeoGraph: the stable id of each node (its id in the
     source it came from, or its position if it has none), then, for each node added
@@ -208,14 +247,6 @@ class ExternalNodeIds(Sequence):
             self._first_added_id = self.get_first_added_id(low)
         return self._first_added_id - (i - self._id_count)
 
-    def __eq__(self, other):
-        if not isinstance(other, (list, ExternalNodeIds)):
-            return NotImplemented
-        return len(self) == len(other) and all(map(eq, self, other))
-
-    def __repr__(self):
-        return repr(list(self))
-
     def __reduce__(self):
         # Every id, also the forgotten ones: the lowest id sets the ids of the
         # added nodes
@@ -247,7 +278,7 @@ class ExternalNodeIds(Sequence):
             return result
 
 
-class NodePoints(MutableSequence):
+class NodePoints(_ListView, MutableSequence):
     """
     The `nodes` of a GeoGraph read from a network file: a list of [latitude, longitude],
     read from the file's points instead of one Python list per node, then the nodes
@@ -320,14 +351,6 @@ class NodePoints(MutableSequence):
         for latitude, longitude in zip(self._latitudes, self._longitudes):
             yield [latitude / scale, longitude / scale]
         yield from self._added
-
-    def __eq__(self, other):
-        if not isinstance(other, (list, NodePoints)):
-            return NotImplemented
-        return len(self) == len(other) and all(map(eq, self, other))
-
-    def __repr__(self):
-        return repr(list(self))
 
     def __reduce__(self):
         # Copied and pickled as a list (the file's mapping can't be)

@@ -189,10 +189,12 @@ def test_dual_sided_reduction_thread_safety(marnet):
         org, dest = pair
         return py_g.dijkstra(org, dest)
 
+    # Each query gives in a thread what it gives alone
+    expected = [run_query(pair) for pair in pairs] * 10
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         futures = [executor.submit(run_query, pair) for pair in pairs * 10]
         results = [f.result() for f in futures]
-        assert len(results) == 50
+        assert results == expected
 
     if CppGraph is not None:
         cpp_g = CppGraph(marnet.graph)
@@ -202,9 +204,10 @@ def test_dual_sided_reduction_thread_safety(marnet):
             org, dest = pair
             return cpp_g.dijkstra(org, dest)
 
+        expected = [run_cpp_query(pair) for pair in pairs] * 10
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
             futures = [
                 executor.submit(run_cpp_query, pair) for pair in pairs * 10
             ]
             results = [f.result() for f in futures]
-            assert len(results) == 50
+            assert results == expected

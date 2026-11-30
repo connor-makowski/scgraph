@@ -6,6 +6,7 @@ release 3.6.0. `GeoGraphRouting` is the mixin of `GeoGraph` that answers `get_sh
 """
 
 from scgraph.utils import (
+    check_is_not_string,
     haversine,
     distance_converter,
     cheap_ruler,
@@ -27,8 +28,8 @@ from math import inf, isfinite
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
 from scgraph.errors import PathNotFoundError
+from scgraph.node_snapping import get_connected_node_distances
 from scgraph.turn_restrictions import (
-    connect_to_nodes_of_junctions,
     find_route_end_at_junction,
     find_nodes_of_junction,
     has_turn_restrictions,
@@ -42,11 +43,19 @@ except ImportError:
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph import Graph
-    from scgraph.node_snapping import QuerySnapIndex
 
 # The records keep the logger name that they had in `scgraph.geograph`: the documents
 # show this name, and a user filters on it.
 logger = logging.getLogger("scgraph.geograph")
+
+
+def _add_path_weights(
+    weights: array | memoryview, edge_ids: list[int]
+) -> float:
+    # The total of the weights of the edges of a path, added one after the other in
+    # the order of the path, as a search adds them. sum() of floats rounds otherwise
+    # since Python 3.12.
+    return reduce(add, map(weights.__getitem__, edge_ids), 0.0)
 
 
 def _cut_legs(edges: list[dict]) -> list[dict]:
@@ -92,162 +101,6 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
 
 
 class GeoGraphUtils:
-    def _get_quadrant_node_indices(
-        self,
-        node: list,
-        snap_index: "QuerySnapIndex",
-    ) -> set[int]:
-        indices = snap_index.closest_idx_per_quadrant(point=node)
-        node_indices = {idx for idx in indices.values() if idx is not None}
-        if not node_indices:
-            node_indices.add(snap_index.closest_idx(point=node))
-        return node_indices
-
-    def _get_node_distances(
-        self,
-        node: list,
-        circuity: float,
-        node_addition_type: str,
-        lat_lon_bound: float,
-        snap_index: "QuerySnapIndex",
-    ) -> dict[int, float]:
-        """
-        Function:
-
-        - Get distances from a new node to graph nodes selected for connection
-
-        Required Arguments:
-
-        - `node`
-            - Type: list
-            - What: A list of the latitude and longitude of the node
-            - EG: [latitude, longitude] -> [31.23, 121.47]
-        - `circuity`
-            - Type: int | float
-            - What: The circuity to apply to any distance calculations
-            - Note: This defaults to 4 to prevent the algorithm from taking a direct route in direction of the destination over some impassible terrain (EG: a maritime network that goes through land)
-        - `node_addition_type`
-            - Type: str
-            - What: The type of node addition to use
-            - Options:
-                - 'closest' / 'kdclosest': Connect to the closest node with the snapping index (`snap_index`)
-                - 'quadrant' / 'kdquadrant': Connect to closest nodes in each quadrant with the snapping index (`snap_index`)
-                - 'all': Connect to every node inside the latitude/longitude bound
-            - Notes:
-                - The snapping index searches the full graph; the bound applies only to 'all'
-        - `lat_lon_bound`
-            - Type: int | float
-            - What: Forms a bounding box around the node that is to be added to graph. Only selects graph nodes to consider joining that are within this bounding box.
-        - `snap_index`
-            - Type: QuerySnapIndex
-            - What: The snapping index of the nodes that may be selected (see `scgraph/node_snapping.py`)
-
-        """
-        if node_addition_type in ["kdclosest", "closest"]:
-            closest_idx = snap_index.closest_idx(point=node)
-            closest_point = self.nodes[closest_idx]
-            return {
-                closest_idx: haversine(
-                    node,
-                    closest_point,
-                    circuity=circuity,
-                    units=self.geograph_units,
-                ),
-            }
-        if node_addition_type in ["kdquadrant", "quadrant"]:
-            return {
-                idx: haversine(
-                    node,
-                    self.nodes[idx],
-                    circuity=circuity,
-                    units=self.geograph_units,
-                )
-                for idx in self._get_quadrant_node_indices(node, snap_index)
-            }
-        if not (node_addition_type == "all"):
-            raise ValueError(
-                f"Invalid node addition type provided ({node_addition_type})"
-            )
-        # Get only bounded nodes
-        # Find the only keep nodes that are within the bounding latitude
-        top_lat = node[0] + lat_lon_bound
-        bottom_lat = node[0] - lat_lon_bound
-        top_lon = node[1] + lat_lon_bound
-        bottom_lon = node[1] - lat_lon_bound
-        nodes = {
-            node_idx: node_i
-            for node_idx, node_i in snap_index.list_nodes()
-            if node_i[0] >= bottom_lat
-            and node_i[0] <= top_lat
-            and node_i[1] >= bottom_lon
-            and node_i[1] <= top_lon
-        }
-        if len(nodes) == 0:
-            logger.debug(
-                "No node within %s degrees of %s; the closest node is used",
-                lat_lon_bound,
-                node,
-            )
-            closest_idx = snap_index.closest_idx(point=node)
-            closest_point = self.nodes[closest_idx]
-            return {
-                closest_idx: haversine(
-                    node,
-                    closest_point,
-                    circuity=circuity,
-                    units=self.geograph_units,
-                )
-            }
-        return {
-            node_idx: haversine(
-                node,
-                node_i,
-                circuity=circuity,
-                units=self.geograph_units,
-            )
-            for node_idx, node_i in nodes.items()
-        }
-
-    def _get_intermediate_nodes(
-        self, origin_idx: int, destination_idx: int, sequence: str = "lat_lon"
-    ) -> list[list[float]]:
-        """
-        Function:
-
-        - Get the intermediate nodes between two nodes if they exist in the graph object
-        - Note: Not as performant so not used in _get_coordinate_path, but can be used in post processing of the path if desired
-
-        Required Arguments:
-
-        - `origin_idx`
-            - Type: int
-            - What: The index of the origin node
-        - `destination_idx`
-            - Type: int
-            - What: The index of the destination node
-        - `sequence`
-            - Type: str
-            - What: The sequence of coordinates to return, either "lat_lon" or "lon_lat"
-            - Default: "lat_lon"
-        """
-        if self.intermediate_nodes is not None:
-            if sequence not in [
-                "lat_lon",
-                "lon_lat",
-            ]:
-                raise ValueError(
-                    f"Invalid sequence provided ({sequence}), valid options are: ['lat_lon', 'lon_lat']"
-                )
-            # Nodes added after loading (add_coord_node) have no shapes
-            if origin_idx >= len(self.intermediate_nodes):
-                return []
-            out = self.intermediate_nodes[origin_idx].get(destination_idx, [])
-            if sequence == "lon_lat":
-                out = [[point[1], point[0]] for point in out]
-            return out
-        else:
-            return []
-
     def _format_coordinates(
         self,
         coordinate_path: list[list[int | float]],
@@ -311,31 +164,10 @@ class GeoGraphUtils:
             if isinstance(nodes, array_views.NodePoints)
             else [nodes[node_id] for node_id in path]
         )
-        if (
-            get_intermediate_nodes
-            and self.intermediate_nodes is not None
-            and path
-        ):
-            if isinstance(self.intermediate_nodes, array_views.EdgeShapes):
-                return self.intermediate_nodes.coordinate_path(
-                    path, coordinates
-                )
-            # Start with the origin node
-            coordinate_path = [coordinates[0]]
-            for i in range(len(path) - 1):
-                origin_id = path[i]
-                destination_id = path[i + 1]
-                # Nodes added after loading (add_coord_node) have no shapes
-                shapes = (
-                    self.intermediate_nodes[origin_id]
-                    if origin_id < len(self.intermediate_nodes)
-                    else {}
-                )
-                intermediate_nodes = shapes.get(destination_id, [])
-                coordinate_path.extend(intermediate_nodes)
-                # Add the destination node
-                coordinate_path.append(coordinates[i + 1])
-            return coordinate_path
+        if get_intermediate_nodes:
+            return array_views.get_coordinate_path(
+                self.intermediate_nodes, path, coordinates
+            )
         return coordinates
 
     def get_path_weight(
@@ -521,9 +353,8 @@ class GeoGraphRouting:
 
     def _get_path_total(self, path: list[int], metric: str) -> float:
         # The total of a metric along the edges of a path
-        weights = self._read_metric_weights(metric)
-        return sum(
-            weights[edge_id] for edge_id in self._find_path_edge_ids(path)
+        return _add_path_weights(
+            self._read_metric_weights(metric), self._find_path_edge_ids(path)
         )
 
     def _get_metric_totals(
@@ -543,7 +374,7 @@ class GeoGraphRouting:
         )
         edge_ids = self._find_path_edge_ids(path)
         return {
-            name: sum(metric_record.weights[edge_id] for edge_id in edge_ids)
+            name: _add_path_weights(metric_record.weights, edge_ids)
             + off_graph_km * metric_record.off_graph_weight_per_km
             for name, metric_record in self._read_metrics().items()
         }
@@ -627,7 +458,7 @@ class GeoGraphRouting:
         node_mode_ids = self._read_node_mode_ids()
         for leg in legs[1:]:
             node_id = leg["path"][0]
-            node_mode = self.node_modes[node_mode_ids[node_id]]
+            node_mode = self.node_mode_table[node_mode_ids[node_id]]
             transfers.append(
                 {"node_id": node_id, "node_mode": node_mode.get("name")}
             )
@@ -726,7 +557,7 @@ class GeoGraphRouting:
             - `length`: The length of the path, in `output_units`
             - `metric_totals`: A dictionary `{name: total}` with the total of each metric of `metrics` along the path. `metric_totals["length"]` is `length`. The total of another metric is in the unit of this metric
             - `legs`: With `output_legs=True`, the legs of the path in their order. A leg is a part of the path on one mode, as a dictionary `{"edge_mode", "length", "metric_totals", "class_lengths", "coordinate_path"}`
-                - `edge_mode` is the edge mode of the edges of the leg (see `classes`). A new leg starts where this edge mode changes. The edges of a geograph without classes make one leg of the mode None
+                - `edge_mode` is the edge mode of the edges of the leg (see `class_table`). A new leg starts where this edge mode changes. The edges of a geograph without classes make one leg of the mode None
                 - The first and the last leg are the off-graph legs, of the mode 'off_graph': the straight lines from the origin to the first node of the path, and from its last node to the destination. A path without an edge is one leg of the mode 'off_graph'
                 - `length` and `metric_totals` are the totals of the leg, as those of the path. The length of the path is the sum of the lengths of its legs, and so is each total of `metric_totals`
                 - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_units`. It is empty for an off-graph leg
@@ -876,7 +707,7 @@ class GeoGraphRouting:
                 - The search runs on `get_graph_object(metric)`. An unknown name raises a ValueError
                 - When no route by the metric joins the two points, the PathNotFoundError names the metric: an edge that is closed in the metric cannot be taken
                 - With `algorithm_fn='a_star'`, the bound of `geograph.haversine` or of `geograph.cheap_ruler` is a length: the geograph multiplies it by the smallest weight of 1 km of an edge in the metric. Another `heuristic_fn` is used as it is: it must give a lower bound of the total of the metric between two nodes
-                - The weight of an off-graph leg is its km times the weight of 1 km in the metric (`off_graph_weight_per_km` in `metrics`), with `node_addition_circuity` during pathfinding and with `off_graph_circuity` in the reported totals
+                - The weight of an off-graph leg is its km times the weight of 1 km in the metric (`off_graph_weight_per_km` in `metric_table`), with `node_addition_circuity` during pathfinding and with `off_graph_circuity` in the reported totals
         - `snap_to_node_modes`
             - Type: list of str | None
             - What: The names of the node modes (see `node_modes`) that the origin and the destination may snap to: each one is connected only to nodes of these node modes, for every `node_addition_type`
@@ -957,14 +788,16 @@ class GeoGraphRouting:
             units=self.geograph_units,
         )
         # Snap the origin and destination to their closest nodes in the graph
-        origin_id = self._get_connected_node_distances(
+        origin_id = get_connected_node_distances(
+            self,
             origin,
             node_addition_type,
             node_addition_circuity,
             node_addition_lat_lon_bound,
             snap_index,
         )
-        destination_id = self._get_connected_node_distances(
+        destination_id = get_connected_node_distances(
+            self,
             destination,
             destination_node_addition_type,
             node_addition_circuity,
@@ -1122,28 +955,6 @@ class GeoGraphRouting:
             del route["path"]
         return route
 
-    def _get_connected_node_distances(
-        self,
-        point: Sequence[float],
-        node_addition_type: str,
-        circuity: float,
-        lat_lon_bound: float,
-        snap_index: "QuerySnapIndex",
-    ) -> dict[int, float]:
-        """Return the distance from a query point to each node that it is
-        connected to, by node id, times `circuity`. These nodes are the nodes of
-        `_get_node_distances`, and the other nodes of their junctions."""
-        return connect_to_nodes_of_junctions(
-            self,
-            self._get_node_distances(
-                node=point,
-                circuity=circuity,
-                node_addition_type=node_addition_type,
-                lat_lon_bound=lat_lon_bound,
-                snap_index=snap_index,
-            ),
-        )
-
     def get_pareto_paths(
         self,
         origin_node: dict[str, float],
@@ -1238,6 +1049,7 @@ class GeoGraphRouting:
 
         Raises:
 
+        - `TypeError`: `metrics` is a string: give a list of names
         - `ValueError`: An argument is wrong. The message names it
         - `PathNotFoundError`: No path joins the two points with edges that are open in every metric of `metrics`
         - `MemoryError`: The search made more than `max_search_labels` labels before it found a path
@@ -1257,7 +1069,8 @@ class GeoGraphRouting:
         # Each point snaps to its closest node. With turn restrictions, a path may
         # start or end at each node of the junction of this node
         origin_node_distances, destination_node_distances = (
-            self._get_connected_node_distances(
+            get_connected_node_distances(
+                self,
                 point,
                 node_addition_type="closest",
                 circuity=1,
@@ -1310,16 +1123,14 @@ class GeoGraphRouting:
                     )
                     raise error
                 # The bound in the units of `metric_totals`. Each path also has
-                # two off-graph legs, which weigh at least the shortest legs of
-                # the query: with turn restrictions, the legs of every pair of
-                # an origin node and a destination node are compared.
+                # two off-graph legs. The nodes of one junction share one point,
+                # so every pair of an origin node and a destination node gives
+                # the same legs.
                 first_metric = self._read_metric(metrics[0])
-                off_graph_km = off_graph_circuity * min(
-                    self._get_off_graph_km(
-                        [origin_id, destination_id], origin, destination
-                    )
-                    for origin_id in origin_node_ids
-                    for destination_id in destination_node_ids
+                off_graph_km = off_graph_circuity * self._get_off_graph_km(
+                    [origin_node_ids[0], destination_node_ids[0]],
+                    origin,
+                    destination,
                 )
                 bound = first_metric.convert_total(
                     first_key_at_stop
@@ -1407,7 +1218,7 @@ class GeoGraphRouting:
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels,
             )
-            return [path for path, _ in found_paths], first_key_at_stop
+            return [node_ids for node_ids, _ in found_paths], first_key_at_stop
         found_paths, first_key_at_stop = find_pareto_paths_on_reduction(
             kept_node_graph,
             reduction,
@@ -1419,29 +1230,27 @@ class GeoGraphRouting:
             dominance_tolerance=dominance_tolerance,
             max_search_labels=max_search_labels,
         )
-        # The totals of each path along the edges of the network, added one
-        # weight after the other in the order of the path, as the search on
-        # the network adds them (sum() of floats rounds otherwise since Python
-        # 3.12). The totals of the reduction add the weights of a route from
-        # its kept node, so they can differ in the last bit, and two paths can
-        # then both stay. A path is dropped when another path is not above it
-        # in any metric: of two paths with the same totals, the first one
-        # stays.
+        # The totals of each path along the edges of the network, as the
+        # search on the network adds them. The totals of the reduction add the
+        # weights of a route from its kept node, so they can differ in the last
+        # bit, and two paths can then both stay. A path is dropped when another
+        # path is not above it in any metric: of two paths with the same
+        # totals, the first one stays.
         metric_weights = [
             self._read_metric_weights(metric) for metric in metrics
         ]
         totals_of_paths = []
-        for path, _ in found_paths:
+        for path in found_paths:
             edge_ids = self._find_path_edge_ids(path)
             totals_of_paths.append(
                 tuple(
-                    reduce(add, map(weights.__getitem__, edge_ids), 0.0)
+                    _add_path_weights(weights, edge_ids)
                     for weights in metric_weights
                 )
             )
         kept_paths = [
             (totals, path)
-            for path_id, ((path, _), totals) in enumerate(
+            for path_id, (path, totals) in enumerate(
                 zip(found_paths, totals_of_paths)
             )
             if not any(
@@ -1461,12 +1270,9 @@ class GeoGraphRouting:
         dominance_tolerance: float,
         max_search_labels: int | None,
     ) -> None:
-        """Raise a ValueError that names a wrong argument of `get_pareto_paths`."""
-        if (
-            isinstance(metrics, str)
-            or len(metrics) < 2
-            or len(set(metrics)) != len(metrics)
-        ):
+        """Raise the error that names a wrong argument of `get_pareto_paths`."""
+        check_is_not_string(metrics, "metrics")
+        if len(metrics) < 2 or len(set(metrics)) != len(metrics):
             raise ValueError(
                 "metrics must name two metrics or more, each one once: "
                 f"got {metrics!r}"
@@ -1500,7 +1306,7 @@ class GeoGraphRouting:
         method sets in `algorithm_kwargs` what this function needs: the graph for
         a function of the caller, or the A* bound of the metric."""
         if callable(algorithm_fn):
-            algorithm_kwargs["graph"] = graph_object.unreduced_graph
+            algorithm_kwargs["graph"] = graph_object.graph
             return algorithm_fn
         if not isinstance(algorithm_fn, str):
             raise ValueError("algorithm_fn must be a string or callable")

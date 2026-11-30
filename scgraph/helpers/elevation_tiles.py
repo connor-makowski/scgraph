@@ -142,7 +142,7 @@ TILE_BYTES = 13.2e6
 VOID = -32768
 # In metres: the step of the grid of the tiles, 1 arc-second
 SAMPLE_SPACING_M = 30
-# The record of the tiles, in the form of the `SOURCES` of a pipeline
+# The record of the tiles, in the form of a row of the `SOURCE_TABLE` of a pipeline
 SOURCE = {
     "credit": (
         "AWS Terrain Tiles. ArcticDEM terrain data DEM(s) were created from "

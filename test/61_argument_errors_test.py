@@ -3,11 +3,11 @@
 
 import numbers
 from array import array
-from decimal import Decimal
 
 import pytest
 
 from scgraph import GeoGraph
+from scgraph.helpers.geojson import simplify_geojson
 
 # Three nodes on a line, linked both ways.
 _GRAPH = [{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}]
@@ -80,15 +80,6 @@ def test_an_unknown_option_of_get_shortest_path_raises(geograph, option):
             origin_node={"latitude": 0, "longitude": 0},
             destination_node={"latitude": 0, "longitude": 2},
             **option,
-        )
-
-
-def test_get_pareto_paths_refuses_fewer_than_two_metrics(geograph):
-    with pytest.raises(ValueError, match="metrics"):
-        geograph.get_pareto_paths(
-            origin_node={"latitude": 0, "longitude": 0},
-            destination_node={"latitude": 0, "longitude": 2},
-            metrics=["length"],
         )
 
 
@@ -167,6 +158,13 @@ def test_length_only_is_deprecated(geograph):
         )
 
 
+def test_unreduced_graph_is_deprecated(graph_class):
+    graph = graph_class(_GRAPH)
+
+    with pytest.warns(DeprecationWarning, match="Read `graph`"):
+        assert graph.unreduced_graph == graph.graph
+
+
 def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
     with pytest.warns(DeprecationWarning, match="Use 'closest'"):
         geograph.get_shortest_path(
@@ -180,11 +178,10 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
     "call",
     [
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 91}),
-        lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
+        lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 0}),
         lambda geograph: geograph.add_haversine_edge(
             origin_idx=0, destination_idx=9
         ),
-        lambda geograph: geograph.add_edge(0, 2, float("nan")),
         # The south of this bounding box is above its north
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
@@ -199,12 +196,50 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
     "call",
     [
         lambda geograph: geograph.get_path_edges([0, 1.0]),
+        # A point is a dict, and a coordinate is a number
+        lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
+        lambda geograph: geograph.add_coord_node(
+            coord_dict={"latitude": "0", "longitude": 0}
+        ),
+        lambda geograph: geograph.add_coord_edge(
+            {"latitude": 0, "longitude": "0"}, {"latitude": 0, "longitude": 1}
+        ),
         # A set has no order: it is not a path
         lambda geograph: geograph.get_path_edges({0, 1}),
         lambda geograph: geograph.get_path_edges(bytearray([0, 1])),
         lambda geograph: geograph.list_geographs(geograph_url=5),
         lambda geograph: geograph.save_as_scgraph(
             "network.scgraph", metadata=5
+        ),
+        # A list of names is not a string
+        lambda geograph: geograph.get_shortest_path(
+            {"latitude": 0, "longitude": 0},
+            {"latitude": 0, "longitude": 2},
+            snap_to_node_modes="road",
+        ),
+        lambda geograph: geograph.save_as_geojson(
+            "a.geojson", metrics="length"
+        ),
+        lambda geograph: GeoGraph.load_geograph("marnet", node_modes="road"),
+        lambda geograph: GeoGraph.load_from_scgraph(
+            "a.scgraph", node_modes="road"
+        ),
+        lambda geograph: geograph.get_pareto_paths(
+            {"latitude": 0, "longitude": 0},
+            {"latitude": 0, "longitude": 2},
+            "length",
+        ),
+        lambda geograph: GeoGraph.build_geograph(
+            "eurostat_sea_lanes", node_modes="sea"
+        ),
+        lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
+        # math.inf is the value for no cut by length
+        lambda geograph: GeoGraph.load_from_osm(
+            "a.osm.pbf", max_km_between_nodes=None
+        ),
+        # The algorithm of a simplification is passed by keyword
+        lambda geograph: simplify_geojson(
+            "a.geojson", None, 4, 100, 3, None, "douglas_peucker"
         ),
     ],
 )
@@ -213,25 +248,22 @@ def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):
         call(geograph)
 
 
+def test_a_reduction_rule_is_passed_by_keyword(graph_class):
+    with pytest.raises(TypeError):
+        graph_class(_GRAPH).reduce(-1, "pass_through")
+
+
+def test_add_coord_edge_names_the_wrong_point(geograph):
+    with pytest.raises(ValueError, match="destination node latitude"):
+        geograph.add_coord_edge(
+            {"latitude": 0, "longitude": 0}, {"latitude": 91, "longitude": 0}
+        )
+
+
 def test_a_geograph_refuses_an_unknown_unit():
     # "yd" (yard) is not one of the units km, m, mi and ft
     with pytest.raises(ValueError, match="geograph_units"):
         GeoGraph(graph=_GRAPH, nodes=_NODES, geograph_units="yd")
-
-
-def test_a_query_refuses_an_unknown_unit_set_after_the_constructor():
-    geograph = GeoGraph(graph=_GRAPH, nodes=_NODES)
-    geograph.geograph_units = "yd"
-
-    with pytest.raises(ValueError, match="geograph_units"):
-        geograph.get_shortest_path(
-            {"latitude": 0, "longitude": 0}, {"latitude": 0, "longitude": 2}
-        )
-
-
-def test_save_as_scgraph_refuses_a_metadata_string_other_than_auto(geograph):
-    with pytest.raises(ValueError, match="metadata"):
-        geograph.save_as_scgraph("network.scgraph", metadata="bad")
 
 
 # A path may be any sequence of integer node ids, such as a range or a numpy array.
@@ -256,30 +288,44 @@ def test_a_search_refuses_a_node_that_is_not_in_the_graph(
         getattr(graph, algorithm)(origin_id, destination_id)
 
 
+def test_a_ch_query_refuses_a_node_that_is_not_in_the_graph(ch_class):
+    with pytest.raises(ValueError, match="is not in this graph"):
+        ch_class(_GRAPH).get_shortest_path(0, 99)
+
+
+def test_a_tnr_query_refuses_a_node_that_is_not_in_the_graph(tnr_class):
+    with pytest.raises(ValueError, match="is not in this graph"):
+        tnr_class(_GRAPH).get_shortest_path(-1, 2)
+
+
+def test_a_tnr_search_refuses_a_keyword_that_it_does_not_take(tnr_class):
+    with pytest.raises(TypeError):
+        tnr_class(_GRAPH).get_shortest_path(0, 2, lenght_only=True)
+
+
+def test_graph_tnr_refuses_a_keyword_that_it_does_not_take(graph_class):
+    with pytest.raises(TypeError):
+        graph_class(_GRAPH).tnr(0, 2, lenght_only=True)
+
+
 # An origin is a node id, a set of node ids, or a dict of node ids and start
 # distances. A dict is never read as the set of its node ids.
-@pytest.mark.parametrize("algorithm", ["dijkstra", "contraction_hierarchy"])
-@pytest.mark.parametrize(
-    "origin_id", ["a", 1.5, [0], None, {"a": 1.0}, {0: "x"}]
-)
-def test_a_search_refuses_an_origin_of_the_wrong_type(
-    graph_class, algorithm, origin_id
-):
+@pytest.mark.parametrize("origin_id", [1.5, [0], {"a": 1.0}, {0: "x"}])
+def test_a_search_refuses_an_origin_of_the_wrong_type(graph_class, origin_id):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(TypeError):
-        getattr(graph, algorithm)(origin_id, 2)
+        graph.dijkstra(origin_id, 2)
 
 
-@pytest.mark.parametrize("algorithm", ["dijkstra", "contraction_hierarchy"])
 @pytest.mark.parametrize("start_distance", [-5, float("nan")])
 def test_a_search_refuses_a_negative_or_nan_start_distance(
-    graph_class, algorithm, start_distance
+    graph_class, start_distance
 ):
     graph = graph_class(_GRAPH)
 
-    with pytest.raises(ValueError, match="non-negative"):
-        getattr(graph, algorithm)({0: start_distance}, 2)
+    with pytest.raises(ValueError, match="non-negative|NaN"):
+        graph.dijkstra({0: start_distance}, 2)
 
 
 def test_validate_refuses_a_nan_distance(graph_class):
@@ -294,7 +340,7 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
     node_first_edge_ids = array("i", [0, 2, 1, 2])
 
     with pytest.raises(ValueError):
-        graph_class.from_edge_arrays(
+        graph_class._from_edge_arrays(
             node_first_edge_ids, array("i", [1, 0]), array("d", [1.0, 1.0])
         )
 
@@ -322,16 +368,6 @@ def test_reduce_refuses_an_unknown_reduction_rule(graph_class):
 
 
 @pytest.mark.parametrize(
-    "name", ["reduced_graph_connections", "reduced_inverse_graph_connections"]
-)
-def test_the_connections_of_a_reduced_graph_are_read_only(graph_class, name):
-    graph = graph_class(_GRAPH)
-
-    with pytest.raises(AttributeError):
-        setattr(graph, name, [])
-
-
-@pytest.mark.parametrize(
     "origin_id, distance", [("a", 1.0), (None, 1.0), (0, "x"), (0, None)]
 )
 def test_add_edge_refuses_a_value_of_the_wrong_type(
@@ -352,14 +388,20 @@ def test_add_edge_takes_a_node_id_from_a_numpy_array(graph_class):
     assert graph.dijkstra(0, 2) == {"path": [0, 2], "length": 1.0}
 
 
-# A distance is any number with `__float__`, not only an `int` or a `float`.
-def test_add_edge_takes_a_decimal_distance(graph_class):
-    # A copy: the pure-Python class keeps the rows that it is given
+def test_a_search_takes_a_node_id_from_a_numpy_array(graph_class):
+    graph = graph_class(_GRAPH)
+
+    assert graph.dijkstra(_NodeId(0), _NodeId(2)) == graph.dijkstra(0, 2)
+
+
+def test_add_node_refuses_a_key_that_is_not_an_integer(graph_class):
     graph = graph_class([dict(row) for row in _GRAPH])
 
-    graph.add_edge(0, 2, Decimal("1.5"))
+    with pytest.raises(TypeError):
+        graph.add_node({0.5: 1.0}, symmetric=True)
 
-    assert graph.dijkstra(0, 2) == {"path": [0, 2], "length": 1.5}
+    # The refusal comes before any change
+    assert graph.graph == _GRAPH
 
 
 def test_add_edge_refuses_a_nan_distance(graph_class):

@@ -151,11 +151,10 @@ monaco_streets = GeoGraph.build_geograph(
     },
 )
 
-# What can be built, with which options, who to credit, and what is already in the cache
+# What can be built, with which options, and who to credit
 GeoGraph.list_buildable_geographs()
 # [{"name": "eurostat_sea_lanes", "description": "...", "credit": "...", "license": "EUPL-1.2",
-#   "needs_region": False, "required_options": [], "option_defaults": {},
-#   "cached": False, "cached_builds": []}, ...]
+#   "needs_region": False, "required_options": [], "option_defaults": {}}, ...]
 ```
 
 Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring describes the network, its rules and its limits. The **class** of an edge is its category in the source, such as `motorway`, `ferry`, `rail_main`, `suez` or `flight`.
@@ -169,7 +168,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 
 **The region.** The region of `osm_region_multimodal` is the path of a [Geofabrik extract](https://download.geofabrik.de) in its download URL: `europe/luxembourg`, `europe/france/bretagne`, `north-america/us/texas`. Geofabrik lists [all its extracts](https://download.geofabrik.de/index-v1-nogeom.json) in a JSON file. A region that Geofabrik does not have raises a `ValueError` before the download of the extract.
 
-**The options.** An **option** is a choice of the caller that changes the network. `osm_extract_ways` has four: `url`, the address of its extract, which it needs; `classes`, the names of the classes of the ways to keep, as in `load_from_osm`; `load_turn_restrictions`; and `elevation`. With `elevation: True`, each edge gets the metrics `elevation_gain` and `elevation_loss` ([Routes on Slopes](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#routes-on-slopes)), and the cached network keeps them. `list_buildable_geographs()` gives the options of each network, and the builds that the cache holds with their options.
+**The options.** An **option** is a choice of the caller that changes the network. `osm_extract_ways` has four: `url`, the address of its extract, which it needs; `classes`, the names of the classes of the ways to keep, as in `load_from_osm`; `load_turn_restrictions`; and `elevation`. With `elevation: True`, each edge gets the metrics `elevation_gain` and `elevation_loss` ([Routes on Slopes](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#routes-on-slopes)), and the cached network keeps them. `list_buildable_geographs()` gives the options of each network, and `list_geograph_cache()` gives the builds that the cache holds with their options.
 
 - The cache keeps one network for each set of options, so two lists of classes give two networks. The same classes in another order are the same options. An option with its default value counts as an option that is not given.
 - The address of any server works. It must end with `.osm.pbf`, `.osm` or `.osm.bz2`.
@@ -177,7 +176,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 
 **The command line.** `python -m scgraph.pipelines.network_builder NAME [--region R] [--option NAME=VALUE] [--cache-dir D]` builds a network without loading it, and prints the path of its file.
 
-A build keeps its downloaded sources in a **work folder** of the cache. The file `scgraph_work.json` of this folder records the pipeline, its version, the region, the options and the version of scgraph. When a build finds other values, it empties its own folder. It refuses a `work_dir` that you give, unless you pass `refresh=True`. The docstring of `build_network_file` gives the rule.
+A build keeps its downloaded sources in a **work folder** of the cache. The file `scgraph_work.json` of this folder records the pipeline, its version, the region, the options and the version of scgraph. When a build finds other values, it empties its own folder. It refuses a `work_dir` that you give, unless you pass `refresh=True`. The docstring of `build_geograph` gives the rule.
 
 | Case | What `build_geograph` does |
 |---|---|
@@ -198,7 +197,7 @@ Two versions of scgraph can use one cache. If their pipelines differ, each versi
 **What a built network holds.**
 
 - Its sources are newer than the sources of a released network. So its nodes and its results differ.
-- A multimodal network has node modes and hubs. Each edge has a class, and `geograph.classes` lists the classes.
+- A multimodal network has node modes and hubs. Each edge has a class, and `geograph.classes` lists the names of the classes.
 - `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `build_geograph` reduces the network that it loads, and the reduction hides these nodes from a search.
 - `osm_region_multimodal` and `osm_world_multimodal` simplify the shape of each road, ferry or railway edge. The length of the edge is the length of its full shape. `osm_extract_ways` keeps every point.
 - `build_geograph` takes `node_modes`, as `load_geograph` does.
@@ -209,13 +208,18 @@ The docstring of `scgraph.pipelines` states what a pipeline holds. The guide [Ne
 
 ## Deriving a Part of a Released Network
 
-`derive_network_file` writes a smaller network file from a network file, and downloads nothing. It keeps the roads, the railways and the rail terminals inside a bbox: a rectangle `(south, west, north, east)` in degrees. The sea lanes, the ports and the airports of the world all stay. With `node_modes`, it keeps some node modes only.
+`derive_network_file` writes a smaller network file from a network file, and downloads nothing. It keeps the nodes of the node modes in `bbox_node_modes` that are inside a bbox: a rectangle `(south, west, north, east)` in degrees. The nodes of the other node modes, such as the sea, the ports and the airports of the world, all stay. Without `bbox_node_modes`, the bbox cuts every node mode. With `node_modes`, it keeps some node modes only.
 
 ```py
 from scgraph.pipelines.derived_networks import derive_network_file
 
 # The file of a loaded network is in the cache: scgraph_file gives its path. It must have the shapes of its edges
-derive_network_file(europe.scgraph_file, "iberia.scgraph", bbox=(36, -10, 44, 4))
+derive_network_file(
+    europe.scgraph_file,
+    "iberia.scgraph",
+    bbox=(36, -10, 44, 4),
+    bbox_node_modes=["road", "rail", "rail_terminal"],
+)
 iberia = GeoGraph.load_from_scgraph("iberia.scgraph")
 ```
 
@@ -310,7 +314,7 @@ paris_any_turn = GeoGraph.load_from_osm(..., load_turn_restrictions=False)
 
 - The `path` of a result may hold any node of a junction. `geograph.external_node_ids[node_id]` gives the OpenStreetMap id of the junction for each of them.
 - A query point that snaps to a junction is connected to each node of the junction. So a route can end there from any street, and a route that starts there can take any street.
-- The row of `node_modes` has `"has_turn_restrictions": True` for a node mode that follows turn restrictions. `save_as_scgraph` and `save_as_graphjson` keep the turn restrictions. `save_as_geojson` writes the lines of the edges only, so a geograph loaded from a GeoJSON file follows none.
+- The row of `node_mode_table` has `"has_turn_restrictions": True` for a node mode that follows turn restrictions. `save_as_scgraph` and `save_as_graphjson` keep the turn restrictions. `save_as_geojson` writes the lines of the edges only, so a geograph loaded from a GeoJSON file follows none.
 - The turn restrictions are those of cars. The restrictions that hold for some hours only, or for another kind of vehicle, are not read. The docstring of `scgraph/helpers/osm.py` gives the rules.
 - The pipelines `osm_extract_ways`, `osm_region_multimodal` and `osm_world_multimodal` follow the turn restrictions too, between the roads that they keep.
 - `add_coord_edge` joins two nodes, and not the other nodes of their junctions.

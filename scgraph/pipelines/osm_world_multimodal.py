@@ -28,7 +28,10 @@ from scgraph.utils import has_cpp
 PIPELINE_VERSION = 2
 
 # The sources of the regional pipeline, with the planet in place of the extract
-SOURCES = {**regional.SOURCES, "osm": step1_osm_sources.PLANET}
+SOURCE_TABLE = [
+    {**row, **step1_osm_sources.PLANET} if row["name"] == "osm" else row
+    for row in regional.SOURCE_TABLE
+]
 # The length in km at which a way is cut, and at which a chain is cut. A larger
 # value gives fewer nodes: with 10, the world network has about 3.3 million nodes.
 MAX_KM_BETWEEN_NODES = 10
@@ -38,9 +41,6 @@ MIN_COMPONENT_NODES = 1000
 
 # For the sources without a download function of their own: it checks osmium first
 download = regional.download
-# The node modes of the regional pipeline, for `derive_network_file`
-LAND_MODES = regional.LAND_MODES
-EDGE_SOURCE_OF_MODE = regional.EDGE_SOURCE_OF_MODE
 
 
 def build(

@@ -226,7 +226,7 @@ def test_the_travel_times_of_an_osmnx_graph_are_the_metric_travel_time(
         TOWN, off_graph_travel_speed=off_graph_travel_speed
     )
 
-    assert town.metrics == [
+    assert town.metric_table == [
         {"name": "length", "units": "km"},
         {
             "name": "travel_time",

@@ -53,6 +53,20 @@ def write_elevation_tile(cache_dir, name, elevations):
     )
 
 
+def list_files(folder):
+    """The files under `folder`, as a set of paths relative to it."""
+    return {
+        path.relative_to(folder).as_posix()
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
+def find_source(pipeline, name):
+    """Return the row of the source `name` in the `SOURCE_TABLE` of a pipeline."""
+    return next(row for row in pipeline.SOURCE_TABLE if row["name"] == name)
+
+
 def great_circle_km(a, b):
     """Great-circle distance between [lat, lon] points (R = 6371 km), written apart from
     scgraph's own formula so that tests check it."""
@@ -79,7 +93,7 @@ def build_main_roads(files, *, work_dir=None):
 
     pieces = osm.build_way_pieces(
         step1_osm_sources.get_source(files["roads"]),
-        {"road": {"ways": osm.select_main_roads}},
+        {"road": osm.select_main_roads},
         ("highway", "route"),
         step1_osm_sources.MAX_KM_BETWEEN_NODES,
         os.path.join(work_dir, "ways") if work_dir else None,

@@ -7,20 +7,12 @@ edges. `GeoGraph.load_from_osm` and the pipelines call these functions through
 `build_csr_from_adjacency_list` takes a graph in the layout of a GeoGraph.
 
 `find_strongly_connected_components` has a C++ version
-(`cpp/src/network_assembly.hpp`). The function calls the C++ version when the
-extension is built and the inputs are `array` or `memoryview` buffers.
+(`cpp/src/network_assembly.hpp`). The module uses it when the extension is built, and
+it takes `array` or `memoryview` buffers then.
 """
 
 from array import array
 from collections.abc import Sequence
-
-# The C++ kernel takes typed buffers only, so each call chooses its kernel.
-try:
-    from scgraph.cpp import (
-        find_strongly_connected_components as _cpp_strongly_connected_components,
-    )
-except ImportError:
-    _cpp_strongly_connected_components = None
 
 from scgraph.array_checks import is_sorted_from_zero
 
@@ -28,7 +20,21 @@ from scgraph.array_checks import is_sorted_from_zero
 def find_strongly_connected_components_python(
     node_first_edge_ids: Sequence[int], edge_destination_node_ids: Sequence[int]
 ) -> tuple[array, array]:
-    """Pure-Python version of `find_strongly_connected_components`."""
+    """Find the strongly connected components of a graph, with Kosaraju's algorithm.
+
+    In a strongly connected component, every node can reach every other node along the
+    edges.
+
+    Args:
+        node_first_edge_ids: For each node, the id of its first edge, and one more
+            value at the end: the count of the edges (int32).
+        edge_destination_node_ids: The destination id of each edge (int32).
+
+    Returns:
+        `(labels, sizes)`. `labels[u]` is the number of the component of node `u`. The
+        components are numbered in the order of their lowest node. `sizes[c]` is the
+        number of nodes of component `c`.
+    """
     n = len(node_first_edge_ids) - 1
     if (
         n < 0
@@ -94,33 +100,12 @@ def find_strongly_connected_components_python(
     return labels, sizes
 
 
-def find_strongly_connected_components(
-    node_first_edge_ids: array | memoryview,
-    edge_destination_node_ids: array | memoryview,
-) -> tuple[array | memoryview, array | memoryview]:
-    """Find the strongly connected components of a graph, with Kosaraju's algorithm.
-
-    In a strongly connected component, every node can reach every other node along the
-    edges.
-
-    Args:
-        node_first_edge_ids: For each node, the id of its first edge, and one more
-            value at the end: the count of the edges (int32).
-        edge_destination_node_ids: The destination id of each edge (int32).
-
-    Returns:
-        `(labels, sizes)`. `labels[u]` is the number of the component of node `u`. The
-        components are numbered in the order of their lowest node. `sizes[c]` is the
-        number of nodes of component `c`.
-    """
-    if _cpp_strongly_connected_components is not None and isinstance(
-        node_first_edge_ids, (array, memoryview)
-    ):
-        return _cpp_strongly_connected_components(
-            node_first_edge_ids, edge_destination_node_ids
-        )
-    return find_strongly_connected_components_python(
-        node_first_edge_ids, edge_destination_node_ids
+# The pure-Python function is in this module, so the choice follows its definition.
+try:
+    from scgraph.cpp import find_strongly_connected_components
+except ImportError:
+    find_strongly_connected_components = (
+        find_strongly_connected_components_python
     )
 
 

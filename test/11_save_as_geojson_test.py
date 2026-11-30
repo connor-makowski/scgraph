@@ -197,7 +197,7 @@ def _france():
             {0: "main_road", 2: "main_road"},
             {0: "motorway", 1: "main_road"},
         ],
-        classes=[
+        class_table=[
             {"name": "motorway", "edge_mode": "road"},
             {"name": "main_road", "edge_mode": "road"},
         ],
@@ -243,7 +243,7 @@ def test_save_as_geojson_writes_only_the_metrics_that_it_is_given(tmp_path):
         "km", weight_per_km={"road": 1}, off_graph_weight_per_km=1
     )
 
-    properties = _save_and_read(france, tmp_path / "france.geojson", "km")[0]
+    properties = _save_and_read(france, tmp_path / "france.geojson", ["km"])[0]
 
     assert "metric_km" in properties
     assert "metric_hours" not in properties

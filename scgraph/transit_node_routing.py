@@ -471,14 +471,18 @@ class TNRGraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         length_only: bool = False,
-        **kwargs,
     ) -> dict:
         """
         Function:
         - Perform a TNR search with a highly pruned local CH fallback
+
+        Raises:
+        - `TypeError`: An origin or a destination, a node id or a distance has a wrong type
+        - `ValueError`: A node id is not in the graph, a set or a dict is empty, or a distance is negative or NaN
         """
-        origin_dict = normalize_node_input(origin_id)
-        destination_dict = normalize_node_input(destination_id)
+        origin_dict, destination_dict = self._input_check(
+            origin_id, destination_id
+        )
 
         # Access Nodes for origin/destination
         f_access = {}

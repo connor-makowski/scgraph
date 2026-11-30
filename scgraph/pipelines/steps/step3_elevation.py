@@ -12,20 +12,21 @@ import os
 from array import array
 
 from scgraph import Graph, array_views, network_file
-from scgraph.edge_classes import CLASSES
+from scgraph.edge_classes import CLASS_TABLE
 from scgraph.geograph import GeoGraph
 from scgraph.helpers import elevation_tiles
 
 # The record of the tiles in the header of a network file. The step reads the tiles
 # itself, so the download of the runner only writes the empty file that the runner
 # keeps for each source.
-SOURCES = {
-    "elevation": {
+SOURCE_TABLE = [
+    {
+        "name": "elevation",
         **elevation_tiles.SOURCE,
         "url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi/",
         "download": lambda url, filename: _record_tiles(filename),
     }
-}
+]
 
 
 def _record_tiles(filename):
@@ -45,7 +46,7 @@ def add_elevations(
     Args:
         arrays: The arrays of the network, as `assemble_network` returns them with
             `keep_bridge_or_tunnel_flags=True`. `edge_class_ids` gives the classes
-            of `scgraph.pipelines.CLASSES`. The geograph reads the arrays in place.
+            of `scgraph.pipelines.CLASS_TABLE`. The geograph reads the arrays in place.
         cache_dir: The cache directory that keeps the tiles.
         keep_tiles: As in `create_elevation_metrics`. The world build gives False.
 
@@ -60,11 +61,9 @@ def add_elevations(
     geograph = GeoGraph._build_from_edge_arrays(
         edge_arrays,
         arrays["edge_class_ids"],
-        classes=[
-            {"name": name, "edge_mode": mode} for name, mode in CLASSES.items()
-        ],
+        class_table=CLASS_TABLE,
         edge_is_bridge_or_tunnel=arrays.pop("edge_is_bridge_or_tunnel", None),
-        graph=Graph.from_edge_arrays(*edge_arrays, copy=False),
+        graph=Graph._from_edge_arrays(*edge_arrays),
         nodes=array_views.NodePoints(arrays["node_points"]),
         intermediate_nodes=array_views.EdgeShapes(arrays),
         coordinate_dtype="int32",
