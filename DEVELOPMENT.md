@@ -49,7 +49,7 @@ scgraph/
     data/                        # Hub tables: ports, airports, flights and rail terminals (data/README.md)
     steps/                       # step1_osm_sources (the downloads of an OpenStreetMap file), step1_osm_range_streamer, step2_hub_connectors, step2_land_mask, step4_validation_cases (docstring of __init__.py)
   helpers/
-    geojson.py, visvalingam.py, douglas_peucker.py  # GeoJSON parsing; line simplification (Visvalingam-Whyatt, Douglas-Peucker)
+    geojson.py, visvalingam.py, douglas_peucker.py, elevation_tiles.py  # GeoJSON parsing; line simplification (Visvalingam-Whyatt, Douglas-Peucker); the elevation gain and loss of each edge, from the AWS Terrain Tiles
     polylines.py, near_nodes.py  # Polylines to a graph: nodes where they end or meet, edges with their shape, the arrays that store the pieces; the nodes near a point
     osm.py, osm_id_filter.py     # The ways and the turn restrictions of an OpenStreetMap file, and the pieces of its ways, for load_from_osm and the pipelines. Public: get_way_direction, select_main_roads, select_main_roads_with_class, HIGHWAY_VALUES; the objects of a sorted list of ids, with a memory that follows the count of the ids
     components.py                # Strongly connected components, and the choice of the ones to keep, for load_from_osm and the pipelines

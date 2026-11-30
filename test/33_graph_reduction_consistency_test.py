@@ -172,7 +172,9 @@ def _family_graphs(rng):
         for a, b in edges:
             graph[a][b] = weight()
             if rng.random() >= one_way:
-                graph[b][a] = graph[a][b]
+                # A metric such as the elevation gain has another weight in
+                # each direction of a two-way edge
+                graph[b][a] = weight()
         return graph
 
     def tree(n, extra):

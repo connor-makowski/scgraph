@@ -1,13 +1,14 @@
 """The layout of the cache directory, where scgraph keeps the networks that it loads
 and builds.
 
-The cache directory holds three folders:
+The cache directory holds four folders:
 
 | Folder | What it holds | Who writes it |
 |---|---|---|
 | `networks/` | One folder for each built network, region and set of options, with a `cache.json` and the network file that it names | `build_network_file` |
 | `releases/` | One folder for each network release, with the files that `load_geograph` downloaded | `fetch_released_file` |
 | `.work/` | The work folder of each build that runs or that failed | `build_network_file` |
+| `elevation/` | The elevation tiles that `create_elevation_metrics` downloaded, in `elevation/skadi/` | `scgraph.helpers.elevation_tiles` |
 
 `cache.json` names the network file of one build, in its own folder. The name of
 the file is the digest of its content. Example:
@@ -36,6 +37,7 @@ from scgraph.utils import resolve_cache_dir
 NETWORKS_FOLDER = "networks"
 RELEASES_FOLDER = "releases"
 WORK_FOLDER = ".work"
+ELEVATION_FOLDER = "elevation"
 CACHE_JSON = "cache.json"
 # The start of the name of the folder of the options of a build. A part of a region
 # holds no underscore, so this folder is never taken for a part of a region.

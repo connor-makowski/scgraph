@@ -115,10 +115,13 @@ from scgraph.metrics import (
     check_weights,
 )
 from scgraph import network_file
+from scgraph.helpers import elevation_tiles
 import logging
+import os
 import warnings
 import re
 from array import array
+from bisect import bisect_right
 from collections.abc import Callable
 from scgraph import Graph
 
@@ -347,14 +350,7 @@ class GeoGraphMetrics:
                 else dict(weighted_sum_of)
             ),
         )
-        # A sum keeps its weights when a metric that it names is created
-        # again, so it is no longer a plain sum
-        for metric_record in self._metrics.values():
-            if (
-                metric_record.plain_sum_of
-                and name in metric_record.plain_sum_of
-            ):
-                metric_record.plain_sum_of = None
+        self._end_plain_sums_of(name)
 
     def _check_metric_name(self, name: str) -> None:
         """Raise a ValueError when `name` cannot name a metric: small letters,
@@ -492,14 +488,90 @@ class GeoGraphMetrics:
         """
         self._read_metric(metric)
         del self._metrics[metric]
-        # A sum keeps its weights when a metric that it names is removed, so it
-        # is no longer a plain sum
+        self._end_plain_sums_of(metric)
+
+    def _end_plain_sums_of(self, name: str) -> None:
+        # A sum keeps its weights when a metric that it names is created again
+        # or removed, so it is no longer a plain sum
         for metric_record in self._metrics.values():
             if (
                 metric_record.plain_sum_of
-                and metric in metric_record.plain_sum_of
+                and name in metric_record.plain_sum_of
             ):
                 metric_record.plain_sum_of = None
+
+    def create_elevation_metrics(
+        self, cache_dir: str | os.PathLike | None = None
+    ) -> None:
+        """
+        Function:
+
+        - Create two metrics from the elevation of the ground: `elevation_gain`, the metres that each edge climbs along its line, and `elevation_loss`, the metres that it descends. Their units are `m`
+        - Example: `city.create_elevation_metrics()`, then `city.get_shortest_path(origin_node, destination_node, metric="elevation_gain")` finds the route that climbs the fewest metres. A metric of fuel reads both values of an edge in its function, as `edge["metric_weights"]["elevation_gain"]` (see `create_metric`)
+        - The line of an edge is its origin node, its shape points and its destination node. The call reads the elevation every 30 m along this line, so a climb between two nodes counts. Each edge reads its own line in its own direction, so the two edges of a two-way street get each other's gain and loss
+        - The elevations come from the AWS Terrain Tiles (format `skadi`, a grid of about 30 m). The first call downloads the tiles of the area of the geograph into the cache directory: about 13 MB for each square of 1 x 1 degree. A later call reads them from the cache. `clear_geograph_cache` does not remove them
+        - Before it downloads, the call counts the missing tiles. When they pass 100 MB (`scgraph.files.LARGE_DOWNLOAD_BYTES`), it logs one warning with their count and their size. The roads of Brazil need at most 821 tiles, up to 10.8 GB
+        - The call holds one tile at a time in memory (26 MB), and 16 bytes for each edge. It reads each tile once. Its time grows with the km of the edges: a few seconds for the streets of a large city
+        - The two metrics replace the metrics of the same names. An edit of the network removes them, as it removes every metric (see `add_edge`)
+        - An off-graph leg climbs nothing: its weight is 0 in both metrics
+        - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: its weight is 0 in both metrics, because the tiles give the sea floor under a ship. A geograph without classes reads the tiles for every edge
+        - A bridge gets the elevations of the ground under it, and a tunnel those of the ground above it
+        - A grid point without an elevation (a void) is skipped
+        - Credit: the description of each metric (see `metrics`) gives the credit lines of the tiles. Give them where you show a result
+
+        Optional Arguments:
+
+        - `cache_dir`: The cache directory that keeps the tiles, in its folder `elevation`. None is the cache directory of scgraph (see `load_geograph`)
+
+        Raises:
+
+        - `FileNotFoundError`: `SCGRAPH_OFFLINE` is `1`, and the cache does not hold a tile. The message names the tile
+        - `requests.RequestException`: A download failed. No metric is created
+        """
+        node_first_edge_ids, edge_destination_node_ids, _ = (
+            self._read_edge_arrays(check_edge_count=True)
+        )
+        nodes, shapes = self.nodes, self.intermediate_nodes or []
+        edge_count = len(edge_destination_node_ids)
+        # Without classes, the set below is empty, so no edge is skipped
+        edge_class_ids = self._read_edge_class_ids() or bytes(edge_count)
+        # The tiles give the sea floor under a ship, and a flight does not
+        # follow the ground
+        class_ids_without_elevation = {
+            class_id
+            for class_id, class_row in enumerate(self.classes)
+            if class_row["edge_mode"] in ("sea", "air")
+            or class_row["name"] == "ferry"
+        }
+
+        def get_edge_line(edge_id):
+            if edge_class_ids[edge_id] in class_ids_without_elevation:
+                return []
+            # The origin of an edge is the last node whose first edge id is not
+            # above the id of the edge
+            origin_id = bisect_right(node_first_edge_ids, edge_id) - 1
+            destination_id = edge_destination_node_ids[edge_id]
+            # A node added after a load (`add_coord_node`) has no shapes
+            shape = shapes[origin_id] if origin_id < len(shapes) else {}
+            line = [nodes[origin_id], *shape.get(destination_id, ())]
+            return line + [nodes[destination_id]]
+
+        gains, losses = elevation_tiles.compute_elevation_changes(
+            get_edge_line, edge_count, cache_dir
+        )
+        for name, verb, weights in (
+            ("elevation_gain", "climbs", gains),
+            ("elevation_loss", "descends", losses),
+        ):
+            source = elevation_tiles.SOURCE
+            description = (
+                f"The metres that each edge {verb} along its line, read every "
+                f"{elevation_tiles.SAMPLE_SPACING_M} m from elevation tiles "
+                f"that scgraph transformed. Source: {source['credit']} "
+                f"License: {source['license']}, {source['license_url']}"
+            )
+            self._metrics[name] = Metric(name, "m", description, weights, 0.0)
+            self._end_plain_sums_of(name)
 
     def get_graph_object(self, metric: str | None = None) -> Graph:
         """
