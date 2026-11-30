@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "coordinates.hpp"
 
 // Functions that assemble a network file from raw edges, for a network too large for
 // Python (the roads of the planet). Read the header of
@@ -283,7 +284,7 @@ inline Components find_strongly_connected_components(const int32_t* node_first_e
 }
 
 struct Contracted {
-    std::vector<int32_t> kept, origins, edge_destination_node_ids, member_offsets, members;
+    std::vector<int32_t> kept, node_first_edge_ids, edge_destination_node_ids, member_offsets, members;
     std::vector<double> weights;
 };
 
@@ -429,13 +430,17 @@ inline Contracted contract_chains(const int32_t* node_first_edge_ids, const int3
         result.member_offsets.push_back(static_cast<int32_t>(result.members.size()));
     }
     std::vector<int32_t>().swap(pool);
-    result.origins.reserve(edges.size()), result.edge_destination_node_ids.reserve(edges.size()),
-        result.weights.reserve(edges.size());
+    // The edges are sorted by origin: each kept node counts its edges, and the sums
+    // of the counts give the first edge of each node.
+    result.node_first_edge_ids.assign(result.kept.size() + 1, 0);
+    result.edge_destination_node_ids.reserve(edges.size()), result.weights.reserve(edges.size());
     for (const Edge& x : edges) {
-        result.origins.push_back(position[x.u]);
+        ++result.node_first_edge_ids[position[x.u] + 1];
         result.edge_destination_node_ids.push_back(position[x.v]);
         result.weights.push_back(x.km);
     }
+    for (size_t i = 1; i < result.node_first_edge_ids.size(); ++i)
+        result.node_first_edge_ids[i] += result.node_first_edge_ids[i - 1];
     return result;
 }
 
@@ -450,7 +455,7 @@ inline Shapes simplify_shapes(const int32_t* points, int64_t point_count, const 
     if (!(tolerance_meters >= 0)) throw std::invalid_argument("tolerance_meters must be >= 0");
     check_first_ids(edge_first_shape_point_ids, shape_count, point_count);
     constexpr double PI = 3.141592653589793;
-    constexpr double METRES = 6371000.0 * PI / 1.8e9;  // per 1e-7 degree of latitude
+    constexpr double METRES = 6371000.0 * PI / (180 * UNITS_PER_DEGREE);  // per 1e-7 degree of latitude
     const double tolerance2 = tolerance_meters * tolerance_meters;
     Shapes result;
     result.edge_first_shape_point_ids.push_back(0);
@@ -462,7 +467,7 @@ inline Shapes simplify_shapes(const int32_t* points, int64_t point_count, const 
         // Point i of the polyline is at base + 2 * i.
         const int64_t base = 2 * (static_cast<int64_t>(edge_first_shape_point_ids[s]) - 1);
         const int64_t last = edge_first_shape_point_ids[s + 1] - edge_first_shape_point_ids[s] + 1;
-        const double kx = METRES * std::cos(end[0] * PI / 1.8e9);
+        const double kx = METRES * std::cos(end[0] * PI / (180 * UNITS_PER_DEGREE));
         x.resize(last + 1);
         y.resize(last + 1);
         // Local metres from the edge's origin, longitudes across the antimeridian unwrapped

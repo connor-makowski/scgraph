@@ -1,5 +1,6 @@
 """What every module needs to fetch and write a file safely: a write under a temporary
-name that is then renamed, the download of a file, and the reader of `SCGRAPH_OFFLINE`.
+name that is then renamed, the download of a file, the session and the check of a
+download by byte ranges, and the reader of `SCGRAPH_OFFLINE`.
 
 This module is internal.
 """
@@ -12,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import requests
+from requests.adapters import HTTPAdapter, Retry
 
 # The records of a download keep the logger name that the documents show.
 logger = logging.getLogger("scgraph.pipelines")
@@ -19,6 +21,9 @@ logger = logging.getLogger("scgraph.pipelines")
 # In bytes. A larger download is logged at WARNING, which shows without a logging
 # setup.
 LARGE_DOWNLOAD_BYTES = 100e6
+# The failures in a row that one request may have. A build reads the planet for
+# hours, so one slow answer of the server must not stop it.
+MAX_RETRIES = 10
 
 
 def is_offline() -> bool:
@@ -68,13 +73,76 @@ def write_atomically(
         raise
 
 
+def create_retry_session() -> requests.Session:
+    """Return a session that sends the User-Agent `scgraph`, and that tries a request
+    again up to `MAX_RETRIES` times when the server answers 429 or 5xx.
+
+    Returns:
+        A `requests.Session` with these two settings, for HTTP and HTTPS.
+    """
+    session = requests.Session()
+    session.headers["User-Agent"] = "scgraph"
+    adapter = HTTPAdapter(
+        max_retries=Retry(
+            total=MAX_RETRIES,
+            backoff_factor=1,
+            status_forcelist=[429, 500, 502, 503, 504],
+        )
+    )
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+def should_retry_request(error: Exception) -> bool:
+    """Return True when a new request may succeed after `error`.
+
+    A network error, and an answer 429 (Too Many Requests) or 5xx, may pass on a
+    new try. A new request gets the same answer 4xx from the server.
+
+    Args:
+        error: The exception of a request: a `requests.RequestException`, an
+            `OSError` or a `TimeoutError`.
+    """
+    status_code = getattr(getattr(error, "response", None), "status_code", None)
+    return status_code is None or status_code == 429 or status_code >= 500
+
+
+def check_byte_range_answer(
+    response: requests.Response, tag: str, size: int
+) -> None:
+    """Refuse an answer that is not a byte range of the expected version of a file.
+
+    Args:
+        response: The answer to a request with a `Range` header.
+        tag: The ETag, or the Last-Modified date, that the file had at the start.
+        size: The size of the file at the start, in bytes.
+
+    Raises:
+        ValueError: The server ignored the byte range, or the file has another tag
+            or another size. The server then replaced the file during the download.
+    """
+    headers = response.headers
+    answer_tag = headers.get("ETag") or headers.get("Last-Modified")
+    total = headers.get("Content-Range", "").rpartition("/")[2]
+    if response.status_code != 206 or answer_tag != tag or total != str(size):
+        raise ValueError(f"{response.url} changed or ignores byte ranges")
+
+
 def download_file(url: str, filename: str | os.PathLike) -> None:
     """Download `url` to `filename`. The function first logs the size of the file: at
     WARNING above `LARGE_DOWNLOAD_BYTES`, at INFO below. When the server gives the size, it
     then logs at INFO the megabytes done at each tenth of the download.
 
+    The function writes to a temporary file in the folder of `filename`, and renames it
+    to `filename` when the download is complete. A download that stops leaves
+    `filename` as it was, and removes the temporary file. A process that is killed
+    during the download leaves the temporary file: its name starts with a dot and ends
+    with `.download`.
+
     Raises:
         requests.HTTPError: The server refuses the request.
+        requests.RequestException: The download stops before its end.
     """
     with requests.get(url, stream=True, timeout=60) as response:
         response.raise_for_status()
@@ -86,7 +154,10 @@ def download_file(url: str, filename: str | os.PathLike) -> None:
             size / 1e6,
         )
         next_tenth = 1
-        with open(filename, "wb") as file:
+        with (
+            write_atomically(filename, "download") as download,
+            open(download, "wb") as file,
+        ):
             for chunk in response.iter_content(chunk_size=1 << 20):
                 file.write(chunk)
                 # The raw stream counts the bytes received, as Content-Length does,
@@ -97,3 +168,9 @@ def download_file(url: str, filename: str | os.PathLike) -> None:
                         "Downloaded %.1f of %.1f MB", done / 1e6, size / 1e6
                     )
                     next_tenth = done * 10 // size + 1
+            # Some versions of urllib3 end a short answer without an error
+            received = response.raw.tell()
+            if size and received < size:
+                raise requests.ConnectionError(
+                    f"The download of {url} stopped at {received} of {size} bytes"
+                )

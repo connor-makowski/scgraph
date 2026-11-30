@@ -61,6 +61,12 @@ bool origin_id_contains(const NodeIdVariant& origin_id, int node_id) {
     return node_variant_contains(origin_id, node_id);
 }
 
+void check_node_id(int node_id, int node_count, const std::string& name) {
+    if (node_id < 0 || node_id >= node_count) {
+        throw std::invalid_argument(name + " (" + std::to_string(node_id) + ") is not in this graph");
+    }
+}
+
 std::vector<std::vector<std::pair<int, double>>> GraphUtils::serialize_graph(
     const std::vector<std::unordered_map<int, double>>& input_graph) {
     std::vector<std::vector<std::pair<int, double>>> serialized;
@@ -79,9 +85,7 @@ std::vector<std::vector<std::pair<int, double>>> GraphUtils::serialize_graph(
 }
 
 std::unordered_map<int, double> GraphUtils::get_adjacency_dict(int idx) const {
-    if (idx < 0 || idx >= size()) {
-        throw std::out_of_range("Index out of range");
-    }
+    check_node_id(idx, size(), "Node");
 
     std::unordered_map<int, double> result;
     for (const auto& [dest, dist] : graph()[idx]) {
@@ -96,11 +100,10 @@ void GraphUtils::input_check(const NodeIdVariant& origin_id, const NodeIdVariant
         if (entries.empty()) {
             throw std::invalid_argument(name + " must not be empty");
         }
+        const std::string node_name = name + " node";
         for (const auto& [node, dist] : entries) {
-            if (node < 0 || node >= size()) {
-                throw std::invalid_argument(name + " node (" + std::to_string(node) + ") is not in this graph");
-            }
-            if (dist < 0.0) {
+            check_node_id(node, size(), node_name);
+            if (!(dist >= 0.0)) {
                 throw std::invalid_argument(name + " distance for node (" + std::to_string(node) + ") must be a non-negative number");
             }
         }
@@ -248,7 +251,8 @@ void GraphUtils::validate(bool check_symmetry, bool check_connected) {
                 throw std::invalid_argument("Destination id " + std::to_string(dest_id) +
                     " at origin " + std::to_string(origin_id) + " is invalid");
             }
-            if (distance < 0) {
+            // A NaN distance fails this test too.
+            if (!(distance >= 0)) {
                 throw std::invalid_argument("Distance must be non-negative at origin " +
                     std::to_string(origin_id));
             }
@@ -267,10 +271,6 @@ void GraphUtils::reset_cache() {
     cache.clear();
     max_edge_weight_cache = 0.0;
     max_edge_weight_computed = false;
-}
-
-const std::unordered_map<int, double> GraphUtils::get(int idx) const {
-    return get_adjacency_dict(idx);
 }
 
 double GraphUtils::get_path_weight(const std::vector<int>& path) const {
@@ -318,34 +318,37 @@ std::vector<std::unordered_map<int, double>> GraphUtils::get_inverse_graph() {
     return result;
 }
 
-int GraphUtils::add_node(const std::unordered_map<int, double>& node_dict, bool symmetric) {
+int GraphUtils::add_node(const std::vector<int32_t>& edge_destination_node_ids, const std::vector<double>& weights,
+                         bool symmetric) {
+    // Every key is checked before the graph changes, so a wrong key leaves it whole
+    for (int32_t destination_id : edge_destination_node_ids) {
+        check_node_id(destination_id, size(), "Destination node");
+    }
     std::vector<std::pair<int, double>> edges;
-    edges.reserve(node_dict.size());
-    for (const auto& [dest_id, distance] : node_dict) {
-        edges.emplace_back(dest_id, distance);
+    edges.reserve(edge_destination_node_ids.size());
+    for (size_t i = 0; i < edge_destination_node_ids.size(); ++i) {
+        edges.emplace_back(edge_destination_node_ids[i], weights[i]);
     }
 
     auto graph = rows_to_edit();
-    graph.push_back(std::move(edges));
+    graph.push_back(edges);
     int new_node_id = graph.size() - 1;
 
     if (symmetric) {
-        for (const auto& [dest_id, distance] : node_dict) {
+        for (const auto& [dest_id, distance] : edges) {
             graph[dest_id].emplace_back(new_node_id, distance);
         }
     }
 
-    inverse_graph_computed = false;
     reset_cache();
     return new_node_id;
 }
 
 void GraphUtils::add_edge(int origin_id, int destination_id, double distance, bool symmetric) {
-    if (origin_id < 0 || origin_id >= size()) {
-        throw std::out_of_range("Origin node id is not in the graph");
-    }
-    if (destination_id < 0 || destination_id >= size()) {
-        throw std::out_of_range("Destination node id is not in the graph");
+    check_node_id(origin_id, size(), "Origin node");
+    check_node_id(destination_id, size(), "Destination node");
+    if (std::isnan(distance)) {
+        throw std::invalid_argument("distance must not be NaN");
     }
     if (origin_id == destination_id) {
         return;
@@ -378,7 +381,6 @@ void GraphUtils::add_edge(int origin_id, int destination_id, double distance, bo
         }
     }
 
-    inverse_graph_computed = false;
     reset_cache();
 }
 
@@ -423,18 +425,19 @@ std::unordered_map<int, double> GraphUtils::remove_node(bool symmetric_node) {
     }
 
     graph.pop_back();
-    inverse_graph_computed = false;
     reset_cache();
 
     return removed_dict;
 }
 
 std::optional<double> GraphUtils::remove_edge(int origin_id, int destination_id, bool symmetric) {
-    if (origin_id < 0 || origin_id >= size()) {
-        throw std::out_of_range("Origin node id is not in the graph");
-    }
-    if (destination_id < 0 || destination_id >= size()) {
-        throw std::out_of_range("Destination node id is not in the graph");
+    check_node_id(origin_id, size(), "Origin node");
+    check_node_id(destination_id, size(), "Destination node");
+    // A removal of an edge that does not exist leaves the graph unchanged: it
+    // does not count as an edit.
+    if (!edits.has_edge(packed_graph, origin_id, destination_id) &&
+        !(symmetric && edits.has_edge(packed_graph, destination_id, origin_id))) {
+        return std::nullopt;
     }
     auto graph = rows_to_edit();
 
@@ -460,7 +463,6 @@ std::optional<double> GraphUtils::remove_edge(int origin_id, int destination_id,
         );
     }
 
-    inverse_graph_computed = false;
     reset_cache();
     return result;
 }

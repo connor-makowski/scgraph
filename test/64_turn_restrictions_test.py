@@ -6,11 +6,13 @@ from helpers import great_circle_km
 
 from scgraph import GeoGraph, network_file
 from scgraph.helpers.osm import (
-    list_forbidden_turns,
     read_turn_restrictions,
     select_main_roads,
 )
-from scgraph.turn_restrictions import add_junction_nodes
+from scgraph.turn_restrictions import (
+    add_junction_nodes,
+    list_forbidden_turns,
+)
 from scgraph import network_assembly
 from scgraph.helpers import osm
 
@@ -305,7 +307,7 @@ def test_a_u_turn_restriction_lets_a_route_go_straight_on_a_one_way_street(
         ways=_WAYS_WITH_LONG_STREET,
         way_tags={LONG_STREET: {"oneway": "yes"}},
         # No route comes back from EAST, so EAST is not in the largest component
-        largest_component=False,
+        min_component_nodes=0,
     )
     assert _km(streets, WEST, EAST) == pytest.approx(3 * STREET_KM)
 

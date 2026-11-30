@@ -16,8 +16,9 @@ WHAT THE NETWORK HOLDS
   restrictions are read. `scgraph/turn_restrictions.py` explains how a network
   follows them: a junction may have several nodes at the same point, with the same
   id.
-- Vehicle ferries. A vehicle ferry joins two road nodes, both ways, with the length
-  of its route. The pipeline reads as a ferry each way tagged `route=ferry` or
+- Vehicle ferries. A vehicle ferry joins two road nodes, both ways. Its edge has the
+  length of its route, and of the straight line from each end of the route to its
+  road node. The pipeline reads as a ferry each way tagged `route=ferry` or
   `route=shuttle_train` (a train that carries cars and lorries, as in the Channel
   Tunnel). It leaves out a ferry closed to motor vehicles (`motor_vehicle=no` or
   `motorcar=no`). Each end of a ferry joins the closest road node, if that node is
@@ -102,34 +103,35 @@ SOURCES AND LIMITS
 - A region without a railway, such as `europe/malta`, has no rail node. Its hubs join
   the roads and the sea lanes.
 - `GeoGraph.load_from_osm` gives another graph from the same extract. That loader
-  reads one network, attaches no ferry, contracts no chain and simplifies no shape.
+  reads one network, contracts no chain and simplifies no shape.
 - Not for navigation, timetables, the capacity of a terminal, or inland navigation
   between two points of a river.
 """
 
 import logging
 import os
-from typing import TYPE_CHECKING
 
 from scgraph import network_assembly
+from scgraph.coordinates import decode_coordinate
+from scgraph.node_modes import list_node_mode_names
+from scgraph.node_snapping import ROAD_NODE_MODE
 from scgraph.helpers.osm import (
     build_way_pieces,
-    list_forbidden_turns,
     read_turn_restrictions,
     select_main_roads_with_class,
+    select_rail_with_class,
+    select_vehicle_ferries_with_class,
 )
 from scgraph.pipelines import eurostat_sea_lanes
-from scgraph.pipelines.steps import step1_osm_ways
+from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.pipelines.steps import step2_hub_connectors
 from scgraph.pipelines.steps.step2_land_mask import LandMask
 from scgraph.step_logs import log_step
-
-if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
-    import osmium
+from scgraph.turn_restrictions import list_forbidden_turns
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 7
+PIPELINE_VERSION = 1
 
 
 def _natural_earth(layer):
@@ -150,75 +152,38 @@ SOURCES = {
     "lakes": _natural_earth("lakes"),
     "rivers": _natural_earth("rivers_lake_centerlines"),
     **step2_hub_connectors.HUB_TABLES,
-    "osm": step1_osm_ways.GEOFABRIK,
+    "osm": step1_osm_sources.GEOFABRIK,
 }
 MODES = [
-    # The roads follow turn restrictions: a road junction may have several nodes
-    {"name": "road", "source": "osm", "has_turn_restrictions": True},
+    # The roads follow turn restrictions: a road junction may have several nodes. A
+    # query point snaps to a road node by default.
+    {"name": ROAD_NODE_MODE, "source": "osm", "has_turn_restrictions": True},
     {"name": "rail", "source": "osm"},
     {"name": "sea", "source": "sea"},
     {"name": "port", "source": "ports"},
     {"name": "airport", "source": "airports"},
     {"name": "rail_terminal", "source": "rail_terminals"},
 ]
+# The node modes that a bbox of `derive_network_file` cuts. The nodes of the other
+# node modes (`sea`, `port`, `airport`) all stay. A route can then leave the bbox by
+# sea or by air, and reach a port or an airport outside it.
+LAND_MODES = ("road", "rail", "rail_terminal")
+# The source of the edges of a node mode, when it is not the source of its node ids. A
+# flight joins two airports: a file without the node mode `airport` holds no flight.
+EDGE_SOURCE_OF_MODE = {"airport": "flights"}
 # The land mask covers the roads of the region and this margin around them, in
 # degrees. A sea connector runs inside the mask.
 MARGIN_DEGREES = 2
 
 download = (
-    step1_osm_ways.download
+    step1_osm_sources.download
 )  # for the sources without their own download: checks osmium first
-
-
-def select_vehicle_ferries_with_class(
-    tags: "osmium.osm.TagList",
-) -> tuple[int, str] | None:
-    """Return the direction and the class of a vehicle ferry, and None for any other
-    way. The class is the `route` value of the way. Example: a shuttle train gives
-    `(0, "shuttle_train")`.
-    """
-    direction = step1_osm_ways.select_vehicle_ferries(tags)
-    return None if direction is None else (direction, tags["route"])
-
-
-def select_rail(tags: "osmium.osm.TagList") -> int | None:
-    """Return 0 (both ways) for a railway line (`railway=rail`) that is not a siding,
-    a spur or a yard track, and None for any other way.
-    """
-    if tags.get("railway") != "rail":
-        return None
-    # Of the service tracks, only a crossover is kept: it joins the two tracks of a
-    # double line drawn track by track. Without it, one track is an island.
-    if tags.get("service") not in (None, "crossover"):
-        return None
-    # A track carries trains both ways, and the two tracks of a double line have the
-    # same km. A `oneway` tag is not followed: where no crossover lies beyond the end
-    # of a one-way track (a terminus, the edge of an extract), that end would have no
-    # return and would fall out of the strongly connected network.
-    return 0
-
-
-def select_rail_with_class(
-    tags: "osmium.osm.TagList",
-) -> tuple[int, str] | None:
-    """Return the direction and the class of a railway line, and None for any other
-    way. A line with `highspeed=yes` has the class `rail_highspeed`. Another line has
-    the class of its `usage` value: `rail_main` for `main`, `rail_branch` for `branch`,
-    and `rail_other` for any other value or none.
-    """
-    direction = select_rail(tags)
-    if direction is None:
-        return None
-    if tags.get("highspeed") == "yes":
-        return direction, "rail_highspeed"
-    usage = {"main": "rail_main", "branch": "rail_branch"}
-    return direction, usage.get(tags.get("usage"), "rail_other")
 
 
 def build(
     files: dict[str, str],
     *,
-    max_km_between_nodes: float = step1_osm_ways.MAX_KM_BETWEEN_NODES,
+    max_km_between_nodes: float = step1_osm_sources.MAX_KM_BETWEEN_NODES,
     min_component_nodes: int | None = None,
     work_dir: str | os.PathLike | None = None,
 ) -> tuple[dict, list[dict]]:
@@ -230,7 +195,7 @@ def build(
         max_km_between_nodes: The length in km at which a way is cut, and at which a
             chain is cut. Two nodes along a way are at most about twice this far apart.
         min_component_nodes: The smallest number of nodes of a kept component. None keeps
-            only the largest component.
+            only the largest component, and 0 keeps every node and every edge.
         work_dir: A folder where the build keeps files between its steps, so that a later
             build resumes from them. None keeps nothing.
 
@@ -245,18 +210,16 @@ def build(
     # own junctions and its own pieces, so that a level crossing does not join them.
     # Each select function gives the class of a way with its direction.
     pieces = build_way_pieces(
-        step1_osm_ways.get_source(files["osm"]),
+        step1_osm_sources.get_source(files["osm"]),
         {
             "rail": {"ways": select_rail_with_class},
-            "road": {
-                "ways": select_main_roads_with_class,
-                "ferries": select_vehicle_ferries_with_class,
-            },
+            "road": {"ways": select_main_roads_with_class},
         },
         ("railway", "highway", "route"),
         max_km_between_nodes,
         folder("ways"),
         optional_modes=("rail",),
+        ferry_selects={"road": select_vehicle_ferries_with_class},
     )
     roads = network_assembly.build_graph_from_pieces(pieces["road"])
     layers = {"road": roads}
@@ -266,11 +229,12 @@ def build(
             pieces["rail"]
         )
     del pieces  # the graphs hold their own arrays
-    # 2. The forbidden turns of the roads. Step 6 numbers the nodes again, so each
-    # forbidden turn is kept as the external ids of its nodes until step 7.
+    # 2. The forbidden turns of the roads. The join at the hubs (6) numbers the nodes
+    # again, so each forbidden turn is kept as the external ids of its nodes until
+    # the turns are forbidden (7).
     with log_step(logger, "read the turn restrictions", {}) as counts:
         restrictions = read_turn_restrictions(
-            step1_osm_ways.get_source(files["osm"])
+            step1_osm_sources.get_source(files["osm"])
         )
         road_external_ids = roads["external_node_ids"]
         forbidden_turns = [
@@ -291,10 +255,10 @@ def build(
     # 4. The land and the water around the roads, where connectors are checked
     node_points = memoryview(roads["node_points"])  # 1e-7 degree
     latitudes, longitudes = node_points[0::2], node_points[1::2]
-    south = max(-90, min(latitudes) * 1e-7 - MARGIN_DEGREES)
-    west = max(-180, min(longitudes) * 1e-7 - MARGIN_DEGREES)
-    north = min(90, max(latitudes) * 1e-7 + MARGIN_DEGREES)
-    east = min(180, max(longitudes) * 1e-7 + MARGIN_DEGREES)
+    south = max(-90, decode_coordinate(min(latitudes)) - MARGIN_DEGREES)
+    west = max(-180, decode_coordinate(min(longitudes)) - MARGIN_DEGREES)
+    north = min(90, decode_coordinate(max(latitudes)) + MARGIN_DEGREES)
+    east = min(180, decode_coordinate(max(longitudes)) + MARGIN_DEGREES)
     # `join_networks_at_hubs` frees the roads. Delete the views, so that nothing here keeps them
     del node_points, latitudes, longitudes
     mask = LandMask.from_natural_earth(
@@ -318,16 +282,15 @@ def build(
             {**layers, "sea": sea},
             region_hubs,
             mask,
-            [mode["name"] for mode in MODES],
+            list_node_mode_names(MODES),
             flights=step2_hub_connectors.read_flights(files["flights"]),
-            work_dir=folder("hubs"),
         )
         counts.update(joined)
-    # 7. Forbid the turns. This step comes after the hubs: a hub is then joined to
+    # 7. Forbid the turns. It comes after the hubs: a hub is then joined to
     # a junction that still has one node, and each added node gets the connectors
     # of its junction. A rail node or a hub may have the external id of a road node,
     # so only the road nodes are looked up.
-    road_mode_id = [mode["name"] for mode in MODES].index("road")
+    road_mode_id = list_node_mode_names(MODES).index(ROAD_NODE_MODE)
     external_ids_of_turns = {
         external_id for turn in forbidden_turns for external_id in turn
     }

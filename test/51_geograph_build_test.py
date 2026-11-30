@@ -1,5 +1,6 @@
 import contextlib
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import logging
@@ -26,10 +27,11 @@ from helpers import build_main_roads, great_circle_km
 
 from scgraph import GeoGraph, network_assembly, network_file, pipelines
 from scgraph.helpers import osm
-from scgraph.helpers.hilbert import hilbert_order
+from scgraph.helpers.hilbert import get_hilbert_order
+from scgraph.node_modes import build_node_mode_ids
 from scgraph.pipelines import eurostat_sea_lanes, osm_region_multimodal
 from scgraph.pipelines import network_builder
-from scgraph.pipelines.steps import step1_osm_ways
+from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.utils import has_cpp
 
 
@@ -189,9 +191,9 @@ class _Source(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def _local_server():
+def _local_server(handler=_Source):
     """Serve the sources from a local server, and give its base URL."""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Source)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
     ).start()
@@ -238,7 +240,7 @@ def test_build_geograph_numbers_the_nodes_along_the_hilbert_curve(
     # The lines of /lines.gpkg list their points in another order.
     geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
 
-    assert hilbert_order(geo.nodes) == list(range(len(geo.nodes)))
+    assert get_hilbert_order(geo.nodes) == list(range(len(geo.nodes)))
 
 
 # The header of a network file says what built the network. The tests below
@@ -267,6 +269,7 @@ def test_a_network_file_records_what_built_it_and_from_which_sources(
     software = network_file_info["software"]
     assert software["backend"] == ("cpp" if has_cpp() else "python")
     assert software["platform"].startswith(sysconfig.get_platform())
+    assert software["scgraph"] == importlib.metadata.version("scgraph")
     # The record has no version: this file does not date its data.
     assert network_file_info["sources"] == [
         {
@@ -495,6 +498,29 @@ def test_a_failed_download_leaves_the_cached_network_and_says_how_to_load_it(
     assert len(cached.nodes) == 4
 
 
+def test_a_download_that_stops_leaves_no_file_at_its_name(tmp_path):
+    class StoppedDownload(BaseHTTPRequestHandler):
+        """A server that announces 100 bytes, sends 10 and closes the connection."""
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"0123456789")
+
+        def log_message(self, *args):
+            pass
+
+    with (
+        _local_server(StoppedDownload) as url,
+        pytest.raises(requests.RequestException),
+    ):
+        pipelines.download_file(f"{url}/roads.osm", tmp_path / "roads.osm")
+
+    # A later run that finds `roads.osm` would read the start of a file
+    assert list(tmp_path.iterdir()) == []
+
+
 def _lines_pipeline(source, build=eurostat_sea_lanes.build, expected_km=2.22):
     """A pipeline module of one's own, cached as "lines". It builds the network of
     /lines.gpkg. Its validation case is the route between the ends of the first
@@ -529,7 +555,7 @@ def test_build_file_caches_a_network_that_passes_its_validation(
     pipeline = _lines_pipeline(source)
 
     built_file = network_builder.build_network_file(
-        pipeline=pipeline, cache_dir=tmp_path, validate=True
+        pipeline=pipeline, cache_dir=tmp_path, run_validation_cases=True
     )
 
     cached = GeoGraph.build_geograph(
@@ -547,7 +573,7 @@ def test_build_file_does_not_cache_a_network_that_fails_its_validation(
 
     with pytest.raises(RuntimeError, match="validation failed for lines"):
         network_builder.build_network_file(
-            pipeline=pipeline, cache_dir=tmp_path, validate=True
+            pipeline=pipeline, cache_dir=tmp_path, run_validation_cases=True
         )
 
     assert not (tmp_path / "networks" / "lines").exists()
@@ -566,7 +592,10 @@ def test_a_failed_validation_leaves_the_network_of_an_earlier_build_cached(
 
     with pytest.raises(RuntimeError, match="validation failed for lines"):
         network_builder.build_network_file(
-            pipeline=failing, cache_dir=tmp_path, refresh=True, validate=True
+            pipeline=failing,
+            cache_dir=tmp_path,
+            refresh=True,
+            run_validation_cases=True,
         )
 
     cached_file = network_builder.build_network_file(
@@ -584,7 +613,7 @@ def test_build_geograph_refuses_a_network_that_fails_its_validation(
 
     with pytest.raises(RuntimeError, match="validation failed for lines"):
         GeoGraph.build_geograph(
-            pipeline=pipeline, cache_dir=tmp_path, validate=True
+            pipeline=pipeline, cache_dir=tmp_path, run_validation_cases=True
         )
 
 
@@ -601,7 +630,7 @@ def test_validate_checks_a_cached_network_without_building_it_again(
         network_builder.build_network_file(
             pipeline=failing,
             cache_dir=tmp_path,
-            validate=True,
+            run_validation_cases=True,
             local_files_only=True,
         )
 
@@ -635,6 +664,42 @@ def test_refresh_downloads_the_sources_again_after_a_failed_build(
     GeoGraph.build_geograph(pipeline=repaired, cache_dir=tmp_path, refresh=True)
 
     assert _Source.served == ["/lines.gpkg"] * 2
+
+
+# After an upgrade, the files of a failed build may follow the old rules. The
+# next build starts from an empty work folder and downloads the sources again.
+def test_a_build_of_the_next_pipeline_version_does_not_resume_a_failed_build(
+    tmp_path, source
+):
+    broken = _lines_pipeline(source, build=_fail_to_build)
+    with pytest.raises(RuntimeError, match="build failed"):
+        GeoGraph.build_geograph(pipeline=broken, cache_dir=tmp_path)
+
+    next_version = _lines_pipeline(source)
+    next_version.PIPELINE_VERSION = 2
+    GeoGraph.build_geograph(pipeline=next_version, cache_dir=tmp_path)
+
+    assert _Source.served == ["/lines.gpkg"] * 2
+
+
+def test_a_build_refuses_a_work_folder_of_the_caller_that_another_version_left(
+    tmp_path, source
+):
+    broken = _lines_pipeline(source, build=_fail_to_build)
+    work_dir = tmp_path / "work"
+    with pytest.raises(RuntimeError, match="build failed"):
+        network_builder.build_network_file(
+            pipeline=broken, cache_dir=tmp_path / "cache", work_dir=work_dir
+        )
+
+    next_version = _lines_pipeline(source)
+    next_version.PIPELINE_VERSION = 2
+    with pytest.raises(RuntimeError, match="refresh=True"):
+        network_builder.build_network_file(
+            pipeline=next_version,
+            cache_dir=tmp_path / "cache",
+            work_dir=work_dir,
+        )
 
 
 def test_a_build_keeps_its_files_in_the_work_folder_that_the_caller_gives(
@@ -915,7 +980,9 @@ def test_build_geograph_names_a_region_geofabrik_does_not_have(
             "osm_region_multimodal", region="nowhere", cache_dir=str(tmp_path)
         )
     # The small sources were downloaded before the extract. No network is built.
-    kinds = {entry["kind"] for entry in GeoGraph.get_cache_info(str(tmp_path))}
+    kinds = {
+        entry["kind"] for entry in GeoGraph.list_geograph_cache(str(tmp_path))
+    }
     assert "built" not in kinds
 
 
@@ -1065,10 +1132,13 @@ def _main_roads_pipeline(server):
     select functions give no class."""
     module = types.ModuleType("my_pipelines.main_roads")
     module.SOURCES = {
-        "roads": {**step1_osm_ways.GEOFABRIK, "url": f"{server}/{{region}}.osm"}
+        "roads": {
+            **step1_osm_sources.GEOFABRIK,
+            "url": f"{server}/{{region}}.osm",
+        }
     }
     module.PIPELINE_VERSION, module.build = 1, build_main_roads
-    module.download = step1_osm_ways.download
+    module.download = step1_osm_sources.download
     return module
 
 
@@ -1112,13 +1182,12 @@ def test_a_car_ferry_joins_the_road_nodes_closest_its_two_ends(strait_network):
     shapes = _by_osm_ids(strait_network, strait_network.intermediate_nodes)
 
     # From node 1: road 1 to node 2, then ferry 3. The ferry counts for the
-    # length of its own route, from node 10 to node 3. A build that kept
-    # ferry 4, 5 or 6 by mistake would give another length. Ferry 4 is closed
-    # to cars, and ferry 5 starts far from any road: both are shorter than
-    # ferry 3. Ferry 6 is longer than road 1, which joins the same nodes.
-    assert edges[(1, 3)] == pytest.approx(
-        _strait_km(1, 2) + _strait_km(10, 11, 3)
-    )
+    # length of its drawing: the straight line from node 2 to node 10, then
+    # its route to node 3. A build that kept ferry 4, 5 or 6 by mistake would
+    # give another length. Ferry 4 is closed to cars, and ferry 5 starts far
+    # from any road: both are shorter than ferry 3. Ferry 6 is longer than
+    # road 1, which joins the same nodes.
+    assert edges[(1, 3)] == pytest.approx(_strait_km(1, 2, 10, 11, 3))
     # After node 2, the drawing goes to the start of ferry 3, then along it.
     assert shapes[(1, 3)] == [list(_STRAIT_NODES[node]) for node in (2, 10, 11)]
 
@@ -1129,8 +1198,9 @@ def test_a_ferry_that_starts_inside_a_road_cuts_the_road_at_that_node(
     edges = _by_osm_ids(strait_network, strait_network.graph_object.graph)
 
     # Node 5 is a middle point of road 2 and the start of ferry 7. The ferry
-    # joins it to node 1, the road node closest its other end.
-    assert edges[(5, 1)] == pytest.approx(_strait_km(5, 50))
+    # joins it to node 1, the road node closest its other end: its drawing
+    # ends with the straight line from node 50 to node 1.
+    assert edges[(5, 1)] == pytest.approx(_strait_km(5, 50, 1))
     assert edges[(3, 5)] == pytest.approx(_strait_km(3, 5))
 
 
@@ -1156,15 +1226,12 @@ def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
     pytest.importorskip("osmium")
     strait_file = tmp_path / "strait.osm"
     strait_file.write_bytes(_FILES["/strait.osm"])
-    selects = {
-        "road": {
-            "ways": osm_region_multimodal.select_main_roads_with_class,
-            "ferries": osm_region_multimodal.select_vehicle_ferries_with_class,
-        }
-    }
-
     pieces = osm.build_way_pieces(
-        str(strait_file), selects, ("highway", "route"), max_km_between_nodes=2
+        str(strait_file),
+        {"road": {"ways": osm.select_main_roads_with_class}},
+        ("highway", "route"),
+        max_km_between_nodes=2,
+        ferry_selects={"road": osm.select_vehicle_ferries_with_class},
     )
     graph = network_assembly.build_graph_from_pieces(pieces["road"])
 
@@ -1535,7 +1602,7 @@ def test_each_edge_has_the_class_of_its_way_its_connector_or_its_flight(
 
     node_modes = [
         metadata["node_modes"][row]["name"]
-        for row in network_file.build_node_mode_ids(metadata["node_modes"])
+        for row in build_node_mode_ids(metadata["node_modes"])
     ]
     classes = {}  # the modes of the two ends of an edge -> the classes found
     for u, mode in enumerate(node_modes):
@@ -1598,7 +1665,7 @@ def test_a_railway_line_takes_its_class_from_highspeed_then_from_usage(
 ):
     tags = {"railway": "rail", **tags}
 
-    assert osm_region_multimodal.select_rail_with_class(tags) == (0, class_name)
+    assert osm.select_rail_with_class(tags) == (0, class_name)
 
 
 def test_the_edges_of_a_lane_of_a_passage_have_the_class_of_the_passage(
@@ -1733,6 +1800,19 @@ def test_saving_a_file_among_the_built_networks_of_the_cache_is_refused(
         save(geo, str(target))
 
     assert not target.exists()
+
+
+# A save does not know the cache_dir of a build: the CACHEDIR.TAG that the
+# build writes in `networks/` marks the folder.
+def test_saving_a_file_among_the_built_networks_of_another_cache_directory_is_refused(
+    tmp_path, sea_lanes_are_the_local_lines
+):
+    GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
+    geo = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[0, 0], [0, 0.01]])
+    target = tmp_path / "networks" / "eurostat_sea_lanes" / "edited.scgraph"
+
+    with pytest.raises(ValueError, match=re.escape(str(target))):
+        geo.save_as_scgraph(str(target))
 
 
 def test_saving_into_the_cache_directory_itself_is_allowed(

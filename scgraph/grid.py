@@ -11,6 +11,8 @@ from collections.abc import Callable
 from typing import Literal
 from scgraph import Graph
 from math import ceil
+import json
+import os
 
 
 class GridGraph:
@@ -113,11 +115,11 @@ class GridGraph:
         else:
             self.conn_data = conn_data
 
-        self.graph = self.__create_graph__()
-        self.nodes = [self.__get_x_y__(idx) for idx in range(len(self.graph))]
+        self.graph = self._create_graph()
+        self.nodes = [self._get_x_y(idx) for idx in range(len(self.graph))]
         self.graph_object = Graph(self.graph)
 
-    def __get_idx__(self, x: int, y: int):
+    def _get_idx(self, x: int, y: int):
         """
         Function:
         - Get the index of a cell in a 2D grid given its x and y coordinates
@@ -139,7 +141,7 @@ class GridGraph:
         """
         return x + y * self.x_size
 
-    def __get_x_y__(self, idx: int):
+    def _get_x_y(self, idx: int):
         """
         Function:
         - Get the x and y coordinates of a cell in a 2D grid given its index
@@ -209,7 +211,7 @@ class GridGraph:
             raise ValueError("idx is out of bounds")
         return idx % self.x_size, idx // self.x_size
 
-    def __get_relative_shape_offsets__(
+    def _get_relative_shape_offsets(
         self,
         shape: list[tuple[int | float, int | float]],
         x_off: int,
@@ -285,7 +287,7 @@ class GridGraph:
         # Return the list of offsets
         return list(result)
 
-    def __create_graph__(
+    def _create_graph(
         self,
     ):
         """
@@ -325,7 +327,7 @@ class GridGraph:
 
         # Create a set of offsets that will be used to help remove connections relative to each blocked cell
         delta_offsets = {
-            (x_delta, y_delta): self.__get_relative_shape_offsets__(
+            (x_delta, y_delta): self._get_relative_shape_offsets(
                 self.shape, x_delta, y_delta
             )
             for x_delta, y_delta, _ in self.conn_data
@@ -351,13 +353,16 @@ class GridGraph:
         ####################
         # Convert the graph matrix into the very efficient graph format as specified by the scgraph library
         ####################
+        # A search visits the edges of a cell in this order, which decides a tie
+        # between two paths. The reverse of conn_data gives the paths of release
+        # 3.6.0 with the C++ extension on most grids.
         graph = []
         for x_data in graph_matrix:
             for connection_dict in x_data:
                 graph.append(
                     {
-                        self.__get_idx__(x, y): dist
-                        for (x, y), dist in connection_dict.items()
+                        self._get_idx(x, y): dist
+                        for (x, y), dist in reversed(connection_dict.items())
                     }
                 )
 
@@ -391,7 +396,7 @@ class GridGraph:
             + (origin_location[1] - destination_location[1]) ** 2
         ) ** 0.5
 
-    def __get_closest_node_with_connections__(
+    def _get_closest_node_with_connections(
         self,
         x: float,
         y: float,
@@ -493,6 +498,7 @@ class GridGraph:
             - `path`: A list of graph ids in the order they are visited
             - `coordinate_path`: A list of dicts (x, y) in the order they are visited
             - `length`: The length of the path
+        - Of two paths with the same length, `bmssp`, `contraction_hierarchy` and `tnr` can return another one with the C++ extension than in pure Python
 
          Required Arguments:
 
@@ -510,7 +516,7 @@ class GridGraph:
         - `output_coordinate_path`
             - Type: str
             - What: The format of the output coordinate path
-            - Default: 'list_of_lists'
+            - Default: 'list_of_dicts'
             - Options:
                 - `list_of_tuples`: A list of tuples with the first value being x and the second being y
                 - 'list_of_dicts': A list of dictionaries with keys 'x' and 'y'
@@ -587,11 +593,11 @@ class GridGraph:
         else:
             raise ValueError("algorithm_fn must be a string or callable")
 
-        origin_id, origin_distance = self.__get_closest_node_with_connections__(
+        origin_id, origin_distance = self._get_closest_node_with_connections(
             **origin_node
         )
         destination_id, destination_distance = (
-            self.__get_closest_node_with_connections__(**destination_node)
+            self._get_closest_node_with_connections(**destination_node)
         )
 
         if self.graph[origin_id] == {}:
@@ -607,7 +613,7 @@ class GridGraph:
             destination_id=destination_id,
             **algorithm_kwargs,
         )
-        output["coordinate_path"] = self.__get_coordinate_path__(
+        output["coordinate_path"] = self._get_coordinate_path(
             output["path"], output_coordinate_path
         )
         if origin_distance > 0:
@@ -626,7 +632,7 @@ class GridGraph:
             del output["path"]
         return output
 
-    def __get_coordinate_path__(
+    def _get_coordinate_path(
         self, path: list[int], output_coordinate_path: str = "list_of_dicts"
     ) -> list[dict[str, int]]:
         """
@@ -657,7 +663,7 @@ class GridGraph:
             - Type: list
             - What: A list of dictionaries with keys 'x' and 'y' in the order they are visited
         """
-        output = [self.__get_x_y__(idx) for idx in path]
+        output = [self._get_x_y(idx) for idx in path]
         if output_coordinate_path == "list_of_tuples":
             return output
         elif output_coordinate_path == "list_of_lists":
@@ -726,10 +732,51 @@ class GridGraph:
         if include_blocks:
             export_data["graph_attributes"]["blocks"] = self.blocks
 
-        if not os.path.exists(os.path.dirname(filename)):
-            os.makedirs(os.path.dirname(filename))
+        # A file name without a folder goes to the current folder
+        os.makedirs(os.path.dirname(filename) or ".", exist_ok=True)
         with open(filename, "wb") as f:
             f.write(zlib.compress(pickle.dumps(export_data)))
+
+    def save_as_geojson(self, filename: str | os.PathLike) -> None:
+        """
+        Function:
+
+        - Save the grid as a GeoJSON file, to draw it with another tool
+        - The file holds one line for each edge of `graph`, from the cell of its origin to the cell of its destination: a blocked cell has no edge, so it shows as a hole
+        - The properties of each line are `origin_idx` and `destination_idx` (the ids of `get_idx`) and `distance`, as in the file of `GeoGraph.save_as_geojson`
+        - The points are `[x, y]`, in the units of the grid, not longitudes and latitudes
+            - GeoJSON assumes longitudes and latitudes, and allows other points only by an agreement between the people who use the file
+            - A web map such as geojson.io reads these points as degrees, and puts the grid at a wrong place on the Earth
+            - Draw the file with a tool that draws plain x and y, such as matplotlib, or geopandas without a coordinate system
+        - Returns None
+
+        Arguments:
+
+        - `filename`
+            - Type: str | os.PathLike
+            - What: The name of the file to save the GeoJSON in
+        """
+        features = [
+            {
+                "type": "Feature",
+                "properties": {
+                    "origin_idx": origin_id,
+                    "destination_idx": destination_id,
+                    "distance": distance,
+                },
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [
+                        list(self.nodes[origin_id]),
+                        list(self.nodes[destination_id]),
+                    ],
+                },
+            }
+            for origin_id, destinations in enumerate(self.graph)
+            for destination_id, distance in destinations.items()
+        ]
+        with open(filename, "w") as f:
+            json.dump({"type": "FeatureCollection", "features": features}, f)
 
     @staticmethod
     def import_object(filename: str = "") -> "GridGraph":
@@ -775,7 +822,7 @@ class GridGraph:
                 f"Incompatible export version {import_data['export_version']}. The current version is 1"
             )
         # Create a new basic GridGraph object and overwrite the attributes with the imported data
-        # This is done as the init method calls the __create_graph__ method which is not needed here
+        # This is done as the init method calls the _create_graph method which is not needed here
         grid_graph = GridGraph(
             x_size=1, y_size=1, blocks=[], add_exterior_walls=False
         )

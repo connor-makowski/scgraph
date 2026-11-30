@@ -22,9 +22,9 @@ class Graph : public GraphReducer {
 private:
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
-    // Default bucket width of the bucket algorithms (base and reduced graph), -1 until computed
+    // Default bucket width of the bucket algorithms on the graph that is not reduced, -1 until
+    // computed
     double bucket_width_cache_ = -1.0;
-    double reduced_bucket_width_cache_ = -1.0;
     double resolve_bucket_width(const CsrGraph& g,
                                 std::optional<double> bucket_width, double max_weight);
 
@@ -40,8 +40,9 @@ private:
                                 const NodeIdVariant& origin_id) const;
 
 public:
-    // Constructor
-    explicit Graph(const std::vector<std::unordered_map<int, double>>& graph_data, bool validate = false);
+    // Edges stored by origin (CSR), each node with its edges in the order a search visits them
+    Graph(std::vector<int32_t> node_first_edge_ids, std::vector<int32_t> edge_destination_node_ids,
+          std::vector<double> weights, bool validate = false);
     // Replace the adjacency with edges stored by origin (CSR), as in a .scgraph file: read in
     // place if an owner keeps them alive, else copied
     void load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_destination_node_ids, const double* weights, int n, int64_t m,

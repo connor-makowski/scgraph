@@ -9,33 +9,21 @@
 #include "bmssp.hpp"
 
 // Constructor
-Graph::Graph(const std::vector<std::unordered_map<int, double>>& graph_data, bool validate) {
-    const int n = (int)graph_data.size();
-    std::vector<int32_t> node_first_edge_ids(n + 1, 0);
+Graph::Graph(std::vector<int32_t> node_first_edge_ids, std::vector<int32_t> edge_destination_node_ids,
+             std::vector<double> weights, bool validate) {
+    const int n = (int)node_first_edge_ids.size() - 1;
     for (int i = 0; i < n; ++i) {
-        if (node_first_edge_ids[i] + graph_data[i].size() > INT32_MAX) {
-            throw std::length_error("a graph holds at most 2^31 - 1 edges");
-        }
-        node_first_edge_ids[i + 1] = node_first_edge_ids[i] + (int32_t)graph_data[i].size();
-    }
-    std::vector<int32_t> edge_destination_node_ids;
-    std::vector<double> weights;
-    edge_destination_node_ids.reserve(node_first_edge_ids[n]);
-    weights.reserve(node_first_edge_ids[n]);
-    for (size_t i = 0; i < graph_data.size(); ++i) {
-        for (const auto& [node, weight] : graph_data[i]) {
+        for (int32_t j = node_first_edge_ids[i]; j < node_first_edge_ids[i + 1]; ++j) {
             // An edge to a node outside the graph would be indexed out of bounds
-            // by every algorithm (undefined behaviour, a crash in reduce()); the
-            // check is cheap here, where every edge is copied anyway. It raises
+            // by every algorithm (undefined behaviour, a crash in reduce()). It raises
             // the type that validate() raises for this graph. With validate=True,
             // validate() reports it with its own message.
+            const int node = edge_destination_node_ids[j];
             if (!validate && (node < 0 || node >= n)) {
                 throw std::invalid_argument(
                     "Destination id " + std::to_string(node) + " at origin " +
                     std::to_string(i) + " is not in the graph");
             }
-            edge_destination_node_ids.push_back(node);
-            weights.push_back(weight);
         }
     }
     this->set_graph(CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights)));
@@ -81,13 +69,13 @@ void Graph::reset_cache() {
     ch_graph_ = nullptr;
     tnr_graph_ = nullptr;
     bucket_width_cache_ = -1.0;
-    reduced_bucket_width_cache_ = -1.0;
 }
 
 // Width of the buckets of dijkstra_buckets and bidirectional_buckets: the given width, else
 // 8 times the median finite edge weight of the searched graph (1 if that median is 0), and
 // never so small that a bucket ring would exceed 2^16 + 1 buckets. Same rule as
-// GraphUtils._get_bucket_width in graph_utils.py
+// GraphAlgorithms._get_bucket_width in graph.py. The median of a reduced graph is a number of
+// its reduction: the search does not read every weight of a reduction.
 double Graph::resolve_bucket_width(const CsrGraph& g,
                                    std::optional<double> bucket_width, double max_weight) {
     double width;
@@ -96,8 +84,10 @@ double Graph::resolve_bucket_width(const CsrGraph& g,
         if (!(std::isfinite(width) && width > 0.0)) {
             throw std::invalid_argument("bucket_width must be a finite number greater than 0.");
         }
+    } else if (&g == &this->reduced_graph) {
+        width = reduced_median_edge_weight > 0.0 ? 8.0 * reduced_median_edge_weight : 1.0;
     } else {
-        double& cache = (&g == &this->reduced_graph) ? reduced_bucket_width_cache_ : bucket_width_cache_;
+        double& cache = bucket_width_cache_;
         if (cache < 0.0) {
             std::vector<double> weights;
             weights.reserve(g.all_weights().size());
@@ -207,12 +197,17 @@ GraphResult Graph::run_query_with_reducer(
                 boundary_reconstruct[did] = {did, {}};
             }
         } else {
-            const auto& entries = reduced_inverse_graph[did];
-            for (const auto& [entry_u, entry_dist] : entries) {
-                double total_exit = d_exit + entry_dist;
+            // Each edge of the row is a route from a boundary node. Of several edges from one
+            // boundary node, the one with the smallest weight stays.
+            const auto node_first_edge_ids = reduced_inverse_graph.all_node_first_edge_ids();
+            const auto edge_destination_node_ids = reduced_inverse_graph.all_edge_destination_node_ids();
+            const auto weights = reduced_inverse_graph.all_weights();
+            for (int32_t edge_id = node_first_edge_ids[did]; edge_id < node_first_edge_ids[did + 1]; ++edge_id) {
+                const int entry_u = edge_destination_node_ids[edge_id];
+                double total_exit = d_exit + weights[edge_id];
                 if (boundary_dests.find(entry_u) == boundary_dests.end() || total_exit < boundary_dests[entry_u]) {
                     boundary_dests[entry_u] = total_exit;
-                    boundary_reconstruct[entry_u] = {did, hidden_nodes(did, entry_u, true)};
+                    boundary_reconstruct[entry_u] = {did, hidden_nodes_of_edge(edge_id, true)};
                 }
             }
         }
@@ -1432,6 +1427,7 @@ std::shared_ptr<CHGraph> Graph::create_contraction_hierarchy(std::function<doubl
 }
 
 GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
+    input_check(origin_id, destination_id);
     if (is_same_chain(origin_id, destination_id)) {
         auto res = dijkstra(origin_id, destination_id);
         if (length_only) {
@@ -1461,6 +1457,7 @@ void Graph::set_tnr_graph(std::shared_ptr<TNRGraph> tnr_graph) {
 }
 
 GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
+    input_check(origin_id, destination_id);
     if (is_same_chain(origin_id, destination_id)) {
         auto res = dijkstra(origin_id, destination_id);
         if (length_only) {

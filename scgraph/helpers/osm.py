@@ -17,17 +17,21 @@ direction, it may return a pair: the direction and the name of the class of the 
 A pipeline gives its select functions as `{node mode: {kind: select}}`. A node mode is
 the kind of place where a node is, such as `road` or `rail`. The ways of one node mode
 are cut and joined together: their nodes get this node mode. A node mode has one select
-function for each kind of way. `load_from_osm` gives one select function for all its
-ways.
+function for each kind of way. `load_from_osm` gives one select function for its
+ways, and one for its ferries.
 
 `build_way_pieces` gives the pieces of the kept ways
-(`scgraph.network_assembly.PieceArrays`). The kinds are `ways` and `ferries`. The kind
-`ferries` is special: `build_way_pieces` does not cut a ferry by length, and attaches
-it to the nodes of its node mode.
+(`scgraph.helpers.polylines.PieceArrays`). It takes the select functions of the
+ferries in their own argument, `ferry_selects`. It does not cut a ferry by length, and
+attaches it to the nodes of its node mode.
 
 A select function may return the direction with the class of the way (docstring of
 `scgraph.pipelines`, *The classes*). Example: for a one-way trunk road,
 `select_main_roads_with_class` returns `(1, "trunk")`.
+
+The module holds the select functions of the main roads, of the vehicle ferries and
+of the railway lines. `build_selects_for_classes` chooses among them from a list of
+class names, for `load_from_osm(classes=...)`.
 
 HOW A FILE IS READ
 
@@ -84,7 +88,7 @@ node 3 as `via` and the way 11 as `to`. It is read as
 `TurnRestriction(is_only=False, from_way_id=10, via_node_id=3, via_way_ids=[],
 to_way_id=11)`.
 
-A turn restriction names its ways by their ids. `list_forbidden_turns` finds the
+A turn restriction names its ways by their ids. `scgraph.turn_restrictions.list_forbidden_turns` finds the
 edges of these ways in a graph, and gives each turn restriction as forbidden turns. A
 "forbidden turn" is a list of node ids that no route may follow in this order.
 `scgraph/turn_restrictions.py` explains what a build does with a forbidden turn.
@@ -153,6 +157,7 @@ set of met nodes for the two node modes, pass 1 would meet the way twice: each o
 nodes would be a junction, and the way would be cut at every node.
 """
 
+import difflib
 import gc
 import json
 import logging
@@ -161,7 +166,7 @@ import os
 from array import array
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Callable, Container, Iterator, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator
 from typing import NamedTuple
 from contextlib import contextmanager
 from functools import partial
@@ -169,14 +174,25 @@ from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING
 
+from scgraph.coordinates import decode_coordinate
 from scgraph.edge_classes import CLASS_IDS, CLASSES
 from scgraph.helpers.near_nodes import NearNodes
-from scgraph.helpers.polylines import build_graph_from_polylines, cut_polylines
-from scgraph.network_assembly import PieceArrays
+from scgraph.helpers.polylines import (
+    PieceArrays,
+    build_graph_from_polylines,
+    cut_polylines,
+)
 from scgraph.step_logs import log_step
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
+
+__all__ = [
+    "HIGHWAY_VALUES",
+    "get_way_direction",
+    "select_main_roads",
+    "select_main_roads_with_class",
+]
 
 # The steps of a build log under one logger name, wherever their module is.
 logger = logging.getLogger("scgraph.pipelines")
@@ -195,6 +211,41 @@ MAIN_ROADS = {
 MAX_KM_BETWEEN_NODES = 2
 # The farthest that an end of a ferry may be from the road node that it joins, in km
 FERRY_END_KM = 2
+
+# The `route` values of a vehicle ferry, which are also its classes
+FERRY_CLASSES = ("ferry", "shuttle_train")
+# The classes of a load that names none: the road classes of the released networks
+DEFAULT_CLASSES = (*sorted(MAIN_ROADS), *FERRY_CLASSES)
+# The `highway` values of a way that the OpenStreetMap wiki gives for a road or a
+# path (https://wiki.openstreetmap.org/wiki/Key:highway). Each one is the name of a
+# class of roads. The values `proposed` and `construction` are roads that are planned
+# or being built. Another name is most often a typing mistake, so a load refuses it.
+HIGHWAY_VALUES = MAIN_ROADS | {
+    "secondary",
+    "secondary_link",
+    "tertiary",
+    "tertiary_link",
+    "unclassified",
+    "residential",
+    "living_street",
+    "service",
+    "pedestrian",
+    "track",
+    "bus_guideway",
+    "escape",
+    "raceway",
+    "road",
+    "busway",
+    "footway",
+    "bridleway",
+    "steps",
+    "corridor",
+    "path",
+    "via_ferrata",
+    "cycleway",
+    "proposed",
+    "construction",
+}
 
 # The values of the tag `except` that except a car. A turn restriction with one of
 # them does not hold for a car, so it is not read.
@@ -249,6 +300,187 @@ def select_main_roads_with_class(
     """
     direction = select_main_roads(tags)
     return None if direction is None else (direction, tags["highway"])
+
+
+def select_vehicle_ferries(tags: "osmium.osm.TagList") -> int | None:
+    """Return 0 (both ways) for a vehicle ferry, and None for any other way. A vehicle
+    ferry is a ferry, or a shuttle train that carries cars and lorries (as in the Channel
+    Tunnel), that is not closed to motor vehicles.
+    """
+    if tags.get("route") in FERRY_CLASSES and "no" not in (
+        tags.get("motor_vehicle"),
+        tags.get("motorcar"),
+    ):
+        return 0
+    return None
+
+
+def select_vehicle_ferries_with_class(
+    tags: "osmium.osm.TagList",
+) -> tuple[int, str] | None:
+    """Return the direction and the class of a vehicle ferry, and None for any other
+    way. The class is the `route` value of the way. Example: a shuttle train gives
+    `(0, "shuttle_train")`.
+    """
+    direction = select_vehicle_ferries(tags)
+    return None if direction is None else (direction, tags["route"])
+
+
+def select_rail(tags: "osmium.osm.TagList") -> int | None:
+    """Return 0 (both ways) for a railway line (`railway=rail`) that is not a siding,
+    a spur or a yard track, and None for any other way.
+    """
+    if tags.get("railway") != "rail":
+        return None
+    # Of the service tracks, only a crossover is kept: it joins the two tracks of a
+    # double line drawn track by track. Without it, one track is an island.
+    if tags.get("service") not in (None, "crossover"):
+        return None
+    # A track carries trains both ways, and the two tracks of a double line have the
+    # same km. A `oneway` tag is not followed: where no crossover lies beyond the end
+    # of a one-way track (a terminus, the edge of an extract), that end would have no
+    # return and would fall out of the strongly connected network.
+    return 0
+
+
+def select_rail_with_class(
+    tags: "osmium.osm.TagList",
+) -> tuple[int, str] | None:
+    """Return the direction and the class of a railway line, and None for any other
+    way. A line with `highspeed=yes` has the class `rail_highspeed`. Another line has
+    the class of its `usage` value: `rail_main` for `main`, `rail_branch` for `branch`,
+    and `rail_other` for any other value or none.
+    """
+    direction = select_rail(tags)
+    if direction is None:
+        return None
+    if tags.get("highspeed") == "yes":
+        return direction, "rail_highspeed"
+    usage = {"main": "rail_main", "branch": "rail_branch"}
+    return direction, usage.get(tags.get("usage"), "rail_other")
+
+
+def resolve_classes(
+    classes: Iterable[str] | str | None,
+) -> tuple[list[str], str]:
+    """Return the names of the classes of the ways to keep, and their edge mode.
+
+    `classes` is the argument of `GeoGraph.load_from_osm`. The names come back
+    sorted, each one once. So two calls that name the same classes, in any order,
+    keep the same ways with the same class ids.
+
+    Example: `["trunk", "motorway", "trunk"]` gives `(["motorway", "trunk"], "road")`,
+    and `"rail_main"` gives `(["rail_main"], "rail")`.
+
+    Args:
+        classes: One name, several names, or None for the main roads and the vehicle
+            ferries. A name is a class of `CLASSES` or a value of `HIGHWAY_VALUES`.
+
+    Returns:
+        The sorted names, and their edge mode: `rail` for railway lines, and `road`
+        for roads and vehicle ferries.
+
+    Raises:
+        ValueError: No name is given, or a name is not a class. The names have more
+            than one edge mode, or the edge mode of the sea lanes or of the flights.
+            Every name is a class of ferries: a ferry joins two road nodes, so a load
+            of ferries alone keeps no way.
+    """
+    class_names = sorted(
+        DEFAULT_CLASSES
+        if classes is None
+        else {classes} if isinstance(classes, str) else set(classes)
+    )
+    if not class_names:
+        raise ValueError(
+            "classes is empty: name one class at least, or give no classes to "
+            "load the main roads and the vehicle ferries"
+        )
+    known_names = HIGHWAY_VALUES | CLASSES.keys()
+    unknown_names = [
+        f"'{name}'"
+        + "".join(
+            f" (did you mean '{close_name}'?)"
+            for close_name in difflib.get_close_matches(name, known_names, n=1)
+        )
+        for name in class_names
+        if name not in known_names
+    ]
+    if unknown_names:
+        raise ValueError(
+            f"classes names {', '.join(unknown_names)}: not a class of scgraph, "
+            "and not a `highway` value of a road or of a path. "
+            "`scgraph.helpers.osm.HIGHWAY_VALUES` holds these values. Give a "
+            "`select` function to keep the ways of another value"
+        )
+    edge_modes = {CLASSES.get(name, "road") for name in class_names}
+    if len(edge_modes) > 1 or not edge_modes <= {"road", "rail"}:
+        raise ValueError(
+            f"The classes {class_names} have the edge modes {sorted(edge_modes)}. "
+            "One load reads roads and ferries, or railway lines: "
+            "build_geograph('osm_region_multimodal', region=...) builds a network "
+            "with every edge mode"
+        )
+    if set(class_names) <= set(FERRY_CLASSES):
+        raise ValueError(
+            f"The classes {class_names} are vehicle ferries. A ferry joins two "
+            "road nodes: name the classes of the roads with them"
+        )
+    return class_names, edge_modes.pop()
+
+
+def build_selects_for_classes(
+    class_names: Iterable[str], edge_mode: str
+) -> tuple[Callable, Callable | None, tuple[str, ...]]:
+    """Return the select functions and the tag keys that keep the ways of some classes.
+
+    The class of a road is its `highway` value: `residential` or `service` as well
+    as `motorway`. So the function builds the select function of the roads from the
+    names. A railway line and a vehicle ferry get their class from
+    `select_rail_with_class` and `select_vehicle_ferries_with_class`.
+
+    Example: with `["motorway", "residential"]` and the edge mode `road`, the first
+    function returns `(1, "motorway")` for a motorway, `(0, "residential")` for a
+    two-way residential street and None for a primary road. The second value is None,
+    and the tag keys are `("highway",)`. With `"ferry"` among the names, the second
+    function returns `(0, "ferry")` for a vehicle ferry, and the tag keys are
+    `("highway", "route")`.
+
+    Args:
+        class_names: The names of the classes to keep, as `resolve_classes` returns
+            them.
+        edge_mode: The edge mode of these classes: `rail` for railway lines, and
+            `road` for roads and vehicle ferries.
+
+    Returns:
+        The select function of the ways, the select function of the ferries, and the
+        tag keys of the ways that reach them. The select function of the ferries is
+        None when no name is a class of ferries.
+    """
+    class_names = frozenset(class_names)
+
+    def keep_named_classes(select_with_class):
+        def select(tags):
+            selected = select_with_class(tags)
+            if selected is None or selected[1] not in class_names:
+                return None
+            return selected
+
+        return select
+
+    if edge_mode == "rail":
+        return keep_named_classes(select_rail_with_class), None, ("railway",)
+
+    def select_roads(tags):
+        highway = tags.get("highway")
+        if highway not in class_names:
+            return None
+        return get_way_direction(tags), highway
+
+    if class_names.isdisjoint(FERRY_CLASSES):
+        return select_roads, None, ("highway",)
+    select_ferries = keep_named_classes(select_vehicle_ferries_with_class)
+    return select_roads, select_ferries, ("highway", "route")
 
 
 @contextmanager
@@ -552,30 +784,50 @@ def build_way_pieces(
     work_dir: str | os.PathLike | None = None,
     optional_modes: tuple[str, ...] = (),
     shape_tolerance_meters: float | None = 50,
+    ferry_selects: dict[str, Callable] | None = None,
+    class_ids: dict[str, int] | None = None,
 ) -> dict[str, PieceArrays]:
     """Read the ways of `source` that the select functions keep, and cut them into pieces.
 
-    `selects` gives the select functions of each node mode as `{mode: {kind: select}}`,
-    as `locate_ways` takes them. One call reads the file once for all the node modes.
+    `selects` gives the select function of the ways of each node mode, as
+    `{mode: {"ways": select}}`. One call reads the file once for all the node modes.
     A way is cut at the junctions of its node mode, and at the first point where a piece
-    reaches `max_km_between_nodes` (`cut_polylines`). A way of the kind "ferries"
-    is cut at its junctions only, not by length. Each piece of a ferry joins the
+    reaches `max_km_between_nodes` (`cut_polylines`). `ferry_selects` gives the
+    select function of the ferries of a node mode, as `{mode: select}`. The
+    function reads them as the kind `ferries` of the node mode. A ferry is cut at
+    its junctions only, not by length. Each piece of a ferry joins the
     nodes closest its two ends, if both are within FERRY_END_KM
     (`build_ferry_edges`). A ferry joins nodes of its own node mode: the ends of the
     pieces of that node mode. A piece has the class that the select function gave to
-    its way, if it gave one. The shape of a piece is simplified to within
+    its way, if it gave one. `class_ids` gives the id of each class that a select
+    function may give, as `{name: id}`. None takes the ids of
+    `scgraph.pipelines.CLASSES`. The shape of a piece is simplified to within
     `shape_tolerance_meters`, and None keeps every shape point. With `work_dir`, the
     positions of the nodes and the pieces are kept in files of that folder, and a
     later call with the same inputs reuses them. Each step logs its counts at DEBUG.
 
     Returns:
-        The pieces of each node mode, by name (`scgraph.network_assembly.PieceArrays`).
+        The pieces of each node mode, by name (`scgraph.helpers.polylines.PieceArrays`).
 
     Raises:
         ValueError: The select functions of a node mode keep no way, and the node mode
             is not in `optional_modes`. The message names the node mode. An optional
-            node mode without a way has no piece.
+            node mode without a way has no piece. Or `selects` has the kind
+            `ferries`, which belongs in `ferry_selects`.
     """
+    for mode, kinds in selects.items():
+        if "ferries" in kinds:
+            raise ValueError(
+                f"selects gives ferries for the node mode {mode}. "
+                "Give the select function of the ferries in ferry_selects"
+            )
+    if class_ids is None:
+        class_ids = CLASS_IDS
+    # One read of the file gives the ways and the ferries, as two kinds of each node
+    # mode
+    selects = {mode: dict(kinds) for mode, kinds in selects.items()}
+    for mode, select in (ferry_selects or {}).items():
+        selects.setdefault(mode, {})["ferries"] = select
     # `PieceArrays` names its files by column, so two node modes cannot share a folder.
     pieces_dirs = {
         mode: os.path.join(work_dir, f"pieces_{mode}") if work_dir else None
@@ -603,7 +855,7 @@ def build_way_pieces(
             "max_km_between_nodes": max_km_between_nodes,
             "shape_tolerance_meters": shape_tolerance_meters,
             # The pieces hold ids of classes of this table
-            "classes": list(CLASSES),
+            "classes": class_ids,
         }
         inputs_file = os.path.join(work_dir, "ways.inputs.json")
         try:
@@ -627,7 +879,7 @@ def build_way_pieces(
             selects,
             tag_keys,
             work_dir=work_dir,
-            class_names=CLASS_IDS,
+            class_names=class_ids,
         )
         pieces = {
             mode: PieceArrays(shape_tolerance_meters, pieces_dirs[mode])
@@ -637,7 +889,7 @@ def build_way_pieces(
         ferries = {mode: defaultdict(list) for mode in selects}
         for mode, kind, direction, class_name, vertices, way_id in ways:
             # A way without a class has no row
-            class_id = CLASS_IDS.get(class_name)
+            class_id = class_ids.get(class_name)
             if kind == "ferries":
                 ferries[mode][class_id].append((direction, vertices))
                 continue
@@ -667,7 +919,7 @@ def build_way_pieces(
                 f"No way of {source} is kept for the node mode {mode}"
             )
     for mode, mode_pieces in pieces.items():
-        if "ferries" not in selects[mode]:
+        if mode not in (ferry_selects or {}):
             continue
         with log_step(logger, "attach the ferries", {}) as counts:
             # The road nodes are the ends of the pieces, in units of 1e-7 degree. They
@@ -677,7 +929,7 @@ def build_way_pieces(
             latitudes = mode_pieces.ends[0::2]
             longitudes = mode_pieces.ends[1::2]
             ids = (mode_pieces.origins, mode_pieces.destinations)
-            near = NearNodes(latitudes, longitudes, scale=1e-7)
+            near = NearNodes(latitudes, longitudes)
             # The ferries of one class give the edges of that class
             edges = []
             for class_id, polylines in ferries[mode].items():
@@ -695,7 +947,11 @@ def build_way_pieces(
                 )
             for u, v, km, shape, class_id in edges:
                 road = [
-                    [latitudes[w] * 1e-7, longitudes[w] * 1e-7] for w in (u, v)
+                    [
+                        decode_coordinate(latitudes[w]),
+                        decode_coordinate(longitudes[w]),
+                    ]
+                    for w in (u, v)
                 ]
                 end_ids = ids[u % 2][u // 2], ids[v % 2][v // 2]
                 # A ferry edge joins two road nodes: it is the piece of no way
@@ -720,9 +976,15 @@ def build_ferry_edges(
     `ferries`, `ends` and `shapes` are the graph of the ferries, as
     `build_graph_from_polylines` returns it. `closest(point)` returns `(km, road node)`
     for an end of a ferry. An edge is kept when both its ends are within FERRY_END_KM of
-    a road node, and these two road nodes differ. `u` and `v` are these road nodes. `km`
-    is the length of the ferry route. `shape` starts and ends with the ends of the
-    ferry, unless they are the road nodes themselves.
+    a road node, and these two road nodes differ. `u` and `v` are these road nodes.
+    `shape` starts and ends with the ends of the ferry, unless they are the road nodes
+    themselves. `km` is the length of this drawing, from `u` to `v`: the ferry route,
+    and the straight line from each of its ends to its road node. So the edge is never
+    shorter than the straight line between its two nodes, which the heuristics of an A*
+    search rely on.
+
+    Example: a ferry route of 5 km starts 0.6 km from the road node `u` and ends at the
+    road node `v`. Its edge has 5.6 km.
     """
     road = [closest(end) for end in ends]
     for a, row in enumerate(ferries):
@@ -730,7 +992,7 @@ def build_ferry_edges(
             (to_u, u), (to_v, v) = road[a], road[b]
             if u != v and max(to_u, to_v) <= FERRY_END_KM:
                 shape = [ends[a]] * (to_u > 0) + shapes[a].get(b, [])
-                yield u, v, km, shape + [ends[b]] * (to_v > 0)
+                yield u, v, to_u + km + to_v, shape + [ends[b]] * (to_v > 0)
 
 
 def _split_at_unlocated_nodes(way_nodes):
@@ -819,146 +1081,3 @@ def read_turn_restrictions(
                     )
                 )
     return restrictions
-
-
-def list_forbidden_turns(
-    graph: dict, restrictions: Sequence["TurnRestriction"]
-) -> list[list[int]]:
-    """Give turn restrictions as the forbidden turns of a graph (module docstring,
-    *How a turn restriction is read*).
-
-    Args:
-        graph: The graph, as a dict of arrays with `edge_way_ids` and
-            `external_node_ids`. A graph without `edge_way_ids` gives no forbidden
-            turn.
-        restrictions: The turn restrictions, as `read_turn_restrictions` returns
-            them.
-
-    Returns:
-        The forbidden turns, each as a list of node ids of the graph.
-    """
-    if "edge_way_ids" not in graph or not restrictions:
-        return []
-    node_first_edge_ids = graph["node_first_edge_ids"]
-    edge_destination_node_ids = graph["edge_destination_node_ids"]
-    named_way_ids, via_node_ids = set(), set()
-    for restriction in restrictions:
-        named_way_ids.update(
-            (
-                restriction.from_way_id,
-                *restriction.via_way_ids,
-                restriction.to_way_id,
-            )
-        )
-        via_node_ids.add(restriction.via_node_id)
-    # The edges of each named way, as (origin id, destination id)
-    edges_of_way = {way_id: [] for way_id in named_way_ids}
-    edge_way_ids = graph["edge_way_ids"]
-    for origin_id in range(len(node_first_edge_ids) - 1):
-        for edge_id in range(
-            node_first_edge_ids[origin_id], node_first_edge_ids[origin_id + 1]
-        ):
-            if edge_way_ids[edge_id] in edges_of_way:
-                edges_of_way[edge_way_ids[edge_id]].append(
-                    (origin_id, edge_destination_node_ids[edge_id])
-                )
-    node_id_of_via = {
-        external_id: node_id
-        for node_id, external_id in enumerate(graph["external_node_ids"])
-        if external_id in via_node_ids
-    }
-
-    forbidden_turns = []
-    for restriction in restrictions:
-        from_edges = edges_of_way[restriction.from_way_id]
-        if (
-            restriction.via_node_id is not None
-            and restriction.from_way_id == restriction.to_way_id
-        ):
-            # A U-turn at the `via` node: the node after the turn is the node
-            # before the turn. The steps below would take the next node of the
-            # way as the node after the turn, and forbid to go straight on.
-            via_id = node_id_of_via.get(restriction.via_node_id)
-            if not restriction.is_only:
-                forbidden_turns.extend(
-                    [before_id, via_id, before_id]
-                    for before_id, destination_id in from_edges
-                    if destination_id == via_id
-                )
-            continue
-        # 1. The turn nodes
-        if restriction.via_node_id is not None:
-            turn_node_ids = [node_id_of_via.get(restriction.via_node_id)]
-        else:
-            turn_node_ids = _follow_via_ways(
-                from_edges,
-                [edges_of_way[way_id] for way_id in restriction.via_way_ids],
-            )
-        if turn_node_ids is None or turn_node_ids[0] is None:
-            continue
-        # 2. The node before the turn. 3. The node after the turn. The driver
-        # does not come back along the first `via` way, nor go on along the last
-        # one.
-        before_node_ids = [
-            origin_id
-            for origin_id, destination_id in from_edges
-            if destination_id == turn_node_ids[0]
-            and origin_id not in turn_node_ids[1:2]
-        ]
-        after_node_ids = [
-            destination_id
-            for origin_id, destination_id in edges_of_way[restriction.to_way_id]
-            if origin_id == turn_node_ids[-1]
-            and destination_id not in turn_node_ids[-2:-1]
-        ]
-        if len(before_node_ids) != 1 or len(after_node_ids) != 1:
-            continue
-        # 4. The forbidden turn, or one for each other edge of the last turn node
-        first_node_ids = before_node_ids + turn_node_ids
-        if not restriction.is_only:
-            forbidden_turns.append(first_node_ids + after_node_ids)
-            continue
-        last = turn_node_ids[-1]
-        forbidden_turns.extend(
-            first_node_ids + [destination_id]
-            for destination_id in edge_destination_node_ids[
-                node_first_edge_ids[last] : node_first_edge_ids[last + 1]
-            ]
-            if destination_id != after_node_ids[0]
-        )
-    return forbidden_turns
-
-
-def _follow_via_ways(from_edges, edges_of_via_ways):
-    """Return the turn nodes of a restriction with `via` ways, or None when the ways
-    do not follow each other in one way only.
-
-    `from_edges` are the edges of the `from` way, and `edges_of_via_ways` are the
-    edges of each `via` way, in the order of travel. An edge is
-    `(origin id, destination id)`.
-    """
-    # The node where the `from` way meets the first `via` way
-    meeting_node_ids = {destination_id for _, destination_id in from_edges} & {
-        origin_id for origin_id, _ in edges_of_via_ways[0]
-    }
-    if len(meeting_node_ids) != 1:
-        return None
-    turn_node_ids = [meeting_node_ids.pop()]
-    for via_edges in edges_of_via_ways:
-        # Follow the way from the last turn node to its other end, edge after
-        # edge, without turning back
-        previous_id = None
-        while True:
-            next_ids = [
-                destination_id
-                for origin_id, destination_id in via_edges
-                if origin_id == turn_node_ids[-1]
-                and destination_id != previous_id
-            ]
-            if len(next_ids) != 1 or next_ids[0] in turn_node_ids:
-                break
-            previous_id = turn_node_ids[-1]
-            turn_node_ids.append(next_ids[0])
-        if previous_id is None:  # the way does not leave the last turn node
-            return None
-    return turn_node_ids

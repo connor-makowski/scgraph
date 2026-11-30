@@ -7,8 +7,8 @@ from array import array
 
 import pytest
 
-from scgraph import GeoGraph, network_file
-from scgraph.helpers.hilbert import hilbert_order
+from scgraph import GeoGraph, coordinates, network_file
+from scgraph.helpers.hilbert import get_hilbert_order
 from scgraph.utils import has_cpp
 
 # The small network has four nodes, listed in Hilbert order. Node 0 has a
@@ -474,6 +474,74 @@ def test_a_route_on_a_loaded_network_passes_the_points_of_the_shapes(
     assert route == _route_0_to_1(_small())
 
 
+# A road goes both ways between node 0 and node 1, and bends at two points. The
+# edge 1 -> 0 passes the bend points in the reverse order. A file stores the
+# points of the edge 0 -> 1 only, because the edge 1 -> 0 has the higher
+# origin id. The edge 1 -> 0 reads them backwards.
+TWO_WAY_ROAD = [{1: 1.2}, {0: 1.2}]
+TWO_WAY_ROAD_NODES = [[0.0, 0.0], [0.0, 0.01]]
+BEND = [[0.002, 0.003], [0.002, 0.007]]
+TWO_WAY_ROAD_SHAPES = [{1: BEND}, {0: BEND[::-1]}]
+
+
+def _two_way_road(shapes):
+    return GeoGraph(
+        graph=[dict(row) for row in TWO_WAY_ROAD],
+        nodes=[list(node) for node in TWO_WAY_ROAD_NODES],
+        intermediate_nodes=shapes,
+    )
+
+
+def _route_1_to_0(geograph):
+    # Through the edge 1 -> 0, which reads the points of its reverse edge
+    return geograph.get_shortest_path(
+        origin_node={"latitude": 0, "longitude": 0.01},
+        destination_node={"latitude": 0, "longitude": 0},
+    )["coordinate_path"]
+
+
+@both_coordinate_dtypes
+def test_a_two_way_road_is_read_with_its_shape_both_ways_and_stored_once(
+    tmp_path, coordinate_dtype
+):
+    path = str(tmp_path / "road.scgraph")
+    _two_way_road(TWO_WAY_ROAD_SHAPES).save_as_scgraph(
+        path, coordinate_dtype=coordinate_dtype
+    )
+
+    loaded = GeoGraph.load_from_scgraph(path)
+
+    assert loaded.intermediate_nodes == TWO_WAY_ROAD_SHAPES
+    # A latitude and a longitude for each of the 2 bend points
+    assert len(network_file.read(path)[0]["shape_points"]) == 4
+
+
+def test_a_route_over_a_two_way_road_passes_the_bend_points_in_its_direction(
+    tmp_path,
+):
+    path = str(tmp_path / "road.scgraph")
+    _two_way_road(TWO_WAY_ROAD_SHAPES).save_as_scgraph(path)
+
+    route = _route_1_to_0(GeoGraph.load_from_scgraph(path))
+
+    assert route == _route_1_to_0(_two_way_road(TWO_WAY_ROAD_SHAPES))
+
+
+# Two roads join node 0 and node 1, one road in each direction. The road from
+# node 1 to node 0 passes south of the bend, so the two shapes differ.
+def test_two_roads_of_different_shapes_between_two_nodes_keep_both_shapes(
+    tmp_path,
+):
+    south_bend = [[-0.002, 0.007], [-0.002, 0.003]]
+    shapes = [{1: BEND}, {0: south_bend}]
+    path = str(tmp_path / "roads.scgraph")
+    _two_way_road(shapes).save_as_scgraph(path)
+
+    loaded = GeoGraph.load_from_scgraph(path)
+
+    assert loaded.intermediate_nodes == shapes
+
+
 @pytest.mark.parametrize(
     "coordinates, message",
     [
@@ -560,11 +628,11 @@ def test_scgraph_info_describes_a_file_and_its_sources(dated_file):
     info = GeoGraph.get_scgraph_info(path)
 
     assert (info["nodes"], info["edges"]) == (4, 3)
-    assert info["metrics"] == [{"name": "length", "unit": "mi"}]
+    assert info["metrics"] == [{"name": "length", "units": "mi"}]
     assert info["coordinate_dtype"] == "int32"
-    assert info["shapes"] is True
+    assert info["has_intermediate_nodes"] is True
     # The ids of the small network are the positions: the file stores none.
-    assert info["external_node_ids"] is False
+    assert info["has_external_node_ids"] is False
     assert info["content_sha256"] == digest
     assert info["sources"] == DATED_SOURCES
     # The credit line gives each credit once, with its license.
@@ -573,6 +641,8 @@ def test_scgraph_info_describes_a_file_and_its_sources(dated_file):
     )
     # The data goes up to the latest of the times that the sources give.
     assert info["data_up_to"] == "2026-11-06T20:21:43Z"
+    # The function of `network_file` gives the same dict.
+    assert network_file.get_scgraph_info(path) == info
 
 
 def test_a_node_mode_must_name_a_source_of_the_metadata(tmp_path):
@@ -628,7 +698,9 @@ def test_a_network_file_gives_the_route_of_the_graph_where_two_tie(
     )
     geograph.save_as_scgraph(path)
 
-    loaded = GeoGraph.load_from_scgraph(path)
+    # The geograph of the graph is not reduced, so the loaded one is not either:
+    # a reduction can break the tie the other way
+    loaded = GeoGraph.load_from_scgraph(path, reduce_iterations=0)
 
     assert _route_west_to_east(loaded) == _route_west_to_east(geograph)
 
@@ -639,8 +711,10 @@ def test_a_network_file_gives_the_route_of_the_graph_where_two_tie(
 # edge_destination_node_ids[node_first_edge_ids[u]:node_first_edge_ids[u + 1]].
 # The header names the metrics of the file: the length first. Another metric
 # gives its weight for 1 km between a query point and its node: here, no toll.
-LENGTH_IN_KM = {"name": "length", "unit": "km"}
-TOLL = {"name": "toll", "unit": "EUR", "off_graph_weight_per_km": 0.0}
+# Every header names the coordinate system and the order of the nodes.
+CRS_AND_NODE_ORDER = {"crs": "EPSG:4326", "node_order": "hilbert"}
+LENGTH_IN_KM = {"name": "length", "units": "km"}
+TOLL = {"name": "toll", "units": "EUR", "off_graph_weight_per_km": 0.0}
 ROAD_AND_PORT = [
     {"name": "road", "source": "roads"},
     {"name": "port", "source": "ports"},
@@ -651,7 +725,7 @@ ROAD_AND_PORT_IN_A_FILE = [
     {"name": "road", "source": "roads", "node_count": 2},
     {"name": "port", "source": "ports", "node_count": 1},
 ]
-ROAD_AND_PORT_HEADER = {
+ROAD_AND_PORT_HEADER = CRS_AND_NODE_ORDER | {
     "metrics": [LENGTH_IN_KM],
     "node_modes": ROAD_AND_PORT_IN_A_FILE,
 }
@@ -684,9 +758,82 @@ def test_a_file_written_from_arrays_is_loaded_as_the_network_of_the_arrays(
     assert loaded.node_modes == ROAD_AND_PORT
 
 
-# A file may come from another tool, or be damaged. `load_from_scgraph` must
-# refuse arrays that do not fit together, and name what is wrong. Each case
-# below replaces or adds arrays of the valid network above.
+# A pipeline says in the header what its lengths measure.
+def test_a_load_then_a_save_keeps_the_description_of_the_lengths(tmp_path):
+    length = LENGTH_IN_KM | {"description": "Length along the road."}
+    path = str(tmp_path / "arrays.scgraph")
+    saved = str(tmp_path / "saved.scgraph")
+    network_file.write(
+        path,
+        _two_road_nodes_and_a_port(),
+        CRS_AND_NODE_ORDER | {"metrics": [length]},
+    )
+
+    GeoGraph.load_from_scgraph(path).save_as_scgraph(saved)
+
+    assert GeoGraph.get_scgraph_info(saved)["metrics"] == [length]
+
+
+# scgraph writes one coordinate system and one order of the nodes. A file of
+# another tool may name another one: its distances would be wrong.
+@pytest.mark.parametrize(
+    "written, other",
+    [(b"EPSG:4326", b"EPSG:3857"), (b"hilbert", b"shuffle")],
+)
+def test_a_file_with_another_crs_or_node_order_is_refused_at_load(
+    tmp_path, written, other
+):
+    path = tmp_path / "arrays.scgraph"
+    network_file.write(
+        str(path), _two_road_nodes_and_a_port(), ROAD_AND_PORT_HEADER
+    )
+    path.write_bytes(path.read_bytes().replace(written, other))
+
+    with pytest.raises(ValueError, match=f"not '{other.decode()}'"):
+        GeoGraph.load_from_scgraph(str(path))
+
+
+# A file holds the three arrays of the shapes, or none of them. Here the file
+# gives another name to its array of flags, so a reader does not find it.
+def test_a_file_with_shapes_and_without_their_flags_is_refused_at_load(
+    tmp_path,
+):
+    path = tmp_path / "arrays.scgraph"
+    arrays = _two_road_nodes_and_a_port() | {
+        "edge_first_shape_point_ids": array("i", [0, 0, 0]),
+        "shape_points": array("d"),
+    }
+    network_file.write(str(path), arrays, ROAD_AND_PORT_HEADER)
+    path.write_bytes(
+        path.read_bytes().replace(
+            b"edge_has_reversed_shape", b"edge_has_reversed_shapX"
+        )
+    )
+
+    with pytest.raises(ValueError, match="missing shape arrays"):
+        GeoGraph.load_from_scgraph(str(path))
+
+
+# A search needs weights of zero or more. `network_file.write` does not check
+# the weights, so a file may hold a toll below zero.
+def test_a_file_with_a_weight_below_zero_is_refused_at_load(tmp_path):
+    path = str(tmp_path / "arrays.scgraph")
+    arrays = _two_road_nodes_and_a_port() | {
+        "metric_toll": array("d", [2.5, -2.5])
+    }
+    network_file.write(
+        path, arrays, ROAD_AND_PORT_HEADER | {"metrics": [LENGTH_IN_KM, TOLL]}
+    )
+
+    with pytest.raises(
+        ValueError, match="node 1 to node 0 .*, in the metric 'toll'"
+    ):
+        GeoGraph.load_from_scgraph(path)
+
+
+# `network_file.write` must refuse arrays that do not fit together, and name
+# what is wrong. Each case below replaces or adds arrays of the valid network
+# above.
 @pytest.mark.parametrize(
     "invalid_arrays, message",
     [
@@ -708,17 +855,25 @@ def test_a_file_written_from_arrays_is_loaded_as_the_network_of_the_arrays(
             "one edge class per edge",
             id="fewer edge classes than edges",
         ),
+        pytest.param(
+            {
+                "edge_first_shape_point_ids": array("i", [0, 0, 0]),
+                "edge_has_reversed_shape": array("B", [0]),
+                "shape_points": array("d"),
+            },
+            "one edge_has_reversed_shape value per edge",
+            id="fewer flags of a reversed shape than edges",
+        ),
     ],
 )
-def test_a_file_whose_arrays_do_not_fit_together_is_refused(
+def test_writing_arrays_that_do_not_fit_together_is_refused(
     tmp_path, invalid_arrays, message
 ):
     path = str(tmp_path / "arrays.scgraph")
     arrays = {**_two_road_nodes_and_a_port(), **invalid_arrays}
-    network_file.write(path, arrays, ROAD_AND_PORT_HEADER)
 
     with pytest.raises(ValueError, match=message):
-        GeoGraph.load_from_scgraph(path)
+        network_file.write(path, arrays, ROAD_AND_PORT_HEADER)
 
 
 # A row of the list `classes` gives a class and the edge mode of its edges.
@@ -745,22 +900,21 @@ MOTORWAY = {"name": "motorway", "edge_mode": "road"}
         ),
     ],
 )
-def test_a_file_with_class_ids_or_classes_alone_is_refused(
+def test_writing_class_ids_or_classes_alone_is_refused(
     tmp_path, class_id_arrays, header, message
 ):
     path = str(tmp_path / "arrays.scgraph")
     arrays = _two_road_nodes_and_a_port() | class_id_arrays
-    network_file.write(path, arrays, header)
 
     with pytest.raises(ValueError, match=message):
-        GeoGraph.load_from_scgraph(path)
+        network_file.write(path, arrays, header)
 
 
-# The header must describe the arrays of the file, and `load_from_scgraph`
+# The header must describe the arrays of the file, and `network_file.write`
 # must name what is wrong. Here the valid network above also has a class and a
 # toll for each edge. Each case below replaces or adds a key of the valid
 # header.
-ROAD_AND_PORT_HEADER_WITH_A_TOLL = {
+ROAD_AND_PORT_HEADER_WITH_A_TOLL = CRS_AND_NODE_ORDER | {
     "metrics": [LENGTH_IN_KM, TOLL],
     "node_modes": ROAD_AND_PORT_IN_A_FILE,
     "classes": [MOTORWAY],
@@ -777,10 +931,15 @@ ROAD_AND_PORT_HEADER_WITH_A_TOLL = {
             id="the toll before the length",
         ),
         pytest.param(
+            ROAD_AND_PORT_HEADER_WITH_A_TOLL | {"crs": None},
+            "crs must be 'EPSG:4326'",
+            id="a header without its coordinate system",
+        ),
+        pytest.param(
             ROAD_AND_PORT_HEADER_WITH_A_TOLL
             | {"metrics": [{"name": "length"}, TOLL]},
-            "length, with its unit",
-            id="a length without its unit",
+            "length, with its units",
+            id="a length without its units",
         ),
         pytest.param(
             ROAD_AND_PORT_HEADER_WITH_A_TOLL | {"metrics": [LENGTH_IN_KM]},
@@ -822,7 +981,7 @@ ROAD_AND_PORT_HEADER_WITH_A_TOLL = {
         ),
     ],
 )
-def test_a_file_whose_header_does_not_describe_its_arrays_is_refused(
+def test_writing_a_header_that_does_not_describe_the_arrays_is_refused(
     tmp_path, invalid_header, message
 ):
     path = str(tmp_path / "arrays.scgraph")
@@ -830,10 +989,9 @@ def test_a_file_whose_header_does_not_describe_its_arrays_is_refused(
         "edge_class_ids": array("B", [0, 0]),
         "metric_toll": array("d", [2.0, 2.0]),
     }
-    network_file.write(path, arrays, invalid_header)
 
     with pytest.raises(ValueError, match=message):
-        GeoGraph.load_from_scgraph(path)
+        network_file.write(path, arrays, invalid_header)
 
 
 # `load_from_scgraph(node_modes=...)` loads the nodes of some modes only. It finds
@@ -841,70 +999,90 @@ def test_a_file_whose_header_does_not_describe_its_arrays_is_refused(
 # mode. It checks the arrays that it reads on the way. The file names one
 # class, so the only row of an edge class is 0. The case of an edge class beyond
 # the list is here, because a mapped read of the whole file does not check the
-# values of an array.
+# values of an array. `network_file.write` refuses these values, so each case
+# writes a valid file and then replaces the bytes of one array.
+def _replace_array(data, array_name, values):
+    """The bytes of the file with `values` in place of the array `array_name`.
+    `values` has the dtype and the length of the array."""
+    array_offset = _read_header(data)["arrays"][array_name]["offset"]
+    position = _find_start_of_arrays(data) + array_offset
+    end = position + len(values) * values.itemsize
+    return data[:position] + values.tobytes() + data[end:]
+
+
 @pytest.mark.parametrize(
-    "invalid_arrays, message",
+    "valid_arrays, array_name, invalid_values, message",
     [
         pytest.param(
-            {"external_node_ids": array("q", [1, 2, 3, 4])},
-            "per node",
-            id="more node ids than nodes",
-        ),
-        pytest.param(
-            {"node_first_edge_ids": array("i", [0, 2, 1, 2])},
+            {},
+            "node_first_edge_ids",
+            array("i", [0, 2, 1, 2]),
             "invalid node_first_edge_ids",
             id="node_first_edge_ids that decrease",
         ),
         pytest.param(
-            {"edge_destination_node_ids": array("i", [-1, 0])},
+            {},
+            "edge_destination_node_ids",
+            array("i", [-1, 0]),
             "edge to a missing node",
             id="an edge to a node that does not exist",
         ),
         pytest.param(
-            {"edge_destination_node_ids": array("i", [1, 3])},
+            {},
+            "edge_destination_node_ids",
+            array("i", [1, 3]),
             "edge to a missing node",
             id="an edge to a node after the last node",
         ),
         pytest.param(
             {
-                "edge_first_shape_point_ids": array("i", [0, 1, 0]),
+                "edge_first_shape_point_ids": array("i", [0, 0, 0]),
                 "shape_points": array("d"),
             },
+            "edge_first_shape_point_ids",
+            array("i", [0, 1, 0]),
             "invalid edge_first_shape_point_ids",
             id="edge_first_shape_point_ids that decrease",
         ),
         pytest.param(
             {
-                # The second edge now goes to the port: a load of the road
+                # The edge 1 now goes to the port: a load of the road
                 # reads `edge_first_shape_point_ids` for the first edge only.
                 "edge_destination_node_ids": array("i", [1, 2]),
-                "edge_first_shape_point_ids": array("i", [0, 2, 1]),
+                "edge_first_shape_point_ids": array("i", [0, 1, 1]),
                 "shape_points": array("d", [0.0, 0.0]),
             },
+            "edge_first_shape_point_ids",
+            array("i", [0, 2, 1]),
             "invalid edge_first_shape_point_ids",
             id="a shape that ends after the last shape point",
         ),
         pytest.param(
-            {"edge_class_ids": array("B", [0, 1])},
+            {},
+            "edge_class_ids",
+            array("B", [0, 1]),
             "invalid edge classes",
             id="an edge class beyond the list of classes",
         ),
     ],
 )
 def test_loading_some_modes_refuses_arrays_that_do_not_fit_together(
-    tmp_path, invalid_arrays, message
+    tmp_path, valid_arrays, array_name, invalid_values, message
 ):
-    path = str(tmp_path / "arrays.scgraph")
+    path = tmp_path / "arrays.scgraph"
     arrays = {
         **_two_road_nodes_and_a_port(),
         "edge_class_ids": array("B", [0, 0]),
-        **invalid_arrays,
+        **valid_arrays,
     }
     metadata = ROAD_AND_PORT_HEADER | {"classes": [MOTORWAY]}
     network_file.write(path, arrays, metadata)
+    path.write_bytes(
+        _replace_array(path.read_bytes(), array_name, invalid_values)
+    )
 
     with pytest.raises(ValueError, match=message):
-        GeoGraph.load_from_scgraph(path, node_modes=["road"])
+        GeoGraph.load_from_scgraph(str(path), node_modes=["road"])
 
 
 def test_loading_a_node_mode_that_the_file_does_not_have_is_refused(tmp_path):
@@ -975,7 +1153,7 @@ def _write_road_port_and_sea(
         {"name": "port", "node_count": 1},
         {"name": "sea", "node_count": 2},
     ]
-    metadata = {
+    metadata = CRS_AND_NODE_ORDER | {
         "metrics": [LENGTH_IN_KM, TOLL],
         "node_modes": names,
         "classes": EDGE_CLASSES,
@@ -1094,6 +1272,17 @@ def test_loading_some_modes_keeps_the_dtype_of_the_coordinates(
     assert roads.coordinate_dtype == coordinate_dtype
 
 
+# An int32 coordinate is in units of 1e-7 degree. The decoding divides by 1e7:
+# the product -1222909963 * 1e-7 gives -122.29099629999999, another float.
+def test_a_stored_coordinate_is_decoded_to_its_degrees_and_encoded_back():
+    degrees = coordinates.decode_coordinate(-1222909963)
+
+    assert degrees == -122.2909963
+    assert list(coordinates.encode_coordinates([[degrees]], "int32")[0]) == [
+        -1222909963
+    ]
+
+
 def test_loading_some_node_modes_of_a_file_without_external_node_ids_gives_the_node_ids_of_the_file(
     tmp_path,
 ):
@@ -1121,6 +1310,22 @@ def test_a_file_holds_the_sha256_of_its_bytes_from_byte_40(tmp_path):
     data = path.read_bytes()
     assert digest == data[8:40].hex() == hashlib.sha256(data[40:]).hexdigest()
     assert GeoGraph.get_scgraph_info(str(path))["content_sha256"] == digest
+
+
+def test_check_content_returns_the_digest_of_a_file_that_is_whole(tmp_path):
+    path = tmp_path / "small.scgraph"
+    digest = _small().save_as_scgraph(str(path))
+
+    assert network_file.check_content(path) == digest
+
+
+def test_check_content_refuses_a_file_that_was_cut(tmp_path):
+    path = tmp_path / "small.scgraph"
+    _small().save_as_scgraph(str(path))
+    path.write_bytes(path.read_bytes()[:-8])
+
+    with pytest.raises(ValueError, match="content_sha256"):
+        network_file.check_content(path)
 
 
 def test_the_order_of_the_keys_of_the_metadata_does_not_change_the_file(
@@ -1155,7 +1360,9 @@ def test_a_save_that_fails_leaves_the_previous_file_and_no_other_file(
     }
 
     with pytest.raises(TypeError):
-        network_file.write(str(path), arrays, {})
+        network_file.write(
+            str(path), arrays, CRS_AND_NODE_ORDER | {"metrics": [LENGTH_IN_KM]}
+        )
 
     assert path.read_bytes() == previous_bytes
     assert [file.name for file in tmp_path.iterdir()] == ["small.scgraph"]
@@ -1353,7 +1560,11 @@ def _replace_int32(data, array_name, index, value):
     array `array_name`."""
     array_offset = _read_header(data)["arrays"][array_name]["offset"]
     position = _find_start_of_arrays(data) + array_offset + 4 * index
-    return data[:position] + value.to_bytes(4, "little") + data[position + 4 :]
+    return (
+        data[:position]
+        + value.to_bytes(4, "little", signed=True)
+        + data[position + 4 :]
+    )
 
 
 # Each function below takes the bytes of a file and returns them damaged.
@@ -1413,6 +1624,28 @@ def _set_a_first_edge_id_past_the_edges(data):
     return _replace_int32(data, "node_first_edge_ids", 1, 2**30)
 
 
+# A damage sets the int32 at `index` of an array, or the `node_count` of the one
+# node mode of the header, when the file has 4 nodes.
+def _set_int32(array_name, index, value):
+    def damage(data):
+        return _replace_int32(data, array_name, index, value)
+
+    damage.__name__ = f"set_{array_name}_{index}_to_{value}"
+    return damage
+
+
+def _set_node_count_of_the_node_modes(node_count):
+    def damage(data):
+        header = _read_header(data)
+        header["metadata"]["node_modes"] = [
+            {"name": "road", "node_count": node_count}
+        ]
+        return _replace_header(data, header)
+
+    damage.__name__ = f"set_node_count_to_{node_count}"
+    return damage
+
+
 # A damaged file must be refused with a message that names the damage. It
 # must not be read as a wrong network. The last two damages are in the arrays
 # of the edges: the C++ graph, which reads the file in place, finds them with
@@ -1441,6 +1674,21 @@ def _set_a_first_edge_id_past_the_edges(data):
             _set_a_first_edge_id_past_the_edges,
             "invalid node_first_edge_ids|non-decreasing",
         ),
+        # The small network has 4 nodes, 3 edges and 1 shape point.
+        (
+            _set_int32("node_first_edge_ids", 0, 1),
+            "invalid node_first_edge_ids",
+        ),
+        (
+            _set_int32("node_first_edge_ids", 4, 4),
+            "invalid node_first_edge_ids",
+        ),
+        (
+            _set_int32("edge_first_shape_point_ids", 3, 2),
+            "invalid edge_first_shape_point_ids",
+        ),
+        (_set_node_count_of_the_node_modes(3), "node_count of the node modes"),
+        (_set_node_count_of_the_node_modes(5), "node_count of the node modes"),
     ],
 )
 def test_a_damaged_file_is_refused(file_to_damage, damage, message):
@@ -1499,11 +1747,33 @@ def test_reading_a_shape_refuses_edge_first_shape_point_ids_that_go_past_the_sha
         )
 
 
+# Another tool may write a file that flags an edge with shape points of its
+# own. A route over that edge must refuse the file, and not read the points of
+# the reverse edge in their place.
+def test_a_route_refuses_a_flagged_edge_with_shape_points_of_its_own(tmp_path):
+    path = str(tmp_path / "arrays.scgraph")
+    # The edges 0 -> 1 and 1 -> 0 have one shape point each, and the edge
+    # 1 -> 0 is flagged as an edge with a reversed shape.
+    arrays = _two_road_nodes_and_a_port() | {
+        "edge_first_shape_point_ids": array("i", [0, 1, 2]),
+        "edge_has_reversed_shape": array("B", [0, 1]),
+        "shape_points": array("d", [0.1, 0.5, -0.1, 0.5]),
+    }
+    network_file.write(path, arrays, ROAD_AND_PORT_HEADER)
+    road = GeoGraph.load_from_scgraph(path)
+
+    with pytest.raises(ValueError, match="invalid edge_has_reversed_shape"):
+        road.get_shortest_path(
+            origin_node={"latitude": 0, "longitude": 1},
+            destination_node={"latitude": 0, "longitude": 0},
+        )
+
+
 def test_hilbert_order_follows_the_curve():
     # One point per quadrant of the globe: north-east, south-west, north-west, south-east;
     # the curve visits them south-west, north-west, north-east, south-east
     nodes = [[45, 90], [-45, -90], [45, -90], [-45, 90]]
-    assert hilbert_order(nodes) == [1, 2, 0, 3]
+    assert get_hilbert_order(nodes) == [1, 2, 0, 3]
 
 
 def test_a_network_file_is_saved_and_loaded_with_a_path_object(tmp_path):

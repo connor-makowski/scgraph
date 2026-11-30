@@ -48,6 +48,7 @@ public:
 
     SCGRAPH_INLINE iterator begin() const { return {edge_destination_node_ids_, weights_}; }
     SCGRAPH_INLINE iterator end() const { return {edge_destination_node_ids_ + count_, weights_ + count_}; }
+    int32_t size() const { return count_; }
 
     void append_to(std::vector<int32_t>& to_edge_destination_node_ids, std::vector<double>& to_weights) const {
         to_edge_destination_node_ids.insert(to_edge_destination_node_ids.end(), edge_destination_node_ids_,
@@ -181,13 +182,36 @@ struct RowEdits {
         return found->second;
     }
 
+    // Whether the graph has an edge from node u to destination_id, without copying
+    // the row of node u
+    bool has_edge(const CsrGraph& base, int u, int destination_id) const {
+        auto edited = rows.find(u);
+        if (edited != rows.end()) {
+            for (const auto& edge : edited->second) {
+                if (edge.first == destination_id) return true;
+            }
+            return false;
+        }
+        if (u >= base.size()) return false;
+        for (const auto& edge : base[u]) {
+            if (edge.destination_id == destination_id) return true;
+        }
+        return false;
+    }
+
     // The arrays with the edits applied: untouched rows are copied as they are
     CsrGraph apply(const CsrGraph& base) const {
         std::vector<int32_t> node_first_edge_ids{0}, edge_destination_node_ids;
         std::vector<double> weights;
+        // The arrays get their final size at once: a vector that grows copies itself, and
+        // its new memory costs page faults to the first search after an edit.
+        int64_t edge_count = base.edges();
+        for (const auto& [u, row] : rows) {
+            edge_count += static_cast<int64_t>(row.size()) - (u < base.size() ? base[u].size() : 0);
+        }
         node_first_edge_ids.reserve(node_count + 1);
-        edge_destination_node_ids.reserve(base.edges());
-        weights.reserve(base.edges());
+        edge_destination_node_ids.reserve(edge_count);
+        weights.reserve(edge_count);
         for (int u = 0; u < node_count; ++u) {
             auto edited = rows.find(u);
             if (edited != rows.end()) {
@@ -224,18 +248,7 @@ public:
 
     // Without copying the row of node u
     bool has_edge(int u, int destination_id) const {
-        auto edited = edits_.rows.find(u);
-        if (edited != edits_.rows.end()) {
-            for (const auto& edge : edited->second) {
-                if (edge.first == destination_id) return true;
-            }
-            return false;
-        }
-        if (u >= base_.size()) return false;
-        for (const auto& edge : base_[u]) {
-            if (edge.destination_id == destination_id) return true;
-        }
-        return false;
+        return edits_.has_edge(base_, u, destination_id);
     }
 
     void push_back(std::vector<std::pair<int, double>> row) {

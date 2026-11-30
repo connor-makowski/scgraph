@@ -227,10 +227,10 @@ def test_the_travel_times_of_an_osmnx_graph_are_the_metric_travel_time(
     )
 
     assert town.metrics == [
-        {"name": "length", "unit": "km"},
+        {"name": "length", "units": "km"},
         {
             "name": "travel_time",
-            "unit": "s",
+            "units": "s",
             "description": "Attribute travel_time of the OSMnx graph.",
             "off_graph_weight_per_km": off_graph_seconds_per_km,
         },
@@ -266,6 +266,15 @@ def test_an_osmnx_edge_has_the_class_of_its_highway_value():
         (NORTH, EAST): ("primary", "road"),
         (EAST, WEST): (None, None),
     }
+
+
+# A search needs weights of zero or more.
+def test_an_osmnx_graph_with_a_travel_time_below_zero_is_refused():
+    street_with_a_wrong_time = STREET | {"travel_time": -200.0}
+    town = _OSMnxGraph(PLACES, [(WEST, EAST, street_with_a_wrong_time)])
+
+    with pytest.raises(ValueError, match="in the metric 'travel_time'"):
+        GeoGraph.load_from_osmnx_graph(town)
 
 
 # With `weight_key="travel_time"`, a query without `metric` minimises the

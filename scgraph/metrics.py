@@ -11,7 +11,7 @@ WORDS
   by a metric adds these weights in place of the lengths.
 - An edge is "closed" in a metric when its weight is infinity. No route by this
   metric takes it.
-- An "edge id" is the position of an edge in the arrays of a graph (`Graph.get_edge_arrays`).
+- An "edge id" is the position of an edge in the arrays of a graph (`Graph._get_edge_arrays`).
   The node `u` has the edges of ids `node_first_edge_ids[u]` to
   `node_first_edge_ids[u + 1] - 1`, and `edge_destination_node_ids[edge_id]` is the node
   that the edge goes to. An array "by edge id" has one value for each edge, at its id.
@@ -32,7 +32,7 @@ HOW THE WEIGHTS ARE COMPUTED
 
 `copy_with_edge_weights` then replaces the weights of the edges that the caller
 names. A "kernel" is a loop over all the edges, in C++ and in pure Python.
-`scgraph/cpp/src/metric_weights.hpp` explains the two kernels of the metrics.
+`scgraph/cpp/src/metric_weights.hpp` explains the kernels of the metrics.
 
 THE RULE: A METRIC KEEPS THE WEIGHTS OF ITS CREATION
 
@@ -44,8 +44,8 @@ EXAMPLE
 
 A graph has the edges 0 -> 1, 0 -> 2 and 2 -> 0, with lengths of 10, 20 and 20 km.
 The first two edges have the class `primary` and the third the class `motorway`,
-both of the edge mode `road`. The metric `hours` has `weight_per_km={"road": 0.02,
-"off_graph": 0.05}` and `class_weight_per_km={"motorway": 0.01}`. The metric `cost`
+both of the edge mode `road`. The metric `hours` has `weight_per_km={"road": 0.02}`,
+`off_graph_weight_per_km=0.05` and `class_weight_per_km={"motorway": 0.01}`. The metric `cost`
 is the weighted sum `{"hours": 30, "length": 0.5}`:
 
     hours = [0.02 * 10, 0.02 * 20, 0.01 * 20] = [0.2, 0.4, 0.2]
@@ -62,11 +62,16 @@ from typing import TYPE_CHECKING
 
 from scgraph.edge_classes import find_edge_id
 from scgraph.network_file import NO_CLASS_ID
+from scgraph.node_modes import list_node_mode_names
+from scgraph.utils import distance_converter
 
 try:
-    from scgraph.cpp import compute_weighted_sum
+    from scgraph.cpp import check_edge_weights, compute_weighted_sum
 except ImportError:
-    from scgraph.helpers.metric_weights import compute_weighted_sum
+    from scgraph.helpers.metric_weights import (
+        check_edge_weights,
+        compute_weighted_sum,
+    )
 
 if TYPE_CHECKING:  # Only for an annotation
     from scgraph.graph import Graph
@@ -78,8 +83,8 @@ class Metric:
     `GeoGraph._read_metric`, without reading the edges."""
 
     name: str
-    # The unit of the weights as free text, such as `h` or `kg CO2e`, or None
-    unit: str | None
+    # The units of the weights as free text, such as `h` or `kg CO2e`, or None
+    units: str | None
     # Where the weights come from, as free text, or None
     description: str | None
     # The float64 weight of each edge, by edge id. Never changed in place: the
@@ -92,16 +97,45 @@ class Metric:
     min_weight_per_length_unit: float | None = None
     # The Graph that a search by this metric runs on. Built at the first query.
     graph_object: "Graph | None" = None
+    # The coefficients of a plain sum, by name of a metric: a sum that
+    # `create_metric` made with `weighted_sum_of` and without `edge_weights`.
+    # A sum stops being a plain sum when a metric that it names is created
+    # again or removed, because the sum keeps its weights: this field is then
+    # None, as for every other metric (`scgraph/geograph_metrics.py`).
+    plain_sum_of: dict[str, float] | None = None
 
     def get_info(self) -> dict:
         """Return the info of the metric: what describes it, without its weights."""
         info = {
             "name": self.name,
-            "unit": self.unit,
+            "units": self.units,
             "description": self.description,
             "off_graph_weight_per_km": self.off_graph_weight_per_km,
         }
         return {key: value for key, value in info.items() if value is not None}
+
+    def convert_total(self, total: float, output_units: str) -> int | float:
+        """Return a total of this metric in `output_units`. Release 3.6.0 converts a
+        length only, from `geograph_units`: a total of another metric stays in the
+        unit of the metric.
+
+        Args:
+            total: The total of a route by this metric, in the unit of the metric.
+            output_units: The unit of the result for a length: `km`, `m`, `mi` or
+                `ft`.
+
+        Returns:
+            The length in `output_units`, or `total` unchanged for another metric.
+
+        Raises:
+            ValueError: The metric is `length` and `output_units` is not a unit of
+                length.
+        """
+        if self.name != "length":
+            return total
+        return distance_converter(
+            total, input_units=self.units, output_units=output_units
+        )
 
     def get_min_weight_per_length_unit(
         self, read_lengths: Callable[[], array | memoryview]
@@ -130,12 +164,13 @@ def resolve_weights_per_km(
     weight_per_km: float | dict,
     class_weight_per_km: dict | None,
     weight_at_hub: dict | None,
+    off_graph_weight_per_km: float | None,
     classes: list[dict],
     node_modes: list[dict],
     edge_class_ids: array | memoryview,
 ) -> tuple[array, array, float]:
     """Return the arrays that the kernel `compute_weights_from_km` reads, from the
-    first three arguments, which `GeoGraph.create_metric` describes.
+    first four arguments, which `GeoGraph.create_metric` describes.
 
     A class takes the weight per km of its name in `class_weight_per_km`, else of
     its edge mode in `weight_per_km` (see the example of the module docstring).
@@ -149,13 +184,13 @@ def resolve_weights_per_km(
         `class_weights_per_km`, `hub_weights` and the weight of 1 km of an
         off-graph leg. The arrays have values for each of the 256 values of a
         class id. So the kernel needs no rule for an edge without a class: the
-        class id 255 has the weight per km of an off-graph leg, and no weight at
-        a hub. An id that is above the last class and below 255 has a weight per
+        class id 255 has the weight per km of an edge without a class, and no
+        weight at a hub. An id that is above the last class and below 255 has a weight per
         km that is not a number, which the kernel refuses.
 
     Raises:
         ValueError: A dict has a key that it may not have, a weight per km is
-            missing, or a hub weight is not a number.
+            missing, or a hub weight is below zero or not a number.
     """
     class_id_count = NO_CLASS_ID + 1
     class_weight_per_km = class_weight_per_km or {}
@@ -174,25 +209,30 @@ def resolve_weights_per_km(
             raise ValueError(
                 "weight_per_km must be a number: this geograph has no classes"
             )
-        _refuse_unknown_edge_modes(
-            set(weight_per_km) - {"off_graph"}, "weight_per_km", edge_modes
-        )
-        if weight_per_km.get("off_graph") is None:
+        if "off_graph" in weight_per_km:
             raise ValueError(
-                "weight_per_km must give a weight for 'off_graph': the weight "
-                "of 1 km between a query point and its node"
+                "weight_per_km has the key 'off_graph': give the weight of 1 km "
+                "of an off-graph leg as off_graph_weight_per_km"
             )
-        off_graph_weight_per_km = weight_per_km["off_graph"]
+        _refuse_unknown_edge_modes(weight_per_km, "weight_per_km", edge_modes)
+        if off_graph_weight_per_km is None:
+            raise ValueError(
+                "A dict of weight_per_km needs off_graph_weight_per_km: the "
+                "weight of 1 km between a query point and its node"
+            )
         weight_per_km_of_edge_mode = weight_per_km
+        # An edge without a class takes the weight per km of the off-graph legs.
+        no_class_weight_per_km = off_graph_weight_per_km
     else:
-        off_graph_weight_per_km = weight_per_km
+        if off_graph_weight_per_km is None:
+            off_graph_weight_per_km = weight_per_km
         weight_per_km_of_edge_mode = dict.fromkeys(
             [*edge_modes, None], weight_per_km
         )
+        no_class_weight_per_km = weight_per_km
     count_edges_of_class_id = bytes(edge_class_ids).count
     class_weights_per_km = array("d", [nan] * class_id_count)
-    # An edge without a class takes the weight per km of the off-graph legs.
-    class_weights_per_km[NO_CLASS_ID] = off_graph_weight_per_km
+    class_weights_per_km[NO_CLASS_ID] = no_class_weight_per_km
     for class_id, class_row in enumerate(classes):
         class_name, edge_mode = class_row["name"], class_row["edge_mode"]
         if class_name in class_weight_per_km:
@@ -210,14 +250,11 @@ def resolve_weights_per_km(
             weight = off_graph_weight_per_km
         class_weights_per_km[class_id] = inf if weight is None else weight
 
-    node_mode_names = [mode.get("name") for mode in node_modes]
+    node_mode_names = list_node_mode_names(
+        node_modes, weight_at_hub or (), "weight_at_hub"
+    )
     hub_weights = array("d", bytes(8 * len(node_modes) * class_id_count))
     for hub_mode, weights_of_hub in (weight_at_hub or {}).items():
-        if hub_mode not in node_mode_names:
-            raise ValueError(
-                f"weight_at_hub has the key {hub_mode!r}, which is no node "
-                f"mode: the node modes of this geograph are {node_mode_names}"
-            )
         _refuse_unknown_edge_modes(
             weights_of_hub, f"weight_at_hub[{hub_mode!r}]", edge_modes
         )
@@ -226,11 +263,12 @@ def resolve_weights_per_km(
             if edge_mode not in weights_of_hub:
                 continue
             weight = weights_of_hub[edge_mode]
-            if not isinstance(weight, (int, float)):
+            # `not >=` also refuses a value that is not a number.
+            if not isinstance(weight, (int, float)) or not weight >= 0:
                 raise ValueError(
                     f"weight_at_hub[{hub_mode!r}][{edge_mode!r}] must be a "
-                    "number, added to an edge that enters the hub or leaves "
-                    f"it: got {weight!r}"
+                    "number of zero or more, added to an edge that enters the "
+                    f"hub or leaves it: got {weight!r}"
                 )
             # Two node modes may have the same name, after a merge
             for node_mode_id, mode_name in enumerate(node_mode_names):
@@ -292,18 +330,10 @@ def compute_weights_from_function(
             to close the edge.
         edges: The dict of each edge, in the order of the edge ids (see
             `GeoGraph.get_edges`).
-
-    Raises:
-        ValueError: A weight is below zero or not a number.
     """
     return array(
         "d",
-        (
-            parse_weight(
-                edge_weight_fn(edge), edge["origin_id"], edge["destination_id"]
-            )
-            for edge in edges
-        ),
+        (parse_weight(edge_weight_fn(edge)) for edge in edges),
     )
 
 
@@ -320,24 +350,42 @@ def _refuse_unknown_edge_modes(
             )
 
 
-def parse_weight(
-    weight: float | None, origin_id: int, destination_id: int
-) -> float:
+def parse_weight(weight: float | None) -> float:
     """Return the weight that a caller gives to an edge, as a float. None gives
-    infinity, which closes the edge.
+    infinity, which closes the edge. `check_weights` checks the value later."""
+    return inf if weight is None else float(weight)
+
+
+def check_weights(
+    name: str,
+    weights: array | memoryview,
+    node_first_edge_ids: array | memoryview,
+    edge_destination_node_ids: array | memoryview,
+) -> None:
+    """Raise a ValueError when a weight of a metric is below zero or not a
+    number. A search needs weights of zero or more. Infinity closes an edge.
+
+    The kernel `check_edge_weights` holds the rule
+    (`scgraph/cpp/src/metric_weights.hpp`). The loader of a network file calls this
+    function. `create_metric` calls it for the weights that no kernel checked:
+    those of a function and of `edge_weights`.
+
+    Args:
+        name: The name of the metric, for the message.
+        weights: The weight of each edge, by edge id.
+        node_first_edge_ids: The id of the first edge of each node (module docstring).
+        edge_destination_node_ids: The destination of each edge.
 
     Raises:
-        ValueError: The weight is below zero or not a number. The message names the
-            two nodes of the edge.
+        ValueError: A weight is below zero or not a number. The message names the
+            metric and the two nodes of the first such edge.
     """
-    weight = inf if weight is None else float(weight)
-    # `not >=` also refuses a value that is not a number: it compares as false.
-    if not weight >= 0.0:
-        raise ValueError(
-            f"The weight of the edge from node {origin_id} to node "
-            f"{destination_id} is below zero or not a number"
+    try:
+        check_edge_weights(
+            node_first_edge_ids, edge_destination_node_ids, weights
         )
-    return weight
+    except ValueError as error:
+        raise ValueError(f"{error}, in the metric {name!r}") from None
 
 
 def copy_with_edge_weights(
@@ -355,8 +403,7 @@ def copy_with_edge_weights(
         edge_destination_node_ids: The destination of each edge.
 
     Raises:
-        ValueError: A pair of nodes is not an edge, or a weight is below zero or
-            not a number.
+        ValueError: A pair of nodes is not an edge.
     """
     weights_with_edge_weights = array("d")
     weights_with_edge_weights.frombytes(memoryview(weights).cast("B"))
@@ -372,9 +419,7 @@ def copy_with_edge_weights(
                 f"edge_weights names an edge from node {origin_id} to node "
                 f"{destination_id}: the geograph has no such edge"
             )
-        weights_with_edge_weights[edge_id] = parse_weight(
-            weight, origin_id, destination_id
-        )
+        weights_with_edge_weights[edge_id] = parse_weight(weight)
     return weights_with_edge_weights
 
 
@@ -402,7 +447,7 @@ def parse_off_graph_weight_per_km(
 def build_default_description(**arguments: object) -> str:
     """Return the description of a metric that the caller did not describe:
     the text of its `create_metric` call, for example
-    `create_metric(weight_per_km={'road': 0.02, 'off_graph': 0.05},
+    `create_metric(weight_per_km={'road': 0.02}, off_graph_weight_per_km=0.05,
     edge_weights=<12 edges>)`. The text gives a function by its name."""
     texts = []
     for key, value in arguments.items():

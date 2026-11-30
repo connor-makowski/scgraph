@@ -2,14 +2,14 @@
 
 This module is internal. A network file stores the points of the nodes, the shapes of
 the edges and the source ids of the nodes as flat arrays, which `network_file.read`
-can map into memory. A `GeoGraph` loaded from a file holds the three classes below in
-place of Python lists: `NodePoints` is its `nodes`, `EdgeShapes` its
-`intermediate_nodes`, and `ExternalNodeIds` its `external_node_ids`. Each class reads a
+can map into memory. A `GeoGraph` loaded from a file holds `NodePoints` as its `nodes`
+and `EdgeShapes` as its `intermediate_nodes`, in place of Python lists. Every
+`GeoGraph` holds `ExternalNodeIds` as its `external_node_ids`. Each class reads a
 value from the arrays when it is asked for, and behaves as the list that it replaces.
 Example: `NodePoints(node_points)[3]` builds the list `[latitude, longitude]` of the
 node 3 from its two values in `node_points`, and keeps no list of it.
 
-`network_file` is of the layer below: this module imports it, and it does not import
+`coordinates` is of the layer below: this module imports it, and it does not import
 this module.
 """
 
@@ -18,7 +18,8 @@ from collections.abc import Iterable, MutableSequence, Sequence
 from operator import eq, index
 from types import MappingProxyType
 
-from scgraph import network_file
+from scgraph.coordinates import get_units_per_degree
+from scgraph.helpers.reversed_shapes import find_shape_of_reverse_edge
 
 # The C++ kernels take typed buffers only, so each call chooses its kernel.
 try:
@@ -27,15 +28,14 @@ try:
 except ImportError:
     _coordinate_lists = _shape_path = None
 
-__all__ = ["EdgeShapes", "NodePoints", "ExternalNodeIds"]
-
 
 class EdgeShapes(Sequence):
     """
     The `intermediate_nodes` of a GeoGraph read from a network file: for each origin, a
     read-only mapping {destination: shape}, read from the file's arrays when asked for
     instead of one Python list per point. A shape is a new list of [latitude, longitude]
-    each time.
+    each time. An edge with a reversed shape reads the shape of its
+    reverse edge backwards (`scgraph/cpp/src/reversed_shapes.hpp`).
     """
 
     def __init__(self, arrays):
@@ -47,7 +47,11 @@ class EdgeShapes(Sequence):
             arrays["edge_first_shape_point_ids"],
             arrays["shape_points"],
         )
-        self._scale = network_file.get_units_per_degree(self._points)
+        # `load_from_osm` builds shapes without flags: no edge has a reversed shape
+        self._has_reversed_shape = arrays.get(
+            "edge_has_reversed_shape"
+        ) or bytes(len(self._edge_destination_node_ids))
+        self._scale = get_units_per_degree(self._points)
 
     def __len__(self):
         return len(self._node_first_edge_ids) - 1
@@ -60,33 +64,44 @@ class EdgeShapes(Sequence):
             origin += len(self)
         if not 0 <= origin < len(self):
             raise IndexError("node index out of range")
-        edge_destination_node_ids, starts = (
+        edge_destination_node_ids, starts, has_reversed_shape = (
             self._edge_destination_node_ids,
             self._starts,
+            self._has_reversed_shape,
         )
         return MappingProxyType(
             {
-                edge_destination_node_ids[edge]: self._read_shape(
-                    starts[edge], starts[edge + 1]
-                )
+                edge_destination_node_ids[edge]: self._read_shape(origin, edge)
                 for edge in range(
                     self._node_first_edge_ids[origin],
                     self._node_first_edge_ids[origin + 1],
                 )
-                if starts[edge + 1] != starts[edge]
+                if starts[edge + 1] != starts[edge] or has_reversed_shape[edge]
             }
         )
 
-    def _read_shape(self, first, last):
+    def _read_shape(self, origin_id, edge_id):
+        first, last = self._starts[edge_id], self._starts[edge_id + 1]
+        if self._has_reversed_shape[edge_id]:
+            first, last = find_shape_of_reverse_edge(
+                self._node_first_edge_ids,
+                self._edge_destination_node_ids,
+                self._starts,
+                origin_id,
+                edge_id,
+            )
         # A mapped file's `edge_first_shape_point_ids` are checked here, where they are
         # read
         if not 0 <= first <= last <= len(self._points) // 2:
             raise ValueError("invalid edge_first_shape_point_ids")
         flat, scale = self._points[2 * first : 2 * last].tolist(), self._scale
-        return [
+        shape = [
             [flat[i] / scale, flat[i + 1] / scale]
             for i in range(0, len(flat), 2)
         ]
+        if self._has_reversed_shape[edge_id]:
+            shape.reverse()
+        return shape
 
     def coordinate_path(
         self, path: Sequence[int], coordinates: list[list[float]]
@@ -98,6 +113,7 @@ class EdgeShapes(Sequence):
                 self._node_first_edge_ids,
                 self._edge_destination_node_ids,
                 self._starts,
+                self._has_reversed_shape,
                 self._points,
                 path if type(path) is list else list(path),
                 coordinates,
@@ -107,7 +123,7 @@ class EdgeShapes(Sequence):
             self._edge_destination_node_ids,
             len(self),
         )
-        starts, result = self._starts, [coordinates[0]]
+        result = [coordinates[0]]
         for i in range(len(path) - 1):
             origin, destination = path[i], path[i + 1]
             # Nodes added after loading (add_coord_node) have no shapes
@@ -116,9 +132,7 @@ class EdgeShapes(Sequence):
                     node_first_edge_ids[origin], node_first_edge_ids[origin + 1]
                 ):
                     if edge_destination_node_ids[edge] == destination:
-                        result += self._read_shape(
-                            starts[edge], starts[edge + 1]
-                        )
+                        result += self._read_shape(origin, edge)
                         break
             result.append(coordinates[i + 1])
         return result
@@ -144,9 +158,35 @@ class ExternalNodeIds(Sequence):
     list.
     """
 
-    def __init__(self, ids, nodes):
-        # `nodes` gives the count: nodes past the end of `ids` were added since
-        self._ids, self._nodes, self._floor = ids, nodes, None
+    def __init__(self, ids, nodes, id_count=None):
+        # `nodes` gives the count: nodes past the first `_id_count` ids were added
+        # since. `_id_count` falls when `GeoGraph.remove_node` removes a node of the
+        # ids: the ids may be a view of a mapped file, which cannot be cut. A copy
+        # passes `id_count`, so that it keeps the added nodes of the original.
+        self._ids, self._nodes, self._first_added_id = ids, nodes, None
+        self._id_count = len(ids) if id_count is None else id_count
+
+    @staticmethod
+    def get_first_added_id(lowest_id: int) -> int:
+        """Return the external id of the first added node: below zero and below
+        every other id. The next added nodes get the ids below it. Example: with
+        the lowest id -3, the added nodes get -4, then -5.
+
+        Args:
+            lowest_id: The lowest external id of the nodes, or 0 without nodes.
+        """
+        return min(0, lowest_id) - 1
+
+    def has_added_nodes(self) -> bool:
+        """Return True when the last node was added after the ids were given,
+        by `add_coord_node` or by an append to `nodes`."""
+        return len(self._nodes) > self._id_count
+
+    def forget_removed_nodes(self) -> None:
+        """Forget the ids of the nodes that left the end of `nodes`. The next
+        added node then gets a new id below zero, not the id of a removed node.
+        `GeoGraph.remove_node` calls it after it removes the last node."""
+        self._id_count = min(self._id_count, len(self._nodes))
 
     def __len__(self):
         return len(self._nodes)
@@ -160,13 +200,13 @@ class ExternalNodeIds(Sequence):
         if not 0 <= i < count:
             raise IndexError("node index out of range")
         ids = self._ids
-        if i < len(ids):
+        if i < self._id_count:
             return ids[i]
         # Computed once: the ids of a large network are long to scan
-        if self._floor is None:
+        if self._first_added_id is None:
             low = ids.start if type(ids) is range else min(ids, default=0)
-            self._floor = min(0, low)
-        return self._floor - 1 - (i - len(ids))
+            self._first_added_id = self.get_first_added_id(low)
+        return self._first_added_id - (i - self._id_count)
 
     def __eq__(self, other):
         if not isinstance(other, (list, ExternalNodeIds)):
@@ -177,16 +217,18 @@ class ExternalNodeIds(Sequence):
         return repr(list(self))
 
     def __reduce__(self):
-        return ExternalNodeIds, (list(self), self._nodes)
+        # Every id, also the forgotten ones: the lowest id sets the ids of the
+        # added nodes
+        return ExternalNodeIds, (list(self._ids), self._nodes, self._id_count)
 
-    def take(self, positions: Iterable[int]) -> array:
-        """The ids of the nodes at `positions`, as an int64 array."""
+    def take(self, node_ids: Iterable[int]) -> array:
+        """The external ids of the nodes `node_ids`, as an int64 array."""
         ids = self._ids
-        if len(ids) < len(self):  # nodes were added since
-            return array("q", (self[i] for i in positions))
+        if self._id_count < len(self):  # nodes were added since
+            return array("q", (self[i] for i in node_ids))
         if ids == range(len(ids)):
-            return array("q", positions)
-        return array("q", (ids[i] for i in positions))
+            return array("q", node_ids)
+        return array("q", (ids[i] for i in node_ids))
 
     def array(self, order: Iterable[int] | None = None) -> array | None:
         """The ids (in `order`, `order[new] = old`, if given) as an int64 array, int32
@@ -194,10 +236,10 @@ class ExternalNodeIds(Sequence):
         ids, count = self._ids, len(self)
         if order is not None:
             result = self.take(order)
-        elif count <= len(ids) and ids == range(len(ids)):
+        elif count <= self._id_count and ids == range(len(ids)):
             return None
         else:
-            result = array("q", ids[:count])
+            result = array("q", ids[: min(count, self._id_count)])
             result.extend(self[i] for i in range(len(result), count))
         try:  # half the size when every id fits, as those of the built-in networks
             return array("i", result)
@@ -223,7 +265,7 @@ class NodePoints(MutableSequence):
         self._latitudes = self._points[0::2]
         self._longitudes = self._points[1::2]
         self._added = []
-        self._scale = network_file.get_units_per_degree(node_points)
+        self._scale = get_units_per_degree(node_points)
 
     def __len__(self):
         return len(self._latitudes) + len(self._added)

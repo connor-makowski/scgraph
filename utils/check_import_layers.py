@@ -4,7 +4,9 @@
 a higher layer.
 The script reads every `import` of every module under `scgraph/` with `ast`, at the top
 of the file and inside functions. It prints each import that goes to a higher layer, and
-exits with 1 if one of them is not in `ALLOWED`.
+exits with 1 if one of them is not in `ALLOWED`. A module that is not in `LAYERS` is a
+failure too: add its layer there. The script does not check an import under
+`TYPE_CHECKING`, nor an import of `scgraph.cpp`.
 
 Run it from the root of the repository: `python utils/check_import_layers.py`.
 """
@@ -25,16 +27,23 @@ LAYERS = {
     "utils": 0,
     "errors": 0,
     "files": 0,
+    "geograph_cache": 0,
+    "coordinates": 0,
+    "node_modes": 0,
+    "turn_restrictions": 0,
     "helpers": 1,
     "network_file": 1,
     "array_views": 1,
+    "edge_classes": 1,
+    "network_assembly": 1,
     "graph_utils": 2,
+    "edge_difference_graph_reducer": 2,
+    "pass_through_graph_reducer": 2,
     "graph_reducer": 2,
     "graph": 2,
     "contraction_hierarchies": 2,
     "transit_node_routing": 2,
     "grid": 2,
-    "edge_classes": 3,
     "metrics": 3,
     "node_snapping": 3,
     "geograph": 4,
@@ -43,8 +52,8 @@ LAYERS = {
     "geograph_edges": 4,
     "geograph_metrics": 4,
     "geograph_routing": 4,
+    "geograph_networks": 4,
     "network_release": 5,
-    "networks": 5,
     "built_in_geographs": 5,
     "pipelines": 6,
     "": 7,  # `scgraph/__init__.py`
@@ -58,6 +67,13 @@ ALLOWED = [
         "grid",
         "",
         "`GridGraph` extends the `Graph` that the package chooses: the C++ one when it is built.",
+    ),
+    (
+        "graph_reducer",
+        "",
+        "`@Graph.algorithm(name=...)` adds the method to the `Graph` that the "
+        "package exports: the C++ one when it is built. The import is inside the "
+        "decorator, which runs after the package is loaded.",
     ),
     (
         "geograph",
@@ -80,25 +96,25 @@ ALLOWED = [
         "`GeoGraphMetrics` builds the `Graph` that the package chooses: the C++ one when it is built.",
     ),
     (
-        "geograph_io",
+        "geograph_networks",
         "built_in_geographs",
         "The default of `geograph_url` in the signatures of `load_geograph` and "
         "`list_geographs` is `built_in_geographs.GEOGRAPH_URL`, and a default is "
         "read when the module loads.",
     ),
     (
-        "geograph_io",
-        "networks",
-        "The static methods of `GeoGraph` that release 3.6.0 exposes (`load_geograph` "
-        "and the like) import the work from a higher layer inside the function.",
+        "geograph_networks",
+        "network_release",
+        "`load_geograph` and `list_geographs` read the networks of the network "
+        "release that this version of scgraph loads.",
     ),
     (
-        "networks",
+        "geograph_networks",
         "pipelines.network_builder",
         "`build_network` runs the build of a network, and "
         "`list_buildable_networks` reads which pipelines need a region. The "
-        "pipelines import `networks` at the top, so these imports are inside the "
-        "functions.",
+        "pipelines import `geograph_networks` at the top, so these imports are "
+        "inside the functions.",
     ),
 ]
 

@@ -10,10 +10,11 @@ europe = GeoGraph.load_geograph("europe")
 # Hours: a speed by road, by rail, by sea and by air, and a wait at each port, airport and rail terminal
 europe.create_metric(
     "hours",
-    weight_per_km={"road": 1 / 70, "rail": 1 / 50, "sea": 1 / 30, "air": 1 / 750, "off_graph": 1 / 30},
+    weight_per_km={"road": 1 / 70, "rail": 1 / 50, "sea": 1 / 30, "air": 1 / 750},
+    off_graph_weight_per_km=1 / 30,
     class_weight_per_km={"motorway": 1 / 90},
     weight_at_hub={"port": {"sea": 12}, "airport": {"air": 3}, "rail_terminal": {"rail": 4}},
-    unit="h",
+    units="h",
 )
 
 paris = {"latitude": 48.8566, "longitude": 2.3522}
@@ -32,11 +33,12 @@ A **metric** gives each edge a weight under a name, such as its hours. The **tot
 - The **node mode** of a node is the kind of place where the node is. A **hub** is a node of the node mode `port`, `airport` or `rail_terminal`.
 - A **query point** is the origin or the destination of a query. An **off-graph leg** is the straight line from a query point to its node. The total of a route includes its two off-graph legs.
 
-The call above gives the weights in three arguments:
+The call above gives the weights in four arguments:
 
 | Argument | Its keys | Its values | In `hours` above |
 |---|---|---|---|
-| `weight_per_km` | The edge modes and `off_graph` | The weight of 1 km | `1 / 70`: 70 km/h on a road |
+| `weight_per_km` | The edge modes | The weight of 1 km | `1 / 70`: 70 km/h on a road |
+| `off_graph_weight_per_km` | No keys: one number | The weight of 1 km of an off-graph leg | `1 / 30`: 30 km/h off the network |
 | `class_weight_per_km` | Classes | The weight of 1 km, in place of the weight of the edge mode | `1 / 90`: 90 km/h on a motorway |
 | `weight_at_hub` | The node mode of a hub, then an edge mode | A weight, added to each edge of this edge mode that enters or leaves the hub | 3 hours at each end of a flight |
 
@@ -48,17 +50,17 @@ An edit of the network removes the metrics. If it removes the default metric, ea
 
 ## The Legs of a Route
 
-A **leg** is a part of a route on one edge mode. The mode of the leg is this edge mode. A **transfer** is a node where a route goes from a leg of one edge mode to a leg of another. `output_legs=True` returns the legs of a route, and its transfers:
+A **leg** is a part of a route on one edge mode. The `edge_mode` of the leg is this edge mode. A **transfer** is a node where a route goes from a leg of one edge mode to a leg of another. `output_legs=True` returns the legs of a route, and its transfers:
 
 ```py
 route = europe.get_shortest_path(origin_node=paris, destination_node=berlin, metric="hours", output_legs=True)
 for leg in route["legs"]:
-    print(leg["mode"], round(leg["length"]), "km", round(leg["metric_totals"]["hours"], 1), "h")
+    print(leg["edge_mode"], round(leg["length"]), "km", round(leg["metric_totals"]["hours"], 1), "h")
 # One line for each leg: mode, km, hours
 route["transfers"]  # [{'node_id': ..., 'node_mode': 'airport'}, ...]: each transfer with its node mode
 ```
 
-The first leg and the last leg are the two off-graph legs: their `mode` is `off_graph`. An off-graph leg ends at a node of the network: this node is not a transfer. Here each query point is less than 0.5 km from its node, so the loop prints 0 km for each off-graph leg.
+The first leg and the last leg are the two off-graph legs: their `edge_mode` is `off_graph`. An off-graph leg ends at a node of the network: this node is not a transfer. Here each query point is less than 0.5 km from its node, so the loop prints 0 km for each off-graph leg.
 
 The hours of a leg by air include the wait at its two airports: 3 hours at each, from `weight_at_hub`. A leg also holds `class_lengths` and `coordinate_path`. `class_lengths` gives the km of the leg on each class.
 
@@ -76,7 +78,7 @@ With each of the three ways, `edge_weights` gives the weights of chosen edges. U
 
 ```py
 # A weighted sum: 30 euros for each hour and 0.5 euro for each km
-europe.create_metric("euros", weighted_sum_of={"hours": 30, "length": 0.5}, unit="EUR")
+europe.create_metric("euros", weighted_sum_of={"hours": 30, "length": 0.5}, units="EUR")
 
 # A function of an edge: a short flight emits more CO2 for each km than a long flight
 def get_co2(edge):
@@ -87,7 +89,7 @@ def get_co2(edge):
     return edge["length"] * kg_per_km[edge["edge_mode"]]
 
 # The function gets the edges only: off_graph_weight_per_km is the kg of 1 km of an off-graph leg
-europe.create_metric("co2", edge_weight_fn=get_co2, off_graph_weight_per_km=0.1, unit="kg")
+europe.create_metric("co2", edge_weight_fn=get_co2, off_graph_weight_per_km=0.1, units="kg")
 
 # The weights of chosen edges: each vehicle ferry takes twice its hours.
 # A sum of one metric with the coefficient 1 copies it
@@ -111,12 +113,40 @@ A weighted sum can also add two metrics of different units: `weighted_sum_of={"c
 **The rules of a call.**
 
 - **The way.** A call gives exactly one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`. `class_weight_per_km` and `weight_at_hub` need `weight_per_km`.
-- **The off-graph legs.** A call that gives `edge_weight_fn` also gives `off_graph_weight_per_km`. A call without `edge_weight_fn` does not give it. A dict of `weight_per_km` gives a weight per km for `off_graph`.
+- **The off-graph legs.** `off_graph_weight_per_km` gives the weight of 1 km of an off-graph leg. A call with `edge_weight_fn` or with a dict of `weight_per_km` gives it. Without it, a number of `weight_per_km` gives this weight, and a weighted sum adds the weights of its metrics.
 - **The classes.** Each class that has an edge needs a weight per km: its own, or that of its edge mode. A geograph without classes takes one number as `weight_per_km`.
 - **The values.** A weight is a number of zero or more. A wrong argument raises a `ValueError` that names it.
-- **The name.** A metric of the same name is replaced, and `remove_metric(name)` removes a metric.
+- **The name.** A metric of the same name is replaced, and `remove_metric(metric)` removes a metric.
 
 The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.create_metric) gives every argument.
+
+## Every Best Trade-Off: Pareto Paths
+
+A path **dominates** another path when its total is not above the other's in any metric, and below it in one. A **Pareto path** is a path that no other path dominates: a best trade-off. The totals of the Pareto paths form the **Pareto front**. `get_pareto_paths` returns every Pareto path between two points, for two metrics or more:
+
+```py
+london = {"latitude": 51.5074, "longitude": -0.1278}
+routes = europe.get_pareto_paths(london, paris, ["hours", "co2"], output_legs=True)
+for route in routes:
+    print(round(route["metric_totals"]["hours"]), "h", round(route["metric_totals"]["co2"]), "kg")
+# One line for each route, from the fastest to the one with the least CO2
+```
+
+Each route has the keys of a result of `get_shortest_path`. The routes are sorted by the total of the first metric, then of the next ones.
+
+A weighted sum such as `weighted_sum_of={"hours": 10, "co2": 1}` finds one route of the front, and several coefficients find more. But draw the front on a chart of the two totals. Its **convex hull** is the line of straight segments that joins some of its points and has every other point above it. A weighted sum finds only the routes on the convex hull, whatever its coefficient. `get_pareto_paths` also finds the routes above it. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb) draws the two results side by side.
+
+The search keeps several paths at each node, so it takes longer than `get_shortest_path` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the route. Three arguments bound the search:
+
+| Argument | What it does | Default |
+|---|---|---|
+| `max_paths` | The result holds the `max_paths` Pareto paths with the smallest totals of the first metric. The search stops when it has found them | Every Pareto path |
+| `dominance_tolerance` | The result leaves out a route when a returned route is within this tolerance of it in every metric. With `0.01`, each Pareto path has a returned route within 1 % of it in every metric | `0`: every Pareto path |
+| `max_search_labels` | A **label** is a path from the origin to one node that the search keeps. The search stops when it has made `max_search_labels` labels. It returns the Pareto paths that it found, and warns. The warning gives the total of the first metric below which the result holds every Pareto path. A search that stops before it finds a path raises a `MemoryError` | 30,000,000 labels |
+
+On `europe`, each road node keeps the paths of many combinations of road, rail, sea and air. The search for a route between two neighbouring countries returns in a few seconds. A route across the continent makes more labels than the default `max_search_labels`, also with a `dominance_tolerance`. For such a route, the search returns the fastest Pareto paths and warns. To get them all, reduce the geograph first with `europe.reduce()`: the search then runs on the kept nodes of the reduction, and needs fewer labels. Or load the network without the roads: `GeoGraph.load_geograph("europe", node_modes=["rail", "sea", "port", "airport", "rail_terminal"])`. In `europe`, an airport joins the rest of the network by road only, so a network without the roads has no flight.
+
+Each query point snaps to its closest node. The docstring of [`get_pareto_paths`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.get_pareto_paths) gives every argument.
 
 ## Closing an Edge Mode, a Class or an Edge
 
@@ -124,7 +154,7 @@ The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scg
 
 ```py
 world_sea = GeoGraph.load_geograph("world_sea")
-world_sea.create_metric("km_without_suez", weight_per_km={"sea": 1, "off_graph": 1}, class_weight_per_km={"suez": None})
+world_sea.create_metric("km_without_suez", weight_per_km={"sea": 1}, off_graph_weight_per_km=1, class_weight_per_km={"suez": None})
 
 rotterdam = {"latitude": 51.95, "longitude": 4.14}
 singapore = {"latitude": 1.26, "longitude": 103.82}
@@ -146,7 +176,7 @@ A geograph lists its node modes, classes, metrics, nodes and edges:
 ```py
 europe.node_modes  # [{'name': 'road', ...}, ...]: the node modes
 europe.classes  # [{'name': 'motorway', 'edge_mode': 'road'}, ...]: each class with its edge mode
-europe.metrics  # [{'name': 'length', 'unit': 'km'}, {'name': 'hours', 'unit': 'h', ...}, ...]
+europe.metrics  # [{'name': 'length', 'units': 'km', ...}, {'name': 'hours', 'units': 'h', ...}, ...]
 
 # The airports around Paris: bbox is (south, west, north, east) in degrees
 europe.get_nodes(node_mode="airport", bbox=(48, 1, 50, 4))

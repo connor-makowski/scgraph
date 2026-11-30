@@ -60,14 +60,23 @@ import logging
 from scgraph.pipelines.network_builder import build_network_file
 
 logging.basicConfig(level=logging.DEBUG)
-build_network_file("osm_region_multimodal", region="europe/denmark", validate=True)
+build_network_file("osm_region_multimodal", region="europe/denmark", run_validation_cases=True)
 ```
+
+The runner downloads `https://download.geofabrik.de/{region}-latest.osm.pbf`: `--region europe`
+names the file of the whole of Europe. Such a build needs much more memory and time than the
+build of Denmark. The released network `europe` is not built this way: it is a part of
+`world_multimodal` (see Part 2 below). The runner keeps
+the sources in a work folder inside the cache directory, and removes it after a build that
+succeeds. The environment variable `SCGRAPH_CACHE_DIR`, or the option `--cache-dir`, gives
+another cache directory. The option `--work-dir` gives the work folder and keeps it.
 
 ### Build Steps
 
 The build below has eight steps. The modules of `scgraph/pipelines/steps` group them in four:
-read the sources (`step1_…`), join the networks (`step2_…`), assemble the network (`step3_…`) and
-validate (`step4_…`). A module name gives the group of a step, not its number:
+read the sources (`step1_…`), join the networks (`step2_…`), assemble the network
+(`scgraph/network_assembly.py`, which `load_from_osm` uses too) and validate (`step4_…`). A
+module name gives the group of a step, not its number:
 `step2_land_mask` does step 4.
 
 ```mermaid
@@ -136,7 +145,8 @@ The build follows these rules:
   node of OpenStreetMap at a level crossing. The build makes one node for each node mode
   there, so no route goes from a road to a railway at a level crossing.
 - `scgraph.helpers.osm.build_ferry_edges` keeps a vehicle ferry when each end is within 2 km of a
-  road node. The ferries give 12 edges in this build, one for each direction.
+  road node. The edge of a ferry has the length of its route, and of the straight line from each
+  end to its road node. The ferries give 12 edges in this build, one for each direction.
 - `scgraph.network_assembly.build_graph_from_pieces` stores the pieces of each node mode as a
   graph. Between two nodes, it keeps the shortest edge of each class. Two ferry routes of this
   build join the same two road nodes, so the file has 10 edges of the class `ferry`.
@@ -213,16 +223,17 @@ orders the nodes.
   classes. A chain longer than `max_km_between_nodes` keeps nodes along it. In this build, 151
   nodes stay because the class changes there.
 - **Keep the node of a split.** The new node in the middle of a split road (step 2) stays.
-- **Keep a junction with a turn restriction.** Before this step, the pipeline applies the
-  turn restrictions of OpenStreetMap between two kept roads. A junction with a turn
+- **Keep a junction with a turn restriction.** A turn restriction is an OpenStreetMap rule that
+  forbids one turn at a junction, such as no left turn. Before this step, the pipeline applies the
+  turn restrictions between two kept roads. A junction with a turn
   restriction then has more than one road node, at the same point
   (`scgraph/turn_restrictions.py` explains why). Such a junction keeps all its nodes or loses
   them all, and no chain is contracted through it. The table above comes from the extract of
   2026-11-18, built without the turn restrictions. The numbers of this item come from another
   build, on the extract of 2026-11-16. There, the turn restrictions forbid 1,091 turns and
-  add 1,028 nodes to the 66,145 nodes of the joined graph. The network file has 876
+  add 1,028 nodes to the joined graph. The network file has 876
   junctions with more than one node.
-- **Order the nodes.** The nodes are sorted by node mode, then along a Hilbert curve. Nodes
+- **Order the nodes.** The nodes are sorted by node mode, then along a Hilbert curve (a line that visits every cell of a square grid, so that close nodes get close ids). Nodes
   that are near on the map are then near in the file, so a search reads nearby memory.
 
 Where to read more: the docstring at the top of `scgraph/network_assembly.py`.
@@ -337,15 +348,15 @@ output folder must exist. The command writes two files and prints their paths:
 Without a name, the command writes the files of the ten derived networks, and the world file
 without shapes. The workflow of Part 3 runs the command in this way.
 
-The numbers below come from one derivation of `oceania` on 2026-11-26, on Linux, with the C++
+The numbers below come from one derivation of `oceania` on 2026-11-27, on Linux, with the C++
 extension. The parent file is the `world_multimodal` of the network release
-`networks-2026.11.25-dev.1` (361.7 MB).
+`networks-2026.11.27-dev.1` (313.1 MB).
 
 | Step | Nodes | Edges |
 |---|---|---|
-| the parent file | 4,143,454 | 7,403,938 |
-| select the nodes and remove the other edges | 147,843 | 367,582 |
-| keep the components of at least 10 nodes | 147,794 | 367,546 |
+| the parent file | 4,143,455 | 7,403,940 |
+| select the nodes and remove the other edges | 147,844 | 367,584 |
+| keep the components of at least 10 nodes | 147,795 | 367,548 |
 
 - **Select the nodes.** The bbox of `oceania` is `(-50, 110, 0, 180)`. It selects the roads,
   the railways and the rail terminals inside it. The sea lanes, the ports and the airports of
@@ -354,7 +365,7 @@ extension. The parent file is the `world_multimodal` of the network release
   connected components of fewer than 10 nodes. `derive_network_file` removes them. It does not
   contract the chains again: a junction that lost a road stays as a node.
 
-The derivation took 1.5 s. The derived file is 20.4 MB, and 7.7 MB without the shapes. Its
+The derivation took 1.8 s. The derived file is 15.7 MB, and 7.7 MB without the shapes. Its
 header records the node modes, the bbox and the `content_sha256` of the parent file.
 
 The **`content_sha256`** of a network file is the SHA-256 digest of its bytes from byte 40 to
@@ -383,9 +394,9 @@ for download.
 ### Before the Tag
 
 The date of the data is in the code, not in the tag. The constant `PLANET` of
-`steps/step1_osm_ways.py` holds the URL of one planet file of OpenStreetMap, and this URL
+`steps/step1_osm_sources.py` holds the URL of one planet file of OpenStreetMap, and this URL
 holds the date of the file. To take newer data, a PR changes this URL. The network release
-`networks-2026.11.25-dev.1` holds the planet of 2026-11-02.
+`networks-2026.11.27-dev.1` holds the planet of 2026-11-02.
 
 ### Run Triggers
 
@@ -403,6 +414,10 @@ A tag that ends with `-dev.N` makes a development network release, to try the ne
 new version of scgraph. GitHub shows it as a pre-release. By convention, a version of scgraph
 on PyPI loads a network release without `-dev`.
 
+Push a tag only for networks that scgraph will pin. A tag stays in the repository, also when
+its run fails or when its draft is deleted. To check a change of a pipeline, build a small
+region before and after the change, and compare the `content_sha256` of the two files.
+
 ### Run Steps
 
 A **run** is one execution of a workflow. This run has three **jobs**, one after the other, and
@@ -413,48 +428,44 @@ flowchart TD
     T["A maintainer pushes the tag networks-YYYY.MM.DD"]
     T --> C{"Job 1: is the tag well formed,<br/>and its network release not yet published?"}
     C -- "no" --> X1["The run stops"]
-    C -- "yes" --> Q{"Job 2: did this version of the pipeline<br/>build the last world file<br/>from the same sources?"}
-    Q -- "yes" --> O["Take that world file"]
-    Q -- "no" --> B["Build world_multimodal (Part 1)"]
+    C -- "yes" --> B["Job 2: build world_multimodal (Part 1)"]
     B --> V{"Does it pass its validation cases?"}
     V -- "no" --> X2["The run stops"]
-    V -- "yes" --> D
-    O --> D["Job 3: derive the two files of each derived network (Part 2),<br/>with and without shapes,<br/>and the world file without shapes"]
+    V -- "yes" --> D["Job 3: derive the two files of each derived network (Part 2),<br/>with and without shapes,<br/>and the world file without shapes"]
     D --> W{"Does each derived network pass its validation?<br/>Does each source have a license?"}
     W -- "no" --> X3["The run stops"]
     W -- "yes" --> F["Compress the 22 files,<br/>write networks.json and the notes,<br/>create the draft of the network release"]
 ```
 
-| Job | Time when the world is built | Time when the world file is taken |
-|---|---|---|
-| 1. Check the tag | 7 s | 3 s |
-| 2. `world_multimodal` | 1 h 35 min | 41 s |
-| 3. Derive and draft | 4 min 25 s | 3 min 9 s |
+| Job | Time |
+|---|---|
+| 1. Check the tag | 6 s |
+| 2. `world_multimodal` | 1 h 6 min |
+| 3. Derive and draft | 5 min 5 s |
 
-The times come from two runs. The run of a development network release, on 2026-11-22, built
-the world. A run of 2026-11-19 took the world file of the network release before it.
+The times come from the run of the network release `networks-2026.11.27-dev.1`.
 
 - **Job 2 reads the planet from another server.** The workflow first replaces the planet URL
   of the code by a mirror that is faster from a machine of GitHub. The header of the world
   file records the URL that was read.
-- **Job 2 builds the world only when something changed.** It takes the world file of the last
-  published network release when its header has the pipeline name, `PIPELINE_VERSION` and source
-  URLs of the code. Both planet URLs are those of the mirror, because the workflow changed the
-  code first. A new planet URL therefore gives a new build.
+- **Job 2 always builds the world.** A tag is the choice of a maintainer to build the
+  networks, and the tag names the network release. No run takes a file of a network release
+  before it.
 - **Job 2 has 5 h 55 min.** GitHub stops a job at 6 hours. A job that is run again starts from
   nothing.
 
-`PIPELINE_VERSION` is a number in a pipeline. Its author raises it when a change of the code
-changes the network.
+`PIPELINE_VERSION` is a number in a pipeline. It has one use: `build_geograph` builds again a
+network of the cache that another `PIPELINE_VERSION` built, or that it cannot read. With
+`local_files_only`, it warns and loads the file. The workflow does not read the number.
 
 ### Contents of a Network Release
 
-The network release `networks-2026.11.25-dev.1` holds 23 files.
+The network release `networks-2026.11.27-dev.1` holds 23 files.
 
 - 22 network files, compressed with gzip: `world_multimodal` and the ten derived networks, each
   with and without the shapes of its edges.
-  - For example `oceania.scgraph.gz` (9.4 MB) and `oceania.no_shapes.scgraph.gz` (3.8 MB).
-  - The shapes are half of a file or more. With `load_intermediate_nodes=False`,
+  - For example `oceania.scgraph.gz` (7.6 MB) and `oceania.no_shapes.scgraph.gz` (3.8 MB).
+  - The shapes are a large part of a file. With `load_intermediate_nodes=False`,
     `load_geograph` loads the file without shapes, for a user who needs only the route lengths.
 - `networks.json`, the index of the network release. It gives for each file its size, its
   `content_sha256`, its number of nodes and of edges, its sources and its credit line. The
@@ -517,11 +528,14 @@ loads a released network. The guide
 lists the eleven networks, and gives the arguments of the call, the cache and the errors of a
 load.
 
+With `local_files_only=True`, or with `SCGRAPH_OFFLINE=1`, a load downloads nothing. It raises
+`FileNotFoundError` when the cache does not hold the network.
+
 This part follows one load of `oceania` without its edge shapes. The **cache** is the folder
 where scgraph keeps network files on the machine of a user.
 
 1. **Download.** The first call downloads
-   `https://github.com/connor-makowski/scgraph/releases/download/networks-2026.11.25-dev.1/oceania.no_shapes.scgraph.gz`
+   `https://github.com/connor-makowski/scgraph/releases/download/networks-2026.11.27-dev.1/oceania.no_shapes.scgraph.gz`
    (3.8 MB), and decompresses it (7.7 MB).
 2. **Check the content.** `network_file.check_content` computes the `content_sha256` of the
    decompressed file, and compares it with the one in the header of the file. Two files with
@@ -531,22 +545,23 @@ where scgraph keeps network files on the machine of a user.
    that `scgraph/network_release.py` records. This check finds a file that was replaced on the
    server. A file of another network release has the first check only.
 4. **Keep.** The cache keeps the decompressed file as
-   `releases/networks-2026.11.25-dev.1/oceania.no_shapes.scgraph`. A later load makes no
+   `releases/networks-2026.11.27-dev.1/oceania.no_shapes.scgraph`. A later load makes no
    request, and does not check the file again.
    - The cache is not compressed. With the C++ extension, and without `node_modes`, scgraph
      maps the file and does not copy it into memory.
-5. **Read.** The load reads 147,794 nodes and 367,546 edges. When the caller passes a
+5. **Read.** The load reads 147,795 nodes and 367,548 edges. When the caller passes a
    `content_sha256`, the load fails if the file of the cache has another one.
 
-scgraph deletes a file that fails a check. The file does not enter the cache, and the load
-raises a `ValueError`.
+scgraph deletes a download that fails step 2 or 3. The file does not enter the cache, and the
+load raises a `ValueError`. A file of the cache that has another `content_sha256` than the one
+of the caller (step 5) stays: it is a whole file of the network release.
 
 The numbers come from one first load and one later load on 2026-11-22, on Linux, with the C++
 extension. The first load took 2.7 s, download included, and the later load 0.01 s. The
 shortest route from Sydney (-33.8688, 151.2093) to Perth (-31.9523, 115.8613) is 3311.7 km,
 with a flight. With `node_modes=["road"]`, the route is 3930.3 km.
 
-Where to read more: the docstring of `fetch_released_file`, in `networks.py`.
+Where to read more: the docstring of `fetch_released_file`, in `geograph_networks.py`.
 
 ## Custom Networks
 

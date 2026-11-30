@@ -27,31 +27,47 @@ the file in `metadata["metrics"]`, and `length` is the first one. The file holds
 array `metric_<name>` for each metric. Example: a file with the metrics `length` and
 `travel_time` holds `metric_length` and `metric_travel_time`.
 
-The public functions are `read`, `write`, `get_scgraph_info` and `check_content`.
+The public functions are `read`, `write`, `get_scgraph_info`, `check_content` and
+`build_header_metadata`. `scgraph.node_modes.build_node_mode_ids` gives the node mode
+id of each node from the rows of the header.
 """
 
 import hashlib
 import json
-import math
 import mmap
 import os
 import sys
 from array import array
-from collections.abc import Sequence
+from datetime import datetime
 from itertools import chain, starmap
 
 from scgraph import files
+from scgraph.coordinates import COORDINATE_DTYPES, get_units_per_degree
 from scgraph.helpers.hilbert import NODE_ORDER
+from scgraph.node_modes import (
+    build_node_mode_ids,
+    get_default_node_modes,
+    list_node_mode_names,
+)
 from scgraph.array_checks import is_sorted
 
 try:
-    from scgraph.cpp import select_edges
+    from scgraph.cpp import remove_reversed_shapes, select_edges
 except ImportError:
     from scgraph.helpers.edge_selection import select_edges
+    from scgraph.helpers.reversed_shapes import remove_reversed_shapes
 
-__all__ = ["check_content", "get_scgraph_info", "read", "write"]
+__all__ = [
+    "build_header_metadata",
+    "check_content",
+    "get_scgraph_info",
+    "read",
+    "write",
+]
 
 MAGIC = b"SCGRAPH1"
+# The coordinate system of every network file: WGS84 latitude and longitude
+CRS = "EPSG:4326"
 FORMAT_VERSION = 1
 # dtype -> array typecode
 DTYPES = {"int32": "i", "int64": "q", "float64": "d", "uint8": "B"}
@@ -65,62 +81,33 @@ DTYPES = {"int32": "i", "int64": "q", "float64": "d", "uint8": "B"}
 # metadata["classes"], or NO_CLASS_ID for an edge without a class.
 # node_points and shape_points are arrays of points: the latitude of a point, then its
 # longitude. Both arrays have the same dtype: float64 degrees, or int32 units of 1e-7
-# degree (see `encode_coordinates`).
+# degree (see `scgraph.coordinates`).
 # external_node_ids (optional): the id of each node in its source.
+# edge_has_reversed_shape (with the shapes): 1 for an edge with a reversed shape, which reads
+# the shape of its reverse edge backwards (`scgraph/cpp/src/reversed_shapes.hpp`), and 0 for any other edge.
 ARRAYS = {
     "node_first_edge_ids": ("int32",),
     "edge_destination_node_ids": ("int32",),
     "metric_length": ("float64",),
     "edge_class_ids": ("uint8",),
-    "node_points": ("int32", "float64"),
+    "node_points": COORDINATE_DTYPES,
     "external_node_ids": ("int32", "int64"),
     "edge_first_shape_point_ids": ("int32",),
-    "shape_points": ("int32", "float64"),
+    "edge_has_reversed_shape": ("uint8",),
+    "shape_points": COORDINATE_DTYPES,
 }
 POINT_ARRAYS = ("node_points", "shape_points")
+# A file holds the three arrays of the shapes, or none of them
+SHAPE_ARRAYS = (
+    "edge_first_shape_point_ids",
+    "edge_has_reversed_shape",
+    "shape_points",
+)
 # The value of `edge_class_ids` for an edge without a class. The id of a class is
 # below it: a network holds 255 classes at most.
 NO_CLASS_ID = 255
 _ALIGN = 64
 _PREAMBLE = 48  # magic, digest, header length
-
-
-def encode_coordinates(
-    point_arrays: Sequence[Sequence[float]], dtype: str
-) -> list[Sequence[float]]:
-    """Return arrays of points in the form that a network file stores.
-
-    Args:
-        point_arrays: Arrays of points, in float64 degrees.
-        dtype: "float64" keeps the arrays as they are. "int32" converts each value to
-            units of 1e-7 degree and rounds it. This is the encoding of OpenStreetMap,
-            and one unit is about 1 cm.
-
-    Returns:
-        One array for each array of `point_arrays`, in `dtype`.
-
-    Raises:
-        ValueError: `dtype` is not one of the two names, a value is not a finite
-            number, or an int32 value is beyond ±214.7483647 degrees.
-    """
-    if dtype not in ARRAYS["node_points"]:
-        raise ValueError(
-            f"coordinate_dtype must be 'float64' or 'int32', not {dtype!r}"
-        )
-    if dtype == "int32":
-        try:
-            return [
-                array("i", (round(x * 1e7) for x in v)) for v in point_arrays
-            ]
-        # Not finite, or beyond the int32 range
-        except (OverflowError, ValueError):
-            raise ValueError(
-                "Coordinates stored as int32 must be finite numbers within"
-                " ±214.7483647 degrees"
-            ) from None
-    if not all(all(map(math.isfinite, values)) for values in point_arrays):
-        raise ValueError("Coordinates must be finite numbers")
-    return list(point_arrays)
 
 
 def get_coordinate_dtype(arrays: dict[str, array | memoryview]) -> str:
@@ -131,11 +118,6 @@ def get_coordinate_dtype(arrays: dict[str, array | memoryview]) -> str:
         if get_units_per_degree(arrays["node_points"]) != 1
         else "float64"
     )
-
-
-def get_units_per_degree(values):
-    # Units of a coordinate array per degree: 1e7 for int32 (OSM's), 1 for float64
-    return 1e7 if memoryview(values).format == "i" else 1.0
 
 
 # Header keys that scgraph writes or computes itself, which build metadata cannot set
@@ -151,8 +133,8 @@ RESERVED_METADATA_KEYS = frozenset(
         "nodes",
         "edges",
         "coordinate_dtype",
-        "shapes",
-        "external_node_ids",
+        "has_intermediate_nodes",
+        "has_external_node_ids",
         "attribution",
         "data_up_to",
     }
@@ -181,7 +163,7 @@ def build_header_metadata(
             `node_modes`. The ids must not decrease. The header gives the count of
             the nodes of each node mode, and not these ids.
         metrics: The info of each metric of the network, `length` first: the `name`
-            of the metric, its `unit` and its `description`. The info of a metric
+            of the metric, its `units` and its `description`. The info of a metric
             other than `length` also has `off_graph_weight_per_km`: the weight of
             1 km of an off-graph leg, the straight line between a query point and
             its node. The default, None, is the info of lengths in km.
@@ -220,12 +202,12 @@ def build_header_metadata(
         metrics = [
             {
                 "name": "length",
-                "unit": "km",
+                "units": "km",
                 "description": "Length of each edge along its shape.",
             }
         ]
     return {
-        "crs": "EPSG:4326",
+        "crs": CRS,
         "metrics": metrics,
         **(
             {
@@ -234,7 +216,7 @@ def build_header_metadata(
                     for row, node_count in zip(node_modes, node_counts)
                 ]
             }
-            if node_modes != [{"name": None}]
+            if node_modes != get_default_node_modes()
             else {}
         ),
         **({"classes": classes} if classes is not None else {}),
@@ -255,7 +237,10 @@ def write(
         arrays: The arrays of the network, by name (`node_first_edge_ids`, `edge_destination_node_ids`,
             `metric_length`, `node_points`, ...). `ARRAYS` gives the names and the
             dtypes that a file may hold. The file may also hold one array
-            `metric_<name>` for each other metric.
+            `metric_<name>` for each other metric. Without `edge_has_reversed_shape`,
+            each edge holds its own shape, and `write` stores the shape of an edge
+            with a reversed shape once, in its reverse edge. With it, the shapes are stored as `read`
+            returns them.
         metadata: The metadata of the network (metrics, node modes, sources, ...), as
             `build_header_metadata` returns it. It must be serializable as JSON.
 
@@ -265,6 +250,8 @@ def write(
 
     Raises:
         TypeError: The values of an array do not have a dtype that the array may have.
+        ValueError: `read` would refuse the file: the arrays do not fit together,
+            or the metadata does not describe them.
         PermissionError: On Windows, a process has mapped the file at `filename`, so
             the file cannot be replaced.
     """
@@ -273,8 +260,20 @@ def write(
         "arrays": {},
         "metadata": dict(metadata),
     }
+    # Shapes without flags are a file without edges with a reversed shape
+    has_full_shapes = (
+        "edge_first_shape_point_ids" in arrays
+        and "edge_has_reversed_shape" not in arrays
+    )
+    if has_full_shapes:
+        arrays = {
+            **arrays,
+            "edge_has_reversed_shape": bytes(
+                len(arrays.get("edge_destination_node_ids", ()))
+            ),
+        }
     arrays = _sort_arrays(arrays)
-    position = 0
+    dtype_of_array = {}
     for name, values in arrays.items():
         size = memoryview(values).itemsize
         dtypes = _get_dtypes(name)
@@ -285,9 +284,29 @@ def write(
             raise TypeError(
                 f"Array '{name}' must hold {' or '.join(dtypes)} values"
             )
+        dtype_of_array[name] = dtype
+    # The checks of `read`, so that `read` accepts every file that `write` writes
+    try:
+        _check(filename, arrays, header["metadata"])
+    except (AttributeError, KeyError, OverflowError, TypeError) as error:
+        raise ValueError(f"{filename}: invalid metadata ({error!r})") from error
+    if has_full_shapes:
+        arrays.update(
+            zip(
+                SHAPE_ARRAYS,
+                remove_reversed_shapes(
+                    arrays["node_first_edge_ids"],
+                    arrays["edge_destination_node_ids"],
+                    arrays["edge_first_shape_point_ids"],
+                    arrays["shape_points"],
+                ),
+            )
+        )
+    position = 0
+    for name, values in arrays.items():
         shape = [len(values) // 2, 2] if name in POINT_ARRAYS else [len(values)]
         header["arrays"][name] = {
-            "dtype": dtype,
+            "dtype": dtype_of_array[name],
             "shape": shape,
             "offset": position,
         }
@@ -351,8 +370,10 @@ def read(
         `(arrays, metadata)`. `arrays` holds the arrays of the network by name
         (`node_first_edge_ids`, `edge_destination_node_ids`, `metric_length`, ...), with the array `metric_<name>`
         of each other metric. `metadata` holds the metadata of the header, and the
-        `content_sha256` of the file. `build_node_mode_ids` gives the node mode of
-        each node from the rows of `metadata["node_modes"]`.
+        `content_sha256` of the file. `node_modes.build_node_mode_ids` gives the node
+        mode of each node from the rows of `metadata["node_modes"]`. A read of some node
+        modes returns `external_node_ids` even when the file holds none. The id of
+        a node is then its position in the file.
 
     Raises:
         ValueError: The header or the layout of the arrays is not valid. `read`
@@ -390,24 +411,50 @@ def get_scgraph_info(filename: str | os.PathLike) -> dict:
         filename: The path of the `.scgraph` file.
 
     Returns:
-        The keys of the metadata of the file, then `content_sha256`,
-        `format_version`, `nodes`, `edges`, `coordinate_dtype`, `shapes` and
-        `external_node_ids`. `nodes` and `edges` are counts. `shapes` and
-        `external_node_ids` are True when the file holds these arrays.
+        The keys of the metadata of the file (`metrics`, `sources`, `node_modes`
+        with the `node_count` of each node mode, `classes`, `pipeline`, ...), then
+        `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`,
+        `has_intermediate_nodes` and `has_external_node_ids`. `nodes` and `edges`
+        are counts. `has_intermediate_nodes` and `has_external_node_ids` are True
+        when the file holds these arrays. With `sources`, the dict also has
+        `attribution`, the credit line to cite with results ("credit (license);
+        ..."). It also has `data_up_to`, the newest `version` of a source that is
+        a date, or None if no source has one.
 
     Raises:
         ValueError: The header of the file is not valid.
     """
     arrays, metadata = read(filename, mapped=True)
-    return {
+    info = {
         **metadata,
         "format_version": FORMAT_VERSION,
         "nodes": len(arrays["node_points"]) // 2,
         "edges": len(arrays["edge_destination_node_ids"]),
         "coordinate_dtype": get_coordinate_dtype(arrays),
-        "shapes": "shape_points" in arrays,
-        "external_node_ids": "external_node_ids" in arrays,
+        "has_intermediate_nodes": "shape_points" in arrays,
+        "has_external_node_ids": "external_node_ids" in arrays,
     }
+    if "sources" in info:
+        sources = info["sources"]
+        credits = dict.fromkeys(
+            f"{s['credit']} ({s.get('license', 'NOASSERTION')})"
+            for s in sources
+            if "credit" in s
+        )
+        if credits:
+            info["attribution"] = "; ".join(credits)
+        # ISO 8601 times in UTC (as Geofabrik gives them) sort as text
+        dates = [s["version"] for s in sources if _is_date(s.get("version"))]
+        info["data_up_to"] = max(dates, default=None)
+    return info
+
+
+def _is_date(text):
+    try:
+        datetime.fromisoformat(text)
+        return True
+    except (TypeError, ValueError):
+        return False
 
 
 def check_content(filename: str | os.PathLike) -> str:
@@ -463,13 +510,11 @@ def _read(filename, file, mapped, node_modes):
         node_modes = (
             (node_modes,) if isinstance(node_modes, str) else node_modes
         )
-        node_mode_names = [
-            mode["name"]
-            for mode in header["metadata"].get("node_modes") or [{"name": None}]
-        ]
-        unknown = [mode for mode in node_modes if mode not in node_mode_names]
-        if unknown:
-            raise ValueError(f"{filename}: unknown node modes {unknown}")
+        node_mode_names = list_node_mode_names(
+            header["metadata"].get("node_modes") or get_default_node_modes(),
+            node_modes,
+            f"{filename}: node_modes",
+        )
         if not all(name in node_modes for name in node_mode_names):
             is_node_mode_kept = [name in node_modes for name in node_mode_names]
     # A selection also reads the file in place, and copies only what it keeps
@@ -513,35 +558,6 @@ def _read(filename, file, mapped, node_modes):
     return arrays, metadata, is_node_mode_kept
 
 
-def build_node_mode_ids(
-    node_modes: list[dict], kept_node_mode_names: str | list[str] | None = None
-) -> array:
-    """Return the node mode id of each node of a file, from the rows of its header.
-
-    Args:
-        node_modes: The rows of `metadata["node_modes"]` that `read` returns, each
-            with its `node_count`.
-        kept_node_mode_names: The names of the node modes that a read kept, as `read`
-            takes them. The default, None, gives the ids of every node.
-
-    Returns:
-        An array of uint8: for each node, in the order of the file, the position of its
-        row in `node_modes`. Example: the rows `road` (2 nodes), `port` (1 node) and
-        `sea` (2 nodes) give [0, 0, 1, 2, 2], and [0, 0, 2, 2] for the road and the sea.
-    """
-    if isinstance(kept_node_mode_names, str):
-        kept_node_mode_names = [kept_node_mode_names]
-    return array(
-        "B",
-        b"".join(
-            bytes([node_mode_id]) * row["node_count"]
-            for node_mode_id, row in enumerate(node_modes)
-            if kept_node_mode_names is None
-            or row["name"] in kept_node_mode_names
-        ),
-    )
-
-
 def _select_modes(filename, arrays, metadata, is_node_mode_kept, in_place):
     """The arrays of the nodes of the kept node modes, and of the edges between them.
 
@@ -580,6 +596,7 @@ def _select_modes(filename, arrays, metadata, is_node_mode_kept, in_place):
         ("edge_class_ids", edge_runs, 1),
         ("node_points", node_runs, 2),
         ("external_node_ids", node_runs, 1),
+        ("edge_has_reversed_shape", edge_runs, 1),
         ("shape_points", shape_point_runs, 2),
     ):
         if name in arrays:
@@ -588,13 +605,11 @@ def _select_modes(filename, arrays, metadata, is_node_mode_kept, in_place):
         # The id of a node is its position in the file
         positions = chain.from_iterable(starmap(range, node_runs))
         selected["external_node_ids"] = array("q", positions)
-    if "edge_class_ids" in arrays:
-        # `_check` does not read the class ids of a mapped file. `translate`
-        # deletes the valid ids in one pass in C: a byte that is left is no id of a
-        # class and not NO_CLASS_ID.
-        valid = bytes([*range(len(metadata["classes"])), NO_CLASS_ID])
-        if bytes(selected["edge_class_ids"]).translate(None, valid):
-            raise ValueError(f"{filename}: invalid edge classes")
+    # `_check` does not read the class ids of a mapped file
+    if "edge_class_ids" in arrays and not _has_valid_class_ids(
+        selected["edge_class_ids"], len(metadata["classes"])
+    ):
+        raise ValueError(f"{filename}: invalid edge classes")
     return selected
 
 
@@ -627,7 +642,7 @@ def _check(filename, arrays, metadata, should_check_values=True):
     }
     require(required <= set(arrays), "missing arrays")
     require(
-        ("edge_first_shape_point_ids" in arrays) == ("shape_points" in arrays),
+        len({name in arrays for name in SHAPE_ARRAYS}) == 1,
         "missing shape arrays",
     )
     node_first_edge_ids, edge_destination_node_ids = (
@@ -639,11 +654,18 @@ def _check(filename, arrays, metadata, should_check_values=True):
         n >= 0 and node_first_edge_ids[0] == 0 and node_first_edge_ids[-1] == m,
         "invalid node_first_edge_ids",
     )
+    # scgraph writes one coordinate system and one order of the nodes. In another
+    # coordinate system, the distances would be wrong.
+    for key, value in (("crs", CRS), ("node_order", NODE_ORDER)):
+        require(
+            metadata.get(key) == value,
+            f"{key} must be {value!r}, not {metadata.get(key)!r}",
+        )
     # Each metric has its info in the header and one array of weights
     metrics = metadata["metrics"]
     require(
-        metrics and metrics[0]["name"] == "length" and "unit" in metrics[0],
-        "the first metric must be length, with its unit",
+        metrics and metrics[0]["name"] == "length" and "units" in metrics[0],
+        "the first metric must be length, with its units",
     )
     weights_array_names = sorted(filter(_is_weights_array, arrays))
     require(
@@ -690,7 +712,11 @@ def _check(filename, arrays, metadata, should_check_values=True):
             and shapes[-1] == len(arrays["shape_points"]) // 2,
             "invalid edge_first_shape_point_ids",
         )
-        # Mapped, each shape's node_first_edge_ids are checked where it is read (`scgraph.array_views.EdgeShapes`)
+        require(
+            len(arrays["edge_has_reversed_shape"]) == m,
+            "one edge_has_reversed_shape value per edge expected",
+        )
+        # Mapped, each shape's edge_first_shape_point_ids are checked where it is read (`scgraph.array_views.EdgeShapes`)
         require(
             not should_check_values or is_sorted(shapes),
             "invalid edge_first_shape_point_ids",
@@ -730,8 +756,7 @@ def _check(filename, arrays, metadata, should_check_values=True):
         # A mapped read does not check the values: it does not read the arrays
         require(
             not should_check_values
-            or max(set(arrays["edge_class_ids"]) - {NO_CLASS_ID}, default=-1)
-            < len(rows),
+            or _has_valid_class_ids(arrays["edge_class_ids"], len(rows)),
             "invalid edge classes",
         )
     require(
@@ -753,6 +778,15 @@ def _check(filename, arrays, metadata, should_check_values=True):
         or len(metadata["classes"]) <= NO_CLASS_ID,
         f"a network file holds {NO_CLASS_ID} classes at most",
     )
+
+
+def _has_valid_class_ids(edge_class_ids, class_count):
+    """Whether each value of `edge_class_ids` is the id of one of `class_count`
+    classes, or NO_CLASS_ID. `translate` deletes the valid ids in one pass in C: a
+    byte that is left is not valid. `_check` refuses more than NO_CLASS_ID
+    classes after this check, so the valid ids here stop at NO_CLASS_ID."""
+    valid = bytes([*range(min(class_count, NO_CLASS_ID)), NO_CLASS_ID])
+    return not bytes(edge_class_ids).translate(None, valid)
 
 
 def _is_weights_array(name):

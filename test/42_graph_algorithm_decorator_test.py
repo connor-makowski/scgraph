@@ -80,12 +80,28 @@ def test_custom_algorithm_decorator(graph_class, algorithm):
     assert algorithm(g, 1, 5) == across  # from one chain to another, through 3
 
 
-def test_registered_algorithm():
-    @PyGraph.algorithm(name="my_plugin_algo")
+# A user algorithm may take no origin: scgraph passes its arguments on, also
+# after reduce().
+@PyGraph.algorithm
+def _count_nodes(self, origin_id=None, destination_id=None):
+    return {"path": [], "length": len(self.search_graph)}
+
+
+def test_custom_algorithm_without_an_origin_runs_on_a_reduced_graph(
+    graph_class,
+):
+    g = graph_class(_build_test_graph())
+    g.reduce()
+
+    assert _count_nodes(g)["length"] == 8
+
+
+def test_registered_algorithm(graph_class):
+    @graph_class.algorithm(name="my_plugin_algo")
     def my_plugin(self, origin_id: int, destination_id: int) -> dict:
         return self.dijkstra(origin_id, destination_id)
 
-    g = PyGraph(_build_test_graph())
+    g = graph_class(_build_test_graph())
     assert hasattr(g, "my_plugin_algo")
     res = g.my_plugin_algo(0, 6)
     assert abs(res["length"] - 14.0) < 1e-6

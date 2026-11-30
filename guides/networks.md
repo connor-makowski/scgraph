@@ -115,8 +115,8 @@ GeoGraph.list_geographs()
 # [..., {"name": "europe", "cached": True, "kind": "released", "description": "...", "nodes": ..., ...},
 #  {"name": "marnet", "cached": False, "kind": "built-in", "description": "...", "superseded_by": "world_sea"}, ...]
 
-# What the cache holds: one dict per file, with its kind, name, region, path and size
-GeoGraph.get_cache_info()
+# What the cache holds: one dict per file, with its kind, name, region, file and bytes
+GeoGraph.list_geograph_cache()
 ```
 
 - **The place.** The cache is in the cache directory of the platform, for example `~/.cache/scgraph/` on Linux.
@@ -159,7 +159,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 
 **The command line.** `python -m scgraph.pipelines.network_builder NAME [--region R] [--cache-dir D]` builds a network without loading it, and prints the path of its file.
 
-A build keeps its downloaded sources in a **work folder** of the cache.
+A build keeps its downloaded sources in a **work folder** of the cache. The file `scgraph_work.json` of this folder records the pipeline, its version, the region and the version of scgraph. When a build finds other values, it empties its own folder. It refuses a `work_dir` that you give, unless you pass `refresh=True`. The docstring of `build_network_file` gives the rule.
 
 | Case | What `build_geograph` does |
 |---|---|
@@ -181,7 +181,7 @@ Two versions of scgraph can use one cache. If their pipelines differ, each versi
 
 - Its sources are newer than the sources of a released network. So its nodes and its results differ.
 - A multimodal network has node modes and hubs. Each edge has a class, and `geograph.classes` lists the classes.
-- `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `reduce_iterations=-1` removes the nodes that routing does not need.
+- `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `build_geograph` reduces the network that it loads, and the reduction hides these nodes from a search.
 - The build simplifies the shape of each road, ferry or railway edge. The length of the edge is the length of its full shape.
 - `build_geograph` takes `node_modes`, as `load_geograph` does.
 
@@ -245,28 +245,31 @@ The [OSMnx notebook](https://colab.research.google.com/github/connor-makowski/sc
 `load_from_osm` builds a geograph from an OpenStreetMap file, for example an extract. It needs an optional dependency: `pip install scgraph[osm]`. An OpenStreetMap **way** is a line of a road, of a railway or of another feature.
 
 ```py
-# Main roads (motorway to primary, with their links); one-way streets are respected
+# Main roads (motorway to primary, with their links) and vehicle ferries; one-way streets are respected
 michigan_roads = GeoGraph.load_from_osm("michigan-latest.osm.pbf")
 # Minutes: 80 km/h on a road, and 110 km/h on a road of the class motorway
-michigan_roads.create_metric("minutes", weight_per_km={"road": 60 / 80, "off_graph": 60 / 30}, class_weight_per_km={"motorway": 60 / 110})
+michigan_roads.create_metric("minutes", weight_per_km={"road": 60 / 80}, off_graph_weight_per_km=60 / 30, class_weight_per_km={"motorway": 60 / 110})
 
-# Other ways: select(tags) gives the direction of a way (1 or -1: one way, 0: both
-# directions) or None to exclude it; only ways with one of the tag keys reach select.
-# Here railway lines without yards, sidings and spurs, in both directions. The crossovers
-# stay: they join the two tracks of a double line drawn track by track
+# Other classes: the motorways only, with their links
+michigan_motorways = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=["motorway", "motorway_link"])
+# The railway lines, without yards, sidings and spurs, in both directions
 michigan_rail = GeoGraph.load_from_osm(
+    "michigan-latest.osm.pbf", classes=["rail_highspeed", "rail_main", "rail_branch", "rail_other"]
+)
+
+# Ways that `classes` cannot name: select(tags) gives the direction of a way (1 or -1:
+# one way, 0: both directions) or None to exclude it; only ways with one of the tag keys
+# reach select. Here the rivers and the canals, in both directions
+michigan_waterways = GeoGraph.load_from_osm(
     "michigan-latest.osm.pbf",
-    select=lambda tags: (
-        0
-        if tags.get("railway") == "rail"
-        and tags.get("service") in (None, "crossover")
-        else None
-    ),
-    tag_keys=("railway",),
+    select=lambda tags: 0 if tags.get("waterway") in ("river", "canal") else None,
+    tag_keys=("waterway",),
 )
 ```
 
-Each edge has the class that `select` gives to its way. The default `select` gives the `highway` value of the way. A `select` that returns directions alone, as the railway example above, gives a geograph without classes.
+The notebook [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb) shows a complete load.
+
+`classes` names the classes of the ways to keep: the docstring of `load_from_osm` gives them. A name that is not a class raises a `ValueError` before the file is read, with the closest name. A `select` that returns directions alone, as the example of the waterways above, gives a geograph without classes.
 
 A **weight per km** is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as `minutes` above.
 
@@ -278,15 +281,9 @@ A **turn restriction** of OpenStreetMap forbids a turn at a junction, such as `n
 
 ```py
 # Every street of a city, with nodes about 200 m apart
-from scgraph.helpers.osm import get_way_direction
-
-STREETS = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
-           "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"}
-paris = GeoGraph.load_from_osm(
-    "ile-de-france-latest.osm.pbf",
-    select=lambda tags: get_way_direction(tags) if tags.get("highway") in STREETS else None,
-    max_km_between_nodes=0.2,
-)
+STREETS = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
+           "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"]
+paris = GeoGraph.load_from_osm("ile-de-france-latest.osm.pbf", classes=STREETS, max_km_between_nodes=0.2)
 # The same streets, where a route may make any turn
 paris_any_turn = GeoGraph.load_from_osm(..., load_turn_restrictions=False)
 ```
@@ -350,7 +347,16 @@ GeoGraph.get_scgraph_info("my_network.scgraph")  # what the file holds, without 
 |---|---|---|---|
 | `.scgraph` | Yes, with the external ids of the nodes | Yes | Yes |
 | `.graphjson` | Yes | No | No |
-| GeoJSON | One line for each edge, with its shape and its length | No | No |
+| GeoJSON | One line for each edge, with its shape and its length | Classes and metrics; no node modes | No |
+
+A GeoJSON file holds one feature for each edge. Its properties are `origin_idx`, `destination_idx` and `distance`, the keys of scgraph 3.6. A geograph with classes adds `edge_class` and `edge_mode`. Each metric adds `metric_<name>`, such as `metric_hours`, with `null` for an edge that the metric closes. The argument `metrics` of `save_as_geojson` chooses the metrics to write.
+
+A GeoJSON file is much larger than a network file. To save a part of a large network, load only some node modes with `node_modes`, then save it:
+
+```py
+rail = GeoGraph.load_geograph("oceania", node_modes=["rail", "rail_terminal"])
+rail.save_as_geojson("oceania_rail.geojson")
+```
 
 **The metadata of a network file.** The header of a `.scgraph` file stores the pipeline, the sources with the date of their data, and the software of the build. `get_scgraph_info` reads the header, with the credit line to cite (`attribution`) and the `content_sha256`.
 

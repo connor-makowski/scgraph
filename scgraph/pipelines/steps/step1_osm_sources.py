@@ -6,7 +6,7 @@ imports `osmium` only when it reads a file.
 
 WHAT IT ANSWERS
 
-`download` and `download_streamed` are the download functions of the OpenStreetMap
+`download` and `write_pbf_layout_file` are the download functions of the OpenStreetMap
 sources. `get_source` gives the source that `scgraph.helpers.osm.build_way_pieces`
 reads. The docstring of `scgraph.helpers.osm` explains the select functions and the
 pieces.
@@ -28,15 +28,12 @@ from typing import TYPE_CHECKING
 
 import requests
 
+from scgraph import files
 from scgraph.helpers.osm import (
-    MAIN_ROADS as MAIN_ROADS,
     MAX_KM_BETWEEN_NODES as MAX_KM_BETWEEN_NODES,
-    get_way_direction as get_way_direction,
     require_osmium,
-    select_main_roads as select_main_roads,
 )
 from scgraph.pipelines import download_file
-from scgraph.utils import has_cpp
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
@@ -45,10 +42,7 @@ __all__ = [
     "GEOFABRIK",
     "PLANET",
     "download",
-    "download_streamed",
-    "get_way_direction",
-    "select_main_roads",
-    "select_vehicle_ferries",
+    "write_pbf_layout_file",
 ]
 
 # The OpenStreetMap extracts of Geofabrik, `{region}` being the path of an extract
@@ -62,6 +56,10 @@ GEOFABRIK = {
 
 def download(url: str, filename: str | os.PathLike) -> dict[str, str]:
     """Download an OSM file to `filename`.
+
+    Args:
+        url: The URL of the OSM file.
+        filename: The path where the function writes the file.
 
     Returns:
         `{"version": time}` when the header of the file gives the time that its data is
@@ -81,19 +79,6 @@ def download(url: str, filename: str | os.PathLike) -> dict[str, str]:
     finally:
         reader.close()
     return {"version": version} if version else {}
-
-
-def select_vehicle_ferries(tags: "osmium.osm.TagList") -> int | None:
-    """Return 0 (both ways) for a vehicle ferry, and None for any other way. A vehicle
-    ferry is a ferry, or a shuttle train that carries cars and lorries (as in the Channel
-    Tunnel), that is not closed to motor vehicles.
-    """
-    if tags.get("route") in ("ferry", "shuttle_train") and "no" not in (
-        tags.get("motor_vehicle"),
-        tags.get("motorcar"),
-    ):
-        return 0
-    return None
 
 
 class StreamedPbf:
@@ -128,48 +113,43 @@ class StreamedPbf:
         `size` of the file, its `tag`, its `md5` and its `version`. The `md5` is the one
         that the server publishes: the function does not compute it.
 
+        Args:
+            url: The URL of the PBF file. The server must answer byte ranges.
+            filename: The path where the function writes the layout file.
+
         Returns:
             `{version, bytes, md5}`, without the values that the server does not give.
         """
         osmium = require_osmium()
-        session = requests.Session()
-        adapter = requests.adapters.HTTPAdapter(
-            max_retries=requests.adapters.Retry(
-                total=5,
-                backoff_factor=1,
-                status_forcelist=[429, 500, 502, 503, 504],
-            )
-        )
-        session.mount("https://", adapter)
-        session.mount("http://", adapter)
-
-        head = session.head(
-            url, headers=_AGENT, allow_redirects=True, timeout=(10.0, 60.0)
-        )
+        session = files.create_retry_session()
+        head = session.head(url, allow_redirects=True, timeout=(10.0, 60.0))
         head.raise_for_status()
         url = head.url
         size = int(head.headers["Content-Length"])
         tag = head.headers.get("ETag") or head.headers["Last-Modified"]
 
         def get(start, end):  # bytes [start, end) of the same file
-            ask = {**_AGENT, "Range": f"bytes={start}-{min(end, size) - 1}"}
+            ask = {"Range": f"bytes={start}-{min(end, size) - 1}"}
             # A request is tried again: one slow answer must not stop a build that
             # takes hours
-            for attempt in range(6):
+            for attempt in range(files.MAX_RETRIES + 1):
                 try:
                     answer = session.get(url, headers=ask, timeout=(10.0, 60.0))
                     answer.raise_for_status()
                     content = answer.content
                     break
-                except (requests.RequestException, OSError, TimeoutError):
-                    if attempt == 5:
+                except (
+                    requests.RequestException,
+                    OSError,
+                    TimeoutError,
+                ) as error:
+                    if (
+                        attempt == files.MAX_RETRIES
+                        or not files.should_retry_request(error)
+                    ):
                         raise
-                    time.sleep(2**attempt)
-            headers = answer.headers
-            total = headers.get("Content-Range", "").rpartition("/")[2]
-            same = (headers.get("ETag") or headers.get("Last-Modified")) == tag
-            if answer.status_code != 206 or not same or total != str(size):
-                raise ValueError(f"{url} changed or ignores byte ranges")
+                    time.sleep(min(60, 2**attempt))
+            files.check_byte_range_answer(answer, tag, size)
             return content
 
         header = get(0, _get_blob_length(get(0, 1 << 16)))
@@ -214,10 +194,7 @@ class StreamedPbf:
             md5_val = None
             try:
                 md5 = session.get(
-                    url + ".md5",
-                    headers=_AGENT,
-                    allow_redirects=True,
-                    timeout=(10.0, 60.0),
+                    url + ".md5", allow_redirects=True, timeout=(10.0, 60.0)
                 )
                 if md5.ok:
                     md5_val = md5.text.split()[0]
@@ -257,7 +234,8 @@ class StreamedPbf:
             section = [relations, self.about["size"]]
         job = json.dumps({**self.about, "ranges": [[0, header], section]})
         self._pipe, write = os.pipe()
-        # -P: not the modules of the current folder
+        # -P: not the modules of the current folder. The child imports scgraph, so
+        # scgraph must be installed or on PYTHONPATH.
         command = [sys.executable, "-P", _RANGE_STREAMER_SCRIPT, job]
         self._streamer = subprocess.Popen(command, stdout=write)
         os.close(write)
@@ -294,17 +272,19 @@ def get_source(
     return filename
 
 
-def download_streamed(
+def write_pbf_layout_file(
     url: str, filename: str | os.PathLike
 ) -> dict[str, str | int]:
     """Write the layout file of an OSM PBF file, so that a build reads the file by HTTP
-    byte ranges (`StreamedPbf.download`). Raise a RuntimeError without the C++ extension.
+    byte ranges (`StreamedPbf.download`).
+
+    Args:
+        url: The URL of the PBF file.
+        filename: The path where the function writes the layout file.
+
+    Returns:
+        The dict that `StreamedPbf.download` returns.
     """
-    # The reader exists in C++ only: it has no pure-Python twin to choose.
-    if not has_cpp():
-        raise RuntimeError(
-            "Reading an OSM file by byte ranges needs the C++ extension of scgraph"
-        )
     return StreamedPbf.download(url, filename)
 
 
@@ -313,9 +293,8 @@ def download_streamed(
 PLANET = {
     **GEOFABRIK,
     "url": "https://osm-planet-eu-central-1.s3.dualstack.eu-central-1.amazonaws.com/planet/pbf/2026/planet-261102.osm.pbf",
-    "download": download_streamed,
+    "download": write_pbf_layout_file,
 }
-_AGENT = {"User-Agent": "scgraph"}
 # In bytes. Below this distance, the start of a section is found blob by blob.
 _SCAN = 1 << 23
 _RANGE_STREAMER_SCRIPT = str(

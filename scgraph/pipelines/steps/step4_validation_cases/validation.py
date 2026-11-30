@@ -15,6 +15,7 @@ from pathlib import Path
 
 from scgraph.errors import PathNotFoundError
 from scgraph.geograph import GeoGraph
+from scgraph.node_modes import list_node_mode_names
 from scgraph.utils import haversine
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ def _list_snap_to_node_modes(network, case) -> list[str] | None:
     its kind that the network has. A kind without node modes gives every named
     node mode of the network. None, when the network has none of them, leaves the
     default rule of a query."""
-    names = [mode.get("name") for mode in network.node_modes]
+    names = list_node_mode_names(network.node_modes)
     kind_modes = RULES[case["kind"]][0]
     return [
         name
@@ -99,14 +100,16 @@ def _find_closest_node(network, point, node_mode=None) -> tuple:
     as `road` or `port`. With `node_mode`, only the nodes of that node mode are candidates.
     When the network does not have that node mode, all its nodes are candidates. This is
     the case of a published network and of a file with a single node mode."""
-    node_mode_names = [m["name"] for m in network.node_modes or []]
+    node_mode_names = list_node_mode_names(network.node_modes)
     if node_mode is None or node_mode not in node_mode_names:
         node = network.nodes[network.snap_index.closest_idx(point=list(point))]
         return haversine(point, node), tuple(node)
     wanted = node_mode_names.index(node_mode)
     return min(
         (haversine(point, node), tuple(node))
-        for node, node_mode_id in zip(network.nodes, network.node_mode_ids)
+        for node, node_mode_id in zip(
+            network.nodes, network._read_node_mode_ids()
+        )
         if node_mode_id == wanted
     )
 
@@ -158,15 +161,12 @@ def _check_coverage(network, case) -> str | None:
     km, _ = _find_closest_node(network, case["origin"])
     if km > 5.0:
         return f"the closest road is {km:.1f} km away"
-    # All the cities of a landmass have the same main city. Its shortest path
-    # tree is computed once and serves them all. The tree of the previous landmass is
-    # dropped first: on a world network, one tree takes about 150 MB.
-    main_city = case["destination"]
-    if getattr(network, "main_city_of_the_kept_tree", None) != main_city:
-        network.graph_object.reset_cache()
-        network.main_city_of_the_kept_tree = main_city
+    # The tree of the main city is kept between the cities of one landmass
+    # (`validate_network`).
     if (
-        _find_path_km(network, case, main_city, case["origin"], from_tree=True)
+        _find_path_km(
+            network, case, case["destination"], case["origin"], from_tree=True
+        )
         is None
     ):
         return "no road route to the main city of the landmass"
@@ -267,7 +267,7 @@ def _check_hub(network, case) -> str | None:
     km, hub = _find_closest_node(network, case["origin"], case["hub_kind"])
     if km > 5.0:
         return f"the closest {case['hub_kind']} is {km:.1f} km away"
-    names = [mode["name"] for mode in network.node_modes]
+    names = list_node_mode_names(network.node_modes)
     for mode in case["reference"].split():
         if mode == "air":
             first_mode = "airport"
@@ -288,7 +288,10 @@ def _check_hub(network, case) -> str | None:
             )["path"]
         except PathNotFoundError:
             return f"no route to the {mode} network"
-        if len(path) < 2 or names[network.node_mode_ids[path[1]]] != first_mode:
+        if (
+            len(path) < 2
+            or names[network._read_node_mode_ids()[path[1]]] != first_mode
+        ):
             return f"no connector to the {mode} network"
         # A direct flight is the shortest route between two airports: a stop
         # or a road between them is longer
@@ -361,6 +364,10 @@ def load_validation_cases(
     `region`, and no case when the region has none. Without `region`, return the
     cases of every region.
 
+    Args:
+        validation: The `VALIDATION` dict of a pipeline.
+        region: The region of the build, for a regional pipeline. None for every region.
+
     Raises:
         ValueError: An entry is neither the id of a case nor the name of a kind.
     """
@@ -400,8 +407,12 @@ def _load_on_node_modes(network, node_modes: tuple) -> GeoGraph:
         for m in GeoGraph.get_scgraph_info(network).get("node_modes", [])
     }
     restrict = bool(node_modes) and not file_modes <= set(node_modes)
+    # No reduction: each kind of case other than coverage makes a few queries,
+    # and the coverage rule calls `reset_cache`, which drops a reduction.
     return GeoGraph.load_from_scgraph(
-        str(network), node_modes=sorted(node_modes) if restrict else None
+        str(network),
+        reduce_iterations=0,
+        node_modes=sorted(node_modes) if restrict else None,
     )
 
 
@@ -409,18 +420,24 @@ def validate_network(
     network: GeoGraph | str | os.PathLike, cases: list[dict]
 ) -> ValidationResult:
     """Check `network` against `cases`. Each case is checked by the rule of its
-    kind. A case that fails is logged and recorded in the result. The coverage
-    cases are the exception: when at most `MAX_SHARE_OF_FAILED_CITIES` of them
-    fail, they all count as passed.
+    kind. A case that fails is logged and recorded in the result. A coverage case
+    checks that a city has a road route to the main city of its landmass. When
+    the share of failed coverage cases is at most `MAX_SHARE_OF_FAILED_CITIES`,
+    they all count as passed.
 
     The points of a case snap to the nodes of the node modes of its kind: a road node
-    for a road distance, any node for a hub. The default rule of a query does not
-    count: a hub case starts at the node of its hub, which is not a road node.
+    for a road distance, any node for a hub. The usual choice of node modes for a
+    query does not apply: a hub case starts at the node of its hub, which is not a
+    road node.
 
     Args:
         network: The path of a network file, or a loaded GeoGraph. A file is read
             again for each set of node modes, one at a time, to limit the memory used.
-            The coverage rule resets the cache of trees of a loaded GeoGraph.
+            A route in a GeoGraph may take the edges of every node mode: only the two
+            ends of a case snap to the node modes of its kind. In a GeoGraph with
+            roads and flights, a flight can then replace a road. Give the path of the
+            file to search each kind on its node modes only.
+            The coverage rule deletes the stored shortest path trees of a loaded GeoGraph.
         cases: The cases, as `load_validation_cases` returns them.
 
     Returns:
@@ -440,7 +457,18 @@ def validate_network(
         loaded = None  # the previous network is released before the next load
         loaded = _load_on_node_modes(network, node_modes)
         failures = []
+        main_city_of_the_kept_tree = None
         for case in cases_on_modes:
+            # All the cities of a landmass have the same main city. Its shortest
+            # path tree is computed once and serves them all. The tree of the
+            # previous landmass is dropped first: on a world network, one tree
+            # takes about 150 MB.
+            if (
+                case["kind"] == "coverage"
+                and case["destination"] != main_city_of_the_kept_tree
+            ):
+                loaded.graph_object.reset_cache()
+                main_city_of_the_kept_tree = case["destination"]
             reason = RULES[case["kind"]][1](loaded, case)
             if reason:
                 failures.append(

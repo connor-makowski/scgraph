@@ -9,7 +9,8 @@ and the `content_sha256` of each of its files, into this module.
 
 A maintainer first publishes a network release (DEVELOPMENT.md, *Network releases*).
 The maintainer then runs this script with the tag of that release, for example
-`networks-2026.11.20`, and commits the module in a PR of its own. Until this PR is
+`networks-2026.11.20`, and commits the module in a PR, with the update of the documents
+(`scgraph/pipelines/README.md`, Part 3, *Publishing the Draft*, step 4). Until this PR is
 merged, scgraph loads the release that was pinned before.
 
 The script downloads `networks.json`, the index of the release, and writes the module
@@ -88,7 +89,7 @@ def format_module(tag: str, networks: list[dict]) -> str:
         f'        "nodes": {files[name]["nodes"]},\n'
         f'        "edges": {files[name]["edges"]},\n'
         f'        "download_mb": {files[name]["compressed_bytes"] / 1e6:.1f},\n'
-        f'        "download_mb_without_shapes": '
+        f'        "download_mb_without_intermediate_nodes": '
         f'{files[name + ".no_shapes"]["compressed_bytes"] / 1e6:.1f},\n'
         f'        "data_up_to": {data_up_to[name]},\n'
         f'        "description": '

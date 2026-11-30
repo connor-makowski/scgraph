@@ -1,8 +1,9 @@
 """Geographic graphs: a `Graph` whose nodes have a latitude and a longitude.
 
 - `GeoGraphIO`, in `scgraph/geograph_io.py`, loads and saves networks (GeoJSON,
-  graphjson, `.scgraph` files, OpenStreetMap, OSMnx), and loads or builds the networks
-  of scgraph.
+  graphjson, `.scgraph` files, OpenStreetMap, OSMnx).
+- `GeoGraphNetworks`, in `scgraph/geograph_networks.py`, loads, builds, lists and
+  clears the networks of scgraph, and downloads the released networks.
 - `GeoGraphModifiers`, in `scgraph/geograph_modifiers.py`, adds and removes nodes and
   edges, by id or by coordinates.
 - `GeoGraphEdges`, in `scgraph/geograph_edges.py`, holds the edge classes, reads the
@@ -16,46 +17,47 @@
 - `GeoGraph` joins these classes.
 - `LazyGeoGraph` stands for a `GeoGraph` and loads it at its first use.
 
-Users reach this module through `scgraph.GeoGraph`. `scgraph/networks.py` downloads
-the released networks, and `scgraph/built_in_geographs.py` holds the seven networks
-of scgraph 3.6.0.
+Users reach this module through `scgraph.GeoGraph`. `scgraph/built_in_geographs.py`
+holds the seven networks of scgraph 3.6.0.
 """
 
-from scgraph.step_logs import log_step
 from scgraph.edge_classes import EdgeClasses
 from scgraph.node_snapping import SnapIndexes
 from scgraph.metrics import Metric
+from scgraph.coordinates import COORDINATE_DTYPES
+from scgraph.node_modes import get_default_node_modes, list_node_mode_names
 from scgraph import array_views
-from scgraph import geograph_io
+from scgraph import geograph_io, geograph_networks
 from scgraph.geograph_io import GeoGraphIO
 from scgraph.geograph_modifiers import GeoGraphModifiers
 from scgraph.geograph_edges import GeoGraphEdges
 from scgraph.geograph_metrics import GeoGraphMetrics
+from scgraph.graph_reducer import _find_mark_nodes_function
+from scgraph.geograph_networks import GeoGraphNetworks
 from scgraph.geograph_routing import (
     GeoGraphUtils,
     GeoGraphDistanceCalculations,
     GeoGraphRouting,
 )
-import logging
-import warnings
 from array import array
 from math import inf
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Sequence
 from scgraph import Graph
+from scgraph.deprecations import warn_deprecated
+from scgraph.utils import check_units
 
 if (
     TYPE_CHECKING
 ):  # Only for annotations. A function that needs one of these modules imports it.
     from geokdtree import GeoKDTree
-    from scgraph.helpers.snap_index import SnapIndex
+    from scgraph.helpers.snap_index import OrderedSnapIndex
     from scgraph.node_snapping import NodeIdSnapIndex
-
-logger = logging.getLogger(__name__)
 
 
 class GeoGraph(
     GeoGraphIO,
+    GeoGraphNetworks,
     GeoGraphModifiers,
     GeoGraphEdges,
     GeoGraphMetrics,
@@ -141,6 +143,7 @@ class GeoGraph(
         - `node_modes`
             - Type: list of dicts | None
             - What: The node modes, each a dict with its `name` (str or None) and, optionally, the `source` of its node ids (the name of an entry of the network's sources); read back as `node_modes`
+            - Note: The loaders (`load_from_scgraph`, `load_geograph`, `build_geograph`) also have a parameter `node_modes`: there it is a list of the names of the node modes to load
             - Note: At most 256 node modes; two node modes may have the same name (two sea networks merged)
             - Note: A node mode with `"has_turn_restrictions": True` follows turn restrictions: some of its junctions have more than one node (`scgraph/turn_restrictions.py`). The nodes of a junction come one right after the other, with the same external id and the same point. A query point that is connected to one node of a junction is connected to each of them
             - Default: None (one node mode, without a name: `[{"name": None}]`)
@@ -208,7 +211,7 @@ class GeoGraph(
             ),
             nodes,
         )
-        if coordinate_dtype not in ("float64", "int32"):
+        if coordinate_dtype not in COORDINATE_DTYPES:
             raise ValueError("coordinate_dtype must be 'float64' or 'int32'")
         self.coordinate_dtype = coordinate_dtype
         # How the network was built, as read from a network file (see save_as_scgraph)
@@ -223,8 +226,10 @@ class GeoGraph(
         self._metrics = {}
         # The record of `length`, as `_read_metric("length")` last built it
         self._length_metric = None
+        # The description of the lengths in the network file of the geograph
+        self._length_description = None
         # The arrays of the edges of `graph_object`
-        # (`Graph.get_edge_arrays`), as `_read_edge_arrays` last read them: `node_first_edge_ids`,
+        # (`Graph._get_edge_arrays`), as `_read_edge_arrays` last read them: `node_first_edge_ids`,
         # `edge_destination_node_ids` and the lengths. The id of an edge is its position in `edge_destination_node_ids`.
         # The graph and its count of edits at that
         # time show whether the graph was edited since.
@@ -245,12 +250,23 @@ class GeoGraph(
                 node_first_edge_ids,
                 edge_destination_node_ids,
             )
-        # The argument of the last `reduce`, for the graph of each metric
-        self._reduce_iterations = None
+        # The reduction that the graphs of the metrics read, the records of its
+        # metrics after `length`, and its graph of the kept nodes
+        # (`scgraph/geograph_metrics.py`)
+        self._reduction = None
+        self._reduction_metrics = []
+        self._kept_node_graph = None
+        # The iterations and the reduction rule of the last `reduce()`, which
+        # the next build of the reduction runs (`scgraph/geograph_metrics.py`)
+        self._reduce_arguments = None
+        # The marks of the reduction rule, one byte for each node (1 for a
+        # reduced node), or None before the reduction rule runs. A new build
+        # after a change of the metrics reads them.
+        self._node_is_reduced = None
         self.node_modes = (
             [dict(mode) for mode in node_modes]
             if node_modes
-            else [{"name": None}]
+            else get_default_node_modes()
         )
         self.node_mode_ids = array(
             "B", bytes(len(nodes) if node_mode_ids is None else node_mode_ids)
@@ -269,13 +285,14 @@ class GeoGraph(
         self.default_get_intermediate_nodes = (
             True if intermediate_nodes is not None else False
         )
+        check_units(geograph_units, "geograph_units")
         self.geograph_units = geograph_units
         # The name of the metric that a call without `metric` uses
         self.default_metric = "length"
         # Built at the first snap, not here: a GeoGraph that never snaps never pays for it
         self.snap_index = None
         # len(nodes), not len(graph): a C++ graph would be copied to Python to count it
-        self.__original_graph_length__ = len(self.nodes)
+        self._original_graph_length = len(self.nodes)
 
     @classmethod
     def _build_from_edge_arrays(
@@ -290,7 +307,7 @@ class GeoGraph(
         # Create a geograph from what a loader read, with the other arguments of
         # the constructor. `edge_arrays` are the node_first_edge_ids, the edge_destination_node_ids and the
         # lengths of the edges of the graph, in the order of
-        # `Graph.get_edge_arrays`. The geograph keeps them without a copy.
+        # `Graph._get_edge_arrays`. The geograph keeps them without a copy.
         # `edge_class_ids` is the class id of each edge, by edge id, when a
         # network file holds it. `metrics` are the metrics other than `length`.
         geograph = cls(**kwargs)
@@ -336,21 +353,26 @@ class GeoGraph(
         Optional Arguments:
 
         - `node_mode`: The name of a node mode of `node_modes`: only the nodes of this node mode are returned; an unknown name raises a ValueError
-        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned
+        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its south above its north, or its west beyond its east, raises a ValueError
 
         Returns:
 
         - A list with one dictionary for each node, in the order of the node ids: `{"node_id", "latitude", "longitude", "node_mode"}`. `node_mode` is the name of the node mode of the node (None on a geograph without named node modes)
         """
-        node_mode_names = [row.get("name") for row in self.node_modes]
-        if node_mode is not None and node_mode not in node_mode_names:
-            raise ValueError(
-                f"Unknown node mode {node_mode!r}: the node modes of this "
-                f"geograph are {node_mode_names}"
-            )
+        node_mode_names = list_node_mode_names(
+            self.node_modes,
+            () if node_mode is None else [node_mode],
+            "node_mode",
+        )
         south, west, north, east = (
             (-inf, -inf, inf, inf) if bbox is None else bbox
         )
+        # A NaN in the bbox fails this test too
+        if not (south <= north and west <= east):
+            raise ValueError(
+                f"bbox {bbox} has its south above its north, or its west beyond "
+                "its east: a bbox is (south, west, north, east)"
+            )
         nodes = []
         for node_id, (point, node_mode_id) in enumerate(
             zip(self.nodes, self._read_node_mode_ids())
@@ -372,6 +394,7 @@ class GeoGraph(
 
     @property
     def graph(self) -> list[dict[int, int | float]]:
+        """The original graph, as a list of adjacency dictionaries, whether or not it is reduced."""
         if self._graph is None:
             # The original graph, whether or not it has been reduced
             self._graph = self.graph_object.unreduced_graph
@@ -382,7 +405,7 @@ class GeoGraph(
         self._graph = graph
 
     @property
-    def snap_index(self) -> "SnapIndex | NodeIdSnapIndex | GeoKDTree":
+    def snap_index(self) -> "OrderedSnapIndex | NodeIdSnapIndex | GeoKDTree":
         """
         The index that snaps coordinates to their closest nodes (`closest_idx(point)`,
         `closest_idx_per_quadrant(point)`), built when a network file is loaded or else at
@@ -396,7 +419,8 @@ class GeoGraph(
 
     @snap_index.setter
     def snap_index(
-        self, snap_index: "SnapIndex | NodeIdSnapIndex | GeoKDTree | None"
+        self,
+        snap_index: "OrderedSnapIndex | NodeIdSnapIndex | GeoKDTree | None",
     ) -> None:
         # Set to None by add_coord_node, remove_coord_node and merge_with_other_geograph
         # (merge keeps the index of the networks before the merge while it connects
@@ -404,9 +428,9 @@ class GeoGraph(
         # index of a node mode: they are rebuilt with the index.
         self._snap_indexes = SnapIndexes(snap_index)
         # Node coordinates in radians for the native A* heuristic, rebuilt with the index
-        self.__node_radians__ = None
+        self._node_radians = None
         if snap_index is None:
-            self.__geokdtree__ = None
+            self._geokdtree = None
 
     @property
     def geokdtree(self) -> "GeoKDTree":
@@ -415,49 +439,80 @@ class GeoGraph(
         Interchangeable with `snap_index`, sharing the same `closest_idx` and
         `closest_idx_per_quadrant` methods.
         """
-        if self.__geokdtree__ is None:
+        if self._geokdtree is None:
             from geokdtree import GeoKDTree
 
-            self.__geokdtree__ = GeoKDTree(points=self.nodes)
-        return self.__geokdtree__
+            self._geokdtree = GeoKDTree(points=self.nodes)
+        return self._geokdtree
 
     @geokdtree.setter
     def geokdtree(self, geokdtree: "GeoKDTree | None") -> None:
-        self.__geokdtree__ = geokdtree
+        self._geokdtree = geokdtree
         self.snap_index = geokdtree
 
-    def reduce(self, iterations: int = -1) -> None:
+    def reduce(
+        self,
+        iterations: int = -1,
+        reduction_rule: str = "edge_difference",
+        *,
+        lazy: bool = False,
+    ) -> None:
         """
         Function:
 
-        - Reduce the graph by bypassing pass-through nodes and summing intermediate weights.
-        - Precomputes and sets reduced graph structures on self.graph_object for faster queries.
-        - The graph of each metric is reduced the same way (see `get_graph_object`).
+        - Reduce the graph: hide the nodes that `reduction_rule` marks, and join the nodes left by the shortest routes through the reduced nodes.
+        - By default (`lazy=False`), the call builds the reduction now, and the graph of each metric (see `get_graph_object`). A server can pay this cost at its start, and an error of the build then comes from this call.
+        - With `lazy=True`, the call builds nothing. The first query that needs the reduction builds it: `get_shortest_path`, `distance_matrix`, `get_path_weight`, `get_pareto_paths` or `get_graph_object`. Until then, `graph_object.reduced_graph` is None, and a search called on `graph_object` itself runs on the graph that is not reduced.
+        - Every loader calls `reduce(lazy=True)` by default (`reduce_iterations=-1`), so a load stays fast. A second call with the same arguments keeps the reduction.
+        - One reduction serves `length` and every other metric: the graph of each metric reads it (see `get_graph_object`). With other metrics, the reduction keeps several routes between two nodes: each route that no other route dominates. A route dominates another one when it is not above it in any metric. So this reduction takes more time and memory than a reduction for `length` alone, and less than one reduction for each metric.
+        - On a loaded geograph, create the metrics before the first query. A metric that is created, created again or removed after a build makes the next query build the reduction again, with the same reduced nodes. A new metric made with `weighted_sum_of` needs no new reduction, unless it has `edge_weights` or a metric that it names was created again or removed.
+        - An edit of the network (`add_edge`, `add_coord_node`, `remove_node`, a merge) drops the reduction, and so does `graph_object.reset_cache()`. The next query that needs the reduction runs the reduction rule again, then builds the reduction. In a loop that alternates edits and queries on a large network, each query then builds the reduction again. Call `reduce(iterations=0)` before such a loop, and `reduce()` after it.
+        - After a call of `graph_object.reduce()`, the next query builds the reduction of the geograph from the reduced nodes of that call.
+        - With metrics other than `length`, a negative length raises a ValueError: a reduction for several metrics needs weights that are not negative. The build raises it, at the first query of a lazy reduction, or at `reduce()`. After a build that fails, the geograph is no longer reduced.
+        - A build of the reduction empties the caches of `graph_object` and of the graph of each metric: their shortest path trees and their hierarchies are built again, with their default arguments, at the next query that needs them.
 
         Optional Arguments:
 
         - `iterations`:
             - Type: int
-            - What: Number of reduction iterations to perform. If -1, reduces iteratively until convergence. If 0, no reduction is done.
+            - What: Number of reduction iterations to perform. If -1, reduces iteratively until convergence. If 0, no reduction is done, and the geograph drops its reduction.
             - Default: -1
+        - `reduction_rule`:
+            - Type: str
+            - What: The reduction rule that marks the nodes to hide: `"edge_difference"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes both. Route lengths are the same with both.
+            - Default: "edge_difference"
+        - `lazy`:
+            - Type: bool
+            - What: If True, the first query that needs the reduction builds it, as the loaders do. If False, the call builds it now.
+            - Default: False
 
         Returns:
 
         - None
+
+        Raises:
+
+        - `TypeError`: `iterations` is not an integer, or `reduction_rule` is not a string
+        - `ValueError`: An argument is wrong (see `Graph.reduce`). A length is negative and the geograph has other metrics, unless `lazy=True`
         """
-        if iterations == 0:
-            return
-        with log_step(
-            logger, "reduce the graph", {"iterations": iterations}
-        ) as values:
-            self.graph_object.reduce(iterations)
-            is_reduced = self.graph_object.is_reduced or []
-            values["nodes"] = len(is_reduced)
-            values["kept_nodes"] = len(is_reduced) - sum(is_reduced)
-        self._reduce_iterations = iterations
-        for metric_record in self._read_metrics().values():
-            if metric_record.graph_object is not None:
-                metric_record.graph_object.reduce(iterations)
+        # The function of the reduction rule raises the errors of
+        # `Graph.reduce` for a wrong argument
+        _find_mark_nodes_function(iterations, reduction_rule)
+        reduce_arguments = (iterations, reduction_rule) if iterations else None
+        if (
+            reduce_arguments != self._reduce_arguments
+            or self.graph_object._reduction is not self._reduction
+        ):
+            # The reduction no longer fits the call, so it leaves the memory
+            # now. The next query that needs a reduction builds it
+            # (`scgraph/geograph_metrics.py`).
+            self._reduce_arguments = reduce_arguments
+            self._node_is_reduced = None
+            self._drop_reduction()
+            self.graph_object.reset_cache()
+        if not lazy:
+            for metric in ["length", *self._read_metrics()]:
+                self.get_graph_object(metric)
 
     def validate_nodes(self) -> None:
         """
@@ -515,14 +570,13 @@ class GeoGraph(
                 "Your nodes must be a list of lists where each sub list has a length of 2 with a latitude [-90,90] and longitude [-180,180] value"
             )
 
-    def __get_node_addition_type__(self, node_addition_type):
+    def _get_node_addition_type(self, node_addition_type):
         if node_addition_type in ("kdclosest", "kdquadrant"):
             current = node_addition_type.removeprefix("kd")
-            warnings.warn(
-                f"The node addition type '{node_addition_type}' is deprecated. "
-                f"Use '{current}', which gives the same result.",
-                DeprecationWarning,
-                stacklevel=3,
+            warn_deprecated(
+                f"The node addition type '{node_addition_type}'",
+                stacklevel=4,
+                instead=f"Use '{current}', which gives the same result.",
             )
             return current
         if node_addition_type not in ["closest", "quadrant", "all"]:
@@ -593,6 +647,8 @@ class LazyGeoGraph(GeoGraph):
         return super().__dir__()
 
 
-# The methods of `GeoGraphIO` annotate their result as "GeoGraph". `geograph_io` cannot
-# import the class at the top, so `typing.get_type_hints` finds it through this name.
+# The methods of `GeoGraphIO` and `GeoGraphNetworks` annotate their result as "GeoGraph".
+# Their modules cannot import the class at the top, so `typing.get_type_hints` finds it
+# through this name.
 geograph_io.GeoGraph = GeoGraph
+geograph_networks.GeoGraph = GeoGraph

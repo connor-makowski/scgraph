@@ -11,10 +11,12 @@ import threading
 from array import array
 from typing import Literal
 import math
+import numbers
+import operator
 
 from scgraph.errors import NegativeCycleError
 
-# The number of node scans of the last search in each thread (see Graph.get_last_node_scans).
+# The number of node scans of the last search in each thread (see Graph._get_last_node_scans).
 # None means that no search counted its node scans since the last reset.
 _last_search_in_thread = threading.local()
 
@@ -33,30 +35,92 @@ def normalize_node_input(
     )
 
 
+def check_node_id(node_id: int, node_count: int, name: str) -> None:
+    """Check that a node id is the id of a node of a graph.
+
+    Args:
+        node_id: The node id to check.
+        node_count: The number of nodes of the graph.
+        name: The name of the node in the message, such as "Origin node".
+
+    Raises:
+        ValueError: `node_id` is negative, or not below `node_count`.
+    """
+    if not 0 <= node_id < node_count:
+        raise ValueError(f"{name} ({node_id}) is not in this graph")
+
+
+def check_node_input(node_input: object, node_count: int, name: str) -> None:
+    """Check an origin or a destination of a search.
+
+    Args:
+        node_input: A node id, a set of node ids, or a dict of node ids and
+            start distances.
+        node_count: The number of nodes of the graph.
+        name: "Origin" or "Destination", for the message.
+
+    Raises:
+        TypeError: `node_input`, a node id or a distance has a wrong type.
+            The C++ extension raises `TypeError` for the same arguments.
+        ValueError: A node id is not in the graph, the set or the dict is
+            empty, or a distance is negative or NaN.
+    """
+
+    def _validate_node_id(node_id):
+        if not isinstance(node_id, int):
+            raise TypeError(f"{name} node ({node_id!r}) is not an integer")
+        check_node_id(node_id, node_count, f"{name} node")
+
+    if isinstance(node_input, int):
+        _validate_node_id(node_input)
+    elif isinstance(node_input, set):
+        if len(node_input) == 0:
+            raise ValueError(f"{name} set cannot be empty")
+        for oid in node_input:
+            _validate_node_id(oid)
+    elif isinstance(node_input, dict):
+        if len(node_input) == 0:
+            raise ValueError(f"{name} dictionary cannot be empty")
+        for oid, dist in node_input.items():
+            _validate_node_id(oid)
+            if not isinstance(dist, numbers.Real):
+                raise TypeError(
+                    f"{name} distance for node ({oid}) must be a number, not {dist!r}"
+                )
+            # A NaN distance fails this test too.
+            if not dist >= 0:
+                raise ValueError(
+                    f"{name} distance for node ({oid}) must be a non-negative number"
+                )
+    else:
+        raise TypeError(
+            f"{name} must be an integer, a set of integers, or a dict mapping node integers to distances"
+        )
+
+
 class GraphUtils:
     @property
     def graph(self) -> list[dict[int, int | float]]:
         """The graph as given (or as modified), also after `reduce()`."""
-        return getattr(self, "__graph__", None)
+        return getattr(self, "_graph", None)
 
     @graph.setter
     def graph(self, value: list[dict[int, int | float]]) -> None:
-        self.__graph__ = value
+        self._graph = value
 
     @property
     def unreduced_graph(self) -> list[dict[int, int | float]]:
         """Same as `graph`."""
         return self.graph
 
-    def get_edge_arrays(
+    def _get_edge_arrays(
         self, order: list[int] | None = None
     ) -> tuple[array, array, array]:
         """The graph (unreduced) as edges by origin: int32 node_first_edge_ids and edge_destination_node_ids, float64
-        weights, in the order in which searches visit the edges (the C++ backend gives
-        views of its own arrays). The id of an edge is its position in these arrays.
-        With `order` (order[new] = old), the rows of the nodes in that order, their
-        edge_destination_node_ids renumbered. `Graph.from_edge_arrays` builds a graph from the three
-        arrays. `GeoGraph` calls this method: it is not in the public API and may change.
+        weights, in the order in which searches visit the edges (with the C++ extension, the arrays are views of its own memory, not copies). The id of an edge is its position in these arrays.
+        With `order`, the rows of the nodes come in that order: the node with new id `i`
+        is the node with old id `order[i]`. The edge_destination_node_ids use the new ids. `Graph.from_edge_arrays` builds a graph from the three
+        arrays. `GeoGraph` calls this method.
         """
         rows, new_id = self.graph, None
         if order is not None:
@@ -84,12 +148,12 @@ class GraphUtils:
     @property
     def inverse_graph(self) -> list[dict[int, int | float]]:
         """The inverse of `graph`: every edge reversed."""
-        self.__ensure_inverse_graph__()
-        return self.__inverse_graph__
+        self._ensure_inverse_graph()
+        return self._inverse_graph
 
     @inverse_graph.setter
     def inverse_graph(self, value: list[dict[int, int | float]] | None) -> None:
-        self.__inverse_graph__ = value
+        self._inverse_graph = value
 
     @property
     def search_graph(self) -> list[dict[int, int | float]]:
@@ -107,7 +171,7 @@ class GraphUtils:
             return self.reduced_inverse_graph
         return self.inverse_graph
 
-    def __input_check__(
+    def _input_check(
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
@@ -131,41 +195,8 @@ class GraphUtils:
 
         - None
         """
-        num_nodes = len(self.graph)
-
-        def _validate_node_arg(arg, name):
-            if isinstance(arg, int):
-                if not (0 <= arg < num_nodes):
-                    raise ValueError(
-                        f"{name} node ({arg}) is not in this graph"
-                    )
-            elif isinstance(arg, set):
-                if len(arg) == 0:
-                    raise ValueError(f"{name} set cannot be empty")
-                for oid in arg:
-                    if not (isinstance(oid, int) and 0 <= oid < num_nodes):
-                        raise ValueError(
-                            f"{name} node ({oid}) is not in this graph"
-                        )
-            elif isinstance(arg, dict):
-                if len(arg) == 0:
-                    raise ValueError(f"{name} dictionary cannot be empty")
-                for oid, dist in arg.items():
-                    if not (isinstance(oid, int) and 0 <= oid < num_nodes):
-                        raise ValueError(
-                            f"{name} node ({oid}) is not in this graph"
-                        )
-                    if not (isinstance(dist, (int, float)) and dist >= 0):
-                        raise ValueError(
-                            f"{name} distance for node ({oid}) must be a non-negative number"
-                        )
-            else:
-                raise TypeError(
-                    f"{name} must be an integer, a set of integers, or a dict mapping node integers to distances"
-                )
-
-        _validate_node_arg(origin_id, "Origin")
-        _validate_node_arg(destination_id, "Destination")
+        check_node_input(origin_id, len(self.graph), "Origin")
+        check_node_input(destination_id, len(self.graph), "Destination")
 
     def get_path_weight(self, path: list[int]) -> int | float:
         """
@@ -186,7 +217,7 @@ class GraphUtils:
         total = 0
         for origin, destination in zip(path, path[1:]):
             try:
-                total += self.__graph__[origin][destination]
+                total += self._graph[origin][destination]
             except KeyError:
                 raise ValueError(
                     f"No edge from node {origin} to node {destination}"
@@ -194,7 +225,7 @@ class GraphUtils:
         return total
 
     @staticmethod
-    def __reconstruct_path__(
+    def _reconstruct_path(
         destination_id: int, predecessor: list[int]
     ) -> list[int]:
         """
@@ -224,7 +255,7 @@ class GraphUtils:
         path.reverse()
         return path
 
-    def __check_predecessor_loop__(
+    def _check_predecessor_loop(
         self, predecessor_matrix: list[int], node_id: int
     ) -> None:
         """
@@ -257,23 +288,21 @@ class GraphUtils:
                     f"Cycle detected in the graph at node {node_id}"
                 )
 
-    def __ensure_inverse_graph__(self) -> None:
+    def _ensure_inverse_graph(self) -> None:
         """
         Function:
 
-        - Ensure the inverse of the graph as self.__inverse_graph__ is computed and stored
+        - Ensure the inverse of the graph as self._inverse_graph is computed and stored
             - The inverse of the graph is a graph where all edges are reversed
             - This is useful for checking the connectivity of the graph and for algorithms that require the inverse graph
         """
-        if getattr(self, "__inverse_graph__", None) is None:
-            self.__inverse_graph__ = [
-                dict() for _ in range(len(self.__graph__))
-            ]
-            for origin_id, origin_dict in enumerate(self.__graph__):
+        if getattr(self, "_inverse_graph", None) is None:
+            self._inverse_graph = [dict() for _ in range(len(self._graph))]
+            for origin_id, origin_dict in enumerate(self._graph):
                 for destination_id, distance in origin_dict.items():
-                    self.__inverse_graph__[destination_id][origin_id] = distance
+                    self._inverse_graph[destination_id][origin_id] = distance
 
-    def __connected_check__(self, origin_id: int = 0) -> bool:
+    def _connected_check(self, origin_id: int = 0) -> bool:
         """
         Function:
 
@@ -286,10 +315,10 @@ class GraphUtils:
             - What: The id of the origin node from which to start the connectivity check
             - Default: 0
         """
-        self.__ensure_inverse_graph__()
+        self._ensure_inverse_graph()
 
-        graph = self.__graph__
-        inverse_graph = self.__inverse_graph__
+        graph = self._graph
+        inverse_graph = self._inverse_graph
 
         visited = [0] * len(graph)
         open_leaves = [origin_id]
@@ -312,77 +341,19 @@ class GraphUtils:
 
         return min(visited) == 1 and min(inverse_visited) == 1
 
-    def __symmetric_check__(self) -> bool:
+    def _symmetric_check(self) -> bool:
         """
         Function:
 
         - Return True if this graph is symmetric and False if it is not
             - A graph is symmetric if for every edge from node A to node B, there is an edge from node B to node A with the same distance
         """
-        graph = self.__graph__
+        graph = self._graph
         for origin_id, origin_dict in enumerate(graph):
             for destination_id, distance in origin_dict.items():
                 if distance != graph[destination_id].get(origin_id, None):
                     return False
         return True
-
-    def __get_max_edge_weight__(
-        self,
-        max_edge_weight: float | None,
-    ) -> int:
-        """Infer and round up the maximum edge weight for bucket allocation. An infinite
-        weight closes its edge, so the maximum is that of the finite weights."""
-        if max_edge_weight is not None:
-            return math.ceil(max_edge_weight)
-        cached_max_edge_weight = getattr(self, "__max_edge_weight__", None)
-        if cached_max_edge_weight is None:
-            graph = self.search_graph
-            max_edge_weight = max(
-                0,
-                max(
-                    (
-                        weight
-                        for edges in graph
-                        for weight in edges.values()
-                        if math.isfinite(weight)
-                    ),
-                    default=0,
-                ),
-            )
-            cached_max_edge_weight = math.ceil(max_edge_weight)
-            self.__max_edge_weight__ = cached_max_edge_weight
-        return cached_max_edge_weight
-
-    def _get_bucket_width(
-        self,
-        bucket_width: float | None,
-        max_edge_weight: int,
-    ) -> float:
-        """Width of the buckets of the bucket algorithms: the given width, else 8 times the
-        median finite edge weight of the graph (1 if that median is 0), never so small that a
-        bucket ring would exceed 2^16 + 1 buckets. Same rule as Graph::resolve_bucket_width
-        (C++).
-        """
-        if bucket_width is not None:
-            if not (math.isfinite(bucket_width) and bucket_width > 0):
-                raise ValueError(
-                    "bucket_width must be a finite number greater than 0."
-                )
-            width = float(bucket_width)
-        else:
-            width = getattr(self, "__bucket_width__", None)
-            if width is None:
-                weights = sorted(
-                    w
-                    for edges in self.search_graph
-                    if edges
-                    for w in edges.values()
-                    if math.isfinite(w)
-                )
-                median = weights[len(weights) // 2] if weights else 0
-                width = 8.0 * median if median > 0 else 1.0
-                self.__bucket_width__ = width
-        return max(width, max_edge_weight / 65536)
 
     def validate(
         self,
@@ -411,7 +382,7 @@ class GraphUtils:
         - `ValueError`: The graph is empty, a destination id is not in the graph, a distance is negative or NaN, or the graph is not symmetric
         - `RuntimeError`: The graph is not fully connected
         """
-        graph = self.__graph__
+        graph = self._graph
         if not isinstance(graph, list):
             raise TypeError("Your graph must be a list")
         len_graph = len(graph)
@@ -453,10 +424,10 @@ class GraphUtils:
                 )
 
         if check_symmetry:
-            if not self.__symmetric_check__():
+            if not self._symmetric_check():
                 raise ValueError("The provided graph is not symmetric")
         if check_connected:
-            if not self.__connected_check__():
+            if not self._connected_check():
                 raise RuntimeError("The provided graph is not fully connected")
 
     def reset_cache(self) -> None:
@@ -466,7 +437,7 @@ class GraphUtils:
         - Reset the cached shortest path trees
             - This is useful if the graph has been modified and the cached shortest path trees are no longer valid
         """
-        self.__cache__ = [0] * len(self.__graph__)
+        self._cache = [0] * len(self._graph)
 
     def get_cache(self) -> list[dict | None]:
         """
@@ -480,7 +451,7 @@ class GraphUtils:
         - A list of cached shortest path trees, where each tree is represented as a dictionary
             - If a tree is not cached for a specific node, the corresponding entry in the list will be 0
         """
-        return self.__cache__
+        return self._cache
 
     def set_cache(self, new_cache: list[dict | Literal[0]]) -> None:
         """
@@ -503,9 +474,9 @@ class GraphUtils:
         """
         if not isinstance(new_cache, list):
             raise TypeError("Cache must be a list")
-        if len(new_cache) != len(self.__graph__):
+        if len(new_cache) != len(self._graph):
             raise ValueError("Cache must be the same length as the graph")
-        self.__cache__ = new_cache
+        self._cache = new_cache
 
     def get(self, idx: int) -> dict[int, int | float]:
         """
@@ -526,21 +497,26 @@ class GraphUtils:
 
         Raises:
 
-        - IndexError if `idx` is not the id of a node of the graph
+        - ValueError if `idx` is not the id of a node of the graph
         """
-        if not 0 <= idx < len(self.__graph__):
-            raise IndexError("Index out of range")
-        return self.__graph__[idx]
+        check_node_id(idx, len(self._graph), "Node")
+        return self._graph[idx]
 
 
 class GraphModifiers:
     @property
-    def edit_count(self) -> int:
+    def _edit_count(self) -> int:
         """The number of calls of `add_node`, `add_edge`, `remove_node` and
         `remove_edge` that changed the graph. A GeoGraph reads it to know that its
-        graph was edited. An assignment into `graph` does not change it. It is
-        not in the public API and may change."""
+        graph was edited. An assignment into `graph` does not change it."""
         return getattr(self, "_edit_counter", 0)
+
+    def _record_edit(self) -> None:
+        """Count one more edit, and forget the inverse graph and the cached
+        trees. Each edit method calls it after it changed the graph."""
+        self._inverse_graph = None
+        self._edit_counter = self._edit_count + 1
+        self.reset_cache()
 
     def add_node(
         self,
@@ -567,16 +543,21 @@ class GraphModifiers:
         Returns:
 
         - The id of the newly added node
+
+        Raises:
+
+        - `ValueError`: A key of `node_dict` is not a node of the graph. The graph does not change
         """
         node_dict = node_dict if node_dict is not None else dict()
-        self.__graph__.append(node_dict)
-        new_node_id = len(self.__graph__) - 1
+        # Every key is checked before the graph changes, so a wrong key leaves it whole
+        for destination_id in node_dict:
+            check_node_id(destination_id, len(self._graph), "Destination node")
+        self._graph.append(node_dict)
+        new_node_id = len(self._graph) - 1
         if symmetric:
             for dest_id, distance in node_dict.items():
-                self.__graph__[dest_id][new_node_id] = distance
-        self.__inverse_graph__ = None
-        self._edit_counter = self.edit_count + 1
-        self.reset_cache()
+                self._graph[dest_id][new_node_id] = distance
+        self._record_edit()
         return new_node_id
 
     def add_edge(
@@ -609,20 +590,31 @@ class GraphModifiers:
 
         Raises:
 
-        - `IndexError`: The origin id or the destination id is not in the graph
+        - `TypeError`: A node id is not an integer, or the distance is not a number
+        - `ValueError`: The origin id or the destination id is not in the graph, or the distance is NaN
         """
-        if origin_id < 0 or origin_id >= len(self.__graph__):
-            raise IndexError("Origin node id is not in the graph")
-        if destination_id < 0 or destination_id >= len(self.__graph__):
-            raise IndexError("Destination node id is not in the graph")
+        try:
+            origin_id = operator.index(origin_id)
+            destination_id = operator.index(destination_id)
+        except TypeError:
+            raise TypeError(
+                f"Node ids must be integers, not {origin_id!r} and {destination_id!r}"
+            ) from None
+        if not hasattr(distance, "__float__"):
+            raise TypeError(f"distance must be a number, not {distance!r}")
+        if not isinstance(distance, (int, float)):
+            # A Decimal or a numpy number: the searches add floats to it
+            distance = float(distance)
+        check_node_id(origin_id, len(self._graph), "Origin node")
+        check_node_id(destination_id, len(self._graph), "Destination node")
+        if math.isnan(distance):
+            raise ValueError("distance must not be NaN")
         if origin_id == destination_id:
             return
-        self.__graph__[origin_id][destination_id] = distance
+        self._graph[origin_id][destination_id] = distance
         if symmetric:
-            self.__graph__[destination_id][origin_id] = distance
-        self.__inverse_graph__ = None
-        self._edit_counter = self.edit_count + 1
-        self.reset_cache()
+            self._graph[destination_id][origin_id] = distance
+        self._record_edit()
 
     def remove_node(
         self, symmetric_node: bool = False
@@ -649,20 +641,18 @@ class GraphModifiers:
 
         - `RuntimeError`: The graph has no node
         """
-        if len(self.__graph__) == 0:
+        if len(self._graph) == 0:
             raise RuntimeError("Graph is empty, cannot remove node")
-        node_id = len(self.__graph__) - 1
+        node_id = len(self._graph) - 1
         if symmetric_node:
-            for dest_id in self.__graph__[node_id].keys():
-                self.__graph__[dest_id].pop(node_id, None)
+            for dest_id in self._graph[node_id].keys():
+                self._graph[dest_id].pop(node_id, None)
         else:
-            for origin_dict in self.__graph__:
+            for origin_dict in self._graph:
                 if node_id in origin_dict:
                     origin_dict.pop(node_id)
-        removed_node = self.__graph__.pop()
-        self.__inverse_graph__ = None
-        self._edit_counter = self.edit_count + 1
-        self.reset_cache()
+        removed_node = self._graph.pop()
+        self._record_edit()
         return removed_node
 
     def remove_edge(
@@ -692,16 +682,17 @@ class GraphModifiers:
 
         Raises:
 
-        - `IndexError`: The origin id or the destination id is not in the graph
+        - `ValueError`: The origin id or the destination id is not in the graph
         """
-        if origin_id < 0 or origin_id >= len(self.__graph__):
-            raise IndexError("Origin node id is not in the graph")
-        if destination_id < 0 or destination_id >= len(self.__graph__):
-            raise IndexError("Destination node id is not in the graph")
-        if symmetric:
-            self.__graph__[destination_id].pop(origin_id, None)
-        res = self.__graph__[origin_id].pop(destination_id, None)
-        self.__inverse_graph__ = None
-        self._edit_counter = self.edit_count + 1
-        self.reset_cache()
+        check_node_id(origin_id, len(self._graph), "Origin node")
+        check_node_id(destination_id, len(self._graph), "Destination node")
+        reverse_weight = (
+            self._graph[destination_id].pop(origin_id, None)
+            if symmetric
+            else None
+        )
+        res = self._graph[origin_id].pop(destination_id, None)
+        # A removal of an edge that does not exist leaves the graph unchanged.
+        if res is not None or reverse_weight is not None:
+            self._record_edit()
         return res

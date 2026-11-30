@@ -1,0 +1,206 @@
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <utility>
+#include <vector>
+
+// build_graph_reduction builds the reduction of a graph: two smaller graphs that give the
+// same shortest lengths, for one metric or for several. Graph.reduce calls it with the
+// weights of the graph as its one metric.
+//
+// WHAT IT ANSWERS
+//   A reduction rule marks some nodes of a graph (edge_difference_graph_reducer.hpp,
+//   pass_through_graph_reducer.hpp). A marked node is a "reduced" node, and the other nodes
+//   are "kept" nodes. A "route" joins a node to a kept node, and every node between its two
+//   ends is reduced. A route has one weight for each metric: the sum of the weights of its
+//   edges. A route "dominates" another route between the same two nodes when its weight is
+//   not above the other's in any metric.
+//   build_graph_reduction returns, for each node and each kept node, every route that no
+//   other route dominates. Of several routes with the same weights, it returns one. With one
+//   metric, this is one shortest route for each pair of nodes.
+//   Example, used in every part: five nodes and six one-way edges, with two metrics, hours
+//   and kg. Nodes 0 and 1 are kept. Nodes 2, 3 and 4 are reduced.
+//     edge     hours  kg
+//     0 -> 2   0.5    2
+//     2 -> 1   0.5    3
+//     0 -> 3   1      1
+//     3 -> 1   1      2
+//     0 -> 4   1      2
+//     4 -> 1   2      2
+//   Three routes join node 0 to node 1: through node 2 (1 hour, 5 kg), through node 3
+//   (2 hours, 3 kg) and through node 4 (3 hours, 4 kg). The route through node 3 dominates
+//   the route through node 4. So the reduction holds two routes from node 0 to node 1.
+//
+// HOW THE DATA IS STORED
+//   A reduction (GraphReduction) holds flat arrays of a fixed type and a few numbers. It is
+//   never changed. A later change can write these arrays to a file and map the file, so an
+//   array holds node ids and edge ids only, and the reduction reads each array in place,
+//   through an owner that keeps the memory alive.
+//   - node_is_reduced (uint8, one for each node): 1 for a reduced node.
+//   - node_chain_ids (int32, one for each node): a "chain" is a group of reduced nodes
+//     joined by edges. The array gives the chain of a reduced node, and -1 for a kept node.
+//   - Two reduced graphs. An edge of the row of a node in reduced_graph stands for one route
+//     from this node to a kept node. An edge of the row of a node in reduced_inverse_graph
+//     stands for one route from a kept node to this node. Each has a row for every node, kept
+//     or reduced, in five kinds of arrays:
+//       node_first_edge_ids (int32, one for each node, and one more): the edges of the row
+//         of the node node_id have the ids node_first_edge_ids[node_id] to
+//         node_first_edge_ids[node_id + 1] - 1.
+//       edge_destination_node_ids (int32, by edge id): the kept node at the other end of
+//         the route.
+//       one array of weights for each metric (float64, by edge id). A graph reads the
+//         arrays that the metrics share, and the weights of its own metric.
+//       edge_nearest_hidden_node_ids (int32, by edge id): the "hidden nodes" of an edge are
+//         the reduced nodes of its route. The array gives the nearest hidden node of the
+//         edge: the hidden node of its route next to the node of its row, or -1 when the
+//         route is one edge of the graph.
+//       edge_next_expanded_edge_ids (int32, by edge id): the edge, in the row of the nearest
+//         hidden node, that stands for the rest of the route, or -1. The expansion of a path
+//         gives the nearest hidden node of an edge, then expands this edge next. The array is
+//         needed because a row can hold two edges to one kept node: the nearest hidden node
+//         alone does not say which of them the route follows. With one metric, a row holds
+//         one edge to each kept node, and this array is empty: the edge to expand next is
+//         the edge of the row of the nearest hidden node to the same kept node.
+//   - The order of a row: the ascending id of the kept node, then the ascending weights,
+//     metric after metric. This order does not depend on the build, so the C++ kernel and
+//     the pure-Python kernel give the same arrays, and a search finds an edge to a kept
+//     node with a binary search.
+//   - For each metric, the largest finite weight and the median finite weight of
+//     reduced_graph. The searches with buckets need them, and a graph that starts to read a
+//     reduction must not read every weight.
+//   Example: reduced_graph has the rows
+//     node_first_edge_ids           [0, 2, 2, 3, 4, 5]
+//     edge id                        0    1    2    3    4
+//     row of node                    0    0    2    3    4
+//     edge_destination_node_ids     [1,   1,   1,   1,   1]
+//     hours                         [1,   2,   0.5, 1,   2]
+//     kg                            [5,   3,   3,   2,   2]
+//     edge_nearest_hidden_node_ids  [2,   3,  -1,  -1,  -1]
+//     edge_next_expanded_edge_ids   [2,   3,  -1,  -1,  -1]
+//   Edge 1 is the route of 2 hours and 3 kg. Its nearest hidden node is node 3, and the edge
+//   that is expanded next is edge 3, which has no hidden node. So the route is 0, 3, 1.
+//
+// HOW A RUN GOES
+//   1. Number the chains: one search over the edges between reduced nodes.
+//   2. Build reduced_graph. One search starts at each kept node, in ascending id, and
+//      follows the edges backwards. It goes through reduced nodes and stops at kept nodes.
+//      A "label" is one route from a node to the kept node of the search, with its weights.
+//      The search takes the labels in the ascending order of their weights, metric after
+//      metric, then of the node id, then in the order in which it made them. It drops a
+//      label when a label taken before at the same node dominates it. Otherwise the label
+//      is "permanent": the row of its node gets one edge, and the search extends the label
+//      along each edge that enters a reduced node. With one metric this is Dijkstra's
+//      algorithm, and it has its own loop. This loop also accepts negative weights: a node
+//      that it takes again, with a smaller weight, keeps one edge, with the new weight and
+//      the new nearest hidden node. The loop throws NegativeCycleException when a search
+//      finds a cycle of negative length. Example: with one more edge from node 1 to node 3
+//      of -4 hours, the search from node 1 takes node 3 at 1 hour, by the edge from node 3
+//      to node 1. The new edge then gives node 1 the distance -3. Node 1 is the kept node
+//      of the search, at 0: the cycle 1, 3, 1 has the length -3.
+//   3. Build reduced_inverse_graph in the same way, with searches that follow the edges
+//      forwards.
+//   4. Sort the edges of each reduced graph by row with a counting sort, which keeps the
+//      order of the edges of one row. The searches ran in the order of the kept nodes, and
+//      each took its labels in the order of their weights: this is the order of a row.
+//   5. Compute the largest and the median finite weight of each metric.
+//   Example: the search from node 1 for reduced_graph, with (hours, kg).
+//     label taken        result
+//     node 1, (0, 0)     the start; makes node 2 (0.5, 3), node 3 (1, 2), node 4 (2, 2)
+//     node 2, (0.5, 3)   permanent: edge 2; makes node 0 (1, 5)
+//     node 3, (1, 2)     permanent: edge 3; makes node 0 (2, 3)
+//     node 0, (1, 5)     permanent: edge 0, through node 2; node 0 is kept, the label stops
+//     node 4, (2, 2)     permanent: edge 4; makes node 0 (3, 4)
+//     node 0, (2, 3)     permanent: edge 1, through node 3
+//     node 0, (3, 4)     dropped: the label (2, 3) dominates it
+//
+// WHY THE RESULT IS RIGHT
+//   - With several metrics, the weights must not be negative: the kernel refuses a negative
+//     weight. So a label that extends another one has weights not below it. The search takes
+//     the labels in ascending order, so a label taken later never dominates a permanent label
+//     of the same node, unless it has the same weights.
+//   - A dropped label loses nothing: each route that continues it is dominated by the same
+//     route after the label that dominates it, or has its weights.
+//   - A shortest route of one metric is never dominated, except by a route with the same
+//     weight in this metric. So a row holds a route with the smallest weight of each metric,
+//     and a search by one metric finds the lengths of the original graph. Example: by the
+//     hours, the best edge from node 0 to node 1 is edge 0, with 1 hour. By the kg, it is
+//     edge 1, with 3 kg.
+//   - With one metric and a negative weight, a search gives a node that it has taken a
+//     smaller distance only when the route of the node that improves it does not go through
+//     it. Otherwise this route and the improving edge are a cycle of negative length, and the
+//     search throws. So the nodes before each node always form a route with no node twice,
+//     each distance is at least the length of such a route, and the search ends. A search
+//     does not go through a kept node, so it does not see a cycle through two kept nodes: the
+//     cycle stays in the reduced graph, as it is in the original graph. It does not see a
+//     cycle that no search reaches either.
+//   - A weight is the sum of the weights of the edges of the route, added from the kept
+//     node of the search. The C++ kernel and the pure-Python kernel add in the same order,
+//     so they give the same weights to the last bit.
+//   - One search builds an edge with its weights, its nearest hidden node and the edge that
+//     is expanded next, so the three always describe the same route.
+
+// One of the two reduced graphs of a reduction. Each array is read in place.
+struct ReducedGraphArrays {
+    std::span<const int32_t> node_first_edge_ids;
+    std::span<const int32_t> edge_destination_node_ids;
+    std::span<const int32_t> edge_nearest_hidden_node_ids;
+    // Empty for a reduction of one metric
+    std::span<const int32_t> edge_next_expanded_edge_ids;
+    std::vector<std::span<const double>> weights_of_metrics;
+};
+
+// The reduction of a graph, for one metric or more. Several graphs can read one reduction:
+// each holds a shared pointer to it. `owner` keeps the memory of every array alive: the
+// arrays that the kernel allocated, or the buffers that the reduction was created from.
+struct GraphReduction {
+    std::shared_ptr<const void> owner;
+    int32_t node_count = 0;
+    int32_t kept_node_count = 0;
+    int32_t chain_count = 0;
+    std::span<const uint8_t> node_is_reduced;
+    std::span<const int32_t> node_chain_ids;
+    ReducedGraphArrays reduced_graph;
+    ReducedGraphArrays reduced_inverse_graph;
+    // For each metric, the largest and the median finite weight of reduced_graph, 0 when it
+    // has no finite weight
+    std::vector<double> largest_finite_weights;
+    std::vector<double> median_finite_weights;
+
+    // Throws std::invalid_argument when the lengths of the arrays do not agree. It reads no
+    // array: a reduction created from the buffers of a mapped file must cost no page.
+    void check_lengths() const;
+};
+
+// The edges of a graph by origin, with one array of weights for each metric, by edge id
+struct GraphEdgeArrays {
+    std::span<const int32_t> node_first_edge_ids;
+    std::span<const int32_t> edge_destination_node_ids;
+    std::vector<std::span<const double>> weights_of_metrics;
+};
+
+// The largest and the median finite weight of `weights`, 0 for each when no weight is finite.
+// The median is the weight in the middle of the sorted finite weights. The kernel computes the
+// two numbers of each metric of a reduction with this function, and GeoGraph computes them for
+// the weights of a weighted sum of these metrics.
+// Example: the finite weights 1, 2, 0.5, 1, 2 have the median 1, the third of 0.5, 1, 1, 2, 2.
+std::pair<double, double> find_largest_and_median_finite_weight(std::span<const double> weights);
+
+// Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a
+// reduced node. Infinity closes an edge. With one metric, a weight can be negative. Throws
+// std::invalid_argument for no metric, for an array of a wrong length, for an edge to a node
+// that is not in the graph, and for a negative weight with several metrics. Throws
+// NegativeCycleException (graph_utils.hpp) when a search meets a cycle of negative length. The
+// nodes of such a cycle are all reduced, or all reduced but one.
+std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
+                                                      std::span<const uint8_t> node_is_reduced);
+
+// The same for a caller that already holds the inverse edges: the edges of `edges` reversed,
+// by destination, in the order of their edge ids. The arrays are not checked.
+// `free_inverse_edges` is called when the kernel has read the inverse edges for the last
+// time, so that the caller can free them before the kernel allocates the second reduced graph.
+std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
+                                                      const GraphEdgeArrays& inverse_edges,
+                                                      std::span<const uint8_t> node_is_reduced,
+                                                      const std::function<void()>& free_inverse_edges);

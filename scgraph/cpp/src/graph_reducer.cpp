@@ -1,354 +1,118 @@
-#include <queue>
 #include <functional>
 #include <algorithm>
-#include <cmath>
-#include <tuple>
+#include <stdexcept>
 #include "graph_reducer.hpp"
+#include "edge_difference_graph_reducer.hpp"
+#include "pass_through_graph_reducer.hpp"
 #include "contraction_hierarchies.hpp"
 #include "transit_node_routing.hpp"
 
-void GraphReducer::reset_cache() {
-    GraphUtils::reset_cache();
-    has_reduced_graph = false;
-    is_reduced.clear();
-    reduced_node_chain_ids.clear();
-    reduced_graph.clear();
-    reduced_graph_connections.clear();
-    reduced_inverse_graph.clear();
-    reduced_inverse_graph_connections.clear();
-    reduced_max_edge_weight = 0.0;
+namespace {
+
+using MarkNodesFunction = std::vector<uint8_t> (*)(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);
+
+// The rows of a reduced graph as dictionaries. Of several edges to one kept node, a
+// dictionary keeps the smallest weight.
+std::vector<std::unordered_map<int, double>> rows_to_dictionaries(const CsrGraph& rows) {
+    std::vector<std::unordered_map<int, double>> result(rows.size());
+    for (int node_id = 0; node_id < rows.size(); ++node_id) {
+        for (const auto& [kept_node_id, weight] : rows[node_id]) {
+            const auto [entry, is_new] = result[node_id].try_emplace(kept_node_id, weight);
+            if (!is_new && weight < entry->second) {
+                entry->second = weight;
+            }
+        }
+    }
+    return result;
 }
 
-void GraphReducer::reduce(int iterations) {
+// The function of the reduction rule `reduction_rule`, which marks the nodes to reduce. Throws
+// std::invalid_argument for a count of iterations below -1 or an unknown reduction rule.
+MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& reduction_rule) {
+    if (iterations < -1) {
+        throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
+    }
+    if (reduction_rule == "edge_difference") {
+        return mark_edge_difference_nodes;
+    }
+    if (reduction_rule != "pass_through") {
+        throw std::invalid_argument("reduction_rule must be 'edge_difference' or 'pass_through', not '" + reduction_rule + "'");
+    }
+    return mark_pass_through_nodes;
+}
+
+}  // namespace
+
+void GraphReducer::reset_cache() {
+    GraphUtils::reset_cache();
+    // A search on a reduced graph does not read the inverse graph. A search that needs it builds
+    // it again (ensure_inverse_graph).
+    inverse_graph.clear();
+    inverse_graph_computed = false;
+    has_reduced_graph = false;
+    reduction_.reset();
+    reduction_metric_id_ = 0;
+    is_reduced = {};
+    reduced_node_chain_ids = {};
+    reduced_graph.clear();
+    reduced_inverse_graph.clear();
+    reduced_max_edge_weight = 0.0;
+    reduced_median_edge_weight = 0.0;
+}
+
+void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id) {
+    if (!reduction || reduction->node_count != this->graph().size()) {
+        throw std::invalid_argument("the reduction must be the reduction of a graph with the same count of nodes");
+    }
+    if (metric_id < 0 || static_cast<size_t>(metric_id) >= reduction->largest_finite_weights.size()) {
+        throw std::invalid_argument("the reduction has no metric " + std::to_string(metric_id));
+    }
+    this->reset_cache();
+    // Each CsrGraph reads the arrays of the reduction in place, and holds the reduction as the
+    // owner of these arrays
+    const auto view = [&reduction, metric_id](const ReducedGraphArrays& arrays) {
+        return CsrGraph(reduction, arrays.node_first_edge_ids.data(), arrays.edge_destination_node_ids.data(),
+                        arrays.weights_of_metrics[metric_id].data(), reduction->node_count,
+                        static_cast<int64_t>(arrays.edge_destination_node_ids.size()));
+    };
+    reduced_graph = view(reduction->reduced_graph);
+    reduced_inverse_graph = view(reduction->reduced_inverse_graph);
+    is_reduced = reduction->node_is_reduced;
+    reduced_node_chain_ids = reduction->node_chain_ids;
+    reduced_max_edge_weight = reduction->largest_finite_weights[metric_id];
+    reduced_median_edge_weight = reduction->median_finite_weights[metric_id];
+    reduction_metric_id_ = metric_id;
+    reduction_ = std::move(reduction);
+    has_reduced_graph = true;
+}
+
+std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std::string& reduction_rule) {
+    const MarkNodesFunction mark_nodes = find_mark_nodes_function(iterations, reduction_rule);
+    this->ensure_inverse_graph();
+    return mark_nodes(this->graph(), inverse_graph, iterations);
+}
+
+void GraphReducer::reduce(int iterations, const std::string& reduction_rule) {
+    const MarkNodesFunction mark_nodes = find_mark_nodes_function(iterations, reduction_rule);
     this->reset_cache();
     if (iterations == 0) {
         return;
     }
     this->ensure_inverse_graph();
-    const CsrGraph& graph = this->graph();
+    reduce_with(build_reduction_from_marks(mark_nodes(this->graph(), inverse_graph, iterations)), 0);
+}
 
-    size_t n = graph.size();
-    is_reduced.assign(n, false);
-
-    int current_iter = 0;
-    // Nodes to examine in later passes (never read with one pass)
-    std::vector<char> dirty;
-    while (true) {
-        size_t newly_reduced_count = 0;
-        if (current_iter == 0) {
-            for (size_t u = 0; u < n; ++u) {
-                // Count outflows excluding self-loop
-                size_t outflows_len = 0;
-                for (const auto& edge : graph[u]) {
-                    if (edge.destination_id != (int)u) {
-                        outflows_len++;
-                    }
-                }
-
-                size_t inflows_len = 0;
-                for (const auto& edge : inverse_graph[u]) {
-                    if (edge.destination_id != (int)u) {
-                        inflows_len++;
-                    }
-                }
-
-                if (outflows_len == 1) {
-                    if (inflows_len >= 1) {
-                        is_reduced[u] = true;
-                        newly_reduced_count++;
-                    }
-                } else if (outflows_len == 2) {
-                    if (inflows_len > 0) {
-                        // Get set of outflows and inflows
-                        std::set<int> outflows;
-                        for (const auto& edge : graph[u]) {
-                            if (edge.destination_id != (int)u) {
-                                outflows.insert(edge.destination_id);
-                            }
-                        }
-                        bool subset = true;
-                        for (const auto& edge : inverse_graph[u]) {
-                            if (edge.destination_id != (int)u) {
-                                if (outflows.find(edge.destination_id) == outflows.end()) {
-                                    subset = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if (subset) {
-                            is_reduced[u] = true;
-                            newly_reduced_count++;
-                        }
-                    }
-                }
-            }
-            // Later passes can only change nodes next to a reduced node
-            if (iterations != 1) {
-                dirty.assign(n, 0);
-                for (size_t u = 0; u < n; ++u) {
-                    if (!is_reduced[u]) {
-                        continue;
-                    }
-                    for (const Row& adjacency : {graph[u], inverse_graph[u]}) {
-                        for (const auto& edge : adjacency) {
-                            int v = edge.destination_id;
-                            if (v >= 0 && v < (int)n && !is_reduced[v]) {
-                                dirty[v] = 1;
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            // Subsequent iterations: identify pass-through nodes on current reduced topology
-            // Reducing u changes the flows of its own outflows and inflows
-            // only, so only those are marked dirty: those after u are
-            // examined in this pass, the others in the next one. The scan
-            // keeps the increasing order of a scan of every node, so the
-            // result is the same.
-            // A node is visited in the current search iff visited[node] == stamp
-            std::vector<size_t> visited(n, 0);
-            size_t stamp = 0;
-            for (size_t u = 0; u < n; ++u) {
-                if (!dirty[u] || is_reduced[u]) {
-                    continue;
-                }
-                dirty[u] = 0;
-
-                // Outflows from u through is_reduced nodes
-                std::set<int> outflows;
-                {
-                    std::vector<int> q = {(int)u};
-                    visited[u] = ++stamp;
-                    while (!q.empty()) {
-                        int curr = q.back();
-                        q.pop_back();
-                        if (curr != (int)u && !is_reduced[curr]) {
-                            outflows.insert(curr);
-                            continue;
-                        }
-                        for (const auto& edge : graph[curr]) {
-                            int v = edge.destination_id;
-                            if (v >= 0 && v < (int)n && visited[v] != stamp) {
-                                visited[v] = stamp;
-                                q.push_back(v);
-                            }
-                        }
-                    }
-                }
-
-                // Inflows to u through is_reduced nodes
-                std::set<int> inflows;
-                {
-                    std::vector<int> q = {(int)u};
-                    visited[u] = ++stamp;
-                    while (!q.empty()) {
-                        int curr = q.back();
-                        q.pop_back();
-                        if (curr != (int)u && !is_reduced[curr]) {
-                            inflows.insert(curr);
-                            continue;
-                        }
-                        for (const auto& edge : inverse_graph[curr]) {
-                            int v = edge.destination_id;
-                            if (v >= 0 && v < (int)n && visited[v] != stamp) {
-                                visited[v] = stamp;
-                                q.push_back(v);
-                            }
-                        }
-                    }
-                }
-
-                size_t outflows_len = outflows.size();
-                size_t inflows_len = inflows.size();
-
-                if (outflows_len == 1) {
-                    if (inflows_len >= 1) {
-                        is_reduced[u] = true;
-                        newly_reduced_count++;
-                    }
-                } else if (outflows_len == 2) {
-                    if (inflows_len > 0) {
-                        bool subset = true;
-                        for (int in_v : inflows) {
-                            if (outflows.find(in_v) == outflows.end()) {
-                                subset = false;
-                                break;
-                            }
-                        }
-                        if (subset) {
-                            is_reduced[u] = true;
-                            newly_reduced_count++;
-                        }
-                    }
-                }
-                if (is_reduced[u]) {
-                    for (const std::set<int>* flows : {&outflows, &inflows}) {
-                        for (int w : *flows) {
-                            dirty[w] = 1;
-                        }
-                    }
-                }
-            }
-        }
-
-        current_iter++;
-        if (newly_reduced_count == 0) {
-            break;
-        }
-        if (iterations != -1 && current_iter >= iterations) {
-            break;
-        }
-    }
-
-    // Assign chain IDs to connected components of reduced nodes
-    reduced_node_chain_ids.assign(n, -1);
-    int current_chain_id = 0;
-    for (size_t u = 0; u < n; ++u) {
-        if (is_reduced[u] && reduced_node_chain_ids[u] == -1) {
-            std::vector<int> q = {(int)u};
-            reduced_node_chain_ids[u] = current_chain_id;
-            while (!q.empty()) {
-                int curr = q.back();
-                q.pop_back();
-                for (const auto& edge : graph[curr]) {
-                    int v = edge.destination_id;
-                    if (v != curr && v >= 0 && v < (int)n && is_reduced[v] && reduced_node_chain_ids[v] == -1) {
-                        reduced_node_chain_ids[v] = current_chain_id;
-                        q.push_back(v);
-                    }
-                }
-                for (const auto& edge : inverse_graph[curr]) {
-                    int v = edge.destination_id;
-                    if (v != curr && v >= 0 && v < (int)n && is_reduced[v] && reduced_node_chain_ids[v] == -1) {
-                        reduced_node_chain_ids[v] = current_chain_id;
-                        q.push_back(v);
-                    }
-                }
-            }
-            current_chain_id++;
-        }
-    }
-
-    // 3. Search from each non-reduced node A through reduced nodes: it gives the
-    // reduced_graph edges A -> B to non-reduced nodes B, and the
-    // reduced_inverse_graph edges A -> B into reduced nodes B (whose own searches
-    // would cost O(L) each on a chain of L nodes). Hidden nodes are stored as
-    // pointers from these searches (see hidden_nodes).
-    // Built as rows, then packed (end of step 4)
-    std::vector<std::vector<std::pair<int, double>>> reduced_graph(n);
-    std::vector<std::vector<std::pair<int, double>>> reduced_inverse_graph(n);
-    reduced_inverse_graph_connections.assign(n, std::vector<std::pair<int, int>>());
-
-    // Search state shared by the local searches of steps 3-4:
-    // best_dist[v] and predecessor[v] belong to the current search iff seen[v] == stamp
-    std::vector<double> best_dist(n);
-    std::vector<int> predecessor(n);
-    std::vector<size_t> seen(n, 0);
-    size_t stamp = 0;
-    using PQElement = std::pair<double, int>;
-    std::priority_queue<PQElement, std::vector<PQElement>, std::greater<PQElement>> open_leaves;
-
-    for (size_t A = 0; A < n; ++A) {
-        if (is_reduced[A]) {
-            continue;
-        }
-        seen[A] = ++stamp;
-        best_dist[A] = 0.0;
-        open_leaves.push({0.0, (int)A});
-
-        while (!open_leaves.empty()) {
-            auto [dist, u] = open_leaves.top();
-            open_leaves.pop();
-
-            if (dist > best_dist[u]) {
-                continue;
-            }
-
-            if (u != (int)A) {
-                if (predecessor[u] != (int)A) {
-                    reduced_inverse_graph_connections[u].push_back({(int)A, predecessor[u]});
-                }
-                if (is_reduced[u]) {
-                    reduced_inverse_graph[u].push_back({(int)A, dist});
-                } else {
-                    // Boundary non-reduced node. Record connection.
-                    reduced_graph[A].push_back({u, dist});
-                    continue;
-                }
-            }
-
-            for (const auto& edge : graph[u]) {
-                int v = edge.destination_id;
-                double w = edge.weight;
-                double new_dist = dist + w;
-                if (seen[v] != stamp || new_dist < best_dist[v]) {
-                    seen[v] = stamp;
-                    best_dist[v] = new_dist;
-                    predecessor[v] = u;
-                    open_leaves.push({new_dist, v});
-                }
-            }
-        }
-    }
-
-    // 4. Inverse search into each non-reduced node B: it gives the
-    // reduced_inverse_graph edges A -> B from non-reduced nodes A, and the
-    // reduced_graph edges A -> B from reduced nodes A.
-    reduced_graph_connections.assign(n, std::vector<std::pair<int, int>>());
-
-    for (size_t B = 0; B < n; ++B) {
-        if (is_reduced[B]) {
-            continue;
-        }
-        seen[B] = ++stamp;
-        best_dist[B] = 0.0;
-        open_leaves.push({0.0, (int)B});
-
-        while (!open_leaves.empty()) {
-            auto [dist, u] = open_leaves.top();
-            open_leaves.pop();
-
-            if (dist > best_dist[u]) {
-                continue;
-            }
-
-            if (u != (int)B) {
-                if (predecessor[u] != (int)B) {
-                    reduced_graph_connections[u].push_back({(int)B, predecessor[u]});
-                }
-                if (is_reduced[u]) {
-                    reduced_graph[u].push_back({(int)B, dist});
-                } else {
-                    // Boundary non-reduced node reaching B.
-                    reduced_inverse_graph[B].push_back({u, dist});
-                    continue;
-                }
-            }
-
-            for (const auto& edge : inverse_graph[u]) {
-                int v = edge.destination_id;
-                double w = edge.weight;
-                double new_dist = dist + w;
-                if (seen[v] != stamp || new_dist < best_dist[v]) {
-                    seen[v] = stamp;
-                    best_dist[v] = new_dist;
-                    predecessor[v] = u;
-                    open_leaves.push({new_dist, v});
-                }
-            }
-        }
-    }
-
-    this->reduced_graph = CsrGraph(reduced_graph);
-    this->reduced_inverse_graph = CsrGraph(reduced_inverse_graph);
-    has_reduced_graph = true;
-    // The maximum reads the finite weights only, as GraphUtils::get_max_edge_weight does
-    for (double weight : this->reduced_graph.all_weights()) {
-        if (std::isfinite(weight) && weight > reduced_max_edge_weight) {
-            reduced_max_edge_weight = weight;
-        }
-    }
+std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::span<const uint8_t> node_is_reduced) {
+    this->ensure_inverse_graph();
+    const auto view = [](const CsrGraph& rows) {
+        return GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}};
+    };
+    // A search on the reduced graphs does not read the inverse graph, so the kernel frees it
+    // when it has read it. A search that needs it builds it again (ensure_inverse_graph).
+    return build_graph_reduction(view(this->graph()), view(inverse_graph), node_is_reduced, [this] {
+        inverse_graph.clear();
+        inverse_graph_computed = false;
+    });
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {
@@ -372,24 +136,45 @@ std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {
     return new_path;
 }
 
-std::vector<int> GraphReducer::hidden_nodes(int node, int root, bool inverse) const {
-    // Follow the pointers toward root: they come from one shortest path tree
-    const auto& pointers = inverse ? reduced_inverse_graph_connections : reduced_graph_connections;
-    std::vector<int> path;
-    if (node < 0 || node >= (int)pointers.size()) {
-        return path;
+int32_t GraphReducer::find_reduced_edge(int node_id, int kept_node_id, bool inverse) const {
+    const CsrGraph& rows = inverse ? reduced_inverse_graph : reduced_graph;
+    if (node_id < 0 || node_id >= rows.size()) {
+        return -1;
     }
-    bool found = true;
-    while (found) {
-        found = false;
-        for (const auto& [pointer_root, next] : pointers[node]) {
-            if (pointer_root == root) {
-                node = next;
-                path.push_back(node);
-                found = true;
-                break;
-            }
+    const auto node_first_edge_ids = rows.all_node_first_edge_ids();
+    const auto edge_destination_node_ids = rows.all_edge_destination_node_ids();
+    const auto weights = rows.all_weights();
+    // The edges of a row are sorted by their kept node
+    const auto row_end = edge_destination_node_ids.begin() + node_first_edge_ids[node_id + 1];
+    const auto first_edge =
+        std::lower_bound(edge_destination_node_ids.begin() + node_first_edge_ids[node_id], row_end, kept_node_id);
+    if (first_edge == row_end || *first_edge != kept_node_id) {
+        return -1;
+    }
+    int32_t best_edge_id = static_cast<int32_t>(first_edge - edge_destination_node_ids.begin());
+    for (int32_t edge_id = best_edge_id + 1;
+         edge_id < node_first_edge_ids[node_id + 1] && edge_destination_node_ids[edge_id] == kept_node_id; ++edge_id) {
+        if (weights[edge_id] < weights[best_edge_id]) {
+            best_edge_id = edge_id;
         }
+    }
+    return best_edge_id;
+}
+
+std::vector<int> GraphReducer::hidden_nodes_of_edge(int32_t edge_id, bool inverse) const {
+    const ReducedGraphArrays& arrays = inverse ? reduction_->reduced_inverse_graph : reduction_->reduced_graph;
+    const int32_t kept_node_id = arrays.edge_destination_node_ids[edge_id];
+    std::vector<int> path;
+    while (true) {
+        const int32_t hidden_node_id = arrays.edge_nearest_hidden_node_ids[edge_id];
+        if (hidden_node_id == -1) {
+            break;
+        }
+        path.push_back(hidden_node_id);
+        // A reduction of one metric has no array of the next edges: the row of the hidden node
+        // has one edge to the kept node
+        edge_id = arrays.edge_next_expanded_edge_ids.empty() ? find_reduced_edge(hidden_node_id, kept_node_id, inverse)
+                                                    : arrays.edge_next_expanded_edge_ids[edge_id];
     }
     if (inverse) {
         std::reverse(path.begin(), path.end());
@@ -397,30 +182,17 @@ std::vector<int> GraphReducer::hidden_nodes(int node, int root, bool inverse) co
     return path;
 }
 
+std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool inverse) const {
+    const int32_t edge_id = find_reduced_edge(node_id, kept_node_id, inverse);
+    return edge_id == -1 ? std::vector<int>() : hidden_nodes_of_edge(edge_id, inverse);
+}
+
 std::vector<std::unordered_map<int, double>> GraphReducer::get_reduced_graph() const {
-    std::vector<std::unordered_map<int, double>> result;
-    result.reserve(reduced_graph.size());
-    for (size_t i = 0; i < reduced_graph.size(); ++i) {
-        std::unordered_map<int, double> adj;
-        for (const auto& [v, w] : reduced_graph[i]) {
-            adj[v] = w;
-        }
-        result.push_back(std::move(adj));
-    }
-    return result;
+    return rows_to_dictionaries(reduced_graph);
 }
 
 std::vector<std::unordered_map<int, double>> GraphReducer::get_reduced_inverse_graph() const {
-    std::vector<std::unordered_map<int, double>> result;
-    result.reserve(reduced_inverse_graph.size());
-    for (size_t i = 0; i < reduced_inverse_graph.size(); ++i) {
-        std::unordered_map<int, double> adj;
-        for (const auto& [v, w] : reduced_inverse_graph[i]) {
-            adj[v] = w;
-        }
-        result.push_back(std::move(adj));
-    }
-    return result;
+    return rows_to_dictionaries(reduced_inverse_graph);
 }
 
 bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::optional<NodeIdVariant>& destination_id) const {
@@ -472,8 +244,7 @@ std::shared_ptr<TNRGraph> GraphReducer::create_tnr_graph(int num_transit_nodes, 
     if (has_reduced_graph) {
         // Transit nodes are the last contracted, and reduced nodes are contracted
         // first: no more transit nodes than nodes left
-        int kept = (int)std::count(is_reduced.begin(), is_reduced.end(), false);
-        int n_transit = std::min(num_transit_nodes, std::max(1, kept));
+        int n_transit = std::min(num_transit_nodes, std::max(1, reduction_->kept_node_count));
         return std::make_shared<TNRGraph>(get_reduced_graph(), settled_limit, n_transit, wrap_heuristic(heuristic_fn), get_reduced_inverse_graph());
     }
     return std::make_shared<TNRGraph>(get_graph(), settled_limit, num_transit_nodes, heuristic_fn);

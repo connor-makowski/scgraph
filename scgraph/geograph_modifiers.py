@@ -12,6 +12,7 @@ from scgraph import array_views
 from copy import deepcopy
 from typing import TYPE_CHECKING
 from scgraph import Graph
+from scgraph.graph_utils import check_node_id
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph.geograph import GeoGraph
@@ -43,6 +44,11 @@ class GeoGraphModifiers:
 
         - `symmetric`: Whether to add the edge in both directions
         - `edge_class`: The name of the class of the new edge, a name of `classes`; an unknown name raises a ValueError. With None, the edge has no class: a metric made from weights per km gives it the weight of an off-graph leg (see `create_metric`)
+
+        Raises:
+
+        - `TypeError`: A node id is not an integer, or the distance is not a number
+        - `ValueError`: The origin id or the destination id is not in the geograph, the distance is NaN, or `edge_class` is not a name of `classes`
         """
         self._edge_classes.check_class(edge_class)
         self.graph_object.add_edge(
@@ -87,6 +93,7 @@ class GeoGraphModifiers:
             symmetric_node=symmetric_node
         )
         self.nodes.pop()
+        self.external_node_ids.forget_removed_nodes()
         self._edge_classes.forget_node(len(self.nodes))
         self._remove_metrics()
         del self.node_mode_ids[len(self.nodes) :]
@@ -277,7 +284,7 @@ class GeoGraphModifiers:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `temp_node`
             - Type: bool
-            - What: If True, the node is considered temporary and will not be used to increase the __original_graph_length__ value
+            - What: If True, the node is considered temporary and will not be used to increase the _original_graph_length value
             - Default: False
         - `node_mode`
             - Type: str | None
@@ -312,17 +319,7 @@ class GeoGraphModifiers:
         if auto_edge:
             if not (circuity >= 1):
                 raise ValueError("Circuity must be greater than or equal to 1")
-            if node_addition_type not in [
-                "quadrant",
-                "all",
-                "closest",
-                "kdclosest",
-                "kdquadrant",
-            ]:
-                raise ValueError(
-                    f"Invalid node addition type provided ({node_addition_type}), valid options are: ['kdclosest', 'closest', 'kdquadrant', 'quadrant', 'all']"
-                )
-            node_addition_type = self.__get_node_addition_type__(
+            node_addition_type = self._get_node_addition_type(
                 node_addition_type
             )
             if not (isinstance(lat_lon_bound, (int, float))):
@@ -332,7 +329,7 @@ class GeoGraphModifiers:
             # Get the distances to all relevant nodes
             node_dict = connect_to_nodes_of_junctions(
                 self,
-                self.__get_node_distances__(
+                self._get_node_distances(
                     node=node,
                     circuity=circuity,
                     node_addition_type=node_addition_type,
@@ -344,7 +341,7 @@ class GeoGraphModifiers:
             node_dict = {}
 
         if not temp_node:
-            self.__original_graph_length__ += 1
+            self._original_graph_length += 1
 
         node_mode_id = self._get_node_mode_id(
             node_mode
@@ -389,7 +386,13 @@ class GeoGraphModifiers:
         - Assumes that this node has symmetric flows
             - EG: If node A has a distance of 10 to node B, then node B has a distance of 10 to node A
         - As each edit of the network, it removes the metrics other than `length` (see `add_edge`)
+        - Raises a ValueError when the last node was not added by `add_coord_node`: the geograph had it at its creation or its load
         """
+        if not self.external_node_ids.has_added_nodes():
+            raise ValueError(
+                "remove_coord_node removes a node that add_coord_node added: "
+                "this geograph has no such node"
+            )
         self.remove_node(symmetric_node=True)
 
     def add_haversine_edge(
@@ -426,10 +429,8 @@ class GeoGraphModifiers:
             - What: The name of the class of the new edge (see `add_edge`)
             - Default: None (no class: a metric made from weights per km gives the new edge the weight of an off-graph leg)
         """
-        if not (origin_idx < len(self.graph_object.graph)):
-            raise ValueError("Origin node does not exist")
-        if not (destination_idx < len(self.graph_object.graph)):
-            raise ValueError("Destination node does not exist")
+        check_node_id(origin_idx, len(self.nodes), "Origin node")
+        check_node_id(destination_idx, len(self.nodes), "Destination node")
         self.add_edge(
             origin_id=origin_idx,
             destination_id=destination_idx,
@@ -555,9 +556,12 @@ class GeoGraphModifiers:
         # The other graph's nodes keep their ids, its negative ids moved below this
         # graph's (connection nodes have negative ids of this graph)
         external_node_ids = self.external_node_ids.take(range(graph_length))
-        floor = min(0, min(external_node_ids, default=0))
+        # The id -1 of the other graph becomes the first added id of this graph
+        first_added_id = array_views.ExternalNodeIds.get_first_added_id(
+            min(external_node_ids, default=0)
+        )
         external_node_ids.extend(
-            i if i >= 0 else i + floor
+            i if i >= 0 else first_added_id + 1 + i
             for i in other_geograph.external_node_ids.take(
                 range(original_other_graph_length)
             )

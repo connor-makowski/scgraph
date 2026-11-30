@@ -8,6 +8,8 @@ import pytest
 from scgraph import GeoGraph, PathNotFoundError
 from scgraph.graph import Graph as PythonGraph
 
+from helpers import great_circle_km
+
 # The network of these tests joins two towns on the equator, 0.7 degree of
 # longitude apart. A line of the drawing is one edge each way, with its km.
 #
@@ -88,12 +90,14 @@ KM_OF_EACH_EDGE = {
 # 240 km/h and a ship sails at 30 km/h. A lorry needs 4 minutes for 1 km of
 # an off-graph leg: the straight line between a query point and its node.
 # Each weight per km is exact in binary, so that an expected weight is exact.
-MINUTES_PER_KM = {"road": 2.0, "rail": 0.25, "sea": 2.0, "off_graph": 4.0}
+MINUTES_PER_KM = {"road": 2.0, "rail": 0.25, "sea": 2.0}
 CLASS_MINUTES_PER_KM = {"primary": 1.5, "motorway": 0.5}
-# The two dicts are the arguments of `create_metric`.
+# The two dicts and the weight per km of an off-graph leg are the arguments of
+# `create_metric`.
 MINUTES = {
     "weight_per_km": MINUTES_PER_KM,
     "class_weight_per_km": CLASS_MINUTES_PER_KM,
+    "off_graph_weight_per_km": 4.0,
 }
 # The weight per km that MINUTES gives to each class: the weight of a class
 # replaces the weight of its edge mode.
@@ -329,7 +333,7 @@ def test_reading_a_node_mode_a_class_a_node_or_an_edge_that_the_network_does_not
 def test_the_other_edges_keep_their_classes_when_the_graph_object_removes_an_edge(
     network,
 ):
-    # The motorway is the second edge of each town: the next edges change ids.
+    # The edges after the motorway change ids.
     network.graph_object.remove_edge(WEST_TOWN, EAST_TOWN, symmetric=True)
 
     assert _get_class_of_each_edge(network) == {
@@ -650,7 +654,9 @@ def test_a_closed_class_closes_an_edge_of_zero_km(network):
     network.add_edge(WEST_TOWN, PORT, 0.0, edge_class="open_sea")
 
     network.create_metric(
-        "minutes", weight_per_km={**MINUTES_PER_KM, "sea": None}
+        "minutes",
+        weight_per_km={**MINUTES_PER_KM, "sea": None},
+        off_graph_weight_per_km=4.0,
     )
 
     # Infinity times 0 km is not a number: the weight of the edge is infinity.
@@ -661,9 +667,12 @@ def test_a_closed_class_closes_an_edge_of_zero_km(network):
 def test_a_geograph_without_classes_takes_one_weight_per_km_for_every_edge(
     geograph_without_classes,
 ):
-    geograph_without_classes.create_metric("minutes", weight_per_km=2.0)
+    geograph_without_classes.create_metric(
+        "minutes", weight_per_km=2.0, off_graph_weight_per_km=3.0
+    )
 
-    # The one edge of 2.5 km has no class and no edge mode.
+    # The one edge of 2.5 km has no class and no edge mode. The weight of the
+    # off-graph legs does not change its weight per km.
     assert geograph_without_classes.get_edges() == [
         {
             "origin_id": 0,
@@ -676,11 +685,62 @@ def test_a_geograph_without_classes_takes_one_weight_per_km_for_every_edge(
     ]
 
 
+# The query starts 0.09 degree east of the east node, so its route has an
+# off-graph leg. The weight of that leg depends on the units of the geograph.
+def test_a_route_after_a_change_of_units_has_the_length_of_a_geograph_made_in_them():
+    def make_geograph(geograph_units):
+        return GeoGraph(
+            graph=[{1: 1.0}, {0: 1.0}],
+            nodes=[[0.0, 0.0], [0.0, 0.01]],
+            geograph_units=geograph_units,
+        )
+
+    query = {
+        "origin_node": {"latitude": 0, "longitude": 0.1},
+        "destination_node": {"latitude": 0, "longitude": 0.01},
+    }
+    changed = make_geograph("km")
+    changed.get_shortest_path(**query)
+    changed.geograph_units = "mi"
+
+    expected = make_geograph("mi").get_shortest_path(**query)["length"]
+
+    assert changed.get_shortest_path(**query)["length"] == expected
+
+
+# Nodes 0, 1 and 2 lie on the equator at the longitudes 0, 1 and 2 degrees. The
+# road from 0 to 2 is 300 km long. The way through node 1 is shorter: two
+# edges that each have the distance of their ends. An A* search that
+# overestimates the remaining length takes the road of 300 km.
+@pytest.mark.parametrize("heuristic_name", ["haversine", "cheap_ruler"])
+def test_an_a_star_search_by_length_finds_the_shortest_path(heuristic_name):
+    one_degree_km = great_circle_km([0, 0], [0, 1])
+    geograph = GeoGraph(
+        graph=[
+            {1: one_degree_km, 2: 300},
+            {0: one_degree_km, 2: one_degree_km},
+            {},
+        ],
+        nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]],
+    )
+
+    route = geograph.get_shortest_path(
+        origin_node={"latitude": 0, "longitude": 0},
+        destination_node={"latitude": 0, "longitude": 2},
+        node_addition_type="closest",
+        destination_node_addition_type="closest",
+        algorithm_fn="a_star",
+        algorithm_kwargs={"heuristic_fn": getattr(geograph, heuristic_name)},
+    )
+
+    assert route["length"] == pytest.approx(2 * one_degree_km)
+
+
 def test_metrics_lists_the_row_of_each_metric_after_the_length(network):
     network.create_metric(
         "minutes",
         weight_per_km=3.0,
-        unit="min",
+        units="min",
         description="Three minutes per km.",
     )
     network.create_metric("cost", weighted_sum_of={"minutes": 2, "length": 0.5})
@@ -697,10 +757,10 @@ def test_metrics_lists_the_row_of_each_metric_after_the_length(network):
         "create_metric(edge_weight_fn=_get_toll, off_graph_weight_per_km=0.25)"
     )
     assert network.metrics == [
-        {"name": "length", "unit": "km"},
+        {"name": "length", "units": "km"},
         {
             "name": "minutes",
-            "unit": "min",
+            "units": "min",
             "description": "Three minutes per km.",
             "off_graph_weight_per_km": 3.0,
         },
@@ -715,6 +775,28 @@ def test_metrics_lists_the_row_of_each_metric_after_the_length(network):
             "off_graph_weight_per_km": 0.25,
         },
     ]
+
+
+# A number of weights per km and a weighted sum give the weight of 1 km of an
+# off-graph leg themselves (see the test above). `off_graph_weight_per_km`
+# replaces this weight.
+WAYS_THAT_GIVE_AN_OFF_GRAPH_WEIGHT = {
+    "a number of weights per km": {"weight_per_km": 3.0},
+    "a weighted sum": {"weighted_sum_of": {"length": 2}},
+}
+
+
+@pytest.mark.parametrize(
+    "way",
+    WAYS_THAT_GIVE_AN_OFF_GRAPH_WEIGHT.values(),
+    ids=WAYS_THAT_GIVE_AN_OFF_GRAPH_WEIGHT,
+)
+def test_off_graph_weight_per_km_gives_the_weight_of_an_off_graph_km(
+    network, way
+):
+    network.create_metric("fare", **way, off_graph_weight_per_km=0.75)
+
+    assert network.metrics[-1]["off_graph_weight_per_km"] == 0.75
 
 
 def _get_cost(edge):
@@ -761,8 +843,8 @@ def test_an_edge_without_a_class_has_the_weight_per_km_of_an_off_graph_leg(
 
     network.create_metric("minutes", **MINUTES)
 
-    # The new road has no class, so it takes the weight per km `off_graph`:
-    # 80 km × 4 minutes = 320 minutes.
+    # The new road has no class, so it takes the weight per km of an
+    # off-graph leg: 80 km × 4 minutes = 320 minutes.
     weights = _get_weight_of_each_edge(network, "minutes")
     assert weights[WEST_TOWN, PORT] == 320.0
 
@@ -781,16 +863,18 @@ REFUSED_METRICS = {
     # weight per km that the network needs: the error names it. The network has
     # no class and no edge mode `canal`, no node of a node mode `airport`, and
     # no edge from the junction to the port.
-    "no weight per km for off_graph": (
-        {"weight_per_km": {"road": 2.0, "rail": 0.25, "sea": 2.0}},
-        "off_graph",
-    ),
     "no weight per km for a class that has edges": (
-        {"weight_per_km": {"road": 2.0, "rail": 0.25, "off_graph": 4.0}},
+        {
+            "weight_per_km": {"road": 2.0, "rail": 0.25},
+            "off_graph_weight_per_km": 4.0,
+        },
         "open_sea",
     ),
     "a weight per km for an edge mode that the network does not have": (
-        {"weight_per_km": {**MINUTES_PER_KM, "canal": 2.0}},
+        {
+            "weight_per_km": {**MINUTES_PER_KM, "canal": 2.0},
+            "off_graph_weight_per_km": 4.0,
+        },
         "canal",
     ),
     "a weight per km for a class that the network does not have": (
@@ -815,6 +899,12 @@ REFUSED_METRICS = {
             "weight_at_hub": {"port": {"sea": (10.0, 20.0)}},
         },
         "must be a number",
+    ),
+    # The sea connector of 5 km keeps a weight above zero: only the hub
+    # weight breaks the rule.
+    "a hub weight below zero": (
+        {"weight_per_km": 2.0, "weight_at_hub": {"port": {"sea": -0.5}}},
+        "zero or more",
     ),
     "a weight for an edge that the network does not have": (
         {"weight_per_km": 2.0, "edge_weights": {(1, 7): 5.0}},
@@ -868,9 +958,9 @@ REFUSED_METRICS = {
         {"weight_per_km": 2.0, "edge_weights": {(1, 2): math.nan}},
         "node 1 to node 2",
     ),
-    # A function is called for the edges only: the call gives the weight of
-    # 1 km of an off-graph leg, a finite number of zero or more. The two other
-    # ways give this weight themselves.
+    # A function and a dict of weights per km give no weight to an off-graph
+    # leg: the call gives it as `off_graph_weight_per_km`, a finite number of
+    # zero or more. A dict has no other place for this weight.
     "a function without the weight of the off-graph legs": (
         {"edge_weight_fn": _get_toll},
         "edge_weight_fn needs off_graph_weight_per_km",
@@ -879,13 +969,17 @@ REFUSED_METRICS = {
         {"edge_weight_fn": _get_toll, "off_graph_weight_per_km": -0.25},
         "off-graph leg",
     ),
-    "weights per km and the weight of the off-graph legs": (
-        {"weight_per_km": 2.0, "off_graph_weight_per_km": 4.0},
-        "off_graph_weight_per_km needs edge_weight_fn",
+    "a dict of weights per km without the weight of the off-graph legs": (
+        {"weight_per_km": MINUTES_PER_KM},
+        "needs off_graph_weight_per_km",
     ),
-    "a sum and the weight of the off-graph legs": (
-        {"weighted_sum_of": {"length": 2}, "off_graph_weight_per_km": 4.0},
-        "off_graph_weight_per_km needs edge_weight_fn",
+    "a dict of weights per km with the key off_graph": (
+        {
+            "weight_per_km": {**MINUTES_PER_KM, "off_graph": 4.0},
+            "off_graph_weight_per_km": 4.0,
+        },
+        "'off_graph': give the weight of 1 km of an off-graph leg as "
+        "off_graph_weight_per_km",
     ),
 }
 
@@ -921,7 +1015,7 @@ def test_a_metric_with_a_name_that_is_not_allowed_is_refused(network, name):
 
 
 def test_a_route_has_no_total_of_a_removed_metric(network_with_minutes):
-    network_with_minutes.remove_metric("minutes")
+    network_with_minutes.remove_metric(metric="minutes")
 
     route = network_with_minutes.get_shortest_path(WEST_POINT, EAST_POINT)
     assert route["metric_totals"] == {"length": route["length"]}
@@ -967,7 +1061,7 @@ def test_an_edit_removes_the_metrics_and_warns_with_their_names(
         edit(network_read_with_minutes, ferry)
 
     assert network_read_with_minutes.metrics == [
-        {"name": "length", "unit": "km"}
+        {"name": "length", "units": "km"}
     ]
 
 
@@ -979,7 +1073,7 @@ def test_an_edit_made_on_the_graph_object_removes_the_metrics_at_their_next_read
     # The geograph detects the edit when it reads its metrics.
     with pytest.warns(UserWarning, match="'minutes'.*create_metric"):
         metrics = network_with_minutes.metrics
-    assert metrics == [{"name": "length", "unit": "km"}]
+    assert metrics == [{"name": "length", "units": "km"}]
 
 
 def test_create_metric_refuses_an_edge_written_into_the_graph_list():
@@ -1081,6 +1175,7 @@ def test_a_route_by_a_metric_avoids_a_class_that_the_metric_closes(
         "minutes",
         weight_per_km={**MINUTES_PER_KM, "rail": None},
         class_weight_per_km=CLASS_MINUTES_PER_KM,
+        off_graph_weight_per_km=4.0,
     )
     network.create_metric("cost", weighted_sum_of={"minutes": 2, "length": 0.5})
 
@@ -1096,7 +1191,9 @@ def test_a_route_by_a_metric_avoids_a_class_that_the_metric_closes(
 
 def test_the_error_for_a_route_that_a_metric_closes_names_the_metric(network):
     network.create_metric(
-        "minutes", weight_per_km={**MINUTES_PER_KM, "sea": None}
+        "minutes",
+        weight_per_km={**MINUTES_PER_KM, "sea": None},
+        off_graph_weight_per_km=4.0,
     )
 
     # The destination snaps to the open sea node, which only sea lanes reach.
@@ -1113,8 +1210,9 @@ def test_the_error_for_a_route_that_a_metric_closes_names_the_metric(network):
 def test_off_graph_legs_of_zero_weight_do_not_make_a_route_direct(network):
     network.create_metric(
         "minutes",
-        weight_per_km={**MINUTES_PER_KM, "off_graph": 0.0},
+        weight_per_km=MINUTES_PER_KM,
         class_weight_per_km=CLASS_MINUTES_PER_KM,
+        off_graph_weight_per_km=0.0,
     )
 
     route = network.get_shortest_path(
@@ -1209,6 +1307,7 @@ def test_every_algorithm_finds_the_total_of_a_metric_that_closes_a_class(
         "minutes",
         weight_per_km={**MINUTES_PER_KM, "rail": None},
         class_weight_per_km=CLASS_MINUTES_PER_KM,
+        off_graph_weight_per_km=4.0,
     )
 
     route = network.get_shortest_path(
@@ -1315,6 +1414,127 @@ def test_reduce_reduces_the_graph_of_each_metric_and_keeps_its_routes(
     )
 
 
+def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that_is_not_reduced():
+    # Two hubs on the equator, one degree apart, each with two more neighbors.
+    # A road joins them through node 2 (2 × 60 km), and a motorway through
+    # node 3 (2 × 80 km). The default reduction rule keeps the east hub alone,
+    # so a query from the west hub reads the row of the west hub in the
+    # reduction.
+    graph = [{} for _ in range(8)]
+    for node, other_node, km in [
+        (0, 2, 60.0),
+        (2, 1, 60.0),
+        (0, 3, 80.0),
+        (3, 1, 80.0),
+        (0, 4, 30.0),
+        (0, 5, 30.0),
+        (1, 6, 30.0),
+        (1, 7, 30.0),
+    ]:
+        graph[node][other_node] = graph[other_node][node] = km
+    hubs = GeoGraph(
+        graph=graph,
+        nodes=[[0, 0], [0, 1], [0.1, 0.5], [-0.5, 0.5]]
+        + [[0.2, -0.2], [-0.2, -0.2], [0.2, 1.2], [-0.2, 1.2]],
+    )
+    # 1 minute for each km, and 40 minutes for each edge of the motorway
+    motorway = {(0, 3): 40.0, (3, 0): 40.0, (3, 1): 40.0, (1, 3): 40.0}
+    hubs.create_metric("minutes", weight_per_km=1.0, edge_weights=motorway)
+    hubs.reduce()
+
+    route = hubs.get_shortest_path(
+        {"latitude": 0, "longitude": 0},
+        {"latitude": 0, "longitude": 1},
+        metric="minutes",
+    )
+
+    # The motorway: 80 minutes, against 120 for the road
+    assert route["metric_totals"]["minutes"] == pytest.approx(80.0)
+
+
+# The reduction rule of release 3.6 keeps the east town alone, and hides the
+# west town. With the metric `minutes`, the row of the west town in the
+# reduction holds two routes to the east town: the primary road (80 km, 120
+# minutes) and the railway (96 km, 31 minutes). The railway dominates the
+# motorway (100 km, 50 minutes). A query from the west point reads this row.
+
+
+def test_a_metric_created_after_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
+    network,
+):
+    network.reduce(reduction_rule="pass_through")
+    network.create_metric("minutes", **MINUTES)
+
+    route = network.get_shortest_path(WEST_POINT, EAST_POINT, metric="minutes")
+
+    # The railway, the fastest route: 31 minutes, and 4 minutes for each km of
+    # the two off-graph legs
+    assert route["metric_totals"]["minutes"] == pytest.approx(
+        31 + 2 * OFF_GRAPH_LEG_KM * 4.0
+    )
+
+
+def test_a_metric_created_again_after_reduce_gives_the_total_of_its_new_weights(
+    network_with_minutes,
+):
+    network_with_minutes.reduce(reduction_rule="pass_through")
+    # This query builds the graph of the old minutes, which reads the reduction
+    network_with_minutes.get_shortest_path(
+        WEST_POINT, EAST_POINT, metric="minutes"
+    )
+    network_with_minutes.create_metric("minutes", weight_per_km=1.0)
+
+    route = network_with_minutes.get_shortest_path(
+        WEST_POINT, EAST_POINT, metric="minutes"
+    )
+
+    # 1 minute for each km: the primary road, the shortest route, takes 80
+    # minutes, and each km of the two off-graph legs takes 1 minute
+    assert route["metric_totals"]["minutes"] == pytest.approx(
+        80 + 2 * OFF_GRAPH_LEG_KM
+    )
+
+
+def test_a_sum_created_after_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
+    network_with_minutes,
+):
+    network_with_minutes.reduce(reduction_rule="pass_through")
+    network_with_minutes.create_metric(
+        "cost", weighted_sum_of={"minutes": 0.1, "length": 1}
+    )
+
+    route = network_with_minutes.get_shortest_path(
+        WEST_POINT, EAST_POINT, metric="cost"
+    )
+
+    # The primary road is the cheapest route: 0.1 × 120 + 80 = 92, against
+    # 0.1 × 31 + 96 = 99.1 for the railway. 1 km of an off-graph leg costs
+    # 0.1 × 4 + 1 = 1.4.
+    assert route["metric_totals"]["cost"] == pytest.approx(
+        92 + 2 * OFF_GRAPH_LEG_KM * 1.4
+    )
+
+
+def test_a_sum_keeps_its_weights_on_a_reduced_geograph_when_one_of_its_metrics_is_created_again(
+    network_with_minutes,
+):
+    network_with_minutes.reduce(reduction_rule="pass_through")
+    network_with_minutes.create_metric(
+        "cost", weighted_sum_of={"minutes": 2, "length": 0.5}
+    )
+    network_with_minutes.create_metric("minutes", weight_per_km=1.0)
+
+    route = network_with_minutes.get_shortest_path(
+        WEST_POINT, EAST_POINT, metric="cost"
+    )
+
+    # The cost keeps the minutes of its creation: the railway stays the
+    # cheapest route, with a cost of 110
+    assert route["metric_totals"]["cost"] == pytest.approx(
+        110 + 2 * OFF_GRAPH_LEG_KM * 8.5
+    )
+
+
 # The distance matrix
 
 
@@ -1384,7 +1604,7 @@ def test_the_legs_of_a_route_are_its_parts_on_one_mode(network_with_minutes):
         {"rail_connector": 2000.0, "rail_main": 90000.0},
     )
     assert [
-        (leg["mode"], leg["length"], leg["class_lengths"])
+        (leg["edge_mode"], leg["length"], leg["class_lengths"])
         for leg in route["legs"]
     ] == [off_graph_leg, road_leg, rail_leg, road_leg, off_graph_leg]
     assert route["transfers"] == [
@@ -1466,7 +1686,7 @@ def test_a_route_without_an_edge_is_one_leg_off_the_graph(
 
     assert route["legs"] == [
         {
-            "mode": "off_graph",
+            "edge_mode": "off_graph",
             "length": pytest.approx(route["length"]),
             "metric_totals": {"length": pytest.approx(route["length"])},
             "class_lengths": {},
@@ -1484,7 +1704,9 @@ def test_the_edges_of_a_geograph_without_classes_make_one_leg_of_no_mode(
         output_legs=True,
     )
 
-    assert [(leg["mode"], leg["class_lengths"]) for leg in route["legs"]] == [
+    assert [
+        (leg["edge_mode"], leg["class_lengths"]) for leg in route["legs"]
+    ] == [
         ("off_graph", {}),
         (None, {None: 2.5}),
         ("off_graph", {}),

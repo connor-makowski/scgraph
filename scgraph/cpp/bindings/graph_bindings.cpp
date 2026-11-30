@@ -13,6 +13,8 @@
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/unique_ptr.h>
 #include <nanobind/operators.h>
+#include <algorithm>
+#include <span>
 #include <string>
 #include <stdexcept>
 #include <memory>
@@ -21,13 +23,45 @@
 #include "../src/graph.hpp"
 #include "../src/contraction_hierarchies.hpp"
 #include "../src/transit_node_routing.hpp"
-#include "../src/snap_index.hpp"
-#include "../src/edge_selection.hpp"
-#include "../src/metric_weights.hpp"
 #include "ndarray_types.hpp"
 
 namespace nb = nanobind;
 using namespace nb::literals;
+
+// A search takes an origin of three kinds: a node id, a set of node ids, or a dict of
+// node ids and start distances. The caster of std::variant reads the dict {0: 5} as
+// the set {0}, because its first pass refuses the int 5 as a double. The start
+// distance is then lost. This caster chooses the kind from the Python type, as the
+// pure-Python check does. A node id is any integer with __index__, such as a numpy
+// integer, and a set may be a frozenset.
+namespace nanobind::detail {
+template <> struct type_caster<NodeIdVariant> {
+    NB_TYPE_CASTER(NodeIdVariant, union_name(make_caster<int>::Name,
+                                             make_caster<std::unordered_map<int, double>>::Name,
+                                             make_caster<std::set<int>>::Name))
+
+    template <typename T>
+    bool load_as(handle src, uint32_t flags, cleanup_list* cleanup) {
+        make_caster<T> caster;
+        if (!caster.from_python(src, flags_for_local_caster<T>(flags), cleanup)) return false;
+        value = caster.operator cast_t<T>();
+        return true;
+    }
+
+    bool from_python(handle src, uint32_t flags, cleanup_list* cleanup) noexcept {
+        if (PyIndex_Check(src.ptr())) return load_as<int>(src, flags, cleanup);
+        if (PyDict_Check(src.ptr())) return load_as<std::unordered_map<int, double>>(src, flags, cleanup);
+        if (PyAnySet_Check(src.ptr())) return load_as<std::set<int>>(src, flags, cleanup);
+        return false;
+    }
+
+    static handle from_cpp(const NodeIdVariant& node_ids, rv_policy policy, cleanup_list* cleanup) noexcept {
+        return std::visit([&](const auto& v) {
+            return make_caster<std::decay_t<decltype(v)>>::from_cpp(v, policy, cleanup);
+        }, node_ids);
+    }
+};
+}  // namespace nanobind::detail
 
 // Helper function to convert GraphResult to dict
 // Warn that `name`, a dict of extra arguments, is deprecated and has no effect, if the
@@ -35,7 +69,7 @@ using namespace nb::literals;
 static void warn_deprecated_kwargs(const char* name, nb::handle value) {
     if (value.is_none()) return;
     std::string message = std::string("`") + name +
-        "` is deprecated and has no effect. Pass `settled_limit` and `heuristic_fn`.";
+        "` is deprecated. It has no effect. Pass `settled_limit` and `heuristic_fn`.";
     if (PyErr_WarnEx(PyExc_DeprecationWarning, message.c_str(), 1) < 0)
         throw nb::python_error();
 }
@@ -70,119 +104,49 @@ static bool is_empty_tree_data(const TreeData& t) {
     return t.predecessors.empty();
 }
 
-// Coordinates as network files store them: int32 in 1e-7 degree (OSM's) or float64 degrees
-template <typename T>
-using CoordinateArray = nb::ndarray<const T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
-// The same division as the Python reader, so that both read a stored value back exactly
-static inline double degrees(int32_t units) { return units / 1e7; }
-static inline double degrees(double value) { return value; }
-
-// Returns the points of the nodes in `ids`, as a list of [latitude, longitude] in
-// degrees. One C loop builds the list, for NodePoints.take. `node_points` holds the
-// latitude, then the longitude, of each node.
-template <typename T>
-static nb::object coordinate_lists(CoordinateArray<T> node_points, nb::list ids) {
-    const T* point = node_points.data();
-    const Py_ssize_t n = (Py_ssize_t)node_points.shape(0) / 2;
-    if (node_points.shape(0) % 2)
-        throw std::invalid_argument("node_points must hold a latitude and a longitude per node");
-    const Py_ssize_t count = PyList_Size(ids.ptr());
-    nb::object result = nb::steal(PyList_New(count));
-    if (!result.is_valid()) throw nb::python_error();
-    for (Py_ssize_t k = 0; k < count; ++k) {
-        Py_ssize_t i = PyNumber_AsSsize_t(PyList_GetItem(ids.ptr(), k), PyExc_IndexError);
-        if (i == -1 && PyErr_Occurred()) throw nb::python_error();
-        if (i < 0) i += n;
-        if (i < 0 || i >= n) throw nb::index_error("node index out of range");
-        PyObject* pair = PyList_New(2);
-        if (!pair) throw nb::python_error();
-        PyList_SetItem(result.ptr(), k, pair);
-        PyObject* a = PyFloat_FromDouble(degrees(point[2 * i]));
-        PyObject* b = PyFloat_FromDouble(degrees(point[2 * i + 1]));
-        if (!a || !b) {
-            Py_XDECREF(a);
-            Py_XDECREF(b);
-            throw nb::python_error();
-        }
-        PyList_SetItem(pair, 0, a);
-        PyList_SetItem(pair, 1, b);
+// Appends the edges of one node, given as a dict {destination id: weight}, in the order
+// of the dict. A search visits the edges of a node in this order, as in the pure-Python class.
+static void read_row(nb::handle row, std::vector<int32_t>& edge_destination_node_ids,
+                     std::vector<double>& weights) {
+    if (!PyDict_Check(row.ptr())) {
+        throw nb::type_error("each node of a graph must be a dict {destination id: weight}");
     }
-    return result;
+    PyObject *key, *value;
+    Py_ssize_t cursor = 0;
+    while (PyDict_Next(row.ptr(), &cursor, &key, &value)) {
+        // An exact int key and an exact int or float weight convert without Python code.
+        // Another type runs its __index__ or __float__, which can change the dict and free
+        // the key or the weight. The tuple keeps both alive during the conversion, the
+        // caller holds the dict, and PyDict_Next stays inside the dict that it finds.
+        const bool can_run_python_code =
+            !PyLong_CheckExact(key) || !(PyFloat_CheckExact(value) || PyLong_CheckExact(value));
+        nb::object held;
+        if (can_run_python_code) {
+            held = nb::make_tuple(nb::handle(key), nb::handle(value));
+        }
+        const long long destination_id = PyLong_AsLongLong(key);
+        const bool is_node_id = !(destination_id == -1 && PyErr_Occurred()) &&
+                                destination_id >= INT32_MIN && destination_id <= INT32_MAX;
+        const double weight = is_node_id ? PyFloat_AsDouble(value) : -1.0;
+        if (!is_node_id || (weight == -1.0 && PyErr_Occurred())) {
+            PyErr_Clear();
+            throw nb::type_error("a graph maps each destination id (int) to a weight (number)");
+        }
+        edge_destination_node_ids.push_back(static_cast<int32_t>(destination_id));
+        weights.push_back(weight);
+    }
 }
 
-// `coordinates` (one per node of `path`) with the shape of each edge of the path between them
-template <typename T>
-static nb::object shape_path(Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, Int32Array edge_first_shape_point_ids, CoordinateArray<T> shape_points,
-                             nb::list path, nb::list coordinates) {
-    const int32_t* off = node_first_edge_ids.data();
-    const int32_t* destination_id = edge_destination_node_ids.data();
-    const int32_t* start = edge_first_shape_point_ids.data();
-    const T* point = shape_points.data();
-    const int64_t n = (int64_t)node_first_edge_ids.shape(0) - 1;
-    const int64_t m = (int64_t)edge_destination_node_ids.shape(0);
-    const int64_t k = (int64_t)shape_points.shape(0) / 2;
-    if ((int64_t)edge_first_shape_point_ids.shape(0) != m + 1)
-        throw std::invalid_argument("one first shape point id per edge, plus one, expected");
-    const Py_ssize_t count = PyList_Size(path.ptr());
-    if (PyList_Size(coordinates.ptr()) != count)
-        throw std::invalid_argument("one point per path node expected");
-    nb::object result = nb::steal(PyList_New(0));
-    if (!result.is_valid()) throw nb::python_error();
-    auto append = [&](PyObject* item) {
-        if (PyList_Append(result.ptr(), item) < 0) throw nb::python_error();
-    };
-    if (count == 0) return result;
-    append(PyList_GetItem(coordinates.ptr(), 0));
-    Py_ssize_t origin = PyNumber_AsSsize_t(PyList_GetItem(path.ptr(), 0), PyExc_IndexError);
-    if (origin == -1 && PyErr_Occurred()) throw nb::python_error();
-    for (Py_ssize_t i = 1; i < count; ++i) {
-        Py_ssize_t destination = PyNumber_AsSsize_t(PyList_GetItem(path.ptr(), i), PyExc_IndexError);
-        if (destination == -1 && PyErr_Occurred()) throw nb::python_error();
-        // Nodes added after loading (add_coord_node) have no shapes
-        if (origin >= 0 && origin < n) {
-            const int64_t first_edge = off[origin], last_edge = off[origin + 1];
-            if (first_edge < 0 || first_edge > last_edge || last_edge > m)
-                throw std::invalid_argument("invalid node_first_edge_ids");
-            for (int64_t edge = first_edge; edge < last_edge; ++edge) {
-                if (destination_id[edge] != destination) continue;
-                const int64_t first = start[edge], last = start[edge + 1];
-                if (first < 0 || first > last || last > k)
-                    throw std::invalid_argument("invalid edge_first_shape_point_ids");
-                for (int64_t p = first; p < last; ++p) {
-                    PyObject* pair = PyList_New(2);
-                    if (!pair) throw nb::python_error();
-                    PyObject* a = PyFloat_FromDouble(degrees(point[2 * p]));
-                    PyObject* b = PyFloat_FromDouble(degrees(point[2 * p + 1]));
-                    if (!a || !b) {
-                        Py_XDECREF(a);
-                        Py_XDECREF(b);
-                        Py_DECREF(pair);
-                        throw nb::python_error();
-                    }
-                    PyList_SetItem(pair, 0, a);
-                    PyList_SetItem(pair, 1, b);
-                    int failed = PyList_Append(result.ptr(), pair);
-                    Py_DECREF(pair);
-                    if (failed < 0) throw nb::python_error();
-                }
-                break;
-            }
-        }
-        append(PyList_GetItem(coordinates.ptr(), i));
-        origin = destination;
-    }
-    return result;
+static nb::dict row_to_dict(Row edges) {
+    nb::dict row;
+    for (const auto& [destination_id, weight] : edges) row[nb::int_(destination_id)] = nb::float_(weight);
+    return row;
 }
 
-// Builds a SnapIndex on the points of the nodes, without a copy. The points are float64
-// degrees or int32 units of 1e-7 degree. The index keeps a reference to the array, so
-// the array lives as long as the index.
-template <typename T>
-static std::unique_ptr<SnapIndex> snap_index_from_array(CoordinateArray<T> node_points) {
-    if (node_points.shape(0) % 2)
-        throw std::invalid_argument("node_points must hold a latitude and a longitude per node");
-    auto owner = std::make_shared<decltype(node_points)>(node_points);
-    return std::make_unique<SnapIndex>(node_points.data(), int(node_points.shape(0) / 2), owner);
+static nb::list rows_to_list(const CsrGraph& g) {
+    nb::list rows;
+    for (int u = 0; u < g.size(); ++u) rows.append(row_to_dict(g[u]));
+    return rows;
 }
 
 // A Graph from edges stored by origin. With copy, the graph copies the three arrays.
@@ -195,7 +159,7 @@ static std::unique_ptr<Graph> csr_graph(Int32Array node_first_edge_ids, Int32Arr
     if (!copy) {
         owner = std::make_shared<std::tuple<Int32Array, Int32Array, DoubleArray>>(node_first_edge_ids, edge_destination_node_ids, weights);
     }
-    auto graph = std::make_unique<Graph>(std::vector<std::unordered_map<int, double>>{});
+    auto graph = std::make_unique<Graph>(std::vector<int32_t>{0}, std::vector<int32_t>{}, std::vector<double>{});
     graph->load_csr(node_first_edge_ids.data(), edge_destination_node_ids.data(), weights.data(),
                     (int)node_first_edge_ids.shape(0) - 1, (int64_t)edge_destination_node_ids.shape(0), owner);
     return graph;
@@ -237,234 +201,291 @@ static nb::tuple graph_csr(const Graph& graph, std::optional<std::vector<int32_t
     return nb::make_tuple(view(edges->all_node_first_edge_ids()), view(edges->all_edge_destination_node_ids()), view(edges->all_weights()));
 }
 
-// reduced_graph_connections or reduced_inverse_graph_connections as a list: None or
-// {b: [hidden nodes]} per node, built from the pointers (GraphReducer::hidden_nodes)
-static nb::list reduced_connections(const Graph& graph, bool inverse) {
-    const auto& pointers = inverse ? graph.get_reduced_inverse_graph_connections_internal()
-                                   : graph.get_reduced_graph_connections_internal();
+// The rows of a reduced graph as a list of dictionaries, in the order of the edges of each
+// row. A row lists its edges in the ascending order of their kept nodes (graph_reduction.hpp),
+// so the keys of a dictionary are in ascending order, as in the pure-Python build. Of several
+// edges to one kept node, a dictionary keeps the smallest weight.
+static nb::list reduced_rows_to_list(const CsrGraph& rows) {
     nb::list res;
-    for (size_t i = 0; i < pointers.size(); ++i) {
-        if (pointers[i].empty()) {
+    for (int node_id = 0; node_id < rows.size(); ++node_id) {
+        nb::dict row;
+        int previous_kept_node_id = -1;
+        double smallest_weight = 0.0;
+        // The edges to one kept node follow each other in a row
+        for (const auto& [kept_node_id, weight] : rows[node_id]) {
+            if (kept_node_id != previous_kept_node_id || weight < smallest_weight) {
+                row[nb::int_(kept_node_id)] = nb::float_(weight);
+                previous_kept_node_id = kept_node_id;
+                smallest_weight = weight;
+            }
+        }
+        res.append(row);
+    }
+    return res;
+}
+
+// reduced_graph_connections or reduced_inverse_graph_connections as a list: None or
+// {kept node: [hidden nodes]} per node. The edge to a kept node is the one with the smallest
+// weight (GraphReducer::find_reduced_edge), and it has an entry when it has a hidden node.
+// The keys of a dictionary are in ascending order, as in the pure-Python build.
+static nb::list reduced_connections(const Graph& graph, bool inverse) {
+    const CsrGraph& rows = inverse ? graph.get_reduced_inverse_graph_internal() : graph.get_reduced_graph_internal();
+    const auto node_first_edge_ids = rows.all_node_first_edge_ids();
+    const auto edge_destination_node_ids = rows.all_edge_destination_node_ids();
+    nb::list res;
+    for (int node_id = 0; node_id < rows.size(); ++node_id) {
+        nb::dict d;
+        int previous_kept_node_id = -1;
+        for (int32_t edge_id = node_first_edge_ids[node_id]; edge_id < node_first_edge_ids[node_id + 1]; ++edge_id) {
+            const int kept_node_id = edge_destination_node_ids[edge_id];
+            if (kept_node_id == previous_kept_node_id) {
+                continue;
+            }
+            previous_kept_node_id = kept_node_id;
+            std::vector<int> hidden_node_ids =
+                graph.hidden_nodes_of_edge(graph.find_reduced_edge(node_id, kept_node_id, inverse), inverse);
+            if (!hidden_node_ids.empty()) {
+                d[nb::cast(kept_node_id)] = std::move(hidden_node_ids);
+            }
+        }
+        if (d.size() == 0) {
             res.append(nb::none());
         } else {
-            nb::dict d;
-            for (const auto& [root, _] : pointers[i]) {
-                d[nb::cast(root)] = graph.hidden_nodes((int)i, root, inverse);
-            }
             res.append(d);
         }
     }
     return res;
 }
 
-// A [latitude, longitude] pair read without nanobind's generic conversion (snapping is called
-// once per point, so reading the point is a visible part of its cost). Functions of the
-// limited API only: the module is built with the stable ABI
-static inline bool read_double(PyObject* o, double& out) {
-    if (PyFloat_Check(o) || PyLong_Check(o)) {
-        out = PyFloat_AsDouble(o);
-        return !(out == -1.0 && PyErr_Occurred());
-    }
-    return false;
+// One array of a reduction as a read-only memoryview. The Python object of the reduction
+// owns the memory.
+template <class T>
+static nb::object view_reduction_array(std::span<const T> values, nb::handle reduction) {
+    static const T no_value{};
+    return nb::cast(nb::ndarray<nb::memview, const T, nb::ndim<1>>(values.empty() ? &no_value : values.data(),
+                                                                  {values.size()}, reduction));
 }
 
-static inline std::pair<double, double> read_point(nb::handle h) {
-    PyObject* o = h.ptr();
-    PyObject *a = nullptr, *b = nullptr;
-    if (PyList_Check(o) && PyList_Size(o) == 2) {
-        a = PyList_GetItem(o, 0);
-        b = PyList_GetItem(o, 1);
-    } else if (PyTuple_Check(o) && PyTuple_Size(o) == 2) {
-        a = PyTuple_GetItem(o, 0);
-        b = PyTuple_GetItem(o, 1);
-    }
-    double la, lo;
-    if (a && b && read_double(a, la) && read_double(b, lo)) return {la, lo};
-    PyErr_Clear();
-    return nb::cast<std::pair<double, double>>(h);
+static nb::list view_reduction_weights(const std::vector<std::span<const double>>& weights_of_metrics,
+                                       nb::handle reduction) {
+    nb::list views;
+    for (const auto& weights : weights_of_metrics) views.append(view_reduction_array(weights, reduction));
+    return views;
 }
 
-static nb::dict quadrant_dict(const int out[4]) {
-    nb::dict d;
-    static const char* keys[4] = {"ne", "nw", "se", "sw"};
-    for (int t = 0; t < 4; ++t) {
-        if (out[t] >= 0) d[keys[t]] = out[t];
-        else d[keys[t]] = nb::none();
-    }
-    return d;
+template <class Array>
+static auto as_span(const Array& values) {
+    return std::span<const typename Array::Scalar>(values.data(), values.shape(0));
+}
+
+// One reduced graph of a reduction, on buffers that the caller keeps alive
+static ReducedGraphArrays view_reduced_graph(const Int32Array& node_first_edge_ids,
+                                             const Int32Array& edge_destination_node_ids,
+                                             const Int32Array& edge_nearest_hidden_node_ids,
+                                             const Int32Array& edge_next_expanded_edge_ids,
+                                             const std::vector<DoubleArray>& weights_of_metrics) {
+    ReducedGraphArrays arrays{as_span(node_first_edge_ids), as_span(edge_destination_node_ids),
+                              as_span(edge_nearest_hidden_node_ids), as_span(edge_next_expanded_edge_ids), {}};
+    for (const auto& weights : weights_of_metrics) arrays.weights_of_metrics.push_back(as_span(weights));
+    return arrays;
 }
 
 // The pipelines' kernels, in their own translation unit (pipelines_bindings.cpp)
 void bind_pipelines(nb::module_& m);
+// The kernels of the arrays of a GeoGraph, in their own translation unit (geograph_bindings.cpp)
+void bind_geograph(nb::module_& m);
 
 NB_MODULE(cpp, m) {
     bind_pipelines(m);
+    bind_geograph(m);
 
-    // float64 first: an array of another dtype (e.g. numpy's) is then converted to degrees
-    m.def("coordinate_lists", &coordinate_lists<double>, nb::arg("node_points"), nb::arg("ids"));
-    m.def("coordinate_lists", &coordinate_lists<int32_t>, nb::arg("node_points"), nb::arg("ids"),
-       "[[latitude, longitude] of node i for i in ids] in one C loop, from the points of the nodes "
-       "(latitude then longitude of each node, int32 in 1e-7 degree or float64 degrees) and a list of "
-       "ids (negative ids count from the end); a route's coordinates for NodePoints.take");
+    // The reduction of a graph, with the names of scgraph.helpers.graph_reduction.GraphReduction
+    nb::class_<GraphReduction>(m, "GraphReduction",
+        "The reduction of a graph, for one metric or more: explained in scgraph/cpp/src/graph_reduction.hpp. "
+        "Each array is a read-only memoryview. The constructor reads its buffers in place and keeps them alive")
+        .def("__init__", [](GraphReduction* self, Uint8Array node_is_reduced, Int32Array node_chain_ids,
+                            Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
+                            Int32Array edge_nearest_hidden_node_ids, Int32Array edge_next_expanded_edge_ids,
+                            std::vector<DoubleArray> weights_of_metrics, Int32Array inverse_node_first_edge_ids,
+                            Int32Array inverse_edge_destination_node_ids,
+                            Int32Array inverse_edge_nearest_hidden_node_ids,
+                            Int32Array inverse_edge_next_expanded_edge_ids,
+                            std::vector<DoubleArray> inverse_weights_of_metrics, int32_t kept_node_count,
+                            int32_t chain_count, std::vector<double> largest_finite_weights,
+                            std::vector<double> median_finite_weights) {
+            new (self) GraphReduction();
+            self->node_count = static_cast<int32_t>(node_is_reduced.shape(0));
+            self->kept_node_count = kept_node_count;
+            self->chain_count = chain_count;
+            self->node_is_reduced = as_span(node_is_reduced);
+            self->node_chain_ids = as_span(node_chain_ids);
+            self->reduced_graph = view_reduced_graph(node_first_edge_ids, edge_destination_node_ids,
+                                                     edge_nearest_hidden_node_ids, edge_next_expanded_edge_ids, weights_of_metrics);
+            self->reduced_inverse_graph =
+                view_reduced_graph(inverse_node_first_edge_ids, inverse_edge_destination_node_ids,
+                                   inverse_edge_nearest_hidden_node_ids, inverse_edge_next_expanded_edge_ids,
+                                   inverse_weights_of_metrics);
+            self->largest_finite_weights = std::move(largest_finite_weights);
+            self->median_finite_weights = std::move(median_finite_weights);
+            self->check_lengths();
+            // The buffers stay alive as long as the reduction
+            self->owner = std::make_shared<std::tuple<Uint8Array, std::vector<Int32Array>, std::vector<DoubleArray>,
+                                                      std::vector<DoubleArray>>>(
+                node_is_reduced,
+                std::vector<Int32Array>{node_chain_ids, node_first_edge_ids, edge_destination_node_ids,
+                                        edge_nearest_hidden_node_ids, edge_next_expanded_edge_ids, inverse_node_first_edge_ids,
+                                        inverse_edge_destination_node_ids, inverse_edge_nearest_hidden_node_ids,
+                                        inverse_edge_next_expanded_edge_ids},
+                weights_of_metrics, inverse_weights_of_metrics);
+        }, nb::kw_only(), nb::arg("node_is_reduced"), nb::arg("node_chain_ids"), nb::arg("node_first_edge_ids"),
+             nb::arg("edge_destination_node_ids"), nb::arg("edge_nearest_hidden_node_ids"), nb::arg("edge_next_expanded_edge_ids"),
+             nb::arg("weights_of_metrics"), nb::arg("inverse_node_first_edge_ids"),
+             nb::arg("inverse_edge_destination_node_ids"), nb::arg("inverse_edge_nearest_hidden_node_ids"),
+             nb::arg("inverse_edge_next_expanded_edge_ids"), nb::arg("inverse_weights_of_metrics"),
+             nb::arg("kept_node_count"), nb::arg("chain_count"), nb::arg("largest_finite_weights"),
+             nb::arg("median_finite_weights"))
+        .def_ro("node_count", &GraphReduction::node_count)
+        .def_ro("kept_node_count", &GraphReduction::kept_node_count)
+        .def_ro("chain_count", &GraphReduction::chain_count)
+        .def_ro("largest_finite_weights", &GraphReduction::largest_finite_weights)
+        .def_ro("median_finite_weights", &GraphReduction::median_finite_weights)
+#define SCGRAPH_REDUCTION_ARRAY(name, member) \
+        .def_prop_ro(name, [](nb::handle self) { return view_reduction_array(nb::cast<const GraphReduction&>(self).member, self); })
+        SCGRAPH_REDUCTION_ARRAY("node_is_reduced", node_is_reduced)
+        SCGRAPH_REDUCTION_ARRAY("node_chain_ids", node_chain_ids)
+        SCGRAPH_REDUCTION_ARRAY("node_first_edge_ids", reduced_graph.node_first_edge_ids)
+        SCGRAPH_REDUCTION_ARRAY("edge_destination_node_ids", reduced_graph.edge_destination_node_ids)
+        SCGRAPH_REDUCTION_ARRAY("edge_nearest_hidden_node_ids", reduced_graph.edge_nearest_hidden_node_ids)
+        SCGRAPH_REDUCTION_ARRAY("edge_next_expanded_edge_ids", reduced_graph.edge_next_expanded_edge_ids)
+        SCGRAPH_REDUCTION_ARRAY("inverse_node_first_edge_ids", reduced_inverse_graph.node_first_edge_ids)
+        SCGRAPH_REDUCTION_ARRAY("inverse_edge_destination_node_ids", reduced_inverse_graph.edge_destination_node_ids)
+        SCGRAPH_REDUCTION_ARRAY("inverse_edge_nearest_hidden_node_ids", reduced_inverse_graph.edge_nearest_hidden_node_ids)
+        SCGRAPH_REDUCTION_ARRAY("inverse_edge_next_expanded_edge_ids", reduced_inverse_graph.edge_next_expanded_edge_ids)
+#undef SCGRAPH_REDUCTION_ARRAY
+        .def_prop_ro("weights_of_metrics", [](nb::handle self) {
+            return view_reduction_weights(nb::cast<const GraphReduction&>(self).reduced_graph.weights_of_metrics, self);
+        })
+        .def_prop_ro("inverse_weights_of_metrics", [](nb::handle self) {
+            return view_reduction_weights(nb::cast<const GraphReduction&>(self).reduced_inverse_graph.weights_of_metrics, self);
+        });
 
-    m.def("select_edges", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, Uint8Array node_mode_ids,
-                            std::vector<bool> is_node_mode_kept, std::optional<Int32Array> edge_first_shape_point_ids) {
-        EdgeSelection selection = select_edges(
-            {node_first_edge_ids.data(), node_first_edge_ids.shape(0)}, {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)},
-            {node_mode_ids.data(), node_mode_ids.shape(0)}, is_node_mode_kept,
-            edge_first_shape_point_ids ? std::span(edge_first_shape_point_ids->data(), edge_first_shape_point_ids->shape(0)) : std::span<const int32_t>());
-        return nb::make_tuple(
-            owned_view(std::move(selection.node_first_edge_ids)), owned_view(std::move(selection.edge_destination_node_ids)),
-            edge_first_shape_point_ids ? owned_view(std::move(selection.edge_first_shape_point_ids)) : nb::none(),
-            selection.node_runs, selection.edge_runs, selection.shape_point_runs);
-    }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("node_mode_ids"), nb::arg("is_node_mode_kept"),
-       nb::arg("edge_first_shape_point_ids") = nb::none(),
-       "The nodes of the kept node modes of a network file and the edges between them, as (node_first_edge_ids, edge_destination_node_ids, "
-       "edge_first_shape_point_ids, node_runs, edge_runs, shape_point_runs); explained in scgraph/cpp/src/edge_selection.hpp, "
-       "same result as scgraph.helpers.edge_selection.select_edges");
+    m.def("build_graph_reduction", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
+                                      std::vector<DoubleArray> weights_of_metrics, Uint8Array node_is_reduced) {
+        GraphEdgeArrays edges{as_span(node_first_edge_ids), as_span(edge_destination_node_ids), {}};
+        for (const auto& weights : weights_of_metrics) edges.weights_of_metrics.push_back(as_span(weights));
+        // The kernel reads the arrays only: other Python threads may run
+        nb::gil_scoped_release release;
+        return build_graph_reduction(edges, as_span(node_is_reduced));
+    }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
+       nb::arg("node_is_reduced"),
+       "The reduction of a graph for one metric or more, from its edges by origin, the weights of each metric by edge "
+       "id and one mark per node; explained in scgraph/cpp/src/graph_reduction.hpp, same result as "
+       "scgraph.helpers.graph_reduction.build_graph_reduction");
+    m.def("find_largest_and_median_finite_weight", [](DoubleArray weights) {
+        return find_largest_and_median_finite_weight(as_span(weights));
+    }, nb::arg("weights"),
+       "The largest and the median finite weight of the weights, 0 for each when no weight is finite; explained in "
+       "scgraph/cpp/src/graph_reduction.hpp, same result as "
+       "scgraph.helpers.graph_reduction.find_largest_and_median_finite_weight");
 
-    m.def("compute_weights_from_km", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, DoubleArray lengths_km,
-                                          Uint8Array edge_class_ids, Uint8Array node_mode_ids,
-                                          DoubleArray class_weights_per_km, DoubleArray hub_weights) {
-        return owned_view(compute_weights_from_km(
-            {node_first_edge_ids.data(), node_first_edge_ids.shape(0)}, {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)},
-            {lengths_km.data(), lengths_km.shape(0)}, {edge_class_ids.data(), edge_class_ids.shape(0)},
-            {node_mode_ids.data(), node_mode_ids.shape(0)},
-            {class_weights_per_km.data(), class_weights_per_km.shape(0)},
-            {hub_weights.data(), hub_weights.shape(0)}));
-    }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("lengths_km"), nb::arg("edge_class_ids"),
-       nb::arg("node_mode_ids"), nb::arg("class_weights_per_km"), nb::arg("hub_weights"),
-       "The weight of each edge from a weight per km for each class and the weight added to it at "
-       "a hub; explained in scgraph/cpp/src/metric_weights.hpp, same result as "
-       "scgraph.helpers.metric_weights.compute_weights_from_km");
-
-    m.def("compute_weighted_sum", [](std::vector<DoubleArray> weights_of_metrics, DoubleArray coefficients) {
-        std::vector<std::span<const double>> weights;
-        for (const auto& metric : weights_of_metrics) weights.emplace_back(metric.data(), metric.shape(0));
-        return owned_view(compute_weighted_sum(weights, {coefficients.data(), coefficients.shape(0)}));
-    }, nb::arg("weights_of_metrics"), nb::arg("coefficients"),
-       "The weight of each edge as the sum of its weight in each metric times the coefficient of the "
-       "metric; explained in scgraph/cpp/src/metric_weights.hpp, same result as "
-       "scgraph.helpers.metric_weights.compute_weighted_sum");
-
-    m.def("shape_path", &shape_path<double>, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("edge_first_shape_point_ids"),
-          nb::arg("shape_points"), nb::arg("path"), nb::arg("coordinates"));
-    m.def("shape_path", &shape_path<int32_t>, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("edge_first_shape_point_ids"),
-          nb::arg("shape_points"), nb::arg("path"), nb::arg("coordinates"),
-          "A route's coordinates with the shapes of its edges, in one C loop, from a network file's arrays "
-          "(shape points int32 in 1e-7 degree or float64 degrees) and one [latitude, longitude] per path "
-          "node; for EdgeShapes.coordinate_path");
-
-    // Raised by SnapIndex when the nodes are too scattered; a ValueError for callers
-    nb::exception<node_order_error>(m, "NodeOrderError", PyExc_ValueError);
     nb::exception<PathNotFoundException>(m, "PathNotFoundError", PyExc_RuntimeError);
     nb::exception<NegativeCycleException>(m, "NegativeCycleError", PyExc_RuntimeError);
-    nb::class_<SnapIndex>(m, "SnapIndex",
-        "Closest node of a point on the sphere, for snapping to a GeoGraph (exact, ties to the lowest id)")
-        .def("__init__", [](SnapIndex* self, nb::handle points) {
-            auto owned = std::make_shared<std::vector<double>>();
-            nb::sequence seq = nb::borrow<nb::sequence>(points);
-            size_t count = nb::len(seq);
-            owned->reserve(2 * count);
-            for (nb::handle point : seq) {
-                auto [la, lo] = read_point(point);
-                owned->push_back(la);
-                owned->push_back(lo);
-            }
-            new (self) SnapIndex(owned->data(), int(count), owned);
-        }, nb::arg("points"), "Index the points, a sequence of [latitude, longitude] in degrees")
-        // float64 first: a numpy array of another dtype is then converted to degrees
-        .def_static("from_array", &snap_index_from_array<double>, nb::arg("node_points"))
-        .def_static("from_array", &snap_index_from_array<int32_t>, nb::arg("node_points"),
-           "The same index, from one array that holds the latitude then the longitude of each node: "
-           "float64 degrees, or int32 units of 1e-7 degree as network files store them. The index "
-           "reads it in place and keeps it while it lives: changing its values afterwards gives "
-           "wrong answers (build a new index)")
-        .def("closest_idx", [](const SnapIndex& self, nb::handle point) {
-            auto [la, lo] = read_point(point);
-            return self.closest_idx(la, lo);
-        }, nb::arg("point"), "Id of the indexed point closest to point; point is a [latitude, longitude] pair")
-        .def("closest_idx_per_quadrant", [](const SnapIndex& self, nb::handle point) {
-            auto [la, lo] = read_point(point);
-            int out[4];
-            self.closest_idx_per_quadrant(la, lo, out);
-            return quadrant_dict(out);
-        }, nb::arg("point"),
-           "Id of the closest indexed point in each quadrant around point, as a dict with the keys 'ne', 'nw', 'se', 'sw' (None if the quadrant is empty)");
 
     // Graph class
     nb::class_<Graph>(m, "Graph")
         // Constructor
-        .def(nb::init<const std::vector<std::unordered_map<int, double>>&, bool>(),
-             nb::arg("graph"), nb::arg("validate") = false,
+        .def("__init__", [](Graph* self, nb::handle graph, bool validate) {
+            std::vector<int32_t> node_first_edge_ids{0}, edge_destination_node_ids;
+            std::vector<double> weights;
+            for (nb::handle row : graph) {
+                read_row(row, edge_destination_node_ids, weights);
+                if (edge_destination_node_ids.size() > INT32_MAX) throw std::length_error("a graph holds at most 2^31 - 1 edges");
+                node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
+            }
+            new (self) Graph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights), validate);
+        }, nb::arg("graph"), nb::arg("validate") = false,
              "Initialize a Graph object with adjacency list representation")
 
         // Validation and utility
         .def("validate", &Graph::validate,
              nb::arg("check_symmetry") = true, nb::arg("check_connected") = true,
              "Validate that the graph is properly formatted")
-        .def_static("reset_node_scans", &reset_node_scans,
-            "Forgets the number of node scans of the last search in this thread. GeoGraph calls this method: it is not in the public API and may change")
-        .def_static("get_last_node_scans", &get_last_node_scans,
-            "Number of node scans of the last search in this thread (Dijkstra, A* and bucket searches), or None. GeoGraph calls this method: it is not in the public API and may change")
+        .def_static("_reset_node_scans", &reset_node_scans,
+            "Forgets the number of node scans of the last search in this thread. GeoGraph calls this method")
+        .def_static("_get_last_node_scans", &get_last_node_scans,
+            "Number of node scans of the last search in this thread (Dijkstra, A* and bucket searches), or None. GeoGraph calls this method")
         .def("reset_cache", &Graph::reset_cache,
              "Reset the cached shortest path trees")
-        .def("get", &Graph::get, nb::arg("idx"),
+        .def("get", [](const Graph& self, int idx) {
+            check_node_id(idx, self.size(), "Node");
+            return row_to_dict(self.edges()[idx]);
+        }, nb::arg("idx"),
              "Get the adjacency dictionary for a specific node")
         .def("size", &Graph::size,
              "Get the number of nodes in the graph")
-        .def_prop_ro("edit_count", &Graph::edit_count,
-             "The number of calls of add_node, add_edge, remove_node and remove_edge that changed the graph. GeoGraph reads it: it is not in the public API and may change")
-        .def_prop_ro("graph", &Graph::get_graph,
+        .def_prop_ro("_edit_count", &Graph::edit_count,
+             "The number of calls of add_node, add_edge, remove_node and remove_edge that changed the graph. GeoGraph reads it")
+        .def_prop_ro("graph", [](const Graph& self) { return rows_to_list(self.edges()); },
              "Get the entire graph adjacency list")
-        .def_prop_ro("unreduced_graph", &Graph::get_graph,
+        .def_prop_ro("unreduced_graph", [](const Graph& self) { return rows_to_list(self.edges()); },
              "Same as graph")
-        .def("get_edge_arrays", &graph_csr, nb::arg("order") = nb::none(),
+        .def("_get_edge_arrays", &graph_csr, nb::arg("order") = nb::none(),
              "The graph (unreduced) as edges by origin: int32 node_first_edge_ids and edge_destination_node_ids, float64 weights, "
              "in the order searches visit them (read-only views of the graph's arrays); with an order (order[new] = old), the rows "
              "in that order, edge_destination_node_ids renumbered (one copy). GeoGraph calls this method: it is not in the public "
              "API and may change")
         .def_prop_ro("inverse_graph", &Graph::get_inverse_graph,
              "Get the inverse of the graph: every edge reversed")
-        .def_prop_ro("search_graph", [](const Graph& self) -> std::vector<std::unordered_map<int, double>> {
-            if (self.get_has_reduced_graph()) {
-                return self.get_reduced_graph();
-            }
-            return self.get_graph();
+        .def_prop_ro("search_graph", [](const Graph& self) {
+            return self.get_has_reduced_graph() ? reduced_rows_to_list(self.get_reduced_graph_internal())
+                                                : rows_to_list(self.edges());
         }, "The graph searched by the algorithms: reduced_graph after reduce(), else graph")
-        .def_prop_ro("search_inverse_graph", [](Graph& self) -> std::vector<std::unordered_map<int, double>> {
+        .def_prop_ro("search_inverse_graph", [](Graph& self) -> nb::object {
             if (self.get_has_reduced_graph()) {
-                return self.get_reduced_inverse_graph();
+                return reduced_rows_to_list(self.get_reduced_inverse_graph_internal());
             }
-            return self.get_inverse_graph();
+            return nb::cast(self.get_inverse_graph());
         }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else inverse_graph")
-        .def("reduce", &Graph::reduce, nb::arg("iterations") = -1,
-             "Reduce the graph by bypassing pass-through nodes")
-        .def_prop_ro("reduced_graph", [](const Graph& self) -> std::optional<std::vector<std::unordered_map<int, double>>> {
+        .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::arg("reduction_rule") = "edge_difference",
+             "Reduce the graph: hide the nodes that the reduction rule marks (\"edge_difference\" or \"pass_through\")")
+        .def("_mark_reduced_nodes", [](Graph& self, int iterations, const std::string& reduction_rule) {
+            const std::vector<uint8_t> node_is_reduced = self.mark_reduced_nodes(iterations, reduction_rule);
+            return nb::bytes(node_is_reduced.data(), node_is_reduced.size());
+        }, nb::arg("iterations"), nb::arg("reduction_rule"),
+             "The marks of the reduction rule, one byte for each node: 1 for a node to reduce. The graph builds no "
+             "reduction. GeoGraph calls this method")
+        .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced) {
+            if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
+                throw std::invalid_argument("expected one mark per node");
+            }
+            return self.build_reduction_from_marks(as_span(node_is_reduced));
+        }, nb::arg("node_is_reduced"),
+             "The reduction of the weights of the graph, as its one metric, from the marks of a reduction rule (one "
+             "byte for each node, 1 for a reduced node). The graph does not read it. GeoGraph calls this method")
+        .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
+             "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
+             "reduction that reduce() builds. The graph keeps the reduction alive. GeoGraph calls this method")
+        .def_prop_ro("_reduction", &Graph::get_reduction,
+             "The reduction that the graph reads, or None")
+        .def_prop_ro("reduced_graph", [](const Graph& self) -> std::optional<nb::list> {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
             }
-            std::vector<std::unordered_map<int, double>> res(self.size());
-            const auto& rg = self.get_reduced_graph_internal();
-            for (size_t i = 0; i < rg.size(); ++i) {
-                for (const auto& edge : rg[i]) {
-                    res[i][edge.destination_id] = edge.weight;
-                }
-            }
-            return res;
+            return reduced_rows_to_list(self.get_reduced_graph_internal());
         })
         .def_prop_ro("is_reduced", [](const Graph& self) -> std::optional<std::vector<bool>> {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
             }
-            return self.get_is_reduced_internal();
+            const auto is_reduced = self.get_is_reduced_internal();
+            return std::vector<bool>(is_reduced.begin(), is_reduced.end());
         })
         .def_prop_ro("reduced_node_chain_ids", [](const Graph& self) -> std::optional<nb::list> {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
             }
             nb::list res;
-            const auto& chain_ids = self.get_reduced_node_chain_ids_internal();
+            const auto chain_ids = self.get_reduced_node_chain_ids_internal();
             for (int cid : chain_ids) {
                 if (cid == -1) {
                     res.append(nb::none());
@@ -486,18 +507,11 @@ NB_MODULE(cpp, m) {
             }
             return reduced_connections(self, false);
         })
-        .def_prop_ro("reduced_inverse_graph", [](const Graph& self) -> std::optional<std::vector<std::unordered_map<int, double>>> {
+        .def_prop_ro("reduced_inverse_graph", [](const Graph& self) -> std::optional<nb::list> {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
             }
-            std::vector<std::unordered_map<int, double>> res(self.size());
-            const auto& rig = self.get_reduced_inverse_graph_internal();
-            for (size_t i = 0; i < rig.size(); ++i) {
-                for (const auto& edge : rig[i]) {
-                    res[i][edge.destination_id] = edge.weight;
-                }
-            }
-            return res;
+            return reduced_rows_to_list(self.get_reduced_inverse_graph_internal());
         })
         .def_prop_ro("reduced_inverse_graph_connections", [](const Graph& self) -> std::optional<nb::list> {
             if (!self.get_has_reduced_graph()) {
@@ -543,8 +557,12 @@ NB_MODULE(cpp, m) {
              "Sum the graph weights along a sequence of node ids")
 
         // Graph modification methods
-        .def("add_node", &Graph::add_node,
-             nb::arg("node_dict") = std::unordered_map<int, double>{},
+        .def("add_node", [](Graph& self, nb::handle node_dict, bool symmetric) {
+            std::vector<int32_t> edge_destination_node_ids;
+            std::vector<double> weights;
+            if (!node_dict.is_none()) read_row(node_dict, edge_destination_node_ids, weights);
+            return self.add_node(edge_destination_node_ids, weights, symmetric);
+        }, nb::arg("node_dict") = nb::none(),
              nb::arg("symmetric") = false,
              "Add a node to the graph")
         .def("add_edge", &Graph::add_edge,
@@ -632,11 +650,11 @@ NB_MODULE(cpp, m) {
            nb::arg("heuristic_fn") = nullptr,
            "Find shortest path using A* algorithm with optional heuristic")
 
-        .def("a_star_great_circle", [](Graph& self,
+        .def("_a_star_great_circle", [](Graph& self,
                                        const NodeIdVariant& origin_id,
                                        const NodeIdVariant& destination_id,
-                                       nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu> latitudes,
-                                       nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu> longitudes,
+                                       DoubleArray latitudes,
+                                       DoubleArray longitudes,
                                        double radius) -> nb::dict {
             if (latitudes.shape(0) < (size_t)self.size() || longitudes.shape(0) < (size_t)self.size()) {
                 throw std::invalid_argument("latitudes and longitudes must have an entry for every graph node");

@@ -87,11 +87,13 @@ weights only. Example: with the weight `inf` on the edge from node 2 to node 1,
 weight -2 on the edge from node 2 to node 1, both return `[0, 2, 1, 3]` and the length 0.
 """
 
-import warnings
+import math
 from array import array
 from collections.abc import Callable
 from heapq import heappop, heappush
 from math import asin, ceil, cos, isfinite, sin
+from scgraph.array_checks import is_sorted_from_zero
+from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NegativeCycleError, PathNotFoundError
 from scgraph.graph_utils import (
     _last_search_in_thread,
@@ -138,7 +140,7 @@ class GraphTrees:
 
         """
         # Input Validation
-        self.__input_check__(origin_id=origin_id, destination_id=0)
+        self._input_check(origin_id=origin_id, destination_id=0)
         return self._get_shortest_path_tree(self.graph, origin_id)
 
     def _get_shortest_path_tree(
@@ -285,7 +287,7 @@ class GraphAlgorithms:
         - None
         """
         # Input Validation
-        self.__input_check__(origin_id=origin_id, destination_id=destination_id)
+        self._input_check(origin_id=origin_id, destination_id=destination_id)
         origin_dict = normalize_node_input(origin_id)
         dest_dict = normalize_node_input(destination_id)
 
@@ -344,7 +346,7 @@ class GraphAlgorithms:
             )
 
         return {
-            "path": self.__reconstruct_path__(best_dest_node, predecessor),
+            "path": self._reconstruct_path(best_dest_node, predecessor),
             "length": best_dist,
         }
 
@@ -377,7 +379,7 @@ class GraphAlgorithms:
         - None
         """
         # Input Validation
-        self.__input_check__(origin_id=origin_id, destination_id=destination_id)
+        self._input_check(origin_id=origin_id, destination_id=destination_id)
         origin_dict = normalize_node_input(origin_id)
         dest_dict = normalize_node_input(destination_id)
         origin_ids = set(origin_dict.keys())
@@ -485,6 +487,78 @@ class GraphAlgorithms:
             "length": best_dist,
         }
 
+    def _get_max_edge_weight(
+        self,
+        max_edge_weight: float | None,
+    ) -> int:
+        """Infer and round up the maximum edge weight for bucket allocation. An infinite
+        weight closes its edge, so the maximum is that of the finite weights."""
+        if max_edge_weight is not None:
+            return math.ceil(max_edge_weight)
+        cached_max_edge_weight = getattr(self, "_max_edge_weight", None)
+        if cached_max_edge_weight is None and self._reduction is not None:
+            # A number of the reduction: no search reads every weight of it
+            cached_max_edge_weight = math.ceil(
+                self._reduction.largest_finite_weights[
+                    self._reduction_metric_id
+                ]
+            )
+            self._max_edge_weight = cached_max_edge_weight
+        if cached_max_edge_weight is None:
+            graph = self.search_graph
+            max_edge_weight = max(
+                0,
+                max(
+                    (
+                        weight
+                        for edges in graph
+                        for weight in edges.values()
+                        if math.isfinite(weight)
+                    ),
+                    default=0,
+                ),
+            )
+            cached_max_edge_weight = math.ceil(max_edge_weight)
+            self._max_edge_weight = cached_max_edge_weight
+        return cached_max_edge_weight
+
+    def _get_bucket_width(
+        self,
+        bucket_width: float | None,
+        max_edge_weight: int,
+    ) -> float:
+        """Width of the buckets of the bucket algorithms: the given width, else 8 times the
+        median finite edge weight of the graph (1 if that median is 0), never so small that a
+        bucket ring would exceed 2^16 + 1 buckets. Same rule as Graph::resolve_bucket_width
+        (C++).
+        """
+        if bucket_width is not None:
+            if not (math.isfinite(bucket_width) and bucket_width > 0):
+                raise ValueError(
+                    "bucket_width must be a finite number greater than 0."
+                )
+            width = float(bucket_width)
+        else:
+            width = getattr(self, "_bucket_width", None)
+            if width is None:
+                if self._reduction is not None:
+                    # A number of the reduction, as its largest weight
+                    median = self._reduction.median_finite_weights[
+                        self._reduction_metric_id
+                    ]
+                else:
+                    weights = sorted(
+                        w
+                        for edges in self.search_graph
+                        if edges
+                        for w in edges.values()
+                        if math.isfinite(w)
+                    )
+                    median = weights[len(weights) // 2] if weights else 0
+                width = 8.0 * median if median > 0 else 1.0
+                self._bucket_width = width
+        return max(width, max_edge_weight / 65536)
+
     @algorithm
     def dijkstra_buckets(
         self,
@@ -520,16 +594,16 @@ class GraphAlgorithms:
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 8 times the median finite edge weight of the graph (1 if that median is 0). Raised if needed so that a ring holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 8 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
-        self.__input_check__(origin_id=origin_id, destination_id=destination_id)
+        self._input_check(origin_id=origin_id, destination_id=destination_id)
         origin_dict = normalize_node_input(origin_id)
         dest_dict = normalize_node_input(destination_id)
         graph = self.search_graph
 
-        max_edge_weight = self.__get_max_edge_weight__(max_edge_weight)
+        max_edge_weight = self._get_max_edge_weight(max_edge_weight)
         width = self._get_bucket_width(bucket_width, max_edge_weight)
 
         # Variable Initialization
@@ -617,7 +691,7 @@ class GraphAlgorithms:
             )
 
         return {
-            "path": self.__reconstruct_path__(best_dest_node, predecessor),
+            "path": self._reconstruct_path(best_dest_node, predecessor),
             "length": best_dist,
         }
 
@@ -656,11 +730,11 @@ class GraphAlgorithms:
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 8 times the median finite edge weight of the graph (1 if that median is 0). Raised if needed so that a ring holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 8 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
-        self.__input_check__(origin_id=origin_id, destination_id=destination_id)
+        self._input_check(origin_id=origin_id, destination_id=destination_id)
         # A node at an infinite distance has no bucket. On a reduced graph, a
         # boundary node gets this distance when its path to the node of the query
         # takes an edge whose weight is infinite.
@@ -681,7 +755,7 @@ class GraphAlgorithms:
         inverse_graph = self.search_inverse_graph
         num_nodes = len(graph)
 
-        max_edge_weight = self.__get_max_edge_weight__(max_edge_weight)
+        max_edge_weight = self._get_max_edge_weight(max_edge_weight)
         width = self._get_bucket_width(bucket_width, max_edge_weight)
 
         num_buckets = ceil(max_edge_weight / width) + 1
@@ -874,7 +948,7 @@ class GraphAlgorithms:
             - Default: None (Then set to the number of nodes in the graph)
         """
         # Input Validation
-        self.__input_check__(origin_id=origin_id, destination_id=destination_id)
+        self._input_check(origin_id=origin_id, destination_id=destination_id)
         origin_dict = normalize_node_input(origin_id)
         dest_dict = normalize_node_input(destination_id)
         graph = self.search_graph
@@ -900,7 +974,7 @@ class GraphAlgorithms:
                 cycle_iteration += 1
                 if cycle_iteration >= cycle_check_iterations:
                     cycle_iteration = 0  # Reset the cycle iteration counter
-                    self.__check_predecessor_loop__(
+                    self._check_predecessor_loop(
                         predecessor_matrix=predecessor, node_id=current_id
                     )
                 for connected_id, connected_distance in graph[
@@ -926,7 +1000,7 @@ class GraphAlgorithms:
             )
 
         return {
-            "path": self.__reconstruct_path__(best_dest_node, predecessor),
+            "path": self._reconstruct_path(best_dest_node, predecessor),
             "length": best_dist,
         }
 
@@ -971,7 +1045,7 @@ class GraphAlgorithms:
                 destination_id=destination_id,
             )
         # Input Validation
-        self.__input_check__(origin_id=origin_id, destination_id=destination_id)
+        self._input_check(origin_id=origin_id, destination_id=destination_id)
         origin_dict = normalize_node_input(origin_id)
         dest_dict = normalize_node_input(destination_id)
 
@@ -1049,11 +1123,11 @@ class GraphAlgorithms:
             )
 
         return {
-            "path": self.__reconstruct_path__(best_dest_node, predecessor),
+            "path": self._reconstruct_path(best_dest_node, predecessor),
             "length": best_dist,
         }
 
-    def a_star_great_circle(
+    def _a_star_great_circle(
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
@@ -1084,7 +1158,8 @@ class GraphAlgorithms:
             - What: The longitude of each node, in radians (at least one entry per graph node)
         - `radius`
             - Type: float
-            - What: The earth radius in the units of the graph weights
+            - What: The bound of one radian of great circle, in the units of the graph weights
+            - Note: For the metric `length` it is the earth radius. For another metric, `get_shortest_path` passes the earth radius times `min_weight_per_length_unit`
 
         Optional Arguments:
 
@@ -1140,7 +1215,7 @@ class GraphAlgorithms:
         - None
         """
         # Input Validation
-        self.__input_check__(origin_id=origin_id, destination_id=destination_id)
+        self._input_check(origin_id=origin_id, destination_id=destination_id)
         origin_dict = normalize_node_input(origin_id)
         dest_dict = normalize_node_input(destination_id)
         graph = self.search_graph
@@ -1187,7 +1262,7 @@ class GraphAlgorithms:
             )
 
         return {
-            "path": self.__reconstruct_path__(best_dest_node, predecessor),
+            "path": self._reconstruct_path(best_dest_node, predecessor),
             "length": best_dist,
         }
 
@@ -1222,6 +1297,7 @@ class GraphAlgorithms:
         - `use_constant_degree_graph`
             - Type: bool
             - What: Whether to convert the graph to a constant degree 2 graph prior to running the BMSSPy algorithm
+            - Note: The C++ build ignores this parameter
             - Default: True
 
         Optional Arguments:
@@ -1234,8 +1310,8 @@ class GraphAlgorithms:
             return self.dijkstra(
                 origin_id=origin_id, destination_id=destination_id
             )
-        if not hasattr(self, "__bmssp_graph__"):
-            self.__bmssp_graph__ = Bmssp(
+        if not hasattr(self, "_bmssp_graph"):
+            self._bmssp_graph = Bmssp(
                 # BMSSPy cannot round an infinite weight: it gets the rows without
                 # the edges that such a weight closes.
                 graph=[
@@ -1249,7 +1325,7 @@ class GraphAlgorithms:
                 use_constant_degree_graph=use_constant_degree_graph,
             )
         try:
-            output = self.__bmssp_graph__.solve(
+            output = self._bmssp_graph.solve(
                 origin_id=origin_id, destination_id=destination_id
             )
         # BMSSPy raises a bare Exception when no path joins the two nodes.
@@ -1276,8 +1352,8 @@ class GraphAlgorithms:
 
         - Get the shortest path between two nodes in the graph attempting to use a cached shortest path tree if available
         - If a cached shortest path tree is not available, it will compute the shortest path tree and cache it for future use if specified by `cache`
-        - Builds each tree with Dijkstra on the searched graph and reads it with get_tree_path: after `reduce()`, the cached trees are those of the reduced graph (`inf` on contracted nodes), in both builds
-        - Stores cached shortest path trees in a list (self.__cache__) where the index corresponds to the origin node id
+        - Builds each tree with Dijkstra on the searched graph and reads it with get_tree_path: after `reduce()`, the cached trees are those of the reduced graph (`inf` on reduced nodes), in both builds
+        - Stores cached shortest path trees in a list (self._cache) where the index corresponds to the origin node id
         - Note: If you modify this graph after caching shortest path trees, the cached trees may become invalid
 
         Required Arguments:
@@ -1303,7 +1379,7 @@ class GraphAlgorithms:
             - `length`: The length of the path from the origin node to the destination node
         """
         # Input Validation
-        self.__input_check__(origin_id=origin_id, destination_id=destination_id)
+        self._input_check(origin_id=origin_id, destination_id=destination_id)
 
         # Main function
         if isinstance(origin_id, int):
@@ -1319,14 +1395,14 @@ class GraphAlgorithms:
             is_single_origin = False
 
         if is_single_origin:
-            if self.__cache__[orig_node] == 0:
-                self.__cache__[orig_node] = self._get_shortest_path_tree(
+            if self._cache[orig_node] == 0:
+                self._cache[orig_node] = self._get_shortest_path_tree(
                     self.search_graph, orig_node
                 )
             return self.get_tree_path(
                 origin_id=origin_id,
                 destination_id=destination_id,
-                tree_data=self.__cache__[orig_node],
+                tree_data=self._cache[orig_node],
                 length_only=length_only,
             )
 
@@ -1349,7 +1425,7 @@ class GraphAlgorithms:
         Function:
 
         - Create a Contraction Hierarchies (CH) graph from the current Graph object
-        - The CH graph is stored as an instance variable `self.__ch_graph__`
+        - The CH graph is stored as an instance variable `self._ch_graph`
 
         Optional Arguments:
 
@@ -1358,26 +1434,29 @@ class GraphAlgorithms:
             - What: A heuristic function for CH preprocessing
             - Default: None (uses default heuristic)
 
+        - `ch_graph_kwargs`:
+            - Type: dict or None
+            - What: Deprecated, with no effect. Pass `settled_limit` and `heuristic_fn`
+
         - `settled_limit`:
             - Type: int
             - What: The settled count limit for witness search
             - Default: 50
         """
         if ch_graph_kwargs is not None:
-            warnings.warn(
-                "`ch_graph_kwargs` is deprecated and has no effect. Pass "
-                "`settled_limit` and `heuristic_fn`.",
-                DeprecationWarning,
-                stacklevel=2,
+            warn_deprecated(
+                "`ch_graph_kwargs`",
+                instead="It has no effect. Pass `settled_limit` and "
+                "`heuristic_fn`.",
             )
-        if not hasattr(self, "__ch_graph__"):
-            self.__ch_graph__ = CHGraph(
+        if not hasattr(self, "_ch_graph"):
+            self._ch_graph = CHGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
                 settled_limit=settled_limit,
                 heuristic_fn=self.wrap_heuristic(heuristic_fn),
             )
-        return self.__ch_graph__
+        return self._ch_graph
 
     def create_tnr_hierarchy(
         self,
@@ -1391,7 +1470,7 @@ class GraphAlgorithms:
         Function:
 
         - Create a Transit Node Routing (TNR) graph from the current Graph object
-        - The TNR graph is stored as an instance variable `self.__tnr_graph__`
+        - The TNR graph is stored as an instance variable `self._tnr_graph`
 
         Optional Arguments:
 
@@ -1400,6 +1479,10 @@ class GraphAlgorithms:
             - What: The number of transit nodes to use
                 - On a reduced graph, at most the number of nodes left
             - Default: 100
+
+        - `tnr_graph_kwargs`:
+            - Type: dict or None
+            - What: Deprecated, with no effect. Pass `settled_limit` and `heuristic_fn`
 
         - `settled_limit`:
             - Type: int
@@ -1412,30 +1495,21 @@ class GraphAlgorithms:
             - Default: None
         """
         if tnr_graph_kwargs is not None:
-            warnings.warn(
-                "`tnr_graph_kwargs` is deprecated and has no effect. Pass "
-                "`settled_limit` and `heuristic_fn`.",
-                DeprecationWarning,
-                stacklevel=2,
+            warn_deprecated(
+                "`tnr_graph_kwargs`",
+                instead="It has no effect. Pass `settled_limit` and "
+                "`heuristic_fn`.",
             )
-        if not hasattr(self, "__tnr_graph__"):
-            is_reduced = getattr(self, "is_reduced", None)
-            if is_reduced is not None:
-                # Transit nodes are the last contracted, and reduced nodes are
-                # contracted first: no more transit nodes than nodes left
-                num_transit_nodes = min(
-                    num_transit_nodes, max(1, is_reduced.count(False))
-                )
-            self.__tnr_graph__ = TNRGraph(
+        if not hasattr(self, "_tnr_graph"):
+            self._tnr_graph = TNRGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
                 settled_limit=settled_limit,
-                num_transit_nodes=num_transit_nodes,
+                num_transit_nodes=self._limit_transit_nodes(num_transit_nodes),
                 heuristic_fn=self.wrap_heuristic(heuristic_fn),
             )
-        return self.__tnr_graph__
+        return self._tnr_graph
 
-    @algorithm(bidirectional=True)
     def tnr(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1465,12 +1539,18 @@ class GraphAlgorithms:
             - What: If True, only returns the length of the path
             - Default: False
         """
+        self._input_check(origin_id=origin_id, destination_id=destination_id)
+        if self.is_same_chain(origin_id, destination_id):
+            return self._dijkstra_on_same_chain(
+                origin_id, destination_id, length_only
+            )
         self.create_tnr_hierarchy(num_transit_nodes=50)
-        return self.__tnr_graph__.search(
+        res = self._tnr_graph.search(
             origin_id, destination_id, length_only=length_only
         )
+        res["path"] = self.expand_path(res["path"])
+        return res
 
-    @algorithm(bidirectional=True)
     def contraction_hierarchy(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1496,10 +1576,17 @@ class GraphAlgorithms:
 
         - A dictionary with 'path' and 'length' keys containing the shortest path and its length
         """
+        self._input_check(origin_id=origin_id, destination_id=destination_id)
+        if self.is_same_chain(origin_id, destination_id):
+            return self._dijkstra_on_same_chain(
+                origin_id, destination_id, length_only
+            )
         self.create_contraction_hierarchy()
-        return self.__ch_graph__.search(
+        res = self._ch_graph.search(
             origin_id, destination_id, length_only=length_only
         )
+        res["path"] = self.expand_path(res["path"])
+        return res
 
 
 class Graph(
@@ -1613,12 +1700,12 @@ class Graph(
         n = len(node_first_edge_ids) - 1
         if (
             n < 0
-            or node_first_edge_ids[0] != 0
+            or not is_sorted_from_zero(node_first_edge_ids)
             or node_first_edge_ids[-1] != len(edge_destination_node_ids)
             or len(weights) != len(edge_destination_node_ids)
         ):
             raise ValueError(
-                "expected node_first_edge_ids from 0 to the number of edges and one weight per edge"
+                "expected non-decreasing node_first_edge_ids from 0 to the number of edges and one weight per edge"
             )
         if len(edge_destination_node_ids) and (
             min(edge_destination_node_ids) < 0
@@ -1639,44 +1726,49 @@ class Graph(
         )
 
     @staticmethod
-    def reset_node_scans() -> None:
+    def _reset_node_scans() -> None:
         """
         Forgets the number of node scans of the last search in this thread.
-        `GeoGraph` calls this method: it is not in the public API and may change.
+        `GeoGraph` calls this method.
         """
         _last_search_in_thread.node_scans = None
 
     @staticmethod
-    def get_last_node_scans() -> int | None:
+    def _get_last_node_scans() -> int | None:
         """
         Returns the number of node scans of the last search in this thread.
 
         - A node scan is one pass over the edges of one node. A bidirectional or bucket
           search can scan a node more than once
         - Dijkstra, A* and bucket searches count their node scans. Returns None if no
-          such search ran since `reset_node_scans`
+          such search ran since `_reset_node_scans`
 
-        `GeoGraph` calls this method: it is not in the public API and may change.
+        `GeoGraph` calls this method.
         """
         return getattr(_last_search_in_thread, "node_scans", None)
 
     def reset_cache(self) -> None:
         super().reset_cache()
-        if hasattr(self, "__ch_graph__"):
-            delattr(self, "__ch_graph__")
-        if hasattr(self, "__tnr_graph__"):
-            delattr(self, "__tnr_graph__")
-        if hasattr(self, "__bmssp_graph__"):
-            delattr(self, "__bmssp_graph__")
-        if hasattr(self, "__max_edge_weight__"):
-            delattr(self, "__max_edge_weight__")
-        if hasattr(self, "__bucket_width__"):
-            delattr(self, "__bucket_width__")
+        if hasattr(self, "_ch_graph"):
+            delattr(self, "_ch_graph")
+        if hasattr(self, "_tnr_graph"):
+            delattr(self, "_tnr_graph")
+        if hasattr(self, "_bmssp_graph"):
+            delattr(self, "_bmssp_graph")
+        if hasattr(self, "_max_edge_weight"):
+            delattr(self, "_max_edge_weight")
+        if hasattr(self, "_bucket_width"):
+            delattr(self, "_bucket_width")
+        # A search on a reduced graph does not read the inverse graph, and a
+        # search that needs it builds it again, as in the C++ build. Its
+        # memory is free when the kernel of a reduction of several metrics runs.
+        self._inverse_graph = None
         self.reduced_graph = None
-        self.reduced_graph_connections = None
+        self._reduced_graph_connections = None
         self.reduced_inverse_graph = None
-        self.reduced_inverse_graph_connections = None
-        self.__hidden_next__ = None
-        self.__hidden_previous__ = None
+        self._reduced_inverse_graph_connections = None
+        self._reduction = None
+        self._reduced_edge_arrays = None
+        self._reduced_inverse_edge_arrays = None
         self.is_reduced = None
         self.reduced_node_chain_ids = None

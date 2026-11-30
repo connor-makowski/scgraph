@@ -1,6 +1,7 @@
 """
-Pure-Python version of the C++ `SnapIndex`, with the same answers. The algorithm is
-described in `scgraph/cpp/src/snap_index.hpp`.
+Pure-Python version of the C++ `OrderedSnapIndex`, with the same answers. The algorithm is
+described in `scgraph/cpp/src/snap_index.hpp`. This module is internal:
+`scgraph.node_snapping` gives the `OrderedSnapIndex` of the build.
 
 Same as in C++: the leaves, the tree, the boxes of unit vectors, the quadrant rules, and
 the leaves-per-query limit that refuses scattered nodes (NodeOrderError). The boxes are
@@ -20,7 +21,7 @@ from collections.abc import Sequence
 from math import cos, inf, isfinite, radians, sin
 from operator import mul
 
-__all__ = ["NodeOrderError", "SnapIndex"]
+from scgraph.coordinates import decode_coordinates
 
 # Same values as the C++ index (snap_index.hpp, snap_index.cpp)
 LEAF = 32
@@ -28,8 +29,8 @@ FANOUT = 8
 MAX_LEAVES_PER_QUERY = 16.0
 SORT_HINT = (
     "Sort them along a Hilbert curve and map the answers back: "
-    "order = scgraph.helpers.hilbert.hilbert_order(nodes); "
-    "index = SnapIndex([nodes[i] for i in order]); "
+    "order = scgraph.helpers.hilbert.get_hilbert_order(nodes); "
+    "index = OrderedSnapIndex([nodes[i] for i in order]); "
     "node = order[index.closest_idx(point)]"
 )
 # Quadrant t of this tuple is bit 1 << t of the masks below
@@ -84,12 +85,12 @@ def _box_quadrants(box, c: int, qlat: float, qlon: float, mask: int) -> int:
     return mask
 
 
-class SnapIndex:
+class OrderedSnapIndex:
     """
     Closest node of a point on the sphere (exact, ties to the lowest id).
 
-    - `SnapIndex(points)`: `points` is a sequence of [latitude, longitude] in degrees
-    - `SnapIndex.from_array(node_points)`: the same, from one array that holds the latitude
+    - `OrderedSnapIndex(points)`: `points` is a sequence of [latitude, longitude] in degrees
+    - `OrderedSnapIndex.from_array(node_points)`: the same, from one array that holds the latitude
       then the longitude of each node, as network files store them: float64 degrees, which
       the index keeps (leave them unchanged), or int32 units of 1e-7 degree, decoded here
       into a float64 copy (the C++ index reads them in place)
@@ -103,7 +104,7 @@ class SnapIndex:
     """
 
     @classmethod
-    def from_array(cls, node_points: array | memoryview) -> "SnapIndex":
+    def from_array(cls, node_points: array | memoryview) -> "OrderedSnapIndex":
         node_points = memoryview(node_points)
         if node_points.format not in ("d", "i"):
             raise TypeError("node_points must hold float64 or int32 values")
@@ -114,18 +115,26 @@ class SnapIndex:
         # One view holds the latitudes and another the longitudes, without a copy
         latitudes, longitudes = node_points[0::2], node_points[1::2]
         if node_points.format == "i":
-            # units / 1e7, the network file's division, in a loop that runs in C
             latitudes, longitudes = (
-                array("d", map((1e7).__rtruediv__, values))
-                for values in (latitudes, longitudes)
+                decode_coordinates(values) for values in (latitudes, longitudes)
             )
         index = cls.__new__(cls)
         index._build(latitudes, longitudes)
         return index
 
     def __init__(self, points):
-        latitudes = array("d", [p[0] for p in points])
-        self._build(latitudes, array("d", [p[1] for p in points]))
+        # len() refuses an iterator, which the two loops below cannot read twice,
+        # with the TypeError of the C++ index.
+        len(points)
+        try:
+            latitudes = array("d", [latitude for latitude, _ in points])
+            longitudes = array("d", [longitude for _, longitude in points])
+        except (TypeError, ValueError):
+            raise TypeError(
+                "points must be a sequence of [latitude, longitude] pairs. "
+                "Use OrderedSnapIndex.from_array for one flat array of coordinates"
+            ) from None
+        self._build(latitudes, longitudes)
 
     def _build(self, latitudes, longitudes):
         # Columns of float64 arrays, not lists of floats: 8 bytes per value instead of 32,
