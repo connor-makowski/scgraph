@@ -149,7 +149,7 @@ route["metric_totals"]  # {'length': ..., 'elevation_gain': ..., 'elevation_loss
 | `elevation_gain` | The metres that the edge climbs along its line. The line of an edge is its two nodes and its shape points. The call reads the elevation every 30 m along it |
 | `elevation_loss` | The metres that the edge descends along its line |
 
-The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: its weight is 0 in both metrics. The numbers of `get_litres` are an example: scgraph gives no fuel model.
+The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: its weight is 0 in both metrics. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Routes that Save Fuel on the Slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb) uses a published fuel model of a truck, with its load.
 
 **The elevation tiles.** The elevations come from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). A tile holds the elevations of a square of 1 x 1 degree, on a grid of about 30 m.
 
