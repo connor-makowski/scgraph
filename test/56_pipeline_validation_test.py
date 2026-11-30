@@ -11,10 +11,16 @@ from scgraph.pipelines.steps.step4_validation_cases import (
     validate_network,
 )
 
+# A pipeline with fixed sources lists its validation cases in `VALIDATION`. A
+# case that a pipeline lists by its id must be a row of the files of cases. The
+# extract of `osm_extract_ways` is an option of the caller, so this network has
+# no known route to check.
+NETWORKS_WITH_FIXED_SOURCES = [
+    name for name in pipelines.BUILDABLE_NETWORKS if name != "osm_extract_ways"
+]
 
-# Every pipeline lists its validation cases in `VALIDATION`. A case that a
-# pipeline lists by its id must be a row of the files of cases.
-@pytest.mark.parametrize("name", pipelines.BUILDABLE_NETWORKS)
+
+@pytest.mark.parametrize("name", NETWORKS_WITH_FIXED_SOURCES)
 def test_every_case_that_a_pipeline_lists_exists(name):
     pipeline = importlib.import_module(f"scgraph.pipelines.{name}")
 

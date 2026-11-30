@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import shutil
+import string
 import types
 import warnings
 from datetime import datetime, timezone
@@ -33,6 +34,7 @@ from scgraph.geograph_cache import (
     check_region,
     create_networks_folder,
     find_cached_file,
+    get_build_folder,
     write_cache_json,
 )
 from scgraph.utils import resolve_cache_dir
@@ -157,6 +159,122 @@ def _check_region(
         check_region(region)
 
 
+def find_pipeline_options(
+    pipeline: types.ModuleType,
+) -> tuple[list[str], dict[str, object]]:
+    """Return the options of a pipeline: the choices of a caller that change the network.
+
+    A pipeline declares its options in two places (`scgraph.pipelines`, *The options*):
+
+    - a name between braces in a source URL, such as `{url}`. The caller must give
+      this option. `{region}` is not an option: it has its own argument;
+    - a name of `OPTIONS`. It is a keyword parameter of `build`, whose default is the
+      default of the option. The caller may give this option.
+
+    Example: `osm_extract_ways` has the source URL `{url}` and
+    `OPTIONS = ("classes", "load_turn_restrictions")`. Its required option is `url`,
+    and the defaults of the two others are None and True, as in its `build`.
+
+    Returns:
+        `(required, defaults)`: the names of the options that a caller must give, and
+        the default of each option that a caller may give.
+
+    Raises:
+        ValueError: A name of `OPTIONS` is not a parameter of `build` with a default.
+    """
+    required = sorted(
+        {
+            field
+            for source in pipeline.SOURCES.values()
+            for _, field, _, _ in string.Formatter().parse(source["url"])
+            if field and field != "region"
+        }
+    )
+    parameters = inspect.signature(pipeline.build).parameters
+    declared = getattr(pipeline, "OPTIONS", ())
+    without_default = [
+        option
+        for option in declared
+        if option not in parameters
+        or parameters[option].default is inspect.Parameter.empty
+    ]
+    if without_default:
+        raise ValueError(
+            f"`OPTIONS` names {without_default}: each name must be a parameter "
+            "of `build` with a default"
+        )
+    return required, {option: parameters[option].default for option in declared}
+
+
+def _resolve_options(
+    pipeline: types.ModuleType, name: str, options: dict | None
+) -> tuple[dict, dict]:
+    """Return the options of a build in one form, so that two calls for the same
+    network find the same build.
+
+    The function takes four steps, in this order:
+
+    - It checks the names: each one is an option of the pipeline, and each required
+      option is given, as a string.
+    - It calls `resolve_options` of the pipeline, if there is one. That function
+      reads the values as the caller wrote them, such as a tuple or a set.
+    - The options take their JSON form, so a tuple becomes a list.
+    - It drops each option that has its default value.
+
+    Example: for `osm_extract_ways`, `{"url": ..., "classes": ("trunk", "primary"),
+    "load_turn_restrictions": True}` gives `{"url": ..., "classes": ["primary",
+    "trunk"]}`. `build` receives `{"classes": ["primary", "trunk"]}`.
+
+    Returns:
+        `(options, build_options)`: all the options of the build, and the options
+        that `build` receives. These are the options that fill no source URL.
+
+    Raises:
+        ValueError: An option is unknown to the pipeline, or a required option is
+            missing or is not a string. `resolve_options` of the pipeline refuses
+            a value.
+    """
+    options = dict(options or {})
+    required, defaults = find_pipeline_options(pipeline)
+    known = [*required, *defaults]
+    unknown = sorted(set(options) - set(known))
+    if unknown:
+        raise ValueError(
+            f"The pipeline '{name}' has no option {unknown}. Its options: "
+            f"{known or 'none'}"
+        )
+    missing = [option for option in required if option not in options]
+    if missing:
+        raise ValueError(
+            f"The pipeline '{name}' needs the options {missing}: each one fills "
+            "its place in a source URL"
+        )
+    not_text = [
+        option for option in required if not isinstance(options[option], str)
+    ]
+    if not_text:
+        raise ValueError(
+            f"The options {not_text} of the pipeline '{name}' fill a source URL: "
+            "each one must be a string"
+        )
+    if hasattr(pipeline, "resolve_options"):
+        options = pipeline.resolve_options(options)
+    # The record of a build stores the options as JSON. This form makes a tuple
+    # and a list with the same values one value.
+    options = json.loads(json.dumps(options))
+    options = {
+        option: value
+        for option, value in options.items()
+        if option in required or value != defaults[option]
+    }
+    build_options = {
+        option: value
+        for option, value in options.items()
+        if option not in required
+    }
+    return options, build_options
+
+
 def _should_build(
     pipeline: types.ModuleType,
     name: str,
@@ -214,10 +332,14 @@ def _should_build(
 
 
 def _download_sources(
-    pipeline: types.ModuleType, region: str | None, sources_dir: Path
+    pipeline: types.ModuleType,
+    region: str | None,
+    options: dict,
+    sources_dir: Path,
 ) -> tuple[dict[str, str], list[dict]]:
     """Download the sources of the pipeline into `sources_dir`. A source that an earlier
-    build left there with its record is not downloaded again.
+    build left there with its record is not downloaded again. `region` and `options`
+    fill the names between braces of the source URLs.
 
     Returns:
         `(files, records)`. `files` maps the name of each source to the path of its
@@ -227,7 +349,7 @@ def _download_sources(
     sources_dir.mkdir(parents=True, exist_ok=True)
     files, records = {}, []
     for source, about in pipeline.SOURCES.items():
-        url = about["url"].format(region=region)
+        url = about["url"].format(region=region, **options)
         source_path = sources_dir.joinpath(source + "".join(Path(url).suffixes))
         record_path = sources_dir.joinpath(f"{source}.meta.json")
         files[source] = str(source_path)
@@ -357,6 +479,7 @@ def build_network_file(
     cache_dir: str | os.PathLike | None = None,
     *,
     pipeline: types.ModuleType | None = None,
+    options: dict | None = None,
     work_dir: str | os.PathLike | None = None,
     refresh: bool = False,
     local_files_only: bool | None = None,
@@ -365,7 +488,8 @@ def build_network_file(
     """Build a network into the local cache and return the path of its file.
 
     When the cache holds the network, built by the same `PIPELINE_VERSION`, the
-    function builds nothing and returns the cached file.
+    function builds nothing and returns the cached file. The cache keeps one network
+    for each name, region and set of options.
 
     Args:
         name: The name of a pipeline of scgraph. Give `name` or `pipeline`.
@@ -374,12 +498,17 @@ def build_network_file(
         cache_dir: The cache directory. None takes `SCGRAPH_CACHE_DIR`, then the
             cache directory of the platform.
         pipeline: A pipeline module of the caller, in place of `name`.
+        options: The options of the pipeline, as `{name: value}`:
+            `find_pipeline_options` gives the names that the pipeline declares. A
+            value is a string, a number, a boolean, None, a list or a dict. An option
+            with its default value counts as an option that is not given.
         work_dir: The work folder, where the build keeps the downloaded sources and
             the files of its steps. None takes a folder in the cache directory, which
             the function removes after a build that succeeds. The function does not
             remove a folder that the caller gives. A build that fails keeps its work
             folder, and the next call resumes from it. An earlier build of another
-            `PIPELINE_VERSION`, region or version of scgraph may have left the folder:
+            `PIPELINE_VERSION`, region, set of options or version of scgraph may have
+            left the folder:
             the function then empties its own folder first, and refuses a folder
             that the caller gives.
         refresh: Download the sources and build again, even if the cache holds a
@@ -400,8 +529,9 @@ def build_network_file(
         ValueError: Not one of `name` and `pipeline`. The name is unknown, or the
             module has the name of a pipeline of scgraph. The region is missing for a
             pipeline with regions, given to another pipeline, not valid, or has no
-            source. With `local_files_only`: `refresh` is true, or scgraph cannot read
-            the cached file.
+            source. An option is unknown to the pipeline, or a required one is
+            missing. With `local_files_only`: `refresh` is true, or scgraph cannot
+            read the cached file.
         FileNotFoundError: The network is not in the cache, with `local_files_only`.
         RuntimeError: The network fails its validation. Or `work_dir` holds the files
             of a build of another version, and `refresh` is false.
@@ -411,8 +541,10 @@ def build_network_file(
         local_files_only = is_offline()
     pipeline, name = _resolve_pipeline(name, pipeline)
     _check_region(pipeline, name, region)
+    options, build_options = _resolve_options(pipeline, name, options)
     cache = resolve_cache_dir(cache_dir)
-    folder = cache.joinpath(NETWORKS_FOLDER, name, region or "")
+    build_folder = get_build_folder(name, region, options)
+    folder = cache.joinpath(NETWORKS_FOLDER, build_folder)
     # cache.json names the network file, which is named by its content
     cached_file = find_cached_file(folder.joinpath(CACHE_JSON))
     if not _should_build(
@@ -429,15 +561,15 @@ def build_network_file(
     work = (
         Path(work_dir)
         if work_dir
-        else cache.joinpath(WORK_FOLDER, name, region or "")
+        else cache.joinpath(WORK_FOLDER, build_folder)
     )
-    # A work folder serves one pipeline, version, region and scgraph version. After
-    # an upgrade, its files may follow old rules, so the build does not resume from
-    # them. It empties its own folder. A folder of the caller may hold other files:
-    # the caller empties it with `refresh`.
+    # A work folder serves one pipeline, version, region, set of options and
+    # scgraph version. After an upgrade, its files may follow old rules, so the
+    # build does not resume from them. It empties its own folder. A folder of the
+    # caller may hold other files: the caller empties it with `refresh`.
     stamp = work.joinpath("scgraph_work.json")
     built_by = pipelines.build_metadata(
-        name, region, pipeline.PIPELINE_VERSION, []
+        name, region, pipeline.PIPELINE_VERSION, [], options=options
     )
     built_by = {
         **built_by["pipeline"],
@@ -459,19 +591,26 @@ def build_network_file(
     building = work.joinpath(f"{name}.scgraph")
     try:
         files, sources = _download_sources(
-            pipeline, region, work.joinpath("sources")
+            pipeline, region, options, work.joinpath("sources")
         )
         logger.info("Building %s", name)
         takes_work_dir = (
             "work_dir" in inspect.signature(pipeline.build).parameters
         )
         network = pipeline.build(
-            files, **({"work_dir": str(work)} if takes_work_dir else {})
+            files,
+            **build_options,
+            **({"work_dir": str(work)} if takes_work_dir else {}),
         )
         # Everything that describes the network, except clock times, so that
         # the same rules, sources and software give the same file
         metadata = pipelines.build_metadata(
-            name, region, pipeline.PIPELINE_VERSION, sources, pipeline.__doc__
+            name,
+            region,
+            pipeline.PIPELINE_VERSION,
+            sources,
+            pipeline.__doc__,
+            options,
         )
         digest = _write_network(network, building, metadata, pipeline)
         if run_validation_cases:
@@ -514,6 +653,20 @@ def build_network_file(
     return str(built_file)
 
 
+def _parse_option_argument(text: str) -> tuple[str, object]:
+    """Return `(name, value)` for the command-line option `NAME=VALUE`. The value is
+    read as JSON, and as a string when it is not JSON. Example: `classes=["primary"]`
+    gives a list, and `url=https://example.org/a.osm.pbf` gives a string.
+    """
+    name, separator, value = text.partition("=")
+    if not separator:
+        raise argparse.ArgumentTypeError(f"'{text}' is not NAME=VALUE")
+    try:
+        return name, json.loads(value)
+    except ValueError:
+        return name, value
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="python -m scgraph.pipelines.network_builder",
@@ -525,6 +678,15 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--region", help="the region, for a network with regions"
+    )
+    parser.add_argument(
+        "--option",
+        action="append",
+        default=[],
+        type=_parse_option_argument,
+        metavar="NAME=VALUE",
+        help="an option of the pipeline; the value is read as JSON, or as a "
+        "string when it is not JSON; give the argument once for each option",
     )
     parser.add_argument("--cache-dir", help="the cache directory")
     parser.add_argument(
@@ -560,6 +722,7 @@ def main(argv: list[str] | None = None) -> None:
                 args.name,
                 args.region,
                 args.cache_dir,
+                options=dict(args.option),
                 work_dir=args.work_dir,
                 refresh=args.refresh,
                 # None lets SCGRAPH_OFFLINE decide

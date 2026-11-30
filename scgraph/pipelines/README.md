@@ -570,6 +570,12 @@ Where to read more: the docstring of `fetch_released_file`, in `geograph_network
 - **Another pipeline.** Copy the pipeline that is closest to your need, and change its sources,
   its select functions or its constants. The docstring of `scgraph.pipelines` gives a short
   pipeline to start from, and the steps to add a network to scgraph.
+- **The ways of one extract.** `GeoGraph.build_geograph("osm_extract_ways", options=...)` builds
+  the ways of the classes that you name, from the extract at the address that you give.
+- **The options of your pipeline.** A pipeline module can define `OPTIONS`: the names of the
+  keyword parameters of `build` that a caller gives to `build_geograph` in `options`. The
+  cache keeps one network for each set of options. A function `resolve_options` checks them
+  before any download. The docstring of `scgraph.pipelines` gives the rule.
 - **The classes of your pipeline.** A pipeline module can define `CLASSES`: a dict from the name
   of each class to its edge mode, as in `scgraph/edge_classes.py`. The runner reads `CLASSES`
   when `build` returns the arrays of the network file.

@@ -5,7 +5,7 @@ The cache directory holds three folders:
 
 | Folder | What it holds | Who writes it |
 |---|---|---|
-| `networks/` | One folder for each built network and region, with a `cache.json` and the network file that it names | `build_network_file` |
+| `networks/` | One folder for each built network, region and set of options, with a `cache.json` and the network file that it names | `build_network_file` |
 | `releases/` | One folder for each network release, with the files that `load_geograph` downloaded | `fetch_released_file` |
 | `.work/` | The work folder of each build that runs or that failed | `build_network_file` |
 
@@ -14,12 +14,17 @@ the file is the digest of its content. Example:
 `networks/osm_region_multimodal/europe/denmark/cache.json` holds
 `{"file": "3f1c...e2.scgraph", "downloaded": "2026-11-20T08:00:00Z"}`.
 
+A build with options has one more folder, named by a digest of its options
+(`get_build_folder`). Example: `networks/osm_extract_ways/options_5d1f0c2a9b7e/`.
+The header of the network file holds the options themselves.
+
 The folder `networks/` also holds a `CACHEDIR.TAG` file, so a backup tool can leave
 it out. A save refuses a file inside this folder (`check_save_path`).
 
 This module is internal. `ARCHITECTURE.md`, section 6, describes the cache directory.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -32,6 +37,9 @@ NETWORKS_FOLDER = "networks"
 RELEASES_FOLDER = "releases"
 WORK_FOLDER = ".work"
 CACHE_JSON = "cache.json"
+# The start of the name of the folder of the options of a build. A part of a region
+# holds no underscore, so this folder is never taken for a part of a region.
+OPTIONS_FOLDER_PREFIX = "options_"
 _CACHEDIR_TAG_NAME = "CACHEDIR.TAG"
 # The signature comes from the Cache Directory Tagging Specification
 _CACHEDIR_TAG = (
@@ -72,6 +80,47 @@ def create_networks_folder(cache_path: Path) -> None:
     cache_path.joinpath(NETWORKS_FOLDER, _CACHEDIR_TAG_NAME).write_text(
         _CACHEDIR_TAG
     )
+
+
+def get_build_folder(name: str, region: str | None, options: dict) -> Path:
+    """Return the folder of a build, as a path inside `networks/` or `.work/`.
+
+    The cache keeps one folder for each name, region and set of options. A build with
+    options has one more part: `options_`, then the first 12 hexadecimal digits of the
+    SHA-256 of the options, written as JSON with sorted keys. So the same options give
+    the same folder, in whatever order the caller wrote their names.
+
+    Example: `osm_region_multimodal`, the region `europe/denmark` and no option give
+    `osm_region_multimodal/europe/denmark`. `osm_extract_ways`, no region and the
+    options `{"classes": ["primary"], "url": ...}` give a path such as
+    `osm_extract_ways/options_5d1f0c2a9b7e`.
+
+    Args:
+        name: The name of the network.
+        region: The region of the build, or None.
+        options: The options of the build, as `{name: value}`, where each value is a
+            JSON value. An empty dict for a build without options.
+    """
+    folder = Path(name, region or "")
+    if not options:
+        return folder
+    text = json.dumps(options, sort_keys=True)
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    return folder.joinpath(OPTIONS_FOLDER_PREFIX + digest[:12])
+
+
+def find_build_region(parts: tuple[str, ...]) -> str | None:
+    """Return the region of a build folder, or None for a build without a region.
+
+    Args:
+        parts: The parts of the path of the folder, after the name of its network.
+            The folder of the options is not a part of the region. Example:
+            `("europe", "denmark")` gives `europe/denmark`, and
+            `("options_5d1f0c2a9b7e",)` gives None.
+    """
+    if parts and parts[-1].startswith(OPTIONS_FOLDER_PREFIX):
+        parts = parts[:-1]
+    return "/".join(parts) or None
 
 
 def find_cached_file(cache_json_path: Path) -> Path | None:

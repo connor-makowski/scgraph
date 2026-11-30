@@ -55,6 +55,7 @@ print(route["length"])  # the km of the route
 | Every best trade-off between two metrics, such as time and CO2 | a released network, with two metrics or more | `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "co2"])` |
 | The same result later, on any machine | a released network, with the tag of its network release and the checksum `content_sha256` of its file (see the guide Networks) | `GeoGraph.load_geograph("europe", network_release=..., content_sha256=...)` |
 | Current data for one region | a network built on your machine (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_region_multimodal", region="europe/denmark")` |
+| The streets of a city | a network built once from an OpenStreetMap extract, with a class for each street (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_extract_ways", options={"url": ..., "classes": [...]})` |
 | Your own lines | a GeoJSON or an OpenStreetMap file | `GeoGraph.load_from_geojson(file)` or `GeoGraph.load_from_osm(file)` |
 | A result of scgraph 3.6.0, unchanged | a deprecated network of 3.6.0 | `GeoGraph.load_geograph("marnet")`, with a `DeprecationWarning` |
 
@@ -166,7 +167,7 @@ These notebooks open in Google Colab:
 - [Trade-offs between Time, Cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb): try several coefficients of a weighted sum of two metrics, find several of the best trade-offs, then every best trade-off with `get_pareto_paths`, draw them.
 - [Build the Network of a Region](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/build_a_region.ipynb): build Denmark from the newest OpenStreetMap extract, read its sources, check it.
 - [The Main Roads of a Country](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/roads_of_a_country.ipynb): load the roads of a released network, see their classes, compare the shortest route and the fastest route between two cities of Brazil.
-- [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb): load the streets of Boston and Cambridge from an OpenStreetMap extract, with their classes and their turn restrictions, compare routes from MIT with and without the turn restrictions, find the fastest route.
+- [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb): build the streets of Boston and Cambridge once from an OpenStreetMap extract, with their classes and their turn restrictions, compare routes from MIT with and without the turn restrictions, find the fastest route.
 - [Export a Network to GeoJSON](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/export_to_geojson.ipynb): save the railways of a network with their classes and a metric, draw the file on a map, save a warehouse grid in x and y.
 - [Hilbert Order and Snapping Indexes](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/hilbert_and_spatial_indexing.ipynb): order nodes along a Hilbert curve (a line that visits every cell of a square grid), compare `OrderedSnapIndex` (the snapping index of scgraph) with `GeoKDTree` (the k-d tree of the library `geokdtree`).
 
@@ -182,7 +183,7 @@ The public names of scgraph are the names of the table below. They keep working 
 | Distances | `scgraph.utils`: `haversine`, `cheap_ruler`, `distance_converter`, `has_cpp` |
 | Lines and GeoJSON | `scgraph.helpers.geojson`, `scgraph.helpers.visvalingam`, `scgraph.helpers.douglas_peucker` |
 | Network files | `scgraph.network_file`: `read`, `write`, `get_scgraph_info`, `check_content`, `build_header_metadata`; `scgraph.node_modes.build_node_mode_ids` |
-| Building a network | `scgraph.pipelines` and its three pipeline modules, `pipelines.network_builder.build_network_file`, `pipelines.derived_networks.derive_network_file`, `pipelines.steps.step1_osm_sources`, `pipelines.steps.step4_validation_cases`, `scgraph.helpers.osm` (`HIGHWAY_VALUES`, `get_way_direction`, `select_main_roads`, `select_main_roads_with_class`) |
+| Building a network | `scgraph.pipelines` and its four pipeline modules, `pipelines.network_builder.build_network_file`, `pipelines.derived_networks.derive_network_file`, `pipelines.steps.step1_osm_sources`, `pipelines.steps.step4_validation_cases`, `scgraph.helpers.osm` (`HIGHWAY_VALUES`, `get_way_direction`, `select_main_roads`, `select_main_roads_with_class`) |
 | Snapping and node order | `scgraph.node_snapping`: `OrderedSnapIndex`, `NodeOrderError`; `scgraph.helpers.hilbert.get_hilbert_order` |
 
 In these modules, `__all__` lists the public names. Every other module and name is internal: it can change in any release.

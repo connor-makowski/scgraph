@@ -41,9 +41,9 @@ scgraph/
   graph_utils.py                 # GraphUtils (validation, path reconstruction) + GraphModifiers
   utils.py, deprecations.py, step_logs.py, array_checks.py  # Distance math, coordinate helpers, has_cpp, the cache directory; internal: deprecation warnings, the log of a step, the checks of a sorted array
   pipelines/                     # One module per buildable network; contract: docstring of __init__.py; guide: README.md
-    osm_region_multimodal.py     # Roads, railways, sea lanes and flights of one region, from an OpenStreetMap extract
-    osm_world_multimodal.py      # The same network for the world, from the OpenStreetMap planet
+    osm_region_multimodal.py, osm_world_multimodal.py  # Roads, railways, sea lanes and flights of one region (from an OpenStreetMap extract) and of the world (from the planet)
     eurostat_sea_lanes.py        # Sea lanes of Eurostat SeaRoute
+    osm_extract_ways.py          # The ways of some classes of one OpenStreetMap extract, by the options of the caller
     network_builder.py           # The runner: build_network_file (download, build, cache); runs with python -m
     derived_networks.py          # derive_network_file: some node modes and a bbox of another network file; runs with python -m
     data/                        # Hub tables: ports, airports, flights and rail terminals (data/README.md)
@@ -51,7 +51,7 @@ scgraph/
   helpers/
     geojson.py, visvalingam.py, douglas_peucker.py  # GeoJSON parsing; line simplification (Visvalingam-Whyatt, Douglas-Peucker)
     polylines.py, near_nodes.py  # Polylines to a graph: nodes where they end or meet, edges with their shape, the arrays that store the pieces; the nodes near a point
-    osm.py                       # The ways and the turn restrictions of an OpenStreetMap file, and the pieces of its ways, for load_from_osm and the pipelines. Public: get_way_direction, select_main_roads, select_main_roads_with_class
+    osm.py, osm_id_filter.py     # The ways and the turn restrictions of an OpenStreetMap file, and the pieces of its ways, for load_from_osm and the pipelines. Public: get_way_direction, select_main_roads, select_main_roads_with_class, HIGHWAY_VALUES; the objects of a sorted list of ids, with a memory that follows the count of the ids
     components.py                # Strongly connected components, and the choice of the ones to keep, for load_from_osm and the pipelines
     hilbert.py, snap_index.py    # Hilbert-curve order of nodes; snapping index, pure-Python version of cpp/src/snap_index.cpp
     edge_selection.py, metric_weights.py, reversed_shapes.py, pareto_paths.py, graph_reduction.py, kept_node_graph.py  # Pure-Python versions of cpp/src/edge_selection.cpp (nodes and edges of some node modes of a file), cpp/src/metric_weights.cpp (weights of a metric from weights per km or as a sum), cpp/src/reversed_shapes.hpp (the shape of a two-way road stored once in a file), cpp/src/pareto_paths.cpp (every Pareto path between two points, for several metrics), cpp/src/graph_reduction.cpp (the reduction of a graph for one metric or more, which a Graph reads after reduce()) and cpp/src/kept_node_graph.cpp (the Pareto paths of a reduced geograph, from a search on the kept nodes of its reduction)

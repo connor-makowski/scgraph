@@ -501,6 +501,44 @@ def test_the_load_logs_the_classes_that_have_no_edge(osm_file, caplog):
     ] == ["INFO"]
 
 
+def test_a_load_finds_every_point_of_a_road_whose_node_ids_are_far_apart(
+    tmp_path,
+):
+    # A sorted PBF file, as Geofabrik writes them, of 20,001 nodes 2**18 ids apart.
+    # Their ids span 156 ranges of 2**25 ids, so the load gives osmium the ids in
+    # several parts. osmium writes 8,000 nodes in a blob: three blobs of nodes. A road
+    # goes through every tenth node, 0.01 degree apart along the equator, in ten ways
+    # that share their ends.
+    header = osmium.io.Header()
+    header.set("sorting", "Type_then_ID")
+    road_file = tmp_path / "road.osm.pbf"
+    with osmium.SimpleWriter(str(road_file), header=header) as writer:
+        for i in range(20_001):
+            writer.add_node(
+                osmium.osm.mutable.Node(
+                    id=1 + i * 2**18, location=(i * 0.001, 0)
+                )
+            )
+        for way in range(10):
+            nodes = [
+                1 + i * 2**18
+                for i in range(way * 2_000, way * 2_000 + 2_001, 10)
+            ]
+            writer.add_way(
+                osmium.osm.mutable.Way(
+                    id=way + 1, nodes=nodes, tags={"highway": "primary"}
+                )
+            )
+
+    road = GeoGraph.load_from_osm(road_file, classes="primary")
+
+    # Each of the 2,000 segments of the road is an edge each way. A node that the load
+    # misses would cut the road, and remove its two segments.
+    assert sum(sum(edges.values()) for edges in road.graph) == pytest.approx(
+        2 * 2_000 * great_circle_km([0, 0], [0, 0.01])
+    )
+
+
 # A pipeline gives its selects to `locate_ways` by mode, then by kind of way:
 # the kinds "ways" and "ferries" of the mode "road", for example.
 # `load_from_osm` takes one select, so the tests below call `locate_ways`.
@@ -683,6 +721,7 @@ def planet_folder(osm_file, tmp_path_factory):
     folder = tmp_path_factory.mktemp("planet")
     header = osmium.io.Header()
     header.set("osmosis_replication_timestamp", "2026-11-02T00:00:00Z")
+    header.set("sorting", "Type_then_ID")
     pbf = osmium.io.File(
         str(folder / "planet.osm.pbf"), "pbf,pbf_compression=none"
     )
@@ -848,6 +887,23 @@ def test_a_pbf_that_the_server_forbids_stops_the_download_of_its_layout(
     with pytest.raises(requests.HTTPError, match="403"):
         step1_osm_sources.StreamedPbf.download(
             planet_url, str(tmp_path / "layout.json")
+        )
+
+
+def test_a_pbf_that_does_not_declare_its_order_is_not_read_by_byte_ranges(
+    planet_url, planet_folder, tmp_path
+):
+    # osmium writes the order Type_then_ID in a header only when it is told to
+    with osmium.SimpleWriter(str(planet_folder / "unsorted.osm.pbf")) as writer:
+        writer.add_node(osmium.osm.mutable.Node(id=1, location=(0, 0)))
+    (planet_folder / "unsorted.osm.pbf.md5").write_text(
+        "9a8b  unsorted.osm.pbf\n"
+    )
+
+    with pytest.raises(ValueError, match="Type_then_ID"):
+        step1_osm_sources.StreamedPbf.download(
+            planet_url.replace("planet", "unsorted"),
+            str(tmp_path / "layout.json"),
         )
 
 
