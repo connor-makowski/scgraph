@@ -10,7 +10,8 @@ import pytest
 
 from helpers import great_circle_km, needs_the_cpp_extension
 
-from scgraph import GeoGraph, PathNotFoundError
+from scgraph import GeoGraph, Graph, PathNotFoundError
+from scgraph.helpers import graph_reduction, kept_node_graph
 from scgraph.helpers.pareto_paths import find_pareto_paths
 
 # The network of the example of scgraph/cpp/src/pareto_paths.hpp: four nodes, and
@@ -174,20 +175,51 @@ def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
     assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
 
 
-def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths():
-    # The search makes 7 labels: 6 after round 2, 7 after round 5 of the run in
-    # scgraph/cpp/src/pareto_paths.hpp. With a limit of 6 labels, it stops
-    # before it takes the label of B, whose first key is 6 hours.
-    with pytest.warns(UserWarning, match=r"'hours' is below 6\."):
-        results = _example_geograph().get_pareto_paths(
-            ORIGIN,
-            DESTINATION,
+def _example_search():
+    return _example_geograph(), ORIGIN, DESTINATION
+
+
+def _reduced_grid_search():
+    geograph, points = _grid_geograph()
+    geograph.reduce()
+    return geograph, points["origin"], points["middle"]
+
+
+# The first case: the search on the example makes 7 labels: 6 after round 2, 7
+# after round 5 of the run in scgraph/cpp/src/pareto_paths.hpp. With a limit of 6
+# labels, it stops before it takes the label of B, whose first key is 6 hours.
+# The second case: the search on the reduced grid makes 40 labels. With a limit
+# of 30 labels, it stops before the second path, which has 13.5 hours.
+@pytest.mark.parametrize(
+    "build_search, max_search_labels, expected, hours_below",
+    [
+        (_example_search, 6, [([0, 1, 3], 1, 10)], 6),
+        (
+            _reduced_grid_search,
+            30,
+            [([42, 8, 98, 14, 48, 15, 83, 21, 89, 27, 59, 60], 12.5, 12.5)],
+            13.5,
+        ),
+    ],
+    ids=["example", "reduced grid"],
+)
+def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths(
+    build_search, max_search_labels, expected, hours_below
+):
+    geograph, origin, destination = build_search()
+
+    with pytest.warns(
+        UserWarning, match=re.escape(f"'hours' is below {hours_below}.")
+    ):
+        results = geograph.get_pareto_paths(
+            origin,
+            destination,
             ["hours", "euros"],
-            max_search_labels=6,
+            max_search_labels=max_search_labels,
             output_path=True,
         )
 
-    assert _paths_and_totals(results) == [([0, 1, 3], 1, 10)]
+    assert _paths_and_totals(results) == expected
 
 
 def test_a_search_stopped_before_its_first_path_raises_a_memory_error():
@@ -400,3 +432,57 @@ def test_both_builds_return_the_same_pareto_paths(us_freeway):
         python_paths,
         python_first_key_at_stop,
     )
+
+
+@needs_the_cpp_extension
+def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
+    from scgraph import cpp
+
+    # The three metrics of the test above. Each end is the reduced node closest
+    # to its city.
+    node_first_edge_ids, edge_destination_node_ids, lengths = (
+        us_freeway._read_edge_arrays()
+    )
+    generator = random.Random(1)
+    weights_of_metrics = [lengths] + [
+        array("d", (km * generator.uniform(0.5, 1.5) for km in lengths))
+        for _ in range(2)
+    ]
+    # The marks of the edge difference, from a graph of its own: the shared
+    # geograph stays as it is
+    graph = Graph(graph=[dict(row) for row in us_freeway.graph])
+    graph.reduce()
+    marks = bytes(graph.is_reduced)
+    nodes = us_freeway.nodes
+    seattle, miami = [
+        min(
+            (node_id for node_id in range(len(nodes)) if marks[node_id]),
+            key=lambda node_id: great_circle_km(nodes[node_id], point),
+        )
+        for point in ([47.6, -122.33], [25.76, -80.19])
+    ]
+
+    def find_paths(build, kernel):
+        reduction = build.build_graph_reduction(
+            node_first_edge_ids,
+            edge_destination_node_ids,
+            weights_of_metrics,
+            marks,
+        )
+        paths, _ = kernel.find_pareto_paths_on_reduction(
+            kernel.build_kept_node_graph(reduction),
+            reduction,
+            reduction.weights_of_metrics,
+            reduction.inverse_weights_of_metrics,
+            [seattle],
+            [miami],
+            max_paths=0,
+            dominance_tolerance=0.0,
+            max_search_labels=0,
+        )
+        return paths
+
+    python_paths = find_paths(graph_reduction, kept_node_graph)
+
+    assert len(python_paths) > 2
+    assert find_paths(cpp, cpp) == python_paths
