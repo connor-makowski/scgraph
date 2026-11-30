@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import tempfile
@@ -6,7 +7,16 @@ from pathlib import Path
 import pytest
 import requests
 
+from helpers import list_files
+
 from scgraph import GeoGraph
+
+
+def _answer(status_code, content):
+    """The answer of a server, as `requests.get(stream=True)` gives it."""
+    answer = requests.Response()
+    answer.status_code, answer.raw = status_code, io.BytesIO(content)
+    return answer
 
 
 def test_list_geographs_returns_list():
@@ -73,15 +83,6 @@ def _save_as_cached_marnet(cache, nodes):
     )
 
 
-def _list_files(cache):
-    # The files of a cache, as paths relative to it.
-    return {
-        path.relative_to(cache).as_posix()
-        for path in cache.rglob("*")
-        if path.is_file()
-    }
-
-
 @pytest.fixture
 def environment_cache(tmp_path, monkeypatch):
     """The folder that SCGRAPH_CACHE_DIR names. The home folder moves under
@@ -114,15 +115,13 @@ def test_cache_dir_argument_wins_over_scgraph_cache_dir(
 
 
 # A built network is a folder whose cache.json names a file that exists.
-def test_list_buildable_geographs_looks_in_scgraph_cache_dir(
-    environment_cache,
-):
+def test_list_geograph_cache_looks_in_scgraph_cache_dir(environment_cache):
     built = environment_cache / "networks" / "eurostat_sea_lanes"
     built.mkdir(parents=True)
     (built / "cache.json").write_text('{"file": "built.scgraph"}')
     (built / "built.scgraph").write_bytes(b"")
-    listing = {n["name"]: n for n in GeoGraph.list_buildable_geographs()}
-    assert listing["eurostat_sea_lanes"]["cached"]
+    (row,) = GeoGraph.list_geograph_cache()
+    assert row["name"] == "eurostat_sea_lanes"
 
 
 def test_clear_geograph_cache_clears_only_the_cache_of_scgraph_cache_dir(
@@ -142,14 +141,8 @@ def test_a_download_that_fails_while_written_leaves_nothing_in_the_cache(
 ):
     resource = pytest.importorskip("resource")  # Windows has no such limit.
 
-    class Response:
-        status_code, ok, content = (
-            200,
-            True,
-            b'{"type": "GeoGraph"' + b" " * 1000,
-        )
-
-    monkeypatch.setattr(requests, "get", lambda *a, **k: Response())
+    answer = _answer(200, b'{"type": "GeoGraph"' + b" " * 1000)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: answer)
     soft_limit, hard_limit = resource.getrlimit(resource.RLIMIT_FSIZE)
     resource.setrlimit(resource.RLIMIT_FSIZE, (500, hard_limit))
     try:
@@ -164,10 +157,8 @@ def test_a_download_that_fails_while_written_leaves_nothing_in_the_cache(
 def test_a_download_that_answers_an_error_status_leaves_nothing_in_the_cache(
     tmp_path, monkeypatch
 ):
-    class ServerError:
-        status_code, ok, content = 500, False, b"<html>Server error</html>"
-
-    monkeypatch.setattr(requests, "get", lambda *a, **k: ServerError())
+    answer = _answer(500, b"<html>Server error</html>")
+    monkeypatch.setattr(requests, "get", lambda *a, **k: answer)
 
     with pytest.raises(ConnectionError, match="HTTP status: 500"):
         GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
@@ -295,7 +286,7 @@ def test_load_geograph_refuses_a_graphjson_with_classes_when_the_cache_is_read_o
                 "type": "GeoGraph",
                 "graph": [{"1": 1.5}, {"0": 1.5}],
                 "nodes": [[0, 0], [0, 1]],
-                "classes": [{"name": "primary", "edge_mode": "road"}],
+                "class_table": [{"name": "primary", "edge_mode": "road"}],
             }
         )
     )
@@ -312,17 +303,14 @@ def requested(monkeypatch):
     """The URLs that scgraph requests. The fake download answers each request
     with a geograph of one node. SCGRAPH_OFFLINE is unset."""
 
-    class OneNodeGeograph:
-        status_code, ok = 200, True
-        content = json.dumps(
-            {"type": "GeoGraph", "graph": [{}], "nodes": [[0, 0]]}
-        ).encode()
-
+    content = json.dumps(
+        {"type": "GeoGraph", "graph": [{}], "nodes": [[0, 0]]}
+    ).encode()
     urls = []
     monkeypatch.setattr(
         requests,
         "get",
-        lambda url, **kwargs: urls.append(url) or OneNodeGeograph(),
+        lambda url, **kwargs: urls.append(url) or _answer(200, content),
     )
     monkeypatch.delenv("SCGRAPH_OFFLINE", raising=False)
     return urls
@@ -477,7 +465,7 @@ def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
     filled_cache,
 ):
     GeoGraph.clear_geograph_cache(str(filled_cache))
-    assert _list_files(filled_cache) == {"notes.txt"}
+    assert list_files(filled_cache) == {"notes.txt"}
 
 
 # France is a sub-region of Europe, and a network of its own.
@@ -528,9 +516,9 @@ def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
 def test_clear_geograph_cache_removes_only_the_files_of_the_selected_network(
     filled_cache, selector, removed_files
 ):
-    before = _list_files(filled_cache)
+    before = list_files(filled_cache)
     GeoGraph.clear_geograph_cache(str(filled_cache), **selector)
-    assert before - _list_files(filled_cache) == removed_files
+    assert before - list_files(filled_cache) == removed_files
 
 
 # Each selector would reach files outside the folder of one network: a name
@@ -546,10 +534,10 @@ def test_clear_geograph_cache_removes_only_the_files_of_the_selected_network(
 def test_clear_geograph_cache_refuses_a_selector_that_leaves_the_network(
     filled_cache, selector
 ):
-    before = _list_files(filled_cache)
+    before = list_files(filled_cache)
     with pytest.raises(ValueError):
         GeoGraph.clear_geograph_cache(str(filled_cache), **selector)
-    assert _list_files(filled_cache) == before
+    assert list_files(filled_cache) == before
 
 
 # The folder of a built network is made read-only: its files cannot be
@@ -561,7 +549,7 @@ def test_clear_geograph_cache_refuses_a_selector_that_leaves_the_network(
 def test_clear_geograph_cache_leaves_a_file_it_cannot_remove_with_a_warning(
     filled_cache, caplog
 ):
-    before = _list_files(filled_cache)
+    before = list_files(filled_cache)
     (filled_cache / "networks/eurostat_sea_lanes").chmod(0o555)
     try:
         GeoGraph.clear_geograph_cache(
@@ -569,5 +557,5 @@ def test_clear_geograph_cache_leaves_a_file_it_cannot_remove_with_a_warning(
         )
     finally:
         (filled_cache / "networks/eurostat_sea_lanes").chmod(0o755)
-    assert _list_files(filled_cache) == before
+    assert list_files(filled_cache) == before
     assert "m.scgraph" in caplog.text

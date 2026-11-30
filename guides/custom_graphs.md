@@ -89,7 +89,7 @@ print(output)
 
 - The **class** of an edge is its category, such as `motorway`. A geograph holds 255 classes at most.
 - `edge_classes` has one dict for each node, like `graph`: the name of the class of each edge, by its destination. An edge that is not in it has no class.
-- `classes` has one dict for each class: its name and its edge mode.
+- `class_table` has one dict for each class: its name and its edge mode. The attribute `classes` of the geograph then lists the names of the classes.
 - The **edge mode** of a class is the kind of transport of its edges: `road`, `rail`, `sea` or `air`.
 - A **metric** gives each edge a weight under a name, such as its hours.
 - A **weight per km** is the weight of 1 km of an edge in a metric.
@@ -103,7 +103,7 @@ france = GeoGraph(
     nodes=[[48.8566, 2.3522], [47.3220, 5.0415], [45.7640, 4.8357]],
     graph=[{1: 263, 2: 465}, {0: 263, 2: 175}, {0: 465, 1: 175}],
     edge_classes=[{1: "main_road", 2: "motorway"}, {0: "main_road", 2: "main_road"}, {0: "motorway", 1: "main_road"}],
-    classes=[{"name": "motorway", "edge_mode": "road"}, {"name": "main_road", "edge_mode": "road"}],
+    class_table=[{"name": "motorway", "edge_mode": "road"}, {"name": "main_road", "edge_mode": "road"}],
 )
 # Hours: 70 km/h by road, and 110 km/h on a motorway
 france.create_metric("hours", weight_per_km={"road": 1 / 70}, off_graph_weight_per_km=1 / 30, class_weight_per_km={"motorway": 1 / 110})
@@ -154,9 +154,9 @@ world_sea.create_metric("days", weight_per_km={"sea": 1 / 600}, off_graph_weight
 | A new edge added by | Its class | Its weight per km in a later metric |
 |---|---|---|
 | A geograph method, with `edge_class` | That class | The weight of its class |
-| A geograph method, without `edge_class` | None: `edge_class` and `edge_mode` are `None` | `off_graph_weight_per_km`, with a dict of `weight_per_km` |
+| A geograph method, without `edge_class` | None: `edge_class` and `edge_mode` are `None` | The weight of the key `None`, with a dict of `weight_per_km` |
 | `graph_object.add_edge`, between the two nodes of an existing edge | The class of the replaced edge | The weight of its class |
-| `graph_object.add_edge`, between two other nodes | None | `off_graph_weight_per_km`, with a dict of `weight_per_km` |
+| `graph_object.add_edge`, between two other nodes | None | The weight of the key `None`, with a dict of `weight_per_km` |
 
 With this weight, a route by a metric can take an edge that you add without a class.
 

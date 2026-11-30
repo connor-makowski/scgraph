@@ -4,23 +4,6 @@
 #include <cmath>
 #include <string>
 
-std::vector<int> get_node_ids(const NodeIdVariant& node_id) {
-    if (std::holds_alternative<int>(node_id)) {
-        return {std::get<int>(node_id)};
-    } else if (std::holds_alternative<std::set<int>>(node_id)) {
-        const auto& origins = std::get<std::set<int>>(node_id);
-        return std::vector<int>(origins.begin(), origins.end());
-    } else {
-        const auto& node_map = std::get<std::unordered_map<int, double>>(node_id);
-        std::vector<int> res;
-        res.reserve(node_map.size());
-        for (const auto& [k, v] : node_map) {
-            res.push_back(k);
-        }
-        return res;
-    }
-}
-
 std::vector<std::pair<int, double>> get_node_entries(const NodeIdVariant& node_id) {
     if (std::holds_alternative<int>(node_id)) {
         return {{std::get<int>(node_id), 0.0}};
@@ -43,50 +26,13 @@ std::vector<std::pair<int, double>> get_node_entries(const NodeIdVariant& node_i
     }
 }
 
-bool node_variant_contains(const NodeIdVariant& node_variant, int node_id) {
-    if (std::holds_alternative<int>(node_variant)) {
-        return std::get<int>(node_variant) == node_id;
-    } else if (std::holds_alternative<std::set<int>>(node_variant)) {
-        return std::get<std::set<int>>(node_variant).count(node_id) != 0;
-    } else {
-        return std::get<std::unordered_map<int, double>>(node_variant).count(node_id) != 0;
-    }
-}
-
-std::vector<int> get_origin_ids(const NodeIdVariant& origin_id) {
-    return get_node_ids(origin_id);
-}
-
-bool origin_id_contains(const NodeIdVariant& origin_id, int node_id) {
-    return node_variant_contains(origin_id, node_id);
-}
-
 void check_node_id(int node_id, int node_count, const std::string& name) {
     if (node_id < 0 || node_id >= node_count) {
         throw std::invalid_argument(name + " (" + std::to_string(node_id) + ") is not in this graph");
     }
 }
 
-std::vector<std::vector<std::pair<int, double>>> GraphUtils::serialize_graph(
-    const std::vector<std::unordered_map<int, double>>& input_graph) {
-    std::vector<std::vector<std::pair<int, double>>> serialized;
-    serialized.reserve(input_graph.size());
-
-    for (const auto& node_dict : input_graph) {
-        std::vector<std::pair<int, double>> edges;
-        edges.reserve(node_dict.size());
-        for (const auto& [dest, dist] : node_dict) {
-            edges.emplace_back(dest, dist);
-        }
-        serialized.push_back(std::move(edges));
-    }
-
-    return serialized;
-}
-
 std::unordered_map<int, double> GraphUtils::get_adjacency_dict(int idx) const {
-    check_node_id(idx, size(), "Node");
-
     std::unordered_map<int, double> result;
     for (const auto& [dest, dist] : graph()[idx]) {
         result[dest] = dist;
@@ -94,22 +40,25 @@ std::unordered_map<int, double> GraphUtils::get_adjacency_dict(int idx) const {
     return result;
 }
 
+std::vector<std::pair<int, double>> check_node_input(const NodeIdVariant& node_input, int node_count,
+                                                     const std::string& name) {
+    auto entries = get_node_entries(node_input);
+    if (entries.empty()) {
+        throw std::invalid_argument(name + " must not be empty");
+    }
+    const std::string node_name = name + " node";
+    for (const auto& [node, dist] : entries) {
+        check_node_id(node, node_count, node_name);
+        if (!(dist >= 0.0)) {
+            throw std::invalid_argument(name + " distance for node (" + std::to_string(node) + ") must be a non-negative number");
+        }
+    }
+    return entries;
+}
+
 void GraphUtils::input_check(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) const {
-    auto validate_variant = [this](const NodeIdVariant& v, const std::string& name) {
-        auto entries = get_node_entries(v);
-        if (entries.empty()) {
-            throw std::invalid_argument(name + " must not be empty");
-        }
-        const std::string node_name = name + " node";
-        for (const auto& [node, dist] : entries) {
-            check_node_id(node, size(), node_name);
-            if (!(dist >= 0.0)) {
-                throw std::invalid_argument(name + " distance for node (" + std::to_string(node) + ") must be a non-negative number");
-            }
-        }
-    };
-    validate_variant(origin_id, "Origin");
-    validate_variant(destination_id, "Destination");
+    check_node_input(origin_id, size(), "Origin");
+    check_node_input(destination_id, size(), "Destination");
 }
 
 std::vector<int> GraphUtils::reconstruct_path(int destination_id, const std::vector<int>& predecessor) const {
@@ -170,55 +119,31 @@ void GraphUtils::ensure_inverse_graph() {
     inverse_graph_computed = true;
 }
 
-// An infinite weight closes its edge, so the maximum is that of the finite weights
-double GraphUtils::get_max_edge_weight() const {
-    if (!max_edge_weight_computed) {
-        for (double weight : graph().all_weights()) {
-            if (std::isfinite(weight) && weight > max_edge_weight_cache) {
-                max_edge_weight_cache = weight;
-            }
-        }
-        max_edge_weight_computed = true;
-    }
-    return max_edge_weight_cache;
-}
-
 bool GraphUtils::connected_check(int origin_id) {
     ensure_inverse_graph();
-    const CsrGraph& graph = this->graph();
-
-    // Forward traversal
-    std::vector<int> visited(graph.size(), 0);
-    std::vector<int> open_leaves = {origin_id};
-    visited[origin_id] = 1;
-    while (!open_leaves.empty()) {
-        int current_id = open_leaves.back();
-        open_leaves.pop_back();
-        for (const auto& [connected_id, _] : graph[current_id]) {
-            if (visited[connected_id] == 0) {
-                visited[connected_id] = 1;
-                open_leaves.push_back(connected_id);
+    // Every node reaches the origin and is reached from it when a traversal of the graph and a
+    // traversal of its inverse both visit every node
+    const CsrGraph& forward_graph = this->graph();
+    const CsrGraph& backward_graph = inverse_graph;
+    for (const CsrGraph* searched_graph : {&forward_graph, &backward_graph}) {
+        std::vector<char> visited(searched_graph->size(), 0);
+        std::vector<int> open_leaves = {origin_id};
+        visited[origin_id] = 1;
+        while (!open_leaves.empty()) {
+            int current_id = open_leaves.back();
+            open_leaves.pop_back();
+            for (const auto& [connected_id, _] : (*searched_graph)[current_id]) {
+                if (visited[connected_id] == 0) {
+                    visited[connected_id] = 1;
+                    open_leaves.push_back(connected_id);
+                }
             }
         }
-    }
-
-    // Inverse traversal
-    std::vector<int> inverse_visited(inverse_graph.size(), 0);
-    std::vector<int> inverse_open_leaves = {origin_id};
-    inverse_visited[origin_id] = 1;
-    while (!inverse_open_leaves.empty()) {
-        int current_id = inverse_open_leaves.back();
-        inverse_open_leaves.pop_back();
-        for (const auto& [connected_id, _] : inverse_graph[current_id]) {
-            if (inverse_visited[connected_id] == 0) {
-                inverse_visited[connected_id] = 1;
-                inverse_open_leaves.push_back(connected_id);
-            }
+        if (std::find(visited.begin(), visited.end(), 0) != visited.end()) {
+            return false;
         }
     }
-
-    return *std::min_element(visited.begin(), visited.end()) == 1 &&
-           *std::min_element(inverse_visited.begin(), inverse_visited.end()) == 1;
+    return true;
 }
 
 bool GraphUtils::symmetric_check() const {
@@ -247,10 +172,6 @@ void GraphUtils::validate(bool check_symmetry, bool check_connected) {
     }
     for (size_t origin_id = 0; origin_id < len_graph; ++origin_id) {
         for (const auto& [dest_id, distance] : graph[origin_id]) {
-            if (dest_id < 0 || dest_id >= static_cast<int>(len_graph)) {
-                throw std::invalid_argument("Destination id " + std::to_string(dest_id) +
-                    " at origin " + std::to_string(origin_id) + " is invalid");
-            }
             // A NaN distance fails this test too.
             if (!(distance >= 0)) {
                 throw std::invalid_argument("Distance must be non-negative at origin " +
@@ -269,8 +190,6 @@ void GraphUtils::validate(bool check_symmetry, bool check_connected) {
 
 void GraphUtils::reset_cache() {
     cache.clear();
-    max_edge_weight_cache = 0.0;
-    max_edge_weight_computed = false;
 }
 
 double GraphUtils::get_path_weight(const std::vector<int>& path) const {

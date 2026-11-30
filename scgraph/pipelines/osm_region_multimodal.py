@@ -65,7 +65,7 @@ NODE MODES AND CLASSES
   source of its node ids: OpenStreetMap for roads and railways, the World Port Index for
   a port, OurAirports for an airport, Wikidata for a rail terminal. A node with a
   negative id is in no source: the build added it (*Nodes and shapes*).
-- Each edge has a class. `edge_class_ids` gives its position in `classes`. A road edge
+- Each edge has a class. `edge_class_ids` gives its position in the class table. A road edge
   has the `highway` value of its way, and a vehicle ferry is `ferry` or `shuttle_train`.
   A railway edge is `rail_highspeed`, `rail_main`, `rail_branch` or `rail_other`. A sea
   edge has the name of its passage, for example `suez`, or `open_sea`. A flight is
@@ -92,7 +92,7 @@ SOURCES AND LIMITS
 
 - Sources: the OpenStreetMap extract of Geofabrik, the sea lanes of Eurostat
   SeaRoute, and Natural Earth for the land and the water. The hubs and the flights
-  come from small tables kept with scgraph (`step2_hub_connectors.HUB_TABLES`, made by
+  come from small tables kept with scgraph (`step2_hub_connectors.HUB_SOURCE_TABLE`, made by
   `utils/build_hub_tables.py`).
 - The Geofabrik URL always gives the newest extract, and `PIPELINE_VERSION` does not
   change when a source changes. So a rebuild can give another network.
@@ -134,8 +134,9 @@ logger = logging.getLogger(__name__)
 PIPELINE_VERSION = 1
 
 
-def _natural_earth(layer):
+def _natural_earth(name, layer):
     return {
+        "name": name,
         "url": f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/f1890d9f152c896d250a77557a5751a93d494776/geojson/ne_10m_{layer}.geojson",
         "credit": "Natural Earth (1:10m)",
         "version": "5.1.2",
@@ -146,31 +147,26 @@ def _natural_earth(layer):
 
 # The small sources come first. When one of them fails, the extract is not yet
 # downloaded.
-SOURCES = {
-    "sea": eurostat_sea_lanes.SOURCES["sea_lanes"],
-    "land": _natural_earth("land"),
-    "lakes": _natural_earth("lakes"),
-    "rivers": _natural_earth("rivers_lake_centerlines"),
-    **step2_hub_connectors.HUB_TABLES,
-    "osm": step1_osm_sources.GEOFABRIK,
-}
-MODES = [
+SOURCE_TABLE = [
+    {**eurostat_sea_lanes.SOURCE_TABLE[0], "name": "sea"},
+    _natural_earth("land", "land"),
+    _natural_earth("lakes", "lakes"),
+    _natural_earth("rivers", "rivers_lake_centerlines"),
+    *step2_hub_connectors.HUB_SOURCE_TABLE,
+    {"name": "osm", **step1_osm_sources.GEOFABRIK},
+]
+NODE_MODE_TABLE = [
     # The roads follow turn restrictions: a road junction may have several nodes. A
     # query point snaps to a road node by default.
     {"name": ROAD_NODE_MODE, "source": "osm", "has_turn_restrictions": True},
     {"name": "rail", "source": "osm"},
     {"name": "sea", "source": "sea"},
     {"name": "port", "source": "ports"},
-    {"name": "airport", "source": "airports"},
+    # A flight joins two airports: a file without the node mode `airport` holds no
+    # flight (`scgraph.pipelines`, *The node modes*).
+    {"name": "airport", "source": "airports", "edge_source": "flights"},
     {"name": "rail_terminal", "source": "rail_terminals"},
 ]
-# The node modes that a bbox of `derive_network_file` cuts. The nodes of the other
-# node modes (`sea`, `port`, `airport`) all stay. A route can then leave the bbox by
-# sea or by air, and reach a port or an airport outside it.
-LAND_MODES = ("road", "rail", "rail_terminal")
-# The source of the edges of a node mode, when it is not the source of its node ids. A
-# flight joins two airports: a file without the node mode `airport` holds no flight.
-EDGE_SOURCE_OF_MODE = {"airport": "flights"}
 # The land mask covers the roads of the region and this margin around them, in
 # degrees. A sea connector runs inside the mask.
 MARGIN_DEGREES = 2
@@ -191,7 +187,7 @@ def build(
     function with other values of the keywords.
 
     Args:
-        files: The path of the downloaded file of each source of `SOURCES`.
+        files: The path of the downloaded file of each source of `SOURCE_TABLE`.
         max_km_between_nodes: The length in km at which a way is cut, and at which a
             chain is cut. Two nodes along a way are at most about twice this far apart.
         min_component_nodes: The smallest number of nodes of a kept component. None keeps
@@ -212,8 +208,8 @@ def build(
     pieces = build_way_pieces(
         step1_osm_sources.get_source(files["osm"]),
         {
-            "rail": {"ways": select_rail_with_class},
-            "road": {"ways": select_main_roads_with_class},
+            "rail": select_rail_with_class,
+            "road": select_main_roads_with_class,
         },
         ("railway", "highway", "route"),
         max_km_between_nodes,
@@ -229,23 +225,15 @@ def build(
             pieces["rail"]
         )
     del pieces  # the graphs hold their own arrays
-    # 2. The forbidden turns of the roads. The join at the hubs (6) numbers the nodes
-    # again, so each forbidden turn is kept as the external ids of its nodes until
-    # the turns are forbidden (7).
+    # 2. The forbidden turns of the roads, as node ids of the road layer. The road layer
+    # comes first in the join at the hubs (6), so its node ids do not change.
     with log_step(logger, "read the turn restrictions", {}) as counts:
         restrictions = read_turn_restrictions(
             step1_osm_sources.get_source(files["osm"])
         )
-        road_external_ids = roads["external_node_ids"]
-        forbidden_turns = [
-            [road_external_ids[node_id] for node_id in turn]
-            for turn in list_forbidden_turns(roads, restrictions)
-        ]
+        forbidden_turns = list_forbidden_turns(roads, restrictions)
         counts["turn_restrictions"] = len(restrictions)
         counts["forbidden_turns"] = len(forbidden_turns)
-    for layer in layers.values():
-        # Only `list_forbidden_turns` reads the way of an edge
-        layer.pop("edge_way_ids", None)
     # 3. The sea lanes, with the passage of each lane as its class
     with log_step(logger, "read the sea lanes", {}) as counts:
         sea = eurostat_sea_lanes.build_sea_lane_arrays(
@@ -282,39 +270,21 @@ def build(
             {**layers, "sea": sea},
             region_hubs,
             mask,
-            list_node_mode_names(MODES),
+            list_node_mode_names(NODE_MODE_TABLE),
             flights=step2_hub_connectors.read_flights(files["flights"]),
         )
         counts.update(joined)
     # 7. Forbid the turns. It comes after the hubs: a hub is then joined to
     # a junction that still has one node, and each added node gets the connectors
-    # of its junction. A rail node or a hub may have the external id of a road node,
-    # so only the road nodes are looked up.
-    road_mode_id = list_node_mode_names(MODES).index(ROAD_NODE_MODE)
-    external_ids_of_turns = {
-        external_id for turn in forbidden_turns for external_id in turn
-    }
-    road_node_id_of = {
-        external_id: node_id
-        for node_id, (node_mode_id, external_id) in enumerate(
-            zip(graph["node_mode_ids"], graph["external_node_ids"])
-        )
-        if node_mode_id == road_mode_id and external_id in external_ids_of_turns
-    }
-    graph = network_assembly.forbid_turns(
-        graph,
-        [
-            [road_node_id_of[external_id] for external_id in turn]
-            for turn in forbidden_turns
-        ],
-    )
+    # of its junction.
+    graph = network_assembly.forbid_turns(graph, forbidden_turns)
     # 8. Keep the connected network, contract its chains, number its nodes
     arrays = network_assembly.assemble_network(
         graph,
         max_km_between_nodes=max_km_between_nodes,
         min_component_nodes=min_component_nodes,
     )
-    return arrays, MODES
+    return arrays, NODE_MODE_TABLE
 
 
 VALIDATION = {

@@ -63,6 +63,7 @@ def simplify_geojson(
     pct_to_keep: float = 100,
     min_points: int = 3,
     silent: bool | None = None,
+    *,
     algorithm: str | Callable = "visvalingam",
     tolerance_degrees: float = 0.0,
 ) -> list[list[list[float]]]:

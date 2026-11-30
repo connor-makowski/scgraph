@@ -3,11 +3,10 @@ from array import array
 from types import SimpleNamespace
 
 import pytest
-from helpers import great_circle_km
+from helpers import great_circle_km, needs_the_cpp_extension
 
 from scgraph import Graph
 from scgraph.pipelines.steps import step2_land_mask
-from scgraph.utils import has_cpp
 
 # These tests call the land mask, a step of the builds that joins ports to
 # water. No public call runs it alone: a build needs the download of its maps.
@@ -217,23 +216,16 @@ def test_a_search_finds_no_path_when_it_may_hold_one_cell_less_than_its_path(
     assert found is None
 
 
-# The kernel of each build: the pure-Python one and, when the extension is
-# built, the C++ one.
-KERNELS = {"python": step2_land_mask.python.find_water_path_cells}
-if has_cpp():
+# The C++ kernel refuses a start cell after the last cell of the raster: a search
+# from it would read memory outside the raster.
+@needs_the_cpp_extension
+def test_the_cpp_search_refuses_a_start_cell_outside_the_raster(coast):
     from scgraph import cpp
 
-    KERNELS["cpp"] = cpp.find_water_path_cells
-
-
-# The kernel refuses a start cell after the last cell of the raster, in both
-# builds.
-@pytest.mark.parametrize("kernel", list(KERNELS.values()), ids=list(KERNELS))
-def test_a_search_refuses_a_start_cell_outside_the_raster(coast, kernel):
     cell_after_the_last = coast.width * coast.height
 
     with pytest.raises(ValueError, match="do not match the raster"):
-        kernel(
+        cpp.find_water_path_cells(
             coast.bits,
             coast.width,
             coast.height,

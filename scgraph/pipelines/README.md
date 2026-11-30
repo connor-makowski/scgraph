@@ -52,15 +52,16 @@ python -m scgraph.pipelines.network_builder osm_region_multimodal --region europ
 ```
 
 The command prints the path of the **network file**: the file `<name>.scgraph` that stores one
-network. The command logs each download. To see each step with its counts, call the **runner**, the
-module `network_builder.py`, from Python with the logging level DEBUG:
+network. The command logs each download. To see each step with its counts, call
+`GeoGraph.build_geograph` from Python with the logging level DEBUG. It calls the **runner**,
+the module `network_builder.py`:
 
 ```py
 import logging
-from scgraph.pipelines.network_builder import build_network_file
+from scgraph import GeoGraph
 
 logging.basicConfig(level=logging.DEBUG)
-build_network_file("osm_region_multimodal", region="europe/denmark", run_validation_cases=True)
+GeoGraph.build_geograph("osm_region_multimodal", region="europe/denmark", run_validation_cases=True)
 ```
 
 The runner downloads `https://download.geofabrik.de/{region}-latest.osm.pbf`: `--region europe`
@@ -96,7 +97,7 @@ flowchart TD
 
 #### 1. Downloading the Sources
 
-A **source** is a file that a pipeline reads. `SOURCES` of the pipeline lists nine sources.
+A **source** is a file that a pipeline reads. `SOURCE_TABLE` of the pipeline lists nine sources, one row for each.
 The runner brings each source into its work folder, calls the pipeline and keeps the network
 file in the cache. The runner downloads five sources
 and copies the four others, which are small tables kept with scgraph.
@@ -576,9 +577,12 @@ Where to read more: the docstring of `fetch_released_file`, in `geograph_network
   keyword parameters of `build` that a caller gives to `build_geograph` in `options`. The
   cache keeps one network for each set of options. A function `resolve_options` checks them
   before any download. The docstring of `scgraph.pipelines` gives the rule.
-- **The classes of your pipeline.** A pipeline module can define `CLASSES`: a dict from the name
-  of each class to its edge mode, as in `scgraph/edge_classes.py`. The runner reads `CLASSES`
-  when `build` returns the arrays of the network file.
+- **The classes of your pipeline.** A pipeline module can define `CLASS_TABLE`: a list with
+  one row `{"name": ..., "edge_mode": ...}` for each class, as in `scgraph/edge_classes.py`.
+  The runner reads `CLASS_TABLE` when `build` returns the arrays of the network file.
+- **The node modes of your pipeline.** `build` returns them as a table: one dict for each node mode,
+  with its `name` and its `source`. A pipeline module that keeps this table in a
+  constant names it `NODE_MODE_TABLE`, as `osm_region_multimodal` does.
 - **The road nodes.** A query point snaps to a road node by default when your pipeline names
   the node mode of its road nodes `road`.
 

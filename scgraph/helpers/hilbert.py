@@ -59,8 +59,7 @@ def get_hilbert_order(
         node of the junction first
         (`scgraph.turn_restrictions.find_nodes_of_junction`).
     """
-    # When every node has the node mode id 0, the key needs no node mode id
-    if node_mode_ids is None or not any(node_mode_ids):
+    if node_mode_ids is None:
         return sorted(range(len(points)), key=lambda i: hilbert_key(*points[i]))
     return sorted(
         range(len(points)),

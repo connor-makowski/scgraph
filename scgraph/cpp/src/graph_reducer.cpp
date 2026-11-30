@@ -49,15 +49,12 @@ void GraphReducer::reset_cache() {
     // it again (ensure_inverse_graph).
     inverse_graph.clear();
     inverse_graph_computed = false;
-    has_reduced_graph = false;
     reduction_.reset();
     reduction_metric_id_ = 0;
     is_reduced = {};
     reduced_node_chain_ids = {};
     reduced_graph.clear();
     reduced_inverse_graph.clear();
-    reduced_max_edge_weight = 0.0;
-    reduced_median_edge_weight = 0.0;
 }
 
 void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id) {
@@ -79,11 +76,8 @@ void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int me
     reduced_inverse_graph = view(reduction->reduced_inverse_graph);
     is_reduced = reduction->node_is_reduced;
     reduced_node_chain_ids = reduction->node_chain_ids;
-    reduced_max_edge_weight = reduction->largest_finite_weights[metric_id];
-    reduced_median_edge_weight = reduction->median_finite_weights[metric_id];
     reduction_metric_id_ = metric_id;
     reduction_ = std::move(reduction);
-    has_reduced_graph = true;
 }
 
 std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std::string& reduction_rule) {
@@ -93,13 +87,12 @@ std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std:
 }
 
 void GraphReducer::reduce(int iterations, const std::string& reduction_rule) {
-    const MarkNodesFunction mark_nodes = find_mark_nodes_function(iterations, reduction_rule);
+    // The arguments are checked before the graph drops its reduction
+    find_mark_nodes_function(iterations, reduction_rule);
     this->reset_cache();
-    if (iterations == 0) {
-        return;
+    if (iterations != 0) {
+        reduce_with(build_reduction_from_marks(mark_reduced_nodes(iterations, reduction_rule)), 0);
     }
-    this->ensure_inverse_graph();
-    reduce_with(build_reduction_from_marks(mark_nodes(this->graph(), inverse_graph, iterations)), 0);
 }
 
 std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::span<const uint8_t> node_is_reduced) {
@@ -116,7 +109,7 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::sp
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {
-    if (!has_reduced_graph) {
+    if (!reduction_) {
         return path;
     }
     std::vector<int> new_path;
@@ -162,20 +155,8 @@ int32_t GraphReducer::find_reduced_edge(int node_id, int kept_node_id, bool inve
 }
 
 std::vector<int> GraphReducer::hidden_nodes_of_edge(int32_t edge_id, bool inverse) const {
-    const ReducedGraphArrays& arrays = inverse ? reduction_->reduced_inverse_graph : reduction_->reduced_graph;
-    const int32_t kept_node_id = arrays.edge_destination_node_ids[edge_id];
     std::vector<int> path;
-    while (true) {
-        const int32_t hidden_node_id = arrays.edge_nearest_hidden_node_ids[edge_id];
-        if (hidden_node_id == -1) {
-            break;
-        }
-        path.push_back(hidden_node_id);
-        // A reduction of one metric has no array of the next edges: the row of the hidden node
-        // has one edge to the kept node
-        edge_id = arrays.edge_next_expanded_edge_ids.empty() ? find_reduced_edge(hidden_node_id, kept_node_id, inverse)
-                                                    : arrays.edge_next_expanded_edge_ids[edge_id];
-    }
+    append_hidden_nodes(inverse ? reduction_->reduced_inverse_graph : reduction_->reduced_graph, edge_id, path);
     if (inverse) {
         std::reverse(path.begin(), path.end());
     }
@@ -199,10 +180,10 @@ bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::opti
     if (!destination_id.has_value() || reduced_node_chain_ids.empty()) {
         return false;
     }
-    auto orig_ids = get_node_ids(origin_id);
-    auto dest_ids = get_node_ids(destination_id.value());
+    auto orig_entries = get_node_entries(origin_id);
+    auto dest_entries = get_node_entries(destination_id.value());
 
-    for (int orig : orig_ids) {
+    for (const auto& [orig, orig_distance] : orig_entries) {
         if (orig < 0 || orig >= (int)reduced_node_chain_ids.size()) {
             continue;
         }
@@ -210,7 +191,7 @@ bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::opti
         if (orig_chain == -1) {
             continue;
         }
-        for (int dest : dest_ids) {
+        for (const auto& [dest, dest_distance] : dest_entries) {
             if (dest >= 0 && dest < (int)reduced_node_chain_ids.size() && reduced_node_chain_ids[dest] == orig_chain) {
                 return true;
             }
@@ -220,28 +201,24 @@ bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::opti
 }
 
 std::function<double(CHGraph*, int)> GraphReducer::wrap_heuristic(std::function<double(CHGraph*, int)> heuristic_fn) const {
-    if (!has_reduced_graph) {
+    if (!reduction_) {
         return heuristic_fn;
     }
-    if (!heuristic_fn) {
-        return [this](CHGraph* ch, int node_id) {
-            return (is_reduced[node_id] ? 0.0 : 1000000.0) + ch->default_heuristic(node_id);
-        };
-    }
     return [this, heuristic_fn](CHGraph* ch, int node_id) {
-        return (is_reduced[node_id] ? 0.0 : 1000000.0) + heuristic_fn(ch, node_id);
+        return (is_reduced[node_id] ? 0.0 : 1000000.0) +
+               (heuristic_fn ? heuristic_fn(ch, node_id) : ch->default_heuristic(node_id));
     };
 }
 
 std::shared_ptr<CHGraph> GraphReducer::create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {
-    if (has_reduced_graph) {
+    if (reduction_) {
         return std::make_shared<CHGraph>(get_reduced_graph(), settled_limit, wrap_heuristic(heuristic_fn), get_reduced_inverse_graph());
     }
     return std::make_shared<CHGraph>(get_graph(), settled_limit, heuristic_fn);
 }
 
 std::shared_ptr<TNRGraph> GraphReducer::create_tnr_graph(int num_transit_nodes, std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {
-    if (has_reduced_graph) {
+    if (reduction_) {
         // Transit nodes are the last contracted, and reduced nodes are contracted
         // first: no more transit nodes than nodes left
         int n_transit = std::min(num_transit_nodes, std::max(1, reduction_->kept_node_count));

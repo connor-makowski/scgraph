@@ -12,7 +12,7 @@ WHAT IT ANSWERS
     A path can go from one polyline to another only at a node. So each place where two
     polylines meet must be a node. Such a place is a "junction". The caller gives the ids
     of the junctions.
-    `cut_polylines` gives the "pieces" of the polylines. A piece is the part of a polyline
+    `cut_polylines` gives the "pieces" of a polyline. A piece is the part of a polyline
     between two consecutive nodes. Each piece becomes an edge.
     `PieceArrays` stores the pieces of a large network as arrays.
 
@@ -43,9 +43,8 @@ HOW THE PIECES BECOME A GRAPH
        part of a shortest path.
     2. A piece of a two-way polyline gives an edge in each direction. A piece of a one-way
        polyline gives one edge. The reverse edge has the shape points in reverse order.
-       An edge has the class of its polyline, if the caller gave one.
     3. The graph keeps one edge from a node to another node: the shortest one, with its
-       shape and its class. Among edges of equal length, it keeps the first one.
+       shape. Among edges of equal length, it keeps the first one.
     4. Each node gets an "index": its position in the lists that describe the graph,
        from 0. The indexes follow a Hilbert curve (`scgraph.helpers.hilbert`). Nodes
        that are close on the globe then get close indexes. `OrderedSnapIndex`, which finds the
@@ -63,31 +62,27 @@ import os
 from array import array
 from collections.abc import Container, Hashable, Iterable, Iterator, Sequence
 
-# The C++ kernel takes typed buffers only, so each call chooses its kernel.
 try:
-    from scgraph.cpp import simplify_shapes as _cpp_simplify_shapes
+    from scgraph.cpp import simplify_shapes
 except ImportError:
-    _cpp_simplify_shapes = None
+    from scgraph.helpers.douglas_peucker import simplify_shapes
 
-from scgraph.helpers.douglas_peucker import (
-    simplify_shapes as simplify_shapes_python,
-)
 from scgraph.helpers.hilbert import hilbert_key
 from scgraph.coordinates import encode_coordinates
 from scgraph.utils import haversine
 
 
 def cut_polylines(
-    polylines: Iterable[tuple[int, list[tuple[Hashable, list[float]]]]],
+    polyline: tuple[int, list[tuple[Hashable, list[float]]]],
     junctions: Container,
     max_km_between_nodes: float,
 ) -> Iterator[tuple[Hashable, Hashable, float, int, list[list[float]]]]:
     """
-    Cut each polyline into pieces, as *How a polyline is cut* in the module docstring
+    Cut a polyline into pieces, as *How a polyline is cut* in the module docstring
     says.
 
     Args:
-        polylines: Pairs `(direction, vertices)`. `direction` is 1 for one way along the
+        polyline: A pair `(direction, vertices)`. `direction` is 1 for one way along the
             vertices, -1 for one way against them, and 0 for both ways. `vertices` is a
             list of pairs `(id, point)`.
         junctions: The ids of the vertices where polylines meet.
@@ -96,22 +91,22 @@ def cut_polylines(
 
     Yields:
         `(origin_id, destination_id, km, direction, shape)` for each piece, in the order
-        of the polylines. `km` is the length of the piece along the polyline. `shape` is
+        of the vertices. `km` is the length of the piece along the polyline. `shape` is
         the list of its shape points, empty if it has none. `direction` is the direction
-        of its polyline. The origin and the destination can be the same vertex.
+        of the polyline. The origin and the destination can be the same vertex.
     """
-    for direction, vertices in polylines:
-        start, km = 0, 0.0
-        for i in range(1, len(vertices)):
-            km += haversine(vertices[i - 1][1], vertices[i][1])
-            if (
-                i == len(vertices) - 1
-                or vertices[i][0] in junctions
-                or km >= max_km_between_nodes
-            ):
-                shape = [point for _, point in vertices[start + 1 : i]]
-                yield vertices[start][0], vertices[i][0], km, direction, shape
-                start, km = i, 0.0
+    direction, vertices = polyline
+    start, km = 0, 0.0
+    for i in range(1, len(vertices)):
+        km += haversine(vertices[i - 1][1], vertices[i][1])
+        if (
+            i == len(vertices) - 1
+            or vertices[i][0] in junctions
+            or km >= max_km_between_nodes
+        ):
+            shape = [point for _, point in vertices[start + 1 : i]]
+            yield vertices[start][0], vertices[i][0], km, direction, shape
+            start, km = i, 0.0
 
 
 def build_graph_from_polylines(
@@ -122,35 +117,28 @@ def build_graph_from_polylines(
     list[dict[int, float]],
     list[list[float]],
     list[dict[int, list[list[float]]]],
-    list[Hashable],
-    list[dict[int, str]],
 ]:
     """
     Build a graph from the pieces of `polylines`, as *How the pieces become a graph* in
     the module docstring says.
 
     Args:
-        polylines: As in `cut_polylines`. A polyline may have a third item, the name
-            of its class: `(direction, vertices, class_name)`.
+        polylines: Pairs `(direction, vertices)`, as `cut_polylines` takes one.
         junctions: As in `cut_polylines`.
         max_km_between_nodes: As in `cut_polylines`.
 
     Returns:
-        `(graph, nodes, shapes, external_node_ids, edge_class_names)`, where `i` and `j`
-        are node ids. `graph[i]` maps each node `j` that an edge from node `i` reaches
+        `(graph, nodes, shapes)`, where `i` and `j` are node ids. `graph[i]` maps each node `j` that an edge from node `i` reaches
         to the length of that edge, in kilometers. `nodes[i]` is the point of node `i`.
         `shapes[i][j]` is the list of shape points of the edge from `i` to `j`, if the
-        edge has any. `external_node_ids[i]` is the id of the vertex that became node `i`.
-        `edge_class_names[i][j]` is the class of the edge from `i` to `j`, if its polyline
-        has one.
+        edge has any.
     """
-    edges = {}  # (origin id, destination id) -> (km, shape, class name)
+    edges = {}  # (origin id, destination id) -> (km, shape)
     points = {}  # id of a node -> its point
     for polyline in polylines:
-        class_name = polyline[2] if len(polyline) > 2 else None
         vertex_points = dict(polyline[1])
         for origin_id, destination_id, km, direction, shape in cut_polylines(
-            [polyline[:2]], junctions, max_km_between_nodes
+            polyline, junctions, max_km_between_nodes
         ):
             # 1. Drop a loop
             if origin_id == destination_id:
@@ -160,10 +148,10 @@ def build_graph_from_polylines(
             # 2. One edge for each direction of travel. 3. Keep the shortest.
             if direction >= 0:
                 key = (origin_id, destination_id)
-                _keep_shortest(edges, key, km, shape, class_name)
+                _keep_shortest(edges, key, km, shape)
             if direction <= 0:
                 key = (destination_id, origin_id)
-                _keep_shortest(edges, key, km, shape[::-1], class_name)
+                _keep_shortest(edges, key, km, shape[::-1])
 
     # 4. Give each node its id, along the Hilbert curve
     external_node_ids = sorted(
@@ -179,8 +167,7 @@ def build_graph_from_polylines(
     }
     graph = [{} for _ in external_node_ids]
     shapes = [{} for _ in external_node_ids]
-    edge_class_names = [{} for _ in external_node_ids]
-    for (origin_id, destination_id), (km, shape, class_name) in edges.items():
+    for (origin_id, destination_id), (km, shape) in edges.items():
         origin, destination = (
             node_id_of_vertex[origin_id],
             node_id_of_vertex[destination_id],
@@ -188,53 +175,13 @@ def build_graph_from_polylines(
         graph[origin][destination] = km
         if shape:
             shapes[origin][destination] = shape
-        if class_name is not None:
-            edge_class_names[origin][destination] = class_name
     nodes = [points[node_id] for node_id in external_node_ids]
-    return graph, nodes, shapes, external_node_ids, edge_class_names
+    return graph, nodes, shapes
 
 
-def _keep_shortest(edges, key, km, shape, class_name):
+def _keep_shortest(edges, key, km, shape):
     if key not in edges or km < edges[key][0]:
-        edges[key] = (km, shape, class_name)
-
-
-def simplify_shapes(
-    shape_points: array | memoryview,
-    edge_first_shape_point_ids: array | memoryview,
-    endpoint_coords: array | memoryview,
-    tolerance_meters: float,
-) -> tuple[array | memoryview, array | memoryview]:
-    """Simplify the shape of each edge with the Douglas-Peucker algorithm.
-
-    A shape point is dropped when it is within `tolerance_meters` of the line between the
-    two kept points around it. Distances are measured on a flat map around each edge.
-
-    Args:
-        shape_points: The shape points of all the edges (int32 pairs, 1e-7 degree).
-        edge_first_shape_point_ids: Where the points of each edge start.
-        endpoint_coords: The latitude and the longitude of the two ends of each edge
-            (int32, four values per edge).
-        tolerance_meters: The tolerance, in meters.
-
-    Returns:
-        `(shape_points, edge_first_shape_point_ids)` of the simplified shapes.
-    """
-    if _cpp_simplify_shapes is not None and isinstance(
-        shape_points, (array, memoryview)
-    ):
-        return _cpp_simplify_shapes(
-            shape_points,
-            edge_first_shape_point_ids,
-            endpoint_coords,
-            tolerance_meters,
-        )
-    return simplify_shapes_python(
-        shape_points,
-        edge_first_shape_point_ids,
-        endpoint_coords,
-        tolerance_meters,
-    )
+        edges[key] = (km, shape)
 
 
 class PieceArrays:

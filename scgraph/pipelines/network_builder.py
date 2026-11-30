@@ -1,5 +1,6 @@
 """The runner of the pipelines. `build_network_file` downloads the sources of a network, builds
-the network and keeps it in the cache. `GeoGraph.build_geograph` calls it.
+the network and keeps it in the cache. `GeoGraph.build_geograph` calls it, and its
+docstring gives the arguments.
 
 `python -m scgraph.pipelines.network_builder NAME [--region R] [--cache-dir D] [--validate]`
 builds a network without loading it, and prints the path of its file. `--help` lists
@@ -41,13 +42,13 @@ from scgraph.utils import resolve_cache_dir
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["build_network_file"]
+__all__: list[str] = []
 
 
 def join_source_values(pipeline, key: str) -> str:
     """Return one field of the sources of a pipeline, such as `credit` or `license`,
     as one string. Each value appears once."""
-    return "; ".join(dict.fromkeys(s[key] for s in pipeline.SOURCES.values()))
+    return "; ".join(dict.fromkeys(row[key] for row in pipeline.SOURCE_TABLE))
 
 
 def _clean_work(work: Path, cache: Path) -> None:
@@ -130,13 +131,20 @@ def _resolve_pipeline(
     return importlib.import_module(f"scgraph.pipelines.{name}"), name
 
 
-def find_region_url(pipeline: types.ModuleType) -> str | None:
-    """Return the first source URL of the pipeline that holds `{region}`, or None.
-    A pipeline declares this way that it needs a region (`scgraph.pipelines`).
+def find_url_names(pipeline: types.ModuleType) -> list[str]:
+    """Return the names between braces in the source URLs of the pipeline, sorted, each
+    once. A pipeline declares with `region` that it needs a region, and with another
+    name that it has a required option (`scgraph.pipelines`).
+
+    Example: the URLs `https://host/{region}.pbf` and `{url}` give `["region", "url"]`.
     """
-    return next(
-        (s["url"] for s in pipeline.SOURCES.values() if "{region}" in s["url"]),
-        None,
+    return sorted(
+        {
+            name
+            for source in pipeline.SOURCE_TABLE
+            for _, name, _, _ in string.Formatter().parse(source["url"])
+            if name
+        }
     )
 
 
@@ -144,13 +152,13 @@ def _check_region(
     pipeline: types.ModuleType, name: str, region: str | None
 ) -> None:
     """Raise a ValueError when `region` does not fit what the pipeline declares."""
-    region_url = find_region_url(pipeline)
-    if region_url is not None and region is None:
+    needs_region = "region" in find_url_names(pipeline)
+    if needs_region and region is None:
         raise ValueError(
             f"The pipeline '{name}' needs a region: the value of {{region}} in "
-            f"{region_url}"
+            "a URL of its sources"
         )
-    if region_url is None and region is not None:
+    if not needs_region and region is not None:
         raise ValueError(
             f"The pipeline '{name}' takes no region: no URL of its sources "
             "holds {region}"
@@ -182,14 +190,7 @@ def find_pipeline_options(
     Raises:
         ValueError: A name of `OPTIONS` is not a parameter of `build` with a default.
     """
-    required = sorted(
-        {
-            field
-            for source in pipeline.SOURCES.values()
-            for _, field, _, _ in string.Formatter().parse(source["url"])
-            if field and field != "region"
-        }
-    )
+    required = [name for name in find_url_names(pipeline) if name != "region"]
     parameters = inspect.signature(pipeline.build).parameters
     declared = getattr(pipeline, "OPTIONS", ())
     without_default = [
@@ -319,7 +320,7 @@ def _should_build(
             warnings.warn(
                 f"The cached {name} was built with pipeline version "
                 f"{built_by}, now {pipeline.PIPELINE_VERSION}; loading it as {_OFFLINE}",
-                stacklevel=5,  # the line that called GeoGraph.build_geograph
+                stacklevel=4,  # the line that called GeoGraph.build_geograph
             )
         return False
     if stale:
@@ -348,7 +349,8 @@ def _download_sources(
     """
     sources_dir.mkdir(parents=True, exist_ok=True)
     files, records = {}, []
-    for source, about in pipeline.SOURCES.items():
+    for about in pipeline.SOURCE_TABLE:
+        source = about["name"]
         url = about["url"].format(region=region, **options)
         source_path = sources_dir.joinpath(source + "".join(Path(url).suffixes))
         record_path = sources_dir.joinpath(f"{source}.meta.json")
@@ -409,19 +411,14 @@ def _write_network(
         # The file has the nodes of each node mode in Hilbert order, so that nodes
         # close on the globe get close ids
         return network.save_as_scgraph(str(filename), metadata=metadata)
-    arrays, node_modes = (
+    arrays, node_mode_table = (
         network  # the arrays of the file, already in that order
     )
-    classes = None
+    class_table = None
     if "edge_class_ids" in arrays:
-        # A value of `edge_class_ids` is the id of a class of the classes table of the
+        # A value of `edge_class_ids` is the id of a class of the class table of the
         # pipeline
-        classes = [
-            {"name": name, "edge_mode": edge_mode}
-            for name, edge_mode in getattr(
-                pipeline, "CLASSES", pipelines.CLASSES
-            ).items()
-        ]
+        class_table = getattr(pipeline, "CLASS_TABLE", pipelines.CLASS_TABLE)
     # A file gives the count of the nodes of each node mode, and not the node mode
     # id of each node
     return network_file.write(
@@ -429,11 +426,11 @@ def _write_network(
         {name: arrays[name] for name in arrays if name != "node_mode_ids"},
         network_file.build_header_metadata(
             metadata,
-            node_modes=node_modes,
+            node_mode_table=node_mode_table,
             node_mode_ids=arrays.get(
                 "node_mode_ids", bytes(len(arrays["node_first_edge_ids"]) - 1)
             ),
-            classes=classes,
+            class_table=class_table,
         ),
     )
 

@@ -16,6 +16,7 @@ Example: the stored value -1222909963 is -122.2909963 degrees.
 import math
 from array import array
 from collections.abc import Sequence
+from numbers import Real
 
 # The units of one degree in the integer form
 UNITS_PER_DEGREE = 1e7
@@ -89,3 +90,30 @@ def get_units_per_degree(values: array | memoryview) -> float:
     """Return the units of one degree in an array of coordinates: 1e7 for int32
     values, and 1 for float64 degrees."""
     return UNITS_PER_DEGREE if memoryview(values).format == "i" else 1.0
+
+
+def check_query_point(point: object, role: str) -> None:
+    """Refuse a query point that is not a dict with a valid latitude and longitude.
+
+    Args:
+        point: The value to check. A valid point is a dict with a number `latitude`
+            from -90 to 90 and a number `longitude` from -180 to 180, in degrees.
+        role: What the point is for, such as "origin". The error message names it.
+
+    Raises:
+        TypeError: `point` is not a dict, or a coordinate of `point` is not a
+            number.
+        ValueError: `point` lacks a coordinate, or has a coordinate out of range.
+    """
+    if not isinstance(point, dict):
+        raise TypeError(f"The {role} must be a dictionary, not {point!r}")
+    for key, limit in (("latitude", 90), ("longitude", 180)):
+        if key not in point:
+            raise ValueError(f"The {role} must have a {key}")
+        value = point[key]
+        if not isinstance(value, Real):
+            raise TypeError(f"The {role} {key} must be a number, not {value!r}")
+        if not -limit <= value <= limit:
+            raise ValueError(
+                f"The {role} {key} must be between {-limit} and {limit}"
+            )

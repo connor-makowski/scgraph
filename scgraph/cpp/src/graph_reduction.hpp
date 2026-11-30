@@ -64,9 +64,7 @@
 //         one edge to each kept node, and this array is empty: the edge to expand next is
 //         the edge of the row of the nearest hidden node to the same kept node.
 //   - The order of a row: the ascending id of the kept node, then the ascending weights,
-//     metric after metric. This order does not depend on the build, so the C++ kernel and
-//     the pure-Python kernel give the same arrays, and a search finds an edge to a kept
-//     node with a binary search.
+//     metric after metric. So a search finds an edge to a kept node with a binary search.
 //   - For each metric, the largest finite weight and the median finite weight of
 //     reduced_graph. The searches with buckets need them, and a graph that starts to read a
 //     reduction must not read every weight.
@@ -153,12 +151,12 @@ struct ReducedGraphArrays {
 
 // The reduction of a graph, for one metric or more. Several graphs can read one reduction:
 // each holds a shared pointer to it. `owner` keeps the memory of every array alive: the
-// arrays that the kernel allocated, or the buffers that the reduction was created from.
+// arrays that the kernel allocated, or the reduction and the weights that the binding
+// with_metric_weights reads.
 struct GraphReduction {
     std::shared_ptr<const void> owner;
     int32_t node_count = 0;
     int32_t kept_node_count = 0;
-    int32_t chain_count = 0;
     std::span<const uint8_t> node_is_reduced;
     std::span<const int32_t> node_chain_ids;
     ReducedGraphArrays reduced_graph;
@@ -167,10 +165,6 @@ struct GraphReduction {
     // has no finite weight
     std::vector<double> largest_finite_weights;
     std::vector<double> median_finite_weights;
-
-    // Throws std::invalid_argument when the lengths of the arrays do not agree. It reads no
-    // array: a reduction created from the buffers of a mapped file must cost no page.
-    void check_lengths() const;
 };
 
 // The edges of a graph by origin, with one array of weights for each metric, by edge id
@@ -180,17 +174,23 @@ struct GraphEdgeArrays {
     std::vector<std::span<const double>> weights_of_metrics;
 };
 
+// Appends the hidden nodes of the edge `edge_id` of `reduced_graph` to `node_ids`, in the order
+// of its route from the node of its row. Without edge_next_expanded_edge_ids (one metric), the
+// row of a hidden node holds one edge to each kept node, and the edge to the kept node of
+// `edge_id` stands for the rest of the route.
+void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_id, std::vector<int32_t>& node_ids);
+
 // The largest and the median finite weight of `weights`, 0 for each when no weight is finite.
 // The median is the weight in the middle of the sorted finite weights. The kernel computes the
-// two numbers of each metric of a reduction with this function, and GeoGraph computes them for
-// the weights of a weighted sum of these metrics.
+// two numbers of each metric of a reduction with this function, and with_metric_weights
+// computes them for its weights.
 // Example: the finite weights 1, 2, 0.5, 1, 2 have the median 1, the third of 0.5, 1, 1, 2, 2.
 std::pair<double, double> find_largest_and_median_finite_weight(std::span<const double> weights);
 
 // Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a
-// reduced node. Infinity closes an edge. With one metric, a weight can be negative. Throws
-// std::invalid_argument for no metric, for an array of a wrong length, for an edge to a node
-// that is not in the graph, and for a negative weight with several metrics. Throws
+// reduced node. Infinity closes an edge. With one metric, a weight can be negative. The caller
+// gives one metric or more, and arrays of a graph. Throws std::invalid_argument for a negative
+// weight with several metrics. Throws
 // NegativeCycleException (graph_utils.hpp) when a search meets a cycle of negative length. The
 // nodes of such a cycle are all reduced, or all reduced but one.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,

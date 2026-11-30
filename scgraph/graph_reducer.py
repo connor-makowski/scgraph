@@ -121,7 +121,7 @@ from operator import sub
 from typing import TYPE_CHECKING
 
 from scgraph.edge_difference_graph_reducer import mark_edge_difference_nodes
-from scgraph.errors import PathNotFoundError
+from scgraph.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
 from scgraph.graph_utils import (
     check_node_input,
     normalize_node_input,
@@ -131,6 +131,7 @@ from scgraph.helpers.graph_reduction import (
     GraphReduction,
     build_graph_reduction_from_rows,
     find_reduced_edge,
+    list_hidden_nodes,
 )
 from scgraph.pass_through_graph_reducer import mark_pass_through_nodes
 
@@ -215,24 +216,44 @@ def _build_row_dictionaries(
     # the searches read. Of several edges to one kept node, a dictionary keeps
     # the smallest weight.
     edges = zip(edge_destination_node_ids.tolist(), weights.tolist())
-    edge_counts = list(
-        map(sub, node_first_edge_ids[1:], node_first_edge_ids[:-1])
-    )
-    rows = [dict(islice(edges, edge_count)) for edge_count in edge_counts]
-    if sum(map(len, rows)) != len(edge_destination_node_ids):
-        # A dictionary kept the last weight of each kept node
-        for node_id, edge_count in enumerate(edge_counts):
-            if len(rows[node_id]) != edge_count:
-                first_edge_id = node_first_edge_ids[node_id]
-                row = {}
-                for edge_id in range(first_edge_id, first_edge_id + edge_count):
-                    kept_node_id = edge_destination_node_ids[edge_id]
-                    row[kept_node_id] = min(
-                        weights[edge_id],
-                        row.get(kept_node_id, weights[edge_id]),
-                    )
-                rows[node_id] = row
+    rows = []
+    for edge_count in map(
+        sub, node_first_edge_ids[1:], node_first_edge_ids[:-1]
+    ):
+        row = {}
+        for kept_node_id, weight in islice(edges, edge_count):
+            if kept_node_id not in row or weight < row[kept_node_id]:
+                row[kept_node_id] = weight
+        rows.append(row)
     return rows
+
+
+def _replace_reduced_nodes(
+    node_distances: dict[int, float],
+    is_reduced: list[bool],
+    reduced_rows: list[dict[int, float]],
+) -> tuple[dict[int, float], dict[int, int]]:
+    # Replace each reduced node of an origin or a destination of a search,
+    # given as {node id: distance}, by the kept nodes of its row of
+    # `reduced_rows`: `reduced_graph` for an origin, `reduced_inverse_graph`
+    # for a destination. A kept node gets the distance of the node plus the
+    # weight of the edge, the smallest one when two nodes reach it. Return the
+    # new distances, and the node that each kept node stands for. Raise
+    # PathNotFoundError when no kept node is left.
+    kept_node_distances, replaced_node_ids = {}, {}
+    for node_id, distance in node_distances.items():
+        row = reduced_rows[node_id] if is_reduced[node_id] else {node_id: 0.0}
+        for kept_node_id, weight in row.items():
+            total = distance + weight
+            if (
+                kept_node_id not in kept_node_distances
+                or total < kept_node_distances[kept_node_id]
+            ):
+                kept_node_distances[kept_node_id] = total
+                replaced_node_ids[kept_node_id] = node_id
+    if not kept_node_distances:
+        raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
+    return kept_node_distances, replaced_node_ids
 
 
 def _without_gc(fn):
@@ -255,59 +276,38 @@ def _without_gc(fn):
 
 
 class GraphReducer:
-    def _list_hidden_nodes(self, edge_id: int, inverse: bool) -> list[int]:
-        """Hidden nodes of an edge of `reduced_graph` (of `reduced_inverse_graph`
-        if `inverse`), in the order of the route."""
-        (
-            node_first_edge_ids,
-            edge_destination_node_ids,
-            weights,
-            edge_nearest_hidden_node_ids,
-            edge_next_expanded_edge_ids,
-        ) = (
-            self._reduced_inverse_edge_arrays
-            if inverse
-            else self._reduced_edge_arrays
-        )
-        kept_node_id = edge_destination_node_ids[edge_id]
-        path = []
-        hidden_node_id = edge_nearest_hidden_node_ids[edge_id]
-        while hidden_node_id != -1:
-            path.append(hidden_node_id)
-            # A reduction of one metric has no array of the next edges: the row
-            # of the hidden node has one edge to the kept node
-            edge_id = (
-                edge_next_expanded_edge_ids[edge_id]
-                if len(edge_next_expanded_edge_ids)
-                else find_reduced_edge(
-                    node_first_edge_ids,
-                    edge_destination_node_ids,
-                    weights,
-                    hidden_node_id,
-                    kept_node_id,
-                )
-            )
-            hidden_node_id = edge_nearest_hidden_node_ids[edge_id]
-        if inverse:
-            path.reverse()
-        return path
+    def _drop_reduction(self) -> None:
+        """Forget the reduction that the graph reads, and what the graph built
+        from it. `reset_cache` calls this method."""
+        self._reduction = None
+        self._reduced_edge_arrays = None
+        self._reduced_inverse_edge_arrays = None
+        self.reduced_graph = None
+        self.reduced_inverse_graph = None
+        self._reduced_graph_connections = None
+        self._reduced_inverse_graph_connections = None
+        self.is_reduced = None
+        self.reduced_node_chain_ids = None
 
     def _find_hidden_nodes(
         self, node_id: int, kept_node_id: int, inverse: bool
     ) -> list[int]:
         """Hidden nodes of the edge from `node_id` to the kept node
-        `kept_node_id` (from the kept node to `node_id` if `inverse`), or no
-        node without this edge. Of several edges, the one with the smallest
-        weight is read."""
+        `kept_node_id` (from the kept node to `node_id` if `inverse`), in the
+        order of the route, or no node without this edge. Of several edges, the
+        one with the smallest weight is read."""
         arrays = (
             self._reduced_inverse_edge_arrays
             if inverse
             else self._reduced_edge_arrays
         )
         edge_id = find_reduced_edge(*arrays[:3], node_id, kept_node_id)
-        return (
-            [] if edge_id == -1 else self._list_hidden_nodes(edge_id, inverse)
-        )
+        if edge_id == -1:
+            return []
+        hidden_node_ids = list_hidden_nodes(*arrays[:2], *arrays[3:], edge_id)
+        if inverse:
+            hidden_node_ids.reverse()
+        return hidden_node_ids
 
     def _build_reduced_graph_connections(
         self, inverse: bool
@@ -335,8 +335,8 @@ class GraphReducer:
     def reduced_graph_connections(
         self,
     ) -> list[dict[int, list[int]] | None] | None:
-        if getattr(self, "_reduced_graph_connections", None) is None:
-            if getattr(self, "_reduction", None) is None:
+        if self._reduced_graph_connections is None:
+            if self._reduction is None:
                 return None
             self._reduced_graph_connections = (
                 self._build_reduced_graph_connections(False)
@@ -347,8 +347,8 @@ class GraphReducer:
     def reduced_inverse_graph_connections(
         self,
     ) -> list[dict[int, list[int]] | None] | None:
-        if getattr(self, "_reduced_inverse_graph_connections", None) is None:
-            if getattr(self, "_reduction", None) is None:
+        if self._reduced_inverse_graph_connections is None:
+            if self._reduction is None:
                 return None
             self._reduced_inverse_graph_connections = (
                 self._build_reduced_graph_connections(True)
@@ -407,7 +407,10 @@ class GraphReducer:
 
     @_without_gc
     def reduce(
-        self, iterations: int = -1, reduction_rule: str = "edge_difference"
+        self,
+        iterations: int = -1,
+        *,
+        reduction_rule: str = "edge_difference",
     ) -> None:
         """
         Function:
@@ -433,7 +436,7 @@ class GraphReducer:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide. Route lengths are the same with both reduction rules.
+            - What: The reduction rule that marks the nodes to hide. Route lengths are the same with both reduction rules, up to rounding in their last digits.
               - `"edge_difference"`: Hide a node when the edges that join its neighbors are not more than its own edges. It usually hides more nodes.
               - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It is the reduction rule of release 3.6.
             - Default: "edge_difference"
@@ -448,18 +451,16 @@ class GraphReducer:
         - `ValueError`: `iterations` is below -1, or `reduction_rule` is not one of the two reduction rules
         - `NegativeCycleError`: A search of `reduce()` met a cycle of negative length
         """
-        mark_nodes = _find_mark_nodes_function(iterations, reduction_rule)
+        # The arguments are checked before the graph drops its reduction
+        _find_mark_nodes_function(iterations, reduction_rule)
         self.reset_cache()
         if iterations == 0:
             return
-
-        self._ensure_inverse_graph()
-
         # The reduction rule marks the nodes. The kernel then builds the
         # reduction for the weights of the graph as its one metric, and the
         # graph reads it.
-        is_reduced = mark_nodes(self._graph, self._inverse_graph, iterations)
-        self._reduce_with(self._build_reduction_from_marks(is_reduced), 0)
+        node_is_reduced = self._mark_reduced_nodes(iterations, reduction_rule)
+        self._reduce_with(self._build_reduction_from_marks(node_is_reduced), 0)
 
     @_without_gc
     def _build_reduction_from_marks(
@@ -505,14 +506,11 @@ class GraphReducer:
         """
         if not getattr(self, "is_reduced", None):
             return heuristic_fn
-        if heuristic_fn is None:
-            is_reduced = self.is_reduced
-            return lambda ch, n: (
-                0 if is_reduced[n] else 1000000
-            ) + ch.default_heuristic(n)
         is_reduced = self.is_reduced
-        return lambda ch, n: (0 if is_reduced[n] else 1000000) + heuristic_fn(
-            ch, n
+        return lambda ch, n: (0 if is_reduced[n] else 1000000) + (
+            ch.default_heuristic(n)
+            if heuristic_fn is None
+            else heuristic_fn(ch, n)
         )
 
     def _limit_transit_nodes(self, num_transit_nodes: int) -> int:
@@ -601,25 +599,9 @@ class GraphReducer:
             and origin_dict is not None
             and any(is_reduced[oid] for oid in origin_dict)
         ):
-            effective_origin_dict = {}
-            for oid, odist in origin_dict.items():
-                exits = (
-                    self.reduced_graph[oid].items()
-                    if is_reduced[oid]
-                    else [(oid, 0.0)]
-                )
-                for exit_u, exit_dist in exits:
-                    tot = odist + exit_dist
-                    if (
-                        exit_u not in effective_origin_dict
-                        or tot < effective_origin_dict[exit_u]
-                    ):
-                        effective_origin_dict[exit_u] = tot
-                        origin_map[exit_u] = oid
-            if not effective_origin_dict:
-                raise PathNotFoundError(
-                    "Something went wrong, the origin and destination nodes are not connected."
-                )
+            effective_origin_dict, origin_map = _replace_reduced_nodes(
+                origin_dict, is_reduced, self.reduced_graph
+            )
             args = list(args)
             if "origin_id" in kwargs or not args:
                 kwargs = dict(kwargs)
@@ -645,35 +627,10 @@ class GraphReducer:
                 res["path"] = self.expand_path(restore_origin(res["path"]))
             return res
 
-        # 3. Reduced destination(s)
-        # Build effective destination dict expanding reduced destination nodes into boundary entries
-        boundary_entries_map = {}
-        effective_dest_dict = {}
-        for did, ddist in dest_dict.items():
-            if not is_reduced[did]:
-                if (
-                    did not in effective_dest_dict
-                    or ddist < effective_dest_dict[did]
-                ):
-                    effective_dest_dict[did] = ddist
-                    boundary_entries_map[did] = (did, did)
-            else:
-                entry_nodes = self.reduced_inverse_graph[did]
-                if not entry_nodes:
-                    continue
-                for entry_u, entry_dist in entry_nodes.items():
-                    tot = ddist + entry_dist
-                    if (
-                        entry_u not in effective_dest_dict
-                        or tot < effective_dest_dict[entry_u]
-                    ):
-                        effective_dest_dict[entry_u] = tot
-                        boundary_entries_map[entry_u] = (did, entry_u)
-
-        if not effective_dest_dict:
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
+        # 3. Reduced destination(s), replaced by their boundary entry nodes
+        effective_dest_dict, destination_map = _replace_reduced_nodes(
+            dest_dict, is_reduced, self.reduced_inverse_graph
+        )
 
         call_kwargs = dict(kwargs)
         call_args = list(args)
@@ -691,13 +648,15 @@ class GraphReducer:
         if "path" in res and res["path"]:
             expanded_path = self.expand_path(restore_origin(res["path"]))
             reached_boundary = expanded_path[-1]
-            if reached_boundary in boundary_entries_map:
-                orig_did, best_entry = boundary_entries_map[reached_boundary]
-                if orig_did != reached_boundary:
-                    # Hidden nodes of the reduced edge best_entry -> orig_did,
-                    # best_entry being the last node of expanded_path
-                    tail = self.expand_path([best_entry, orig_did])[1:]
-                    expanded_path = expanded_path + tail
+            destination = destination_map.get(
+                reached_boundary, reached_boundary
+            )
+            if destination != reached_boundary:
+                # The hidden nodes of the reduced edge from the reached
+                # boundary node to the reduced destination
+                expanded_path += self.expand_path(
+                    [reached_boundary, destination]
+                )[1:]
             res["path"] = expanded_path
 
         return res
@@ -712,7 +671,7 @@ class GraphReducer:
         graph has no route inside a chain. `contraction_hierarchy`, `tnr` and
         `run_with_reduced` call this method."""
         res = GraphReducer.dijkstra_on_graph(
-            self.unreduced_graph, origin_id, destination_id
+            self.graph, origin_id, destination_id
         )
         if length_only:
             res["path"] = []
@@ -796,9 +755,7 @@ class GraphReducer:
                             )
         _last_search_in_thread.node_scans = node_scans
         if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
 
         path = []
         curr = best_dest_node
@@ -852,10 +809,8 @@ class GraphReducer:
 
     def is_same_chain(
         self,
-        origin_id: int | set[int] | list[int] | dict[int, int | float],
-        destination_id: (
-            int | set[int] | list[int] | dict[int, int | float] | None
-        ),
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float] | None,
     ) -> bool:
         """
         Function:
@@ -865,47 +820,31 @@ class GraphReducer:
         Required Arguments:
 
         - `origin_id`
-            - Type: int | set[int] | list[int] | dict[int, int | float]
+            - Type: int | set[int] | dict[int, int | float]
             - What: The id(s) of the origin node(s)
         - `destination_id`
-            - Type: int | set[int] | list[int] | dict[int, int | float] | None
+            - Type: int | set[int] | dict[int, int | float] | None
             - What: The id(s) of the destination node(s)
 
         Returns:
 
-        - True if both origin and destination are reduced nodes and share the same chain_id, False otherwise.
+        - True if both origin and destination are reduced nodes and share the same chain_id, False otherwise. A node id that is not in the graph is in no chain.
+
+        Raises:
+
+        - `TypeError`: An origin or a destination is not an int, a set or a dict
         """
         reduced_node_chain_ids = getattr(self, "reduced_node_chain_ids", None)
         if reduced_node_chain_ids is None or destination_id is None:
             return False
-
-        orig_ids = (
-            [origin_id]
-            if isinstance(origin_id, int)
-            else (
-                list(origin_id.keys())
-                if isinstance(origin_id, dict)
-                else list(origin_id)
-            )
+        node_count = len(reduced_node_chain_ids)
+        origin_chain_ids = {
+            reduced_node_chain_ids[node_id]
+            for node_id in normalize_node_input(origin_id)
+            if 0 <= node_id < node_count
+        } - {None}
+        return any(
+            0 <= node_id < node_count
+            and reduced_node_chain_ids[node_id] in origin_chain_ids
+            for node_id in normalize_node_input(destination_id)
         )
-        dest_ids = (
-            [destination_id]
-            if isinstance(destination_id, int)
-            else (
-                list(destination_id.keys())
-                if isinstance(destination_id, dict)
-                else list(destination_id)
-            )
-        )
-
-        n = len(reduced_node_chain_ids)
-        for s in orig_ids:
-            if not (0 <= s < n):
-                continue
-            s_chain = reduced_node_chain_ids[s]
-            if s_chain is None:
-                continue
-            for t in dest_ids:
-                if 0 <= t < n and reduced_node_chain_ids[t] == s_chain:
-                    return True
-        return False

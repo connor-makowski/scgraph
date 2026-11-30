@@ -372,7 +372,7 @@ def test_reduced_graph_still_shows_the_original_graph(graph_class, iterations):
 
         g.reduce(iterations)
 
-        assert g.graph == g.unreduced_graph == graph
+        assert g.graph == graph
         assert g.inverse_graph == inverse
         # A GeoGraph subclass may keep its graph as a class attribute.
         holder = type("Holder", (), {"graph": g})
@@ -442,7 +442,7 @@ def _list_reduced_graphs(
         CHECKED_GRAPHS, _REDUCTION_RULES
     ):
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations, reduction_rule)
+        g.reduce(iterations, reduction_rule=reduction_rule)
         yield graph, g, "dijkstra", reduction_rule
     # One reduction for two metrics, read by a graph of each metric
     reduction = graph_reduction.build_graph_reduction(
@@ -469,7 +469,7 @@ def _list_reduced_graphs(
         _REDUCTION_RULES,
     ):
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations, reduction_rule)
+        g.reduce(iterations, reduction_rule=reduction_rule)
         yield graph, g, "bellman_ford", reduction_rule
 
 

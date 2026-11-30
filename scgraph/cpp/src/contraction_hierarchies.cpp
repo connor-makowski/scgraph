@@ -223,7 +223,7 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
         // Reuse the shortcuts that default_heuristic counted for this node during the
         // heuristic call above. A list counted earlier can be out of date, as other nodes
         // were contracted since.
-        if (evaluated_now && node_id >= 0 && node_id < static_cast<int>(shortcuts_cache_table.size()) && shortcuts_cache_table[node_id].has_value()) {
+        if (evaluated_now && shortcuts_cache_table[node_id].has_value()) {
             found_shortcuts = std::move(*shortcuts_cache_table[node_id]);
         } else {
             found_shortcuts = count_shortcuts(node_id).second;
@@ -277,8 +277,9 @@ int CHGraph::add_node(const std::unordered_map<int, double>& node_dict, bool sym
 }
 
 GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
-    auto origin_entries = get_node_entries(origin_id);
-    auto dest_entries = get_node_entries(destination_id);
+    const int node_count = static_cast<int>(original_graph.size());
+    auto origin_entries = check_node_input(origin_id, node_count, "Origin");
+    auto dest_entries = check_node_input(destination_id, node_count, "Destination");
 
     int max_node_id = 0;
     for (const auto& [oid, _] : origin_entries) max_node_id = std::max(max_node_id, oid);

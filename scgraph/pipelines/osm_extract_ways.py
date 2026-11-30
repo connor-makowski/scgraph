@@ -58,7 +58,9 @@ from scgraph.pipelines.steps import step1_osm_sources
 PIPELINE_VERSION = 1
 
 # The credit and the licence are those of every OpenStreetMap extract
-SOURCES = {"extract": {**step1_osm_sources.GEOFABRIK, "url": "{url}"}}
+SOURCE_TABLE = [
+    {"name": "extract", **step1_osm_sources.GEOFABRIK, "url": "{url}"}
+]
 download = step1_osm_sources.download
 
 # The options that a caller may give: keyword parameters of `build`
@@ -84,6 +86,7 @@ def resolve_options(options: dict) -> dict:
         options: The options that the caller gave, with `url` among them.
 
     Raises:
+        TypeError: `classes` is a string: a list of names is expected.
         ValueError: The address has another ending. `classes` holds a name that is
             not a class, or names that `GeoGraph.load_from_osm` does not load
             together, such as roads with railway lines. `load_turn_restrictions` is
@@ -108,7 +111,7 @@ def resolve_options(options: dict) -> dict:
 def build(
     files: dict[str, str],
     *,
-    classes: list[str] | str | None = None,
+    classes: list[str] | None = None,
     load_turn_restrictions: bool = True,
 ) -> GeoGraph:
     """Load the ways of the extract, as `GeoGraph.load_from_osm` does.
@@ -127,4 +130,7 @@ def build(
         files["extract"],
         classes=classes,
         load_turn_restrictions=load_turn_restrictions,
+        # The network file does not keep a reduction, and `build_geograph` reduces
+        # when it loads the file.
+        reduce_iterations=0,
     )

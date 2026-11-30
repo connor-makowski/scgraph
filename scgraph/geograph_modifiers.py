@@ -4,10 +4,13 @@ This module is internal. `GeoGraphModifiers` is the mixin of `GeoGraph` that add
 nodes and edges, by id or by coordinates, and that merges another geograph.
 """
 
+from scgraph.coordinates import check_query_point
 from scgraph.utils import haversine
 from scgraph.deprecations import warn_deprecated_parameter
-from scgraph.node_snapping import LazyEveryNodeSnapIndex
-from scgraph.turn_restrictions import connect_to_nodes_of_junctions
+from scgraph.node_snapping import (
+    LazyEveryNodeSnapIndex,
+    get_connected_node_distances,
+)
 from scgraph import array_views
 from copy import deepcopy
 from typing import TYPE_CHECKING
@@ -43,7 +46,7 @@ class GeoGraphModifiers:
         Optional Arguments:
 
         - `symmetric`: Whether to add the edge in both directions
-        - `edge_class`: The name of the class of the new edge, a name of `classes`; an unknown name raises a ValueError. With None, the edge has no class: a metric made from weights per km gives it the weight of an off-graph leg (see `create_metric`)
+        - `edge_class`: The name of the class of the new edge, a name of `classes`; an unknown name raises a ValueError. With None, the edge has no class: a metric made from weights per km gives it the weight per km of the edge mode None (see `create_metric`)
 
         Raises:
 
@@ -162,42 +165,10 @@ class GeoGraphModifiers:
         - `edge_class`
             - Type: str | None
             - What: The name of the class of the new edge (see `add_edge`)
-            - Default: None (no class: a metric made from weights per km gives the new edge the weight of an off-graph leg)
+            - Default: None (no class: a metric made from weights per km gives the new edge the weight per km of the edge mode None, see `create_metric`)
         """
-        if not (isinstance(origin_coord_dict, dict)):
-            raise ValueError("Origin node must be a dictionary")
-        if not (isinstance(destination_coord_dict, dict)):
-            raise ValueError("Destination node must be a dictionary")
-        if "latitude" not in origin_coord_dict.keys():
-            raise ValueError("Origin node must have a latitude")
-        if "longitude" not in origin_coord_dict.keys():
-            raise ValueError("Origin node must have a longitude")
-        if "latitude" not in destination_coord_dict.keys():
-            raise ValueError("Destination node must have a latitude")
-        if "longitude" not in destination_coord_dict.keys():
-            raise ValueError("Destination node must have a longitude")
-        if not (
-            origin_coord_dict["latitude"] >= -90
-            and origin_coord_dict["latitude"] <= 90
-        ):
-            raise ValueError("Origin latitude must be between -90 and 90")
-        if not (
-            origin_coord_dict["longitude"] >= -180
-            and origin_coord_dict["longitude"] <= 180
-        ):
-            raise ValueError("Origin longitude must be between -180 and 180")
-        if not (
-            destination_coord_dict["latitude"] >= -90
-            and destination_coord_dict["latitude"] <= 90
-        ):
-            raise ValueError("Destination latitude must be between -90 and 90")
-        if not (
-            destination_coord_dict["longitude"] >= -180
-            and destination_coord_dict["longitude"] <= 180
-        ):
-            raise ValueError(
-                "Destination longitude must be between -180 and 180"
-            )
+        check_query_point(origin_coord_dict, "origin node")
+        check_query_point(destination_coord_dict, "destination node")
         origin_node = [
             origin_coord_dict["latitude"],
             origin_coord_dict["longitude"],
@@ -236,8 +207,8 @@ class GeoGraphModifiers:
         lat_lon_bound: float = 5,
         silent: bool | None = None,
         temp_node: bool = False,
-        node_mode: str | None = None,
         *,
+        node_mode: str | None = None,
         edge_class: str | None = None,
     ) -> int:
         """
@@ -293,7 +264,7 @@ class GeoGraphModifiers:
         - `edge_class`
             - Type: str | None
             - What: The name of the class of the new edges (see `add_edge`)
-            - Default: None (no class: a metric made from weights per km gives each new edge the weight of an off-graph leg)
+            - Default: None (no class: a metric made from weights per km gives each new edge the weight per km of the edge mode None, see `create_metric`)
 
         Returns:
 
@@ -302,18 +273,7 @@ class GeoGraphModifiers:
         """
         warn_deprecated_parameter("silent", silent)
         # Validate the inputs
-        if not (isinstance(coord_dict, dict)):
-            raise ValueError("Node must be a dictionary")
-        if "latitude" not in coord_dict.keys():
-            raise ValueError("Node must have a latitude")
-        if "longitude" not in coord_dict.keys():
-            raise ValueError("Node must have a longitude")
-        if not (coord_dict["latitude"] >= -90 and coord_dict["latitude"] <= 90):
-            raise ValueError("Latitude must be between -90 and 90")
-        if not (
-            coord_dict["longitude"] >= -180 and coord_dict["longitude"] <= 180
-        ):
-            raise ValueError("Longitude must be between -180 and 180")
+        check_query_point(coord_dict, "node")
         self._edge_classes.check_class(edge_class)
         node = [coord_dict["latitude"], coord_dict["longitude"]]
         if auto_edge:
@@ -327,15 +287,13 @@ class GeoGraphModifiers:
             if not (lat_lon_bound > 0):
                 raise ValueError("Lat_lon_bound must be greater than 0")
             # Get the distances to all relevant nodes
-            node_dict = connect_to_nodes_of_junctions(
+            node_dict = get_connected_node_distances(
                 self,
-                self._get_node_distances(
-                    node=node,
-                    circuity=circuity,
-                    node_addition_type=node_addition_type,
-                    lat_lon_bound=lat_lon_bound,
-                    snap_index=LazyEveryNodeSnapIndex(self),
-                ),
+                node,
+                node_addition_type=node_addition_type,
+                circuity=circuity,
+                lat_lon_bound=lat_lon_bound,
+                snap_index=LazyEveryNodeSnapIndex(self),
             )
         else:
             node_dict = {}
@@ -370,13 +328,13 @@ class GeoGraphModifiers:
 
     def _get_node_mode_id(self, name: str | None) -> int:
         # The id of the first node mode named `name`, added if there is none
-        for node_mode_id, node_mode in enumerate(self.node_modes):
+        for node_mode_id, node_mode in enumerate(self.node_mode_table):
             if node_mode.get("name") == name:
                 return node_mode_id
-        if len(self.node_modes) == 256:
+        if len(self.node_mode_table) == 256:
             raise ValueError("A geograph has at most 256 node modes")
-        self.node_modes.append({"name": name})
-        return len(self.node_modes) - 1
+        self.node_mode_table.append({"name": name})
+        return len(self.node_mode_table) - 1
 
     def remove_coord_node(self) -> None:
         """
@@ -427,7 +385,7 @@ class GeoGraphModifiers:
         - `edge_class`
             - Type: str | None
             - What: The name of the class of the new edge (see `add_edge`)
-            - Default: None (no class: a metric made from weights per km gives the new edge the weight of an off-graph leg)
+            - Default: None (no class: a metric made from weights per km gives the new edge the weight per km of the edge mode None, see `create_metric`)
         """
         check_node_id(origin_idx, len(self.nodes), "Origin node")
         check_node_id(destination_idx, len(self.nodes), "Destination node")
@@ -450,6 +408,7 @@ class GeoGraphModifiers:
         node_addition_type_current_geograph: str = "closest",
         node_addition_type_other_geograph: str = "closest",
         node_addition_math: str = "euclidean",
+        *,
         node_mode: str | None = None,
     ) -> None:
         """
@@ -510,8 +469,8 @@ class GeoGraphModifiers:
         """
         node_connection_mapper = {}
         original_other_graph_length = len(other_geograph.nodes)
-        original_other_modes = len(other_geograph.node_modes)
-        if len(self.node_modes) + original_other_modes + 1 > 256:
+        original_other_modes = len(other_geograph.node_mode_table)
+        if len(self.node_mode_table) + original_other_modes + 1 > 256:
             raise ValueError("A geograph has at most 256 node modes")
         # The classes of the edges of the other geograph, taken before the two
         # geographs get the connection nodes. A node of the other geograph follows
@@ -549,7 +508,7 @@ class GeoGraphModifiers:
             node_connection_mapper[other_node_id] = new_node_id
 
         # Store the modified other geograph graph that include the connection nodes
-        other_graph = deepcopy(other_geograph.graph_object.unreduced_graph)
+        other_graph = deepcopy(other_geograph.graph_object.graph)
         # Rows of the current graph before the other graph is appended: counted on the nodes
         # (a C++ graph would be copied to Python to count its rows), before they are extended
         graph_length = len(self.nodes)
@@ -574,13 +533,13 @@ class GeoGraphModifiers:
             external_node_ids, self.nodes
         )
         # Its node modes follow this graph's, renumbered
-        offset = len(self.node_modes)
+        offset = len(self.node_mode_table)
         # The finer precision of the two is kept
         if other_geograph.coordinate_dtype == "float64":
             self.coordinate_dtype = "float64"
-        self.node_modes += [
+        self.node_mode_table += [
             dict(row)
-            for row in other_geograph.node_modes[:original_other_modes]
+            for row in other_geograph.node_mode_table[:original_other_modes]
         ]
         # Its sources follow this graph's, so that its node modes still cite them
         sources = self.metadata.get("sources", [])
@@ -603,7 +562,7 @@ class GeoGraphModifiers:
         # Clean up the other geograph to remove any appended nodes
         while len(other_geograph.nodes) > original_other_graph_length:
             other_geograph.remove_coord_node()
-        del other_geograph.node_modes[original_other_modes:]
+        del other_geograph.node_mode_table[original_other_modes:]
 
         # Create a list based connection map to map the merging nodes into the current graph
         node_connection_map = [
@@ -613,7 +572,7 @@ class GeoGraphModifiers:
         for idx, node in node_connection_mapper.items():
             node_connection_map[idx] = node
         # Re establish the graph object (To support C++ Graph Objects)
-        graph = self.graph_object.unreduced_graph
+        graph = self.graph_object.graph
         # Fill the current graph with empty dictionaries to match the length of the other graph
         graph.extend(
             [{} for _ in range(len(other_graph) - len(connection_nodes))]

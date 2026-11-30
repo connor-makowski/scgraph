@@ -5,30 +5,31 @@ GeoJSON, graphjson, `.scgraph` files, OpenStreetMap files and OSMnx graphs.
 `scgraph.geograph` imports it and re-exports it.
 """
 
-from scgraph.utils import get_line_path
+from scgraph.utils import check_is_not_string, get_line_path
 from scgraph.deprecations import warn_deprecated_parameter
 from scgraph.step_logs import log_step
 from scgraph.helpers.geojson import parse_geojson, simplify_geojson
 from scgraph.helpers.polylines import build_graph_from_polylines
 from scgraph.helpers.hilbert import get_hilbert_order
 from scgraph.helpers.osm import MAX_KM_BETWEEN_NODES, resolve_classes
-from scgraph.edge_classes import CLASSES
+from scgraph.edge_classes import CLASS_TABLE
 from scgraph.metrics import Metric, check_weights
 from scgraph.coordinates import (
-    COORDINATE_DTYPES,
+    check_query_point,
     encode_coordinates,
     get_coordinate_dtype_for_precision,
 )
 from scgraph.geograph_cache import check_save_path
-from scgraph.node_modes import build_node_mode_ids, get_default_node_modes
+from scgraph.node_modes import build_node_mode_ids, get_default_node_mode_table
 from scgraph.turn_restrictions import has_turn_restrictions
 from scgraph import array_views, network_file
 import json
 import os
 import warnings
+from numbers import Real
 from array import array
 from collections import Counter
-from math import inf, isfinite
+from math import isfinite
 from operator import eq
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable
@@ -49,34 +50,6 @@ logger = logging.getLogger("scgraph.geograph")
 
 
 class GeoGraphIO:
-    def _get_edge_coordinates(
-        self,
-        origin_idx: int,
-        destination_idx: int,
-        sequence: str,
-        save_intermediate_nodes: bool,
-    ) -> list[list[float]]:
-        """Build the coordinates for one exported edge."""
-        origin = self.nodes[origin_idx]
-        destination = self.nodes[destination_idx]
-        if sequence == "lon_lat":
-            coordinates = [[origin[1], origin[0]]]
-            final_pair = [destination[1], destination[0]]
-        else:
-            coordinates = [origin]
-            final_pair = destination
-
-        if self.intermediate_nodes is not None and save_intermediate_nodes:
-            coordinates.extend(
-                self._get_intermediate_nodes(
-                    origin_idx=origin_idx,
-                    destination_idx=destination_idx,
-                    sequence=sequence,
-                )
-            )
-        coordinates.append(final_pair)
-        return coordinates
-
     # Save Methods
 
     def save_as_geojson(
@@ -84,7 +57,8 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         compact: bool = False,
         save_intermediate_nodes: bool = True,
-        metrics: list[str] | str | None = None,
+        *,
+        metrics: list[str] | None = None,
     ) -> None:
         """
         Function:
@@ -115,22 +89,21 @@ class GeoGraphIO:
                     - Note: If False, each feature also has one property `metric_<name>` for each metric of `metrics`, such as `metric_hours`: the weight of the edge in this metric, or null for an edge that the metric closes
             - Default: False
         - `metrics`
-            - Type: list[str] | str | None
-            - What: The names of the metrics whose weights the file holds, or one name; `length` is always written as `distance`
+            - Type: list[str] | None
+            - What: The names of the metrics whose weights the file holds; `length` is always written as `distance`
             - Default: None, which writes every metric of the geograph
-            - Note: An unknown name raises a ValueError, as in `get_shortest_path`
+            - Note: An unknown name raises a ValueError, as in `get_shortest_path`, and a string raises a TypeError
             - Note: With `compact=True`, the file holds the lines only, so `metrics` has no effect
 
         """
+        check_is_not_string(metrics, "metrics")
         if metrics is None:
             metrics = list(self._read_metrics())
-        elif isinstance(metrics, str):
-            metrics = [metrics]
         # An unknown name raises the ValueError of a query by this metric
         for metric in metrics:
             self._read_metric(metric)
         metrics = [metric for metric in metrics if metric != "length"]
-        has_classes = bool(self.classes)
+        has_classes = bool(self.class_table)
         if compact:
             head = (
                 '{"type": "GeometryCollection", "geometries": '
@@ -147,12 +120,19 @@ class GeoGraphIO:
             f.write(head)
             separator = ""
             for edge in self._iter_edge_dicts(self._iter_edges()):
-                coordinates = self._get_edge_coordinates(
-                    edge["origin_id"],
-                    edge["destination_id"],
-                    "lon_lat",
-                    save_intermediate_nodes,
-                )
+                path = [edge["origin_id"], edge["destination_id"]]
+                coordinates = [
+                    [point[1], point[0]]
+                    for point in array_views.get_coordinate_path(
+                        (
+                            self.intermediate_nodes
+                            if save_intermediate_nodes
+                            else None
+                        ),
+                        path,
+                        [self.nodes[node_id] for node_id in path],
+                    )
+                ]
                 if compact:
                     item = coordinates
                 else:
@@ -193,7 +173,7 @@ class GeoGraphIO:
         - Save the current geograph as a JSON file that can be used to recreate the geograph later
         - This is particularly useful for larger geographs that you want to save and load later without having to recreate them from scratch
         - Only the graph and nodes are saved, not the methods or any other attributes of the GeoGraph class
-        - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_modes`. A geograph loaded from the file then follows the turn restrictions too
+        - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_mode_table`. A geograph loaded from the file then follows the turn restrictions too
         - Another geograph loses its node modes. A geograph loaded from the file snaps to every node by default, so its routes can change
 
         Required Arguments:
@@ -229,12 +209,12 @@ class GeoGraphIO:
             # without them, as release 3.6.0 writes it.
             extra_kwargs["external_node_ids"] = list(self.external_node_ids)
             extra_kwargs["node_mode_ids"] = list(self._read_node_mode_ids())
-            extra_kwargs["node_modes"] = self.node_modes
+            extra_kwargs["node_mode_table"] = self.node_mode_table
         with open(filename, "w") as f:
             json.dump(
                 {
                     "type": "GeoGraph",
-                    "graph": self.graph_object.unreduced_graph,
+                    "graph": self.graph_object.graph,
                     "nodes": list(self.nodes),
                     "default_off_graph_circuity": self.default_off_graph_circuity,
                     "default_node_addition_circuity": self.default_node_addition_circuity,
@@ -248,7 +228,8 @@ class GeoGraphIO:
         self,
         filename: str | os.PathLike,
         save_intermediate_nodes: bool = True,
-        metadata: dict | Literal["auto"] | None = "auto",
+        *,
+        metadata: dict | None = None,
         coordinate_dtype: Literal["auto", "float64", "int32"] = "auto",
     ) -> str:
         """
@@ -266,7 +247,7 @@ class GeoGraphIO:
             - Type: str
             - What: The filename to save the network file as
             - Note: The filename must end with .scgraph
-            - Note: The file does not hold `default_node_addition_circuity` and `default_off_graph_circuity`: a geograph loaded from it has the defaults (4 and 1); a `.graphjson` file keeps them
+            - Note: The file keeps `default_node_addition_circuity` and `default_off_graph_circuity`, and `load_from_scgraph` reads them back. A file without them, such as a file of a pipeline, loads with the defaults of the constructor (4 and 1)
             - Note: A file inside the `networks/` folder of the default cache directory, or inside a folder `networks/` that holds the `CACHEDIR.TAG` of a build, raises a ValueError: save it elsewhere
             - Note: On Windows (C++ build), a file that a live GeoGraph (or its `snap_index`) was loaded from raises a PermissionError: save to another name
 
@@ -277,12 +258,12 @@ class GeoGraphIO:
             - What: Whether to include the intermediate nodes in the saved file (if they exist)
             - Default: True
         - `metadata`
-            - Type: dict | 'auto' | None
-            - What: What the file header says about how the network was built, so that it travels with the file: the build metadata, whose fields `scgraph.pipelines` and ARCHITECTURE.md (section "Network File Format") describe, for example its `sources`, each with a `name`; 'auto' writes the geograph's own `metadata` (read from the file it was loaded from), None writes none
-            - Default: 'auto'
+            - Type: dict | None
+            - What: What the file header says about how the network was built, so that it travels with the file: the build metadata, whose fields `scgraph.pipelines` and ARCHITECTURE.md (section "Network File Format") describe, for example its `sources`, each with a `name`; None writes the geograph's own `metadata` (read from the file it was loaded from), and `{}` writes none
+            - Default: None
             - Note: Changes made to a geograph after loading are not recorded in it (its `content_sha256` changes); a merge adds the other geograph's `sources`
-            - Note: A key scgraph writes itself (`crs`, `metrics`, `node_modes`, `node_order`, ...), or a node mode whose `source` names no entry of `sources` (also with None), raises a ValueError
-            - Note: A string other than 'auto' raises a ValueError, and a value that is not a dict, a string or None raises a TypeError
+            - Note: A key scgraph writes itself (`crs`, `metrics`, `node_modes`, `node_order`, ...), or a node mode whose `source` names no entry of `sources` (also with `{}`), raises a ValueError
+            - Note: A value that is not a dict or None raises a TypeError
         - `coordinate_dtype`
             - Type: str
             - What: How coordinates are stored: 'float64' exactly, 'int32' rounded to 1e-7 degree (OSM's encoding, about 1 cm; 8 bytes less per node), 'auto' as the geograph's `coordinate_dtype`
@@ -297,17 +278,9 @@ class GeoGraphIO:
             raise ValueError(
                 f"Filename must end with .scgraph, not {filename!r}"
             )
-        if isinstance(metadata, str) and metadata != "auto":
-            raise ValueError(
-                f"metadata must be a dict, 'auto' or None, not {metadata!r}"
-            )
-        if not (metadata is None or isinstance(metadata, (str, dict))):
+        if not (metadata is None or isinstance(metadata, dict)):
             raise TypeError(
-                f"metadata must be a dict, 'auto' or None, not {metadata!r}"
-            )
-        if coordinate_dtype not in ("auto", *COORDINATE_DTYPES):
-            raise ValueError(
-                "coordinate_dtype must be 'auto', 'float64' or 'int32'"
+                f"metadata must be a dict or None, not {metadata!r}"
             )
         if self.default_metric != "length":
             warnings.warn(
@@ -320,14 +293,14 @@ class GeoGraphIO:
         # The class id and the weights of each edge, in arrays "by edge id": one
         # value for each edge, at the id of the edge. A geograph without classes
         # and without metrics does not read the arrays of its edges here.
-        classes, edge_value_arrays = None, {}
-        if self.classes or self._read_metrics():
+        class_table, edge_value_arrays = None, {}
+        if self.class_table or self._read_metrics():
             geograph_node_first_edge_ids = self._read_edge_arrays(
                 check_edge_count=True
             )[0]
             edge_class_ids = self._read_edge_class_ids()
             if edge_class_ids is not None:
-                classes = self.classes
+                class_table = self.class_table
                 edge_value_arrays["edge_class_ids"] = edge_class_ids
             for name, metric_record in self._read_metrics().items():
                 edge_value_arrays[f"metric_{name}"] = metric_record.weights
@@ -378,15 +351,21 @@ class GeoGraphIO:
         if external_node_ids is not None:
             arrays["external_node_ids"] = external_node_ids
         # With one node mode, every node keeps the node mode id 0
-        if len(self.node_modes) > 1:
+        if len(self.node_mode_table) > 1:
             node_mode_ids = array("B", (node_mode_ids[i] for i in old))
-        metadata = network_file.build_header_metadata(
-            self.metadata if metadata == "auto" else metadata or {},
-            node_modes=self.node_modes,
-            node_mode_ids=node_mode_ids,
-            metrics=self.metrics,
-            classes=classes,
-        )
+        metadata = {
+            **network_file.build_header_metadata(
+                self.metadata if metadata is None else metadata,
+                node_mode_table=self.node_mode_table,
+                node_mode_ids=node_mode_ids,
+                metric_table=self.metric_table,
+                class_table=class_table,
+            ),
+            **{
+                key: getattr(self, key)
+                for key in network_file.GEOGRAPH_DEFAULT_KEYS
+            },
+        }
         shapes = self.intermediate_nodes if save_intermediate_nodes else None
         if shapes is not None:
             starts, points = array("i", [0]), array("d")
@@ -429,6 +408,7 @@ class GeoGraphIO:
         silent: bool | None = None,
         reduce_iterations: int = -1,
         lazy: bool = False,
+        *,
         max_km_between_nodes: float | None = None,
     ) -> "GeoGraph":
         """
@@ -478,7 +458,7 @@ class GeoGraphIO:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -487,8 +467,8 @@ class GeoGraphIO:
             - Default: False
         - `max_km_between_nodes`
             - Type: float | int | None
-            - What: If set, nodes are only the points where polylines meet or end, and a polyline is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`; the other points become the shape of the edges, whose length is the length of their full polyline
-            - Default: None (every point is a node)
+            - What: With None, every point of a polyline is a node. With a number of km, the nodes are the points where polylines meet or end. A polyline is also cut at the first point where the edge since the previous node reaches this length. The other points become the shape of the edges, whose length is the length of their full polyline
+            - Default: None
             - Note: Useful for sources with many points per line, such as rail or road networks, to keep the graph small
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
@@ -524,7 +504,7 @@ class GeoGraphIO:
                 vertex_id for vertex_id, count in uses.items() if count > 1
             }
             # A GeoGraph numbers its nodes by index, so the node ids are dropped
-            graph, nodes, shapes, _, _ = build_graph_from_polylines(
+            graph, nodes, shapes = build_graph_from_polylines(
                 ((0, line) for line in lines), junctions, max_km_between_nodes
             )
             geograph = GeoGraph(
@@ -556,10 +536,11 @@ class GeoGraphIO:
     @staticmethod
     def load_from_osm(
         filename: str | os.PathLike,
-        classes: list[str] | str | None = None,
+        *,
+        classes: list[str] | None = None,
         select: Callable | None = None,
         tag_keys: tuple[str, ...] | None = None,
-        max_km_between_nodes: float | None = MAX_KM_BETWEEN_NODES,
+        max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
         min_component_nodes: int | None = None,
         load_intermediate_nodes: bool = True,
         reduce_iterations: int = -1,
@@ -572,7 +553,7 @@ class GeoGraphIO:
         - Load a GeoGraph from an OpenStreetMap file (`.osm.pbf`, `.osm` or `.osm.bz2`)
         - Needs the optional dependency `osmium`: `pip install scgraph[osm]`
         - A **way** of OpenStreetMap is a line of a road, of a railway or of another feature. By default, the load keeps the main roads and the vehicle ferries. A vehicle ferry is a ferry, or a shuttle train, that carries cars. `classes` names other ways
-        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `classes`: one row `{"name", "edge_mode"}` for each name given, or for each of the eight default names, in alphabetical order. With a `select` that gives classes, it has the rows of `scgraph.pipelines.CLASSES`
+        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name given (its attribute `classes` gives the names), or for each of the eight default names, in alphabetical order. With a `select` that gives classes, it has the rows of `scgraph.pipelines.CLASS_TABLE`
         - A road is one way when it has the tag `oneway=yes` or `oneway=-1`, when it is a motorway, or when it is a roundabout (`scgraph.helpers.osm.get_way_direction`). A railway line and a ferry go both ways
         - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A vehicle ferry is the exception: it joins the road nodes closest to its two ends, when both are within 2 km (`scgraph.helpers.osm.FERRY_END_KM`)
         - Each edge has the length of its drawing, in kilometers, so it is never shorter than the straight line between its ends. The edge of a ferry goes from one road node to the other: its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
@@ -594,19 +575,18 @@ class GeoGraphIO:
         Optional Arguments:
 
         - `classes`
-            - Type: list[str] | str
+            - Type: list[str]
             - What: The names of the classes of the ways to keep
                 - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`: `scgraph.helpers.osm.HIGHWAY_VALUES` holds them. The guide *Networks* gives the list for the streets of a city
                 - Vehicle ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
                 - Railway lines: `rail_highspeed` is a line with `highspeed=yes`. Of the other lines, `rail_main` has `usage=main`, `rail_branch` has `usage=branch`, and `rail_other` has another `usage` value or none
-                - One name may be given as a string
             - Default: None: the main roads (`motorway`, `trunk`, `primary` and their links) and the vehicle ferries
             - Note: One call reads roads and ferries, or railway lines. `build_geograph("osm_region_multimodal", region=...)` builds a network that joins roads and railway lines
             - Note: A name that is not a class raises a ValueError before the file is read, with the closest name: `residental` gives `residential`. For another `highway` value, pass `select`: these ways then have no class
             - Note: A name may have no edge in the geograph: no way of the file has this class, or its ways are in a dropped component (`min_component_nodes`). The load logs these names at INFO
         - `select`
             - Type: Callable (tags -> int | tuple[int, str] | None), the tags of a way read as `tags.get(key)` or `key in tags`
-            - What: Gives, from the tags of a way, its direction: 1 (one way, along its drawing), -1 (one way, against it), 0 (both ways), or None to leave the way out. In place of the direction, it may give a pair: the direction and the class of the way, a name of `scgraph.pipelines.CLASSES`
+            - What: Gives, from the tags of a way, its direction: 1 (one way, along its drawing), -1 (one way, against it), 0 (both ways), or None to leave the way out. In place of the direction, it may give a pair: the direction and the class of the way, a name of `scgraph.pipelines.CLASS_TABLE`
             - Default: None: the ways of `classes`
             - Note: `select` is for the ways that `classes` cannot name, such as a waterway. A call gives `classes` or `select`, not both
             - Note: When `select` gives a direction alone for every way, the geograph has no classes. `select` gives a class to every way that it keeps, or to none
@@ -618,9 +598,10 @@ class GeoGraphIO:
             - Default: None: `("highway",)`
             - Note: Give the tag keys that `select` reads, for example `("waterway",)`. A call without `select` gives no `tag_keys`: the load knows the tag keys of its classes
         - `max_km_between_nodes`
-            - Type: float | int | None
-            - What: Length in kilometers at which a way is cut into a new edge (at the next point of the way), so that origins and destinations can attach close to where they are. None cuts a way only where it meets another kept way or ends
+            - Type: float
+            - What: Length in kilometers at which a way is cut into a new edge (at the next point of the way), so that origins and destinations can attach close to where they are. Pass `math.inf` to cut a way only where it meets another kept way or ends. None is refused with a TypeError
             - Default: 2 (`scgraph.helpers.osm.MAX_KM_BETWEEN_NODES`)
+            - Note: This differs from `load_from_geojson`, where None makes every point a node
         - `min_component_nodes`
             - Type: int | None
             - What: The smallest number of nodes of a kept strongly connected component: a part of the network where every node can reach every other. A dropped part holds one-way dead ends, or fragments that the border of the extract cut off
@@ -632,7 +613,7 @@ class GeoGraphIO:
             - Default: True
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -649,24 +630,34 @@ class GeoGraphIO:
         Raises:
 
         - `ImportError` if the optional dependency `osmium` is not installed
+        - `TypeError` if `classes` is a string: give a list of names
+        - `TypeError` if `max_km_between_nodes` is not a number: pass `math.inf` for no cut by length
         - `ValueError` if `classes` comes with `select`, or `tag_keys` without `select`
         - `ValueError` if `classes` is empty, holds a name that is not a class, names roads and railway lines together, names vehicle ferries alone, or names a class of a sea lane or of a flight
         - `ValueError` if no way of the file is kept
-        - `ValueError` if `select` returns a value that is not 1, -1, 0, None, or a pair of a direction and a name of `scgraph.pipelines.CLASSES`. `True` and `False` are refused too
+        - `ValueError` if `select` returns a value that is not 1, -1, 0, None, or a pair of a direction and a name of `scgraph.pipelines.CLASS_TABLE`. `True` and `False` are refused too
         - `ValueError` if `select` gives a class to some of the kept ways only
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
+        if not isinstance(max_km_between_nodes, Real):
+            raise TypeError(
+                f"max_km_between_nodes must be a number of km, not "
+                f"{max_km_between_nodes!r}: pass math.inf to cut a way only "
+                "where it meets another way or ends"
+            )
         if classes is not None and select is not None:
             raise ValueError("load_from_osm takes classes or select, not both")
         if tag_keys is not None and select is None:
             raise ValueError(
                 "tag_keys is read with select only: remove tag_keys, or give select"
             )
-        if select is None and classes is not None:
+        if select is None:
             # A wrong name is refused now, and not at the first use of a lazy load.
             # The names are read once, here, so `classes` may be an iterator.
-            classes, _ = resolve_classes(classes)
+            class_names, edge_mode = resolve_classes(classes)
+            if classes is not None:
+                classes = class_names
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osm(
@@ -691,7 +682,6 @@ class GeoGraphIO:
         from scgraph.turn_restrictions import list_forbidden_turns
 
         if select is None:
-            class_names, edge_mode = resolve_classes(classes)
             geograph_classes = [
                 {"name": name, "edge_mode": edge_mode} for name in class_names
             ]
@@ -704,23 +694,20 @@ class GeoGraphIO:
             # The names that the caller gave: the load reports those without an edge
             given_class_ids = class_ids if classes is not None else {}
         else:
-            # A `select` of the caller gives names of `CLASSES`, as a pipeline does
+            # A `select` of the caller gives names of `CLASS_TABLE`, as a pipeline does
             class_names = select_ferries = class_ids = None
             given_class_ids = {}
             if tag_keys is None:
                 tag_keys = ("highway",)
-            geograph_classes = [
-                {"name": name, "edge_mode": edge_mode}
-                for name, edge_mode in CLASSES.items()
-            ]
+            geograph_classes = [dict(row) for row in CLASS_TABLE]
         # The functions that the OpenStreetMap pipelines build their graph with,
         # without the hubs and without the contraction of the chains. The shapes
         # are kept as they are.
         pieces = build_way_pieces(
             filename,
-            {"ways": {"ways": select}},
+            {"ways": select},
             tag_keys,
-            inf if max_km_between_nodes is None else max_km_between_nodes,
+            max_km_between_nodes,
             optional_modes=("ways",),
             shape_tolerance_meters=None,
             ferry_selects={"ways": select_ferries} if select_ferries else None,
@@ -736,13 +723,10 @@ class GeoGraphIO:
                 )
             )
         arrays = network_assembly.build_graph_from_pieces(pieces)
-        forbidden_turns = (
-            list_forbidden_turns(arrays, read_turn_restrictions(filename))
-            if load_turn_restrictions
-            else []
+        forbidden_turns = list_forbidden_turns(
+            arrays,
+            read_turn_restrictions(filename) if load_turn_restrictions else [],
         )
-        # Only `list_forbidden_turns` reads the way of an edge
-        arrays.pop("edge_way_ids", None)
         arrays = network_assembly.forbid_turns(arrays, forbidden_turns)
         arrays = network_assembly.keep_components(arrays, min_component_nodes)
         if given_class_ids:
@@ -768,7 +752,7 @@ class GeoGraphIO:
         geograph = GeoGraph._build_from_edge_arrays(
             edge_arrays,
             arrays.get("edge_class_ids"),
-            graph=Graph.from_edge_arrays(*edge_arrays, copy=False),
+            graph=Graph._from_edge_arrays(*edge_arrays),
             nodes=array_views.NodePoints(arrays["node_points"]),
             intermediate_nodes=(
                 array_views.EdgeShapes(arrays)
@@ -777,8 +761,10 @@ class GeoGraphIO:
             ),
             external_node_ids=arrays["external_node_ids"],
             coordinate_dtype="int32",  # OSM's own: 1e-7 degree
-            classes=geograph_classes if "edge_class_ids" in arrays else None,
-            node_modes=(
+            class_table=(
+                geograph_classes if "edge_class_ids" in arrays else None
+            ),
+            node_mode_table=(
                 [{"name": None, "has_turn_restrictions": True}]
                 if load_turn_restrictions
                 else None
@@ -812,7 +798,7 @@ class GeoGraphIO:
 
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -875,7 +861,9 @@ class GeoGraphIO:
 
         Returns:
 
-        - The dict of `scgraph.network_file.get_scgraph_info`: its docstring gives the keys, such as `attribution`, the credit line to cite with results
+        - A dict with the keys of the metadata of the file (`metrics`, `sources`, `node_modes` with the `node_count` of each node mode, `classes`, `pipeline`, ...), then `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`, `has_intermediate_nodes` and `has_external_node_ids`
+            - `nodes` and `edges` are counts. `has_intermediate_nodes` and `has_external_node_ids` are True when the file holds these arrays
+            - With `sources`, the dict also has `attribution`, the credit line to cite with results ("credit (license); ..."), and `data_up_to`, the newest `version` of a source that is a date, or None if no source has one
         """
         return network_file.get_scgraph_info(filename)
 
@@ -884,7 +872,8 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         reduce_iterations: int = -1,
         lazy: bool = False,
-        node_modes: list[str] | str | None = None,
+        *,
+        node_modes: list[str] | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -912,7 +901,7 @@ class GeoGraphIO:
 
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -920,13 +909,14 @@ class GeoGraphIO:
             - What: Whether to delay loading the geograph until its first use
             - Default: False
         - `node_modes`
-            - Type: list[str] | str | None
-            - What: The names of the node modes to load (see `node_modes`): only their nodes and the edges between them, in the order of the file; `node_modes` is the file's list, which `node_mode_ids` indexes, and the file's metadata (sources, attribution, as `scgraph_info` gives it) stays the whole file's
-            - Note: This parameter is a list of names. The parameter `node_modes` of the constructor, and the attribute `node_modes`, are the table of the node modes: one dict for each node mode
+            - Type: list[str] | None
+            - What: The names of the node modes to load (see `node_modes`): only their nodes and the edges between them, in the order of the file; the file's metadata (sources, attribution, as `scgraph_info` gives it) stays the whole file's
+            - Note: The attributes `node_modes` and `node_mode_table` of the loaded geograph describe every node mode of the file, whatever this parameter keeps, because `node_mode_ids` are positions in them
             - Default: None (every node mode)
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
+        check_is_not_string(node_modes, "node_modes")
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_scgraph(
@@ -957,7 +947,7 @@ class GeoGraphIO:
             arrays["metric_length"],
         )
         try:
-            graph = Graph.from_edge_arrays(*edge_arrays, copy=False)
+            graph = Graph._from_edge_arrays(*edge_arrays)
             for row in metadata["metrics"][1:]:
                 check_weights(
                     row["name"],
@@ -988,19 +978,26 @@ class GeoGraphIO:
                 else None
             ),
             geograph_units=metadata["metrics"][0]["units"],
+            **{
+                key: metadata[key]
+                for key in network_file.GEOGRAPH_DEFAULT_KEYS
+                if key in metadata
+            },
             external_node_ids=arrays.get("external_node_ids"),
             # A count of nodes would be wrong after an edit: the save counts them
-            node_modes=[
+            node_mode_table=[
                 {
                     key: value
                     for key, value in row.items()
                     if key != "node_count"
                 }
                 for row in metadata.get("node_modes")
-                or get_default_node_modes()
+                or get_default_node_mode_table()
             ],
             coordinate_dtype=network_file.get_coordinate_dtype(arrays),
-            classes=metadata["classes"] if "edge_class_ids" in arrays else None,
+            class_table=(
+                metadata["classes"] if "edge_class_ids" in arrays else None
+            ),
         )
         # The read checked that the node counts of the node modes add up to the
         # nodes, so these ids are valid. The constructor would check each id again
@@ -1048,7 +1045,7 @@ class GeoGraphIO:
             - Rounds the lengths (in kilometers) and the travel times (in seconds) to the specified precision
             - This preserves directionality of edges from the OSMnx graph
             - Numbers the nodes along a Hilbert curve (nodes close on the globe get close ids); `external_node_ids[i]` is node i's OSMnx id (its OSM id), when the ids are integers
-            - Keeps the `highway` value of each edge as its class, of the edge mode `road` (see `classes` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`
+            - Keeps the `highway` value of each edge as its class, of the edge mode `road` (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`
             - The lengths of the geograph are always the `length` of the edges, in kilometers
             - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one: `get_shortest_path(metric="travel_time")` then finds the fastest path. Its result has the kilometers of this path in `length` and its seconds in `metric_totals["travel_time"]`
             - The weight of an off-graph leg, the straight line between a query point and its node, is its kilometers times 3600 / `off_graph_travel_speed` seconds in the metric `travel_time`, or times 240 seconds without a speed
@@ -1097,7 +1094,7 @@ class GeoGraphIO:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -1202,7 +1199,7 @@ class GeoGraphIO:
             set().union(*(names.values() for names in edge_class_names))
         )
         if class_names:
-            kwargs["classes"] = [
+            kwargs["class_table"] = [
                 {"name": name, "edge_mode": "road"} for name in class_names
             ]
             kwargs["edge_classes"] = edge_class_names
@@ -1311,120 +1308,17 @@ class GeoGraphIO:
             raise ValueError("Routes must be a list")
         if not (all([isinstance(i, dict) for i in routes])):
             raise ValueError("Routes must be a list of dictionaries")
-        if not (all([isinstance(i.get("geograph"), GeoGraph) for i in routes])):
-            raise ValueError(
-                "All routes must have a 'geograph' key with a GeoGraph object"
-            )
-        if not (all([isinstance(i.get("origin"), dict) for i in routes])):
-            raise ValueError(
-                "All routes must have an 'origin' key with a dictionary"
-            )
-        if not (all([isinstance(i.get("destination"), dict) for i in routes])):
-            raise ValueError(
-                "All routes must have a 'destination' key with a dictionary"
-            )
-        if not (all([isinstance(i.get("properties"), dict) for i in routes])):
-            raise ValueError(
-                "All routes must have a 'properties' key with a dictionary"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["origin"].get("latitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All origins must have a 'latitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["origin"].get("longitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All origins must have a 'longitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["destination"].get("latitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destinations must have a 'latitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["destination"].get("longitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destinations must have a 'longitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    (
-                        i["origin"].get("latitude") >= -90
-                        and i["origin"].get("latitude") <= 90
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError("All origin latitudes must be between -90 and 90")
-        if not (
-            all(
-                [
-                    (
-                        i["origin"].get("longitude") >= -180
-                        and i["origin"].get("longitude") <= 180
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All origin longitudes must be between -180 and 180"
-            )
-        if not (
-            all(
-                [
-                    (
-                        i["destination"].get("latitude") >= -90
-                        and i["destination"].get("latitude") <= 90
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destination latitudes must be between -90 and 90"
-            )
-        if not (
-            all(
-                [
-                    (
-                        i["destination"].get("longitude") >= -180
-                        and i["destination"].get("longitude") <= 180
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destination longitudes must be between -180 and 180"
-            )
+        for route in routes:
+            if not isinstance(route.get("geograph"), GeoGraph):
+                raise ValueError(
+                    "All routes must have a 'geograph' key with a GeoGraph object"
+                )
+            if not isinstance(route.get("properties"), dict):
+                raise ValueError(
+                    "All routes must have a 'properties' key with a dictionary"
+                )
+            check_query_point(route.get("origin"), "origin")
+            check_query_point(route.get("destination"), "destination")
 
         output = {"type": "FeatureCollection", "features": []}
         len_routes = len(routes)
@@ -1503,7 +1397,7 @@ def renumber_in_hilbert_order(geograph):
     from scgraph.geograph import GeoGraph
 
     if (
-        geograph.classes
+        geograph.class_table
         or geograph._metrics
         or geograph.default_metric != "length"
     ):
@@ -1517,23 +1411,10 @@ def renumber_in_hilbert_order(geograph):
     new_id = [0] * len(order)
     for new, old in enumerate(order):
         new_id[old] = new
-    # Not a choice of kernel: the test chooses a layout of the data.
-    if Graph.__module__ == "scgraph.cpp":
-        # Renumbered as arrays (read as dicts, the C++ graph would be copied whole), which
-        # the new graph keeps instead of copying them again
-        graph = Graph.from_edge_arrays(
-            *geograph.graph_object._get_edge_arrays(order), copy=False
-        )
-    else:
-        # Renumbered dicts, sharing the graph's weight objects (from_edge_arrays would not)
-        rows = geograph.graph_object.unreduced_graph
-        graph = [
-            {
-                new_id[destination_id]: weight
-                for destination_id, weight in rows[old].items()
-            }
-            for old in order
-        ]
+    # The new graph keeps the renumbered arrays instead of copying them again
+    graph = Graph._from_edge_arrays(
+        *geograph.graph_object._get_edge_arrays(order)
+    )
     shapes = geograph.intermediate_nodes
     renumbered = GeoGraph(
         graph=graph,
@@ -1562,7 +1443,7 @@ def renumber_in_hilbert_order(geograph):
             else external_node_ids
         ),
         node_mode_ids=[geograph.node_mode_ids[old] for old in order],
-        node_modes=geograph.node_modes,
+        node_mode_table=geograph.node_mode_table,
         coordinate_dtype=geograph.coordinate_dtype,
     )
     renumbered.metadata = geograph.metadata

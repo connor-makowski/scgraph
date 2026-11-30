@@ -60,6 +60,7 @@ void bind_pipelines(nb::module_& m) {
        nb::arg("node_mode_ids") = nb::none(),
        nb::arg("max_km_between_nodes") = std::numeric_limits<double>::infinity(), nb::arg("edge_class_ids") = nb::none(),
        nb::arg("kept_node_flags") = nb::none());
+    // The contract of simplify_shapes is in scgraph/helpers/douglas_peucker.py
     m.def("simplify_shapes", [](Int32Array shape_points, Int32Array edge_first_shape_point_ids,
                                 Int32Array endpoint_coords, double tolerance_meters) {
         const int64_t shapes = (int64_t)edge_first_shape_point_ids.shape(0) - 1;

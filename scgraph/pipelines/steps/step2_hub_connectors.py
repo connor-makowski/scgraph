@@ -31,7 +31,7 @@ rail node and 4.08 km from a road node, and the water path to the closest sea no
 0.99 km long. Its node gets three connectors, each in both directions: 0.91 km to the
 railway (1.2 times 0.76), 4.90 km to the road (1.2 times 4.08) and 0.99 km to the sea.
 
-The hubs come from small tables kept with scgraph (`HUB_TABLES`, in `scgraph/pipelines/data/`),
+The hubs come from small tables kept with scgraph (`HUB_SOURCE_TABLE`, in `scgraph/pipelines/data/`),
 each made by `utils/build_hub_tables.py` from its source. A pipeline may name its own
 table instead: a source whose URL starts with http is downloaded.
 """
@@ -80,6 +80,7 @@ def _describe_table(
     name: str, credit: str, license: str, license_url: str, version: str
 ):
     return {
+        "name": name,
         "url": f"scgraph/pipelines/data/{name}.csv",
         "download": copy_table,
         "credit": credit,
@@ -89,23 +90,23 @@ def _describe_table(
     }
 
 
-# The sources of the hub tables, as a pipeline lists them in its SOURCES
-HUB_TABLES = {
-    "ports": _describe_table(
+# The sources of the hub tables: rows of the `SOURCE_TABLE` of a pipeline
+HUB_SOURCE_TABLE = [
+    _describe_table(
         "ports",
         "National Geospatial-Intelligence Agency, World Port Index (Pub. 150)",
         "LicenseRef-US-Government-Work",
         "https://msi.nga.mil/Publications/WPI",
         "UpdatedPub150.csv, SHA-256 315644f1e7796629",
     ),
-    "airports": _describe_table(
+    _describe_table(
         "airports",
         "OurAirports",
         "LicenseRef-public-domain",
         "https://ourairports.com/data/",
         "airports.csv at commit 1cdbf9cbed1e47bed8f115ec173b91aeb999e44f",
     ),
-    "flights": _describe_table(
+    _describe_table(
         "flights",
         "The OpenSky Network, flight list (Strohmeier et al., Earth Syst. Sci. "
         "Data 13, 357-366, 2021); US Bureau of Transportation Statistics, "
@@ -114,14 +115,14 @@ HUB_TABLES = {
         "https://zenodo.org/records/5815448",
         "flights of 2021: OpenSky v21.12; T-100 and Eurostat read on 2026-11-17",
     ),
-    "rail_terminals": _describe_table(
+    _describe_table(
         "rail_terminals",
         "Wikidata",
         "CC0-1.0",
         "https://www.wikidata.org/wiki/Wikidata:Licensing",
         "query of 2026-11-16",
     ),
-}
+]
 
 
 class Hub(NamedTuple):
@@ -236,7 +237,7 @@ def join_networks_at_hubs(
     both its airports have a connector.
 
     The joined network holds the nodes of each layer, in the order of `layers`, then
-    the hubs. Each node keeps its edges, and its connectors and flights come after
+    the hubs. The first layer keeps its node ids. Each node keeps its edges, and its connectors and flights come after
     them. The connectors and the flights go to hubs, so the edges of a node stay
     sorted by destination id. Example: road node 7 of the first layer has edges to
     the road nodes 3 and 9. A port that becomes node 50,000 joins node 7. Node 7 then
@@ -256,7 +257,7 @@ def join_networks_at_hubs(
         joined of each kind. `node_mode_ids` gives the position of the node mode of each
         node in `node_modes`. `external_node_ids` keeps each layer's ids and gives each
         hub its id in its table. `edge_class_ids` gives the id of the class of each edge
-        in `scgraph.pipelines.CLASSES`.
+        in `scgraph.pipelines.CLASS_TABLE`.
     """
     layers = {mode: _Network(network) for mode, network in layers.items()}
     # The class id of a connector, by the network that it reaches, and of a flight
