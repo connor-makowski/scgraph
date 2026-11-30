@@ -37,6 +37,8 @@ LAYERS = {
     "edge_classes": 1,
     "network_assembly": 1,
     "graph_utils": 2,
+    "edge_difference_graph_reducer": 2,
+    "pass_through_graph_reducer": 2,
     "graph_reducer": 2,
     "graph": 2,
     "contraction_hierarchies": 2,
@@ -65,6 +67,13 @@ ALLOWED = [
         "grid",
         "",
         "`GridGraph` extends the `Graph` that the package chooses: the C++ one when it is built.",
+    ),
+    (
+        "graph_reducer",
+        "",
+        "`@Graph.algorithm(name=...)` adds the method to the `Graph` that the "
+        "package exports: the C++ one when it is built. The import is inside the "
+        "decorator, which runs after the package is loaded.",
     ),
     (
         "geograph",

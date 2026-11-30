@@ -1,8 +1,8 @@
 """The queries of a `GeoGraph`: paths between points, their legs and totals, and matrices.
 
 This module is internal. `GeoGraphUtils` and `GeoGraphDistanceCalculations` are mixins of
-release 3.6.0. `GeoGraphRouting` is the mixin of `GeoGraph` that answers `get_shortest_path`
-and `distance_matrix`.
+release 3.6.0. `GeoGraphRouting` is the mixin of `GeoGraph` that answers `get_shortest_path`,
+`get_pareto_paths` and `distance_matrix`.
 """
 
 from scgraph.utils import (
@@ -20,7 +20,10 @@ import logging
 import warnings
 import types
 from array import array
-from functools import partial
+from functools import partial, reduce
+from operator import add, itemgetter, le
+from decimal import ROUND_FLOOR, Context
+from math import inf, isfinite
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
 from scgraph.errors import PathNotFoundError
@@ -30,6 +33,12 @@ from scgraph.turn_restrictions import (
     find_nodes_of_junction,
     has_turn_restrictions,
 )
+
+try:
+    from scgraph.cpp import find_pareto_paths, find_pareto_paths_on_reduction
+except ImportError:
+    from scgraph.helpers.pareto_paths import find_pareto_paths
+    from scgraph.helpers.kept_node_graph import find_pareto_paths_on_reduction
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph import Graph
@@ -229,6 +238,9 @@ class GeoGraphUtils:
                 raise ValueError(
                     f"Invalid sequence provided ({sequence}), valid options are: ['lat_lon', 'lon_lat']"
                 )
+            # Nodes added after loading (add_coord_node) have no shapes
+            if origin_idx >= len(self.intermediate_nodes):
+                return []
             out = self.intermediate_nodes[origin_idx].get(destination_idx, [])
             if sequence == "lon_lat":
                 out = [[point[1], point[0]] for point in out]
@@ -508,11 +520,8 @@ class GeoGraphRouting:
         return self._node_radians
 
     def _get_path_total(self, path: list[int], metric: str) -> float:
-        # The total of a metric along the edges of a path. The metric may be
-        # `length`, whose record has no weights: they are the lengths.
-        weights = self._read_metric(metric).weights
-        if weights is None:
-            weights = self._read_edge_arrays()[2]
+        # The total of a metric along the edges of a path
+        weights = self._read_metric_weights(metric)
         return sum(
             weights[edge_id] for edge_id in self._find_path_edge_ids(path)
         )
@@ -885,9 +894,15 @@ class GeoGraphRouting:
             - What: If True, only returns the total of the metric of the search: `{"metric_totals": {metric: total}}`. With `output_path` or `output_legs`, it raises a ValueError
             - Default: False
         - `**kwargs`
-            - Additional keyword arguments. These are included for forwards and backwards compatibility reasons, but are not currently used.
+            - Additional keyword arguments. The call ignores them, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
         """
         warn_deprecated_parameter("silent", silent)
+        for name in kwargs:
+            warn_deprecated(
+                f"The keyword `{name}`",
+                instead="get_shortest_path ignores it. Release 5.0 will "
+                "raise a TypeError for it.",
+            )
         algorithm_name = (
             algorithm_fn if isinstance(algorithm_fn, str) else "custom"
         )
@@ -942,25 +957,19 @@ class GeoGraphRouting:
             units=self.geograph_units,
         )
         # Snap the origin and destination to their closest nodes in the graph
-        origin_id = connect_to_nodes_of_junctions(
-            self,
-            self._get_node_distances(
-                node=origin,
-                circuity=node_addition_circuity,
-                node_addition_type=node_addition_type,
-                lat_lon_bound=node_addition_lat_lon_bound,
-                snap_index=snap_index,
-            ),
+        origin_id = self._get_connected_node_distances(
+            origin,
+            node_addition_type,
+            node_addition_circuity,
+            node_addition_lat_lon_bound,
+            snap_index,
         )
-        destination_id = connect_to_nodes_of_junctions(
-            self,
-            self._get_node_distances(
-                node=destination,
-                circuity=node_addition_circuity,
-                node_addition_type=destination_node_addition_type,
-                lat_lon_bound=node_addition_lat_lon_bound,
-                snap_index=snap_index,
-            ),
+        destination_id = self._get_connected_node_distances(
+            destination,
+            destination_node_addition_type,
+            node_addition_circuity,
+            node_addition_lat_lon_bound,
+            snap_index,
         )
         # Calculate the circuity ratio for the node addition
         circuity_ratio = (
@@ -1014,58 +1023,470 @@ class GeoGraphRouting:
             return {"metric_totals": {metric: metric_total}}
         if length_only:
             return {"length": metric_total}
+        return self._build_route_result(
+            output,
+            origin,
+            destination,
+            off_graph_circuity=off_graph_circuity,
+            output_units=output_units,
+            output_coordinate_path=output_coordinate_path,
+            output_path=output_path,
+            output_legs=output_legs,
+            get_intermediate_nodes=get_intermediate_nodes,
+            search_metric=metric,
+            search_total=metric_total,
+        )
+
+    def _build_route_result(
+        self,
+        route: dict,
+        origin: Sequence[float],
+        destination: Sequence[float],
+        *,
+        off_graph_circuity: float,
+        output_units: str,
+        output_coordinate_path: str,
+        output_path: bool,
+        output_legs: bool,
+        get_intermediate_nodes: bool,
+        search_metric: str | None = None,
+        search_total: float | None = None,
+    ) -> dict:
+        """Return the result of a route, as `get_shortest_path` describes it.
+
+        Args:
+            route: A dict with the node ids of the route under `path`, such as the
+                result of a search. The method adds the other keys to it.
+            origin, destination: The [latitude, longitude] of the query points.
+            off_graph_circuity, output_units, output_coordinate_path, output_path,
+                output_legs, get_intermediate_nodes: The arguments of
+                `get_shortest_path`.
+            search_metric: The metric that a search minimised, or None. Its total
+                in `metric_totals` is then `search_total`, not the sum of the
+                weights along the route.
+            search_total: The total of `search_metric` that the search returned,
+                converted by `convert_total`.
+
+        Returns:
+            `route`, with `length`, `metric_totals`, `coordinate_path`, and
+            `long_first`, `legs` and `transfers` on request. `path` stays only with
+            `output_path`.
+        """
+        path = route["path"]
         # The key `length` of release 3.6.0 holds the length of the route, which
         # `get_path_weight` computes for a search by another metric
-        if metric == "length":
-            length = metric_total
+        if search_metric == "length":
+            length = search_total
         else:
             length = self.get_path_weight(
-                {
-                    "path": output["path"],
-                    "coordinate_path": [origin, destination],
-                },
+                {"path": path, "coordinate_path": [origin, destination]},
                 off_graph_circuity=off_graph_circuity,
                 output_units=output_units,
                 metric="length",
             )
-        output["length"] = length
-        output["metric_totals"] = {"length": length}
+        route["length"] = length
+        route["metric_totals"] = {"length": length}
         if self._read_metrics():
-            output["metric_totals"].update(
+            route["metric_totals"].update(
                 self._get_metric_totals(
-                    output["path"], origin, destination, off_graph_circuity
+                    path, origin, destination, off_graph_circuity
                 )
             )
-            output["metric_totals"][metric] = metric_total
-        # Get the coordinate path
-        output["coordinate_path"] = (
+        if search_metric is not None:
+            route["metric_totals"][search_metric] = search_total
+        route["coordinate_path"] = (
             [origin]
             + self._get_coordinate_path(
-                output["path"], get_intermediate_nodes=get_intermediate_nodes
+                path, get_intermediate_nodes=get_intermediate_nodes
             )
             + [destination]
         )
-        # Format the coordinate path to the desired output format
         if output_coordinate_path != "list_of_lists":
-            output["coordinate_path"] = self._format_coordinates(
-                coordinate_path=output["coordinate_path"],
+            route["coordinate_path"] = self._format_coordinates(
+                coordinate_path=route["coordinate_path"],
                 output_format=output_coordinate_path,
             )
             if output_coordinate_path == "list_of_lists_long_first":
-                output["long_first"] = True
+                route["long_first"] = True
         if output_legs:
-            output["legs"], output["transfers"] = self._get_legs(
-                output["path"],
+            route["legs"], route["transfers"] = self._get_legs(
+                path,
                 origin,
                 destination,
                 off_graph_circuity,
                 get_intermediate_nodes,
             )
-            for leg in output["legs"]:
+            for leg in route["legs"]:
                 self._format_leg(leg, output_units, output_coordinate_path)
         if not output_path:
-            del output["path"]
-        return output
+            del route["path"]
+        return route
+
+    def _get_connected_node_distances(
+        self,
+        point: Sequence[float],
+        node_addition_type: str,
+        circuity: float,
+        lat_lon_bound: float,
+        snap_index: "QuerySnapIndex",
+    ) -> dict[int, float]:
+        """Return the distance from a query point to each node that it is
+        connected to, by node id, times `circuity`. These nodes are the nodes of
+        `_get_node_distances`, and the other nodes of their junctions."""
+        return connect_to_nodes_of_junctions(
+            self,
+            self._get_node_distances(
+                node=point,
+                circuity=circuity,
+                node_addition_type=node_addition_type,
+                lat_lon_bound=lat_lon_bound,
+                snap_index=snap_index,
+            ),
+        )
+
+    def get_pareto_paths(
+        self,
+        origin_node: dict[str, float],
+        destination_node: dict[str, float],
+        metrics: list[str],
+        *,
+        max_paths: int | None = None,
+        dominance_tolerance: float = 0.0,
+        max_search_labels: int | None = 30_000_000,
+        output_units: str = "km",
+        off_graph_circuity: float | None = None,
+        snap_to_node_modes: list[str] | None = None,
+        output_coordinate_path: str = "list_of_lists",
+        output_path: bool = False,
+        output_legs: bool = False,
+        get_intermediate_nodes: bool | None = None,
+    ) -> list[dict]:
+        """
+        Function:
+
+        - Identify every best trade-off between two points for several metrics, such as hours and euros: every Pareto path
+        - A path dominates another path when its total is not above the other's in any metric of `metrics`, and below it in one at least. A Pareto path is a path that no other path dominates. The totals of the Pareto paths form the Pareto front
+        - Return a list with one dictionary for each Pareto path, sorted by the total of the first metric of `metrics`, then of the second, and so on. Each dictionary has the keys of a result of `get_shortest_path`: `length`, `metric_totals` (the total of every metric of the geograph, also of a metric that `metrics` does not name), `coordinate_path`, and `path`, `legs` and `transfers` on request
+        - EG: `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "euros"])` returns the fastest path, the cheapest path, and every path between them that no other path makes both faster and cheaper
+        - Notes:
+            - A search by a weighted sum of the metrics finds only the Pareto paths on the convex hull of the front. This call finds them all
+            - Of several paths with the same totals in the metrics of `metrics`, one is returned
+            - Each query point snaps to its closest node. When the straight line between the two points is not longer than the line from a point to its node, the result is this straight line alone, as in `get_shortest_path`
+            - The search keeps several paths at each node, so it takes longer than `get_shortest_path` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the path. `max_paths` and `dominance_tolerance` bound a large front. `max_search_labels` bounds the memory of the search
+            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes. A path across a continent can then need more labels than `max_search_labels`. The search then returns the Pareto paths with the smallest totals of the first metric, and warns. For every Pareto path of such a route, call `reduce()` first, or load the network without the node mode `road`. A `dominance_tolerance` is not enough for such a route
+            - On a reduced geograph (`reduce()`), the search runs on the kept nodes of the reduction and returns the same Pareto paths, with fewer labels. Of several paths with the same totals, it may return another one. When two totals differ only by the rounding of a sum, the reduced geograph and the network can return one path more or less, and with `max_paths` a path whose totals equal those of another one in the first metric. The first search after `reduce()`, or after a change of the metrics, builds the graph of the kept nodes once. A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
+            - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*
+
+        Required Arguments:
+
+        - `origin_node`
+            - Type: dict of int | float
+            - What: A dictionary with the keys 'latitude' and 'longitude'
+        - `destination_node`
+            - Type: dict of int | float
+            - What: A dictionary with the keys 'latitude' and 'longitude'
+        - `metrics`
+            - Type: list of str
+            - What: The names of two metrics or more of the geograph, each one once. 'length' is a metric
+            - Note: An unknown name, a name given twice, or fewer than two names raise a ValueError
+
+        Optional Arguments:
+
+        - `max_paths`
+            - Type: int | None
+            - What: The largest count of paths to return, 1 or more. The result then holds the `max_paths` Pareto paths with the smallest totals of the first metric of `metrics`, and the search stops when it has found them
+            - Default: None (every Pareto path)
+        - `dominance_tolerance`
+            - Type: float
+            - What: A path is not returned when a returned path has, in every metric of `metrics`, a total at most `1 + dominance_tolerance` times its own. Each Pareto path then has a returned path within this factor of it in every metric
+            - Default: 0 (every Pareto path)
+            - Note: EG: With 0.01, a path is left out when a returned path is within 1 % of it in every metric
+        - `max_search_labels`
+            - Type: int | None
+            - What: The count of labels at which the search stops, 1 or more. A label is a path from the origin to one node, which the search keeps while no other path to this node is better on every metric
+            - Default: 30,000,000. None sets no limit
+            - Note: A search that stops returns the Pareto paths that it found, and warns. These paths are every Pareto path below a total of the first metric of `metrics`, which the warning gives. A search that stops before it finds a path raises a MemoryError
+            - Note: With two metrics, one million labels take about 40 MB of memory with the C++ extension, and about 150 MB in pure Python. The default is sized for the C++ extension: its 30 million labels take about 1.2 GB with it, and about 4.5 GB in pure Python
+        - `output_units`
+            - Type: str
+            - What: The units of `length`, as in `get_shortest_path`
+            - Default: 'km'
+        - `off_graph_circuity`
+            - Type: int | float | None
+            - What: The multiplier of the length of the two off-graph legs in the totals, as in `get_shortest_path`
+            - Default: None, which takes `self.default_off_graph_circuity`
+        - `snap_to_node_modes`
+            - Type: list of str | None
+            - What: The names of the node modes that the origin and the destination may snap to
+            - Default: None, with the rule of `get_shortest_path`
+        - `output_coordinate_path`
+            - Type: str
+            - What: The format of each coordinate path: 'list_of_lists', 'list_of_lists_long_first' or 'list_of_dicts', as in `get_shortest_path`
+            - Default: 'list_of_lists'
+        - `output_path`
+            - Type: bool
+            - What: Whether to output the node ids of each path under the key `path`
+            - Default: False
+        - `output_legs`
+            - Type: bool
+            - What: Whether to output the legs and the transfers of each path, as in `get_shortest_path`
+            - Default: False
+        - `get_intermediate_nodes`
+            - Type: bool
+            - What: If True, each coordinate path holds the shape of each edge (if it exists)
+            - Default: self.default_get_intermediate_nodes
+
+        Raises:
+
+        - `ValueError`: An argument is wrong. The message names it
+        - `PathNotFoundError`: No path joins the two points with edges that are open in every metric of `metrics`
+        - `MemoryError`: The search made more than `max_search_labels` labels before it found a path
+        """
+        self._check_pareto_arguments(
+            metrics, max_paths, dominance_tolerance, max_search_labels
+        )
+        if get_intermediate_nodes is None:
+            get_intermediate_nodes = self.default_get_intermediate_nodes
+        if off_graph_circuity is None:
+            off_graph_circuity = self.default_off_graph_circuity
+        snap_index = self._snap_indexes.get_index(self, snap_to_node_modes)
+        origin, destination = (
+            [point.get("latitude"), point.get("longitude")]
+            for point in (origin_node, destination_node)
+        )
+        # Each point snaps to its closest node. With turn restrictions, a path may
+        # start or end at each node of the junction of this node
+        origin_node_distances, destination_node_distances = (
+            self._get_connected_node_distances(
+                point,
+                node_addition_type="closest",
+                circuity=1,
+                lat_lon_bound=0,
+                snap_index=snap_index,
+            )
+            for point in (origin, destination)
+        )
+        # The test of `get_shortest_path` for the straight line
+        if haversine(origin, destination, units=self.geograph_units) <= min(
+            *origin_node_distances.values(),
+            *destination_node_distances.values(),
+        ):
+            paths = [[]]
+        else:
+            origin_node_ids = sorted(origin_node_distances)
+            destination_node_ids = sorted(destination_node_distances)
+            reduction_with_weights = self._get_reduction_with_weights(metrics)
+            paths, first_key_at_stop = self._search_pareto_paths(
+                metrics,
+                origin_node_ids,
+                destination_node_ids,
+                reduction_with_weights,
+                max_paths=max_paths or 0,
+                dominance_tolerance=dominance_tolerance,
+                max_search_labels=max_search_labels or 0,
+            )
+            # The search stopped at max_search_labels: the paths found are the
+            # Pareto paths whose first total is below first_key_at_stop
+            if first_key_at_stop < inf:
+                advice = (
+                    "give a larger max_search_labels, or load the network with "
+                    "fewer node modes"
+                    + (
+                        ", or call reduce() on the geograph first: the search "
+                        "then runs on its kept nodes"
+                        if reduction_with_weights is None
+                        else ""
+                    )
+                    + "."
+                )
+                if not paths:
+                    error = MemoryError(
+                        "The search made more than max_search_labels="
+                        f"{max_search_labels} labels before it found a path."
+                    )
+                    error.add_note(
+                        "A label is a path from the origin to one node that the "
+                        f"search keeps. To find a path, {advice}"
+                    )
+                    raise error
+                # The bound in the units of `metric_totals`. Each path also has
+                # two off-graph legs, which weigh at least the shortest legs of
+                # the query: with turn restrictions, the legs of every pair of
+                # an origin node and a destination node are compared.
+                first_metric = self._read_metric(metrics[0])
+                off_graph_km = off_graph_circuity * min(
+                    self._get_off_graph_km(
+                        [origin_id, destination_id], origin, destination
+                    )
+                    for origin_id in origin_node_ids
+                    for destination_id in destination_node_ids
+                )
+                bound = first_metric.convert_total(
+                    first_key_at_stop
+                    + off_graph_km * first_metric.off_graph_weight_per_km,
+                    output_units,
+                )
+                # Six digits, rounded down: the printed bound is never above
+                # the true one
+                bound_text = format(
+                    Context(prec=6, rounding=ROUND_FLOOR).create_decimal(bound),
+                    "g",
+                )
+                warnings.warn(
+                    "The search stopped at max_search_labels="
+                    f"{max_search_labels} labels. The result holds "
+                    f"{len(paths)} path(s): every Pareto path whose total of "
+                    f"{metrics[0]!r} is below {bound_text}. Paths above it may "
+                    f"be missing. For every Pareto path, {advice} For the "
+                    "first Pareto paths only, give max_paths.",
+                    stacklevel=2,
+                )
+            if not paths:
+                raise PathNotFoundError(
+                    "No route joins the two points with edges that are open in "
+                    f"every metric of {metrics!r}. An edge that is closed in a "
+                    "metric cannot be taken: check the weights of the metrics, "
+                    "and `snap_to_node_modes`, which names the node modes that "
+                    "the points snap to."
+                )
+        return [
+            self._build_route_result(
+                {"path": path},
+                origin,
+                destination,
+                off_graph_circuity=off_graph_circuity,
+                output_units=output_units,
+                output_coordinate_path=output_coordinate_path,
+                output_path=output_path,
+                output_legs=output_legs,
+                get_intermediate_nodes=get_intermediate_nodes,
+            )
+            for path in paths
+        ]
+
+    def _search_pareto_paths(
+        self,
+        metrics: list[str],
+        origin_node_ids: list[int],
+        destination_node_ids: list[int],
+        reduction_with_weights: tuple | None,
+        *,
+        max_paths: int,
+        dominance_tolerance: float,
+        max_search_labels: int,
+    ) -> tuple[list[list[int]], float]:
+        """Return the node ids of each Pareto path from a node of
+        `origin_node_ids` to a node of `destination_node_ids`, and
+        `first_key_at_stop` of the search. `reduction_with_weights` is what
+        `_get_reduction_with_weights` returned for `metrics`. A reduced geograph
+        searches the graph of the kept nodes of its reduction. It searches the
+        network when an origin node and a destination node are in one chain,
+        or when its reduction has the lengths alone: the metrics of the query
+        are then lengths and sums of lengths."""
+        if reduction_with_weights is not None:
+            reduction, kept_node_graph, weights, inverse_weights = (
+                reduction_with_weights
+            )
+        if (
+            reduction_with_weights is None
+            or len(reduction.weights_of_metrics) == 1
+            or self.graph_object.is_same_chain(
+                set(origin_node_ids), set(destination_node_ids)
+            )
+        ):
+            node_first_edge_ids, edge_destination_node_ids, _ = (
+                self._read_edge_arrays()
+            )
+            found_paths, first_key_at_stop = find_pareto_paths(
+                node_first_edge_ids,
+                edge_destination_node_ids,
+                [self._read_metric_weights(metric) for metric in metrics],
+                origin_node_ids,
+                destination_node_ids,
+                max_paths=max_paths,
+                dominance_tolerance=dominance_tolerance,
+                max_search_labels=max_search_labels,
+            )
+            return [path for path, _ in found_paths], first_key_at_stop
+        found_paths, first_key_at_stop = find_pareto_paths_on_reduction(
+            kept_node_graph,
+            reduction,
+            weights,
+            inverse_weights,
+            origin_node_ids,
+            destination_node_ids,
+            max_paths=max_paths,
+            dominance_tolerance=dominance_tolerance,
+            max_search_labels=max_search_labels,
+        )
+        # The totals of each path along the edges of the network, added one
+        # weight after the other in the order of the path, as the search on
+        # the network adds them (sum() of floats rounds otherwise since Python
+        # 3.12). The totals of the reduction add the weights of a route from
+        # its kept node, so they can differ in the last bit, and two paths can
+        # then both stay. A path is dropped when another path is not above it
+        # in any metric: of two paths with the same totals, the first one
+        # stays.
+        metric_weights = [
+            self._read_metric_weights(metric) for metric in metrics
+        ]
+        totals_of_paths = []
+        for path, _ in found_paths:
+            edge_ids = self._find_path_edge_ids(path)
+            totals_of_paths.append(
+                tuple(
+                    reduce(add, map(weights.__getitem__, edge_ids), 0.0)
+                    for weights in metric_weights
+                )
+            )
+        kept_paths = [
+            (totals, path)
+            for path_id, ((path, _), totals) in enumerate(
+                zip(found_paths, totals_of_paths)
+            )
+            if not any(
+                other_id != path_id
+                and all(map(le, other_totals, totals))
+                and (other_totals != totals or other_id < path_id)
+                for other_id, other_totals in enumerate(totals_of_paths)
+            )
+        ]
+        kept_paths.sort(key=itemgetter(0))
+        return [path for _, path in kept_paths], first_key_at_stop
+
+    def _check_pareto_arguments(
+        self,
+        metrics: list[str],
+        max_paths: int | None,
+        dominance_tolerance: float,
+        max_search_labels: int | None,
+    ) -> None:
+        """Raise a ValueError that names a wrong argument of `get_pareto_paths`."""
+        if (
+            isinstance(metrics, str)
+            or len(metrics) < 2
+            or len(set(metrics)) != len(metrics)
+        ):
+            raise ValueError(
+                "metrics must name two metrics or more, each one once: "
+                f"got {metrics!r}"
+            )
+        # An unknown name raises the ValueError of a query by this metric
+        for metric in metrics:
+            self._read_metric(metric)
+        for name, value in (
+            ("max_paths", max_paths),
+            ("max_search_labels", max_search_labels),
+        ):
+            if value is not None and value < 1:
+                raise ValueError(
+                    f"{name} must be None or 1 or more: got {value!r}"
+                )
+        if not (isfinite(dominance_tolerance) and dominance_tolerance >= 0):
+            raise ValueError(
+                "dominance_tolerance must be a finite number of 0 or more: "
+                f"got {dominance_tolerance!r}"
+            )
 
     def _build_search_function(
         self,

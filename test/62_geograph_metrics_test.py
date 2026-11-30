@@ -1414,6 +1414,127 @@ def test_reduce_reduces_the_graph_of_each_metric_and_keeps_its_routes(
     )
 
 
+def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that_is_not_reduced():
+    # Two hubs on the equator, one degree apart, each with two more neighbors.
+    # A road joins them through node 2 (2 × 60 km), and a motorway through
+    # node 3 (2 × 80 km). The default reduction rule keeps the east hub alone,
+    # so a query from the west hub reads the row of the west hub in the
+    # reduction.
+    graph = [{} for _ in range(8)]
+    for node, other_node, km in [
+        (0, 2, 60.0),
+        (2, 1, 60.0),
+        (0, 3, 80.0),
+        (3, 1, 80.0),
+        (0, 4, 30.0),
+        (0, 5, 30.0),
+        (1, 6, 30.0),
+        (1, 7, 30.0),
+    ]:
+        graph[node][other_node] = graph[other_node][node] = km
+    hubs = GeoGraph(
+        graph=graph,
+        nodes=[[0, 0], [0, 1], [0.1, 0.5], [-0.5, 0.5]]
+        + [[0.2, -0.2], [-0.2, -0.2], [0.2, 1.2], [-0.2, 1.2]],
+    )
+    # 1 minute for each km, and 40 minutes for each edge of the motorway
+    motorway = {(0, 3): 40.0, (3, 0): 40.0, (3, 1): 40.0, (1, 3): 40.0}
+    hubs.create_metric("minutes", weight_per_km=1.0, edge_weights=motorway)
+    hubs.reduce()
+
+    route = hubs.get_shortest_path(
+        {"latitude": 0, "longitude": 0},
+        {"latitude": 0, "longitude": 1},
+        metric="minutes",
+    )
+
+    # The motorway: 80 minutes, against 120 for the road
+    assert route["metric_totals"]["minutes"] == pytest.approx(80.0)
+
+
+# The reduction rule of release 3.6 keeps the east town alone, and hides the
+# west town. With the metric `minutes`, the row of the west town in the
+# reduction holds two routes to the east town: the primary road (80 km, 120
+# minutes) and the railway (96 km, 31 minutes). The railway dominates the
+# motorway (100 km, 50 minutes). A query from the west point reads this row.
+
+
+def test_a_metric_created_after_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
+    network,
+):
+    network.reduce(reduction_rule="pass_through")
+    network.create_metric("minutes", **MINUTES)
+
+    route = network.get_shortest_path(WEST_POINT, EAST_POINT, metric="minutes")
+
+    # The railway, the fastest route: 31 minutes, and 4 minutes for each km of
+    # the two off-graph legs
+    assert route["metric_totals"]["minutes"] == pytest.approx(
+        31 + 2 * OFF_GRAPH_LEG_KM * 4.0
+    )
+
+
+def test_a_metric_created_again_after_reduce_gives_the_total_of_its_new_weights(
+    network_with_minutes,
+):
+    network_with_minutes.reduce(reduction_rule="pass_through")
+    # This query builds the graph of the old minutes, which reads the reduction
+    network_with_minutes.get_shortest_path(
+        WEST_POINT, EAST_POINT, metric="minutes"
+    )
+    network_with_minutes.create_metric("minutes", weight_per_km=1.0)
+
+    route = network_with_minutes.get_shortest_path(
+        WEST_POINT, EAST_POINT, metric="minutes"
+    )
+
+    # 1 minute for each km: the primary road, the shortest route, takes 80
+    # minutes, and each km of the two off-graph legs takes 1 minute
+    assert route["metric_totals"]["minutes"] == pytest.approx(
+        80 + 2 * OFF_GRAPH_LEG_KM
+    )
+
+
+def test_a_sum_created_after_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
+    network_with_minutes,
+):
+    network_with_minutes.reduce(reduction_rule="pass_through")
+    network_with_minutes.create_metric(
+        "cost", weighted_sum_of={"minutes": 0.1, "length": 1}
+    )
+
+    route = network_with_minutes.get_shortest_path(
+        WEST_POINT, EAST_POINT, metric="cost"
+    )
+
+    # The primary road is the cheapest route: 0.1 × 120 + 80 = 92, against
+    # 0.1 × 31 + 96 = 99.1 for the railway. 1 km of an off-graph leg costs
+    # 0.1 × 4 + 1 = 1.4.
+    assert route["metric_totals"]["cost"] == pytest.approx(
+        92 + 2 * OFF_GRAPH_LEG_KM * 1.4
+    )
+
+
+def test_a_sum_keeps_its_weights_on_a_reduced_geograph_when_one_of_its_metrics_is_created_again(
+    network_with_minutes,
+):
+    network_with_minutes.reduce(reduction_rule="pass_through")
+    network_with_minutes.create_metric(
+        "cost", weighted_sum_of={"minutes": 2, "length": 0.5}
+    )
+    network_with_minutes.create_metric("minutes", weight_per_km=1.0)
+
+    route = network_with_minutes.get_shortest_path(
+        WEST_POINT, EAST_POINT, metric="cost"
+    )
+
+    # The cost keeps the minutes of its creation: the railway stays the
+    # cheapest route, with a cost of 110
+    assert route["metric_totals"]["cost"] == pytest.approx(
+        110 + 2 * OFF_GRAPH_LEG_KM * 8.5
+    )
+
+
 # The distance matrix
 
 

@@ -83,6 +83,15 @@ def test_an_unknown_option_of_get_shortest_path_raises(geograph, option):
         )
 
 
+def test_get_pareto_paths_refuses_fewer_than_two_metrics(geograph):
+    with pytest.raises(ValueError, match="metrics"):
+        geograph.get_pareto_paths(
+            origin_node={"latitude": 0, "longitude": 0},
+            destination_node={"latitude": 0, "longitude": 2},
+            metrics=["length"],
+        )
+
+
 # The optional arguments of a hierarchy are passed by keyword, so that a call means
 # the same with the C++ extension and in pure Python.
 def test_a_hierarchy_class_refuses_an_option_passed_by_position(
@@ -136,6 +145,16 @@ def test_get_shortest_path_refuses_an_option_passed_by_position(geograph):
             {"latitude": 0, "longitude": 0},
             {"latitude": 0, "longitude": 2},
             "km",
+        )
+
+
+def test_get_shortest_path_warns_for_a_keyword_that_it_does_not_take(geograph):
+    # `metrics` is a parameter of get_pareto_paths, not of get_shortest_path
+    with pytest.warns(DeprecationWarning, match="`metrics`"):
+        geograph.get_shortest_path(
+            origin_node={"latitude": 0, "longitude": 0},
+            destination_node={"latitude": 0, "longitude": 2},
+            metrics=["length"],
         )
 
 
@@ -293,6 +312,13 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
 
     with pytest.raises(ValueError, match="-5"):
         graph.reduce(-5)
+
+
+def test_reduce_refuses_an_unknown_reduction_rule(graph_class):
+    graph = graph_class(_GRAPH)
+
+    with pytest.raises(ValueError, match="not 'contraction'"):
+        graph.reduce(reduction_rule="contraction")
 
 
 @pytest.mark.parametrize(

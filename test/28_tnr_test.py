@@ -52,6 +52,16 @@ def test_tnr_save_load(tnr_class, tmp_path):
     _test_save_load(tnr_class, tmp_path)
 
 
+def test_a_loaded_tnr_graph_searches_from_an_added_node(tnr_class, tmp_path):
+    path = str(tmp_path / "test.tnrjson")
+    tnr_class(graph=_SMALL_GRAPH, num_transit_nodes=2).save_as_tnrjson(path)
+    loaded = tnr_class.load_from_tnrjson(path)
+    # Node 6 joins node 0 by 2 and node 5 by 3
+    loaded.add_node({0: 2, 5: 3}, symmetric=True)
+
+    assert loaded.search(6, 3) == {"path": [6, 0, 2, 1, 3], "length": 6}
+
+
 # A saved hierarchy is loaded with the class that the package exports, whatever
 # the build
 def test_tnr_save_load_with_the_exported_class(tmp_path):
