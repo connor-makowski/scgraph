@@ -28,7 +28,7 @@ import os
 import warnings
 from array import array
 from collections import Counter
-from math import inf, isfinite
+from math import isfinite
 from operator import eq
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable
@@ -429,6 +429,7 @@ class GeoGraphIO:
         silent: bool | None = None,
         reduce_iterations: int = -1,
         lazy: bool = False,
+        *,
         max_km_between_nodes: float | None = None,
     ) -> "GeoGraph":
         """
@@ -556,10 +557,11 @@ class GeoGraphIO:
     @staticmethod
     def load_from_osm(
         filename: str | os.PathLike,
+        *,
         classes: list[str] | None = None,
         select: Callable | None = None,
         tag_keys: tuple[str, ...] | None = None,
-        max_km_between_nodes: float | None = MAX_KM_BETWEEN_NODES,
+        max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
         min_component_nodes: int | None = None,
         load_intermediate_nodes: bool = True,
         reduce_iterations: int = -1,
@@ -617,9 +619,10 @@ class GeoGraphIO:
             - Default: None: `("highway",)`
             - Note: Give the tag keys that `select` reads, for example `("waterway",)`. A call without `select` gives no `tag_keys`: the load knows the tag keys of its classes
         - `max_km_between_nodes`
-            - Type: float | int | None
-            - What: Length in kilometers at which a way is cut into a new edge (at the next point of the way), so that origins and destinations can attach close to where they are. None cuts a way only where it meets another kept way or ends
+            - Type: float
+            - What: Length in kilometers at which a way is cut into a new edge (at the next point of the way), so that origins and destinations can attach close to where they are. `math.inf` cuts a way only where it meets another kept way or ends
             - Default: 2 (`scgraph.helpers.osm.MAX_KM_BETWEEN_NODES`)
+            - Note: This differs from `load_from_geojson`, where None makes every point a node
         - `min_component_nodes`
             - Type: int | None
             - What: The smallest number of nodes of a kept strongly connected component: a part of the network where every node can reach every other. A dropped part holds one-way dead ends, or fragments that the border of the extract cut off
@@ -720,7 +723,7 @@ class GeoGraphIO:
             filename,
             {"ways": select},
             tag_keys,
-            inf if max_km_between_nodes is None else max_km_between_nodes,
+            max_km_between_nodes,
             optional_modes=("ways",),
             shape_tolerance_meters=None,
             ferry_selects={"ways": select_ferries} if select_ferries else None,

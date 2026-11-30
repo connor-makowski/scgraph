@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 import subprocess
 import sys
@@ -162,11 +163,13 @@ def test_a_long_way_is_cut_at_the_first_point_2_km_from_its_start(edges):
     }
 
 
-def test_a_way_is_not_cut_by_length_without_max_km_between_nodes(osm_file):
+def test_a_way_is_not_cut_by_length_with_an_infinite_max_km_between_nodes(
+    osm_file,
+):
     # Way 6 runs 10, 11, 12, 13 and meets no other way: one edge in each
     # direction joins its two ends.
     network = GeoGraph.load_from_osm(
-        osm_file, max_km_between_nodes=None, min_component_nodes=0
+        osm_file, max_km_between_nodes=math.inf, min_component_nodes=0
     )
 
     edges = _edges(network)
