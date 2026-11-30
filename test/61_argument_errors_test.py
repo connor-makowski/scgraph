@@ -148,6 +148,16 @@ def test_get_shortest_path_refuses_an_option_passed_by_position(geograph):
         )
 
 
+def test_get_shortest_path_warns_for_a_keyword_that_it_does_not_take(geograph):
+    # `metrics` is a parameter of get_pareto_paths, not of get_shortest_path
+    with pytest.warns(DeprecationWarning, match="`metrics`"):
+        geograph.get_shortest_path(
+            origin_node={"latitude": 0, "longitude": 0},
+            destination_node={"latitude": 0, "longitude": 2},
+            metrics=["length"],
+        )
+
+
 def test_length_only_is_deprecated(geograph):
     with pytest.warns(DeprecationWarning, match="totals_only"):
         geograph.get_shortest_path(

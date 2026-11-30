@@ -891,9 +891,15 @@ class GeoGraphRouting:
             - What: If True, only returns the total of the metric of the search: `{"metric_totals": {metric: total}}`. With `output_path` or `output_legs`, it raises a ValueError
             - Default: False
         - `**kwargs`
-            - Additional keyword arguments. These are included for forwards and backwards compatibility reasons, but are not currently used.
+            - Additional keyword arguments. The call ignores them, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
         """
         warn_deprecated_parameter("silent", silent)
+        for name in kwargs:
+            warn_deprecated(
+                f"The keyword `{name}`",
+                instead="get_shortest_path ignores it. Release 5.0 will "
+                "raise a TypeError for it.",
+            )
         algorithm_name = (
             algorithm_fn if isinstance(algorithm_fn, str) else "custom"
         )
