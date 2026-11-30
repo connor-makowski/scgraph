@@ -798,7 +798,7 @@ class GeoGraphNetworks:
         Raises:
 
         - `RuntimeError` with `run_validation_cases` if the network fails a validation case, or if `work_dir` holds the files of a build of another version and `refresh` is false
-        - `TypeError` if `node_modes` is a string: give a list of names
+        - `TypeError` if `node_modes`, or the option `classes`, is a string: give a list of names
         - `ValueError` if `node_modes` names a node mode that the network does not have
         - `ValueError` for not one of `name` and `pipeline`, an unknown name, a pipeline module named like a network of scgraph, a missing, refused or invalid region, a region without a source, an option that the network does not have, or a missing option, before any large download; with `local_files_only`, for `refresh=True` or a cached network of another file format
         - `FileNotFoundError` with `local_files_only` if the network is not in the cache

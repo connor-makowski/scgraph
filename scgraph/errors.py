@@ -4,8 +4,9 @@ This module is internal. `PathNotFoundError` means that no path joins the origin
 the destination. `NegativeCycleError` means that the graph has a cycle of negative
 length. With the C++ extension, the two names are the exceptions that the extension
 raises, so that one `except` catches the error of both builds. Users import them from
-`scgraph`. `NOT_CONNECTED_MESSAGE` is the message of a `PathNotFoundError` that the
-pure-Python searches raise.
+`scgraph`. `NOT_CONNECTED_MESSAGE` is the message of the `PathNotFoundError` that the pure-Python
+Dijkstra, A*, bidirectional Dijkstra and BMSSP searches raise when they reach no
+destination. The searches with a hierarchy give their own message.
 """
 
 NOT_CONNECTED_MESSAGE = (

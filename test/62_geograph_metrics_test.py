@@ -734,7 +734,7 @@ def test_an_a_star_search_by_length_finds_the_shortest_path(heuristic_name):
     assert route["length"] == pytest.approx(2 * one_degree_km)
 
 
-def test_metrics_lists_the_row_of_each_metric_after_the_length(network):
+def test_metric_table_lists_the_row_of_each_metric_after_the_length(network):
     network.create_metric(
         "minutes",
         weight_per_km=3.0,

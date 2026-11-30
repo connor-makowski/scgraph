@@ -175,7 +175,7 @@ A geograph lists its node modes, classes, metrics, nodes and edges. A plural nam
 
 ```py
 europe.node_modes  # ['road', 'rail', ...]: the names of the node modes
-europe.classes  # ['motorway', 'primary', ...]: the names of the classes
+europe.classes  # ['motorway', 'motorway_link', ...]: the names of the classes
 europe.metrics  # ['length', 'hours', ...]: the names of the metrics
 
 # One row for each: the source of a node mode, the edge mode of a class, the units of a metric

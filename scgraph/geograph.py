@@ -162,9 +162,9 @@ class GeoGraph(
             - Default: None (a geograph without classes)
         - `edge_classes`
             - Type: list of dicts | None
-            - What: One dict per node, {destination: name of a class}: the class of each edge, as a name of `classes`; `get_edges` reads it back as `edge_class`
+            - What: One dict per node, {destination: name of a class}: the class of each edge, as a name of `class_table`; `get_edges` reads it back as `edge_class`
             - Note: An edge that is not in its dict has no class
-            - Note: A name that is not in `classes`, a destination that is no edge of `graph`, a list that has not one dict per node, or `edge_classes` without `class_table` raises a ValueError
+            - Note: A name that is not in `class_table`, a destination that is no edge of `graph`, a list that has not one dict per node, or `edge_classes` without `class_table` raises a ValueError
             - Example: `[{1: "motorway"}, {0: "motorway", 2: "ferry"}, {1: "ferry"}]`
             - Default: None (no edge has a class)
         - `default_off_graph_circuity`
