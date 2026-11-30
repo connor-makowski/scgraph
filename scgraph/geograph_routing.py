@@ -208,46 +208,6 @@ class GeoGraphUtils:
             for node_idx, node_i in nodes.items()
         }
 
-    def _get_intermediate_nodes(
-        self, origin_idx: int, destination_idx: int, sequence: str = "lat_lon"
-    ) -> list[list[float]]:
-        """
-        Function:
-
-        - Get the intermediate nodes between two nodes if they exist in the graph object
-        - Note: Not as performant so not used in _get_coordinate_path, but can be used in post processing of the path if desired
-
-        Required Arguments:
-
-        - `origin_idx`
-            - Type: int
-            - What: The index of the origin node
-        - `destination_idx`
-            - Type: int
-            - What: The index of the destination node
-        - `sequence`
-            - Type: str
-            - What: The sequence of coordinates to return, either "lat_lon" or "lon_lat"
-            - Default: "lat_lon"
-        """
-        if self.intermediate_nodes is not None:
-            if sequence not in [
-                "lat_lon",
-                "lon_lat",
-            ]:
-                raise ValueError(
-                    f"Invalid sequence provided ({sequence}), valid options are: ['lat_lon', 'lon_lat']"
-                )
-            # Nodes added after loading (add_coord_node) have no shapes
-            if origin_idx >= len(self.intermediate_nodes):
-                return []
-            out = self.intermediate_nodes[origin_idx].get(destination_idx, [])
-            if sequence == "lon_lat":
-                out = [[point[1], point[0]] for point in out]
-            return out
-        else:
-            return []
-
     def _format_coordinates(
         self,
         coordinate_path: list[list[int | float]],
@@ -311,31 +271,10 @@ class GeoGraphUtils:
             if isinstance(nodes, array_views.NodePoints)
             else [nodes[node_id] for node_id in path]
         )
-        if (
-            get_intermediate_nodes
-            and self.intermediate_nodes is not None
-            and path
-        ):
-            if isinstance(self.intermediate_nodes, array_views.EdgeShapes):
-                return self.intermediate_nodes.coordinate_path(
-                    path, coordinates
-                )
-            # Start with the origin node
-            coordinate_path = [coordinates[0]]
-            for i in range(len(path) - 1):
-                origin_id = path[i]
-                destination_id = path[i + 1]
-                # Nodes added after loading (add_coord_node) have no shapes
-                shapes = (
-                    self.intermediate_nodes[origin_id]
-                    if origin_id < len(self.intermediate_nodes)
-                    else {}
-                )
-                intermediate_nodes = shapes.get(destination_id, [])
-                coordinate_path.extend(intermediate_nodes)
-                # Add the destination node
-                coordinate_path.append(coordinates[i + 1])
-            return coordinate_path
+        if get_intermediate_nodes:
+            return array_views.get_coordinate_path(
+                self.intermediate_nodes, path, coordinates
+            )
         return coordinates
 
     def get_path_weight(

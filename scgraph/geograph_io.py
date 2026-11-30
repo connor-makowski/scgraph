@@ -50,34 +50,6 @@ logger = logging.getLogger("scgraph.geograph")
 
 
 class GeoGraphIO:
-    def _get_edge_coordinates(
-        self,
-        origin_idx: int,
-        destination_idx: int,
-        sequence: str,
-        save_intermediate_nodes: bool,
-    ) -> list[list[float]]:
-        """Build the coordinates for one exported edge."""
-        origin = self.nodes[origin_idx]
-        destination = self.nodes[destination_idx]
-        if sequence == "lon_lat":
-            coordinates = [[origin[1], origin[0]]]
-            final_pair = [destination[1], destination[0]]
-        else:
-            coordinates = [origin]
-            final_pair = destination
-
-        if self.intermediate_nodes is not None and save_intermediate_nodes:
-            coordinates.extend(
-                self._get_intermediate_nodes(
-                    origin_idx=origin_idx,
-                    destination_idx=destination_idx,
-                    sequence=sequence,
-                )
-            )
-        coordinates.append(final_pair)
-        return coordinates
-
     # Save Methods
 
     def save_as_geojson(
@@ -148,12 +120,19 @@ class GeoGraphIO:
             f.write(head)
             separator = ""
             for edge in self._iter_edge_dicts(self._iter_edges()):
-                coordinates = self._get_edge_coordinates(
-                    edge["origin_id"],
-                    edge["destination_id"],
-                    "lon_lat",
-                    save_intermediate_nodes,
-                )
+                path = [edge["origin_id"], edge["destination_id"]]
+                coordinates = [
+                    [point[1], point[0]]
+                    for point in array_views.get_coordinate_path(
+                        (
+                            self.intermediate_nodes
+                            if save_intermediate_nodes
+                            else None
+                        ),
+                        path,
+                        [self.nodes[node_id] for node_id in path],
+                    )
+                ]
                 if compact:
                     item = coordinates
                 else:

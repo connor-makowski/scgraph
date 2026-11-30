@@ -29,6 +29,37 @@ except ImportError:
     _coordinate_lists = _shape_path = None
 
 
+def get_coordinate_path(
+    intermediate_nodes: "Sequence[dict] | EdgeShapes | None",
+    path: Sequence[int],
+    coordinates: list[list[float]],
+) -> list[list[float]]:
+    """Return `coordinates` with the shape of each edge of `path` between them.
+
+    Args:
+        intermediate_nodes: The shapes of a geograph: for each origin id, a mapping
+            {destination id: shape} (a list of dicts, or `EdgeShapes`). None if the
+            geograph has no shapes. A node added after the load has no shape.
+        path: The node ids of the path.
+        coordinates: One [latitude, longitude] for each node of `path`.
+
+    Returns:
+        A new list of points: each node, with the points of the shape of the edge
+        that leaves it, in the order of the path. `coordinates` itself if there are
+        no shapes or `path` is empty.
+    """
+    if intermediate_nodes is None or not path:
+        return coordinates
+    if isinstance(intermediate_nodes, EdgeShapes):
+        return intermediate_nodes.coordinate_path(path, coordinates)
+    result = [coordinates[0]]
+    for i in range(len(path) - 1):
+        if path[i] < len(intermediate_nodes):
+            result += intermediate_nodes[path[i]].get(path[i + 1], [])
+        result.append(coordinates[i + 1])
+    return result
+
+
 class EdgeShapes(Sequence):
     """
     The `intermediate_nodes` of a GeoGraph read from a network file: for each origin, a
