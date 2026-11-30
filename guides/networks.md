@@ -208,13 +208,18 @@ The docstring of `scgraph.pipelines` states what a pipeline holds. The guide [Ne
 
 ## Deriving a Part of a Released Network
 
-`derive_network_file` writes a smaller network file from a network file, and downloads nothing. It keeps the roads, the railways and the rail terminals inside a bbox: a rectangle `(south, west, north, east)` in degrees. The sea lanes, the ports and the airports of the world all stay. With `node_modes`, it keeps some node modes only.
+`derive_network_file` writes a smaller network file from a network file, and downloads nothing. It keeps the nodes of the node modes in `bbox_node_modes` that are inside a bbox: a rectangle `(south, west, north, east)` in degrees. The nodes of the other node modes, such as the sea, the ports and the airports of the world, all stay. Without `bbox_node_modes`, the bbox cuts every node mode. With `node_modes`, it keeps some node modes only.
 
 ```py
 from scgraph.pipelines.derived_networks import derive_network_file
 
 # The file of a loaded network is in the cache: scgraph_file gives its path. It must have the shapes of its edges
-derive_network_file(europe.scgraph_file, "iberia.scgraph", bbox=(36, -10, 44, 4))
+derive_network_file(
+    europe.scgraph_file,
+    "iberia.scgraph",
+    bbox=(36, -10, 44, 4),
+    bbox_node_modes=["road", "rail", "rail_terminal"],
+)
 iberia = GeoGraph.load_from_scgraph("iberia.scgraph")
 ```
 
