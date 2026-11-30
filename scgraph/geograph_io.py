@@ -456,7 +456,7 @@ class GeoGraphIO:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -611,7 +611,7 @@ class GeoGraphIO:
             - Default: True
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -789,7 +789,7 @@ class GeoGraphIO:
 
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -892,7 +892,7 @@ class GeoGraphIO:
 
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -1082,7 +1082,7 @@ class GeoGraphIO:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`

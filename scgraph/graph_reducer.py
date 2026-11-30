@@ -435,7 +435,7 @@ class GraphReducer:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide. Route lengths are the same with both reduction rules.
+            - What: The reduction rule that marks the nodes to hide. Route lengths are the same with both reduction rules, up to rounding in their last digits.
               - `"edge_difference"`: Hide a node when the edges that join its neighbors are not more than its own edges. It usually hides more nodes.
               - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It is the reduction rule of release 3.6.
             - Default: "edge_difference"

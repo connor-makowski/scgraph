@@ -164,7 +164,7 @@ class GeoGraphReduction:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide: `"edge_difference"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes both. Route lengths are the same with both.
+            - What: The reduction rule that marks the nodes to hide: `"edge_difference"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes both. Route lengths are the same with both, up to rounding in their last digits.
             - Default: "edge_difference"
         - `lazy`:
             - Type: bool

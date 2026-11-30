@@ -187,7 +187,7 @@ A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` cho
 | `"edge_difference"`, the default | A node whose neighbors can be joined by no more edges than the node has, for example a node with three neighbors on a two-way network |
 | `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. This is the reduction rule of release 3.6 |
 
-The default reduction rule usually hides more nodes. Route lengths are the same with both reduction rules.
+The default reduction rule usually hides more nodes. Route lengths are the same with both reduction rules, and without a reduction, up to rounding in their last digits. A reduced graph adds the weights of a route in another order. So compare two lengths with a tolerance, for example with `math.isclose`, and not with `==` or `>`.
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#4-graph-reduction) explains the reduction.
 
