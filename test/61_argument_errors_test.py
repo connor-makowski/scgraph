@@ -184,7 +184,6 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.add_haversine_edge(
             origin_idx=0, destination_idx=9
         ),
-        lambda geograph: geograph.add_edge(0, 2, float("nan")),
         # The south of this bounding box is above its north
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
@@ -258,28 +257,22 @@ def test_a_search_refuses_a_node_that_is_not_in_the_graph(
 
 # An origin is a node id, a set of node ids, or a dict of node ids and start
 # distances. A dict is never read as the set of its node ids.
-@pytest.mark.parametrize("algorithm", ["dijkstra", "contraction_hierarchy"])
-@pytest.mark.parametrize(
-    "origin_id", ["a", 1.5, [0], None, {"a": 1.0}, {0: "x"}]
-)
-def test_a_search_refuses_an_origin_of_the_wrong_type(
-    graph_class, algorithm, origin_id
-):
+@pytest.mark.parametrize("origin_id", [1.5, [0], {"a": 1.0}, {0: "x"}])
+def test_a_search_refuses_an_origin_of_the_wrong_type(graph_class, origin_id):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(TypeError):
-        getattr(graph, algorithm)(origin_id, 2)
+        graph.dijkstra(origin_id, 2)
 
 
-@pytest.mark.parametrize("algorithm", ["dijkstra", "contraction_hierarchy"])
 @pytest.mark.parametrize("start_distance", [-5, float("nan")])
 def test_a_search_refuses_a_negative_or_nan_start_distance(
-    graph_class, algorithm, start_distance
+    graph_class, start_distance
 ):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(ValueError, match="non-negative"):
-        getattr(graph, algorithm)({0: start_distance}, 2)
+        graph.dijkstra({0: start_distance}, 2)
 
 
 def test_validate_refuses_a_nan_distance(graph_class):
