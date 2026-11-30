@@ -163,14 +163,6 @@ def _build_tangled_lines_gpkg():
 _FILES["/tangled_lines.gpkg"] = _build_tangled_lines_gpkg()
 
 
-def _write_flat_elevation_tiles(cache_dir):
-    # `osm_region_multimodal` reads the elevation tiles of its edges. The tiles
-    # around (0, 0), at 0 m, cover the coast and the strait, so no build
-    # downloads a tile.
-    for name in ("N00E000", "S01E000", "N00W001", "S01W001"):
-        write_elevation_tile(cache_dir, name, [[0] * 11] * 11)
-
-
 # Where the local server has each source of `osm_region_multimodal`
 _LOCAL_SOURCES = {
     "osm": "/{region}.osm",
@@ -863,7 +855,6 @@ def _build_in_a_child_process(
     the path of its network file. `hash_seed` sets the order in which the
     child iterates over its sets."""
     cache_dir.mkdir()
-    _write_flat_elevation_tiles(cache_dir)
     subprocess.run(
         [
             sys.executable,
@@ -975,9 +966,15 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
             find_source(osm_region_multimodal, name), "url", source + path
         )
 
-    _write_flat_elevation_tiles(tmp_path)
+    # With the option `elevation`, the build reads the tiles of the strait: the
+    # tiles around (0, 0), at 0 m, so that no build downloads a tile
+    for name in ("N00E000", "S01E000", "N00W001", "S01W001"):
+        write_elevation_tile(tmp_path, name, [[0] * 11] * 11)
     strait = GeoGraph.build_geograph(
-        "osm_region_multimodal", region="strait", cache_dir=tmp_path
+        "osm_region_multimodal",
+        region="strait",
+        options={"elevation": True},
+        cache_dir=tmp_path,
     )
 
     assert _points_of(strait, "rail") == []
@@ -993,6 +990,9 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
         [0.01, 0.005],
         [0.01, 0.005],
     ]
+    # The file holds the elevation gain and loss of each edge
+    arrays, _ = network_file.read(strait.scgraph_file)
+    assert set(network_file.ELEVATION_ARRAYS) <= set(arrays)
 
 
 # From the command line, a network is built into the cache without being loaded, and
@@ -1433,8 +1433,10 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
         "load_turn_restrictions": True,
         "elevation": False,
     }
-    # `osm_region_multimodal` declares no option
-    assert rows["osm_region_multimodal"]["option_defaults"] == {}
+    # `osm_region_multimodal` has one option
+    assert rows["osm_region_multimodal"]["option_defaults"] == {
+        "elevation": False
+    }
 
 
 def test_build_command_takes_the_options_of_a_network(source, tmp_path, capsys):
@@ -1478,7 +1480,6 @@ def _build_coast_network(tmp_path, region="roads"):
         patch.setitem(_FILES, f"/{region}.osm.pbf", pbf.read_bytes())
         for name, path in paths.items():
             patch.setitem(find_source(pipeline, name), "url", server + path)
-        _write_flat_elevation_tiles(tmp_path)
         return GeoGraph.build_geograph(
             "osm_region_multimodal", region=region, cache_dir=tmp_path
         )
@@ -1661,8 +1662,6 @@ def test_a_build_logs_the_counts_of_each_step(tmp_path, caplog):
             "kept_nodes": 14,
             "kept_edges": 32,
         },
-        # The 38 edges before the components and the contraction
-        "add the elevations": {"edges": 38},
     }
 
 
@@ -1715,7 +1714,6 @@ def test_each_source_is_recorded_with_the_version_of_its_data(coast_network):
         "airports": "airports.csv at commit 1cdbf9cbed1e47bed8f115ec173b91aeb999e44f",
         "flights": "flights of 2021: OpenSky v21.12; T-100 and Eurostat read on 2026-11-17",
         "rail_terminals": "query of 2026-11-16",
-        "elevation": None,
     }
 
 

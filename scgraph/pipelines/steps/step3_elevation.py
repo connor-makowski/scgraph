@@ -51,5 +51,5 @@ def add_elevations(
         intermediate_nodes=array_views.EdgeShapes(graph),
         coordinate_dtype="int32",
     )
-    elevations_dm = geograph._read_edge_elevations_dm(cache_dir, keep_tiles)
-    graph.update(zip(network_file.ELEVATION_ARRAYS, elevations_dm))
+    elevations = geograph._read_elevations(cache_dir, keep_tiles)
+    graph.update(zip(network_file.ELEVATION_ARRAYS, elevations))

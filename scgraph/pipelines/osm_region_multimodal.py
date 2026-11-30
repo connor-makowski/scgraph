@@ -5,6 +5,15 @@ of Geofabrik, for example `region="europe/denmark"`.
 `osm_world_multimodal` builds the same network for the whole world, from the
 OpenStreetMap planet. It calls the `build` of this module.
 
+THE OPTIONS
+
+- `elevation`: whether the network file keeps the elevation gain and loss of each
+  edge. False by default. With true, the build reads the elevation tiles of the
+  area, and warns before it downloads more than 100 MB of them. After a load,
+  `GeoGraph.create_elevation_metrics()` makes the metrics `elevation_gain` and
+  `elevation_loss` from the file, and reads no tile. A value that is not true or
+  false raises a `ValueError` before any download.
+
 WHAT THE NETWORK HOLDS
 
 - A distance is in km along the network. There are no times and no costs: a user
@@ -83,10 +92,9 @@ NODES AND SHAPES
   road.
 - The shape of each road, ferry or railway edge is simplified to within 50 m. Its
   length is measured on the full shape.
-- Each edge has its elevation gain and loss (`step3_elevation`), read every 30 m
-  along its simplified shape from the AWS Terrain Tiles. Every build reads the tiles
-  of its area, and warns before it downloads more than 100 MB of them. After a load,
-  `create_elevation_metrics()` makes the two metrics.
+- With the option `elevation`, each edge has its elevation gain and loss
+  (`step3_elevation`), read every 30 m along its simplified shape from the AWS
+  Terrain Tiles.
 - One edge at most goes from a node to another. Of several roads from one junction
   to another, the build keeps the shortest of each class. The shortest of all joins
   the two junctions. Each other one passes through a node that the build adds at its
@@ -136,6 +144,22 @@ from scgraph.turn_restrictions import list_forbidden_turns
 logger = logging.getLogger(__name__)
 
 PIPELINE_VERSION = 2
+
+# The options that a caller may give: keyword parameters of `build`
+OPTIONS = ("elevation",)
+
+
+def resolve_options(options: dict) -> dict:
+    """Return the options of a caller, after the check that needs no download.
+
+    Raises:
+        ValueError: `elevation` is not true or false.
+    """
+    if not isinstance(options.get("elevation", False), bool):
+        raise ValueError(
+            f"elevation is true or false: got {options['elevation']!r}"
+        )
+    return options
 
 
 def _natural_earth(name, layer):
@@ -187,6 +211,7 @@ def build(
     min_component_nodes: int | None = None,
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
+    elevation: bool = False,
     keep_elevation_tiles: bool = True,
 ) -> tuple[dict, list[dict]]:
     """Build the multimodal network of a region. `osm_world_multimodal` calls this
@@ -201,6 +226,7 @@ def build(
         work_dir: A folder where the build keeps files between its steps, so that a later
             build resumes from them. None keeps nothing.
         cache_dir: The cache directory, which keeps the elevation tiles.
+        elevation: Whether the file keeps the elevation gain and loss of each edge.
         keep_elevation_tiles: False deletes each elevation tile after its read.
 
     Returns:
@@ -287,9 +313,12 @@ def build(
     # of its junction.
     graph = network_assembly.forbid_turns(graph, forbidden_turns)
     # 8. The elevation gain and loss of each edge, before the contraction
-    with log_step(logger, "add the elevations", {}) as counts:
-        step3_elevation.add_elevations(graph, cache_dir, keep_elevation_tiles)
-        counts["edges"] = len(graph["edge_destination_node_ids"])
+    if elevation:
+        with log_step(logger, "add the elevations", {}) as counts:
+            step3_elevation.add_elevations(
+                graph, cache_dir, keep_elevation_tiles
+            )
+            counts["edges"] = len(graph["edge_destination_node_ids"])
     # 9. Keep the connected network, contract its chains, number its nodes
     arrays = network_assembly.assemble_network(
         graph,

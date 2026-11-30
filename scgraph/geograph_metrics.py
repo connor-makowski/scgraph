@@ -21,6 +21,7 @@ from scgraph.metrics import (
 )
 from scgraph import network_file
 from scgraph.helpers import elevation_tiles
+from scgraph.node_modes import NODE_MODES_AT_SEA_LEVEL
 import os
 import warnings
 import re
@@ -432,9 +433,7 @@ class GeoGraphMetrics:
         - `FileNotFoundError`: `SCGRAPH_OFFLINE` is `1`, and the cache does not hold a tile. The message names the tile
         - `requests.RequestException`: A download failed. No metric is created
         """
-        gains_dm, losses_dm = self._read_edge_elevations_dm(
-            cache_dir, keep_tiles
-        )
+        gains_dm, losses_dm, _ = self._read_elevations(cache_dir, keep_tiles)
         source = elevation_tiles.SOURCE
         for name, verb, decimetres in (
             ("elevation_gain", "climbs", gains_dm),
@@ -457,17 +456,50 @@ class GeoGraphMetrics:
             )
             self._clear_plain_sum_of(name)
 
-    def _read_edge_elevations_dm(
+    def get_node_elevations(
+        self,
+        node_ids: list[int] | None = None,
+        *,
+        cache_dir: str | os.PathLike | None = None,
+        keep_tiles: bool = True,
+    ) -> list[int | None]:
+        """
+        Function:
+
+        - Get the elevation of each node, in metres above the EGM96 geoid (the mean sea level), as the elevation tiles give it, rounded to the metre
+        - A node on a void of the tiles gets None. A node of the node mode `sea` gets 0: the tiles give the sea floor, and a ship floats at sea level
+        - A geograph loaded from a network file with elevations reads them from the file. Another geograph reads the tiles as `create_elevation_metrics` does, with the same downloads, and keeps the values until an edit. Both give the same values
+        - The highest point of an edge may lie between its two nodes. It is at most the smaller of (the elevation of its origin + its elevation gain) and (the elevation of its destination + its elevation loss)
+        - Example: `geograph.get_node_elevations([0, 1])` gives `[2370, 2394]`
+
+        Optional Arguments:
+
+        - `node_ids`: The ids of the nodes, in the order of the result. None gives every node
+        - `cache_dir`, `keep_tiles`: As in `create_elevation_metrics`
+        """
+        node_elevations = self._read_elevations(cache_dir, keep_tiles)[2]
+        if node_ids is None:
+            node_ids = range(len(node_elevations))
+        return [
+            (
+                None
+                if node_elevations[node_id] == elevation_tiles.VOID
+                else node_elevations[node_id]
+            )
+            for node_id in node_ids
+        ]
+
+    def _read_elevations(
         self, cache_dir: str | os.PathLike | None, keep_tiles: bool
     ) -> tuple:
-        # Return the elevation gain and loss of each edge in decimetres: the
-        # arrays of the network file, or the values of the tiles, which the
-        # geograph then keeps until an edit
+        # Return the elevation gain and loss of each edge in decimetres, and the
+        # elevation of each node in metres: the arrays of the network file, or
+        # the values of the tiles, which the geograph then keeps until an edit
         node_first_edge_ids, edge_destination_node_ids, _ = (
             self._read_edge_arrays(check_edge_count=True)
         )
-        if self._edge_elevations_dm is not None:
-            return self._edge_elevations_dm
+        if self._elevations is not None:
+            return self._elevations
         nodes, shapes = self.nodes, self.intermediate_nodes or []
         edge_count = len(edge_destination_node_ids)
         # Without classes, the sets below are empty, so no edge is skipped
@@ -497,13 +529,35 @@ class GeoGraphMetrics:
             flag or class_id in two_end_ids
             for flag, class_id in zip(flags, edge_class_ids)
         )
-        changes = elevation_tiles.compute_elevation_changes(
-            get_edge_line, edge_count, cache_dir, ends_only, keep_tiles
+        # A ship floats at sea level, above the sea floor of the tiles
+        node_mode_ids = self._read_node_mode_ids()
+        sea_mode_ids = {
+            node_mode_id
+            for node_mode_id, row in enumerate(self.node_mode_table)
+            if row["name"] in NODE_MODES_AT_SEA_LEVEL
+        }
+
+        def get_node_point(node_id):
+            return (
+                None
+                if node_mode_ids[node_id] in sea_mode_ids
+                else nodes[node_id]
+            )
+
+        gains, losses, node_elevations = (
+            elevation_tiles.compute_elevation_changes(
+                get_edge_line,
+                edge_count,
+                cache_dir,
+                ends_only,
+                keep_tiles,
+                get_node_point,
+                len(nodes),
+            )
         )
-        self._edge_elevations_dm = tuple(
-            map(elevation_tiles.encode_decimetres, changes)
-        )
-        return self._edge_elevations_dm
+        encode = elevation_tiles.encode_decimetres
+        self._elevations = (encode(gains), encode(losses), node_elevations)
+        return self._elevations
 
     def get_graph_object(self, metric: str | None = None) -> Graph:
         """

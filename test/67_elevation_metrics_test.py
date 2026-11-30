@@ -112,6 +112,23 @@ def test_a_void_grid_point_adds_no_climb(tmp_path):
     assert _metric_weights(road)[0, 1] == (0, 0)
 
 
+def test_a_sea_node_is_at_0_m_and_a_node_on_a_void_has_no_elevation(tmp_path):
+    # Ground at 50 m, with a void at row 5 and column 3, under the first node
+    ground_with_a_void = [[50] * 11 for _ in range(11)]
+    ground_with_a_void[5][3] = VOID
+    write_elevation_tile(tmp_path, "N00E000", ground_with_a_void)
+    road_and_sea = GeoGraph(
+        graph=[{1: 100}, {0: 100}],
+        nodes=[[0.5, 0.3], [0.5, 0.6]],
+        node_mode_table=[{"name": "road"}, {"name": "sea"}],
+        node_mode_ids=[0, 1],
+    )
+
+    elevations = road_and_sea.get_node_elevations(cache_dir=tmp_path)
+
+    assert elevations == [None, 0]
+
+
 def test_a_ferry_climbs_nothing(tmp_path):
     # Sea floor from -4,550 m in the west to -4,450 m in the east
     sea_floor = [[-4550 + 10 * column for column in range(11)]] * 11
@@ -219,3 +236,7 @@ def test_a_saved_geograph_gives_the_same_elevations_from_its_file(
     # does. It does not hold the two metrics: only the call creates them.
     assert metrics_of_the_file == ["length"]
     assert _metric_weights(loaded) == _metric_weights(road)
+    # Both nodes are west of the valley, at 100 m
+    assert (
+        loaded.get_node_elevations() == road.get_node_elevations() == [100, 100]
+    )

@@ -160,7 +160,9 @@ The reverse edge of an edge climbs what the edge descends. An off-graph leg clim
 | The missing tiles pass 100 MB | Logs one warning with their count and their size, then downloads them |
 | `SCGRAPH_OFFLINE=1`, and a tile is missing | Raises a `FileNotFoundError` that names the tile. No metric is created |
 
-**A network that you build once.** With `options={"url": ..., "classes": STREETS, "elevation": True}`, `build_geograph("osm_extract_ways", ...)` reads the tiles during the build, and the cached network keeps the values. In a later session, `create_elevation_metrics()` after the load reads them from the file, and reads no tile. The networks of `osm_region_multimodal` and `osm_world_multimodal` always keep the values.
+**A network that you build once.** With `options={"url": ..., "classes": STREETS, "elevation": True}`, `build_geograph("osm_extract_ways", ...)` reads the tiles during the build, and the cached network keeps the values. In a later session, `create_elevation_metrics()` after the load reads them from the file, and reads no tile. `osm_region_multimodal` has the same option. The released networks of `osm_world_multimodal` always keep the values.
+
+**The elevation of the nodes.** `city.get_node_elevations([node_id])` gives the metres above the mean sea level of a node, such as `[2370]`. With these values, you can close the roads above a pass in winter, or find the depots below the level of a flood. A network file that keeps the elevations of its edges keeps those of its nodes too.
 
 **The credit.** The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. The `description` of each metric in `city.metric_table` holds them.
 

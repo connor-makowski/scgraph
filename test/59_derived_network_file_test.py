@@ -226,6 +226,7 @@ def test_a_derived_file_keeps_the_elevations_of_its_edges(
     count = len(names)
     arrays["edge_elevation_gains_dm"] = array("H", range(count))
     arrays["edge_elevation_losses_dm"] = array("H", range(100, 100 + count))
+    arrays["node_elevations_m"] = array("h", bytes(len(arrays["node_points"])))
     elevated = tmp_path / "elevated.scgraph"
     network_file.write(elevated, arrays, metadata)
 

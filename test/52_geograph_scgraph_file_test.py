@@ -1247,9 +1247,11 @@ def test_loading_one_node_mode_gives_its_nodes_and_the_edges_between_them(
 
 # The elevation gain and loss of each edge of the road, port and sea file, in
 # decimetres, in the order of its edges. A reverse edge has the values swapped.
+# Then the elevation of each node, in metres.
 ELEVATIONS_DM = {
     "edge_elevation_gains_dm": array("H", [12, 30, 0, 0, 7, 25, 0]),
     "edge_elevation_losses_dm": array("H", [30, 12, 25, 0, 0, 0, 7]),
+    "node_elevations_m": array("h", [10, 11, 0, 0, 0]),
 }
 
 

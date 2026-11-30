@@ -18,7 +18,8 @@ WORDS
 
 WHAT IT ANSWERS
 
-For each edge, two numbers: its elevation gain and its elevation loss. The reverse
+For each edge, two numbers: its elevation gain and its elevation loss. In the same
+reads of the tiles, each node gets its elevation, rounded to the metre. The reverse
 edge of an edge has the same line in the other direction. So its gain is the loss of
 the edge.
 
@@ -184,8 +185,13 @@ def compute_elevation_changes(
     cache_dir: str | os.PathLike | None = None,
     edge_takes_its_two_ends: Sequence[int] | None = None,
     keep_tiles: bool = True,
-) -> tuple[array, array]:
-    """Return the elevation gain and the elevation loss of each edge, in metres.
+    get_node_point: Callable[
+        [int], Sequence[float] | None
+    ] = lambda node_id: None,
+    node_count: int = 0,
+) -> tuple[array, array, array]:
+    """Return the elevation gain and the elevation loss of each edge, in metres,
+    and the elevation of each node, in the same reads of the tiles.
 
     The module docstring explains the steps of a call.
 
@@ -204,10 +210,15 @@ def compute_elevation_changes(
         keep_tiles: False downloads each missing tile just before its read and
             deletes it just after, so the disk holds one downloaded tile at a
             time. The tiles that the cache held before the call stay.
+        get_node_point: A function that returns the point of a node from its id,
+            or None for a node at sea level, which gets 0.
+        node_count: The count of the nodes. Their ids go from 0 to
+            node_count - 1.
 
     Returns:
         Two float64 arrays by edge id: the elevation gains, then the elevation
-        losses.
+        losses. Then an int16 array by node id: the elevation of the node in
+        metres, rounded, or `VOID` next to a void.
 
     Raises:
         FileNotFoundError: `SCGRAPH_OFFLINE` is `1`, and the cache does not
@@ -234,26 +245,42 @@ def compute_elevation_changes(
             tiles_left[edge_id] = len(tiles)
         for tile in tiles:
             groups.setdefault(tile, array("i")).append(edge_id)
+    node_groups: dict[tuple[int, int], array] = {}  # the nodes of each tile
+    for node_id in range(node_count):
+        point = get_node_point(node_id)
+        if point is not None:
+            node_groups.setdefault(_find_tile(point), array("i")).append(
+                node_id
+            )
     # 2. Download the missing tiles
     folder = resolve_cache_dir(cache_dir) / ELEVATION_FOLDER / TILE_FORMAT
-    paths = {tile: folder / f"{_name_tile(tile)}.hgt.gz" for tile in groups}
+    paths = {
+        tile: folder / f"{_name_tile(tile)}.hgt.gz"
+        for tile in {*groups, *node_groups}
+    }
     missing = _find_missing_tiles(paths, folder)
     for tile in missing if keep_tiles else ():
         _download_tile(tile, paths[tile])
     # 3. Read each tile once. Sum the rises and falls of the edges of its group.
     gains = array("d", bytes(8 * edge_count))
     losses = array("d", bytes(8 * edge_count))
+    node_elevations = array("h", bytes(2 * node_count))
     # 4. By border edge: the elevation of each sample, None for a sample of a
     # tile not yet read
     kept_elevations = {}
-    for tile in sorted(groups):
+    for tile in sorted(paths):
         is_downloaded_now = not keep_tiles and tile in missing
         if is_downloaded_now:
             _download_tile(tile, paths[tile])
         grid = _read_tile(paths[tile])
         if is_downloaded_now:
             paths[tile].unlink()
-        for edge_id in groups[tile]:
+        for node_id in node_groups.get(tile, ()):
+            elevation = _get_elevation(grid, tile, get_node_point(node_id))
+            node_elevations[node_id] = (
+                VOID if elevation is None else round(elevation)
+            )
+        for edge_id in groups.get(tile, ()):
             samples = take_samples(edge_id, get_edge_line(edge_id))
             elevations = kept_elevations.pop(edge_id, [None] * len(samples))
             for sample_id, point in enumerate(samples):
@@ -271,7 +298,7 @@ def compute_elevation_changes(
             losses[edge_id] = -sum(rise for rise in rises if rise < 0)
         # Release this tile before the next read, so that one tile is in memory
         del grid
-    return gains, losses
+    return gains, losses, node_elevations
 
 
 def find_class_ids_without_elevation(class_rows: list[dict]) -> set[int]:
@@ -360,10 +387,12 @@ def _find_missing_tiles(paths: dict, folder: Path) -> set[tuple[int, int]]:
         )
     if len(missing) * LARGEST_TILE_BYTES > files.LARGE_DOWNLOAD_BYTES:
         logger.warning(
-            "Downloading %d elevation tiles, up to %.1f GB, into %s",
+            "Downloading %d elevation tiles, up to %.1f GB, into %s/%s of the "
+            "cache directory",
             len(missing),
             len(missing) * LARGEST_TILE_BYTES / 1e9,
-            folder,
+            ELEVATION_FOLDER,
+            TILE_FORMAT,
         )
     return missing
 

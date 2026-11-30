@@ -301,7 +301,7 @@ class GeoGraphIO:
             for name, metric_record in self._read_metrics().items()
             if not metric_record.is_read_from_decimetres
         }
-        if self.class_table or saved_metrics or self._edge_elevations_dm:
+        if self.class_table or saved_metrics or self._elevations:
             geograph_node_first_edge_ids = self._read_edge_arrays(
                 check_edge_count=True
             )[0]
@@ -311,9 +311,9 @@ class GeoGraphIO:
                 edge_value_arrays["edge_class_ids"] = edge_class_ids
             for name, metric_record in saved_metrics.items():
                 edge_value_arrays[f"metric_{name}"] = metric_record.weights
-            if self._edge_elevations_dm is not None:
+            if self._elevations is not None:
                 edge_value_arrays.update(
-                    zip(network_file.ELEVATION_ARRAYS, self._edge_elevations_dm)
+                    zip(network_file.EDGE_ELEVATION_ARRAYS, self._elevations)
                 )
         check_save_path(filename)
         # Written in Hilbert order within each node mode (nodes close on the globe get
@@ -361,6 +361,11 @@ class GeoGraphIO:
         external_node_ids = self.external_node_ids.array(order)
         if external_node_ids is not None:
             arrays["external_node_ids"] = external_node_ids
+        if self._elevations is not None:
+            node_elevations = self._elevations[2]
+            arrays["node_elevations_m"] = array(
+                "h", (node_elevations[i] for i in old)
+            )
         # With one node mode, every node keeps the node mode id 0
         if len(self.node_mode_table) > 1:
             node_mode_ids = array("B", (node_mode_ids[i] for i in old))
@@ -983,7 +988,7 @@ class GeoGraphIO:
                 )
                 for row in metadata["metrics"][1:]
             },
-            edge_elevations_dm=(
+            elevations=(
                 tuple(arrays[name] for name in network_file.ELEVATION_ARRAYS)
                 if network_file.ELEVATION_ARRAYS[0] in arrays
                 else None

@@ -139,7 +139,7 @@ from types import SimpleNamespace
 from typing import NamedTuple
 
 from scgraph.array_views import ExternalNodeIds
-from scgraph.network_file import ELEVATION_ARRAYS
+from scgraph.network_file import EDGE_ELEVATION_ARRAYS
 from scgraph.coordinates import UNITS_PER_DEGREE
 from scgraph.helpers.components import (
     build_csr_from_adjacency_list,
@@ -709,7 +709,7 @@ def assemble_network(
             "edge_class_ids"
         )
         elevations = {
-            name: graph[name] for name in ELEVATION_ARRAYS if name in graph
+            name: graph[name] for name in EDGE_ELEVATION_ARRAYS if name in graph
         }
         (
             kept,
@@ -744,7 +744,7 @@ def assemble_network(
             )
         # A contracted edge climbs and descends what its members do, because
         # each node of a chain is a sample of the elevations
-        for name in ELEVATION_ARRAYS:
+        for name in EDGE_ELEVATION_ARRAYS:
             if name in elevations:
                 graph[name] = encode_decimetres(
                     sum(elevations[name][m] for m in members[first:last]) / 10
@@ -984,8 +984,8 @@ def _select_nodes(graph, nodes):
     """Copy the arrays of `graph` that describe the nodes, for the nodes listed in
     `nodes` only. Node `nodes[i]` becomes node `i`.
 
-    The arrays are `node_points`, then `external_node_ids` and `node_mode_ids` if `graph`
-    has them. `network_file.write` writes the arrays in the order of the returned dict.
+    The arrays are `node_points`, then `external_node_ids`, `node_elevations_m` and
+    `node_mode_ids` if `graph` has them. `network_file.write` writes the arrays in the order of the returned dict.
     This order is fixed, so every run writes the same file.
     """
     # One view holds the latitudes and another the longitudes, without a copy.
@@ -996,7 +996,11 @@ def _select_nodes(graph, nodes):
     points[0::2] = array("i", (latitudes[u] for u in nodes))
     points[1::2] = array("i", (longitudes[u] for u in nodes))
     selected = {"node_points": points}
-    for key, typecode in (("external_node_ids", "q"), ("node_mode_ids", "B")):
+    for key, typecode in (
+        ("external_node_ids", "q"),
+        ("node_elevations_m", "h"),
+        ("node_mode_ids", "B"),
+    ):
         if key in graph:
             selected[key] = array(typecode, (graph[key][u] for u in nodes))
     return selected

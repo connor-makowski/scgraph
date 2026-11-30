@@ -50,8 +50,10 @@ def build(
     cache_dir: str | os.PathLike | None = None,
 ) -> tuple[dict, list[dict]]:
     """Build the multimodal network of the world: `osm_region_multimodal.build`, with
-    the cut length and the component size of this module. The disk holds one
-    elevation tile at a time. Raise a RuntimeError without the C++ extension.
+    the cut length and the component size of this module, and the option
+    `elevation`: the released networks keep the elevation gain and loss of each
+    edge. The disk holds one elevation tile at a time. Raise a RuntimeError without
+    the C++ extension.
     """
     if not has_cpp():
         raise RuntimeError(
@@ -64,6 +66,7 @@ def build(
         min_component_nodes=MIN_COMPONENT_NODES,
         work_dir=work_dir,
         cache_dir=cache_dir,
+        elevation=True,
         keep_elevation_tiles=False,
     )
 

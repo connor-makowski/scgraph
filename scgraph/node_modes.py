@@ -20,6 +20,10 @@ from collections.abc import Iterable
 
 from scgraph.utils import check_is_not_string
 
+# The node modes whose nodes are at 0 m: the elevation tiles give the sea floor, and
+# a ship floats at sea level (`GeoGraph.get_node_elevations`)
+NODE_MODES_AT_SEA_LEVEL = frozenset({"sea"})
+
 
 def get_default_node_mode_table() -> list[dict]:
     """Return the table of a network with one node mode without a name:
