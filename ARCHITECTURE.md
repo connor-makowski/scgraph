@@ -434,7 +434,7 @@ flowchart TD
 
 **Of a `Graph`.** `reset_cache()` empties the caches below. `add_node`, `remove_node`, `add_edge` and `remove_edge` call it:
 * the shortest path trees of `cached_shortest_path`;
-* the reduced graph, its chains, its connections and its hidden-node pointers;
+* the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 

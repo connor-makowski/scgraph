@@ -286,6 +286,19 @@ def _without_gc(fn):
 
 
 class GraphReducer:
+    def _drop_reduction(self) -> None:
+        """Forget the reduction that the graph reads, and what the graph built
+        from it. `reset_cache` calls this method."""
+        self._reduction = None
+        self._reduced_edge_arrays = None
+        self._reduced_inverse_edge_arrays = None
+        self.reduced_graph = None
+        self.reduced_inverse_graph = None
+        self._reduced_graph_connections = None
+        self._reduced_inverse_graph_connections = None
+        self.is_reduced = None
+        self.reduced_node_chain_ids = None
+
     def _find_hidden_nodes(
         self, node_id: int, kept_node_id: int, inverse: bool
     ) -> list[int]:
@@ -332,8 +345,8 @@ class GraphReducer:
     def reduced_graph_connections(
         self,
     ) -> list[dict[int, list[int]] | None] | None:
-        if getattr(self, "_reduced_graph_connections", None) is None:
-            if getattr(self, "_reduction", None) is None:
+        if self._reduced_graph_connections is None:
+            if self._reduction is None:
                 return None
             self._reduced_graph_connections = (
                 self._build_reduced_graph_connections(False)
@@ -344,8 +357,8 @@ class GraphReducer:
     def reduced_inverse_graph_connections(
         self,
     ) -> list[dict[int, list[int]] | None] | None:
-        if getattr(self, "_reduced_inverse_graph_connections", None) is None:
-            if getattr(self, "_reduction", None) is None:
+        if self._reduced_inverse_graph_connections is None:
+            if self._reduction is None:
                 return None
             self._reduced_inverse_graph_connections = (
                 self._build_reduced_graph_connections(True)

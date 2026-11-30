@@ -1310,7 +1310,7 @@ class GraphAlgorithms:
             return self.dijkstra(
                 origin_id=origin_id, destination_id=destination_id
             )
-        if not hasattr(self, "_bmssp_graph"):
+        if self._bmssp_graph is None:
             self._bmssp_graph = Bmssp(
                 # BMSSPy cannot round an infinite weight: it gets the rows without
                 # the edges that such a weight closes.
@@ -1449,7 +1449,7 @@ class GraphAlgorithms:
                 instead="It has no effect. Pass `settled_limit` and "
                 "`heuristic_fn`.",
             )
-        if not hasattr(self, "_ch_graph"):
+        if self._ch_graph is None:
             self._ch_graph = CHGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1500,7 +1500,7 @@ class GraphAlgorithms:
                 instead="It has no effect. Pass `settled_limit` and "
                 "`heuristic_fn`.",
             )
-        if not hasattr(self, "_tnr_graph"):
+        if self._tnr_graph is None:
             self._tnr_graph = TNRGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1749,26 +1749,12 @@ class Graph(
 
     def reset_cache(self) -> None:
         super().reset_cache()
-        if hasattr(self, "_ch_graph"):
-            delattr(self, "_ch_graph")
-        if hasattr(self, "_tnr_graph"):
-            delattr(self, "_tnr_graph")
-        if hasattr(self, "_bmssp_graph"):
-            delattr(self, "_bmssp_graph")
-        if hasattr(self, "_max_edge_weight"):
-            delattr(self, "_max_edge_weight")
-        if hasattr(self, "_bucket_width"):
-            delattr(self, "_bucket_width")
+        # The hierarchies, the graph of `bmssp` and the numbers of the bucket
+        # searches: each one is built again at its first use
+        self._ch_graph = self._tnr_graph = self._bmssp_graph = None
+        self._max_edge_weight = self._bucket_width = None
         # A search on a reduced graph does not read the inverse graph, and a
         # search that needs it builds it again, as in the C++ build. Its
         # memory is free when the kernel of a reduction of several metrics runs.
         self._inverse_graph = None
-        self.reduced_graph = None
-        self._reduced_graph_connections = None
-        self.reduced_inverse_graph = None
-        self._reduced_inverse_graph_connections = None
-        self._reduction = None
-        self._reduced_edge_arrays = None
-        self._reduced_inverse_edge_arrays = None
-        self.is_reduced = None
-        self.reduced_node_chain_ids = None
+        self._drop_reduction()
