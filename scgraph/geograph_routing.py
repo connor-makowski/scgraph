@@ -238,6 +238,9 @@ class GeoGraphUtils:
                 raise ValueError(
                     f"Invalid sequence provided ({sequence}), valid options are: ['lat_lon', 'lon_lat']"
                 )
+            # Nodes added after loading (add_coord_node) have no shapes
+            if origin_idx >= len(self.intermediate_nodes):
+                return []
             out = self.intermediate_nodes[origin_idx].get(destination_idx, [])
             if sequence == "lon_lat":
                 out = [[point[1], point[0]] for point in out]
