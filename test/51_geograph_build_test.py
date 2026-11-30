@@ -1856,13 +1856,13 @@ def test_the_edges_of_a_lane_of_a_passage_have_the_class_of_the_passage(
 
 # Eurostat stores a lane that crosses the antimeridian as two lines. One
 # ends at longitude 180 and the other starts at longitude -180.
-def test_eurostat_sea_lanes_joins_a_lane_cut_at_the_antimeridian(tmp_path):
-    lanes = tmp_path / "lanes.gpkg"
-    lanes.write_bytes(
-        _sea_gpkg([([179, 0, 180, 0], None), ([-180, 0, -179, 0], None)])
-    )
+def test_eurostat_sea_lanes_joins_a_lane_cut_at_the_antimeridian(
+    tmp_path, sea_lanes_are_the_local_lines, monkeypatch
+):
+    lanes = _sea_gpkg([([179, 0, 180, 0], None), ([-180, 0, -179, 0], None)])
+    monkeypatch.setitem(_FILES, "/lines.gpkg", lanes)
 
-    geo = eurostat_sea_lanes.build({"sea_lanes": str(lanes)})
+    geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
 
     route = geo.get_shortest_path(
         origin_node={"latitude": 0, "longitude": 179},
@@ -1877,20 +1877,18 @@ def test_eurostat_sea_lanes_joins_a_lane_cut_at_the_antimeridian(tmp_path):
 # Two points of the Arctic are joined by a direct lane of each Arctic
 # passage, and by an open-sea lane that goes round by the south.
 def test_eurostat_sea_lanes_leaves_out_the_lanes_of_the_arctic_passages(
-    tmp_path,
+    tmp_path, sea_lanes_are_the_local_lines, monkeypatch
 ):
-    lanes = tmp_path / "lanes.gpkg"
-    lanes.write_bytes(
-        _sea_gpkg(
-            [
-                ([100, 75, 110, 75], "northeast"),
-                ([100, 75, 110, 75], "northwest"),
-                ([100, 75, 105, 70, 110, 75], None),
-            ]
-        )
+    lanes = _sea_gpkg(
+        [
+            ([100, 75, 110, 75], "northeast"),
+            ([100, 75, 110, 75], "northwest"),
+            ([100, 75, 105, 70, 110, 75], None),
+        ]
     )
+    monkeypatch.setitem(_FILES, "/lines.gpkg", lanes)
 
-    geo = eurostat_sea_lanes.build({"sea_lanes": str(lanes)})
+    geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
 
     route = geo.get_shortest_path(
         origin_node={"latitude": 75, "longitude": 100},

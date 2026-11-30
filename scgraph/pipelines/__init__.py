@@ -44,7 +44,7 @@ WHAT A PIPELINE MODULE HOLDS
   downloaded file of each source, by the name of the source. `build` also takes the
   options of `OPTIONS`, as keyword arguments (see *The options*). `build` returns one
   of:
-    - a GeoGraph. `eurostat_sea_lanes` does this, and so does the example below.
+    - a GeoGraph. The example below does this.
     - `(arrays, node_modes)`. `arrays` holds the arrays of the network file, as
       `network_file.write` takes them. The nodes are already in the order of the
       file: by node mode, then along a Hilbert curve (`scgraph.network_assembly.assemble_network`
