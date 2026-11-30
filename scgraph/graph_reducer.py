@@ -216,23 +216,15 @@ def _build_row_dictionaries(
     # the searches read. Of several edges to one kept node, a dictionary keeps
     # the smallest weight.
     edges = zip(edge_destination_node_ids.tolist(), weights.tolist())
-    edge_counts = list(
-        map(sub, node_first_edge_ids[1:], node_first_edge_ids[:-1])
-    )
-    rows = [dict(islice(edges, edge_count)) for edge_count in edge_counts]
-    if sum(map(len, rows)) != len(edge_destination_node_ids):
-        # A dictionary kept the last weight of each kept node
-        for node_id, edge_count in enumerate(edge_counts):
-            if len(rows[node_id]) != edge_count:
-                first_edge_id = node_first_edge_ids[node_id]
-                row = {}
-                for edge_id in range(first_edge_id, first_edge_id + edge_count):
-                    kept_node_id = edge_destination_node_ids[edge_id]
-                    row[kept_node_id] = min(
-                        weights[edge_id],
-                        row.get(kept_node_id, weights[edge_id]),
-                    )
-                rows[node_id] = row
+    rows = []
+    for edge_count in map(
+        sub, node_first_edge_ids[1:], node_first_edge_ids[:-1]
+    ):
+        row = {}
+        for kept_node_id, weight in islice(edges, edge_count):
+            if kept_node_id not in row or weight < row[kept_node_id]:
+                row[kept_node_id] = weight
+        rows.append(row)
     return rows
 
 
