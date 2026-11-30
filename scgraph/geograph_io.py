@@ -17,7 +17,6 @@ from scgraph.metrics import Metric, check_weights
 from scgraph.coordinates import (
     check_query_point,
     encode_coordinates,
-    get_coordinate_dtype_for_precision,
 )
 from scgraph.geograph_cache import check_save_path
 from scgraph.node_modes import build_node_mode_ids, get_default_node_modes
@@ -228,7 +227,7 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         save_intermediate_nodes: bool = True,
         metadata: dict | Literal["auto"] | None = "auto",
-        coordinate_dtype: Literal["auto", "float64", "int32"] = "auto",
+        coordinate_dtype: Literal["float64", "int32"] = "float64",
     ) -> str:
         """
         Function:
@@ -264,8 +263,9 @@ class GeoGraphIO:
             - Note: A string other than 'auto' raises a ValueError, and a value that is not a dict, a string or None raises a TypeError
         - `coordinate_dtype`
             - Type: str
-            - What: How coordinates are stored: 'float64' exactly, 'int32' rounded to 1e-7 degree (OSM's encoding, about 1 cm; 8 bytes less per node), 'auto' as the geograph's `coordinate_dtype`
-            - Default: 'auto'
+            - What: How coordinates are stored: 'float64' exactly, 'int32' rounded to 1e-7 degree (OSM's encoding, about 1 cm; 8 bytes less per node)
+            - Default: 'float64'
+            - Note: Pass 'int32' for a network that comes from OpenStreetMap or from a file of 'int32' coordinates: the file is smaller and every coordinate is kept
 
         Returns:
 
@@ -383,8 +383,6 @@ class GeoGraphIO:
                     starts.append(len(points) // 2)
             arrays["edge_first_shape_point_ids"] = starts
         point_arrays = [node_points] + ([points] if shapes is not None else [])
-        if coordinate_dtype == "auto":
-            coordinate_dtype = self.coordinate_dtype
         arrays.update(
             zip(
                 network_file.POINT_ARRAYS,
@@ -506,7 +504,6 @@ class GeoGraphIO:
                 graph=graph,
                 nodes=nodes,
                 intermediate_nodes=shapes if load_intermediate_nodes else None,
-                coordinate_dtype=get_coordinate_dtype_for_precision(precision),
             )
             geograph.reduce(reduce_iterations, lazy=True)
             return geograph
@@ -522,7 +519,6 @@ class GeoGraphIO:
             GeoGraph(
                 graph=data["graph"],
                 nodes=data["nodes"],
-                coordinate_dtype=get_coordinate_dtype_for_precision(precision),
             )
         )
         geograph.reduce(reduce_iterations, lazy=True)
@@ -751,7 +747,6 @@ class GeoGraphIO:
                 else None
             ),
             external_node_ids=arrays["external_node_ids"],
-            coordinate_dtype="int32",  # OSM's own: 1e-7 degree
             classes=geograph_classes if "edge_class_ids" in arrays else None,
             node_modes=(
                 [{"name": None, "has_turn_restrictions": True}]
@@ -974,7 +969,6 @@ class GeoGraphIO:
                 for row in metadata.get("node_modes")
                 or get_default_node_modes()
             ],
-            coordinate_dtype=network_file.get_coordinate_dtype(arrays),
             classes=metadata["classes"] if "edge_class_ids" in arrays else None,
         )
         # The read checked that the node counts of the node modes add up to the
@@ -1223,9 +1217,6 @@ class GeoGraphIO:
             edge_arrays,
             graph=graph_object,
             nodes=nodes,
-            coordinate_dtype=get_coordinate_dtype_for_precision(
-                coord_precision
-            ),
             **kwargs,
         )
         # The list of dicts itself, as for a geograph built from a list
@@ -1422,7 +1413,6 @@ def renumber_in_hilbert_order(geograph):
         ),
         node_mode_ids=[geograph.node_mode_ids[old] for old in order],
         node_modes=geograph.node_modes,
-        coordinate_dtype=geograph.coordinate_dtype,
     )
     renumbered.metadata = geograph.metadata
     return renumbered

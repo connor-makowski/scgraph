@@ -63,13 +63,6 @@ def encode_coordinates(
     return list(point_arrays)
 
 
-def get_coordinate_dtype_for_precision(precision: int) -> str:
-    """Return the type that stores a coordinate rounded to `precision` decimals
-    without a loss: "int32" up to 7 decimals, because one unit is 1e-7 degree, and
-    "float64" above."""
-    return "int32" if precision <= 7 else "float64"
-
-
 def encode_coordinate(degrees: float) -> int:
     """Return one coordinate in degrees as units of 1e-7 degree, rounded."""
     return round(degrees * UNITS_PER_DEGREE)

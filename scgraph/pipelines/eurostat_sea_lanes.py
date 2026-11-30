@@ -18,10 +18,7 @@ import struct
 from array import array
 
 from scgraph import network_assembly
-from scgraph.coordinates import (
-    encode_coordinate,
-    get_coordinate_dtype_for_precision,
-)
+from scgraph.coordinates import encode_coordinate
 from scgraph.edge_classes import CLASS_IDS, CLASSES
 from scgraph.geograph import GeoGraph
 from scgraph.geograph_io import renumber_in_hilbert_order
@@ -133,15 +130,7 @@ def build(files: dict[str, str]) -> GeoGraph:
         The GeoGraph of the lanes.
     """
     points, weights, class_ids = _read_lane_graph(files)
-    sea = renumber_in_hilbert_order(
-        GeoGraph(
-            graph=weights,
-            nodes=points,
-            coordinate_dtype=get_coordinate_dtype_for_precision(
-                COORDINATE_DECIMALS
-            ),
-        )
-    )
+    sea = renumber_in_hilbert_order(GeoGraph(graph=weights, nodes=points))
     # `external_node_ids` gives the node id of each node before the Hilbert order
     old_ids = list(sea.external_node_ids)
     new_id = {old_id: node_id for node_id, old_id in enumerate(old_ids)}
@@ -151,7 +140,6 @@ def build(files: dict[str, str]) -> GeoGraph:
         graph=sea.graph_object,
         nodes=sea.nodes,
         external_node_ids=old_ids,
-        coordinate_dtype=sea.coordinate_dtype,
         classes=[
             {"name": name, "edge_mode": edge_mode}
             for name, edge_mode in CLASSES.items()

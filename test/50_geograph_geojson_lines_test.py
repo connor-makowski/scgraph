@@ -105,9 +105,3 @@ def test_an_edge_has_the_length_and_the_shape_of_its_line(geograph, edges):
         + great_circle_km(LONG_BEND, LONG_CUT)
     )
     assert shapes[(LONG_START, LONG_CUT)] == [list(LONG_BEND)]
-
-
-def test_coordinates_rounded_to_7_decimals_or_fewer_are_integers(geograph):
-    # The default is 5 decimals. A network file then stores each coordinate
-    # as an int32, in 1e-7 degree.
-    assert geograph.coordinate_dtype == "int32"
