@@ -63,15 +63,11 @@ import os
 from array import array
 from collections.abc import Container, Hashable, Iterable, Iterator, Sequence
 
-# The C++ kernel takes typed buffers only, so each call chooses its kernel.
 try:
-    from scgraph.cpp import simplify_shapes as _cpp_simplify_shapes
+    from scgraph.cpp import simplify_shapes
 except ImportError:
-    _cpp_simplify_shapes = None
+    from scgraph.helpers.douglas_peucker import simplify_shapes
 
-from scgraph.helpers.douglas_peucker import (
-    simplify_shapes as simplify_shapes_python,
-)
 from scgraph.helpers.hilbert import hilbert_key
 from scgraph.coordinates import encode_coordinates
 from scgraph.utils import haversine
@@ -197,44 +193,6 @@ def build_graph_from_polylines(
 def _keep_shortest(edges, key, km, shape, class_name):
     if key not in edges or km < edges[key][0]:
         edges[key] = (km, shape, class_name)
-
-
-def simplify_shapes(
-    shape_points: array | memoryview,
-    edge_first_shape_point_ids: array | memoryview,
-    endpoint_coords: array | memoryview,
-    tolerance_meters: float,
-) -> tuple[array | memoryview, array | memoryview]:
-    """Simplify the shape of each edge with the Douglas-Peucker algorithm.
-
-    A shape point is dropped when it is within `tolerance_meters` of the line between the
-    two kept points around it. Distances are measured on a flat map around each edge.
-
-    Args:
-        shape_points: The shape points of all the edges (int32 pairs, 1e-7 degree).
-        edge_first_shape_point_ids: Where the points of each edge start.
-        endpoint_coords: The latitude and the longitude of the two ends of each edge
-            (int32, four values per edge).
-        tolerance_meters: The tolerance, in meters.
-
-    Returns:
-        `(shape_points, edge_first_shape_point_ids)` of the simplified shapes.
-    """
-    if _cpp_simplify_shapes is not None and isinstance(
-        shape_points, (array, memoryview)
-    ):
-        return _cpp_simplify_shapes(
-            shape_points,
-            edge_first_shape_point_ids,
-            endpoint_coords,
-            tolerance_meters,
-        )
-    return simplify_shapes_python(
-        shape_points,
-        edge_first_shape_point_ids,
-        endpoint_coords,
-        tolerance_meters,
-    )
 
 
 class PieceArrays:

@@ -116,11 +116,11 @@ loses node 1. The second chain keeps node 2.
 THE C++ VERSION
 
 `build_csr_from_edges`, `find_strongly_connected_components` and `contract_chains` have a C++ version
-(`cpp/src/network_assembly.hpp`), which a network of the planet needs. The functions of this module call them when the extension
-is built and the inputs are `array` or `memoryview` buffers. The pure-Python versions
-give the same results. The namespace `python` of this module gives them, for example
-`network_assembly.python.contract_chains`. The C++ version returns memoryviews, and the Python
-version returns `array`s.
+(`cpp/src/network_assembly.hpp`), which a network of the planet needs. This module uses
+them when the extension is built, and they take `array` or `memoryview` buffers. The
+pure-Python versions give the same results. The namespace `python` of this module gives
+them, for example `network_assembly.python.contract_chains`. The C++ version returns
+memoryviews, and the Python version returns `array`s.
 
 `scgraph.helpers.components` holds the functions of strongly connected components.
 """
@@ -136,16 +136,6 @@ from operator import add
 from types import SimpleNamespace
 from typing import NamedTuple
 
-# The C++ kernels take typed buffers only, so each call chooses its kernel.
-try:
-    from scgraph.cpp import (
-        build_csr_from_edges as _cpp_build_csr_from_edges,
-        contract_chains as _cpp_contract_chains,
-    )
-except ImportError:
-    _cpp_build_csr_from_edges = None
-    _cpp_contract_chains = None
-
 from scgraph.array_views import ExternalNodeIds
 from scgraph.coordinates import UNITS_PER_DEGREE
 from scgraph.helpers.components import (
@@ -153,9 +143,6 @@ from scgraph.helpers.components import (
     find_strongly_connected_components as find_strongly_connected_components,
     find_strongly_connected_components_python,
     keep_strongly_connected_components,
-)
-from scgraph.helpers.douglas_peucker import (
-    simplify_shapes as simplify_shapes_python,
 )
 from scgraph.helpers.hilbert import hilbert_key
 from scgraph.helpers.polylines import PieceArrays
@@ -178,7 +165,29 @@ def build_csr_from_edges_python(
     weights: Sequence[int | float],
     edge_class_ids: Sequence[int] | None = None,
 ) -> tuple[array, array, array, array, array, array]:
-    """Pure-Python version of `build_csr_from_edges`."""
+    """Store edges by origin, in CSR arrays.
+
+    Args:
+        origins: The id of the origin of each edge in its source (int64).
+        destinations: The id of the destination of each edge (int64).
+        weights: The length of each edge (float64).
+        edge_class_ids: The id of the class of each edge (uint8), or None for edges
+            without classes.
+
+    Returns:
+        `(external_node_ids, node_first_edge_ids, edge_destination_node_ids, weights, kept, parallel_edges)`.
+        `external_node_ids` (int64) lists the ids of the ends, sorted, each once. Node `u`
+        is the id at position `u`. The edges of node `u` are
+        `edge_destination_node_ids[node_first_edge_ids[u]:node_first_edge_ids[u + 1]]` (int32),
+        sorted by destination id, with their `weights`. `kept[a]` (int32) is the input index of
+        edge `a`: the caller finds the shape of the edge with it. The function drops an
+        edge from a node to itself, and an id that has only such edges gives no node.
+        Of several edges between the same two nodes, the function keeps the shortest,
+        and the first of the input when two are as short. `parallel_edges` (int32)
+        lists the input indices of the parallel edges, in rising order. A parallel edge
+        is the shortest edge of its class between its two nodes, by the same rule, and
+        it is not the kept edge. Without `edge_class_ids`, `parallel_edges` is empty.
+    """
     if not len(origins) == len(destinations) == len(weights) or (
         edge_class_ids is not None and len(edge_class_ids) != len(origins)
     ):
@@ -231,53 +240,6 @@ def build_csr_from_edges_python(
     )
 
 
-def build_csr_from_edges(
-    origins: array | memoryview,
-    destinations: array | memoryview,
-    weights: array | memoryview,
-    edge_class_ids: array | memoryview | None = None,
-) -> tuple[
-    array | memoryview,
-    array | memoryview,
-    array | memoryview,
-    array | memoryview,
-    array | memoryview,
-    array | memoryview,
-]:
-    """Store edges by origin, in CSR arrays.
-
-    Args:
-        origins: The id of the origin of each edge in its source (int64).
-        destinations: The id of the destination of each edge (int64).
-        weights: The length of each edge (float64).
-        edge_class_ids: The id of the class of each edge (uint8), or None for edges
-            without classes.
-
-    Returns:
-        `(external_node_ids, node_first_edge_ids, edge_destination_node_ids, weights, kept, parallel_edges)`.
-        `external_node_ids` (int64) lists the ids of the ends, sorted, each once. Node `u`
-        is the id at position `u`. The edges of node `u` are
-        `edge_destination_node_ids[node_first_edge_ids[u]:node_first_edge_ids[u + 1]]` (int32),
-        sorted by destination id, with their `weights`. `kept[a]` (int32) is the input index of
-        edge `a`: the caller finds the shape of the edge with it. The function drops an
-        edge from a node to itself, and an id that has only such edges gives no node.
-        Of several edges between the same two nodes, the function keeps the shortest,
-        and the first of the input when two are as short. `parallel_edges` (int32)
-        lists the input indices of the parallel edges, in rising order. A parallel edge
-        is the shortest edge of its class between its two nodes, by the same rule, and
-        it is not the kept edge. Without `edge_class_ids`, `parallel_edges` is empty.
-    """
-    if _cpp_build_csr_from_edges is not None and isinstance(
-        origins, (array, memoryview)
-    ):
-        return _cpp_build_csr_from_edges(
-            origins, destinations, weights, edge_class_ids
-        )
-    return build_csr_from_edges_python(
-        origins, destinations, weights, edge_class_ids
-    )
-
-
 class ContractedGraph(NamedTuple):
     """The result of `contract_chains`.
 
@@ -310,7 +272,32 @@ def contract_chains_python(
     edge_class_ids: Sequence[int] | None = None,
     kept_node_flags: Sequence[int] | None = None,
 ) -> ContractedGraph:
-    """Pure-Python version of `contract_chains`."""
+    """Contract the chains of pass-through nodes of a graph.
+
+    The module docstring (*How a run goes*, stage 3) gives the rule and an example. The
+    function walks a chain from its canonical end: the start of a one-way chain, or the
+    end with the lower index. A part of a chain that would give an edge from a node to
+    itself, or another edge between the same two nodes, is split at its middle node. A cycle of
+    pass-through nodes is walked from its lowest node, which is kept.
+
+    Args:
+        node_first_edge_ids: For each node, the id of its first edge, and one more
+            value at the end: the count of the edges (int32).
+        edge_destination_node_ids: The destination id of each edge (int32).
+        weights: The length of each edge in km (float64).
+        node_mode_ids: The node mode of each node (uint8), or None. A chain is never
+            contracted across two node modes.
+        max_km_between_nodes: The length in km at which a chain is cut. Along the chain,
+            an edge ends at the first node where it is this long or longer. So an edge
+            can be longer than this value, by less than the length of one input edge.
+        edge_class_ids: The class of each edge (uint8), or None.
+        kept_node_flags: One byte for each node, or None. A node with a byte other
+            than 0 is never removed. `assemble_network` gives 1 to each node of a
+            junction with several nodes (`scgraph.turn_restrictions`).
+
+    Returns:
+        A `ContractedGraph`.
+    """
     n = len(node_first_edge_ids) - 1
     if (
         len(weights) != len(edge_destination_node_ids)
@@ -451,64 +438,13 @@ def contract_chains_python(
     )
 
 
-def contract_chains(
-    node_first_edge_ids: array | memoryview,
-    edge_destination_node_ids: array | memoryview,
-    weights: array | memoryview,
-    node_mode_ids: array | memoryview | None = None,
-    max_km_between_nodes: float = math.inf,
-    edge_class_ids: array | memoryview | None = None,
-    kept_node_flags: bytes | array | memoryview | None = None,
-) -> ContractedGraph:
-    """Contract the chains of pass-through nodes of a graph.
-
-    The module docstring (*How a run goes*, stage 3) gives the rule and an example. The
-    function walks a chain from its canonical end: the start of a one-way chain, or the
-    end with the lower index. A part of a chain that would give an edge from a node to
-    itself, or another edge between the same two nodes, is split at its middle node. A cycle of
-    pass-through nodes is walked from its lowest node, which is kept.
-
-    Args:
-        node_first_edge_ids: For each node, the id of its first edge, and one more
-            value at the end: the count of the edges (int32).
-        edge_destination_node_ids: The destination id of each edge (int32).
-        weights: The length of each edge in km (float64).
-        node_mode_ids: The node mode of each node (uint8), or None. A chain is never
-            contracted across two node modes.
-        max_km_between_nodes: The length in km at which a chain is cut. Along the chain,
-            an edge ends at the first node where it is this long or longer. So an edge
-            can be longer than this value, by less than the length of one input edge.
-        edge_class_ids: The class of each edge (uint8), or None.
-        kept_node_flags: One byte for each node, or None. A node with a byte other
-            than 0 is never removed. `assemble_network` gives 1 to each node of a
-            junction with several nodes (`scgraph.turn_restrictions`).
-
-    Returns:
-        A `ContractedGraph`.
-    """
-    if _cpp_contract_chains is not None and isinstance(
-        node_first_edge_ids, (array, memoryview)
-    ):
-        return ContractedGraph(
-            *_cpp_contract_chains(
-                node_first_edge_ids,
-                edge_destination_node_ids,
-                weights,
-                node_mode_ids,
-                max_km_between_nodes,
-                edge_class_ids,
-                kept_node_flags,
-            )
-        )
-    return contract_chains_python(
-        node_first_edge_ids,
-        edge_destination_node_ids,
-        weights,
-        node_mode_ids=node_mode_ids,
-        max_km_between_nodes=max_km_between_nodes,
-        edge_class_ids=edge_class_ids,
-        kept_node_flags=kept_node_flags,
-    )
+# The pure-Python functions are in this module, so the choice follows their
+# definitions. The C++ `contract_chains` returns a plain tuple, which the caller unpacks.
+try:
+    from scgraph.cpp import build_csr_from_edges, contract_chains
+except ImportError:
+    build_csr_from_edges = build_csr_from_edges_python
+    contract_chains = contract_chains_python
 
 
 def _list_edges(pieces, skipped=frozenset()):
@@ -1110,5 +1046,4 @@ python = SimpleNamespace(
     build_csr_from_edges=build_csr_from_edges_python,
     find_strongly_connected_components=find_strongly_connected_components_python,
     contract_chains=contract_chains_python,
-    simplify_shapes=simplify_shapes_python,
 )
