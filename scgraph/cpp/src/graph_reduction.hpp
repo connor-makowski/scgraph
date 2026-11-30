@@ -151,7 +151,8 @@ struct ReducedGraphArrays {
 
 // The reduction of a graph, for one metric or more. Several graphs can read one reduction:
 // each holds a shared pointer to it. `owner` keeps the memory of every array alive: the
-// arrays that the kernel allocated, or the buffers that the reduction was created from.
+// arrays that the kernel allocated, or the reduction and the weights that the binding
+// with_metric_weights reads.
 struct GraphReduction {
     std::shared_ptr<const void> owner;
     int32_t node_count = 0;
@@ -181,8 +182,8 @@ void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_i
 
 // The largest and the median finite weight of `weights`, 0 for each when no weight is finite.
 // The median is the weight in the middle of the sorted finite weights. The kernel computes the
-// two numbers of each metric of a reduction with this function, and GeoGraph computes them for
-// the weights of a weighted sum of these metrics.
+// two numbers of each metric of a reduction with this function, and with_metric_weights
+// computes them for its weights.
 // Example: the finite weights 1, 2, 0.5, 1, 2 have the median 1, the third of 0.5, 1, 1, 2, 2.
 std::pair<double, double> find_largest_and_median_finite_weight(std::span<const double> weights);
 

@@ -128,13 +128,11 @@ try:
         build_kept_node_graph,
         compute_weighted_sum,
         compute_weights_from_km,
-        find_largest_and_median_finite_weight,
     )
 except ImportError:
     from scgraph.helpers.graph_reduction import (
         GraphReduction,
         build_graph_reduction,
-        find_largest_and_median_finite_weight,
     )
     from scgraph.helpers.kept_node_graph import build_kept_node_graph
     from scgraph.helpers.metric_weights import (
@@ -533,8 +531,15 @@ class GeoGraphMetrics:
                     reduction, self._find_reduction_metric_id(metric_record)
                 )
             elif reduction is not None:
+                # The graph of a plain sum reads the arrays of the reduction,
+                # with the weights of the sum as its one metric
                 graph._reduce_with(
-                    self._build_reduction_of_sum(reduction, metric_record), 0
+                    reduction.with_metric_weights(
+                        *self._get_reduction_weights_of_metric(
+                            reduction, metric_record
+                        )
+                    ),
+                    0,
                 )
             metric_record.graph_object = graph
         return metric_record.graph_object
@@ -711,42 +716,6 @@ class GeoGraphMetrics:
             compute_weighted_sum(
                 [weights for _, weights in summed_weights], coefficients
             ),
-        )
-
-    def _build_reduction_of_sum(
-        self, reduction: "GraphReduction", metric_record: Metric
-    ) -> "GraphReduction":
-        # The reduction that the graph of a plain sum reads: the arrays of
-        # `reduction`, read in place, and the weights of the sum as its one
-        # metric. It keeps `reduction` alive, and no other reduction.
-        weights, inverse_weights = self._get_reduction_weights_of_metric(
-            reduction, metric_record
-        )
-        largest_finite_weight, median_finite_weight = (
-            find_largest_and_median_finite_weight(weights)
-        )
-        return GraphReduction(
-            node_is_reduced=reduction.node_is_reduced,
-            node_chain_ids=reduction.node_chain_ids,
-            node_first_edge_ids=reduction.node_first_edge_ids,
-            edge_destination_node_ids=reduction.edge_destination_node_ids,
-            edge_nearest_hidden_node_ids=reduction.edge_nearest_hidden_node_ids,
-            edge_next_expanded_edge_ids=reduction.edge_next_expanded_edge_ids,
-            weights_of_metrics=[weights],
-            inverse_node_first_edge_ids=reduction.inverse_node_first_edge_ids,
-            inverse_edge_destination_node_ids=(
-                reduction.inverse_edge_destination_node_ids
-            ),
-            inverse_edge_nearest_hidden_node_ids=(
-                reduction.inverse_edge_nearest_hidden_node_ids
-            ),
-            inverse_edge_next_expanded_edge_ids=(
-                reduction.inverse_edge_next_expanded_edge_ids
-            ),
-            inverse_weights_of_metrics=[inverse_weights],
-            kept_node_count=reduction.kept_node_count,
-            largest_finite_weights=[largest_finite_weight],
-            median_finite_weights=[median_finite_weight],
         )
 
     def _get_reduction_with_weights(

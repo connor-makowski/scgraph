@@ -278,18 +278,6 @@ static auto as_span(const Array& values) {
     return std::span<const typename Array::Scalar>(values.data(), values.shape(0));
 }
 
-// One reduced graph of a reduction, on buffers that the caller keeps alive
-static ReducedGraphArrays view_reduced_graph(const Int32Array& node_first_edge_ids,
-                                             const Int32Array& edge_destination_node_ids,
-                                             const Int32Array& edge_nearest_hidden_node_ids,
-                                             const Int32Array& edge_next_expanded_edge_ids,
-                                             const std::vector<DoubleArray>& weights_of_metrics) {
-    ReducedGraphArrays arrays{as_span(node_first_edge_ids), as_span(edge_destination_node_ids),
-                              as_span(edge_nearest_hidden_node_ids), as_span(edge_next_expanded_edge_ids), {}};
-    for (const auto& weights : weights_of_metrics) arrays.weights_of_metrics.push_back(as_span(weights));
-    return arrays;
-}
-
 // The pipelines' kernels, in their own translation unit (pipelines_bindings.cpp)
 void bind_pipelines(nb::module_& m);
 // The kernels of the arrays of a GeoGraph, in their own translation unit (geograph_bindings.cpp)
@@ -302,46 +290,26 @@ NB_MODULE(cpp, m) {
     // The reduction of a graph, with the names of scgraph.helpers.graph_reduction.GraphReduction
     nb::class_<GraphReduction>(m, "GraphReduction",
         "The reduction of a graph, for one metric or more: explained in scgraph/cpp/src/graph_reduction.hpp. "
-        "Each array is a read-only memoryview. The constructor reads its buffers in place and keeps them alive")
-        .def("__init__", [](GraphReduction* self, Uint8Array node_is_reduced, Int32Array node_chain_ids,
-                            Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
-                            Int32Array edge_nearest_hidden_node_ids, Int32Array edge_next_expanded_edge_ids,
-                            std::vector<DoubleArray> weights_of_metrics, Int32Array inverse_node_first_edge_ids,
-                            Int32Array inverse_edge_destination_node_ids,
-                            Int32Array inverse_edge_nearest_hidden_node_ids,
-                            Int32Array inverse_edge_next_expanded_edge_ids,
-                            std::vector<DoubleArray> inverse_weights_of_metrics, int32_t kept_node_count,
-                            std::vector<double> largest_finite_weights,
-                            std::vector<double> median_finite_weights) {
-            new (self) GraphReduction();
-            self->node_count = static_cast<int32_t>(node_is_reduced.shape(0));
-            self->kept_node_count = kept_node_count;
-            self->node_is_reduced = as_span(node_is_reduced);
-            self->node_chain_ids = as_span(node_chain_ids);
-            self->reduced_graph = view_reduced_graph(node_first_edge_ids, edge_destination_node_ids,
-                                                     edge_nearest_hidden_node_ids, edge_next_expanded_edge_ids, weights_of_metrics);
-            self->reduced_inverse_graph =
-                view_reduced_graph(inverse_node_first_edge_ids, inverse_edge_destination_node_ids,
-                                   inverse_edge_nearest_hidden_node_ids, inverse_edge_next_expanded_edge_ids,
-                                   inverse_weights_of_metrics);
-            self->largest_finite_weights = std::move(largest_finite_weights);
-            self->median_finite_weights = std::move(median_finite_weights);
-            // The buffers stay alive as long as the reduction
-            self->owner = std::make_shared<std::tuple<Uint8Array, std::vector<Int32Array>, std::vector<DoubleArray>,
-                                                      std::vector<DoubleArray>>>(
-                node_is_reduced,
-                std::vector<Int32Array>{node_chain_ids, node_first_edge_ids, edge_destination_node_ids,
-                                        edge_nearest_hidden_node_ids, edge_next_expanded_edge_ids, inverse_node_first_edge_ids,
-                                        inverse_edge_destination_node_ids, inverse_edge_nearest_hidden_node_ids,
-                                        inverse_edge_next_expanded_edge_ids},
-                weights_of_metrics, inverse_weights_of_metrics);
-        }, nb::kw_only(), nb::arg("node_is_reduced"), nb::arg("node_chain_ids"), nb::arg("node_first_edge_ids"),
-             nb::arg("edge_destination_node_ids"), nb::arg("edge_nearest_hidden_node_ids"), nb::arg("edge_next_expanded_edge_ids"),
-             nb::arg("weights_of_metrics"), nb::arg("inverse_node_first_edge_ids"),
-             nb::arg("inverse_edge_destination_node_ids"), nb::arg("inverse_edge_nearest_hidden_node_ids"),
-             nb::arg("inverse_edge_next_expanded_edge_ids"), nb::arg("inverse_weights_of_metrics"),
-             nb::arg("kept_node_count"), nb::arg("largest_finite_weights"),
-             nb::arg("median_finite_weights"))
+        "Each array is a read-only memoryview")
+        .def("with_metric_weights", [](std::shared_ptr<GraphReduction> self, DoubleArray reduced_graph_weights,
+                                       DoubleArray reduced_inverse_graph_weights) {
+            auto reduction = std::make_shared<GraphReduction>(*self);
+            reduction->reduced_graph.weights_of_metrics = {as_span(reduced_graph_weights)};
+            reduction->reduced_inverse_graph.weights_of_metrics = {as_span(reduced_inverse_graph_weights)};
+            const auto [largest_finite_weight, median_finite_weight] =
+                find_largest_and_median_finite_weight(as_span(reduced_graph_weights));
+            reduction->largest_finite_weights = {largest_finite_weight};
+            reduction->median_finite_weights = {median_finite_weight};
+            // The new reduction reads the arrays of this one and the two buffers in place: it
+            // keeps them alive
+            reduction->owner = std::make_shared<std::tuple<std::shared_ptr<GraphReduction>, DoubleArray, DoubleArray>>(
+                std::move(self), reduced_graph_weights, reduced_inverse_graph_weights);
+            return reduction;
+        }, nb::arg("reduced_graph_weights"), nb::arg("reduced_inverse_graph_weights"),
+           "The same reduction with other weights as its one metric: the weight of each edge of the reduced graph, "
+           "then of the reduced inverse graph. The new reduction reads the arrays of this one in place. A search on "
+           "it finds the lengths of the graph when each weight is a sum of the weights of the metrics of this "
+           "reduction, with coefficients above zero")
         .def_ro("node_count", &GraphReduction::node_count)
         .def_ro("kept_node_count", &GraphReduction::kept_node_count)
         .def_ro("largest_finite_weights", &GraphReduction::largest_finite_weights)
@@ -378,12 +346,6 @@ NB_MODULE(cpp, m) {
        "The reduction of a graph for one metric or more, from its edges by origin, the weights of each metric by edge "
        "id and one mark per node; explained in scgraph/cpp/src/graph_reduction.hpp, same result as "
        "scgraph.helpers.graph_reduction.build_graph_reduction");
-    m.def("find_largest_and_median_finite_weight", [](DoubleArray weights) {
-        return find_largest_and_median_finite_weight(as_span(weights));
-    }, nb::arg("weights"),
-       "The largest and the median finite weight of the weights, 0 for each when no weight is finite; explained in "
-       "scgraph/cpp/src/graph_reduction.hpp, same result as "
-       "scgraph.helpers.graph_reduction.find_largest_and_median_finite_weight");
 
     nb::exception<PathNotFoundException>(m, "PathNotFoundError", PyExc_RuntimeError);
     nb::exception<NegativeCycleException>(m, "NegativeCycleError", PyExc_RuntimeError);

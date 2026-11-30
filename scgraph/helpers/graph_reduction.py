@@ -15,6 +15,7 @@ from array import array
 from bisect import bisect_left
 from heapq import heappop, heappush
 from collections.abc import Iterable, Sequence
+from typing import NamedTuple
 from itertools import accumulate, chain
 from math import isfinite
 from operator import add, le
@@ -27,98 +28,79 @@ from scgraph.errors import NegativeCycleError
 Rows = Sequence[Iterable[tuple[int, object]]]
 
 
-class GraphReduction:
+class GraphReduction(NamedTuple):
     """
-    The reduction of a graph, for one metric or more. It is never changed, and
-    several graphs can read it, each with the weights of one metric.
-
-    The constructor reads its buffers in place and keeps them alive. Each array
-    is then a read-only `memoryview`. The C++ class `scgraph.cpp.GraphReduction`
-    has the same arguments and the same attributes.
-
-    Args:
-        node_is_reduced: 1 for a reduced node, 0 for a kept node (uint8, one
-            for each node).
-        node_chain_ids: The chain of a reduced node, -1 for a kept node (int32).
-        node_first_edge_ids: The edges of the row of the node `node_id` in the
-            reduced graph have the ids `node_first_edge_ids[node_id]` to
-            `node_first_edge_ids[node_id + 1] - 1` (int32).
-        edge_destination_node_ids: The kept node that the route of each edge
-            leads to (int32).
-        edge_nearest_hidden_node_ids: The nearest hidden node of each edge: the
-            hidden node of its route next to the node of its row, or -1 (int32).
-        edge_next_expanded_edge_ids: For each edge, the edge of the row of its
-            nearest hidden node that stands for the rest of its route, or -1
-            (int32). Empty for a reduction of one metric.
-        weights_of_metrics: For each metric, the weight of each edge (float64).
-        inverse_node_first_edge_ids: The rows of the reduced inverse graph. An
-            edge of the row of a node stands for a route from a kept node to
-            this node.
-        inverse_edge_destination_node_ids: The kept node where the route of
-            each edge starts.
-        inverse_edge_nearest_hidden_node_ids: The nearest hidden node of each
-            edge of the reduced inverse graph, or -1.
-        inverse_edge_next_expanded_edge_ids: For each edge of the reduced
-            inverse graph, the edge of the row of its nearest hidden node that
-            stands for the rest of its route, or -1. Empty for a reduction of
-            one metric.
-        inverse_weights_of_metrics: For each metric, the weight of each edge of
-            the reduced inverse graph.
-        kept_node_count: The count of kept nodes.
-        largest_finite_weights: For each metric, the largest finite weight of
-            the reduced graph, 0 when it has none.
-        median_finite_weights: For each metric, the median finite weight of the
-            reduced graph, 0 when it has none.
+    The reduction of a graph, for one metric or more: the arrays of two reduced
+    graphs, which `scgraph/cpp/src/graph_reduction.hpp` explains. It is never
+    changed, and several graphs can read it, each with the weights of one
+    metric. The C++ class `scgraph.cpp.GraphReduction` has the same attributes
+    and the same method.
     """
 
-    def __init__(
+    # 1 for a reduced node, 0 for a kept node: one byte for each node
+    node_is_reduced: bytes
+    # The chain of a reduced node, -1 for a kept node
+    node_chain_ids: array
+    # The rows of the reduced graph: the edges of the row of the node `node_id`
+    # have the ids `node_first_edge_ids[node_id]` to
+    # `node_first_edge_ids[node_id + 1] - 1`. An edge stands for a route from
+    # the node of its row to its kept node, `edge_destination_node_ids[edge_id]`.
+    node_first_edge_ids: array
+    edge_destination_node_ids: array
+    # The nearest hidden node of each edge: the hidden node of its route next
+    # to the node of its row, or -1
+    edge_nearest_hidden_node_ids: array
+    # For each edge, the edge of the row of its nearest hidden node that stands
+    # for the rest of its route, or -1. Empty for a reduction of one metric.
+    edge_next_expanded_edge_ids: array
+    # For each metric, the weight of each edge
+    weights_of_metrics: list[array]
+    # The same arrays for the reduced inverse graph. An edge of the row of a
+    # node stands for a route from its kept node to this node.
+    inverse_node_first_edge_ids: array
+    inverse_edge_destination_node_ids: array
+    inverse_edge_nearest_hidden_node_ids: array
+    inverse_edge_next_expanded_edge_ids: array
+    inverse_weights_of_metrics: list[array]
+    kept_node_count: int
+    # For each metric, the largest and the median finite weight of the reduced
+    # graph, 0 when it has none
+    largest_finite_weights: list[float]
+    median_finite_weights: list[float]
+
+    @property
+    def node_count(self) -> int:
+        """The count of nodes of the graph, kept or reduced."""
+        return len(self.node_is_reduced)
+
+    def with_metric_weights(
         self,
-        *,
-        node_is_reduced: bytes | bytearray | memoryview,
-        node_chain_ids: array | memoryview,
-        node_first_edge_ids: array | memoryview,
-        edge_destination_node_ids: array | memoryview,
-        edge_nearest_hidden_node_ids: array | memoryview,
-        edge_next_expanded_edge_ids: array | memoryview,
-        weights_of_metrics: list[array | memoryview],
-        inverse_node_first_edge_ids: array | memoryview,
-        inverse_edge_destination_node_ids: array | memoryview,
-        inverse_edge_nearest_hidden_node_ids: array | memoryview,
-        inverse_edge_next_expanded_edge_ids: array | memoryview,
-        inverse_weights_of_metrics: list[array | memoryview],
-        kept_node_count: int,
-        largest_finite_weights: list[float],
-        median_finite_weights: list[float],
-    ) -> None:
-        def view(values):
-            return memoryview(values).toreadonly()
+        reduced_graph_weights: array | memoryview,
+        reduced_inverse_graph_weights: array | memoryview,
+    ) -> "GraphReduction":
+        """
+        Return the same reduction with other weights as its one metric. The new
+        reduction reads the arrays of this one in place.
 
-        self.node_count = len(node_is_reduced)
-        self.kept_node_count = kept_node_count
-        self.largest_finite_weights = list(largest_finite_weights)
-        self.median_finite_weights = list(median_finite_weights)
-        self.node_is_reduced = view(node_is_reduced)
-        self.node_chain_ids = view(node_chain_ids)
-        self.node_first_edge_ids = view(node_first_edge_ids)
-        self.edge_destination_node_ids = view(edge_destination_node_ids)
-        self.edge_nearest_hidden_node_ids = view(edge_nearest_hidden_node_ids)
-        self.edge_next_expanded_edge_ids = view(edge_next_expanded_edge_ids)
-        self.weights_of_metrics = [
-            view(weights) for weights in weights_of_metrics
-        ]
-        self.inverse_node_first_edge_ids = view(inverse_node_first_edge_ids)
-        self.inverse_edge_destination_node_ids = view(
-            inverse_edge_destination_node_ids
+        A search on the new reduction finds the lengths of the graph when the
+        weight of each edge is a sum of its weights in the metrics of this
+        reduction, with coefficients above zero.
+
+        Args:
+            reduced_graph_weights: The weight of each edge of the reduced
+                graph, by edge id (float64).
+            reduced_inverse_graph_weights: The weight of each edge of the
+                reduced inverse graph, by edge id (float64).
+        """
+        largest_finite_weight, median_finite_weight = (
+            find_largest_and_median_finite_weight(reduced_graph_weights)
         )
-        self.inverse_edge_nearest_hidden_node_ids = view(
-            inverse_edge_nearest_hidden_node_ids
+        return self._replace(
+            weights_of_metrics=[reduced_graph_weights],
+            inverse_weights_of_metrics=[reduced_inverse_graph_weights],
+            largest_finite_weights=[largest_finite_weight],
+            median_finite_weights=[median_finite_weight],
         )
-        self.inverse_edge_next_expanded_edge_ids = view(
-            inverse_edge_next_expanded_edge_ids
-        )
-        self.inverse_weights_of_metrics = [
-            view(weights) for weights in inverse_weights_of_metrics
-        ]
 
 
 def find_reduced_edge(

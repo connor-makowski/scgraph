@@ -1,4 +1,5 @@
 from array import array
+from operator import add
 
 # The example of scgraph/cpp/src/graph_reduction.hpp: five nodes and six one-way
 # edges, with two metrics, hours and kg. Nodes 0 and 1 are kept. Three routes
@@ -9,33 +10,6 @@ _EDGE_DESTINATION_NODE_IDS = array("i", [2, 3, 4, 1, 1, 1])
 _HOURS = array("d", [0.5, 1, 1, 0.5, 1, 2])
 _KG = array("d", [2, 1, 2, 3, 2, 2])
 _NODE_IS_REDUCED = bytes([0, 0, 1, 1, 1])
-
-_ARRAYS = [
-    "node_is_reduced",
-    "node_chain_ids",
-    "node_first_edge_ids",
-    "edge_destination_node_ids",
-    "edge_nearest_hidden_node_ids",
-    "edge_next_expanded_edge_ids",
-    "inverse_node_first_edge_ids",
-    "inverse_edge_destination_node_ids",
-    "inverse_edge_nearest_hidden_node_ids",
-    "inverse_edge_next_expanded_edge_ids",
-]
-_NUMBERS = [
-    "kept_node_count",
-    "largest_finite_weights",
-    "median_finite_weights",
-]
-
-
-def _get_values(reduction):
-    # Every array and every number of a reduction, as the arguments of the
-    # constructor of a reduction
-    values = {name: getattr(reduction, name) for name in _ARRAYS + _NUMBERS}
-    for name in ("weights_of_metrics", "inverse_weights_of_metrics"):
-        values[name] = list(getattr(reduction, name))
-    return values
 
 
 def test_a_row_holds_each_route_that_no_other_route_dominates(graph_reduction):
@@ -76,19 +50,25 @@ def test_a_row_keeps_one_edge_when_a_negative_weight_shortens_a_route(
     assert list(reduction.edge_nearest_hidden_node_ids) == [1, -1]
 
 
-def test_a_graph_reads_a_reduction_created_from_buffers(
+def test_a_graph_reads_a_reduction_with_the_weights_of_a_sum(
     graph_class, graph_reduction
 ):
-    built = graph_reduction.build_graph_reduction(
+    # The sum of the hours and the kg: the route through node 3 has the
+    # smallest sum, 2 + 3
+    reduction = graph_reduction.build_graph_reduction(
         _NODE_FIRST_EDGE_IDS,
         _EDGE_DESTINATION_NODE_IDS,
         [_HOURS, _KG],
         _NODE_IS_REDUCED,
     )
-    graph = graph_class.from_edge_arrays(
-        _NODE_FIRST_EDGE_IDS, _EDGE_DESTINATION_NODE_IDS, _KG
+    graph = graph_class([{2: 2.5, 3: 2, 4: 3}, {}, {1: 3.5}, {1: 3}, {1: 4}])
+
+    graph._reduce_with(
+        reduction.with_metric_weights(
+            array("d", map(add, *reduction.weights_of_metrics)),
+            array("d", map(add, *reduction.inverse_weights_of_metrics)),
+        ),
+        0,
     )
 
-    graph._reduce_with(graph_reduction.GraphReduction(**_get_values(built)), 1)
-
-    assert graph.dijkstra(0, 1) == {"path": [0, 3, 1], "length": 3}
+    assert graph.dijkstra(0, 1) == {"path": [0, 3, 1], "length": 5}
