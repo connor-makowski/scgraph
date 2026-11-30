@@ -59,7 +59,6 @@ def build_main_roads(files, *, work_dir=None):
     """
     from scgraph import network_assembly
     from scgraph.helpers import osm
-    from scgraph.pipelines import osm_region_multimodal
     from scgraph.pipelines.steps import step1_osm_sources
 
     pieces = osm.build_way_pieces(
@@ -68,7 +67,7 @@ def build_main_roads(files, *, work_dir=None):
         ("highway", "route"),
         step1_osm_sources.MAX_KM_BETWEEN_NODES,
         os.path.join(work_dir, "ways") if work_dir else None,
-        ferry_selects={"road": osm_region_multimodal.select_vehicle_ferries},
+        ferry_selects={"road": osm.select_vehicle_ferries},
     )
     graph = network_assembly.build_graph_from_pieces(pieces["road"])
     arrays = network_assembly.assemble_network(

@@ -145,7 +145,8 @@ The build follows these rules:
   node of OpenStreetMap at a level crossing. The build makes one node for each node mode
   there, so no route goes from a road to a railway at a level crossing.
 - `scgraph.helpers.osm.build_ferry_edges` keeps a vehicle ferry when each end is within 2 km of a
-  road node. The ferries give 12 edges in this build, one for each direction.
+  road node. The edge of a ferry has the length of its route, and of the straight line from each
+  end to its road node. The ferries give 12 edges in this build, one for each direction.
 - `scgraph.network_assembly.build_graph_from_pieces` stores the pieces of each node mode as a
   graph. Between two nodes, it keeps the shortest edge of each class. Two ferry routes of this
   build join the same two road nodes, so the file has 10 edges of the class `ferry`.

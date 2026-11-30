@@ -116,7 +116,7 @@ an edge mode.
 A pipeline records classes when its select functions give them. A select function
 returns the direction of a way: 1, -1 or 0. It may return a pair in its place: the
 direction and the name of a class, for example `(1, "motorway")`. A select function
-uses the names of `CLASSES` only.
+of a pipeline uses the names of `CLASSES` only.
 
 A pipeline that fills `edge_class_ids` itself may define its own `CLASSES` dict in its
 module, with the same form. A value of `edge_class_ids` is then the id of a class of
