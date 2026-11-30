@@ -8,6 +8,7 @@ and column 2 of the tile `N00E000`.
 """
 
 import io
+import shutil
 
 import pytest
 import requests
@@ -90,13 +91,14 @@ def test_an_edge_across_a_tile_border_gets_the_climb_of_both_tiles(tmp_path):
     assert _metric_weights(road)[0, 1] == (pytest.approx(60), pytest.approx(0))
 
 
+@pytest.mark.parametrize("keep_tiles", [True, False])
 def test_create_elevation_metrics_offline_without_the_tile_raises(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, keep_tiles
 ):
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
     with pytest.raises(FileNotFoundError, match="N00E000"):
-        road.create_elevation_metrics(cache_dir=tmp_path)
+        road.create_elevation_metrics(cache_dir=tmp_path, keep_tiles=keep_tiles)
     assert road.metrics == ["length"]
 
 
@@ -186,3 +188,34 @@ def test_the_first_call_downloads_the_missing_tiles(tmp_path, monkeypatch):
     # From column 2 (20 m) to column 5 (50 m), and the tile stays in the cache
     assert _metric_weights(road)[0, 1] == (pytest.approx(30), pytest.approx(0))
     assert (cache_dir / "elevation" / "skadi" / "N00E000.hgt.gz").is_file()
+
+
+def test_a_call_that_deletes_its_tiles_keeps_the_tiles_of_the_cache(tmp_path):
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    road = _two_way_road([0.5, 0.2], [0.5, 0.5])
+
+    road.create_elevation_metrics(cache_dir=tmp_path, keep_tiles=False)
+
+    # The cache held the tile before the call, so the call does not delete it
+    assert (tmp_path / "elevation" / "skadi" / "N00E000.hgt.gz").is_file()
+
+
+def test_a_saved_geograph_gives_the_same_elevations_from_its_file(
+    tmp_path, monkeypatch
+):
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    road = _two_way_road([0.5, 0.1], [0.5, 0.3], shape=[[0.5, 0.8]])
+    road.create_elevation_metrics(cache_dir=tmp_path)
+    road.save_as_scgraph(tmp_path / "road.scgraph")
+    # Offline and without the tile, a read of a tile would raise
+    shutil.rmtree(tmp_path / "elevation")
+    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+
+    loaded = GeoGraph.load_from_scgraph(str(tmp_path / "road.scgraph"))
+    metrics_of_the_file = loaded.metrics
+    loaded.create_elevation_metrics()
+
+    # The file holds the values in decimetres, 0.1 m apart, as the geograph
+    # does. It does not hold the two metrics: only the call creates them.
+    assert metrics_of_the_file == ["length"]
+    assert _metric_weights(loaded) == _metric_weights(road)

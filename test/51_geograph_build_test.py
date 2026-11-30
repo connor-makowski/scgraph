@@ -1339,7 +1339,7 @@ def test_a_wrong_option_is_refused_before_any_download(
     assert _Source.served == []
 
 
-def test_a_network_built_with_elevation_keeps_its_elevation_metrics(
+def test_a_network_built_with_elevation_keeps_its_elevations(
     source, tmp_path, monkeypatch
 ):
     pytest.importorskip("osmium")
@@ -1350,13 +1350,14 @@ def test_a_network_built_with_elevation_keeps_its_elevation_metrics(
     GeoGraph.build_geograph(
         "osm_extract_ways", options=options, cache_dir=tmp_path
     )
-    # The second call loads the cached network. Offline and without the tile,
-    # it raises if it reads a tile.
+    # The second call loads the cached network, and the metrics come from its
+    # file. Offline and without the tile, a read of a tile would raise.
     shutil.rmtree(tmp_path / "elevation")
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
     road_1 = GeoGraph.build_geograph(
         "osm_extract_ways", options=options, cache_dir=tmp_path
     )
+    road_1.create_elevation_metrics()
     # Road 1 climbs 1 m from node 1, at 0 E, to node 2, at 0.01 E
     edges = road_1.get_edges()
     gains = [edge["metric_weights"]["elevation_gain"] for edge in edges]
@@ -1660,7 +1661,8 @@ def test_a_build_logs_the_counts_of_each_step(tmp_path, caplog):
             "kept_nodes": 14,
             "kept_edges": 32,
         },
-        "add the elevations": {"edges": 32},
+        # The 38 edges before the components and the contraction
+        "add the elevations": {"edges": 38},
     }
 
 

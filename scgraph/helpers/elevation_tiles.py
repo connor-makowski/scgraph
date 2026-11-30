@@ -32,8 +32,9 @@ The tile `N19W100` covers the latitudes 19 to 20 N and the longitudes 100 to 99 
 tile is named by its south-west corner. The file is gzip. It holds 3,601 x 3,601
 signed 16-bit integers, big-endian, row after row. The first row is the north edge,
 and a row goes from west to east. Each integer is an elevation in metres. The value
--32768 marks a "void": a grid point without an elevation. The grid points are 1
-arc-second apart: 30.9 m from north to south, and 29.2 m from west to east at 19 N.
+-32768 marks a "void": a grid point without an elevation. An "arc-second" is 1/3,600
+of a degree. The grid points are 1 arc-second apart: 30.9 m from north to south, and
+29.2 m from west to east at 19 N.
 The reader takes the count of grid points from the length of the file, as GDAL does.
 
 HOW THE TILES ARE STORED
@@ -44,9 +45,9 @@ A tile is downloaded once into the folder `elevation/skadi/` of the cache direct
 
 Before it downloads, a call counts the tiles that the cache does not hold. Their size
 may pass `scgraph.files.LARGE_DOWNLOAD_BYTES` (100 MB). The call then logs one warning
-with their count and their size, at `TILE_BYTES` for each tile. Example: the roads of
-Brazil touch at most 821 tiles, so the warning says "821 elevation tiles, up to 10.8
-GB".
+with their count and their size, at `LARGEST_TILE_BYTES` for each tile. Example: the
+roads of Brazil touch at most 821 tiles, so the warning says "821 elevation tiles, up
+to 10.8 GB".
 
 HOW AN ELEVATION IS READ
 
@@ -84,9 +85,9 @@ Example: the street above has no shape point and is 151 m long. With a spacing o
 30 m, its line has 6 parts and 7 samples, all in `N19W100`. In Mexico City, the
 meridian 99 W is the border between `N19W100` and `N19W099`.
 
-Step 1 reads the samples of an edge only when its points are in two tiles. A straight
-part between two points of one tile stays in that tile, because a tile is a square of
-latitudes and longitudes.
+When all the points of an edge are in one tile, step 1 does not compute its samples.
+The samples are then in the same tile, because a tile is a square of latitudes and
+longitudes.
 
 MEMORY
 
@@ -124,10 +125,14 @@ import math
 import os
 import sys
 from array import array
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
 from scgraph import files
+from scgraph.edge_classes import (
+    CLASSES_READ_AT_TWO_ENDS,
+    CLASSES_WITHOUT_ELEVATION,
+)
 from scgraph.geograph_cache import ELEVATION_FOLDER
 from scgraph.utils import haversine, resolve_cache_dir
 
@@ -135,15 +140,17 @@ logger = logging.getLogger(__name__)
 
 # The subfolder of the cache folder `elevation/`: the format of the tiles
 TILE_FORMAT = "skadi"
-TILE_URL = "https://s3.amazonaws.com/elevation-tiles-prod/skadi/{}/{}.hgt.gz"
 # In bytes: a tile of mountains, the largest kind, such as `N19W100`. A tile of
 # sea is about 1.2 MB. So the warning before a download gives an upper bound.
-TILE_BYTES = 13.2e6
+LARGEST_TILE_BYTES = 13.2e6
 VOID = -32768
 # In metres: the step of the grid of the tiles, 1 arc-second
 SAMPLE_SPACING_M = 30
-# The record of the tiles, in the form of a row of the `SOURCE_TABLE` of a pipeline
+# The record of the tiles, in the form of a row of the `SOURCE_TABLE` of a pipeline.
+# `network_file.write` puts it in the header of a file with elevations.
 SOURCE = {
+    "name": "elevation",
+    "url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi/",
     "credit": (
         "AWS Terrain Tiles. ArcticDEM terrain data DEM(s) were created from "
         "DigitalGlobe, Inc., imagery and funded under National Science "
@@ -166,6 +173,9 @@ SOURCE = {
     "license": "LicenseRef-Terrain-Tiles",
     "license_url": "https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
 }
+TILE_URL = SOURCE["url"] + "{}/{}.hgt.gz"
+# The largest value of a network file, in decimetres: a uint16
+_MAX_DECIMETRES = 65535
 
 
 def compute_elevation_changes(
@@ -181,17 +191,19 @@ def compute_elevation_changes(
 
     Args:
         get_edge_line: A function that returns the line of an edge from its
-            id: a list of [latitude, longitude] points. The call reads each
-            line once, or twice for an edge whose points are in two tiles. An
-            empty line gives 0 and 0, and reads no tile.
+            id: a list of [latitude, longitude] points. The call reads each line
+            twice: in step 1, and when step 3 reads the tile of the edge. A
+            border edge is read once more for each other tile. An empty line
+            gives 0 and 0, and reads no tile.
         edge_count: The count of the edges. Their ids go from 0 to
             edge_count - 1.
         cache_dir: The cache directory that holds the folder `elevation/`.
             None is the cache directory of scgraph.
         edge_takes_its_two_ends: 1 for each edge that takes its two ends as
             its only samples, such as a bridge, by edge id, or None.
-        keep_tiles: False downloads each tile just before its read and deletes
-            it just after, so the disk holds one tile at a time.
+        keep_tiles: False downloads each missing tile just before its read and
+            deletes it just after, so the disk holds one downloaded tile at a
+            time. The tiles that the cache held before the call stay.
 
     Returns:
         Two float64 arrays by edge id: the elevation gains, then the elevation
@@ -225,7 +237,9 @@ def compute_elevation_changes(
     # 2. Download the missing tiles
     folder = resolve_cache_dir(cache_dir) / ELEVATION_FOLDER / TILE_FORMAT
     paths = {tile: folder / f"{_name_tile(tile)}.hgt.gz" for tile in groups}
-    _download_missing_tiles(paths if keep_tiles else {}, folder)
+    missing = _find_missing_tiles(paths, folder)
+    for tile in missing if keep_tiles else ():
+        _download_tile(tile, paths[tile])
     # 3. Read each tile once. Sum the rises and falls of the edges of its group.
     gains = array("d", bytes(8 * edge_count))
     losses = array("d", bytes(8 * edge_count))
@@ -233,10 +247,11 @@ def compute_elevation_changes(
     # tile not yet read
     kept_elevations = {}
     for tile in sorted(groups):
-        if not keep_tiles:
-            _download_missing_tiles({tile: paths[tile]}, folder)
+        is_downloaded_now = not keep_tiles and tile in missing
+        if is_downloaded_now:
+            _download_tile(tile, paths[tile])
         grid = _read_tile(paths[tile])
-        if not keep_tiles:
+        if is_downloaded_now:
             paths[tile].unlink()
         for edge_id in groups[tile]:
             samples = take_samples(edge_id, get_edge_line(edge_id))
@@ -261,8 +276,7 @@ def compute_elevation_changes(
 
 def find_class_ids_without_elevation(class_rows: list[dict]) -> set[int]:
     """Return the ids of the classes whose edges get 0 gain and 0 loss: a class of
-    the edge mode `sea` or `air`, and the class `ferry`. The tiles give the sea
-    floor under a ship, and a flight does not follow the ground.
+    the edge mode `sea` or `air`, and each class of `CLASSES_WITHOUT_ELEVATION`.
 
     Args:
         class_rows: The classes, as rows `{"name": ..., "edge_mode": ...}`. The id
@@ -271,16 +285,38 @@ def find_class_ids_without_elevation(class_rows: list[dict]) -> set[int]:
     return {
         class_id
         for class_id, row in enumerate(class_rows)
-        if row["edge_mode"] in ("sea", "air") or row["name"] == "ferry"
+        if row["edge_mode"] in ("sea", "air")
+        or row["name"] in CLASSES_WITHOUT_ELEVATION
     }
 
 
-def find_class_ids_of_two_ends(class_rows: list[dict]) -> set[int]:
-    """Return the ids of the classes whose edges take the profile of their two ends:
-    `road_connector` and `rail_connector`. A pipeline draws a connector as a straight
-    line, so the ground under it means nothing."""
-    connectors = ("road_connector", "rail_connector")
-    return {i for i, row in enumerate(class_rows) if row["name"] in connectors}
+def find_class_ids_read_at_two_ends(class_rows: list[dict]) -> set[int]:
+    """Return the ids of the classes of `CLASSES_READ_AT_TWO_ENDS`: their edges take
+    the elevations of their two ends only."""
+    names = CLASSES_READ_AT_TWO_ENDS
+    return {i for i, row in enumerate(class_rows) if row["name"] in names}
+
+
+def encode_decimetres(metres: Iterable[float]) -> array:
+    """Return the values in decimetres, as the uint16 array of a network file.
+
+    Raises:
+        ValueError: A value is above 6,553.5 m. It is never cut.
+    """
+    decimetres = array("H")
+    for value in metres:
+        if round(10 * value) > _MAX_DECIMETRES:
+            raise ValueError(
+                f"An edge climbs or descends {value:.1f} m: a network file "
+                "stores 6,553.5 m at most"
+            )
+        decimetres.append(round(10 * value))
+    return decimetres
+
+
+def decode_decimetres(decimetres: array | memoryview) -> array:
+    """Return the values of a uint16 array of decimetres, in metres."""
+    return array("d", (value / 10 for value in decimetres))
 
 
 def _find_tile(point: Sequence[float]) -> tuple[int, int]:
@@ -313,28 +349,30 @@ def _sample_line(line: Sequence[Sequence[float]]) -> list[Sequence[float]]:
     return samples
 
 
-def _download_missing_tiles(paths: dict, folder: Path) -> None:
-    """Download each tile of `paths` that the cache does not hold. Warn first
-    when their size passes `files.LARGE_DOWNLOAD_BYTES`."""
-    missing = [
-        (tile, path) for tile, path in paths.items() if not path.is_file()
-    ]
+def _find_missing_tiles(paths: dict, folder: Path) -> set[tuple[int, int]]:
+    """Return the tiles of `paths` that the cache does not hold. Raise offline,
+    and warn when their size passes `files.LARGE_DOWNLOAD_BYTES`."""
+    missing = {tile for tile, path in paths.items() if not path.is_file()}
     if missing and files.is_offline():
         raise FileNotFoundError(
             f"SCGRAPH_OFFLINE is 1, and {folder} does not hold the elevation "
-            f"tile {missing[0][1].name} ({len(missing)} tiles are missing)"
+            f"tile {_name_tile(min(missing))} ({len(missing)} tiles are missing)"
         )
-    if len(missing) * TILE_BYTES > files.LARGE_DOWNLOAD_BYTES:
+    if len(missing) * LARGEST_TILE_BYTES > files.LARGE_DOWNLOAD_BYTES:
         logger.warning(
             "Downloading %d elevation tiles, up to %.1f GB, into %s",
             len(missing),
-            len(missing) * TILE_BYTES / 1e9,
+            len(missing) * LARGEST_TILE_BYTES / 1e9,
             folder,
         )
-    folder.mkdir(parents=True, exist_ok=True)
-    for tile, path in missing:
-        name = _name_tile(tile)
-        files.download_file(TILE_URL.format(name[:3], name), path)
+    return missing
+
+
+def _download_tile(tile: tuple[int, int], path: Path) -> None:
+    """Download one tile into its folder of the cache."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    name = _name_tile(tile)
+    files.download_file(TILE_URL.format(name[:3], name), path)
 
 
 def _read_tile(path: Path) -> tuple[array, int]:

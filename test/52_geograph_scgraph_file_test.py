@@ -1285,6 +1285,15 @@ def test_a_file_saved_with_its_elevations_gives_the_same_metrics(
     }  # fmt: skip
 
 
+def test_a_file_with_elevations_credits_the_tiles(tmp_path):
+    path = str(tmp_path / "modes.scgraph")
+    _write_road_port_and_sea(path, "d", more_arrays=ELEVATIONS_DM)
+
+    sources = GeoGraph.get_scgraph_info(path)["sources"]
+
+    assert "elevation" in [source["name"] for source in sources]
+
+
 def test_loading_one_node_mode_keeps_the_elevations_of_its_edges(
     tmp_path, monkeypatch
 ):

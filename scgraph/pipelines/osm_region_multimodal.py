@@ -84,8 +84,9 @@ NODES AND SHAPES
 - The shape of each road, ferry or railway edge is simplified to within 50 m. Its
   length is measured on the full shape.
 - Each edge has its elevation gain and loss (`step3_elevation`), read every 30 m
-  along its simplified shape from the AWS Terrain Tiles. `create_elevation_metrics`
-  makes them two metrics.
+  along its simplified shape from the AWS Terrain Tiles. Every build reads the tiles
+  of its area, and warns before it downloads more than 100 MB of them. After a load,
+  `create_elevation_metrics()` makes the two metrics.
 - One edge at most goes from a node to another. Of several roads from one junction
   to another, the build keeps the shortest of each class. The shortest of all joins
   the two junctions. Each other one passes through a node that the build adds at its
@@ -157,7 +158,6 @@ SOURCE_TABLE = [
     _natural_earth("rivers", "rivers_lake_centerlines"),
     *step2_hub_connectors.HUB_SOURCE_TABLE,
     {"name": "osm", **step1_osm_sources.GEOFABRIK},
-    *step3_elevation.SOURCE_TABLE,
 ]
 NODE_MODE_TABLE = [
     # The roads follow turn restrictions: a road junction may have several nodes. A
@@ -286,17 +286,16 @@ def build(
     # a junction that still has one node, and each added node gets the connectors
     # of its junction.
     graph = network_assembly.forbid_turns(graph, forbidden_turns)
-    # 8. Keep the connected network, contract its chains, number its nodes
+    # 8. The elevation gain and loss of each edge, before the contraction
+    with log_step(logger, "add the elevations", {}) as counts:
+        step3_elevation.add_elevations(graph, cache_dir, keep_elevation_tiles)
+        counts["edges"] = len(graph["edge_destination_node_ids"])
+    # 9. Keep the connected network, contract its chains, number its nodes
     arrays = network_assembly.assemble_network(
         graph,
         max_km_between_nodes=max_km_between_nodes,
         min_component_nodes=min_component_nodes,
-        keep_bridge_or_tunnel_flags=True,
     )
-    # 9. The elevation gain and loss of each edge
-    with log_step(logger, "add the elevations", {}) as counts:
-        step3_elevation.add_elevations(arrays, cache_dir, keep_elevation_tiles)
-        counts["edges"] = len(arrays["edge_destination_node_ids"])
     return arrays, NODE_MODE_TABLE
 
 

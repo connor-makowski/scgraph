@@ -229,8 +229,7 @@ class GeoGraph(
         # removes them.
         self._metrics = {}
         # The elevation gain and loss of each edge in decimetres, two uint16
-        # arrays by edge id that a network file held, or None. An edit drops them
-        # (`_remove_metrics`).
+        # arrays by edge id, or None (`_set_edge_arrays`)
         self._edge_elevations_dm = None
         # The record of `length`, as `_read_metric("length")` last built it
         self._length_metric = None
@@ -301,6 +300,7 @@ class GeoGraph(
         class_table: list[dict] | None = None,
         edge_classes: list[dict[int, str]] | None = None,
         edge_is_bridge_or_tunnel: array | None = None,
+        edge_elevations_dm: tuple | None = None,
         **kwargs,
     ) -> "GeoGraph":
         # Create a geograph from what a loader read, with the other arguments of
@@ -311,7 +311,10 @@ class GeoGraph(
         # network file holds it. `metrics` are the metrics other than `length`.
         geograph = cls(**kwargs)
         geograph._set_edge_arrays(
-            edge_arrays, edge_class_ids, edge_is_bridge_or_tunnel
+            edge_arrays,
+            edge_class_ids,
+            edge_is_bridge_or_tunnel,
+            edge_elevations_dm,
         )
         node_first_edge_ids, edge_destination_node_ids, _ = edge_arrays
         if edge_class_ids is not None:

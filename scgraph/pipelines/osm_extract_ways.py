@@ -24,10 +24,10 @@ THE OPTIONS
 - `load_turn_restrictions`: whether a route follows the turn restrictions of the
   extract. True by default. On the command line the value is JSON, so it is
   `--option load_turn_restrictions=false`.
-- `elevation`: whether each edge gets the metrics `elevation_gain` and
-  `elevation_loss` of `GeoGraph.create_elevation_metrics`. False by default. With
-  true, the build reads the elevation tiles of the area, and the network file keeps
-  the two metrics. So a later load gives them and reads no tile.
+- `elevation`: whether the network file keeps the elevation gain and loss of each
+  edge. False by default. With true, the build reads the elevation tiles of the
+  area. After a load, `GeoGraph.create_elevation_metrics()` makes the metrics
+  `elevation_gain` and `elevation_loss` from the file, and reads no tile.
 
 WHAT THE NETWORK HOLDS
 
@@ -126,7 +126,7 @@ def build(
             returns them. None keeps the main roads and the vehicle ferries.
         load_turn_restrictions: Whether a route follows the turn restrictions of the
             extract.
-        elevation: Whether each edge gets the metrics of elevation.
+        elevation: Whether the file keeps the elevation gain and loss of each edge.
         cache_dir: The cache directory, which keeps the elevation tiles.
 
     Returns:

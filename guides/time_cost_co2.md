@@ -1,6 +1,6 @@
 # Routes by Time, Cost and CO2
 
-This guide shows how to find the fastest route, the cheapest route or the route with the least CO2. You give each edge your own weight, follow the slopes of the streets, read the legs of a route, and close a canal.
+This guide shows how to find the fastest route, the cheapest route or the route with the least CO2. You give each edge your own weight, read the legs of a route, and close a canal. You also find the route that climbs the least, or that burns the least fuel on the slopes.
 
 ```py
 from scgraph import GeoGraph
@@ -146,7 +146,7 @@ route["metric_totals"]  # {'length': ..., 'elevation_gain': ..., 'elevation_loss
 
 | Metric | The weight of an edge |
 |---|---|
-| `elevation_gain` | The metres that the edge climbs along its line. The line of an edge is its two nodes and its shape points. The call reads the elevation every 30 m along it |
+| `elevation_gain` | The metres that the edge climbs along its line. The line of an edge goes from its origin node through its shape points to its destination node. The shape points are the points of the drawing of the road between its two nodes. The call reads the elevation every 30 m along the line |
 | `elevation_loss` | The metres that the edge descends along its line |
 
 The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: its weight is 0 in both metrics. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Routes that Save Fuel on the Slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb) uses a published fuel model of a truck, with its load.
@@ -160,16 +160,16 @@ The reverse edge of an edge climbs what the edge descends. An off-graph leg clim
 | The missing tiles pass 100 MB | Logs one warning with their count and their size, then downloads them |
 | `SCGRAPH_OFFLINE=1`, and a tile is missing | Raises a `FileNotFoundError` that names the tile. No metric is created |
 
-**A network that you build once.** With `options={"url": ..., "classes": STREETS, "elevation": True}`, `build_geograph("osm_extract_ways", ...)` creates the two metrics during the build, and the cached network keeps them. A later session loads them and reads no tile.
+**A network that you build once.** With `options={"url": ..., "classes": STREETS, "elevation": True}`, `build_geograph("osm_extract_ways", ...)` reads the tiles during the build, and the cached network keeps the values. In a later session, `create_elevation_metrics()` after the load reads them from the file, and reads no tile. The networks of `osm_region_multimodal` and `osm_world_multimodal` always keep the values.
 
 **The credit.** The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. The `description` of each metric in `city.metric_table` holds them.
 
 **The limits.**
 
 - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
-- A bridge or a tunnel gets the elevations of its two ends only, when `load_from_osm` built the network in this session, or when the option `elevation` of `osm_extract_ways` created the metrics. A network file does not keep which edges are bridges. So on a network loaded from a file, `create_elevation_metrics` gives a bridge the elevations of the ground under it, and a tunnel those of the ground above it.
+- A bridge, a tunnel and a connector get the elevations of their two ends only. A connector is the straight line that a pipeline draws from a port or a terminal to a road. This rule needs to know which edges are bridges. `load_from_osm` knows it in the session where it loads the network, and the builds of the pipelines know it too. A network file stores the elevations, but not the bridges. So a network file without elevations gives a bridge the elevations of the ground under it, and a tunnel those of the ground above it.
 - A grid of 30 m misses a climb that is shorter than the grid step.
-- An edit of the network removes the two metrics, as it removes every metric. Call `create_elevation_metrics` again: it reads the tiles from the cache.
+- An edit of the network removes the two metrics and their values, as it removes every metric. Call `create_elevation_metrics` again: it reads the tiles from the cache.
 
 ## Every Best Trade-Off: Pareto Paths
 

@@ -254,7 +254,9 @@ def write(
             with a reversed shape once, in its reverse edge. With it, the shapes are stored as `read`
             returns them.
         metadata: The metadata of the network (metrics, node modes, sources, ...), as
-            `build_header_metadata` returns it. It must be serializable as JSON.
+            `build_header_metadata` returns it. It must be serializable as JSON. With
+            the elevation arrays, the `sources` of the header get the record of the
+            elevation tiles, if they do not have it.
 
     Returns:
         The `content_sha256` of the file: the SHA-256 digest of its content, in
@@ -272,6 +274,14 @@ def write(
         "arrays": {},
         "metadata": dict(metadata),
     }
+    if ELEVATION_ARRAYS[0] in arrays:
+        # A file with elevations credits the tiles in its sources. The import is
+        # here: `elevation_tiles` imports `edge_classes`, which imports this module.
+        from scgraph.helpers.elevation_tiles import SOURCE
+
+        sources = header["metadata"].get("sources", [])
+        if SOURCE["name"] not in {source.get("name") for source in sources}:
+            header["metadata"]["sources"] = [*sources, SOURCE]
     # Shapes without flags are a file without edges with a reversed shape
     has_full_shapes = (
         "edge_first_shape_point_ids" in arrays

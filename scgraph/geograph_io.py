@@ -294,7 +294,14 @@ class GeoGraphIO:
         # value for each edge, at the id of the edge. A geograph without classes
         # and without metrics does not read the arrays of its edges here.
         class_table, edge_value_arrays = None, {}
-        if self.class_table or self._read_metrics() or self._edge_elevations_dm:
+        # The two metrics of `create_elevation_metrics` are saved as the decimetres
+        # that they come from
+        saved_metrics = {
+            name: metric_record
+            for name, metric_record in self._read_metrics().items()
+            if not metric_record.is_read_from_decimetres
+        }
+        if self.class_table or saved_metrics or self._edge_elevations_dm:
             geograph_node_first_edge_ids = self._read_edge_arrays(
                 check_edge_count=True
             )[0]
@@ -302,7 +309,7 @@ class GeoGraphIO:
             if edge_class_ids is not None:
                 class_table = self.class_table
                 edge_value_arrays["edge_class_ids"] = edge_class_ids
-            for name, metric_record in self._read_metrics().items():
+            for name, metric_record in saved_metrics.items():
                 edge_value_arrays[f"metric_{name}"] = metric_record.weights
             if self._edge_elevations_dm is not None:
                 edge_value_arrays.update(
@@ -362,7 +369,8 @@ class GeoGraphIO:
                 self.metadata if metadata is None else metadata,
                 node_mode_table=self.node_mode_table,
                 node_mode_ids=node_mode_ids,
-                metric_table=self.metric_table,
+                metric_table=self.metric_table[:1]
+                + [record.get_info() for record in saved_metrics.values()],
                 class_table=class_table,
             ),
             **{
@@ -975,6 +983,11 @@ class GeoGraphIO:
                 )
                 for row in metadata["metrics"][1:]
             },
+            edge_elevations_dm=(
+                tuple(arrays[name] for name in network_file.ELEVATION_ARRAYS)
+                if network_file.ELEVATION_ARRAYS[0] in arrays
+                else None
+            ),
             graph=graph,
             nodes=array_views.NodePoints(arrays["node_points"]),
             intermediate_nodes=(
@@ -1017,10 +1030,6 @@ class GeoGraphIO:
             if key not in network_file.RESERVED_METADATA_KEYS
         }
         geograph.scgraph_file = filename
-        if network_file.ELEVATION_ARRAYS[0] in arrays:
-            geograph._edge_elevations_dm = tuple(
-                arrays[name] for name in network_file.ELEVATION_ARRAYS
-            )
         geograph._length_description = metadata["metrics"][0].get("description")
         geograph.reduce(reduce_iterations, lazy=True)
         # Every route snaps its points (node ids depend on how the file was sorted): the

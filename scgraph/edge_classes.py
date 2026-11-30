@@ -96,6 +96,12 @@ CLASS_TABLE = [
     {"name": "sea_connector", "edge_mode": "sea"},
     {"name": "flight", "edge_mode": "air"},
 ]
+# The classes whose edges climb nothing, as the edge modes `sea` and `air`: a
+# vehicle ferry floats above the sea floor that the elevation tiles give
+CLASSES_WITHOUT_ELEVATION = frozenset({"ferry"})
+# The classes whose edges take the elevations of their two ends only. A connector is
+# a straight line that a pipeline draws between a hub and a road or a railway.
+CLASSES_READ_AT_TWO_ENDS = frozenset({"road_connector", "rail_connector"})
 # The id of each class: the value that `edge_class_ids` holds for an edge of the class
 CLASS_IDS = {row["name"]: class_id for class_id, row in enumerate(CLASS_TABLE)}
 
