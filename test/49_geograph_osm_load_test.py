@@ -69,11 +69,11 @@ _WAYS = [
 ]
 
 
-def _write_osm(path):
+def _write_osm(path, nodes=_NODES, ways=_WAYS):
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<osm version="0.6">']
-    for ref, (lat, lon) in _NODES.items():
+    for ref, (lat, lon) in nodes.items():
         lines.append(f'<node id="{ref}" version="1" lat="{lat}" lon="{lon}"/>')
-    for ref, refs, tags in _WAYS:
+    for ref, refs, tags in ways:
         lines.append(f'<way id="{ref}" version="1">')
         lines += [f'<nd ref="{r}"/>' for r in refs]
         lines += [f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()]
@@ -335,18 +335,14 @@ def test_classes_of_railway_lines_keep_these_lines_in_both_directions(
 ):
     # A main line from node 1 to node 2, and a branch line from node 2 to node 3
     railway_file = tmp_path / "railway_lines.osm"
-    railway_file.write_text("""<?xml version="1.0" encoding="UTF-8"?>
-<osm version="0.6">
-<node id="1" version="1" lat="0.0" lon="0.0"/>
-<node id="2" version="1" lat="0.0" lon="0.01"/>
-<node id="3" version="1" lat="0.0" lon="0.02"/>
-<way id="1" version="1">
-<nd ref="1"/><nd ref="2"/><tag k="railway" v="rail"/><tag k="usage" v="main"/>
-</way>
-<way id="2" version="1">
-<nd ref="2"/><nd ref="3"/><tag k="railway" v="rail"/><tag k="usage" v="branch"/>
-</way>
-</osm>""")
+    _write_osm(
+        railway_file,
+        {1: (0.0, 0.0), 2: (0.0, 0.01), 3: (0.0, 0.02)},
+        [
+            (1, [1, 2], {"railway": "rail", "usage": "main"}),
+            (2, [2, 3], {"railway": "rail", "usage": "branch"}),
+        ],
+    )
 
     network = GeoGraph.load_from_osm(railway_file, classes=classes)
 
@@ -367,22 +363,15 @@ def test_a_vehicle_ferry_joins_the_two_roads_at_its_ends(tmp_path, classes):
     # A road on each bank, from node 1 to node 2 and from node 3 to node 4, and
     # a ferry of 2.2 km between nodes 2 and 3
     crossing_file = tmp_path / "ferry_crossing.osm"
-    crossing_file.write_text("""<?xml version="1.0" encoding="UTF-8"?>
-<osm version="0.6">
-<node id="1" version="1" lat="0.0" lon="0.0"/>
-<node id="2" version="1" lat="0.0" lon="0.01"/>
-<node id="3" version="1" lat="0.0" lon="0.03"/>
-<node id="4" version="1" lat="0.0" lon="0.04"/>
-<way id="1" version="1">
-<nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/>
-</way>
-<way id="2" version="1">
-<nd ref="2"/><nd ref="3"/><tag k="route" v="ferry"/>
-</way>
-<way id="3" version="1">
-<nd ref="3"/><nd ref="4"/><tag k="highway" v="primary"/>
-</way>
-</osm>""")
+    _write_osm(
+        crossing_file,
+        {1: (0.0, 0.0), 2: (0.0, 0.01), 3: (0.0, 0.03), 4: (0.0, 0.04)},
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (2, [2, 3], {"route": "ferry"}),
+            (3, [3, 4], {"highway": "primary"}),
+        ],
+    )
 
     network = GeoGraph.load_from_osm(crossing_file, classes=classes)
 
@@ -405,24 +394,22 @@ def test_the_edge_of_a_ferry_is_as_long_as_its_drawing_between_two_road_nodes(
     # ferry runs from node 3 to node 4, each 1.1 km from its road. All the
     # nodes are on one line.
     crossing_file = tmp_path / "ferry_off_the_roads.osm"
-    crossing_file.write_text("""<?xml version="1.0" encoding="UTF-8"?>
-<osm version="0.6">
-<node id="1" version="1" lat="0.0" lon="0.0"/>
-<node id="2" version="1" lat="0.0" lon="0.01"/>
-<node id="3" version="1" lat="0.0" lon="0.02"/>
-<node id="4" version="1" lat="0.0" lon="0.03"/>
-<node id="5" version="1" lat="0.0" lon="0.04"/>
-<node id="6" version="1" lat="0.0" lon="0.05"/>
-<way id="1" version="1">
-<nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/>
-</way>
-<way id="2" version="1">
-<nd ref="3"/><nd ref="4"/><tag k="route" v="ferry"/>
-</way>
-<way id="3" version="1">
-<nd ref="5"/><nd ref="6"/><tag k="highway" v="primary"/>
-</way>
-</osm>""")
+    _write_osm(
+        crossing_file,
+        {
+            1: (0.0, 0.0),
+            2: (0.0, 0.01),
+            3: (0.0, 0.02),
+            4: (0.0, 0.03),
+            5: (0.0, 0.04),
+            6: (0.0, 0.05),
+        },
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (2, [3, 4], {"route": "ferry"}),
+            (3, [5, 6], {"highway": "primary"}),
+        ],
+    )
 
     network = GeoGraph.load_from_osm(crossing_file)
 
@@ -440,53 +427,44 @@ def test_the_edge_of_a_ferry_is_as_long_as_its_drawing_between_two_road_nodes(
     assert ferry_km == {(2, 5): from_2_to_5, (5, 2): from_2_to_5}
 
 
-def test_classes_of_roads_and_of_railway_lines_together_are_refused(osm_file):
-    with pytest.raises(ValueError, match="build_geograph"):
-        GeoGraph.load_from_osm(osm_file, classes=["primary", "rail_main"])
-
-
-def test_classes_of_ferries_alone_are_refused(osm_file):
-    # A ferry joins two road nodes, so a load of ferries alone keeps no way
-    with pytest.raises(ValueError, match="vehicle ferries"):
-        GeoGraph.load_from_osm(osm_file, classes=["ferry"])
-
-
-@pytest.mark.parametrize("lazy", [False, True])
-def test_a_misspelt_class_is_refused_at_the_call_with_the_closest_name(
-    osm_file, lazy
+# `residental` is a typing mistake for `residential`, and `suez` is a class of the
+# sea lanes of Eurostat: no way of OpenStreetMap has it. A ferry joins two road
+# nodes, so a load of ferries alone keeps no way. The load knows the tag keys of
+# its classes.
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        ({"classes": ["primary", "rail_main"]}, "build_geograph"),
+        ({"classes": ["ferry"]}, "vehicle ferries"),
+        ({"classes": ["primary", "residental"]}, "did you mean 'residential'"),
+        (
+            {"classes": ["primary", "residental"], "lazy": True},
+            "did you mean 'residential'",
+        ),
+        ({"classes": []}, "classes is empty"),
+        ({"classes": ["suez"]}, "edge modes"),
+        ({"classes": ["primary"], "tag_keys": ("highway",)}, "tag_keys"),
+        (
+            {"classes": ["primary"], "select": select_main_roads},
+            "classes or select",
+        ),
+    ],
+    ids=[
+        "roads and railway lines",
+        "ferries alone",
+        "a misspelt class",
+        "a misspelt class, lazy",
+        "no class",
+        "a class of the sea lanes",
+        "tag keys without select",
+        "classes and select",
+    ],
+)
+def test_a_wrong_classes_or_tag_keys_is_refused_at_the_call(
+    osm_file, arguments, message
 ):
-    # `residental` is a typing mistake for `residential`
-    with pytest.raises(ValueError, match="did you mean 'residential'"):
-        GeoGraph.load_from_osm(
-            osm_file, classes=["primary", "residental"], lazy=lazy
-        )
-
-
-def test_an_empty_list_of_classes_is_refused(osm_file):
-    with pytest.raises(ValueError, match="classes is empty"):
-        GeoGraph.load_from_osm(osm_file, classes=[])
-
-
-def test_a_class_of_a_sea_lane_is_refused(osm_file):
-    # `suez` is a class of the sea lanes of Eurostat: no way of OpenStreetMap
-    # has it
-    with pytest.raises(ValueError, match="edge modes"):
-        GeoGraph.load_from_osm(osm_file, classes=["suez"])
-
-
-def test_tag_keys_without_select_are_refused(osm_file):
-    # The load knows the tag keys of its classes
-    with pytest.raises(ValueError, match="tag_keys"):
-        GeoGraph.load_from_osm(
-            osm_file, classes=["primary"], tag_keys=("highway",)
-        )
-
-
-def test_classes_and_select_together_are_refused(osm_file):
-    with pytest.raises(ValueError, match="classes or select"):
-        GeoGraph.load_from_osm(
-            osm_file, classes=["primary"], select=select_main_roads
-        )
+    with pytest.raises(ValueError, match=message):
+        GeoGraph.load_from_osm(osm_file, **arguments)
 
 
 def test_the_load_logs_the_classes_that_have_no_edge(osm_file, caplog):
