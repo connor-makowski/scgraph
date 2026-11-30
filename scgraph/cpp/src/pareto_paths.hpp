@@ -1,7 +1,6 @@
 #pragma once
 #include <cstdint>
 #include <span>
-#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -71,8 +70,9 @@
 //      are found.
 //   5. Otherwise, extend the label along each edge of its node, in the order of the edge
 //      ids. Drop a new label at once with the rules of step 3. Put the others in the queue.
-//      Stop with label_limit_error when the search has made more than max_search_labels
-//      labels.
+//      When the search has made more than max_search_labels labels, it stops before it
+//      takes the next label. It then returns the first key of this next label, beside the
+//      paths found so far.
 //   6. When the queue is empty, rebuild each path from the predecessors of its label.
 //   Example: the run from node 0 to node 3, with (hours, euros).
 //     round label taken           keys       result
@@ -110,13 +110,24 @@
 //   - The Pareto paths reach the destination in the order of their totals, because the
 //     lower bound of a destination node is 0. So max_paths keeps the paths with the
 //     smallest totals of the first metric.
+//   - A search that stops at max_search_labels. The search stops between two labels, so
+//     every pending label is in the queue, and the next label has the smallest first key.
+//     A Pareto path that the search has not found continues a pending label, or has the
+//     totals of a path that continues one. Its first total is not below the first key of
+//     that label. So the paths found hold every Pareto path whose first total is below the
+//     first key of the next label, as a run to the end does.
+//     Example: with max_search_labels = 6, the search has made 7 labels after round 5. It
+//     stops before round 6 and returns A. The next label is at node 3, with the keys
+//     (6, 6). So the result holds every Pareto path of less than 6 hours.
 //
 // THE TOLERANCE
 //   With a dominance_tolerance above 0, a label is also dropped when a Pareto path found
 //   so far has in each metric a total at most (1 + dominance_tolerance) times the key of
 //   the label. Each Pareto path then has a returned path within 1 + dominance_tolerance of
 //   it in every metric. The tolerance is applied against the returned paths only, never
-//   between two labels of a node, so its error does not grow along a path.
+//   between two labels of a node, so its error does not grow along a path. A search that
+//   stops at max_search_labels keeps this promise for each Pareto path whose first total
+//   is below the first key of the next label.
 //   Example: in round 5, the label (3, 3) with the keys (6, 6) is tested against A (1, 10).
 //   With a dominance_tolerance of 0.5, A has 10 euros, above 1.5 * 6 = 9 euros, so the
 //   label stays and B is returned. With a dominance_tolerance of 1, 10 euros is not above
@@ -132,7 +143,8 @@
 //   totals keeps many labels at its inner nodes. On a network of roads and of other edge
 //   modes, each road node keeps the labels of many combinations of edge modes, and a path
 //   across a continent makes tens of millions of labels. max_search_labels bounds this
-//   memory.
+//   memory. The search can pass this limit by the edges of one node, because it checks
+//   the limit before it takes a label.
 //
 // THE SOURCES
 //   The search is the label-setting algorithm of E. Q. V. Martins, "On a multicriteria
@@ -158,21 +170,17 @@
 // One Pareto path: the ids of its nodes, from the origin, and its total in each metric
 using ParetoPath = std::pair<std::vector<int32_t>, std::vector<double>>;
 
-// Thrown when the search makes more than max_search_labels labels. The binding raises it
-// as a MemoryError, with its message.
-struct label_limit_error : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
-
-// max_paths is the largest count of paths to return, and max_search_labels the largest
-// count of labels that the search makes; 0 means no limit for each. The caller checks
+// Returns the Pareto paths found, and first_key_at_stop: the first key of the next label
+// when the search stopped at max_search_labels, or infinity when it did not stop there.
+// max_paths is the largest count of paths to return, and the search stops when it has
+// made more than max_search_labels labels; 0 means no limit for each. The caller checks
 // max_paths, dominance_tolerance and max_search_labels. Throws std::invalid_argument for
 // fewer than two metrics, for an array of a wrong length or with a wrong value, and for an
 // origin or a destination that is not a node.
-std::vector<ParetoPath> find_pareto_paths(std::span<const int32_t> node_first_edge_ids,
-                                          std::span<const int32_t> edge_destination_node_ids,
-                                          const std::vector<std::span<const double>>& weights_of_metrics,
-                                          const std::vector<int64_t>& origin_node_ids,
-                                          const std::vector<int64_t>& destination_node_ids,
-                                          int64_t max_paths, double dominance_tolerance,
-                                          int64_t max_search_labels);
+std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int32_t> node_first_edge_ids,
+                                                             std::span<const int32_t> edge_destination_node_ids,
+                                                             const std::vector<std::span<const double>>& weights_of_metrics,
+                                                             const std::vector<int64_t>& origin_node_ids,
+                                                             const std::vector<int64_t>& destination_node_ids,
+                                                             int64_t max_paths, double dominance_tolerance,
+                                                             int64_t max_search_labels);

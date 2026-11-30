@@ -31,7 +31,7 @@ def find_pareto_paths(
     max_paths: int,
     dominance_tolerance: float,
     max_search_labels: int,
-) -> list[tuple[list[int], list[float]]]:
+) -> tuple[list[tuple[list[int], list[float]]], float]:
     """
     Return every Pareto path from a node of `origin_node_ids` to a node of
     `destination_node_ids`: every path that no other path dominates. A path
@@ -52,12 +52,17 @@ def find_pareto_paths(
         dominance_tolerance: A path is not returned when a returned path has,
             in every metric, a total at most `1 + dominance_tolerance` times its
             own.
-        max_search_labels: The largest count of labels that the search makes, 0
-            for no limit. A label is a path from an origin node to one node.
+        max_search_labels: The search stops before it takes its next label when
+            it has made more than `max_search_labels` labels, 0 for no limit. A
+            label is a path from an origin node to one node.
 
     Returns:
-        One pair (node ids of the path, total of each metric) for each Pareto
-        path, sorted by the total of the first metric, then of the next ones.
+        The paths and `first_key_at_stop`. The paths are one pair (node ids of
+        the path, total of each metric) for each Pareto path found, sorted by
+        the total of the first metric, then of the next ones.
+        `first_key_at_stop` is the first key of the next label when the search
+        stopped at `max_search_labels`, and infinity otherwise. The paths then
+        hold every Pareto path whose first total is below it.
 
     The caller checks `max_paths`, `dominance_tolerance` and
     `max_search_labels`.
@@ -65,7 +70,6 @@ def find_pareto_paths(
     Raises:
         ValueError: There are fewer than two metrics, an array has a wrong
             length or a wrong value, or a node id is not a node.
-        MemoryError: The search made more than `max_search_labels` labels.
     """
     node_count = len(node_first_edge_ids) - 1
     edge_count = len(edge_destination_node_ids)
@@ -117,8 +121,6 @@ def find_pareto_paths(
             queue.append((key, len(label_node_ids), zero_totals))
             label_node_ids.append(node_id)
             label_predecessor_ids.append(-1)
-            if len(label_node_ids) > label_limit:
-                raise MemoryError(_get_label_limit_message(max_search_labels))
     heapify(queue)
 
     # 3. to 5. Take the smallest key, make the label permanent, extend it
@@ -129,7 +131,13 @@ def find_pareto_paths(
     # The last totals of the permanent labels of each node, by node id
     permanent_totals = {}
     found_label_ids, found_totals, paths = [], [], []
+    first_key_at_stop = inf
     while queue:
+        # The stop of step 5, between two labels: every pending label is in the
+        # queue
+        if len(label_node_ids) > label_limit:
+            first_key_at_stop = queue[0][0][0]
+            break
         key, label_id, totals = heappop(queue)
         node_id = label_node_ids[label_id]
         node_totals = permanent_totals.get(node_id)
@@ -180,8 +188,6 @@ def find_pareto_paths(
             heappush(queue, (next_key, len(label_node_ids), next_totals))
             label_node_ids.append(next_node_id)
             label_predecessor_ids.append(label_id)
-            if len(label_node_ids) > label_limit:
-                raise MemoryError(_get_label_limit_message(max_search_labels))
 
     # 6. The node ids of each path, from its predecessor labels
     for label_id, (path, _) in zip(found_label_ids, paths):
@@ -189,7 +195,7 @@ def find_pareto_paths(
             path.append(label_node_ids[label_id])
             label_id = label_predecessor_ids[label_id]
         path.reverse()
-    return paths
+    return paths, first_key_at_stop
 
 
 def _is_dominated(
@@ -266,11 +272,3 @@ def _check_arguments(
         raise ValueError("edge to a missing node")
     if not all(0 <= node_id < node_count for node_id in node_ids):
         raise ValueError("an origin or a destination id is not a node")
-
-
-def _get_label_limit_message(max_search_labels: int) -> str:
-    # The message of the C++ kernel
-    return (
-        "the search made more than"
-        f" max_search_labels={max_search_labels} labels"
-    )

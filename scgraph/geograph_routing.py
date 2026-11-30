@@ -21,7 +21,7 @@ import warnings
 import types
 from array import array
 from functools import partial
-from math import isfinite
+from math import inf, isfinite
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
 from scgraph.errors import PathNotFoundError
@@ -1140,7 +1140,7 @@ class GeoGraphRouting:
         *,
         max_paths: int | None = None,
         dominance_tolerance: float = 0.0,
-        max_search_labels: int | None = 10_000_000,
+        max_search_labels: int | None = 30_000_000,
         output_units: str = "km",
         off_graph_circuity: float = 1,
         snap_to_node_modes: list[str] | None = None,
@@ -1161,7 +1161,7 @@ class GeoGraphRouting:
             - Of several paths with the same totals in the metrics of `metrics`, one is returned
             - Each query point snaps to its closest node. When the straight line between the two points is not longer than the line from a point to its node, the result is this straight line alone, as in `get_shortest_path`
             - The search keeps several paths at each node, so it takes longer than `get_shortest_path` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the path. `max_paths` and `dominance_tolerance` bound a large front. `max_search_labels` bounds the memory of the search
-            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes. A path across a continent can then need more labels than `max_search_labels`. For such a path, load the network without the node mode `road`, or give `max_paths`. A `dominance_tolerance` is not enough for such a path
+            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes. A path across a continent can then need more labels than `max_search_labels`. The search then returns the Pareto paths with the smallest totals of the first metric, and warns. For every Pareto path of such a route, load the network without the node mode `road`. A `dominance_tolerance` is not enough for such a route
             - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*
 
         Required Arguments:
@@ -1190,8 +1190,10 @@ class GeoGraphRouting:
             - Note: EG: With 0.01, a path is left out when a returned path is within 1 % of it in every metric
         - `max_search_labels`
             - Type: int | None
-            - What: The largest count of labels that the search makes, 1 or more. A label is a path from the origin to one node, which the search keeps while no other path to this node is better on every metric. More labels than `max_search_labels` raise a MemoryError, with a note that says what to do
-            - Default: 10,000,000. With two metrics, the search then needs about 0.5 GB of memory with the C++ extension, and about 2 GB in pure Python. None sets no limit
+            - What: The count of labels at which the search stops, 1 or more. A label is a path from the origin to one node, which the search keeps while no other path to this node is better on every metric
+            - Default: 30,000,000. None sets no limit
+            - Note: A search that stops returns the Pareto paths that it found, and warns. These paths are every Pareto path below a total of the first metric of `metrics`, which the warning gives. A search that stops before it finds a path raises a MemoryError
+            - Note: With two metrics, one million labels take about 40 MB of memory with the C++ extension, and about 150 MB in pure Python. The default is sized for the C++ extension: its 30 million labels take about 1.2 GB with it, and about 4.5 GB in pure Python
         - `output_units`
             - Type: str
             - What: The units of `length`, as in `get_shortest_path`
@@ -1225,7 +1227,7 @@ class GeoGraphRouting:
 
         - `ValueError`: An argument is wrong. The message names it
         - `PathNotFoundError`: No path joins the two points with edges that are open in every metric of `metrics`
-        - `MemoryError`: The search made more than `max_search_labels` labels
+        - `MemoryError`: The search made more than `max_search_labels` labels before it found a path
         """
         self._check_pareto_arguments(
             metrics, max_paths, dominance_tolerance, max_search_labels
@@ -1261,25 +1263,42 @@ class GeoGraphRouting:
             node_first_edge_ids, edge_destination_node_ids, _ = (
                 self._read_edge_arrays()
             )
-            try:
-                found_paths = find_pareto_paths(
-                    node_first_edge_ids,
-                    edge_destination_node_ids,
-                    [self._read_metric_weights(metric) for metric in metrics],
-                    sorted(origin_node_distances),
-                    sorted(destination_node_distances),
-                    max_paths=max_paths or 0,
-                    dominance_tolerance=dominance_tolerance,
-                    max_search_labels=max_search_labels or 0,
-                )
-            except MemoryError as error:
-                error.add_note(
-                    "A label is a path from the origin to one node that the "
-                    "search keeps. Load the network with fewer node modes, give "
-                    "max_paths, or give a larger max_search_labels."
-                )
-                raise
+            found_paths, first_key_at_stop = find_pareto_paths(
+                node_first_edge_ids,
+                edge_destination_node_ids,
+                [self._read_metric_weights(metric) for metric in metrics],
+                sorted(origin_node_distances),
+                sorted(destination_node_distances),
+                max_paths=max_paths or 0,
+                dominance_tolerance=dominance_tolerance,
+                max_search_labels=max_search_labels or 0,
+            )
             paths = [path for path, _ in found_paths]
+            # The search stopped at max_search_labels: the paths found are the
+            # Pareto paths whose first total is below first_key_at_stop
+            if first_key_at_stop < inf:
+                if not paths:
+                    error = MemoryError(
+                        "The search made more than max_search_labels="
+                        f"{max_search_labels} labels before it found a path."
+                    )
+                    error.add_note(
+                        "A label is a path from the origin to one node that the "
+                        "search keeps. Give a larger max_search_labels, or load "
+                        "the network with fewer node modes."
+                    )
+                    raise error
+                warnings.warn(
+                    "The search stopped at max_search_labels="
+                    f"{max_search_labels} labels. The {len(paths)} path(s) "
+                    "returned are every Pareto path whose total of "
+                    f"{metrics[0]!r} along its edges is below "
+                    f"{first_key_at_stop:g}. Paths above it may be missing. "
+                    "For every Pareto path, give a larger max_search_labels, "
+                    "or load the network with fewer node modes. For the first "
+                    "Pareto paths only, give max_paths.",
+                    stacklevel=2,
+                )
             if not paths:
                 raise PathNotFoundError(
                     "No route joins the two points with edges that are open in "

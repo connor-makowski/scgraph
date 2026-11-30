@@ -90,18 +90,27 @@ def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
     assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
 
 
-def test_max_search_labels_stops_a_search_that_makes_more_labels():
-    # The search of the example makes 7 labels
-    geograph = _example_geograph()
+def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths():
+    # The search of the example makes 7 labels: 6 after round 2, 7 after round 5
+    # of the run in scgraph/cpp/src/pareto_paths.hpp. With a limit of 6 labels,
+    # it stops before it takes the label of B, whose first key is 6 hours.
+    with pytest.warns(UserWarning, match=r"along its edges is below 6\."):
+        results = _example_geograph().get_pareto_paths(
+            ORIGIN,
+            DESTINATION,
+            ["hours", "euros"],
+            max_search_labels=6,
+            output_path=True,
+        )
 
-    results = geograph.get_pareto_paths(
-        ORIGIN, DESTINATION, ["hours", "euros"], max_search_labels=7
-    )
+    assert _paths_and_totals(results) == [([0, 1, 3], 1, 10)]
 
-    assert len(results) == 3
-    with pytest.raises(MemoryError, match="max_search_labels=6"):
-        geograph.get_pareto_paths(
-            ORIGIN, DESTINATION, ["hours", "euros"], max_search_labels=6
+
+def test_a_search_stopped_before_its_first_path_raises_a_memory_error():
+    # With a limit of 5 labels, the search stops before round 3, which finds A
+    with pytest.raises(MemoryError, match="max_search_labels=5"):
+        _example_geograph().get_pareto_paths(
+            ORIGIN, DESTINATION, ["hours", "euros"], max_search_labels=5
         )
 
 
@@ -187,11 +196,15 @@ def test_both_builds_return_the_same_pareto_paths(us_freeway):
         "max_search_labels": 0,
     }
 
-    python_paths = find_pareto_paths(*arguments, **limits)
-    cpp_paths = [
-        (path, totals)
-        for path, totals in find_pareto_paths_in_cpp(*arguments, **limits)
-    ]
+    python_paths, python_first_key_at_stop = find_pareto_paths(
+        *arguments, **limits
+    )
+    cpp_paths, cpp_first_key_at_stop = find_pareto_paths_in_cpp(
+        *arguments, **limits
+    )
 
     assert len(python_paths) > 2
-    assert cpp_paths == python_paths
+    assert (cpp_paths, cpp_first_key_at_stop) == (
+        python_paths,
+        python_first_key_at_stop,
+    )

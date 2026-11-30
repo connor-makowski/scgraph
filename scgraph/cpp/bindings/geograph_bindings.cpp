@@ -251,23 +251,16 @@ void bind_geograph(nb::module_& m) {
                                   int64_t max_search_labels) {
         std::vector<std::span<const double>> weights;
         for (const auto& metric : weights_of_metrics) weights.emplace_back(metric.data(), metric.shape(0));
-        std::vector<ParetoPath> paths;
-        try {
-            // The search reads the arrays only: other Python threads may run
-            nb::gil_scoped_release release;
-            paths = find_pareto_paths({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
-                                      {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)}, weights,
-                                      origin_node_ids, destination_node_ids, max_paths, dominance_tolerance, max_search_labels);
-        } catch (const label_limit_error& error) {
-            // A MemoryError of Python, as the pure-Python kernel raises
-            PyErr_SetString(PyExc_MemoryError, error.what());
-            throw nb::python_error();
-        }
-        return paths;
+        // The search reads the arrays only: other Python threads may run
+        nb::gil_scoped_release release;
+        return find_pareto_paths({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
+                                 {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)}, weights,
+                                 origin_node_ids, destination_node_ids, max_paths, dominance_tolerance, max_search_labels);
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
        nb::arg("origin_node_ids"), nb::arg("destination_node_ids"), nb::kw_only(), nb::arg("max_paths"), nb::arg("dominance_tolerance"),
        nb::arg("max_search_labels"),
-       "Every Pareto path between two sets of nodes, as a list of (node ids, total of each metric); explained in "
+       "Every Pareto path between two sets of nodes, as a list of (node ids, total of each metric), and the first key "
+       "of the next label when the search stopped at max_search_labels (else infinity); explained in "
        "scgraph/cpp/src/pareto_paths.hpp, same result as scgraph.helpers.pareto_paths.find_pareto_paths");
 
     m.def("shape_path", &shape_path<double>, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("edge_first_shape_point_ids"),

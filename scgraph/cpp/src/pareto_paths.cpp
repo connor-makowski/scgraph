@@ -6,7 +6,6 @@
 #include <limits>
 #include <queue>
 #include <stdexcept>
-#include <string>
 
 namespace {
 
@@ -65,12 +64,13 @@ void find_lower_bounds(const std::vector<int64_t>& destination_node_ids, std::sp
 
 }  // namespace
 
-std::vector<ParetoPath> find_pareto_paths(std::span<const int32_t> node_first_edge_ids,
-                                          std::span<const int32_t> edge_destination_node_ids,
-                                          const std::vector<std::span<const double>>& weights_of_metrics,
-                                          const std::vector<int64_t>& origin_node_ids,
-                                          const std::vector<int64_t>& destination_node_ids,
-                                          int64_t max_paths, double dominance_tolerance, int64_t max_search_labels) {
+std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int32_t> node_first_edge_ids,
+                                                             std::span<const int32_t> edge_destination_node_ids,
+                                                             const std::vector<std::span<const double>>& weights_of_metrics,
+                                                             const std::vector<int64_t>& origin_node_ids,
+                                                             const std::vector<int64_t>& destination_node_ids,
+                                                             int64_t max_paths, double dominance_tolerance,
+                                                             int64_t max_search_labels) {
     const int64_t node_count = (int64_t)node_first_edge_ids.size() - 1;
     const size_t edge_count = edge_destination_node_ids.size();
     const size_t metric_count = weights_of_metrics.size();
@@ -145,9 +145,6 @@ std::vector<ParetoPath> find_pareto_paths(std::span<const int32_t> node_first_ed
         label_predecessor_ids.push_back(predecessor_id);
         label_totals.insert(label_totals.end(), totals, totals + metric_count);
         queue.push((int64_t)label_node_ids.size() - 1);
-        if (max_search_labels > 0 && (int64_t)label_node_ids.size() > max_search_labels) {
-            throw label_limit_error("the search made more than max_search_labels=" + std::to_string(max_search_labels) + " labels");
-        }
     };
 
     // 2. One label at each origin node, with zero totals
@@ -169,8 +166,14 @@ std::vector<ParetoPath> find_pareto_paths(std::span<const int32_t> node_first_ed
     std::vector<double> found_totals;
     std::vector<int64_t> found_label_ids;
     std::vector<double> totals(metric_count), keys(metric_count), next_totals(metric_count), next_keys(metric_count);
+    double first_key_at_stop = INFINITE;
     while (!queue.empty()) {
         const int64_t label_id = queue.top();
+        // The stop of step 5, between two labels: every pending label is in the queue
+        if (max_search_labels > 0 && (int64_t)label_node_ids.size() > max_search_labels) {
+            first_key_at_stop = label_totals[label_id * metric_count] + lower_bounds[label_node_ids[label_id] * metric_count];
+            break;
+        }
         queue.pop();
         const int32_t node_id = label_node_ids[label_id];
         for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
@@ -212,5 +215,5 @@ std::vector<ParetoPath> find_pareto_paths(std::span<const int32_t> node_first_ed
         std::reverse(path.first.begin(), path.first.end());
         paths.push_back(std::move(path));
     }
-    return paths;
+    return {std::move(paths), first_key_at_stop};
 }
