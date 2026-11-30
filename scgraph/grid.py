@@ -624,10 +624,16 @@ class GridGraph:
             - Type: list
             - What: A list of dictionaries with keys 'x' and 'y' in the order they are visited
         """
-        return [
-            self.format_coordinate({"x": x, "y": y}, output_coordinate_path)
-            for x, y in map(self.get_x_y, path)
-        ]
+        # One loop for the whole path, without a call for each cell: on a small
+        # grid, a call for each cell makes a whole query measurably slower.
+        x_y_path = [self.get_x_y(node_id) for node_id in path]
+        if output_coordinate_path == "list_of_tuples":
+            return x_y_path
+        elif output_coordinate_path == "list_of_lists":
+            return [[x, y] for x, y in x_y_path]
+        elif output_coordinate_path == "list_of_dicts":
+            return [{"x": x, "y": y} for x, y in x_y_path]
+        raise ValueError("Invalid output_coordinate_path format")
 
     def export_object(
         self, filename: str = "", include_blocks: bool = False
