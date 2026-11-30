@@ -17,7 +17,7 @@ WORDS
   that the edge goes to. An array "by edge id" has one value for each edge, at its id.
 - A "class" is the category of an edge, such as `motorway`. Each class has an
   "edge mode", such as `road`. A "class id" is the position of a class in
-  `GeoGraph.classes`, and the class id 255 means "no class".
+  `GeoGraph.class_table`, and the class id 255 means "no class".
 - A "weight per km" is the weight of 1 km of an edge.
 - A "hub" is a node whose node mode has a weight in `weight_at_hub`, such as a port.
 - An "off-graph leg" is the straight line between a query point and its node.
@@ -165,8 +165,8 @@ def resolve_weights_per_km(
     class_weight_per_km: dict | None,
     weight_at_hub: dict | None,
     off_graph_weight_per_km: float | None,
-    classes: list[dict],
-    node_modes: list[dict],
+    class_table: list[dict],
+    node_mode_table: list[dict],
     edge_class_ids: array | memoryview,
 ) -> tuple[array, array, float]:
     """Return the arrays that the kernel `compute_weights_from_km` reads, from the
@@ -176,8 +176,8 @@ def resolve_weights_per_km(
     its edge mode in `weight_per_km` (see the example of the module docstring).
 
     Args:
-        classes: The row `{"name", "edge_mode"}` of each class (`GeoGraph.classes`).
-        node_modes: The row of each node mode (`GeoGraph.node_modes`).
+        class_table: The row `{"name", "edge_mode"}` of each class (`GeoGraph.class_table`).
+        node_mode_table: The row of each node mode (`GeoGraph.node_mode_table`).
         edge_class_ids: The class id of each edge, by edge id.
 
     Returns:
@@ -195,9 +195,9 @@ def resolve_weights_per_km(
     class_id_count = NO_CLASS_ID + 1
     class_weight_per_km = class_weight_per_km or {}
     edge_modes = sorted(
-        {class_row["edge_mode"] for class_row in classes} - {None}
+        {class_row["edge_mode"] for class_row in class_table} - {None}
     )
-    class_names = [class_row["name"] for class_row in classes]
+    class_names = [class_row["name"] for class_row in class_table]
     for class_name in class_weight_per_km:
         if class_name not in class_names:
             raise ValueError(
@@ -205,7 +205,7 @@ def resolve_weights_per_km(
                 "class of this geograph: `classes` gives its classes"
             )
     if isinstance(weight_per_km, dict):
-        if not classes:
+        if not class_table:
             raise ValueError(
                 "weight_per_km must be a number: this geograph has no classes"
             )
@@ -239,7 +239,7 @@ def resolve_weights_per_km(
             "weight_per_km gives no weight for the edge mode None of the edges "
             "without a class: give the key None"
         )
-    for class_id, class_row in enumerate(classes):
+    for class_id, class_row in enumerate(class_table):
         class_name, edge_mode = class_row["name"], class_row["edge_mode"]
         if class_name in class_weight_per_km:
             weight = class_weight_per_km[class_name]
@@ -257,14 +257,14 @@ def resolve_weights_per_km(
         class_weights_per_km[class_id] = inf if weight is None else weight
 
     node_mode_names = list_node_mode_names(
-        node_modes, weight_at_hub or (), "weight_at_hub"
+        node_mode_table, weight_at_hub or (), "weight_at_hub"
     )
-    hub_weights = array("d", bytes(8 * len(node_modes) * class_id_count))
+    hub_weights = array("d", bytes(8 * len(node_mode_table) * class_id_count))
     for hub_mode, weights_of_hub in (weight_at_hub or {}).items():
         _refuse_unknown_edge_modes(
             weights_of_hub, f"weight_at_hub[{hub_mode!r}]", edge_modes
         )
-        for class_id, class_row in enumerate(classes):
+        for class_id, class_row in enumerate(class_table):
             edge_mode = class_row["edge_mode"]
             if edge_mode not in weights_of_hub:
                 continue

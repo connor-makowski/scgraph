@@ -201,7 +201,7 @@ def test_a_road_distance_is_not_met_by_a_sea_route(tmp_path):
         graph=[{2: 1.0}, {3: 1.0}, {0: 1.0, 3: ROAD_KM}, {1: 1.0, 2: ROAD_KM}],
         nodes=[list(WEST_TOWN), list(EAST_TOWN), [0.01, 0], [0.01, 1]],
         node_mode_ids=[0, 0, 1, 1],
-        node_modes=[{"name": "road"}, {"name": "sea"}],
+        node_mode_table=[{"name": "road"}, {"name": "sea"}],
     ).save_as_scgraph(file)
 
     result = validate_network(
@@ -323,7 +323,7 @@ def hub_network(folder, without=None):
             node_mode_ids=[
                 node_mode_names.index(mode) for mode, _ in HUB_NODES.values()
             ],
-            node_modes=[{"name": name} for name in node_mode_names],
+            node_mode_table=[{"name": name} for name in node_mode_names],
         ),
         folder,
     )

@@ -46,7 +46,7 @@ from scgraph.coordinates import COORDINATE_DTYPES, get_units_per_degree
 from scgraph.helpers.hilbert import NODE_ORDER
 from scgraph.node_modes import (
     build_node_mode_ids,
-    get_default_node_modes,
+    get_default_node_mode_table,
     list_node_mode_names,
 )
 from scgraph.array_checks import is_sorted
@@ -145,10 +145,10 @@ RESERVED_METADATA_KEYS = frozenset(
 def build_header_metadata(
     build_metadata: dict,
     *,
-    node_modes: list[dict],
+    node_mode_table: list[dict],
     node_mode_ids: bytes | array | memoryview,
-    metrics: list[dict] | None = None,
-    classes: list[dict] | None = None,
+    metric_table: list[dict] | None = None,
+    class_table: list[dict] | None = None,
 ) -> dict:
     """Return the metadata that `write` takes, for a network whose nodes are in the
     order of a network file: by node mode, then along a Hilbert curve
@@ -157,18 +157,18 @@ def build_header_metadata(
     Args:
         build_metadata: What built the network: the pipeline, the sources and the
             software (docstring of `scgraph.pipelines`).
-        node_modes: The rows of the node modes: one dict for each node mode, with
+        node_mode_table: The rows of the node modes: one dict for each node mode, with
             its `name` and, if a source gave the node ids of the node mode, the name
             of that `source`.
         node_mode_ids: The node mode id of each node: the position of its row in
-            `node_modes`. The ids must not decrease. The header gives the count of
+            `node_mode_table`. The ids must not decrease. The header gives the count of
             the nodes of each node mode, and not these ids.
-        metrics: The info of each metric of the network, `length` first: the `name`
+        metric_table: The info of each metric of the network, `length` first: the `name`
             of the metric, its `units` and its `description`. The info of a metric
             other than `length` also has `off_graph_weight_per_km`: the weight of
             1 km of an off-graph leg, the straight line between a query point and
             its node. The default, None, is the info of lengths in km.
-        classes: One row for each class, for a network with `edge_class_ids`. A row
+        class_table: One row for each class, for a network with `edge_class_ids`. A row
             gives the `name` of the class and the `edge_mode` of its edges.
 
     Returns:
@@ -186,21 +186,21 @@ def build_header_metadata(
         )
     # A node mode cites the source of its node ids by name
     names = {source.get("name") for source in build_metadata.get("sources", [])}
-    for mode in node_modes:
+    for mode in node_mode_table:
         if "source" in mode and mode["source"] not in names:
             raise ValueError(
                 f"Node mode {mode} names no source: pass metadata with a source of "
                 f"that name in its 'sources'"
             )
     node_mode_ids = bytes(node_mode_ids)
-    node_counts = [node_mode_ids.count(i) for i in range(len(node_modes))]
+    node_counts = [node_mode_ids.count(i) for i in range(len(node_mode_table))]
     if sum(node_counts) != len(node_mode_ids) or not is_sorted(node_mode_ids):
         raise ValueError(
-            "node_mode_ids must give each node a row of node_modes, and the nodes "
+            "node_mode_ids must give each node a row of node_mode_table, and the nodes "
             "must be sorted by node mode"
         )
-    if metrics is None:
-        metrics = [
+    if metric_table is None:
+        metric_table = [
             {
                 "name": "length",
                 "units": "km",
@@ -209,18 +209,18 @@ def build_header_metadata(
         ]
     return {
         "crs": CRS,
-        "metrics": metrics,
+        "metrics": metric_table,
         **(
             {
                 "node_modes": [
                     {**row, "node_count": node_count}
-                    for row, node_count in zip(node_modes, node_counts)
+                    for row, node_count in zip(node_mode_table, node_counts)
                 ]
             }
-            if node_modes != get_default_node_modes()
+            if node_mode_table != get_default_node_mode_table()
             else {}
         ),
-        **({"classes": classes} if classes is not None else {}),
+        **({"classes": class_table} if class_table is not None else {}),
         "node_order": NODE_ORDER,
         **build_metadata,
     }
@@ -502,7 +502,8 @@ def _read(filename, file, mapped, node_modes):
     is_node_mode_kept = None
     if node_modes is not None:
         node_mode_names = list_node_mode_names(
-            header["metadata"].get("node_modes") or get_default_node_modes(),
+            header["metadata"].get("node_modes")
+            or get_default_node_mode_table(),
             node_modes,
             f"{filename}: node_modes",
         )
@@ -653,14 +654,16 @@ def _check(filename, arrays, metadata, should_check_values=True):
             f"{key} must be {value!r}, not {metadata.get(key)!r}",
         )
     # Each metric has its info in the header and one array of weights
-    metrics = metadata["metrics"]
+    metric_table = metadata["metrics"]
     require(
-        metrics and metrics[0]["name"] == "length" and "units" in metrics[0],
+        metric_table
+        and metric_table[0]["name"] == "length"
+        and "units" in metric_table[0],
         "the first metric must be length, with its units",
     )
     weights_array_names = sorted(filter(_is_weights_array, arrays))
     require(
-        sorted(f"metric_{row['name']}" for row in metrics)
+        sorted(f"metric_{row['name']}" for row in metric_table)
         == weights_array_names,
         "one array of weights per metric expected",
     )
@@ -669,7 +672,7 @@ def _check(filename, arrays, metadata, should_check_values=True):
         "one weight per edge expected",
     )
     require(
-        all("off_graph_weight_per_km" in row for row in metrics[1:]),
+        all("off_graph_weight_per_km" in row for row in metric_table[1:]),
         "a metric other than length must give off_graph_weight_per_km",
     )
     if should_check_values:
@@ -718,27 +721,28 @@ def _check(filename, arrays, metadata, should_check_values=True):
         "one node id per node expected",
     )
     # The nodes of each node mode are a range of node ids (module docstring)
-    node_modes = metadata.get("node_modes", [{"node_count": n}])
+    node_mode_table = metadata.get("node_modes", [{"node_count": n}])
     require(
-        isinstance(node_modes, list)
+        isinstance(node_mode_table, list)
         and all(
             isinstance(row, dict)
             and isinstance(row.get("node_count"), int)
             and row["node_count"] >= 0
-            for row in node_modes
+            for row in node_mode_table
         )
-        and sum(row["node_count"] for row in node_modes) == n,
+        and sum(row["node_count"] for row in node_mode_table) == n,
         "the node_count of the node modes must add up to the count of the nodes",
     )
     require(
-        len(node_modes) <= 256, "a network file holds 256 node modes at most"
+        len(node_mode_table) <= 256,
+        "a network file holds 256 node modes at most",
     )
     require(
         "edge_class_ids" not in arrays or len(arrays["edge_class_ids"]) == m,
         "one edge class per edge expected",
     )
     # Each value of `edge_class_ids` is the position of a row of the list
-    # `classes`, or NO_CLASS_ID.
+    # `metadata["classes"]`, or NO_CLASS_ID.
     if "edge_class_ids" in arrays:
         rows = metadata.get("classes")
         require(

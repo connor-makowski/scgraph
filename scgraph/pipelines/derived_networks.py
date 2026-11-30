@@ -322,9 +322,9 @@ def derive_network_file(
         for node_mode_id in kept_node_mode_ids
     ]
 
-    def find_used_sources(node_modes):
-        return {mode.get("source") for mode in node_modes} | {
-            mode.get("edge_source") for mode in node_modes
+    def find_used_sources(node_mode_table):
+        return {mode.get("source") for mode in node_mode_table} | {
+            mode.get("edge_source") for mode in node_mode_table
         }
 
     removed_sources = find_used_sources(
@@ -350,11 +350,11 @@ def derive_network_file(
         graph,
         network_file.build_header_metadata(
             metadata,
-            node_modes=kept_modes,
+            node_mode_table=kept_modes,
             node_mode_ids=node_mode_ids.translate(node_mode_id_translation),
             # The derived file holds the lengths, and no other metric
-            metrics=parent_metadata["metrics"][:1],
-            classes=parent_metadata.get("classes"),
+            metric_table=parent_metadata["metrics"][:1],
+            class_table=parent_metadata.get("classes"),
         ),
     )
 

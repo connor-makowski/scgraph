@@ -29,7 +29,7 @@ FLIGHT_LINKS = [(30, 31, 4392.0)]
 # The road from node 1 to node 2 bends at these two points: the only edge
 # shape. The road from node 2 to node 1 passes them in the reverse order.
 BEND = [[0.01, 0.01], [0.01, 0.02]]
-MODES = [
+NODE_MODE_TABLE = [
     {"name": "road", "source": "osm"},
     {"name": "port", "source": "ports"},
     {"name": "sea", "source": "sea"},
@@ -61,8 +61,11 @@ def parent_file(tmp_path_factory):
         nodes=list(NODES.values()),
         intermediate_nodes=shapes,
         external_node_ids=list(NODES),
-        node_mode_ids=[0] * 4 + [1] + [2] * 2 + [3] * 2,  # rows of MODES
-        node_modes=MODES,
+        node_mode_ids=[0] * 4
+        + [1]
+        + [2] * 2
+        + [3] * 2,  # rows of NODE_MODE_TABLE
+        node_mode_table=NODE_MODE_TABLE,
         coordinate_dtype="int32",
     ).save_as_scgraph(
         path,
@@ -102,9 +105,9 @@ def bbox_file(parent_file, tmp_path_factory):
 def _nodes_by_mode(file):
     """The nodes of a network file: for each mode, the sorted ids of its nodes."""
     network = GeoGraph.load_from_scgraph(file)
-    nodes = {mode["name"]: [] for mode in network.node_modes}
+    nodes = {name: [] for name in network.node_modes}
     for row, node in zip(network.node_mode_ids, network.external_node_ids):
-        nodes[network.node_modes[row]["name"]].append(node)
+        nodes[network.node_modes[row]].append(node)
     return {mode: sorted(ids) for mode, ids in nodes.items()}
 
 
@@ -299,7 +302,7 @@ def test_a_derived_file_keeps_every_node_of_a_junction(tmp_path):
         intermediate_nodes=[{} for _ in range(6)],
         external_node_ids=[10, 20, 20, 30, 40, 50],
         node_mode_ids=[0] * 5 + [1],
-        node_modes=[
+        node_mode_table=[
             {"name": "road", "source": "osm", "has_turn_restrictions": True},
             {"name": "sea", "source": "sea"},
         ],
@@ -337,7 +340,7 @@ def test_a_derivation_with_min_component_nodes_0_keeps_every_edge(tmp_path):
         nodes=[[0, 0], [0, 0.01], [0, 0.02], [-1, 0]],
         intermediate_nodes=[{} for _ in range(4)],
         node_mode_ids=[0, 0, 0, 1],
-        node_modes=[
+        node_mode_table=[
             {"name": "road", "source": "osm"},
             {"name": "sea", "source": "sea"},
         ],
@@ -465,7 +468,7 @@ def denmark_file(tmp_path_factory):
         nodes=[AARHUS, ARHUS_PORT, NORTH_OF_DENMARK, COPENHAGEN],
         intermediate_nodes=[{}, {}, {}, {}],
         node_mode_ids=[0, 1, 0, 0],
-        node_modes=[{"name": "road"}, {"name": "port"}],
+        node_mode_table=[{"name": "road"}, {"name": "port"}],
         coordinate_dtype="int32",
     ).save_as_scgraph(
         path,
@@ -508,7 +511,7 @@ def test_a_derived_file_fails_only_for_a_case_that_its_parent_file_passes(
 # the road of Europe starts a sea lane of 10 nodes. Two neighbours are 1 km
 # apart. Each derived network then has components of at least 10 nodes, the
 # smallest that a derivation keeps by default.
-WORLD_MODES = [
+WORLD_NODE_MODE_TABLE = [
     {"name": name}
     for name in ("road", "rail", "sea", "port", "airport", "rail_terminal")
 ]
@@ -564,7 +567,7 @@ def _write_small_world(path, pipeline_name):
         nodes=nodes,
         intermediate_nodes=shapes,
         node_mode_ids=node_mode_ids,
-        node_modes=WORLD_MODES,
+        node_mode_table=WORLD_NODE_MODE_TABLE,
         coordinate_dtype="int32",
     ).save_as_scgraph(
         path,

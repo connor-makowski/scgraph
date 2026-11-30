@@ -188,7 +188,7 @@ def test_a_route_from_a_point_at_an_added_node_starts_at_its_junction():
         graph=[{2: 1.0}, {0: 1.0, 3: 1.0}, {0: 1.0}, {1: 1.0}],
         nodes=[[0, -0.01], [0, 0], added_node_point, [0.01, 0]],
         external_node_ids=[10, 11, 11, 12],
-        node_modes=[{"name": None, "has_turn_restrictions": True}],
+        node_mode_table=[{"name": None, "has_turn_restrictions": True}],
     )
     route = junction.get_shortest_path(
         dict(zip(("latitude", "longitude"), added_node_point)),
@@ -245,7 +245,7 @@ def test_nodes_with_one_external_id_are_one_junction_only_with_turn_restrictions
         graph=[{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}],
         nodes=[[0, 0], [0, 0.01], [0, 0.02]],
         external_node_ids=[7, 7, 7],
-        node_modes=[
+        node_mode_table=[
             {"name": "road", "has_turn_restrictions": True},
             {"name": "sea"},
         ],
@@ -421,13 +421,13 @@ def test_a_built_network_keeps_the_junction_of_a_turn_restriction(tmp_path):
         graph, max_km_between_nodes=2, min_component_nodes=None
     )
     file = str(tmp_path / "built.scgraph")
-    node_modes = [{"name": None, "has_turn_restrictions": True}]
+    node_mode_table = [{"name": None, "has_turn_restrictions": True}]
     network_file.write(
         file,
         arrays,
         network_file.build_header_metadata(
             {},
-            node_modes=node_modes,
+            node_mode_table=node_mode_table,
             node_mode_ids=bytes(len(arrays["node_points"]) // 2),
         ),
     )

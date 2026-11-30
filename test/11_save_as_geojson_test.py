@@ -197,7 +197,7 @@ def _france():
             {0: "main_road", 2: "main_road"},
             {0: "motorway", 1: "main_road"},
         ],
-        classes=[
+        class_table=[
             {"name": "motorway", "edge_mode": "road"},
             {"name": "main_road", "edge_mode": "road"},
         ],

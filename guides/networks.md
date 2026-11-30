@@ -197,7 +197,7 @@ Two versions of scgraph can use one cache. If their pipelines differ, each versi
 **What a built network holds.**
 
 - Its sources are newer than the sources of a released network. So its nodes and its results differ.
-- A multimodal network has node modes and hubs. Each edge has a class, and `geograph.classes` lists the classes.
+- A multimodal network has node modes and hubs. Each edge has a class, and `geograph.classes` lists the names of the classes.
 - `osm_region_multimodal` adds nodes along a long road or railway, so the origin of a query finds a node close to it. `build_geograph` reduces the network that it loads, and the reduction hides these nodes from a search.
 - `osm_region_multimodal` and `osm_world_multimodal` simplify the shape of each road, ferry or railway edge. The length of the edge is the length of its full shape. `osm_extract_ways` keeps every point.
 - `build_geograph` takes `node_modes`, as `load_geograph` does.
@@ -309,7 +309,7 @@ paris_any_turn = GeoGraph.load_from_osm(..., load_turn_restrictions=False)
 
 - The `path` of a result may hold any node of a junction. `geograph.external_node_ids[node_id]` gives the OpenStreetMap id of the junction for each of them.
 - A query point that snaps to a junction is connected to each node of the junction. So a route can end there from any street, and a route that starts there can take any street.
-- The row of `node_modes` has `"has_turn_restrictions": True` for a node mode that follows turn restrictions. `save_as_scgraph` and `save_as_graphjson` keep the turn restrictions. `save_as_geojson` writes the lines of the edges only, so a geograph loaded from a GeoJSON file follows none.
+- The row of `node_mode_table` has `"has_turn_restrictions": True` for a node mode that follows turn restrictions. `save_as_scgraph` and `save_as_graphjson` keep the turn restrictions. `save_as_geojson` writes the lines of the edges only, so a geograph loaded from a GeoJSON file follows none.
 - The turn restrictions are those of cars. The restrictions that hold for some hours only, or for another kind of vehicle, are not read. The docstring of `scgraph/helpers/osm.py` gives the rules.
 - The pipelines `osm_extract_ways`, `osm_region_multimodal` and `osm_world_multimodal` follow the turn restrictions too, between the roads that they keep.
 - `add_coord_edge` joins two nodes, and not the other nodes of their junctions.

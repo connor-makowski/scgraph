@@ -27,7 +27,7 @@ from scgraph.edge_classes import EdgeClasses
 from scgraph.node_snapping import SnapIndexes
 from scgraph.metrics import Metric
 from scgraph.coordinates import COORDINATE_DTYPES
-from scgraph.node_modes import get_default_node_modes, list_node_mode_names
+from scgraph.node_modes import get_default_node_mode_table, list_node_mode_names
 from scgraph import array_views
 from scgraph import geograph_io, geograph_networks
 from scgraph.geograph_io import GeoGraphIO
@@ -80,9 +80,9 @@ class GeoGraph(
         *,
         external_node_ids: list[int] | None = None,
         node_mode_ids: list[int] | None = None,
-        node_modes: list[dict] | None = None,
+        node_mode_table: list[dict] | None = None,
         coordinate_dtype: Literal["float64", "int32"] = "float64",
-        classes: list[dict] | None = None,
+        class_table: list[dict] | None = None,
         edge_classes: list[dict[int, str]] | None = None,
     ) -> None:
         """
@@ -141,13 +141,12 @@ class GeoGraph(
             - Default: None (each node's id is its position)
         - `node_mode_ids`
             - Type: list of ints | None
-            - What: The node mode of each node (road, sea, port, ...), as its position in `node_modes`; read back as `node_mode_ids`
+            - What: The node mode of each node (road, sea, port, ...), as its position in `node_mode_table`; read back as `node_mode_ids`
             - Note: `(node mode, node id)` identifies a node: node ids of different node modes may come from different sources
             - Default: None (every node in the first node mode)
-        - `node_modes`
+        - `node_mode_table`
             - Type: list of dicts | None
-            - What: The node modes, each a dict with its `name` (str or None) and, optionally, the `source` of its node ids (the name of an entry of the network's sources); read back as `node_modes`
-            - Note: The loaders (`load_from_scgraph`, `load_geograph`, `build_geograph`) also have a parameter `node_modes`: there it is a list of the names of the node modes to load
+            - What: The node modes, each a dict with its `name` (str or None) and, optionally, the `source` of its node ids (the name of an entry of the network's sources); read back as `node_mode_table`. The attribute `node_modes` is the list of their names
             - Note: At most 256 node modes; two node modes may have the same name (two sea networks merged)
             - Note: A node mode with `"has_turn_restrictions": True` follows turn restrictions: some of its junctions have more than one node (`scgraph/turn_restrictions.py`). The nodes of a junction come one right after the other, with the same external id and the same point. A query point that is connected to one node of a junction is connected to each of them
             - Default: None (one node mode, without a name: `[{"name": None}]`)
@@ -155,9 +154,9 @@ class GeoGraph(
             - Type: str
             - What: The coordinate dtype `save_as_scgraph` uses by default, 'float64' or 'int32' (see there); loaders that round to 7 decimals or fewer, and int32 network files, give 'int32'
             - Default: 'float64'
-        - `classes`
+        - `class_table`
             - Type: list of dicts | None
-            - What: The classes of the edges, each a dict with its `name` (str) and the `edge_mode` of its edges; read back as `classes`
+            - What: The classes of the edges, each a dict with its `name` (str) and the `edge_mode` of its edges; read back as `class_table`. The attribute `classes` is the list of their names
             - Note: At most 255 classes; more raise a ValueError
             - Example: `[{"name": "motorway", "edge_mode": "road"}, {"name": "ferry", "edge_mode": "sea"}]`
             - Default: None (a geograph without classes)
@@ -165,7 +164,7 @@ class GeoGraph(
             - Type: list of dicts | None
             - What: One dict per node, {destination: name of a class}: the class of each edge, as a name of `classes`; `get_edges` reads it back as `edge_class`
             - Note: An edge that is not in its dict has no class
-            - Note: A name that is not in `classes`, a destination that is no edge of `graph`, a list that has not one dict per node, or `edge_classes` without `classes` raises a ValueError
+            - Note: A name that is not in `classes`, a destination that is no edge of `graph`, a list that has not one dict per node, or `edge_classes` without `class_table` raises a ValueError
             - Example: `[{1: "motorway"}, {0: "motorway", 2: "ferry"}, {1: "ferry"}]`
             - Default: None (no edge has a class)
         - `default_off_graph_circuity`
@@ -245,31 +244,31 @@ class GeoGraph(
         # `_read_edge_class_ids` computed it. None before the first call and
         # after an edit.
         self._edge_class_ids = None
-        if classes is not None or edge_classes is not None:
+        if class_table is not None or edge_classes is not None:
             node_first_edge_ids, edge_destination_node_ids, _ = (
                 self._read_edge_arrays()
             )
             self._edge_classes = EdgeClasses.build_from_class_names(
-                classes,
+                class_table,
                 edge_classes,
                 node_first_edge_ids,
                 edge_destination_node_ids,
             )
-        self.node_modes = (
-            [dict(mode) for mode in node_modes]
-            if node_modes
-            else get_default_node_modes()
+        self.node_mode_table = (
+            [dict(mode) for mode in node_mode_table]
+            if node_mode_table
+            else get_default_node_mode_table()
         )
         self.node_mode_ids = array(
             "B", bytes(len(nodes) if node_mode_ids is None else node_mode_ids)
         )
         if node_mode_ids is not None and (
             len(self.node_mode_ids) != len(nodes)
-            or max(self.node_mode_ids, default=0) >= len(self.node_modes)
+            or max(self.node_mode_ids, default=0) >= len(self.node_mode_table)
         ):
             raise ValueError(
                 "node_mode_ids must give each node the position of a row of "
-                "node_modes"
+                "node_mode_table"
             )
         self.intermediate_nodes = intermediate_nodes
         self.default_off_graph_circuity = default_off_graph_circuity
@@ -292,7 +291,7 @@ class GeoGraph(
         edge_arrays: tuple[array | memoryview, ...],
         edge_class_ids: array | memoryview | None = None,
         metrics: dict[str, Metric] | None = None,
-        classes: list[dict] | None = None,
+        class_table: list[dict] | None = None,
         edge_classes: list[dict[int, str]] | None = None,
         **kwargs,
     ) -> "GeoGraph":
@@ -307,20 +306,29 @@ class GeoGraph(
         node_first_edge_ids, edge_destination_node_ids, _ = edge_arrays
         if edge_class_ids is not None:
             geograph._edge_classes = EdgeClasses(
-                classes,
+                class_table,
                 node_first_edge_ids,
                 edge_destination_node_ids,
                 edge_class_ids,
             )
-        elif classes is not None or edge_classes is not None:
+        elif class_table is not None or edge_classes is not None:
             geograph._edge_classes = EdgeClasses.build_from_class_names(
-                classes,
+                class_table,
                 edge_classes,
                 node_first_edge_ids,
                 edge_destination_node_ids,
             )
         geograph._metrics = dict(metrics or {})
         return geograph
+
+    @property
+    def node_modes(self) -> list[str | None]:
+        """
+        The name of each node mode, in the order of `node_mode_table`. A geograph
+        without named node modes gives `[None]`. A node mode id is a position in
+        this list.
+        """
+        return list_node_mode_names(self.node_mode_table)
 
     def _read_node_mode_ids(self) -> array:
         # Return the node mode id of each node. A node appended to `nodes`
@@ -352,7 +360,7 @@ class GeoGraph(
         - A list with one dictionary for each node, in the order of the node ids: `{"node_id", "latitude", "longitude", "node_mode"}`. `node_mode` is the name of the node mode of the node (None on a geograph without named node modes)
         """
         node_mode_names = list_node_mode_names(
-            self.node_modes,
+            self.node_mode_table,
             () if node_mode is None else [node_mode],
             "node_mode",
         )

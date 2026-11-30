@@ -65,7 +65,7 @@ NODE MODES AND CLASSES
   source of its node ids: OpenStreetMap for roads and railways, the World Port Index for
   a port, OurAirports for an airport, Wikidata for a rail terminal. A node with a
   negative id is in no source: the build added it (*Nodes and shapes*).
-- Each edge has a class. `edge_class_ids` gives its position in `classes`. A road edge
+- Each edge has a class. `edge_class_ids` gives its position in the class table. A road edge
   has the `highway` value of its way, and a vehicle ferry is `ferry` or `shuttle_train`.
   A railway edge is `rail_highspeed`, `rail_main`, `rail_branch` or `rail_other`. A sea
   edge has the name of its passage, for example `suez`, or `open_sea`. A flight is
@@ -154,7 +154,7 @@ SOURCES = {
     **step2_hub_connectors.HUB_TABLES,
     "osm": step1_osm_sources.GEOFABRIK,
 }
-MODES = [
+NODE_MODE_TABLE = [
     # The roads follow turn restrictions: a road junction may have several nodes. A
     # query point snaps to a road node by default.
     {"name": ROAD_NODE_MODE, "source": "osm", "has_turn_restrictions": True},
@@ -269,7 +269,7 @@ def build(
             {**layers, "sea": sea},
             region_hubs,
             mask,
-            list_node_mode_names(MODES),
+            list_node_mode_names(NODE_MODE_TABLE),
             flights=step2_hub_connectors.read_flights(files["flights"]),
         )
         counts.update(joined)
@@ -283,7 +283,7 @@ def build(
         max_km_between_nodes=max_km_between_nodes,
         min_component_nodes=min_component_nodes,
     )
-    return arrays, MODES
+    return arrays, NODE_MODE_TABLE
 
 
 VALIDATION = {

@@ -286,7 +286,7 @@ def test_load_geograph_refuses_a_graphjson_with_classes_when_the_cache_is_read_o
                 "type": "GeoGraph",
                 "graph": [{"1": 1.5}, {"0": 1.5}],
                 "nodes": [[0, 0], [0, 1]],
-                "classes": [{"name": "primary", "edge_mode": "road"}],
+                "class_table": [{"name": "primary", "edge_mode": "road"}],
             }
         )
     )

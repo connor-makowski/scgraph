@@ -219,7 +219,7 @@ def sea():
     sea = GeoGraph(
         graph=[{1: 1.0}, {0: 1.0}],
         nodes=[[1, 0], [1, 1]],
-        node_modes=[{"name": "sea", "source": "lanes"}],
+        node_mode_table=[{"name": "sea", "source": "lanes"}],
     )
     sea.metadata = {"sources": [{"name": "lanes"}]}
     return sea
@@ -230,7 +230,7 @@ def road_merged_with_sea(sea):
     road = GeoGraph(
         graph=[{1: 1.0}, {0: 1.0}],
         nodes=[[0, 1], [0, 0]],
-        node_modes=[{"name": "road", "source": "osm"}],
+        node_mode_table=[{"name": "road", "source": "osm"}],
     )
     road.metadata = {"sources": [{"name": "osm"}]}
     road.add_coord_node({"latitude": 0, "longitude": 3})
@@ -254,12 +254,13 @@ def test_additions_and_a_merge_give_each_node_its_node_mode_and_cite_both_source
     road = road_merged_with_sea
 
     # The modes of the additions and of the merge come after the road mode.
-    assert road.node_modes == [
+    assert road.node_mode_table == [
         {"name": "road", "source": "osm"},
         {"name": None},
         {"name": "port"},
         {"name": "sea", "source": "lanes"},
     ]
+    assert road.node_modes == ["road", None, "port", "sea"]
     # Two road nodes, the node without a mode, the road node added after it,
     # the port node of the merge, then the two sea nodes
     assert list(road.node_mode_ids) == [0, 0, 1, 0, 2, 3, 3]
@@ -280,7 +281,7 @@ def test_a_file_lists_the_nodes_node_mode_by_node_mode_with_their_node_modes_and
 
     loaded = GeoGraph.load_from_scgraph(road_and_sea_file)
 
-    assert loaded.node_modes == road.node_modes
+    assert loaded.node_mode_table == road.node_mode_table
     assert list(loaded.node_mode_ids) == [0, 0, 0, 1, 2, 3, 3]
     # Each node keeps its mode and its id, whatever its new position.
     assert sorted(
@@ -319,28 +320,30 @@ def test_a_file_loaded_on_one_node_mode_routes_on_that_node_mode(
 
 
 def test_a_node_of_a_257th_node_mode_is_refused_and_changes_nothing():
-    node_modes = [{"name": str(i)} for i in range(256)]
-    geograph = GeoGraph(graph=[{}], nodes=[[0, 0]], node_modes=node_modes)
+    node_mode_table = [{"name": str(i)} for i in range(256)]
+    geograph = GeoGraph(
+        graph=[{}], nodes=[[0, 0]], node_mode_table=node_mode_table
+    )
 
     with pytest.raises(ValueError, match="at most 256 node modes"):
         geograph.add_coord_node(
             {"latitude": 0, "longitude": 1}, node_mode="new"
         )
 
-    assert (len(geograph.nodes), len(geograph.node_modes)) == (1, 256)
+    assert (len(geograph.nodes), len(geograph.node_mode_table)) == (1, 256)
 
 
 def test_a_merge_that_needs_a_257th_node_mode_is_refused_and_changes_nothing():
     # 200 modes, 60 other modes and the mode of the connection node: 261
-    road_modes = [{"name": f"road {i}"} for i in range(200)]
-    sea_modes = [{"name": f"sea {i}"} for i in range(60)]
-    road = GeoGraph(graph=[{}], nodes=[[0, 0]], node_modes=road_modes)
-    sea = GeoGraph(graph=[{}], nodes=[[1, 1]], node_modes=sea_modes)
+    road_mode_table = [{"name": f"road {i}"} for i in range(200)]
+    sea_mode_table = [{"name": f"sea {i}"} for i in range(60)]
+    road = GeoGraph(graph=[{}], nodes=[[0, 0]], node_mode_table=road_mode_table)
+    sea = GeoGraph(graph=[{}], nodes=[[1, 1]], node_mode_table=sea_mode_table)
 
     with pytest.raises(ValueError, match="at most 256 node modes"):
         road.merge_with_other_geograph(sea, connection_nodes=[[0.5, 0.5]])
 
-    assert (len(road.nodes), len(road.node_modes)) == (1, 200)
+    assert (len(road.nodes), len(road.node_mode_table)) == (1, 200)
 
 
 def test_nodes_appended_directly_are_saved_in_the_first_node_mode(tmp_path):
@@ -348,7 +351,7 @@ def test_nodes_appended_directly_are_saved_in_the_first_node_mode(tmp_path):
         graph=[{}, {}],
         nodes=[[0, 0], [1, 1]],
         node_mode_ids=[1, 0],
-        node_modes=[{"name": "road"}, {"name": "sea"}],
+        node_mode_table=[{"name": "road"}, {"name": "sea"}],
     )
     geo.graph_object.add_node({})
     geo.nodes.append([2, 2])
@@ -370,7 +373,7 @@ def test_a_pickled_geograph_keeps_its_external_node_ids(tmp_path):
     assert loaded.external_node_ids == [7, 5, 3, 1, -1]
 
 
-# Without `node_modes`, a geograph has one node mode: the node mode id 1 does
+# Without `node_mode_table`, a geograph has one node mode: the node mode id 1 does
 # not exist.
 @pytest.mark.parametrize(
     "columns, message",
@@ -382,12 +385,12 @@ def test_a_pickled_geograph_keeps_its_external_node_ids(tmp_path):
         ),
         pytest.param(
             {"node_mode_ids": [0, 0, 0]},
-            "a row of node_modes",
+            "a row of node_mode_table",
             id="fewer node modes than nodes",
         ),
         pytest.param(
             {"node_mode_ids": [0, 0, 0, 1]},
-            "a row of node_modes",
+            "a row of node_mode_table",
             id="a node mode id beyond the node modes",
         ),
     ],
@@ -662,7 +665,7 @@ def test_scgraph_info_describes_a_file_and_its_sources(dated_file):
 
 def test_a_node_mode_must_name_a_source_of_the_metadata(tmp_path):
     geograph = _small()
-    geograph.node_modes = [{"name": None, "source": "region-0"}]
+    geograph.node_mode_table = [{"name": None, "source": "region-0"}]
 
     with pytest.raises(ValueError, match="names no source"):
         geograph.save_as_scgraph(
@@ -770,7 +773,7 @@ def test_a_file_written_from_arrays_is_loaded_as_the_network_of_the_arrays(
     assert loaded.nodes == [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0]]
     assert list(loaded.external_node_ids) == [2**40, 7, -1]
     assert list(loaded.node_mode_ids) == [0, 0, 1]
-    assert loaded.node_modes == ROAD_AND_PORT
+    assert loaded.node_mode_table == ROAD_AND_PORT
 
 
 # A pipeline says in the header what its lengths measure.

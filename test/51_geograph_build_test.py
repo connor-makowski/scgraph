@@ -1486,7 +1486,7 @@ def test_nodes_are_stored_by_node_mode_and_each_node_mode_names_its_source(
 ):
     # The roads follow turn restrictions: a road junction may have several nodes.
     # The flights, which join two airports, come from another source.
-    assert coast_network.node_modes == [
+    assert coast_network.node_mode_table == [
         {"name": "road", "source": "osm", "has_turn_restrictions": True},
         {"name": "rail", "source": "osm"},
         {"name": "sea", "source": "sea"},
@@ -1678,7 +1678,7 @@ def test_each_source_is_recorded_with_the_version_of_its_data(coast_network):
 
 
 def _get_node_mode_names(network):
-    names = [mode["name"] for mode in network.node_modes]
+    names = network.node_modes
     return [names[row] for row in network.node_mode_ids]
 
 

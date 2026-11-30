@@ -580,6 +580,9 @@ Where to read more: the docstring of `fetch_released_file`, in `geograph_network
 - **The classes of your pipeline.** A pipeline module can define `CLASSES`: a dict from the name
   of each class to its edge mode, as in `scgraph/edge_classes.py`. The runner reads `CLASSES`
   when `build` returns the arrays of the network file.
+- **The node modes of your pipeline.** `build` returns them as a table: one dict for each node mode,
+  with its `name` and its `source`. A pipeline module that keeps this table in a
+  constant names it `NODE_MODE_TABLE`, as `osm_region_multimodal` does.
 - **The road nodes.** A query point snaps to a road node by default when your pipeline names
   the node mode of its road nodes `road`.
 

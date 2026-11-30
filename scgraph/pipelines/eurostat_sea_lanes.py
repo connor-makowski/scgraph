@@ -22,7 +22,7 @@ from scgraph import network_assembly
 from scgraph.coordinates import encode_coordinate
 from scgraph.edge_classes import CLASS_IDS
 from scgraph.helpers.geojson import format_coord_list
-from scgraph.node_modes import get_default_node_modes
+from scgraph.node_modes import get_default_node_mode_table
 from scgraph.utils import hard_round, haversine
 
 PIPELINE_VERSION = 1
@@ -127,10 +127,10 @@ def build(files: dict[str, str]) -> tuple[dict[str, array], list[dict]]:
         files: The path of the downloaded file of the source `sea_lanes`.
 
     Returns:
-        `(arrays, node_modes)`: the arrays that `build_sea_lane_arrays` gives, and the
+        `(arrays, node_mode_table)`: the arrays that `build_sea_lane_arrays` gives, and the
         table of one node mode without a name.
     """
-    return build_sea_lane_arrays(files), get_default_node_modes()
+    return build_sea_lane_arrays(files), get_default_node_mode_table()
 
 
 def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:

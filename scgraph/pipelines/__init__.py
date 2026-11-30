@@ -45,12 +45,12 @@ WHAT A PIPELINE MODULE HOLDS
   options of `OPTIONS`, as keyword arguments (see *The options*). `build` returns one
   of:
     - a GeoGraph. The example below does this.
-    - `(arrays, node_modes)`. `arrays` holds the arrays of the network file, as
+    - `(arrays, node_mode_table)`. `arrays` holds the arrays of the network file, as
       `network_file.write` takes them. The nodes are already in the order of the
       file: by node mode, then along a Hilbert curve (`scgraph.network_assembly.assemble_network`
       gives this order). `metric_length` holds km. `arrays` also holds `node_mode_ids`, the
       node mode id of each node, when the network has several node modes; the runner
-      writes the count of the nodes of each node mode in its place. `node_modes` lists
+      writes the count of the nodes of each node mode in its place. `node_mode_table` lists
       the node modes (see below). `osm_region_multimodal` and `osm_world_multimodal`
       do this. `arrays` may hold `edge_class_ids`, the class of each edge (see *The classes*). The runner then
       writes the rows of `CLASSES` into the header of the network file.
@@ -70,7 +70,7 @@ WHAT A PIPELINE MODULE HOLDS
 - `resolve_options(options)`, optional: the function that checks the options of a
   caller before any download, and returns them in one form (see *The options*).
 
-The runner reads no other name. Names such as `MODES`, `MARGIN_DEGREES` or
+The runner reads no other name. Names such as `NODE_MODE_TABLE`, `MARGIN_DEGREES` or
 `MAX_KM_BETWEEN_NODES` are choices of one pipeline.
 
 THE DOWNLOAD FUNCTIONS
@@ -92,9 +92,10 @@ does not compute `sha256` and `bytes`. The download function of
 THE NODE MODES
 
 The node mode of a node is the kind of place where the node is: on a network (`road`,
-`rail`, `sea`) or at a hub (`port`, `airport`, `rail_terminal`). `node_modes`,
+`rail`, `sea`) or at a hub (`port`, `airport`, `rail_terminal`). `node_mode_table`,
 the second value of `build`, lists the node modes: one dict for each node mode, with its
-`name` and the `source` that gives the ids of its nodes. A network with one node mode gives `[{"name": None}]`.
+`name` and the `source` that gives the ids of its nodes. A module that keeps this table in
+a constant names it `NODE_MODE_TABLE`, as `osm_region_multimodal` does. A network with one node mode gives `[{"name": None}]`.
 
 A row may also have `edge_source`: the source of the edges of the node mode, when it is
 not the source of its node ids. Example: the nodes of the node mode `airport` come from
@@ -134,7 +135,7 @@ that `CLASSES`, and the runner writes its classes into the header.
 
 A network file holds the class of each edge and one row `{"name", "edge_mode"}` for each
 class (`ARCHITECTURE.md`, section 7), and `network_file.read` returns them. A GeoGraph
-loaded from the file holds them: `GeoGraph.classes` and `GeoGraph.get_edges`.
+loaded from the file holds them: `GeoGraph.class_table` and `GeoGraph.get_edges`.
 
 HOW TO RUN A PIPELINE
 

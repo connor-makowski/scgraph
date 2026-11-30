@@ -273,7 +273,7 @@ class SnapIndexes:
             list_node_mode_names(
                 [
                     row
-                    for row in geograph.node_modes
+                    for row in geograph.node_mode_table
                     if row.get("name") is not None
                 ],
                 snap_to_node_modes,
@@ -377,12 +377,12 @@ def _find_node_ids(
 
     - A merge or an added node changes the order of a network file: the ids are
       then an array. A merge can also give the same name to two rows of
-      `node_modes`, and a geograph may have no row for a name
+      `node_mode_table`, and a geograph may have no row for a name
     - A node appended to `nodes` directly is in the first node mode
     """
     wanted_node_mode_ids = [
         node_mode_id
-        for node_mode_id, row in enumerate(geograph.node_modes)
+        for node_mode_id, row in enumerate(geograph.node_mode_table)
         if row.get("name") == node_mode
     ]
     if not wanted_node_mode_ids:

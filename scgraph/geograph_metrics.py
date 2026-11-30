@@ -104,14 +104,15 @@ class GeoGraphMetrics:
         return weights
 
     @property
-    def metrics(self) -> list[dict]:
+    def metric_table(self) -> list[dict]:
         """
         The info of each metric (see `create_metric`): what describes the metric,
         without the weights of its edges. The first one is `length`, with its units:
         `geograph_units`. A geograph loaded from a network file also gives the
         `description` of the lengths of its file. The info of another metric has
         its `name`, its `units` and `description` if it has them, and
-        `off_graph_weight_per_km`: the weight of 1 km of an off-graph leg.
+        `off_graph_weight_per_km`: the weight of 1 km of an off-graph leg. The list is
+        new at each call and read only: `create_metric` makes the metrics.
         """
         length = {"name": "length", "units": self.geograph_units}
         if self._length_description is not None:
@@ -120,6 +121,15 @@ class GeoGraphMetrics:
             metric_record.get_info()
             for metric_record in self._read_metrics().values()
         ]
+
+    @property
+    def metrics(self) -> list[str]:
+        """
+        The name of each metric, in the order of `metric_table`: `length` first, then
+        the metrics that `create_metric` made. A search takes one of these names as
+        its `metric`.
+        """
+        return ["length", *self._read_metrics()]
 
     def create_metric(
         self,
@@ -345,8 +355,8 @@ class GeoGraphMetrics:
                 class_weight_per_km,
                 weight_at_hub,
                 off_graph_weight_per_km,
-                self.classes,
-                self.node_modes,
+                self.class_table,
+                self.node_mode_table,
                 edge_class_ids,
             )
         )

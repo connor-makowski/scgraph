@@ -278,7 +278,7 @@ def _load_network(
     geograph = GeoGraph.load_from_graphjson(
         str(cached_file), reduce_iterations=0
     )
-    geograph.node_modes = [{"name": None, "source": cached_file.name}]
+    geograph.node_mode_table = [{"name": None, "source": cached_file.name}]
     # To 1e-7 degree, as OSM: the file's compact encoding (a few published ports
     # have 9 decimals, from arcseconds)
     geograph.coordinate_dtype = "int32"

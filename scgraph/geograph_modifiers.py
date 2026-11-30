@@ -328,13 +328,13 @@ class GeoGraphModifiers:
 
     def _get_node_mode_id(self, name: str | None) -> int:
         # The id of the first node mode named `name`, added if there is none
-        for node_mode_id, node_mode in enumerate(self.node_modes):
+        for node_mode_id, node_mode in enumerate(self.node_mode_table):
             if node_mode.get("name") == name:
                 return node_mode_id
-        if len(self.node_modes) == 256:
+        if len(self.node_mode_table) == 256:
             raise ValueError("A geograph has at most 256 node modes")
-        self.node_modes.append({"name": name})
-        return len(self.node_modes) - 1
+        self.node_mode_table.append({"name": name})
+        return len(self.node_mode_table) - 1
 
     def remove_coord_node(self) -> None:
         """
@@ -469,8 +469,8 @@ class GeoGraphModifiers:
         """
         node_connection_mapper = {}
         original_other_graph_length = len(other_geograph.nodes)
-        original_other_modes = len(other_geograph.node_modes)
-        if len(self.node_modes) + original_other_modes + 1 > 256:
+        original_other_modes = len(other_geograph.node_mode_table)
+        if len(self.node_mode_table) + original_other_modes + 1 > 256:
             raise ValueError("A geograph has at most 256 node modes")
         # The classes of the edges of the other geograph, taken before the two
         # geographs get the connection nodes. A node of the other geograph follows
@@ -533,13 +533,13 @@ class GeoGraphModifiers:
             external_node_ids, self.nodes
         )
         # Its node modes follow this graph's, renumbered
-        offset = len(self.node_modes)
+        offset = len(self.node_mode_table)
         # The finer precision of the two is kept
         if other_geograph.coordinate_dtype == "float64":
             self.coordinate_dtype = "float64"
-        self.node_modes += [
+        self.node_mode_table += [
             dict(row)
-            for row in other_geograph.node_modes[:original_other_modes]
+            for row in other_geograph.node_mode_table[:original_other_modes]
         ]
         # Its sources follow this graph's, so that its node modes still cite them
         sources = self.metadata.get("sources", [])
@@ -562,7 +562,7 @@ class GeoGraphModifiers:
         # Clean up the other geograph to remove any appended nodes
         while len(other_geograph.nodes) > original_other_graph_length:
             other_geograph.remove_coord_node()
-        del other_geograph.node_modes[original_other_modes:]
+        del other_geograph.node_mode_table[original_other_modes:]
 
         # Create a list based connection map to map the merging nodes into the current graph
         node_connection_map = [

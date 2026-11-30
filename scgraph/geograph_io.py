@@ -20,7 +20,7 @@ from scgraph.coordinates import (
     get_coordinate_dtype_for_precision,
 )
 from scgraph.geograph_cache import check_save_path
-from scgraph.node_modes import build_node_mode_ids, get_default_node_modes
+from scgraph.node_modes import build_node_mode_ids, get_default_node_mode_table
 from scgraph.turn_restrictions import has_turn_restrictions
 from scgraph import array_views, network_file
 import json
@@ -101,7 +101,7 @@ class GeoGraphIO:
         for metric in metrics:
             self._read_metric(metric)
         metrics = [metric for metric in metrics if metric != "length"]
-        has_classes = bool(self.classes)
+        has_classes = bool(self.class_table)
         if compact:
             head = (
                 '{"type": "GeometryCollection", "geometries": '
@@ -207,7 +207,7 @@ class GeoGraphIO:
             # without them, as release 3.6.0 writes it.
             extra_kwargs["external_node_ids"] = list(self.external_node_ids)
             extra_kwargs["node_mode_ids"] = list(self._read_node_mode_ids())
-            extra_kwargs["node_modes"] = self.node_modes
+            extra_kwargs["node_mode_table"] = self.node_mode_table
         with open(filename, "w") as f:
             json.dump(
                 {
@@ -291,14 +291,14 @@ class GeoGraphIO:
         # The class id and the weights of each edge, in arrays "by edge id": one
         # value for each edge, at the id of the edge. A geograph without classes
         # and without metrics does not read the arrays of its edges here.
-        classes, edge_value_arrays = None, {}
-        if self.classes or self._read_metrics():
+        class_table, edge_value_arrays = None, {}
+        if self.class_table or self._read_metrics():
             geograph_node_first_edge_ids = self._read_edge_arrays(
                 check_edge_count=True
             )[0]
             edge_class_ids = self._read_edge_class_ids()
             if edge_class_ids is not None:
-                classes = self.classes
+                class_table = self.class_table
                 edge_value_arrays["edge_class_ids"] = edge_class_ids
             for name, metric_record in self._read_metrics().items():
                 edge_value_arrays[f"metric_{name}"] = metric_record.weights
@@ -349,15 +349,15 @@ class GeoGraphIO:
         if external_node_ids is not None:
             arrays["external_node_ids"] = external_node_ids
         # With one node mode, every node keeps the node mode id 0
-        if len(self.node_modes) > 1:
+        if len(self.node_mode_table) > 1:
             node_mode_ids = array("B", (node_mode_ids[i] for i in old))
         metadata = {
             **network_file.build_header_metadata(
                 self.metadata if metadata is None else metadata,
-                node_modes=self.node_modes,
+                node_mode_table=self.node_mode_table,
                 node_mode_ids=node_mode_ids,
-                metrics=self.metrics,
-                classes=classes,
+                metric_table=self.metric_table,
+                class_table=class_table,
             ),
             **{
                 key: getattr(self, key)
@@ -551,7 +551,7 @@ class GeoGraphIO:
         - Load a GeoGraph from an OpenStreetMap file (`.osm.pbf`, `.osm` or `.osm.bz2`)
         - Needs the optional dependency `osmium`: `pip install scgraph[osm]`
         - A **way** of OpenStreetMap is a line of a road, of a railway or of another feature. By default, the load keeps the main roads and the vehicle ferries. A vehicle ferry is a ferry, or a shuttle train, that carries cars. `classes` names other ways
-        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `classes`: one row `{"name", "edge_mode"}` for each name given, or for each of the eight default names, in alphabetical order. With a `select` that gives classes, it has the rows of `scgraph.pipelines.CLASSES`
+        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name given (its attribute `classes` gives the names), or for each of the eight default names, in alphabetical order. With a `select` that gives classes, it has the rows of `scgraph.pipelines.CLASSES`
         - A road is one way when it has the tag `oneway=yes` or `oneway=-1`, when it is a motorway, or when it is a roundabout (`scgraph.helpers.osm.get_way_direction`). A railway line and a ferry go both ways
         - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A vehicle ferry is the exception: it joins the road nodes closest to its two ends, when both are within 2 km (`scgraph.helpers.osm.FERRY_END_KM`)
         - Each edge has the length of its drawing, in kilometers, so it is never shorter than the straight line between its ends. The edge of a ferry goes from one road node to the other: its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
@@ -754,8 +754,10 @@ class GeoGraphIO:
             ),
             external_node_ids=arrays["external_node_ids"],
             coordinate_dtype="int32",  # OSM's own: 1e-7 degree
-            classes=geograph_classes if "edge_class_ids" in arrays else None,
-            node_modes=(
+            class_table=(
+                geograph_classes if "edge_class_ids" in arrays else None
+            ),
+            node_mode_table=(
                 [{"name": None, "has_turn_restrictions": True}]
                 if load_turn_restrictions
                 else None
@@ -901,8 +903,8 @@ class GeoGraphIO:
             - Default: False
         - `node_modes`
             - Type: list[str] | None
-            - What: The names of the node modes to load (see `node_modes`): only their nodes and the edges between them, in the order of the file; `node_modes` is the file's list, which `node_mode_ids` indexes, and the file's metadata (sources, attribution, as `scgraph_info` gives it) stays the whole file's
-            - Note: This parameter is a list of names. The parameter `node_modes` of the constructor, and the attribute `node_modes`, are the table of the node modes: one dict for each node mode
+            - What: The names of the node modes to load (see `node_modes`): only their nodes and the edges between them, in the order of the file; the file's metadata (sources, attribution, as `scgraph_info` gives it) stays the whole file's
+            - Note: The attributes `node_modes` and `node_mode_table` of the loaded geograph describe every node mode of the file, whatever this parameter keeps, because `node_mode_ids` are positions in them
             - Default: None (every node mode)
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
@@ -975,17 +977,19 @@ class GeoGraphIO:
             },
             external_node_ids=arrays.get("external_node_ids"),
             # A count of nodes would be wrong after an edit: the save counts them
-            node_modes=[
+            node_mode_table=[
                 {
                     key: value
                     for key, value in row.items()
                     if key != "node_count"
                 }
                 for row in metadata.get("node_modes")
-                or get_default_node_modes()
+                or get_default_node_mode_table()
             ],
             coordinate_dtype=network_file.get_coordinate_dtype(arrays),
-            classes=metadata["classes"] if "edge_class_ids" in arrays else None,
+            class_table=(
+                metadata["classes"] if "edge_class_ids" in arrays else None
+            ),
         )
         # The read checked that the node counts of the node modes add up to the
         # nodes, so these ids are valid. The constructor would check each id again
@@ -1187,7 +1191,7 @@ class GeoGraphIO:
             set().union(*(names.values() for names in edge_class_names))
         )
         if class_names:
-            kwargs["classes"] = [
+            kwargs["class_table"] = [
                 {"name": name, "edge_mode": "road"} for name in class_names
             ]
             kwargs["edge_classes"] = edge_class_names
@@ -1385,7 +1389,7 @@ def renumber_in_hilbert_order(geograph):
     from scgraph.geograph import GeoGraph
 
     if (
-        geograph.classes
+        geograph.class_table
         or geograph._metrics
         or geograph.default_metric != "length"
     ):
@@ -1431,7 +1435,7 @@ def renumber_in_hilbert_order(geograph):
             else external_node_ids
         ),
         node_mode_ids=[geograph.node_mode_ids[old] for old in order],
-        node_modes=geograph.node_modes,
+        node_mode_table=geograph.node_mode_table,
         coordinate_dtype=geograph.coordinate_dtype,
     )
     renumbered.metadata = geograph.metadata

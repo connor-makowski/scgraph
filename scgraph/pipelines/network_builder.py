@@ -410,14 +410,14 @@ def _write_network(
         # The file has the nodes of each node mode in Hilbert order, so that nodes
         # close on the globe get close ids
         return network.save_as_scgraph(str(filename), metadata=metadata)
-    arrays, node_modes = (
+    arrays, node_mode_table = (
         network  # the arrays of the file, already in that order
     )
-    classes = None
+    class_table = None
     if "edge_class_ids" in arrays:
-        # A value of `edge_class_ids` is the id of a class of the classes table of the
+        # A value of `edge_class_ids` is the id of a class of the class table of the
         # pipeline
-        classes = [
+        class_table = [
             {"name": name, "edge_mode": edge_mode}
             for name, edge_mode in getattr(
                 pipeline, "CLASSES", pipelines.CLASSES
@@ -430,11 +430,11 @@ def _write_network(
         {name: arrays[name] for name in arrays if name != "node_mode_ids"},
         network_file.build_header_metadata(
             metadata,
-            node_modes=node_modes,
+            node_mode_table=node_mode_table,
             node_mode_ids=arrays.get(
                 "node_mode_ids", bytes(len(arrays["node_first_edge_ids"]) - 1)
             ),
-            classes=classes,
+            class_table=class_table,
         ),
     )
 

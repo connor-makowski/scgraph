@@ -32,7 +32,7 @@ def _small_network():
         nodes=[[0, 0], [0, 1], [1, 1]],
         intermediate_nodes=[{1: [[0.5, 0.5]]}, {}, {}],
         node_mode_ids=[0, 0, 1],
-        node_modes=[{"name": "road"}, {"name": "sea"}],
+        node_mode_table=[{"name": "road"}, {"name": "sea"}],
     )
 
 

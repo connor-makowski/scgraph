@@ -171,12 +171,17 @@ To close one edge, name it in `edge_weights`: `edge_weights={(origin_id, destina
 
 ## Listing Nodes and Edges
 
-A geograph lists its node modes, classes, metrics, nodes and edges:
+A geograph lists its node modes, classes, metrics, nodes and edges. A plural name gives names, and a name that ends with `_table` gives rows:
 
 ```py
-europe.node_modes  # [{'name': 'road', ...}, ...]: the node modes
-europe.classes  # [{'name': 'motorway', 'edge_mode': 'road'}, ...]: each class with its edge mode
-europe.metrics  # [{'name': 'length', 'units': 'km', ...}, {'name': 'hours', 'units': 'h', ...}, ...]
+europe.node_modes  # ['road', 'rail', ...]: the names of the node modes
+europe.classes  # ['motorway', 'primary', ...]: the names of the classes
+europe.metrics  # ['length', 'hours', ...]: the names of the metrics
+
+# One row for each: the source of a node mode, the edge mode of a class, the units of a metric
+europe.node_mode_table  # [{'name': 'road', 'source': 'osm', ...}, ...]
+europe.class_table  # [{'name': 'motorway', 'edge_mode': 'road'}, ...]
+europe.metric_table  # [{'name': 'length', 'units': 'km', ...}, {'name': 'hours', 'units': 'h', ...}, ...]
 
 # The airports around Paris: bbox is (south, west, north, east) in degrees
 europe.get_nodes(node_mode="airport", bbox=(48, 1, 50, 4))

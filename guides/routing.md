@@ -43,7 +43,7 @@ The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgr
 
 A **query point** is the origin or the destination of a query. Each query point **snaps** to a node of the network: the route starts or ends at this node. An **off-graph leg** is the straight line from a query point to its node.
 
-The **node mode** of a node is the kind of place where the node is: `road`, `rail`, `sea`, `port`, `airport` or `rail_terminal`. `geograph.node_modes` lists the node modes of a geograph. The rule is the same for every metric:
+The **node mode** of a node is the kind of place where the node is: `road`, `rail`, `sea`, `port`, `airport` or `rail_terminal`. `geograph.node_modes` lists the names of the node modes of a geograph. The rule is the same for every metric:
 
 | Geograph | `snap_to_node_modes` | A query point snaps to |
 |---|---|---|
