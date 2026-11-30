@@ -470,14 +470,11 @@ class GraphReducer:
         """
         if not getattr(self, "is_reduced", None):
             return heuristic_fn
-        if heuristic_fn is None:
-            is_reduced = self.is_reduced
-            return lambda ch, n: (
-                0 if is_reduced[n] else 1000000
-            ) + ch.default_heuristic(n)
         is_reduced = self.is_reduced
-        return lambda ch, n: (0 if is_reduced[n] else 1000000) + heuristic_fn(
-            ch, n
+        return lambda ch, n: (0 if is_reduced[n] else 1000000) + (
+            ch.default_heuristic(n)
+            if heuristic_fn is None
+            else heuristic_fn(ch, n)
         )
 
     def _limit_transit_nodes(self, num_transit_nodes: int) -> int:

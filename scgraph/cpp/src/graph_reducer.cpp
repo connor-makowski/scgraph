@@ -208,13 +208,9 @@ std::function<double(CHGraph*, int)> GraphReducer::wrap_heuristic(std::function<
     if (!reduction_) {
         return heuristic_fn;
     }
-    if (!heuristic_fn) {
-        return [this](CHGraph* ch, int node_id) {
-            return (is_reduced[node_id] ? 0.0 : 1000000.0) + ch->default_heuristic(node_id);
-        };
-    }
     return [this, heuristic_fn](CHGraph* ch, int node_id) {
-        return (is_reduced[node_id] ? 0.0 : 1000000.0) + heuristic_fn(ch, node_id);
+        return (is_reduced[node_id] ? 0.0 : 1000000.0) +
+               (heuristic_fn ? heuristic_fn(ch, node_id) : ch->default_heuristic(node_id));
     };
 }
 
