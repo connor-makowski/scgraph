@@ -16,6 +16,7 @@ from scgraph.edge_classes import CLASSES
 from scgraph.metrics import Metric, check_weights
 from scgraph.coordinates import (
     COORDINATE_DTYPES,
+    check_query_point,
     encode_coordinates,
     get_coordinate_dtype_for_precision,
 )
@@ -1311,120 +1312,17 @@ class GeoGraphIO:
             raise ValueError("Routes must be a list")
         if not (all([isinstance(i, dict) for i in routes])):
             raise ValueError("Routes must be a list of dictionaries")
-        if not (all([isinstance(i.get("geograph"), GeoGraph) for i in routes])):
-            raise ValueError(
-                "All routes must have a 'geograph' key with a GeoGraph object"
-            )
-        if not (all([isinstance(i.get("origin"), dict) for i in routes])):
-            raise ValueError(
-                "All routes must have an 'origin' key with a dictionary"
-            )
-        if not (all([isinstance(i.get("destination"), dict) for i in routes])):
-            raise ValueError(
-                "All routes must have a 'destination' key with a dictionary"
-            )
-        if not (all([isinstance(i.get("properties"), dict) for i in routes])):
-            raise ValueError(
-                "All routes must have a 'properties' key with a dictionary"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["origin"].get("latitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All origins must have a 'latitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["origin"].get("longitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All origins must have a 'longitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["destination"].get("latitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destinations must have a 'latitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    isinstance(i["destination"].get("longitude"), (int, float))
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destinations must have a 'longitude' key with a number"
-            )
-        if not (
-            all(
-                [
-                    (
-                        i["origin"].get("latitude") >= -90
-                        and i["origin"].get("latitude") <= 90
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError("All origin latitudes must be between -90 and 90")
-        if not (
-            all(
-                [
-                    (
-                        i["origin"].get("longitude") >= -180
-                        and i["origin"].get("longitude") <= 180
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All origin longitudes must be between -180 and 180"
-            )
-        if not (
-            all(
-                [
-                    (
-                        i["destination"].get("latitude") >= -90
-                        and i["destination"].get("latitude") <= 90
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destination latitudes must be between -90 and 90"
-            )
-        if not (
-            all(
-                [
-                    (
-                        i["destination"].get("longitude") >= -180
-                        and i["destination"].get("longitude") <= 180
-                    )
-                    for i in routes
-                ]
-            )
-        ):
-            raise ValueError(
-                "All destination longitudes must be between -180 and 180"
-            )
+        for route in routes:
+            if not isinstance(route.get("geograph"), GeoGraph):
+                raise ValueError(
+                    "All routes must have a 'geograph' key with a GeoGraph object"
+                )
+            if not isinstance(route.get("properties"), dict):
+                raise ValueError(
+                    "All routes must have a 'properties' key with a dictionary"
+                )
+            check_query_point(route.get("origin"), "origin")
+            check_query_point(route.get("destination"), "destination")
 
         output = {"type": "FeatureCollection", "features": []}
         len_routes = len(routes)

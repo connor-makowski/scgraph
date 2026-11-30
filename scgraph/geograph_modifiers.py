@@ -4,6 +4,7 @@ This module is internal. `GeoGraphModifiers` is the mixin of `GeoGraph` that add
 nodes and edges, by id or by coordinates, and that merges another geograph.
 """
 
+from scgraph.coordinates import check_query_point
 from scgraph.utils import haversine
 from scgraph.deprecations import warn_deprecated_parameter
 from scgraph.node_snapping import LazyEveryNodeSnapIndex
@@ -164,40 +165,8 @@ class GeoGraphModifiers:
             - What: The name of the class of the new edge (see `add_edge`)
             - Default: None (no class: a metric made from weights per km gives the new edge the weight of an off-graph leg)
         """
-        if not (isinstance(origin_coord_dict, dict)):
-            raise ValueError("Origin node must be a dictionary")
-        if not (isinstance(destination_coord_dict, dict)):
-            raise ValueError("Destination node must be a dictionary")
-        if "latitude" not in origin_coord_dict.keys():
-            raise ValueError("Origin node must have a latitude")
-        if "longitude" not in origin_coord_dict.keys():
-            raise ValueError("Origin node must have a longitude")
-        if "latitude" not in destination_coord_dict.keys():
-            raise ValueError("Destination node must have a latitude")
-        if "longitude" not in destination_coord_dict.keys():
-            raise ValueError("Destination node must have a longitude")
-        if not (
-            origin_coord_dict["latitude"] >= -90
-            and origin_coord_dict["latitude"] <= 90
-        ):
-            raise ValueError("Origin latitude must be between -90 and 90")
-        if not (
-            origin_coord_dict["longitude"] >= -180
-            and origin_coord_dict["longitude"] <= 180
-        ):
-            raise ValueError("Origin longitude must be between -180 and 180")
-        if not (
-            destination_coord_dict["latitude"] >= -90
-            and destination_coord_dict["latitude"] <= 90
-        ):
-            raise ValueError("Destination latitude must be between -90 and 90")
-        if not (
-            destination_coord_dict["longitude"] >= -180
-            and destination_coord_dict["longitude"] <= 180
-        ):
-            raise ValueError(
-                "Destination longitude must be between -180 and 180"
-            )
+        check_query_point(origin_coord_dict, "origin node")
+        check_query_point(destination_coord_dict, "destination node")
         origin_node = [
             origin_coord_dict["latitude"],
             origin_coord_dict["longitude"],
@@ -302,18 +271,7 @@ class GeoGraphModifiers:
         """
         warn_deprecated_parameter("silent", silent)
         # Validate the inputs
-        if not (isinstance(coord_dict, dict)):
-            raise ValueError("Node must be a dictionary")
-        if "latitude" not in coord_dict.keys():
-            raise ValueError("Node must have a latitude")
-        if "longitude" not in coord_dict.keys():
-            raise ValueError("Node must have a longitude")
-        if not (coord_dict["latitude"] >= -90 and coord_dict["latitude"] <= 90):
-            raise ValueError("Latitude must be between -90 and 90")
-        if not (
-            coord_dict["longitude"] >= -180 and coord_dict["longitude"] <= 180
-        ):
-            raise ValueError("Longitude must be between -180 and 180")
+        check_query_point(coord_dict, "node")
         self._edge_classes.check_class(edge_class)
         node = [coord_dict["latitude"], coord_dict["longitude"]]
         if auto_edge:
