@@ -127,4 +127,7 @@ def build(
         files["extract"],
         classes=classes,
         load_turn_restrictions=load_turn_restrictions,
+        # The network file does not keep a reduction, and `build_geograph` reduces
+        # when it loads the file.
+        reduce_iterations=0,
     )
