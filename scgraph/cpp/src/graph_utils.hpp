@@ -82,8 +82,6 @@ protected:
     bool inverse_graph_computed = false;
     // Cached trees by origin: only computed trees take memory
     std::unordered_map<int, TreeData> cache;
-    mutable double max_edge_weight_cache = 0.0;
-    mutable bool max_edge_weight_computed = false;
 
     // Helper methods for conversion
     std::unordered_map<int, double> get_adjacency_dict(int idx) const;
@@ -93,7 +91,6 @@ protected:
     std::vector<int> reconstruct_path(int destination_id, const std::vector<int>& predecessor) const;
     void cycle_check(const std::vector<int>& predecessor_matrix, int node_id) const;
     void ensure_inverse_graph();
-    double get_max_edge_weight() const;
     bool connected_check(int origin_id = 0);
     bool symmetric_check() const;
 

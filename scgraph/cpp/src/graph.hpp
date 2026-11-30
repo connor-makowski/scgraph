@@ -22,11 +22,12 @@ class Graph : public GraphReducer {
 private:
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
-    // Default bucket width of the bucket algorithms on the graph that is not reduced, -1 until
-    // computed
-    double bucket_width_cache_ = -1.0;
-    double resolve_bucket_width(const CsrGraph& g,
-                                std::optional<double> bucket_width, double max_weight);
+    // The largest and the median finite weight of the graph that is not reduced, empty until
+    // a bucket search computes them
+    std::optional<std::pair<double, double>> finite_weights_cache_;
+    std::pair<double, double> get_largest_and_median_finite_weight(const CsrGraph& g);
+    double resolve_max_edge_weight(const CsrGraph& g, std::optional<double> max_edge_weight);
+    double resolve_bucket_width(const CsrGraph& g, std::optional<double> bucket_width, double max_weight);
 
     template <typename QueryFn>
     GraphResult run_query_with_reducer(

@@ -87,7 +87,6 @@ weights only. Example: with the weight `inf` on the edge from node 2 to node 1,
 weight -2 on the edge from node 2 to node 1, both return `[0, 2, 1, 3]` and the length 0.
 """
 
-import math
 from array import array
 from collections.abc import Callable
 from heapq import heappop, heappush
@@ -105,6 +104,9 @@ from scgraph.contraction_hierarchies import CHGraph
 from scgraph.transit_node_routing import TNRGraph
 from bmsspy import Bmssp
 from scgraph.graph_reducer import GraphReducer, algorithm
+from scgraph.helpers.graph_reduction import (
+    find_largest_and_median_finite_weight,
+)
 
 # A* computes the heuristic of a node with one call of heuristic_fn per
 # destination node. Above this number of destination nodes, A* is slower than
@@ -487,40 +489,39 @@ class GraphAlgorithms:
             "length": best_dist,
         }
 
+    def _get_largest_and_median_finite_weight(self) -> tuple[float, float]:
+        """The largest and the median finite weight of the searched graph, which
+        the bucket searches read. An infinite weight closes its edge, so it does
+        not count. For a reduced graph, they are numbers of its reduction: a
+        search does not read every weight of a reduction. Same rule as
+        Graph::get_largest_and_median_finite_weight (C++).
+        """
+        finite_weights = getattr(self, "_finite_weights", None)
+        if finite_weights is None:
+            if self._reduction is not None:
+                metric_id = self._reduction_metric_id
+                finite_weights = (
+                    self._reduction.largest_finite_weights[metric_id],
+                    self._reduction.median_finite_weights[metric_id],
+                )
+            else:
+                finite_weights = find_largest_and_median_finite_weight(
+                    weight
+                    for edges in self.search_graph
+                    for weight in edges.values()
+                )
+            self._finite_weights = finite_weights
+        return finite_weights
+
     def _get_max_edge_weight(
         self,
         max_edge_weight: float | None,
     ) -> int:
-        """Infer and round up the maximum edge weight for bucket allocation. An infinite
-        weight closes its edge, so the maximum is that of the finite weights."""
-        if max_edge_weight is not None:
-            return math.ceil(max_edge_weight)
-        cached_max_edge_weight = getattr(self, "_max_edge_weight", None)
-        if cached_max_edge_weight is None and self._reduction is not None:
-            # A number of the reduction: no search reads every weight of it
-            cached_max_edge_weight = math.ceil(
-                self._reduction.largest_finite_weights[
-                    self._reduction_metric_id
-                ]
-            )
-            self._max_edge_weight = cached_max_edge_weight
-        if cached_max_edge_weight is None:
-            graph = self.search_graph
-            max_edge_weight = max(
-                0,
-                max(
-                    (
-                        weight
-                        for edges in graph
-                        for weight in edges.values()
-                        if math.isfinite(weight)
-                    ),
-                    default=0,
-                ),
-            )
-            cached_max_edge_weight = math.ceil(max_edge_weight)
-            self._max_edge_weight = cached_max_edge_weight
-        return cached_max_edge_weight
+        """Round up the maximum edge weight for bucket allocation: the given
+        weight, else the largest finite weight of the searched graph."""
+        if max_edge_weight is None:
+            max_edge_weight = self._get_largest_and_median_finite_weight()[0]
+        return ceil(max_edge_weight)
 
     def _get_bucket_width(
         self,
@@ -533,30 +534,14 @@ class GraphAlgorithms:
         (C++).
         """
         if bucket_width is not None:
-            if not (math.isfinite(bucket_width) and bucket_width > 0):
+            if not (isfinite(bucket_width) and bucket_width > 0):
                 raise ValueError(
                     "bucket_width must be a finite number greater than 0."
                 )
             width = float(bucket_width)
         else:
-            width = getattr(self, "_bucket_width", None)
-            if width is None:
-                if self._reduction is not None:
-                    # A number of the reduction, as its largest weight
-                    median = self._reduction.median_finite_weights[
-                        self._reduction_metric_id
-                    ]
-                else:
-                    weights = sorted(
-                        w
-                        for edges in self.search_graph
-                        if edges
-                        for w in edges.values()
-                        if math.isfinite(w)
-                    )
-                    median = weights[len(weights) // 2] if weights else 0
-                width = 8.0 * median if median > 0 else 1.0
-                self._bucket_width = width
+            median = self._get_largest_and_median_finite_weight()[1]
+            width = 8.0 * median if median > 0 else 1.0
         return max(width, max_edge_weight / 65536)
 
     @algorithm
@@ -1755,10 +1740,8 @@ class Graph(
             delattr(self, "_tnr_graph")
         if hasattr(self, "_bmssp_graph"):
             delattr(self, "_bmssp_graph")
-        if hasattr(self, "_max_edge_weight"):
-            delattr(self, "_max_edge_weight")
-        if hasattr(self, "_bucket_width"):
-            delattr(self, "_bucket_width")
+        if hasattr(self, "_finite_weights"):
+            delattr(self, "_finite_weights")
         # A search on a reduced graph does not read the inverse graph, and a
         # search that needs it builds it again, as in the C++ build. Its
         # memory is free when the kernel of a reduction of several metrics runs.

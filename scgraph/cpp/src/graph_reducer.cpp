@@ -56,8 +56,6 @@ void GraphReducer::reset_cache() {
     reduced_node_chain_ids = {};
     reduced_graph.clear();
     reduced_inverse_graph.clear();
-    reduced_max_edge_weight = 0.0;
-    reduced_median_edge_weight = 0.0;
 }
 
 void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id) {
@@ -79,8 +77,6 @@ void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int me
     reduced_inverse_graph = view(reduction->reduced_inverse_graph);
     is_reduced = reduction->node_is_reduced;
     reduced_node_chain_ids = reduction->node_chain_ids;
-    reduced_max_edge_weight = reduction->largest_finite_weights[metric_id];
-    reduced_median_edge_weight = reduction->median_finite_weights[metric_id];
     reduction_metric_id_ = metric_id;
     reduction_ = std::move(reduction);
     has_reduced_graph = true;
@@ -202,7 +198,7 @@ bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::opti
     auto orig_entries = get_node_entries(origin_id);
     auto dest_entries = get_node_entries(destination_id.value());
 
-    for (int orig : orig_ids) {
+    for (const auto& [orig, orig_distance] : orig_entries) {
         if (orig < 0 || orig >= (int)reduced_node_chain_ids.size()) {
             continue;
         }
@@ -210,7 +206,7 @@ bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::opti
         if (orig_chain == -1) {
             continue;
         }
-        for (int dest : dest_ids) {
+        for (const auto& [dest, dest_distance] : dest_entries) {
             if (dest >= 0 && dest < (int)reduced_node_chain_ids.size() && reduced_node_chain_ids[dest] == orig_chain) {
                 return true;
             }

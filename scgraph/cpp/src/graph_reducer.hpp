@@ -39,8 +39,6 @@ protected:
     std::span<const int32_t> reduced_node_chain_ids;
     CsrGraph reduced_graph;
     CsrGraph reduced_inverse_graph;
-    double reduced_max_edge_weight = 0.0;
-    double reduced_median_edge_weight = 0.0;
 
 public:
     virtual ~GraphReducer() = default;
