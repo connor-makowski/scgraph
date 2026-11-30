@@ -41,8 +41,7 @@ scgraph/
   graph_utils.py                 # GraphUtils (validation, path reconstruction) + GraphModifiers
   utils.py, deprecations.py, step_logs.py, array_checks.py  # Distance math, coordinate helpers, has_cpp, the cache directory; internal: deprecation warnings, the log of a step, the checks of a sorted array
   pipelines/                     # One module per buildable network; contract: docstring of __init__.py; guide: README.md
-    osm_region_multimodal.py     # Roads, railways, sea lanes and flights of one region, from an OpenStreetMap extract
-    osm_world_multimodal.py      # The same network for the world, from the OpenStreetMap planet
+    osm_region_multimodal.py, osm_world_multimodal.py  # Roads, railways, sea lanes and flights of one region (from an OpenStreetMap extract) and of the world (from the planet)
     eurostat_sea_lanes.py        # Sea lanes of Eurostat SeaRoute
     osm_extract_ways.py          # The ways of some classes of one OpenStreetMap extract, by the options of the caller
     network_builder.py           # The runner: build_network_file (download, build, cache); runs with python -m
