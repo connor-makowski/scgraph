@@ -89,7 +89,7 @@ def test_a_graph_reads_a_reduction_created_from_buffers(
         [_HOURS, _KG],
         _NODE_IS_REDUCED,
     )
-    graph = graph_class.from_edge_arrays(
+    graph = graph_class._from_edge_arrays(
         _NODE_FIRST_EDGE_IDS, _EDGE_DESTINATION_NODE_IDS, _KG
     )
 

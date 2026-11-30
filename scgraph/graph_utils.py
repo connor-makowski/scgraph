@@ -147,7 +147,7 @@ class GraphUtils:
         """The graph (unreduced) as edges by origin: int32 node_first_edge_ids and edge_destination_node_ids, float64
         weights, in the order in which searches visit the edges (with the C++ extension, the arrays are views of its own memory, not copies). The id of an edge is its position in these arrays.
         With `order`, the rows of the nodes come in that order: the node with new id `i`
-        is the node with old id `order[i]`. The edge_destination_node_ids use the new ids. `Graph.from_edge_arrays` builds a graph from the three
+        is the node with old id `order[i]`. The edge_destination_node_ids use the new ids. `Graph._from_edge_arrays` builds a graph from the three
         arrays. `GeoGraph` calls this method.
         """
         rows, new_id = self.graph, None

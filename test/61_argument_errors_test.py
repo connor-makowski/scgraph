@@ -313,7 +313,7 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
     node_first_edge_ids = array("i", [0, 2, 1, 2])
 
     with pytest.raises(ValueError):
-        graph_class.from_edge_arrays(
+        graph_class._from_edge_arrays(
             node_first_edge_ids, array("i", [1, 0]), array("d", [1.0, 1.0])
         )
 

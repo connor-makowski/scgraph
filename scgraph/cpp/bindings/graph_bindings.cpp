@@ -125,16 +125,14 @@ static nb::list rows_to_list(const CsrGraph& g) {
     return rows;
 }
 
-// A Graph from edges stored by origin. With copy, the graph copies the three arrays.
-// Without it, the graph reads them in place and keeps them alive.
-static std::unique_ptr<Graph> csr_graph(Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, DoubleArray weights, bool copy) {
+// A Graph from edges stored by origin. The graph reads the three arrays in place and keeps
+// them alive.
+static std::unique_ptr<Graph> csr_graph(Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, DoubleArray weights) {
     if (node_first_edge_ids.shape(0) < 1 || edge_destination_node_ids.shape(0) != weights.shape(0)) {
         throw std::invalid_argument("expected one first edge id per node plus one and one weight per edge");
     }
-    std::shared_ptr<const void> owner;
-    if (!copy) {
-        owner = std::make_shared<std::tuple<Int32Array, Int32Array, DoubleArray>>(node_first_edge_ids, edge_destination_node_ids, weights);
-    }
+    std::shared_ptr<const void> owner =
+        std::make_shared<std::tuple<Int32Array, Int32Array, DoubleArray>>(node_first_edge_ids, edge_destination_node_ids, weights);
     auto graph = std::make_unique<Graph>(std::vector<int32_t>{0}, std::vector<int32_t>{}, std::vector<double>{});
     graph->load_csr(node_first_edge_ids.data(), edge_destination_node_ids.data(), weights.data(),
                     (int)node_first_edge_ids.shape(0) - 1, (int64_t)edge_destination_node_ids.shape(0), owner);
@@ -370,7 +368,7 @@ NB_MODULE(cpp, m) {
     // Graph class
     nb::class_<Graph>(m, "Graph")
         // Constructor
-        .def("__init__", [](Graph* self, nb::handle graph, bool validate) {
+        .def("__init__", [](Graph* self, const std::vector<std::unordered_map<int, double>>& graph, bool validate) {
             std::vector<int32_t> node_first_edge_ids{0}, edge_destination_node_ids;
             std::vector<double> weights;
             for (const auto& row : graph) {
@@ -538,7 +536,7 @@ NB_MODULE(cpp, m) {
              "Sum the graph weights along a sequence of node ids")
 
         // Graph modification methods
-        .def("add_node", [](Graph& self, nb::handle node_dict, bool symmetric) {
+        .def("add_node", [](Graph& self, const std::optional<std::unordered_map<int, double>>& node_dict, bool symmetric) {
             std::vector<int32_t> edge_destination_node_ids;
             std::vector<double> weights;
             if (node_dict) append_row(*node_dict, edge_destination_node_ids, weights);
@@ -654,9 +652,9 @@ NB_MODULE(cpp, m) {
            nb::arg("latitudes"), nb::arg("longitudes"), nb::arg("radius"),
            "A* with the great-circle distance as heuristic, computed natively from node latitudes and longitudes in radians")
 
-        .def_static("from_edge_arrays", &csr_graph,
-           nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights"), nb::arg("copy") = true,
-           "Create a Graph from its edges stored by origin (compressed sparse rows), as in a .scgraph network file. With copy=False, the graph reads the three arrays in place and keeps them alive")
+        .def_static("_from_edge_arrays", &csr_graph,
+           nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights"),
+           "Create a Graph from its edges stored by origin (compressed sparse rows), as in a .scgraph network file. The graph reads the three arrays in place and keeps them alive. GeoGraph calls this method: it is not in the public API and may change")
 
         .def("bellman_ford", [](Graph& self,
                                 const NodeIdVariant& origin_id,

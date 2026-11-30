@@ -723,9 +723,7 @@ class GraphAlgorithms:
             oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
         }
         dest_dict = {
-            did: ddist
-            for did, ddist in normalize_node_input(destination_id).items()
-            if isfinite(ddist)
+            did: ddist for did, ddist in dest_dict.items() if isfinite(ddist)
         }
 
         graph = self.search_graph
@@ -1589,17 +1587,17 @@ class Graph(
             self.validate()
 
     @staticmethod
-    def from_edge_arrays(
+    def _from_edge_arrays(
         node_first_edge_ids: array | memoryview,
         edge_destination_node_ids: array | memoryview,
         weights: array | memoryview,
-        copy: bool = True,
     ) -> "Graph":
         """
         Function:
 
         - Create a Graph from its edges stored by origin (compressed sparse rows), as in a `.scgraph` network file
         - The edges of node `u` go to `edge_destination_node_ids[node_first_edge_ids[u]:node_first_edge_ids[u + 1]]`, with the same slice of `weights`
+        - `GeoGraph` calls this method: it is not in the public API and may change
 
         Required Arguments:
 
@@ -1610,12 +1608,7 @@ class Graph(
         - `weights`
             - Type: sequence of floats (float64 array in the C++ backend), one per edge
 
-        Optional Arguments:
-
-        - `copy`
-            - Type: bool
-            - What: Whether the graph copies the three arrays. If False, the C++ backend reads the arrays in place and keeps them alive: do not modify them afterwards. The pure-Python backend always copies them
-            - Default: True
+        Note: The C++ backend reads the three arrays in place and keeps them alive: do not modify them afterwards. The pure-Python backend copies them
         """
         n = len(node_first_edge_ids) - 1
         if (

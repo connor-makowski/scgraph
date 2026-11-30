@@ -768,7 +768,7 @@ class GeoGraphIO:
         geograph = GeoGraph._build_from_edge_arrays(
             edge_arrays,
             arrays.get("edge_class_ids"),
-            graph=Graph.from_edge_arrays(*edge_arrays, copy=False),
+            graph=Graph._from_edge_arrays(*edge_arrays),
             nodes=array_views.NodePoints(arrays["node_points"]),
             intermediate_nodes=(
                 array_views.EdgeShapes(arrays)
@@ -957,7 +957,7 @@ class GeoGraphIO:
             arrays["metric_length"],
         )
         try:
-            graph = Graph.from_edge_arrays(*edge_arrays, copy=False)
+            graph = Graph._from_edge_arrays(*edge_arrays)
             for row in metadata["metrics"][1:]:
                 check_weights(
                     row["name"],
@@ -1521,11 +1521,11 @@ def renumber_in_hilbert_order(geograph):
     if Graph.__module__ == "scgraph.cpp":
         # Renumbered as arrays (read as dicts, the C++ graph would be copied whole), which
         # the new graph keeps instead of copying them again
-        graph = Graph.from_edge_arrays(
-            *geograph.graph_object._get_edge_arrays(order), copy=False
+        graph = Graph._from_edge_arrays(
+            *geograph.graph_object._get_edge_arrays(order)
         )
     else:
-        # Renumbered dicts, sharing the graph's weight objects (from_edge_arrays would not)
+        # Renumbered dicts, sharing the graph's weight objects (_from_edge_arrays would not)
         rows = geograph.graph_object.graph
         graph = [
             {
