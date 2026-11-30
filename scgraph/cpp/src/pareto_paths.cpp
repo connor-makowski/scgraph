@@ -6,6 +6,7 @@
 #include <limits>
 #include <queue>
 #include <stdexcept>
+#include "csr_graph.hpp"
 
 namespace {
 
@@ -32,10 +33,9 @@ bool is_dominated(const std::vector<double>& kept_totals, const double* totals_a
 // node at 0. Writes the smallest total from each node to a destination, or infinity, at
 // lower_bounds[node_id * metric_count + metric_id].
 void find_lower_bounds(const std::vector<int64_t>& destination_node_ids, std::span<const double> weights,
-                       const std::vector<int64_t>& reverse_first_edge_ids, const std::vector<int32_t>& reverse_edge_ids,
-                       const std::vector<int32_t>& edge_origin_node_ids, size_t metric_count, size_t metric_id,
+                       const ReversedEdges& reversed, size_t metric_count, size_t metric_id,
                        std::vector<double>& lower_bounds) {
-    const size_t node_count = reverse_first_edge_ids.size() - 1;
+    const size_t node_count = reversed.node_first_edge_ids.size() - 1;
     std::vector<double> metric_lower_bounds(node_count, INFINITE);
     using Entry = std::pair<double, int32_t>;
     std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
@@ -47,10 +47,10 @@ void find_lower_bounds(const std::vector<int64_t>& destination_node_ids, std::sp
         const auto [lower_bound, node_id] = queue.top();
         queue.pop();
         if (lower_bound > metric_lower_bounds[node_id]) continue;
-        for (int64_t reverse_id = reverse_first_edge_ids[node_id]; reverse_id < reverse_first_edge_ids[node_id + 1]; ++reverse_id) {
-            const int32_t edge_id = reverse_edge_ids[reverse_id];
-            const int32_t origin_id = edge_origin_node_ids[edge_id];
-            const double next_lower_bound = lower_bound + weights[edge_id];
+        for (int32_t reversed_id = reversed.node_first_edge_ids[node_id];
+             reversed_id < reversed.node_first_edge_ids[node_id + 1]; ++reversed_id) {
+            const int32_t origin_id = reversed.origin_node_ids[reversed_id];
+            const double next_lower_bound = lower_bound + weights[reversed.edge_ids[reversed_id]];
             if (next_lower_bound < metric_lower_bounds[origin_id]) {
                 metric_lower_bounds[origin_id] = next_lower_bound;
                 queue.emplace(next_lower_bound, origin_id);
@@ -97,23 +97,11 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
 
     // 1. The lower bound of each node in each metric, from the edges sorted by the node that
     // they go to, then by edge id
-    std::vector<int32_t> edge_origin_node_ids(edge_count), reverse_edge_ids(edge_count);
-    std::vector<int64_t> reverse_first_edge_ids(node_count + 1, 0);
-    for (int64_t node_id = 0; node_id < node_count; ++node_id) {
-        for (int32_t edge_id = node_first_edge_ids[node_id]; edge_id < node_first_edge_ids[node_id + 1]; ++edge_id) {
-            edge_origin_node_ids[edge_id] = (int32_t)node_id;
-        }
-    }
-    for (int32_t node_id : edge_destination_node_ids) ++reverse_first_edge_ids[node_id + 1];
-    for (int64_t node_id = 0; node_id < node_count; ++node_id) reverse_first_edge_ids[node_id + 1] += reverse_first_edge_ids[node_id];
-    std::vector<int64_t> next_reverse_ids(reverse_first_edge_ids.begin(), reverse_first_edge_ids.end() - 1);
-    for (size_t edge_id = 0; edge_id < edge_count; ++edge_id) {
-        reverse_edge_ids[next_reverse_ids[edge_destination_node_ids[edge_id]]++] = (int32_t)edge_id;
-    }
+    const ReversedEdges reversed = reverse_edges(node_first_edge_ids, edge_destination_node_ids);
     std::vector<double> lower_bounds(node_count * metric_count);
     for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
-        find_lower_bounds(destination_node_ids, weights_of_metrics[metric_id], reverse_first_edge_ids, reverse_edge_ids,
-                          edge_origin_node_ids, metric_count, metric_id, lower_bounds);
+        find_lower_bounds(destination_node_ids, weights_of_metrics[metric_id], reversed, metric_count, metric_id,
+                          lower_bounds);
     }
     // The weights of each edge together, one for each metric
     std::vector<double> edge_weights(edge_count * metric_count);

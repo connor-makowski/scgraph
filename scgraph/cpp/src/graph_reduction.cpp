@@ -571,37 +571,21 @@ ReducedGraphArrays view_reduced_graph(const OwnedReducedGraph& reduced_graph) {
     return arrays;
 }
 
-// The edges of `edges` reversed, by destination, in the order of their edge ids
+// The edges of `edges` reversed, by destination, in the order of their edge ids, with their
+// weights
 struct InverseEdges {
-    std::vector<int32_t> node_first_edge_ids, edge_destination_node_ids;
+    ReversedEdges reversed;
     std::vector<std::vector<double>> weights_of_metrics;
 
-    explicit InverseEdges(const GraphEdgeArrays& edges) {
-        const size_t node_count = edges.node_first_edge_ids.size() - 1;
-        const size_t edge_count = edges.edge_destination_node_ids.size();
-        node_first_edge_ids.assign(node_count + 1, 0);
-        for (const int32_t destination_node_id : edges.edge_destination_node_ids) {
-            node_first_edge_ids[destination_node_id + 1]++;
-        }
-        for (size_t node_id = 0; node_id < node_count; ++node_id) {
-            node_first_edge_ids[node_id + 1] += node_first_edge_ids[node_id];
-        }
-        edge_destination_node_ids.resize(edge_count);
-        weights_of_metrics.resize(edges.weights_of_metrics.size());
-        for (std::vector<double>& weights : weights_of_metrics) {
-            weights.resize(edge_count);
-        }
-        std::vector<int32_t> next_edge_ids(node_first_edge_ids.begin(), node_first_edge_ids.end() - 1);
-        for (size_t node_id = 0; node_id < node_count; ++node_id) {
-            for (int32_t edge_id = edges.node_first_edge_ids[node_id]; edge_id < edges.node_first_edge_ids[node_id + 1];
-                 ++edge_id) {
-                const int32_t inverse_edge_id = next_edge_ids[edges.edge_destination_node_ids[edge_id]]++;
-                edge_destination_node_ids[inverse_edge_id] = static_cast<int32_t>(node_id);
-                for (size_t metric_id = 0; metric_id < weights_of_metrics.size(); ++metric_id) {
-                    weights_of_metrics[metric_id][inverse_edge_id] = edges.weights_of_metrics[metric_id][edge_id];
-                }
+    explicit InverseEdges(const GraphEdgeArrays& edges)
+        : reversed(reverse_edges(edges.node_first_edge_ids, edges.edge_destination_node_ids)) {
+        for (const std::span<const double>& weights : edges.weights_of_metrics) {
+            std::vector<double>& inverse_weights = weights_of_metrics.emplace_back(reversed.edge_ids.size());
+            for (size_t reversed_id = 0; reversed_id < inverse_weights.size(); ++reversed_id) {
+                inverse_weights[reversed_id] = weights[reversed.edge_ids[reversed_id]];
             }
         }
+        reversed.edge_ids = {};
     }
 };
 
@@ -725,7 +709,8 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
         }
     }
     auto inverse_edges = std::make_unique<InverseEdges>(edges);
-    GraphEdgeArrays inverse_edge_arrays{inverse_edges->node_first_edge_ids, inverse_edges->edge_destination_node_ids, {}};
+    GraphEdgeArrays inverse_edge_arrays{inverse_edges->reversed.node_first_edge_ids,
+                                        inverse_edges->reversed.origin_node_ids, {}};
     for (const std::vector<double>& weights : inverse_edges->weights_of_metrics) {
         inverse_edge_arrays.weights_of_metrics.emplace_back(weights);
     }
