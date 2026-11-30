@@ -1,6 +1,5 @@
 import gc
-import time
-from scgraph import Graph, GeoGraph
+from scgraph import Graph
 
 
 def test_graph_reduction():
@@ -86,59 +85,30 @@ def test_reduction_cache_clearing():
     assert getattr(g, "reduced_graph", None) is None
 
 
-def test_performance_timing():
-    # Load world_highways geograph
-    geograph = GeoGraph.load_geograph("us_freeway")
-    g_large = geograph.graph_object
+def test_a_reduced_graph_returns_the_paths_of_the_graph(us_freeway):
+    # A graph of its own: the shared geograph stays as it is
+    graph = Graph([dict(row) for row in us_freeway.graph])
 
     # Pick 5 different origins
     origins = [0, 1000, 5000, 10000, 11000]
     pairs = []
 
     for idx, org in enumerate(origins):
-        tree = g_large.get_shortest_path_tree(org)
+        tree = graph.get_shortest_path_tree(org)
         dists = tree["distance_matrix"]
         valid = [i for i, d in enumerate(dists) if 0 < d < float("inf")]
-        assert len(valid) > 0, f"No connected nodes found from origin {org}!"
         # Use different fractions to ensure unique destinations
         fraction = [4, 3, 2, 5, 8][idx]
         dest = valid[len(valid) * (fraction - 1) // fraction]
         pairs.append((org, dest))
+    orig_results = [graph.dijkstra(org, dest) for org, dest in pairs]
 
-    # Time Dijkstra on original graph
-    orig_times = []
-    orig_results = []
-    for org, dest in pairs:
-        t0 = time.perf_counter()
-        p = g_large.dijkstra(org, dest)
-        orig_times.append(time.perf_counter() - t0)
-        orig_results.append(p)
+    graph.reduce()
 
-    # Time preprocessing (reduction) once
-    t1 = time.perf_counter()
-    g_large.reduce()
-    t_reduce = time.perf_counter() - t1
-
-    # Time Dijkstra on reduced graph
-    red_times = []
-    red_results = []
-    for org, dest in pairs:
-        t2 = time.perf_counter()
-        p = g_large.dijkstra(org, dest)
-        red_times.append(time.perf_counter() - t2)
-        red_results.append(p)
-
-    # Assert correctness and print times
-    print("\n[Reduction Timing Results on 5 OD Pairs (us_freeway)]")
-    print(f"Reduction Preprocessing time: {t_reduce:.4f}s")
-    for i, (org, dest) in enumerate(pairs):
-        p_orig = orig_results[i]
-        p_red = red_results[i]
+    for (org, dest), p_orig in zip(pairs, orig_results):
+        p_red = graph.dijkstra(org, dest)
         assert abs(p_orig["length"] - p_red["length"]) < 1e-5
         assert p_orig["path"] == p_red["path"]
-        print(
-            f"  Pair {i+1} ({org} -> {dest}): Original={orig_times[i]:.4f}s | Reduced={red_times[i]:.4f}s"
-        )
 
 
 # The pure-Python reduce() stops the garbage collector while it works.
