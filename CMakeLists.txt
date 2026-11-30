@@ -51,6 +51,7 @@ nanobind_add_module(
     scgraph/cpp/src/edge_selection.cpp
     scgraph/cpp/src/metric_weights.cpp
     scgraph/cpp/src/pareto_paths.cpp
+    scgraph/cpp/src/kept_node_graph.cpp
 )
 # No fused multiply-add (ARM compilers fuse by default), so that the comparison of the
 # candidates in double rounds as the Python expression does and both versions of
