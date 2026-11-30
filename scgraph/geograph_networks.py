@@ -5,9 +5,7 @@ by name. `GeoGraphNetworks` is the mixin of `GeoGraph` that holds these methods:
 `load_geograph`, `build_geograph`, `list_geographs`, `list_buildable_geographs`,
 `clear_geograph_cache` and `list_geograph_cache`. `scgraph.geograph` imports it.
 
-The functions of the module do the work of these methods. They keep the files of the
-networks in the cache directory: they find them there and download them. The module
-also holds four other things:
+Each method holds its own code. The module also holds these:
 
 - `RELEASED_GEOGRAPHS`, the names of the released networks. `scgraph.network_release`
   lists them, with what the network release says of each one;
@@ -15,7 +13,9 @@ also holds four other things:
   name is `scgraph.pipelines.BUILDABLE_NETWORKS`;
 - `get_released_file_name`, which gives the name of a file of a network release;
 - `fetch_released_file`, which downloads the file of a released network into the
-  cache directory.
+  cache directory;
+- `_load_network`, which loads a network of `load_geograph` at once. A lazy geograph
+  calls it at its first use.
 
 `scgraph.geograph_cache` gives the layout of the cache directory.
 """
@@ -29,6 +29,7 @@ import re
 import shutil
 import types
 import zlib
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -215,281 +216,6 @@ def fetch_released_file(
     return file
 
 
-def list_networks(
-    cache_dir: str | os.PathLike | None = None,
-    geograph_url: str = built_in_geographs.GEOGRAPH_URL,
-) -> list[dict]:
-    """List the networks that `GeoGraph.load_geograph` takes.
-
-    The docstring of `GeoGraph.list_geographs` gives the arguments and the result.
-    """
-    cache_path = resolve_cache_dir(cache_dir)
-    release_folder = cache_path.joinpath(
-        RELEASES_FOLDER, pinned_network_release.TAG
-    )
-    available = sorted(
-        {
-            *built_in_geographs.BUILT_IN_GEOGRAPHS,
-            *RELEASED_GEOGRAPHS,
-        }
-    )
-    # As in load_geograph: another URL hosts `.graphjson` files only
-    released = set(RELEASED_GEOGRAPHS)
-    if geograph_url != built_in_geographs.GEOGRAPH_URL:
-        url = f"{geograph_url.rstrip('/')}/contents.txt"
-        response = requests.get(url, timeout=60)
-        if not response.ok:
-            raise ConnectionError(
-                f"Failed to fetch geograph list from '{url}'. "
-                f"HTTP status: {response.status_code}."
-            )
-        released = set()
-        available = sorted(
-            line.removesuffix(".graphjson")
-            for line in response.text.splitlines()
-            if line.strip().endswith(".graphjson")
-        )
-    rows = []
-    for name in available:
-        if name in released:
-            is_cached = any(
-                release_folder.joinpath(
-                    get_released_file_name(name, has_shapes)
-                ).is_file()
-                for has_shapes in (True, False)
-            )
-            about = {
-                "kind": "released",
-                **pinned_network_release.NETWORKS[name],
-            }
-        else:
-            is_cached = cache_path.joinpath(f"{name}.graphjson").exists()
-            # Another URL hosts networks that scgraph does not know
-            about = (
-                {
-                    "kind": "built-in",
-                    **built_in_geographs.BUILT_IN_GEOGRAPHS[name],
-                }
-                if geograph_url == built_in_geographs.GEOGRAPH_URL
-                else {}
-            )
-        rows.append({"name": name, "cached": is_cached, **about})
-    return rows
-
-
-def clear_cache(
-    cache_dir: str | os.PathLike | None = None,
-    *,
-    name: str | None = None,
-    region: str | None = None,
-) -> None:
-    """Remove what scgraph keeps in the cache directory.
-
-    The docstring of `GeoGraph.clear_geograph_cache` gives the arguments and the result.
-    """
-    if name is not None and name not in {
-        *built_in_geographs.BUILT_IN_GEOGRAPHS,
-        *RELEASED_GEOGRAPHS,
-        *BUILDABLE_NETWORKS,
-    }:
-        raise ValueError(f"Unknown network '{name}'")
-    if region is not None:
-        if name is None:
-            raise ValueError(f"Invalid region '{region}': no name with it")
-        check_region(region)
-    cache_path = resolve_cache_dir(cache_dir)
-    root = cache_path.joinpath(NETWORKS_FOLDER)
-
-    def left(function, path, excinfo):
-        # A file still open (Windows: a network loaded in this process) stays, as
-        # an orphan that a later clear removes; its folder then stays too
-        if function is not os.rmdir:
-            logger.warning("Left %s in the cache: %s", path, excinfo[1])
-
-    def remove(path):
-        try:
-            if path.is_dir():
-                shutil.rmtree(path, onerror=left)
-            else:
-                path.unlink(missing_ok=True)
-        except OSError as error:
-            left(None, path, (None, error, None))
-
-    # Only what scgraph writes there, so that a folder given as the cache keeps the
-    # user's own files; then the folder itself if nothing else is left
-    for built_in in built_in_geographs.BUILT_IN_GEOGRAPHS:
-        if name in (None, built_in) and region is None:
-            for suffix in (".graphjson", ".scgraph"):
-                remove(cache_path.joinpath(built_in + suffix))
-    if name is None:
-        remove(root)
-        remove(cache_path.joinpath(RELEASES_FOLDER))
-        remove(cache_path.joinpath(WORK_FOLDER))  # failed or interrupted builds
-    elif region is None:
-        remove(root.joinpath(name))
-        for has_shapes in (True, False):
-            file_name = get_released_file_name(name, has_shapes)
-            for file in cache_path.glob(f"{RELEASES_FOLDER}/*/{file_name}"):
-                remove(file)
-    else:
-        # Only this entry's files: a sub-region is an entry of its own, in a sub-folder
-        folder = root.joinpath(name, region)
-        for file in [*folder.glob("*.scgraph"), folder / CACHE_JSON]:
-            remove(file)
-    if cache_path.is_dir() and not any(cache_path.iterdir()):
-        cache_path.rmdir()
-
-
-def list_geograph_cache(
-    cache_dir: str | os.PathLike | None = None,
-) -> list[dict]:
-    """List what the cache directory holds.
-
-    The docstring of `GeoGraph.list_geograph_cache` gives the arguments and the result.
-    """
-    cache_path = resolve_cache_dir(cache_dir)
-    info = [
-        {
-            "kind": "built-in",
-            "name": name,
-            "region": None,
-            "file": str(file),
-            "bytes": file.stat().st_size,
-        }
-        for name in built_in_geographs.BUILT_IN_GEOGRAPHS
-        for suffix in (".graphjson", ".scgraph")
-        if (file := cache_path.joinpath(name + suffix)).is_file()
-    ]
-    for file in sorted(cache_path.glob(f"{RELEASES_FOLDER}/*/*.scgraph")):
-        info.append(
-            {
-                "kind": "released",
-                "name": file.name.split(".")[0],
-                "region": None,
-                "file": str(file),
-                "bytes": file.stat().st_size,
-                "network_release": file.parent.name,
-            }
-        )
-    root = cache_path.joinpath(NETWORKS_FOLDER)
-    for pointer in sorted(
-        root.rglob(CACHE_JSON), key=lambda pointer: pointer.parent
-    ):
-        file = find_cached_file(pointer)
-        if file is None:
-            continue  # not cached
-        name, *region = pointer.parent.relative_to(root).parts
-        try:
-            header = network_file.get_scgraph_info(file)
-            versions = (
-                header["pipeline"]["version"],
-                header["software"]["scgraph"],
-            )
-        except (ValueError, KeyError, TypeError):
-            versions = None, None
-        info.append(
-            {
-                "kind": "built",
-                "name": name,
-                "region": "/".join(region) or None,
-                "file": str(file),
-                "bytes": file.stat().st_size,
-                "pipeline_version": versions[0],
-                "scgraph": versions[1],
-            }
-        )
-    for work in sorted(cache_path.glob(f"{WORK_FOLDER}/*")):
-        info.append(
-            {
-                "kind": "building",
-                "name": work.name,
-                "region": None,
-                "file": str(work),
-                "bytes": sum(
-                    f.stat().st_size for f in work.rglob("*") if f.is_file()
-                ),
-            }
-        )
-    return info
-
-
-def list_buildable_networks(
-    cache_dir: str | os.PathLike | None = None,
-) -> list[dict]:
-    """List the networks that `GeoGraph.build_geograph` builds.
-
-    The docstring of `GeoGraph.list_buildable_geographs` gives the arguments and the result.
-    """
-    from scgraph.pipelines.network_builder import (
-        find_region_url,
-        join_source_values,
-    )
-
-    root = resolve_cache_dir(cache_dir).joinpath(NETWORKS_FOLDER)
-    listing = []
-    for name in BUILDABLE_NETWORKS:
-        network = importlib.import_module(f"scgraph.pipelines.{name}")
-        needs_region = find_region_url(network) is not None
-        folder = root.joinpath(name)
-        built = [m for m in folder.rglob(CACHE_JSON) if find_cached_file(m)]
-        listing.append(
-            {
-                "name": name,
-                "description": " ".join(
-                    network.__doc__.split("\n\n")[0].split()
-                ),
-                "credit": join_source_values(network, "credit"),
-                "license": join_source_values(network, "license"),
-                "needs_region": needs_region,
-                "cached": bool(built),
-                "cached_regions": (
-                    sorted(
-                        path.parent.relative_to(folder).as_posix()
-                        for path in built
-                    )
-                    if needs_region
-                    else []
-                ),
-            }
-        )
-    return listing
-
-
-def load_network(
-    name: str,
-    cache_dir: str | os.PathLike | None,
-    geograph_url: str,
-    reduce_iterations: int,
-    lazy: bool,
-    local_files_only: bool | None,
-    network_release: str | None,
-    content_sha256: str | None,
-    node_modes: list[str] | str | None,
-    load_intermediate_nodes: bool,
-) -> "GeoGraph":
-    """Load a network of `GeoGraph.load_geograph`, or a lazy geograph that loads it.
-
-    The docstring of `GeoGraph.load_geograph` gives the arguments, the result and the
-    errors. That method gives the deprecation warnings before it calls this function.
-    """
-    from scgraph.geograph import LazyGeoGraph
-
-    options = {
-        "name": name,
-        "cache_dir": cache_dir,
-        "geograph_url": geograph_url,
-        "reduce_iterations": reduce_iterations,
-        "local_files_only": local_files_only,
-        "network_release": network_release,
-        "content_sha256": content_sha256,
-        "node_modes": node_modes,
-        "load_intermediate_nodes": load_intermediate_nodes,
-    }
-    if lazy:
-        return LazyGeoGraph(lambda: _load_network(**options))
-    return _load_network(**options)
-
-
 def _load_network(
     name: str,
     cache_dir: str | os.PathLike | None,
@@ -501,8 +227,8 @@ def _load_network(
     node_modes: list[str] | str | None,
     load_intermediate_nodes: bool,
 ) -> "GeoGraph":
-    """Load the network of `load_network` now. The arguments are those of
-    `GeoGraph.load_geograph`."""
+    """Load the network of `GeoGraph.load_geograph` now. The arguments are those of
+    that method."""
     from scgraph.geograph import GeoGraph
     from scgraph.geograph_io import renumber_in_hilbert_order
 
@@ -566,7 +292,9 @@ def _load_network(
                 f"Geograph '{name}' is not in the cache ({cache_path}) and "
                 "local_files_only=True (or SCGRAPH_OFFLINE=1) forbids downloading it"
             )
-        GeoGraph._fetch_geograph_to_cache(name, cached_file, geograph_url)
+        built_in_geographs.fetch_built_in_geograph(
+            name, cached_file, geograph_url
+        )
     # Written in Hilbert order (nodes close on the globe get close ids): node ids
     # differ from the .graphjson's, which the nodes keep as their external_node_ids
     # The network is reduced after the save: by the load of the network file,
@@ -607,89 +335,7 @@ def _load_network(
     )
 
 
-def build_network(
-    name: (
-        Literal[
-            "eurostat_sea_lanes",
-            "osm_region_multimodal",
-            "osm_world_multimodal",
-        ]
-        | None
-    ),
-    region: str | None,
-    cache_dir: str | os.PathLike | None,
-    reduce_iterations: int,
-    lazy: bool,
-    *,
-    pipeline: types.ModuleType | None,
-    refresh: bool,
-    local_files_only: bool | None,
-    node_modes: list[str] | str | None,
-    run_validation_cases: bool,
-) -> "GeoGraph":
-    """Build a network of `GeoGraph.build_geograph` and load it, or return a lazy
-    geograph that does.
-
-    The docstring of `GeoGraph.build_geograph` gives the arguments, the result and the
-    errors.
-    """
-    from scgraph.geograph import GeoGraph, LazyGeoGraph
-
-    if lazy:
-        return LazyGeoGraph(
-            lambda: GeoGraph.build_geograph(
-                name=name,
-                region=region,
-                cache_dir=cache_dir,
-                reduce_iterations=reduce_iterations,
-                lazy=False,
-                pipeline=pipeline,
-                refresh=refresh,
-                local_files_only=local_files_only,
-                node_modes=node_modes,
-                run_validation_cases=run_validation_cases,
-            )
-        )
-    from scgraph.pipelines.network_builder import build_network_file
-
-    return GeoGraph.load_from_scgraph(
-        build_network_file(
-            name,
-            region,
-            cache_dir,
-            pipeline=pipeline,
-            refresh=refresh,
-            local_files_only=local_files_only,
-            run_validation_cases=run_validation_cases,
-        ),
-        reduce_iterations=reduce_iterations,
-        node_modes=node_modes,
-    )
-
-
 class GeoGraphNetworks:
-    @staticmethod
-    def _fetch_geograph_to_cache(
-        name: str, cached_file: Path, geograph_url: str
-    ) -> None:
-        """
-        Function:
-
-        - Download a built-in GeoGraph file from GitHub into the cache directory.
-
-        Required Arguments:
-
-        - `name`
-            - Type: str
-            - What: The name of the built-in geograph to fetch
-        - `cached_file`
-            - Type: Path
-            - What: The destination path in the cache to write the file to
-        """
-        built_in_geographs.fetch_built_in_geograph(
-            name, cached_file, geograph_url
-        )
-
     @staticmethod
     def load_geograph(
         name: str,
@@ -776,22 +422,24 @@ class GeoGraphNetworks:
         - `FileNotFoundError` if the network release does not have the file, or with `local_files_only` if the file is not in the cache
         - `ConnectionError` if the server refuses the download
         """
+        from scgraph.geograph import LazyGeoGraph
+
         # The warnings come from this call, also for a lazy load that reads the network
         # later.
         built_in_geographs.warn_deprecated_load(name, geograph_url)
-
-        return load_network(
+        load_now = partial(
+            _load_network,
             name,
             cache_dir,
             geograph_url,
             reduce_iterations,
-            lazy,
             local_files_only,
             network_release,
             content_sha256,
             node_modes,
             load_intermediate_nodes,
         )
+        return LazyGeoGraph(load_now) if lazy else load_now()
 
     @staticmethod
     def list_geographs(
@@ -837,7 +485,58 @@ class GeoGraphNetworks:
         if not isinstance(geograph_url, str):
             raise TypeError(f"geograph_url must be a str, not {geograph_url!r}")
         built_in_geographs.warn_deprecated_url(geograph_url)
-        return list_networks(cache_dir=cache_dir, geograph_url=geograph_url)
+        cache_path = resolve_cache_dir(cache_dir)
+        release_folder = cache_path.joinpath(
+            RELEASES_FOLDER, pinned_network_release.TAG
+        )
+        available = sorted(
+            {
+                *built_in_geographs.BUILT_IN_GEOGRAPHS,
+                *RELEASED_GEOGRAPHS,
+            }
+        )
+        # As in load_geograph: another URL hosts `.graphjson` files only
+        released = set(RELEASED_GEOGRAPHS)
+        if geograph_url != built_in_geographs.GEOGRAPH_URL:
+            url = f"{geograph_url.rstrip('/')}/contents.txt"
+            response = requests.get(url, timeout=60)
+            if not response.ok:
+                raise ConnectionError(
+                    f"Failed to fetch geograph list from '{url}'. "
+                    f"HTTP status: {response.status_code}."
+                )
+            released = set()
+            available = sorted(
+                line.removesuffix(".graphjson")
+                for line in response.text.splitlines()
+                if line.strip().endswith(".graphjson")
+            )
+        rows = []
+        for name in available:
+            if name in released:
+                is_cached = any(
+                    release_folder.joinpath(
+                        get_released_file_name(name, has_shapes)
+                    ).is_file()
+                    for has_shapes in (True, False)
+                )
+                about = {
+                    "kind": "released",
+                    **pinned_network_release.NETWORKS[name],
+                }
+            else:
+                is_cached = cache_path.joinpath(f"{name}.graphjson").exists()
+                # Another URL hosts networks that scgraph does not know
+                about = (
+                    {
+                        "kind": "built-in",
+                        **built_in_geographs.BUILT_IN_GEOGRAPHS[name],
+                    }
+                    if geograph_url == built_in_geographs.GEOGRAPH_URL
+                    else {}
+                )
+            rows.append({"name": name, "cached": is_cached, **about})
+        return rows
 
     @staticmethod
     def clear_geograph_cache(
@@ -872,7 +571,59 @@ class GeoGraphNetworks:
             - What: With `name`, the region of the built network to remove (its sub-regions are kept)
             - Default: None: every region
         """
-        return clear_cache(cache_dir=cache_dir, name=name, region=region)
+        if name is not None and name not in {
+            *built_in_geographs.BUILT_IN_GEOGRAPHS,
+            *RELEASED_GEOGRAPHS,
+            *BUILDABLE_NETWORKS,
+        }:
+            raise ValueError(f"Unknown network '{name}'")
+        if region is not None:
+            if name is None:
+                raise ValueError(f"Invalid region '{region}': no name with it")
+            check_region(region)
+        cache_path = resolve_cache_dir(cache_dir)
+        root = cache_path.joinpath(NETWORKS_FOLDER)
+
+        def left(function, path, excinfo):
+            # A file still open (Windows: a network loaded in this process) stays, as
+            # an orphan that a later clear removes; its folder then stays too
+            if function is not os.rmdir:
+                logger.warning("Left %s in the cache: %s", path, excinfo[1])
+
+        def remove(path):
+            try:
+                if path.is_dir():
+                    shutil.rmtree(path, onerror=left)
+                else:
+                    path.unlink(missing_ok=True)
+            except OSError as error:
+                left(None, path, (None, error, None))
+
+        # Only what scgraph writes there, so that a folder given as the cache keeps the
+        # user's own files; then the folder itself if nothing else is left
+        for built_in in built_in_geographs.BUILT_IN_GEOGRAPHS:
+            if name in (None, built_in) and region is None:
+                for suffix in (".graphjson", ".scgraph"):
+                    remove(cache_path.joinpath(built_in + suffix))
+        if name is None:
+            remove(root)
+            remove(cache_path.joinpath(RELEASES_FOLDER))
+            remove(
+                cache_path.joinpath(WORK_FOLDER)
+            )  # failed or interrupted builds
+        elif region is None:
+            remove(root.joinpath(name))
+            for has_shapes in (True, False):
+                file_name = get_released_file_name(name, has_shapes)
+                for file in cache_path.glob(f"{RELEASES_FOLDER}/*/{file_name}"):
+                    remove(file)
+        else:
+            # Only this entry's files: a sub-region is an entry of its own, in a sub-folder
+            folder = root.joinpath(name, region)
+            for file in [*folder.glob("*.scgraph"), folder / CACHE_JSON]:
+                remove(file)
+        if cache_path.is_dir() and not any(cache_path.iterdir()):
+            cache_path.rmdir()
 
     @staticmethod
     def list_geograph_cache(
@@ -902,7 +653,70 @@ class GeoGraphNetworks:
             - for `"released"` only: `network_release`, the tag of the network release
             - for `"built"` only: `pipeline_version` and `scgraph`, the versions of the network's pipeline and of scgraph that built it, read from the file (None if it can't be read)
         """
-        return list_geograph_cache(cache_dir=cache_dir)
+        cache_path = resolve_cache_dir(cache_dir)
+        info = [
+            {
+                "kind": "built-in",
+                "name": name,
+                "region": None,
+                "file": str(file),
+                "bytes": file.stat().st_size,
+            }
+            for name in built_in_geographs.BUILT_IN_GEOGRAPHS
+            for suffix in (".graphjson", ".scgraph")
+            if (file := cache_path.joinpath(name + suffix)).is_file()
+        ]
+        for file in sorted(cache_path.glob(f"{RELEASES_FOLDER}/*/*.scgraph")):
+            info.append(
+                {
+                    "kind": "released",
+                    "name": file.name.split(".")[0],
+                    "region": None,
+                    "file": str(file),
+                    "bytes": file.stat().st_size,
+                    "network_release": file.parent.name,
+                }
+            )
+        root = cache_path.joinpath(NETWORKS_FOLDER)
+        for pointer in sorted(
+            root.rglob(CACHE_JSON), key=lambda pointer: pointer.parent
+        ):
+            file = find_cached_file(pointer)
+            if file is None:
+                continue  # not cached
+            name, *region = pointer.parent.relative_to(root).parts
+            try:
+                header = network_file.get_scgraph_info(file)
+                versions = (
+                    header["pipeline"]["version"],
+                    header["software"]["scgraph"],
+                )
+            except (ValueError, KeyError, TypeError):
+                versions = None, None
+            info.append(
+                {
+                    "kind": "built",
+                    "name": name,
+                    "region": "/".join(region) or None,
+                    "file": str(file),
+                    "bytes": file.stat().st_size,
+                    "pipeline_version": versions[0],
+                    "scgraph": versions[1],
+                }
+            )
+        for work in sorted(cache_path.glob(f"{WORK_FOLDER}/*")):
+            info.append(
+                {
+                    "kind": "building",
+                    "name": work.name,
+                    "region": None,
+                    "file": str(work),
+                    "bytes": sum(
+                        f.stat().st_size for f in work.rglob("*") if f.is_file()
+                    ),
+                }
+            )
+        return info
 
     @staticmethod
     def build_geograph(
@@ -995,17 +809,37 @@ class GeoGraphNetworks:
         - `ImportError` for the OpenStreetMap networks if `osmium` is not installed (`pip install scgraph[osm]`), before downloading the extract
         - `requests.HTTPError` or `ConnectionError` if a source can't be downloaded; a network already cached stays there. A build that fails keeps its downloaded sources in the work folder (`.work/` of the cache directory). The next call resumes from it. `clear_geograph_cache()` removes it
         """
-        return build_network(
-            name,
-            region,
-            cache_dir,
-            reduce_iterations,
-            lazy,
-            pipeline=pipeline,
-            refresh=refresh,
-            local_files_only=local_files_only,
+        from scgraph.geograph import GeoGraph, LazyGeoGraph
+
+        if lazy:
+            return LazyGeoGraph(
+                lambda: GeoGraph.build_geograph(
+                    name=name,
+                    region=region,
+                    cache_dir=cache_dir,
+                    reduce_iterations=reduce_iterations,
+                    lazy=False,
+                    pipeline=pipeline,
+                    refresh=refresh,
+                    local_files_only=local_files_only,
+                    node_modes=node_modes,
+                    run_validation_cases=run_validation_cases,
+                )
+            )
+        from scgraph.pipelines.network_builder import build_network_file
+
+        return GeoGraph.load_from_scgraph(
+            build_network_file(
+                name,
+                region,
+                cache_dir,
+                pipeline=pipeline,
+                refresh=refresh,
+                local_files_only=local_files_only,
+                run_validation_cases=run_validation_cases,
+            ),
+            reduce_iterations=reduce_iterations,
             node_modes=node_modes,
-            run_validation_cases=run_validation_cases,
         )
 
     @staticmethod
@@ -1036,4 +870,36 @@ class GeoGraphNetworks:
             - `cached`: bool — whether a build is already in the cache (for a network with regions: of any region)
             - `cached_regions`: list[str] — the regions already built (empty for a network without regions)
         """
-        return list_buildable_networks(cache_dir=cache_dir)
+        from scgraph.pipelines.network_builder import (
+            find_region_url,
+            join_source_values,
+        )
+
+        root = resolve_cache_dir(cache_dir).joinpath(NETWORKS_FOLDER)
+        listing = []
+        for name in BUILDABLE_NETWORKS:
+            network = importlib.import_module(f"scgraph.pipelines.{name}")
+            needs_region = find_region_url(network) is not None
+            folder = root.joinpath(name)
+            built = [m for m in folder.rglob(CACHE_JSON) if find_cached_file(m)]
+            listing.append(
+                {
+                    "name": name,
+                    "description": " ".join(
+                        network.__doc__.split("\n\n")[0].split()
+                    ),
+                    "credit": join_source_values(network, "credit"),
+                    "license": join_source_values(network, "license"),
+                    "needs_region": needs_region,
+                    "cached": bool(built),
+                    "cached_regions": (
+                        sorted(
+                            path.parent.relative_to(folder).as_posix()
+                            for path in built
+                        )
+                        if needs_region
+                        else []
+                    ),
+                }
+            )
+        return listing
