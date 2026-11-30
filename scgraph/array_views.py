@@ -60,7 +60,20 @@ def get_coordinate_path(
     return result
 
 
-class EdgeShapes(Sequence):
+class _ListView:
+    """The comparison and the text that the three views share with the list that
+    each one replaces: equal to a list or a view with the same items."""
+
+    def __eq__(self, other):
+        if not isinstance(other, (list, type(self))):
+            return NotImplemented
+        return len(self) == len(other) and all(map(eq, self, other))
+
+    def __repr__(self):
+        return repr(list(self))
+
+
+class EdgeShapes(_ListView, Sequence):
     """
     The `intermediate_nodes` of a GeoGraph read from a network file: for each origin, a
     read-only mapping {destination: shape}, read from the file's arrays when asked for
@@ -168,11 +181,6 @@ class EdgeShapes(Sequence):
             result.append(coordinates[i + 1])
         return result
 
-    def __eq__(self, other):
-        if not isinstance(other, (list, EdgeShapes)):
-            return NotImplemented
-        return len(self) == len(other) and all(map(eq, self, other))
-
     def __repr__(self):
         return repr([dict(row) for row in self])
 
@@ -181,7 +189,7 @@ class EdgeShapes(Sequence):
         return list, ([dict(row) for row in self],)
 
 
-class ExternalNodeIds(Sequence):
+class ExternalNodeIds(_ListView, Sequence):
     """
     The `external_node_ids` of a GeoGraph: the stable id of each node (its id in the
     source it came from, or its position if it has none), then, for each node added
@@ -239,14 +247,6 @@ class ExternalNodeIds(Sequence):
             self._first_added_id = self.get_first_added_id(low)
         return self._first_added_id - (i - self._id_count)
 
-    def __eq__(self, other):
-        if not isinstance(other, (list, ExternalNodeIds)):
-            return NotImplemented
-        return len(self) == len(other) and all(map(eq, self, other))
-
-    def __repr__(self):
-        return repr(list(self))
-
     def __reduce__(self):
         # Every id, also the forgotten ones: the lowest id sets the ids of the
         # added nodes
@@ -278,7 +278,7 @@ class ExternalNodeIds(Sequence):
             return result
 
 
-class NodePoints(MutableSequence):
+class NodePoints(_ListView, MutableSequence):
     """
     The `nodes` of a GeoGraph read from a network file: a list of [latitude, longitude],
     read from the file's points instead of one Python list per node, then the nodes
@@ -351,14 +351,6 @@ class NodePoints(MutableSequence):
         for latitude, longitude in zip(self._latitudes, self._longitudes):
             yield [latitude / scale, longitude / scale]
         yield from self._added
-
-    def __eq__(self, other):
-        if not isinstance(other, (list, NodePoints)):
-            return NotImplemented
-        return len(self) == len(other) and all(map(eq, self, other))
-
-    def __repr__(self):
-        return repr(list(self))
 
     def __reduce__(self):
         # Copied and pickled as a list (the file's mapping can't be)
