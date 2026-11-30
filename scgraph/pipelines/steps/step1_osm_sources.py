@@ -19,12 +19,11 @@ byte ranges and never stores it. The planet is read this way.
 
 import json
 import os
-import struct
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 import requests
 
@@ -33,6 +32,7 @@ from scgraph.helpers.osm import (
     MAX_KM_BETWEEN_NODES as MAX_KM_BETWEEN_NODES,
     require_osmium,
 )
+from scgraph.helpers.osm_id_filter import find_pbf_layout, get_blob_length
 from scgraph.pipelines import download_file
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
@@ -152,45 +152,14 @@ class StreamedPbf:
             files.check_byte_range_answer(answer, tag, size)
             return content
 
-        header = get(0, _get_blob_length(get(0, 1 << 16)))
+        header = get(0, get_blob_length(get(0, 1 << 16)))
         blob = osmium.io.FileBuffer(header, "pbf")
         version = osmium.FileProcessor(blob).header.get(
             "osmosis_replication_timestamp"
         )
 
-        # Return `(start, end, rank)` of the first blob at or after `offset`. `rank` is
-        # 0 for a blob of nodes, 1 for ways, 2 for relations, and 3 when no blob
-        # follows.
-        def kind(offset):
-            while offset < size:
-                window = get(offset, offset + (1 << 20))
-                found = window.find(b"\x0a\x07OSMData")
-                if found >= 0:
-                    start = offset + found - 4
-                    end = start + _get_blob_length(get(start, start + 64))
-                    blob = osmium.io.FileBuffer(header + get(start, end), "pbf")
-                    for first in osmium.FileProcessor(blob):
-                        return start, end, "nwr".index(first.type_str())
-                if offset + len(window) >= size:
-                    break
-                offset += len(window) - 8  # a signature may straddle windows
-            return size, size, 3
-
-        # Return the start of the first blob whose rank is `rank` or higher. The ranks
-        # never decrease along the file, so the function bisects between `low` and
-        # `high`. Below `_SCAN` bytes, it reads the blobs one by one from `low`.
-        def section(rank, low, high):
-            while high - low > _SCAN:
-                middle = (low + high) // 2
-                start, end, found = kind(middle)
-                low, high = (low, middle) if found >= rank else (end, high)
-            while (blob := kind(low))[2] < rank:
-                low = blob[1]
-            return blob[0]
-
         try:
-            ways = section(1, len(header), size)
-            layout = [len(header), ways, section(2, ways, size)]
+            layout = find_pbf_layout(osmium, get, size)
             md5_val = None
             try:
                 md5 = session.get(
@@ -220,6 +189,17 @@ class StreamedPbf:
         header and one section of the file: the nodes for `osmium.osm.NODE`, the ways
         for `osmium.osm.WAY`, and the relations otherwise.
         """
+        return require_osmium().io.File(
+            f"/dev/fd/{self._start(entities)}", "pbf"
+        )
+
+    def stream(self, entities: "osmium.osm.osm_entity_bits") -> BinaryIO:
+        """Start the child process of one pass, as `file` does. Return the bytes of the
+        header and of the section, for `scgraph.helpers.osm_id_filter`."""
+        return os.fdopen(self._start(entities), "rb", closefd=False)
+
+    def _start(self, entities):
+        """Start the child process of one pass, and return the pipe that it writes."""
         if sys.platform == "win32":
             raise NotImplementedError(
                 "StreamedPbf via /dev/fd pipe is only supported on POSIX systems (Linux, macOS)."
@@ -239,7 +219,7 @@ class StreamedPbf:
         command = [sys.executable, "-P", _RANGE_STREAMER_SCRIPT, job]
         self._streamer = subprocess.Popen(command, stdout=write)
         os.close(write)
-        return osmium.io.File(f"/dev/fd/{self._pipe}", "pbf")
+        return self._pipe
 
     def close(self, stop: bool = False) -> None:
         """Wait for the child process of the last pass, or stop it when `stop` is true.
@@ -295,22 +275,6 @@ PLANET = {
     "url": "https://osm-planet-eu-central-1.s3.dualstack.eu-central-1.amazonaws.com/planet/pbf/2026/planet-261102.osm.pbf",
     "download": write_pbf_layout_file,
 }
-# In bytes. Below this distance, the start of a section is found blob by blob.
-_SCAN = 1 << 23
 _RANGE_STREAMER_SCRIPT = str(
     Path(__file__).resolve().parent / "step1_osm_range_streamer.py"
 )
-
-
-def _get_blob_length(data):
-    """Return the length of the PBF blob that `data` starts with, headers included. Its
-    BlobHeader holds a type, then a datasize, as osmium and the planet files write it
-    (no index).
-    """
-    (length,) = struct.unpack(">I", data[:4])
-    i, size, shift = 7 + data[5], 0, 0  # past the type
-    while True:  # the datasize, a varint
-        size |= (data[i] & 127) << shift
-        if data[i] < 128:
-            return 4 + length + size
-        i, shift = i + 1, shift + 7

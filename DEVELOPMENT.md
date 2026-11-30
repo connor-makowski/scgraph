@@ -51,7 +51,7 @@ scgraph/
   helpers/
     geojson.py, visvalingam.py, douglas_peucker.py  # GeoJSON parsing; line simplification (Visvalingam-Whyatt, Douglas-Peucker)
     polylines.py, near_nodes.py  # Polylines to a graph: nodes where they end or meet, edges with their shape, the arrays that store the pieces; the nodes near a point
-    osm.py                       # The ways and the turn restrictions of an OpenStreetMap file, and the pieces of its ways, for load_from_osm and the pipelines. Public: get_way_direction, select_main_roads, select_main_roads_with_class
+    osm.py, osm_id_filter.py     # The ways and the turn restrictions of an OpenStreetMap file, and the pieces of its ways, for load_from_osm and the pipelines. Public: get_way_direction, select_main_roads, select_main_roads_with_class, HIGHWAY_VALUES; the objects of a sorted list of ids, with a memory that follows the count of the ids
     components.py                # Strongly connected components, and the choice of the ones to keep, for load_from_osm and the pipelines
     hilbert.py, snap_index.py    # Hilbert-curve order of nodes; snapping index, pure-Python version of cpp/src/snap_index.cpp
     edge_selection.py, metric_weights.py, reversed_shapes.py  # Pure-Python versions of cpp/src/edge_selection.cpp (nodes and edges of some node modes of a file), cpp/src/metric_weights.cpp (weights of a metric from weights per km or as a sum) and cpp/src/reversed_shapes.hpp (the shape of a two-way road stored once in a file)

@@ -44,9 +44,8 @@ SOURCES AND LIMITS
 - A server may replace the file at an address: Geofabrik does it for its `-latest`
   files, and BBBike for each city. The cache keeps the network of the first build,
   and `refresh=True` downloads the extract and builds it again.
-- The build takes the memory of `GeoGraph.load_from_osm`, whatever the size of the
-  extract: its docstring gives the figure. A later call loads the network from the
-  cache.
+- The build takes the memory of `GeoGraph.load_from_osm`: its docstring gives the
+  figure. A later call loads the network from the cache.
 - An address with another ending, a name that is not a class, or a
   `load_turn_restrictions` that is not true or false raises a `ValueError` before any
   download.

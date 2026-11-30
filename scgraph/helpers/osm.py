@@ -43,6 +43,9 @@ nodes, not their positions. So `locate_ways` reads the file in three passes:
 2. It reads the nodes, and stores the position of each noted node.
 3. It reads the ways again, and gives each kept way with the positions of its nodes.
 
+Passes 2 and 3 give osmium the noted ids in parts, so that the memory follows the count
+of these ids, not the size of the file (`scgraph.helpers.osm_id_filter`).
+
 These three passes are one read of the file.
 
 `cut_polylines` then cuts each way into pieces: at each junction of its node mode, and
@@ -164,7 +167,6 @@ import logging
 import math
 import os
 from array import array
-from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Callable, Container, Iterable, Iterator
 from typing import NamedTuple
@@ -177,6 +179,11 @@ from typing import TYPE_CHECKING
 from scgraph.coordinates import decode_coordinate
 from scgraph.edge_classes import CLASS_IDS, CLASSES
 from scgraph.helpers.near_nodes import NearNodes
+from scgraph.helpers.osm_id_filter import (
+    SortedIds,
+    read_with_id_filter,
+    sort_ids,
+)
 from scgraph.helpers.polylines import (
     PieceArrays,
     build_graph_from_polylines,
@@ -485,9 +492,9 @@ def build_selects_for_classes(
 
 @contextmanager
 def _open_source(source, entities):
-    # `source` is a path, or a source object. A source object gives a new input for
-    # each pass, and the pass closes it at its end (see `locate_ways`).
-    if isinstance(source, (str, os.PathLike)):
+    # `source` is a path, an osmium input, or a source object. A source object gives
+    # a new input for each pass, and the pass closes it at its end (see `locate_ways`).
+    if not hasattr(source, "file"):
         yield source
         return
     file = source.file(entities)
@@ -540,54 +547,12 @@ def _select_ways(osmium, source, selects, tag_keys, *filters, class_names=()):
                     break
 
 
-class _Junctions:
-    """The ids of the junctions, sorted, in one array: 8 bytes per junction.
-    `id in junctions` finds an id by bisection.
-
-    Memory while the object is built: the list of the repeated node ids takes about 40
-    bytes per repeat. A node that the ways of a node mode use k times appears k - 1
-    times in this list.
-    """
-
-    def __init__(self, ids):
-        self.ids = array("q")
-        for ref in sorted(ids):
-            if not self.ids or self.ids[-1] != ref:
-                self.ids.append(ref)
-
-    def __contains__(self, ref):
-        i = bisect_left(self.ids, ref)
-        return i < len(self.ids) and self.ids[i] == ref
-
-
-class _PagedIdSet:
-    """A set of node ids, as one bit for each id. The bits are in pages of 4 kB. A page
-    covers 32,768 ids, and exists only when one of them is set. `get` and `set` are
-    those of an osmium `IdSet`.
-
-    An osmium `IdSet` takes too much memory for one set per node mode. It allocates 4 MB
-    for each range of 33.5 million ids that holds a node: 1.5 GB for the 41,009 rail
-    node ids of Denmark. This set takes about 15 MB for them (3,609 pages), and about
-    61 MB for the 107,968 node ids of the main roads and ferries of Denmark (14,782
-    pages). On the planet, a set takes at most about 1.9 GB, when every page exists:
-    14.4 billion ids / 32,768 ids per page * 4,096 bytes, and the Python object of each
-    page. A Python `set` is not used, because it takes about 70 bytes per id. For the
-    main roads of the planet, estimated at 57 million node ids, that is about 4 GB.
-
-    Example: id 70,000 is bit 4,464 of page 2, because 70,000 = 2 * 32,768 + 4,464.
-    """
-
-    def __init__(self):
-        self.pages = defaultdict(lambda: bytearray(4096))
-
-    def get(self, ref):
-        page = self.pages.get(ref >> 15)
-        if page is None:
-            return False
-        return bool(page[(ref >> 3) & 4095] & (1 << (ref & 7)))
-
-    def set(self, ref):
-        self.pages[ref >> 15][(ref >> 3) & 4095] |= 1 << (ref & 7)
+def _read_sorted_ids(filename):
+    """Return the sorted ids that a file of the work folder holds, 8 bytes each."""
+    ids = array("q")
+    with open(filename, "rb") as file:
+        ids.fromfile(file, os.path.getsize(filename) // 8)
+    return SortedIds(ids)
 
 
 def locate_ways(
@@ -597,7 +562,7 @@ def locate_ways(
     work_dir: str | os.PathLike | None = None,
     class_names: Container[str] = (),
 ) -> tuple[
-    dict[str, _Junctions],
+    dict[str, SortedIds],
     Iterator[
         tuple[str, str, int, str | None, list[tuple[int, list[float]]], int]
     ],
@@ -641,10 +606,11 @@ def locate_ways(
         way in the file. A way is split where one of its nodes is missing from the
         file.
 
-    Memory: the ids of the nodes of the kept ways take about 1.5 GB, whatever the file
-    (one bit for each possible id). With several node modes, pass 1 also holds the ids
-    of the nodes of each node mode (`_PagedIdSet`): at most about 1.9 GB for each node
-    mode on the planet. The ids of the kept ways take about 0.2 GB.
+    Memory: 8 bytes for each node of each kept way while pass 1 sorts them, then 8
+    bytes for each node id that pass 2 looks for, 16 bytes for each node position in
+    the index of osmium, and 8 bytes for each kept way. An id filter of osmium takes 32
+    MiB at most (`scgraph.helpers.osm_id_filter`). None of this depends on the size of
+    the file.
     """
     osmium = require_osmium()
     if work_dir:
@@ -673,55 +639,29 @@ def locate_ways(
         and os.path.isfile(nodes_file)
         and os.path.getsize(nodes_file) > 0
     ):
-        junctions = {}
-        for mode, junction_file in junction_files.items():
-            ids = array("q")
-            with open(junction_file, "rb") as f:
-                ids.fromfile(f, os.path.getsize(junction_file) // 8)
-            junctions[mode] = _Junctions.__new__(_Junctions)
-            junctions[mode].ids = ids
-        kept = osmium.IdTracker()
-        with open(ways_file, "rb") as f:
-            kept_ways = array("q")
-            kept_ways.fromfile(f, os.path.getsize(ways_file) // 8)
-        for wid in kept_ways:
-            kept.add_way(wid)
-        del kept_ways
+        junctions = {
+            mode: _read_sorted_ids(junction_file)
+            for mode, junction_file in junction_files.items()
+        }
+        kept_ways = _read_sorted_ids(ways_file)
         store = osmium.index.create_map(node_store)
     else:
-        # First pass: the nodes of kept ways. In the ways of each node mode, a node met
-        # a second time is a junction of that node mode.
-        tracker, kept = osmium.IdTracker(), osmium.IdTracker()
-        # `noted_ids` holds the nodes of every node mode, for the second pass.
-        # `seen_ids[mode]` holds the nodes of one node mode. When `selects` has one
-        # key, the two sets hold the same ids, so `seen_ids[mode]` is `noted_ids`.
-        noted_ids = tracker.node_ids()
-        seen_ids = {
-            mode: noted_ids if len(selects) == 1 else _PagedIdSet()
-            for mode in selects
-        }
-        repeats = {mode: array("q") for mode in selects}
-        kept_ways = array("q") if work_dir else None
-        # The set and the repeats of the node mode of the way that is read
-        mode_seen_ids = mode_repeats = None
+        # First pass: the nodes of the kept ways, for each node mode. In the ways of
+        # one node mode, a node met a second time is a junction of that node mode.
+        refs = {mode: array("q") for mode in selects}
+        kept_way_ids = array("q")
         for mode, _, _, _, way in _select_ways(
             osmium, source, selects, tag_keys, class_names=class_names
         ):
-            kept.add_way(way.id)
-            if kept_ways is not None:
-                kept_ways.append(way.id)
-            mode_seen_ids, mode_repeats = seen_ids[mode], repeats[mode]
-            for node in way.nodes:
-                if mode_seen_ids.get(node.ref):
-                    mode_repeats.append(node.ref)
-                else:
-                    mode_seen_ids.set(node.ref)
-                    noted_ids.set(node.ref)
-
-        # The sets of the node modes are freed before the junctions are built
-        del seen_ids, mode_seen_ids
-        junctions = {mode: _Junctions(ids) for mode, ids in repeats.items()}
-        del repeats, mode_repeats
+            kept_way_ids.append(way.id)
+            refs[mode].extend(node.ref for node in way.nodes)
+        junctions, node_ids = {}, array("q")
+        for mode, mode_refs in refs.items():
+            mode_node_ids, junctions[mode] = sort_ids(mode_refs)
+            node_ids.extend(mode_node_ids.ids)
+        node_ids, _ = sort_ids(node_ids)
+        kept_ways, _ = sort_ids(kept_way_ids)
+        del refs
         gc.collect()
 
         if work_dir and ways_file:
@@ -729,21 +669,20 @@ def locate_ways(
                 with open(junction_file, "wb") as f:
                     junctions[mode].ids.tofile(f)
             with open(ways_file, "wb") as f:
-                kept_ways.tofile(f)
-            del kept_ways
+                kept_ways.ids.tofile(f)
 
-        # Second pass: locations of kept nodes into store
+        # Second pass: the positions of the nodes of the kept ways, into `store`
         if nodes_file:
             open(nodes_file, "wb").close()
         store = osmium.index.create_map(node_store)
-        with (
-            _open_source(source, osmium.osm.NODE) as file,
-            osmium.io.Reader(file, osmium.osm.NODE) as nodes,
+        for nodes, id_filter in read_with_id_filter(
+            osmium, source, osmium.osm.NODE, node_ids
         ):
-            osmium.apply(
-                nodes, tracker.id_filter(), osmium.NodeLocationsForWays(store)
-            )
-        del tracker, noted_ids
+            with osmium.io.Reader(nodes, osmium.osm.NODE) as reader:
+                osmium.apply(
+                    reader, id_filter, osmium.NodeLocationsForWays(store)
+                )
+        del node_ids
         gc.collect()
 
         # Drop OS page cache to avoid memory pressure on large extracts
@@ -761,17 +700,20 @@ def locate_ways(
     # Third pass, as the polylines are read: the located pieces of the kept ways
     def polylines(locations):
         locations.ignore_errors()
-        for mode, kind, direction, class_name, way in _select_ways(
-            osmium,
-            source,
-            selects,
-            tag_keys,
-            kept.id_filter(),
-            locations,
-            class_names=class_names,
+        for ways, id_filter in read_with_id_filter(
+            osmium, source, osmium.osm.WAY, kept_ways
         ):
-            for piece in _split_at_unlocated_nodes(way.nodes):
-                yield mode, kind, direction, class_name, piece, way.id
+            for mode, kind, direction, class_name, way in _select_ways(
+                osmium,
+                ways,
+                selects,
+                tag_keys,
+                id_filter,
+                locations,
+                class_names=class_names,
+            ):
+                for piece in _split_at_unlocated_nodes(way.nodes):
+                    yield mode, kind, direction, class_name, piece, way.id
 
     return junctions, polylines(osmium.NodeLocationsForWays(store))
 

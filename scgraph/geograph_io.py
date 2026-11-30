@@ -560,7 +560,7 @@ class GeoGraphIO:
         - Some junctions then have more than one node, with the same point and the same external id. `scgraph/turn_restrictions.py` explains these nodes
         - Conditional turn restrictions, the turn restrictions of other vehicles, and a turn restriction on a ferry are not read
         - The load builds its graph with `scgraph.helpers.osm` and `scgraph.network_assembly`, as the OpenStreetMap pipelines do, on one node mode: it reads and cuts the ways, builds the graph, keeps the strongly connected components (`min_component_nodes`) and orders the nodes. It neither contracts chains nor simplifies shapes
-        - Memory: osmium's node and way filters take about 1.7 GB, whatever the size of the file
+        - Memory: about 24 bytes for each node of the kept ways, and at most 64 MiB to read the file, whatever its size (`scgraph.helpers.osm_id_filter`)
 
         Required Arguments:
 
