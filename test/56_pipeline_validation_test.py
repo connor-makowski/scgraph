@@ -58,11 +58,22 @@ WEST_TOWN, EAST_TOWN = (0, 0), (0, 1)
 ROAD_KM = great_circle_km(WEST_TOWN, EAST_TOWN)
 
 
+def save_network(geograph, folder):
+    """Save `geograph` in `folder` and return the path of its network file."""
+    file = str(folder / "network.scgraph")
+    geograph.save_as_scgraph(file)
+    return file
+
+
 @pytest.fixture
-def two_towns():
-    return GeoGraph(
-        graph=[{1: ROAD_KM}, {0: ROAD_KM}],
-        nodes=[list(WEST_TOWN), list(EAST_TOWN)],
+def two_towns(tmp_path):
+    """The network file of the two towns."""
+    return save_network(
+        GeoGraph(
+            graph=[{1: ROAD_KM}, {0: ROAD_KM}],
+            nodes=[list(WEST_TOWN), list(EAST_TOWN)],
+        ),
+        tmp_path,
     )
 
 
@@ -97,9 +108,12 @@ def test_a_route_much_longer_than_its_reference_fails(two_towns):
     assert result.failures[0]["id"] == "west_town_east_town"
 
 
-def test_a_road_distance_fails_when_the_road_goes_one_way_only():
-    one_way_road = GeoGraph(
-        graph=[{1: ROAD_KM}, {}], nodes=[list(WEST_TOWN), list(EAST_TOWN)]
+def test_a_road_distance_fails_when_the_road_goes_one_way_only(tmp_path):
+    one_way_road = save_network(
+        GeoGraph(
+            graph=[{1: ROAD_KM}, {}], nodes=[list(WEST_TOWN), list(EAST_TOWN)]
+        ),
+        tmp_path,
     )
 
     result = validate_network(
@@ -285,8 +299,8 @@ FLIGHT = a_case(
 )
 
 
-def hub_network(without=None):
-    """The network of the hubs above, without the link `without`."""
+def hub_network(folder, without=None):
+    """The network file of the hubs above, in `folder`, without the link `without`."""
     links = [link for link in HUB_LINKS if link != without]
     names = list(HUB_NODES)
     node_mode_names = sorted({mode for mode, _ in HUB_NODES.values()})
@@ -296,32 +310,35 @@ def hub_network(without=None):
         graph[u][v] = graph[v][u] = great_circle_km(
             HUB_NODES[origin][1], HUB_NODES[destination][1]
         )
-    return GeoGraph(
-        graph=graph,
-        nodes=[list(point) for _, point in HUB_NODES.values()],
-        node_mode_ids=[
-            node_mode_names.index(mode) for mode, _ in HUB_NODES.values()
-        ],
-        node_modes=[{"name": name} for name in node_mode_names],
+    return save_network(
+        GeoGraph(
+            graph=graph,
+            nodes=[list(point) for _, point in HUB_NODES.values()],
+            node_mode_ids=[
+                node_mode_names.index(mode) for mode, _ in HUB_NODES.values()
+            ],
+            node_modes=[{"name": name} for name in node_mode_names],
+        ),
+        folder,
     )
 
 
-def test_a_hub_with_a_connector_to_each_of_its_modes_passes():
-    result = validate_network(hub_network(), [PORT, FLIGHT])
+def test_a_hub_with_a_connector_to_each_of_its_modes_passes(tmp_path):
+    result = validate_network(hub_network(tmp_path), [PORT, FLIGHT])
 
     assert result.is_success, result.failures
 
 
-def test_a_port_fails_when_its_route_to_the_railway_leaves_by_road():
-    network = hub_network(without=("port", "rail node"))
+def test_a_port_fails_when_its_route_to_the_railway_leaves_by_road(tmp_path):
+    network = hub_network(tmp_path, without=("port", "rail node"))
 
     result = validate_network(network, [PORT])
 
     assert result.failures[0]["error"] == "no connector to the rail network"
 
 
-def test_an_airport_fails_when_its_flight_makes_a_stop():
-    network = hub_network(without=("west airport", "east airport"))
+def test_an_airport_fails_when_its_flight_makes_a_stop(tmp_path):
+    network = hub_network(tmp_path, without=("west airport", "east airport"))
 
     result = validate_network(network, [FLIGHT])
 
