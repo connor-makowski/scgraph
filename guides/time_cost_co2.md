@@ -160,6 +160,8 @@ The reverse edge of an edge climbs what the edge descends. An off-graph leg clim
 | The missing tiles pass 100 MB | Logs one warning with their count and their size, then downloads them |
 | `SCGRAPH_OFFLINE=1`, and a tile is missing | Raises a `FileNotFoundError` that names the tile. No metric is created |
 
+**A network that you build once.** With `options={"url": ..., "classes": STREETS, "elevation": True}`, `build_geograph("osm_extract_ways", ...)` creates the two metrics during the build, and the cached network keeps them. A later session loads them and reads no tile.
+
 **The credit.** The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. The `description` of each metric in `city.metrics` holds them.
 
 **The limits.**

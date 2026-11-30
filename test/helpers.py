@@ -1,5 +1,7 @@
+import gzip
 import math
 import os
+import struct
 
 import pytest
 
@@ -37,6 +39,18 @@ def assert_result(realized, expected):
     if isinstance(expected, dict) and "length" in expected:
         expected = {**expected, "length": hard_round(3, expected["length"])}
     assert realized == expected
+
+
+def write_elevation_tile(cache_dir, name, elevations):
+    # Write an elevation tile into the folder of the tiles of a cache
+    # directory. A tile is gzip of signed 16-bit integers, big-endian, row
+    # after row from the north. `elevations` is a list of rows.
+    grid = [elevation for row in elevations for elevation in row]
+    folder = cache_dir / "elevation" / "skadi"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.hgt.gz").write_bytes(
+        gzip.compress(struct.pack(f">{len(grid)}h", *grid))
+    )
 
 
 def great_circle_km(a, b):

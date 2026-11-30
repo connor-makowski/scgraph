@@ -56,7 +56,8 @@ WHAT A PIPELINE MODULE HOLDS
       writes the rows of `CLASSES` into the header of the network file.
   `build` may take a keyword `work_dir`. The runner then passes its work folder. A
   long build keeps files there between its steps, and a later build resumes from
-  them.
+  them. `build` may also take a keyword `cache_dir`. The runner then passes the
+  cache directory, where `osm_extract_ways` keeps the elevation tiles.
 - `VALIDATION`, optional: `{"cases": [...]}`, the cases that the built network must
   pass. A case describes a known route of the real world. The docstring of
   `steps/step4_validation_cases` describes the kinds of cases, their rules and the entries

@@ -8,6 +8,7 @@ import os
 import platform
 import random
 import re
+import shutil
 import sqlite3
 import struct
 import subprocess
@@ -23,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import requests
-from helpers import build_main_roads, great_circle_km
+from helpers import build_main_roads, great_circle_km, write_elevation_tile
 
 from scgraph import GeoGraph, network_assembly, network_file, pipelines
 from scgraph.helpers import osm
@@ -1342,6 +1343,9 @@ def test_the_same_options_written_another_way_find_the_same_build(
             "true or false",
             id="turn restrictions not a boolean",
         ),
+        pytest.param(
+            {"elevation": "yes"}, "true or false", id="elevation not a boolean"
+        ),
     ],
 )
 def test_a_wrong_option_is_refused_before_any_download(
@@ -1355,6 +1359,30 @@ def test_a_wrong_option_is_refused_before_any_download(
         )
 
     assert _Source.served == []
+
+
+def test_a_network_built_with_elevation_keeps_its_elevation_metrics(
+    source, tmp_path, monkeypatch
+):
+    pytest.importorskip("osmium")
+    # The ground rises 10 m for each 0.1 degree to the east
+    rising_to_the_east = [[10 * column for column in range(11)]] * 11
+    write_elevation_tile(tmp_path, "N00E000", rising_to_the_east)
+    options = {**_strait_options(source, ["primary"]), "elevation": True}
+    GeoGraph.build_geograph(
+        "osm_extract_ways", options=options, cache_dir=tmp_path
+    )
+    # The second call loads the cached network. Offline and without the tile,
+    # it raises if it reads a tile.
+    shutil.rmtree(tmp_path / "elevation")
+    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+    road_1 = GeoGraph.build_geograph(
+        "osm_extract_ways", options=options, cache_dir=tmp_path
+    )
+    # Road 1 climbs 1 m from node 1, at 0 E, to node 2, at 0.01 E
+    edges = road_1.get_edges()
+    gains = [edge["metric_weights"]["elevation_gain"] for edge in edges]
+    assert sorted(gains) == [0, pytest.approx(1)]
 
 
 def test_a_network_is_refused_without_its_required_option(tmp_path):
@@ -1435,6 +1463,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network_and_of_its_buil
     assert row["option_defaults"] == {
         "classes": None,
         "load_turn_restrictions": True,
+        "elevation": False,
     }
     assert row["cached_builds"] == [{"region": None, "options": options}]
     # `osm_region_multimodal` declares no option
