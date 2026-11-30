@@ -25,7 +25,7 @@ from scgraph.pipelines import osm_region_multimodal as regional
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.utils import has_cpp
 
-PIPELINE_VERSION = 1
+PIPELINE_VERSION = 2
 
 # The sources of the regional pipeline, with the planet in place of the extract
 SOURCES = {**regional.SOURCES, "osm": step1_osm_sources.PLANET}
@@ -47,10 +47,11 @@ def build(
     files: dict[str, str],
     *,
     work_dir: str | os.PathLike | None = None,
+    cache_dir: str | os.PathLike | None = None,
 ) -> tuple[dict, list[dict]]:
     """Build the multimodal network of the world: `osm_region_multimodal.build`, with
-    the cut length and the component size of this module. Raise a RuntimeError
-    without the C++ extension.
+    the cut length and the component size of this module. The disk holds one
+    elevation tile at a time. Raise a RuntimeError without the C++ extension.
     """
     if not has_cpp():
         raise RuntimeError(
@@ -62,6 +63,8 @@ def build(
         max_km_between_nodes=MAX_KM_BETWEEN_NODES,
         min_component_nodes=MIN_COMPONENT_NODES,
         work_dir=work_dir,
+        cache_dir=cache_dir,
+        keep_elevation_tiles=False,
     )
 
 

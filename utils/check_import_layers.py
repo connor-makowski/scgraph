@@ -96,6 +96,12 @@ ALLOWED = [
         "`GeoGraphMetrics` builds the `Graph` that the package chooses: the C++ one when it is built.",
     ),
     (
+        "pipelines",
+        "",
+        "`step3_elevation` reads the arrays of a build as a geograph, on the "
+        "`Graph` that the package chooses: the C++ one when it is built.",
+    ),
+    (
         "geograph_networks",
         "built_in_geographs",
         "The default of `geograph_url` in the signatures of `load_geograph` and "

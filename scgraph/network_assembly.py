@@ -20,7 +20,7 @@ A network file does not hold it: its header gives the count of the nodes of each
 
 `edge_class_ids`, if the pieces have classes, holds the id of the class of each edge in the classes
 table (`scgraph.pipelines.CLASSES`). `edge_is_bridge_or_tunnel` holds 1 for an edge on a
-bridge or in a tunnel, if the pieces come from ways. `assemble_network` drops it.
+bridge or in a tunnel, if the pieces come from ways. A network file does not hold it.
 
 Example: two nodes joined both ways by a trunk road of 1.5 km give
 `node_first_edge_ids = [0, 1, 2]`, `edge_destination_node_ids = [1, 0]` and `metric_length = [1.5, 1.5]`. `trunk` has
@@ -55,7 +55,7 @@ HOW A RUN GOES
    is never contracted across two node modes. In a graph with classes, a pass-through
    node meets one more condition. All the edges that enter it or leave it have the same
    class. So a chain is never contracted across two classes, and a contracted edge has
-   the class of its members. A node of a junction with several nodes is never
+   the class of its members. The same rule holds for the flag of a bridge or a tunnel. A node of a junction with several nodes is never
    removed.
 4. `build_chain_shapes` gives each contracted edge the shape points of its members,
    with the removed nodes between them.
@@ -512,8 +512,14 @@ def contract_chains(
     )
 
 
-# The arrays of one byte by edge id that `forbid_turns` and `renumber_nodes` keep
-_BYTES_BY_EDGE = ("edge_class_ids", "edge_is_bridge_or_tunnel")
+# The arrays by edge id that `forbid_turns` and `renumber_nodes` keep, with their
+# typecodes
+_VALUES_BY_EDGE = {
+    "edge_class_ids": "B",
+    "edge_is_bridge_or_tunnel": "B",
+    "edge_elevation_gains_dm": "H",
+    "edge_elevation_losses_dm": "H",
+}
 
 
 def _list_edges(pieces, skipped=frozenset()):
@@ -736,6 +742,7 @@ def assemble_network(
     *,
     max_km_between_nodes: float,
     min_component_nodes: int | None,
+    keep_bridge_or_tunnel_flags: bool = False,
 ) -> dict[str, array]:
     """Turn a graph into the arrays of a network file.
 
@@ -751,6 +758,8 @@ def assemble_network(
         max_km_between_nodes: The length in km at which `contract_chains` cuts a chain.
         min_component_nodes: The smallest number of nodes of a kept component. None keeps
             only the largest component, and 0 keeps every node and every edge.
+        keep_bridge_or_tunnel_flags: Whether to keep `edge_is_bridge_or_tunnel`, for
+            the step of the elevations, which removes it.
 
     Returns:
         The arrays of the network file, as `network_file.write` takes them, and
@@ -763,6 +772,17 @@ def assemble_network(
         node_mode_ids, edge_class_ids = graph.get("node_mode_ids"), graph.get(
             "edge_class_ids"
         )
+        flags = graph.get("edge_is_bridge_or_tunnel")
+        if not keep_bridge_or_tunnel_flags:
+            flags = None
+        compared_class_ids = edge_class_ids
+        if flags is not None and edge_class_ids is not None:
+            # A chain never joins two classes. Bit 7 holds the flag, so a chain
+            # never joins a bridge or a tunnel to the ground either. The classes
+            # of a pipeline are fewer than 128.
+            compared_class_ids = array(
+                "B", (c | flag << 7 for c, flag in zip(edge_class_ids, flags))
+            )
         (
             kept,
             node_first_edge_ids,
@@ -776,7 +796,7 @@ def assemble_network(
             graph["metric_length"],
             node_mode_ids=node_mode_ids,
             max_km_between_nodes=max_km_between_nodes,
-            edge_class_ids=edge_class_ids,
+            edge_class_ids=compared_class_ids,
             kept_node_flags=_flag_junctions_with_several_nodes(graph),
         )
         points, edge_first_shape_point_ids = build_chain_shapes(
@@ -793,6 +813,10 @@ def assemble_network(
         if edge_class_ids is not None:  # the members of an edge have one class
             graph["edge_class_ids"] = array(
                 "B", (edge_class_ids[members[i]] for i in member_offsets[:-1])
+            )
+        if flags is not None:
+            graph["edge_is_bridge_or_tunnel"] = array(
+                "B", (flags[members[i]] for i in member_offsets[:-1])
             )
         counts.update(count_nodes_and_edges(graph, "kept_"))
     return order_nodes(graph)
@@ -858,9 +882,11 @@ def forbid_turns(
             "edge_first_shape_point_ids": edge_first_shape_point_ids,
             "shape_points": shape_points,
         }
-        for key in _BYTES_BY_EDGE:
+        for key, typecode in _VALUES_BY_EDGE.items():
             if key in graph:
-                new[key] = array("B", (graph[key][e] for e in given_edge_ids))
+                new[key] = array(
+                    typecode, (graph[key][e] for e in given_edge_ids)
+                )
         new.update(_select_nodes(graph, given_node_ids))
         counts.update(count_nodes_and_edges(new, "new_"))
     return new
@@ -1073,8 +1099,10 @@ def renumber_nodes(graph, order, labels=None):
     out["edge_first_shape_point_ids"], out["shape_points"] = array(
         "i", [0]
     ), array("i")
-    bytes_by_edge = {key: graph[key] for key in _BYTES_BY_EDGE if key in graph}
-    out.update((key, array("B")) for key in bytes_by_edge)
+    values_by_edge = {
+        key: graph[key] for key in _VALUES_BY_EDGE if key in graph
+    }
+    out.update((key, array(_VALUES_BY_EDGE[key])) for key in values_by_edge)
     for u in order:
         for v, a in sorted(
             (new[edge_destination_node_ids[a]], a)
@@ -1105,7 +1133,7 @@ def renumber_nodes(graph, order, labels=None):
                 out["edge_first_shape_point_ids"].append(
                     len(out["shape_points"]) // 2
                 )
-                for key, values in bytes_by_edge.items():
+                for key, values in values_by_edge.items():
                     out[key].append(values[a])
         out["node_first_edge_ids"].append(len(out["edge_destination_node_ids"]))
     return {**out, **_select_nodes(graph, order)}

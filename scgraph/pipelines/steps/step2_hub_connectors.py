@@ -256,7 +256,8 @@ def join_networks_at_hubs(
         joined of each kind. `node_mode_ids` gives the position of the node mode of each
         node in `node_modes`. `external_node_ids` keeps each layer's ids and gives each
         hub its id in its table. `edge_class_ids` gives the id of the class of each edge
-        in `scgraph.pipelines.CLASSES`.
+        in `scgraph.pipelines.CLASSES`, and `edge_is_bridge_or_tunnel` its flag: 0 for a
+        connector or a flight.
     """
     layers = {mode: _Network(network) for mode, network in layers.items()}
     # The class id of a connector, by the network that it reaches, and of a flight
@@ -339,6 +340,7 @@ def join_networks_at_hubs(
         "shape_points": array("i"),
         "external_node_ids": array("q"),
         "edge_class_ids": array("B"),
+        "edge_is_bridge_or_tunnel": array("B"),
         "node_mode_ids": array("B"),
     }
     for mode, layer in layers.items():
@@ -378,6 +380,10 @@ def _append_layer(joined, network, first_node_id, added):
     node_first_edge_ids = network["node_first_edge_ids"]
     edge_first_shape_point_ids = network["edge_first_shape_point_ids"]
     node_count = len(node_first_edge_ids) - 1
+    # A layer without the flags, such as the sea lanes, has no bridge
+    flags = network.get("edge_is_bridge_or_tunnel") or bytes(
+        len(network["edge_destination_node_ids"])
+    )
     joined["node_points"] += array("i", network["node_points"])
     u = 0  # the first node of the layer that is not yet appended
     # Each step appends the nodes u to v - 1, and the edges of node v
@@ -400,6 +406,7 @@ def _append_layer(joined, network, first_node_id, added):
         )
         joined["metric_length"].extend(network["metric_length"][a:b])
         joined["edge_class_ids"].extend(network["edge_class_ids"][a:b])
+        joined["edge_is_bridge_or_tunnel"].extend(flags[a:b])
         # The shape points of the edges a to b - 1: two values for each point
         start, stop = (
             2 * edge_first_shape_point_ids[a],
@@ -425,6 +432,7 @@ def _append_edges(joined, edges):
         joined["edge_destination_node_ids"].append(v)
         joined["metric_length"].append(km)
         joined["edge_class_ids"].append(class_id)
+        joined["edge_is_bridge_or_tunnel"].append(0)  # a connector or a flight
         (shape_points,) = encode_coordinates(
             [[x for point in shape for x in point]], "int32"
         )

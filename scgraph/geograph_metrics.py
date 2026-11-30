@@ -503,7 +503,9 @@ class GeoGraphMetrics:
                 metric_record.plain_sum_of = None
 
     def create_elevation_metrics(
-        self, cache_dir: str | os.PathLike | None = None
+        self,
+        cache_dir: str | os.PathLike | None = None,
+        keep_tiles: bool = True,
     ) -> None:
         """
         Function:
@@ -518,6 +520,7 @@ class GeoGraphMetrics:
         - The two metrics replace the metrics of the same names. An edit of the network removes them, as it removes every metric (see `add_edge`)
         - An off-graph leg climbs nothing: its weight is 0 in both metrics
         - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: its weight is 0 in both metrics, because the tiles give the sea floor under a ship. A geograph without classes reads the tiles for every edge
+        - A connector of a pipeline (the class `road_connector` or `rail_connector`) gets the elevations of its two ends only: it is a straight line, so the ground under it means nothing
         - A bridge or a tunnel gets the elevations of its two ends only, when `load_from_osm` built the geograph in this session. The option `elevation` of `osm_extract_ways` uses this rule. A network file does not keep which edges are bridges, and an edit drops this knowledge. So on a geograph loaded from a file, a bridge gets the elevations of the ground under it, and a tunnel those of the ground above it
         - A grid point without an elevation (a void) is skipped
         - Credit: the description of each metric (see `metrics`) gives the credit lines of the tiles. Give them where you show a result
@@ -525,6 +528,7 @@ class GeoGraphMetrics:
         Optional Arguments:
 
         - `cache_dir`: The cache directory that keeps the tiles, in its folder `elevation`. None is the cache directory of scgraph (see `load_geograph`)
+        - `keep_tiles`: Whether to keep the tiles in the cache. False deletes each tile after its read, so the disk holds one tile at a time, and a later call downloads them again. Use it for a large area: the roads of Brazil need up to 10.8 GB of tiles
 
         Raises:
 
@@ -538,14 +542,9 @@ class GeoGraphMetrics:
         edge_count = len(edge_destination_node_ids)
         # Without classes, the set below is empty, so no edge is skipped
         edge_class_ids = self._read_edge_class_ids() or bytes(edge_count)
-        # The tiles give the sea floor under a ship, and a flight does not
-        # follow the ground
-        class_ids_without_elevation = {
-            class_id
-            for class_id, class_row in enumerate(self.classes)
-            if class_row["edge_mode"] in ("sea", "air")
-            or class_row["name"] == "ferry"
-        }
+        class_ids_without_elevation = (
+            elevation_tiles.find_class_ids_without_elevation(self.classes)
+        )
 
         def get_edge_line(edge_id):
             if edge_class_ids[edge_id] in class_ids_without_elevation:
@@ -565,11 +564,15 @@ class GeoGraphMetrics:
                 for values in self._edge_elevations_dm
             )
         else:
+            # A bridge, a tunnel and a connector take their two ends only
+            flags = self._edge_is_bridge_or_tunnel or bytes(edge_count)
+            two_ends = elevation_tiles.find_class_ids_of_two_ends(self.classes)
+            ends_only = bytes(
+                flag or class_id in two_ends
+                for flag, class_id in zip(flags, edge_class_ids)
+            )
             gains, losses = elevation_tiles.compute_elevation_changes(
-                get_edge_line,
-                edge_count,
-                cache_dir,
-                self._edge_is_bridge_or_tunnel,
+                get_edge_line, edge_count, cache_dir, ends_only, keep_tiles
             )
         for name, verb, weights in (
             ("elevation_gain", "climbs", gains),

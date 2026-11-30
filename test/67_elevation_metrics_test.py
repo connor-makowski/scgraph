@@ -13,17 +13,22 @@ from helpers import write_elevation_tile
 from scgraph import GeoGraph
 
 VOID = -32768
+# A valley at 0 m in the columns 4 to 6, and ground at 100 m elsewhere
+VALLEY = [[0 if 4 <= column <= 6 else 100 for column in range(11)]] * 11
 
 
-def _two_way_road(start, end, shape=None):
+def _two_way_road(start, end, shape=None, edge_class=None):
     # A geograph of one road between two nodes, one edge each way. `shape`
-    # gives the shape points of the edge from `start` to `end`.
+    # gives the shape points of the edge from `start` to `end`, and
+    # `edge_class` the name of the class of both edges.
     return GeoGraph(
         graph=[{1: 100}, {0: 100}],
         nodes=[start, end],
         intermediate_nodes=(
             None if shape is None else [{1: shape}, {0: shape[::-1]}]
         ),
+        classes=edge_class and [{"name": edge_class, "edge_mode": "road"}],
+        edge_classes=edge_class and [{1: edge_class}, {0: edge_class}],
     )
 
 
@@ -106,21 +111,14 @@ def test_a_ferry_climbs_nothing(tmp_path):
     # Sea floor from -4,550 m in the west to -4,450 m in the east
     sea_floor = [[-4550 + 10 * column for column in range(11)]] * 11
     write_elevation_tile(tmp_path, "N00E000", sea_floor)
-    ferry = GeoGraph(
-        graph=[{1: 100}, {0: 100}],
-        nodes=[[0.5, 0.2], [0.5, 0.5]],
-        classes=[{"name": "ferry", "edge_mode": "road"}],
-        edge_classes=[{1: "ferry"}, {0: "ferry"}],
-    )
+    ferry = _two_way_road([0.5, 0.2], [0.5, 0.5], edge_class="ferry")
     ferry.create_elevation_metrics(cache_dir=tmp_path)
     assert _metric_weights(ferry) == {(0, 1): (0, 0), (1, 0): (0, 0)}
 
 
 def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path):
     pytest.importorskip("osmium")
-    # A valley at 0 m in the columns 4 to 6, and ground at 100 m elsewhere
-    valley = [[0 if 4 <= column <= 6 else 100 for column in range(11)]] * 11
-    write_elevation_tile(tmp_path, "N00E000", valley)
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
     # A primary road on a bridge, from 0.2 E to 0.8 E, over the valley
     osm_file = tmp_path / "bridge.osm"
     osm_file.write_text(
@@ -136,3 +134,14 @@ def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path):
     # Both ends are at 100 m. The ground under the bridge falls 100 m and
     # climbs 100 m, but the bridge does not follow it.
     assert _metric_weights(bridge) == {(0, 1): (0, 0), (1, 0): (0, 0)}
+
+
+def test_a_connector_climbs_only_from_one_end_to_the_other(tmp_path):
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    # A connector that a pipeline drew over the valley, from 0.2 E to 0.8 E
+    connector = _two_way_road(
+        [0.5, 0.2], [0.5, 0.8], edge_class="road_connector"
+    )
+    connector.create_elevation_metrics(cache_dir=tmp_path)
+    # Both ends are at 100 m: the connector does not follow the valley
+    assert _metric_weights(connector) == {(0, 1): (0, 0), (1, 0): (0, 0)}

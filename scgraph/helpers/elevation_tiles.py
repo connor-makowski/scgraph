@@ -68,8 +68,8 @@ once. A "group" holds the ids of the edges whose samples fall in one tile. A "bo
 edge" has samples in two tiles or more.
 
 1. For each edge, take "samples" along its line: its points, and one point every
-   `SAMPLE_SPACING_M` metres between two of them. An edge on a bridge or in a
-   tunnel takes the two ends of its line only, when the caller gives these flags.
+   `SAMPLE_SPACING_M` metres between two of them. An edge that the caller marks,
+   such as a bridge, a tunnel or a connector, takes the two ends of its line only.
    Put the edge in the group of the tile of each sample.
 2. Warn if the missing tiles are large, then download them.
 3. Read the tiles one after the other. For each edge of the group of a tile, read the
@@ -172,7 +172,8 @@ def compute_elevation_changes(
     get_edge_line: Callable[[int], Sequence[Sequence[float]]],
     edge_count: int,
     cache_dir: str | os.PathLike | None = None,
-    edge_is_bridge_or_tunnel: Sequence[int] | None = None,
+    edge_takes_its_two_ends: Sequence[int] | None = None,
+    keep_tiles: bool = True,
 ) -> tuple[array, array]:
     """Return the elevation gain and the elevation loss of each edge, in metres.
 
@@ -187,8 +188,10 @@ def compute_elevation_changes(
             edge_count - 1.
         cache_dir: The cache directory that holds the folder `elevation/`.
             None is the cache directory of scgraph.
-        edge_is_bridge_or_tunnel: 1 for each edge on a bridge or in a tunnel,
-            by edge id, or None. Such an edge takes its two ends as samples.
+        edge_takes_its_two_ends: 1 for each edge that takes its two ends as
+            its only samples, such as a bridge, by edge id, or None.
+        keep_tiles: False downloads each tile just before its read and deletes
+            it just after, so the disk holds one tile at a time.
 
     Returns:
         Two float64 arrays by edge id: the elevation gains, then the elevation
@@ -202,7 +205,7 @@ def compute_elevation_changes(
 
     def take_samples(edge_id, line):
         # A bridge or a tunnel does not follow the ground
-        if edge_is_bridge_or_tunnel and edge_is_bridge_or_tunnel[edge_id]:
+        if edge_takes_its_two_ends and edge_takes_its_two_ends[edge_id]:
             return [line[0], line[-1]]
         return _sample_line(line)
 
@@ -222,7 +225,7 @@ def compute_elevation_changes(
     # 2. Download the missing tiles
     folder = resolve_cache_dir(cache_dir) / ELEVATION_FOLDER / TILE_FORMAT
     paths = {tile: folder / f"{_name_tile(tile)}.hgt.gz" for tile in groups}
-    _download_missing_tiles(paths, folder)
+    _download_missing_tiles(paths if keep_tiles else {}, folder)
     # 3. Read each tile once. Sum the rises and falls of the edges of its group.
     gains = array("d", bytes(8 * edge_count))
     losses = array("d", bytes(8 * edge_count))
@@ -230,7 +233,11 @@ def compute_elevation_changes(
     # tile not yet read
     kept_elevations = {}
     for tile in sorted(groups):
+        if not keep_tiles:
+            _download_missing_tiles({tile: paths[tile]}, folder)
         grid = _read_tile(paths[tile])
+        if not keep_tiles:
+            paths[tile].unlink()
         for edge_id in groups[tile]:
             samples = take_samples(edge_id, get_edge_line(edge_id))
             elevations = kept_elevations.pop(edge_id, [None] * len(samples))
@@ -250,6 +257,30 @@ def compute_elevation_changes(
         # Release this tile before the next read, so that one tile is in memory
         del grid
     return gains, losses
+
+
+def find_class_ids_without_elevation(class_rows: list[dict]) -> set[int]:
+    """Return the ids of the classes whose edges get 0 gain and 0 loss: a class of
+    the edge mode `sea` or `air`, and the class `ferry`. The tiles give the sea
+    floor under a ship, and a flight does not follow the ground.
+
+    Args:
+        class_rows: The classes, as rows `{"name": ..., "edge_mode": ...}`. The id
+            of a class is the position of its row.
+    """
+    return {
+        class_id
+        for class_id, row in enumerate(class_rows)
+        if row["edge_mode"] in ("sea", "air") or row["name"] == "ferry"
+    }
+
+
+def find_class_ids_of_two_ends(class_rows: list[dict]) -> set[int]:
+    """Return the ids of the classes whose edges take the profile of their two ends:
+    `road_connector` and `rail_connector`. A pipeline draws a connector as a straight
+    line, so the ground under it means nothing."""
+    connectors = ("road_connector", "rail_connector")
+    return {i for i, row in enumerate(class_rows) if row["name"] in connectors}
 
 
 def _find_tile(point: Sequence[float]) -> tuple[int, int]:

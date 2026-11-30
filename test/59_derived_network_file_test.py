@@ -206,6 +206,28 @@ def test_a_derived_file_keeps_the_class_of_each_edge_and_the_list_of_classes(
     ] == _name_each_edge(arrays)
 
 
+def test_a_derived_file_keeps_the_elevations_of_its_edges(
+    parent_file, tmp_path
+):
+    # The parent file again. Edge e climbs e dm and descends 100 + e dm.
+    arrays, metadata = network_file.read(parent_file)
+    names = _name_each_edge(arrays)
+    count = len(names)
+    arrays["edge_elevation_gains_dm"] = array("H", range(count))
+    arrays["edge_elevation_losses_dm"] = array("H", range(100, 100 + count))
+    elevated = tmp_path / "elevated.scgraph"
+    network_file.write(elevated, arrays, metadata)
+
+    derived_networks.derive_network_file(
+        elevated, tmp_path / "derived.scgraph", bbox=BBOX, min_component_nodes=1
+    )
+
+    arrays, _ = network_file.read(tmp_path / "derived.scgraph")
+    gains = [names.index(name) for name in _name_each_edge(arrays)]
+    assert list(arrays["edge_elevation_gains_dm"]) == gains
+    assert list(arrays["edge_elevation_losses_dm"]) == [100 + g for g in gains]
+
+
 def test_a_query_point_snaps_to_its_closest_node_in_a_derived_file_without_roads(
     sea_file,
 ):

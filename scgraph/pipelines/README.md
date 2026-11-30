@@ -236,6 +236,11 @@ orders the nodes.
 - **Order the nodes.** The nodes are sorted by node mode, then along a Hilbert curve (a line that visits every cell of a square grid, so that close nodes get close ids). Nodes
   that are near on the map are then near in the file, so a search reads nearby memory.
 
+- **Add the elevations.** `step3_elevation` gives each edge its elevation gain and loss, in
+  decimetres, from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The
+  header credits the tiles with the lines of their
+  [attribution page](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+
 Where to read more: the docstring at the top of `scgraph/network_assembly.py`.
 
 #### 7. Writing the Network File
@@ -311,13 +316,15 @@ Each edge has a class. A two-way road gives two edges, and the table counts the 
 ### World Network
 
 The pipeline `osm_world_multimodal` runs the same steps on the whole planet. It builds the
-network `world_multimodal`. The pipeline differs from `osm_region_multimodal` in three points:
+network `world_multimodal`. The pipeline differs from `osm_region_multimodal` in four points:
 
 - It reads the **planet file**, the OpenStreetMap file of the whole world, by HTTP byte ranges.
   It never stores this file.
 - It cuts a road or a railway every 10 km, not every 2 km. This gives about 4.1 million nodes.
 - It keeps each strongly connected component of at least 1,000 nodes, not only the largest.
   The roads of an island then stay in the file.
+- It downloads each elevation tile just before its read and deletes it just after, so the disk
+  holds one tile at a time.
 
 A shortest route counts km only, on every network. A long route therefore often takes a
 flight. The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md)

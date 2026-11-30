@@ -428,6 +428,31 @@ def test_an_assembled_edge_has_the_class_of_its_pieces(tmp_path):
     }
 
 
+def test_a_chain_is_not_contracted_across_a_bridge(tmp_path):
+    # The primary road 1-2-3-4 (class id 5, way 7) has pieces of 1 km, both
+    # ways. The piece from place 2 to place 3 is a bridge.
+    places = {1: [0, 0], 2: [0, 0.01], 3: [0, 0.02], 4: [0, 0.03]}
+    pieces = PieceArrays(work_dir=tmp_path)
+    for origin in (1, 2, 3):
+        ends = [places[origin], places[origin + 1]]
+        pieces.append(origin, origin + 1, 1.0, 0, ends, [], 5, 7, origin == 2)
+
+    arrays = network_assembly.assemble_network(
+        network_assembly.build_graph_from_pieces(pieces),
+        max_km_between_nodes=100,
+        min_component_nodes=1,
+        keep_bridge_or_tunnel_flags=True,
+    )
+
+    # Places 2 and 3 stay, so the edges of the bridge keep their flag
+    flags = _by_external_node_ids(
+        arrays, lambda edge: arrays["edge_is_bridge_or_tunnel"][edge]
+    )
+    assert flags == {
+        (1, 2): 0, (2, 1): 0, (2, 3): 1, (3, 2): 1, (3, 4): 0, (4, 3): 0,
+    }  # fmt: skip
+
+
 def test_pieces_with_and_without_a_class_are_refused():
     pieces = PieceArrays()
     pieces.append(1, 2, 1.0, 0, [[0, 0], [0, 0.01]], [], 5)

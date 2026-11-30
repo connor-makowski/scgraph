@@ -83,6 +83,9 @@ NODES AND SHAPES
   road.
 - The shape of each road, ferry or railway edge is simplified to within 50 m. Its
   length is measured on the full shape.
+- Each edge has its elevation gain and loss (`step3_elevation`), read every 30 m
+  along its simplified shape from the AWS Terrain Tiles. `create_elevation_metrics`
+  makes them two metrics.
 - One edge at most goes from a node to another. Of several roads from one junction
   to another, the build keeps the shortest of each class. The shortest of all joins
   the two junctions. Each other one passes through a node that the build adds at its
@@ -124,14 +127,14 @@ from scgraph.helpers.osm import (
 )
 from scgraph.pipelines import eurostat_sea_lanes
 from scgraph.pipelines.steps import step1_osm_sources
-from scgraph.pipelines.steps import step2_hub_connectors
+from scgraph.pipelines.steps import step2_hub_connectors, step3_elevation
 from scgraph.pipelines.steps.step2_land_mask import LandMask
 from scgraph.step_logs import log_step
 from scgraph.turn_restrictions import list_forbidden_turns
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 1
+PIPELINE_VERSION = 2
 
 
 def _natural_earth(layer):
@@ -153,6 +156,7 @@ SOURCES = {
     "rivers": _natural_earth("rivers_lake_centerlines"),
     **step2_hub_connectors.HUB_TABLES,
     "osm": step1_osm_sources.GEOFABRIK,
+    **step3_elevation.SOURCES,
 }
 MODES = [
     # The roads follow turn restrictions: a road junction may have several nodes. A
@@ -186,6 +190,8 @@ def build(
     max_km_between_nodes: float = step1_osm_sources.MAX_KM_BETWEEN_NODES,
     min_component_nodes: int | None = None,
     work_dir: str | os.PathLike | None = None,
+    cache_dir: str | os.PathLike | None = None,
+    keep_elevation_tiles: bool = True,
 ) -> tuple[dict, list[dict]]:
     """Build the multimodal network of a region. `osm_world_multimodal` calls this
     function with other values of the keywords.
@@ -198,6 +204,8 @@ def build(
             only the largest component, and 0 keeps every node and every edge.
         work_dir: A folder where the build keeps files between its steps, so that a later
             build resumes from them. None keeps nothing.
+        cache_dir: The cache directory, which keeps the elevation tiles.
+        keep_elevation_tiles: False deletes each elevation tile after its read.
 
     Returns:
         `(arrays, node_modes)`: the arrays of the network file and the node modes table.
@@ -313,7 +321,12 @@ def build(
         graph,
         max_km_between_nodes=max_km_between_nodes,
         min_component_nodes=min_component_nodes,
+        keep_bridge_or_tunnel_flags=True,
     )
+    # 9. The elevation gain and loss of each edge
+    with log_step(logger, "add the elevations", {}) as counts:
+        step3_elevation.add_elevations(arrays, cache_dir, keep_elevation_tiles)
+        counts["edges"] = len(arrays["edge_destination_node_ids"])
     return arrays, MODES
 
 
