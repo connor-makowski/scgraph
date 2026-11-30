@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 import requests
 
+from helpers import list_files
+
 from scgraph import GeoGraph
 
 
@@ -79,15 +81,6 @@ def _save_as_cached_marnet(cache, nodes):
     GeoGraph(graph=[{} for _ in nodes], nodes=nodes).save_as_graphjson(
         str(cache / "marnet.graphjson")
     )
-
-
-def _list_files(cache):
-    # The files of a cache, as paths relative to it.
-    return {
-        path.relative_to(cache).as_posix()
-        for path in cache.rglob("*")
-        if path.is_file()
-    }
 
 
 @pytest.fixture
@@ -474,7 +467,7 @@ def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
     filled_cache,
 ):
     GeoGraph.clear_geograph_cache(str(filled_cache))
-    assert _list_files(filled_cache) == {"notes.txt"}
+    assert list_files(filled_cache) == {"notes.txt"}
 
 
 # France is a sub-region of Europe, and a network of its own.
@@ -525,9 +518,9 @@ def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
 def test_clear_geograph_cache_removes_only_the_files_of_the_selected_network(
     filled_cache, selector, removed_files
 ):
-    before = _list_files(filled_cache)
+    before = list_files(filled_cache)
     GeoGraph.clear_geograph_cache(str(filled_cache), **selector)
-    assert before - _list_files(filled_cache) == removed_files
+    assert before - list_files(filled_cache) == removed_files
 
 
 # Each selector would reach files outside the folder of one network: a name
@@ -543,10 +536,10 @@ def test_clear_geograph_cache_removes_only_the_files_of_the_selected_network(
 def test_clear_geograph_cache_refuses_a_selector_that_leaves_the_network(
     filled_cache, selector
 ):
-    before = _list_files(filled_cache)
+    before = list_files(filled_cache)
     with pytest.raises(ValueError):
         GeoGraph.clear_geograph_cache(str(filled_cache), **selector)
-    assert _list_files(filled_cache) == before
+    assert list_files(filled_cache) == before
 
 
 # The folder of a built network is made read-only: its files cannot be
@@ -558,7 +551,7 @@ def test_clear_geograph_cache_refuses_a_selector_that_leaves_the_network(
 def test_clear_geograph_cache_leaves_a_file_it_cannot_remove_with_a_warning(
     filled_cache, caplog
 ):
-    before = _list_files(filled_cache)
+    before = list_files(filled_cache)
     (filled_cache / "networks/eurostat_sea_lanes").chmod(0o555)
     try:
         GeoGraph.clear_geograph_cache(
@@ -566,5 +559,5 @@ def test_clear_geograph_cache_leaves_a_file_it_cannot_remove_with_a_warning(
         )
     finally:
         (filled_cache / "networks/eurostat_sea_lanes").chmod(0o755)
-    assert _list_files(filled_cache) == before
+    assert list_files(filled_cache) == before
     assert "m.scgraph" in caplog.text

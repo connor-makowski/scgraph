@@ -39,6 +39,15 @@ def assert_result(realized, expected):
     assert realized == expected
 
 
+def list_files(folder):
+    """The files under `folder`, as a set of paths relative to it."""
+    return {
+        path.relative_to(folder).as_posix()
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
 def great_circle_km(a, b):
     """Great-circle distance between [lat, lon] points (R = 6371 km), written apart from
     scgraph's own formula so that tests check it."""

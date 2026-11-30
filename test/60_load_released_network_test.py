@@ -13,6 +13,8 @@ import types
 import pytest
 import requests
 
+from helpers import list_files
+
 from scgraph import GeoGraph, network_release
 
 # A tag that is not the pinned network release
@@ -47,14 +49,6 @@ def _road_route(network):
         origin_node={"latitude": 0, "longitude": 0},
         destination_node={"latitude": 0, "longitude": 1},
     )["coordinate_path"]
-
-
-def _list_files(folder):
-    return {
-        path.relative_to(folder).as_posix()
-        for path in folder.rglob("*")
-        if path.is_file()
-    }
 
 
 @pytest.fixture
@@ -320,7 +314,7 @@ def test_the_pinned_network_release_refuses_a_file_that_scgraph_does_not_record(
     with pytest.raises(ValueError, match="content_sha256"):
         GeoGraph.load_geograph("europe", str(cache))
 
-    assert _list_files(cache) == set()
+    assert list_files(cache) == set()
 
 
 def _cut_short(compressed):
@@ -348,7 +342,7 @@ def test_a_damaged_download_is_refused_and_leaves_no_file_in_the_cache(
     with pytest.raises(ValueError):
         GeoGraph.load_geograph("europe", str(cache), network_release=OTHER_TAG)
 
-    assert _list_files(cache) == set()
+    assert list_files(cache) == set()
 
 
 def test_local_files_only_refuses_a_network_that_is_not_in_the_cache(
