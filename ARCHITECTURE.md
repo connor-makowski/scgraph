@@ -141,7 +141,7 @@ Weights:         [ 4.5, 7.2,   2.1,   7.2 ]      (length: m = total edges)
 ```
 
 * **Reading the edges of a node**: The edges of node `u` are at the positions `node_first_edge_ids_[u]` to `node_first_edge_ids_[u + 1] - 1` of `edge_destination_node_ids_` and `weights_`.
-* **Order of the edges**: Both builds keep the edges of a node in the order of its dictionary, and a search visits them in this order. `graph`, `search_graph` and `get` return them in this order. `GridGraph` writes the edges of a cell in the reverse order of `conn_data`. Of two paths with the same length, the builds can still return different ones in four cases:
+* **Order of the edges**: A search visits the edges of a node in the order that `graph`, `search_graph` and `get` return them. A graph from edge arrays, as a `GeoGraph` builds it, has the order of the arrays in both builds. A graph from a list of dictionaries has the order of each dictionary in pure Python, and the order of a hash map in the C++ build: on it, as on a `GridGraph`, the builds can return different paths of the same length. On a graph from edge arrays, the builds can still return different ones in four cases:
   * a search after `reduce()`, from or to a reduced node;
   * an origin or a destination given as a dict of several nodes;
   * `contraction_hierarchy` and `tnr`;

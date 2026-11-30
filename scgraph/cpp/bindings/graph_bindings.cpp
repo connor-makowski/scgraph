@@ -104,35 +104,11 @@ static bool is_empty_tree_data(const TreeData& t) {
     return t.predecessors.empty();
 }
 
-// Appends the edges of one node, given as a dict {destination id: weight}, in the order
-// of the dict. A search visits the edges of a node in this order, as in the pure-Python class.
-static void read_row(nb::handle row, std::vector<int32_t>& edge_destination_node_ids,
-                     std::vector<double>& weights) {
-    if (!PyDict_Check(row.ptr())) {
-        throw nb::type_error("each node of a graph must be a dict {destination id: weight}");
-    }
-    PyObject *key, *value;
-    Py_ssize_t cursor = 0;
-    while (PyDict_Next(row.ptr(), &cursor, &key, &value)) {
-        // An exact int key and an exact int or float weight convert without Python code.
-        // Another type runs its __index__ or __float__, which can change the dict and free
-        // the key or the weight. The tuple keeps both alive during the conversion, the
-        // caller holds the dict, and PyDict_Next stays inside the dict that it finds.
-        const bool can_run_python_code =
-            !PyLong_CheckExact(key) || !(PyFloat_CheckExact(value) || PyLong_CheckExact(value));
-        nb::object held;
-        if (can_run_python_code) {
-            held = nb::make_tuple(nb::handle(key), nb::handle(value));
-        }
-        const long long destination_id = PyLong_AsLongLong(key);
-        const bool is_node_id = !(destination_id == -1 && PyErr_Occurred()) &&
-                                destination_id >= INT32_MIN && destination_id <= INT32_MAX;
-        const double weight = is_node_id ? PyFloat_AsDouble(value) : -1.0;
-        if (!is_node_id || (weight == -1.0 && PyErr_Occurred())) {
-            PyErr_Clear();
-            throw nb::type_error("a graph maps each destination id (int) to a weight (number)");
-        }
-        edge_destination_node_ids.push_back(static_cast<int32_t>(destination_id));
+// Appends the edges of one node, in the order of its hash map
+static void append_row(const std::unordered_map<int, double>& row, std::vector<int32_t>& edge_destination_node_ids,
+                       std::vector<double>& weights) {
+    for (const auto& [destination_id, weight] : row) {
+        edge_destination_node_ids.push_back(destination_id);
         weights.push_back(weight);
     }
 }
@@ -397,8 +373,8 @@ NB_MODULE(cpp, m) {
         .def("__init__", [](Graph* self, nb::handle graph, bool validate) {
             std::vector<int32_t> node_first_edge_ids{0}, edge_destination_node_ids;
             std::vector<double> weights;
-            for (nb::handle row : graph) {
-                read_row(row, edge_destination_node_ids, weights);
+            for (const auto& row : graph) {
+                append_row(row, edge_destination_node_ids, weights);
                 if (edge_destination_node_ids.size() > INT32_MAX) throw std::length_error("a graph holds at most 2^31 - 1 edges");
                 node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
             }
@@ -560,7 +536,7 @@ NB_MODULE(cpp, m) {
         .def("add_node", [](Graph& self, nb::handle node_dict, bool symmetric) {
             std::vector<int32_t> edge_destination_node_ids;
             std::vector<double> weights;
-            if (!node_dict.is_none()) read_row(node_dict, edge_destination_node_ids, weights);
+            if (node_dict) append_row(*node_dict, edge_destination_node_ids, weights);
             return self.add_node(edge_destination_node_ids, weights, symmetric);
         }, nb::arg("node_dict") = nb::none(),
              nb::arg("symmetric") = false,
