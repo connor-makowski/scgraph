@@ -392,7 +392,7 @@ NB_MODULE(cpp, m) {
     // Graph class
     nb::class_<Graph>(m, "Graph")
         // Constructor
-        .def("__init__", [](Graph* self, const std::vector<std::unordered_map<int, double>>& graph, bool validate) {
+        .def("__init__", [](Graph* self, nb::handle graph, bool validate) {
             std::vector<int32_t> node_first_edge_ids{0}, edge_destination_node_ids;
             std::vector<double> weights;
             for (nb::handle row : graph) {
@@ -560,7 +560,7 @@ NB_MODULE(cpp, m) {
              "Sum the graph weights along a sequence of node ids")
 
         // Graph modification methods
-        .def("add_node", [](Graph& self, const std::optional<std::unordered_map<int, double>>& node_dict, bool symmetric) {
+        .def("add_node", [](Graph& self, nb::handle node_dict, bool symmetric) {
             std::vector<int32_t> edge_destination_node_ids;
             std::vector<double> weights;
             if (!node_dict.is_none()) read_row(node_dict, edge_destination_node_ids, weights);
