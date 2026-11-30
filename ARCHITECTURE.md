@@ -688,7 +688,7 @@ A mapped read does not check the values; the C++ graph checks node_first_edge_id
 
 A later version can add an optional array or a metadata key and keep `format_version` at `1`. An earlier version still reads such a file:
 
-- `read` ignores an array whose name it does not know. So the two elevation arrays kept `format_version` at `1`: a reader without them skips them.
+- `read` ignores an array whose name it does not know. So the three elevation arrays kept `format_version` at `1`: a reader without them skips them.
 - `read` keeps all the keys of `metadata`, known or not. `GeoGraph.get_scgraph_info` returns them all.
 
 `format_version` changes when an earlier version would refuse a file or read it incorrectly. Examples: a new array that the graph needs, or a new meaning for the values of an array.

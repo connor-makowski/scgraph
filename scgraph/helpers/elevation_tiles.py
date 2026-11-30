@@ -1,7 +1,8 @@
-"""The elevation gain and the elevation loss of each edge of a geograph, from elevation
-tiles.
+"""The elevation gain and the elevation loss of each edge of a geograph, and the
+elevation of each node, from elevation tiles.
 
-This module is internal. `GeoGraph.create_elevation_metrics` calls it.
+This module is internal. `GeoGraph.create_elevation_metrics` and
+`GeoGraph.get_node_elevations` call it.
 
 WORDS
 
@@ -9,9 +10,10 @@ WORDS
 - An "elevation tile" holds the elevations of a square of 1 x 1 degree, on a grid.
   scgraph reads the tiles of the AWS Terrain Tiles in the format `skadi`.
 - The "line" of an edge is its origin node, its shape points, then its destination node.
-  `create_elevation_metrics` gives an empty line to an edge of the edge mode `sea`
-  or `air`, or of the class `ferry`. The tiles hold the sea floor under a ship, and
-  an edge with an empty line gets 0 and 0.
+  An edge with an empty line gets 0 and 0. `create_elevation_metrics` gives an empty
+  line to the edges of the classes of
+  `edge_classes.find_class_ids_without_elevation`, such as a ferry: the tiles hold
+  the sea floor under a ship.
 - The "elevation gain" of an edge is the sum of the rises along its line. Its
   "elevation loss" is the sum of the falls. Both are in metres, and both are zero or
   more.
@@ -72,15 +74,16 @@ edge" has samples in two tiles or more.
 1. For each edge, take "samples" along its line: its points, and one point every
    `SAMPLE_SPACING_M` metres between two of them. An edge that the caller marks,
    such as a bridge, a tunnel or a connector, takes the two ends of its line only.
-   Put the edge in the group of the tile of each sample.
+   Put the edge in the group of the tile of each sample, and each node in the group
+   of the tile of its point.
 2. Warn if the missing tiles are large, then download them.
 3. Read the tiles one after the other. For each edge of the group of a tile, read the
    elevation of each sample in this tile. Add each rise between two samples to the
    elevation gain, and each fall to the elevation loss. A sample without an
-   elevation is skipped.
+   elevation is skipped. Each node of the group gets the elevation of its point.
 4. A border edge keeps the elevations of its samples until its last tile is read.
    Step 3 then sums its rises and falls.
-5. Return the two arrays, by edge id.
+5. Return the gains and the losses by edge id, and the elevations by node id.
 
 Example: the street above has no shape point and is 151 m long. With a spacing of
 30 m, its line has 6 parts and 7 samples, all in `N19W100`. In Mexico City, the
@@ -96,7 +99,8 @@ A call holds one decompressed tile (25.9 MB) and the groups: 4 bytes for each pa
 an edge and a tile. The streets of Mexico City (the classes primary, secondary,
 tertiary and residential of the BBBike extract `MexicoCity`) have 278,928 edges, so
 their groups take 1.1 MB. A call also holds the elevations of the border edges that
-wait for a tile, and two float64 arrays of 8 bytes per edge.
+wait for a tile, two float64 arrays of 8 bytes per edge, and 4 bytes of group and 2
+bytes of elevation for each node.
 
 WHY THE RESULT IS RIGHT
 
@@ -130,10 +134,6 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
 from scgraph import files
-from scgraph.edge_classes import (
-    CLASSES_READ_AT_TWO_ENDS,
-    CLASSES_WITHOUT_ELEVATION,
-)
 from scgraph.geograph_cache import ELEVATION_FOLDER
 from scgraph.utils import haversine, resolve_cache_dir
 
@@ -299,29 +299,6 @@ def compute_elevation_changes(
         # Release this tile before the next read, so that one tile is in memory
         del grid
     return gains, losses, node_elevations
-
-
-def find_class_ids_without_elevation(class_rows: list[dict]) -> set[int]:
-    """Return the ids of the classes whose edges get 0 gain and 0 loss: a class of
-    the edge mode `sea` or `air`, and each class of `CLASSES_WITHOUT_ELEVATION`.
-
-    Args:
-        class_rows: The classes, as rows `{"name": ..., "edge_mode": ...}`. The id
-            of a class is the position of its row.
-    """
-    return {
-        class_id
-        for class_id, row in enumerate(class_rows)
-        if row["edge_mode"] in ("sea", "air")
-        or row["name"] in CLASSES_WITHOUT_ELEVATION
-    }
-
-
-def find_class_ids_read_at_two_ends(class_rows: list[dict]) -> set[int]:
-    """Return the ids of the classes of `CLASSES_READ_AT_TWO_ENDS`: their edges take
-    the elevations of their two ends only."""
-    names = CLASSES_READ_AT_TWO_ENDS
-    return {i for i, row in enumerate(class_rows) if row["name"] in names}
 
 
 def encode_decimetres(metres: Iterable[float]) -> array:

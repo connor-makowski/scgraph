@@ -212,7 +212,7 @@ def build(
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
     elevation: bool = False,
-    keep_elevation_tiles: bool = True,
+    keep_tiles: bool = True,
 ) -> tuple[dict, list[dict]]:
     """Build the multimodal network of a region. `osm_world_multimodal` calls this
     function with other values of the keywords.
@@ -227,7 +227,8 @@ def build(
             build resumes from them. None keeps nothing.
         cache_dir: The cache directory, which keeps the elevation tiles.
         elevation: Whether the file keeps the elevation gain and loss of each edge.
-        keep_elevation_tiles: False deletes each elevation tile after its read.
+        keep_tiles: False deletes each elevation tile that the build downloaded, after
+            its read.
 
     Returns:
         `(arrays, node_modes)`: the arrays of the network file and the node modes table.
@@ -316,7 +317,7 @@ def build(
     if elevation:
         with log_step(logger, "add the elevations", {}) as counts:
             step3_elevation.add_elevations(
-                graph, cache_dir, keep_elevation_tiles
+                graph, NODE_MODE_TABLE, cache_dir, keep_tiles
             )
             counts["edges"] = len(graph["edge_destination_node_ids"])
     # 9. Keep the connected network, contract its chains, number its nodes

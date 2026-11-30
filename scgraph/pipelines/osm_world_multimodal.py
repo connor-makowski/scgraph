@@ -67,7 +67,7 @@ def build(
         work_dir=work_dir,
         cache_dir=cache_dir,
         elevation=True,
-        keep_elevation_tiles=False,
+        keep_tiles=False,
     )
 
 

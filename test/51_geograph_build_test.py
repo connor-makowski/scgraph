@@ -967,9 +967,10 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
         )
 
     # With the option `elevation`, the build reads the tiles of the strait: the
-    # tiles around (0, 0), at 0 m, so that no build downloads a tile
+    # tiles around (0, 0), so that no build downloads a tile. Their ground is
+    # 40 m below sea level, as the sea floor would be.
     for name in ("N00E000", "S01E000", "N00W001", "S01W001"):
-        write_elevation_tile(tmp_path, name, [[0] * 11] * 11)
+        write_elevation_tile(tmp_path, name, [[-40] * 11] * 11)
     strait = GeoGraph.build_geograph(
         "osm_region_multimodal",
         region="strait",
@@ -990,9 +991,16 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
         [0.01, 0.005],
         [0.01, 0.005],
     ]
-    # The file holds the elevation gain and loss of each edge
+    # The file holds the elevations. A road node has the elevation of its
+    # ground, and a node of a sea lane is at sea level.
     arrays, _ = network_file.read(strait.scgraph_file)
     assert set(network_file.ELEVATION_ARRAYS) <= set(arrays)
+    modes = _get_node_mode_names(strait)
+    elevations = zip(modes, strait.get_node_elevations())
+    assert {pair for pair in elevations if pair[0] in ("road", "sea")} == {
+        ("road", -40),
+        ("sea", 0),
+    }
 
 
 # From the command line, a network is built into the cache without being loaded, and

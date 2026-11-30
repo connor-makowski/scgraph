@@ -43,6 +43,7 @@ from itertools import chain, starmap
 
 from scgraph import files
 from scgraph.coordinates import COORDINATE_DTYPES, get_units_per_degree
+from scgraph.helpers.elevation_tiles import SOURCE as ELEVATION_SOURCE
 from scgraph.helpers.hilbert import NODE_ORDER
 from scgraph.node_modes import (
     build_node_mode_ids,
@@ -279,13 +280,12 @@ def write(
         "metadata": dict(metadata),
     }
     if ELEVATION_ARRAYS[0] in arrays:
-        # A file with elevations credits the tiles in its sources. The import is
-        # here: `elevation_tiles` imports `edge_classes`, which imports this module.
-        from scgraph.helpers.elevation_tiles import SOURCE
-
+        # A file with elevations credits the tiles in its sources
         sources = header["metadata"].get("sources", [])
-        if SOURCE["name"] not in {source.get("name") for source in sources}:
-            header["metadata"]["sources"] = [*sources, SOURCE]
+        if ELEVATION_SOURCE["name"] not in {
+            source.get("name") for source in sources
+        }:
+            header["metadata"]["sources"] = [*sources, ELEVATION_SOURCE]
     # Shapes without flags are a file without edges with a reversed shape
     has_full_shapes = (
         "edge_first_shape_point_ids" in arrays

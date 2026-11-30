@@ -129,6 +129,18 @@ def test_a_sea_node_is_at_0_m_and_a_node_on_a_void_has_no_elevation(tmp_path):
     assert elevations == [None, 0]
 
 
+def test_the_elevation_of_a_node_reads_the_tile_of_this_node_only(
+    tmp_path, monkeypatch
+):
+    # The cache holds the tile of node 0 only. Offline, a read of the tile of
+    # node 1, at 1.5 E, would raise.
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+    road = _two_way_road([0.5, 0.2], [0.5, 1.5])
+
+    assert road.get_node_elevations([0], cache_dir=tmp_path) == [100]
+
+
 def test_a_ferry_climbs_nothing(tmp_path):
     # Sea floor from -4,550 m in the west to -4,450 m in the east
     sea_floor = [[-4550 + 10 * column for column in range(11)]] * 11
