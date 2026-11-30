@@ -6,6 +6,7 @@ release 3.6.0. `GeoGraphRouting` is the mixin of `GeoGraph` that answers `get_sh
 """
 
 from scgraph.utils import (
+    check_is_not_string,
     haversine,
     distance_converter,
     cheap_ruler,
@@ -556,7 +557,7 @@ class GeoGraphRouting:
             - `length`: The length of the path, in `output_units`
             - `metric_totals`: A dictionary `{name: total}` with the total of each metric of `metrics` along the path. `metric_totals["length"]` is `length`. The total of another metric is in the unit of this metric
             - `legs`: With `output_legs=True`, the legs of the path in their order. A leg is a part of the path on one mode, as a dictionary `{"edge_mode", "length", "metric_totals", "class_lengths", "coordinate_path"}`
-                - `edge_mode` is the edge mode of the edges of the leg (see `classes`). A new leg starts where this edge mode changes. The edges of a geograph without classes make one leg of the mode None
+                - `edge_mode` is the edge mode of the edges of the leg (see `class_table`). A new leg starts where this edge mode changes. The edges of a geograph without classes make one leg of the mode None
                 - The first and the last leg are the off-graph legs, of the mode 'off_graph': the straight lines from the origin to the first node of the path, and from its last node to the destination. A path without an edge is one leg of the mode 'off_graph'
                 - `length` and `metric_totals` are the totals of the leg, as those of the path. The length of the path is the sum of the lengths of its legs, and so is each total of `metric_totals`
                 - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_units`. It is empty for an off-graph leg
@@ -706,7 +707,7 @@ class GeoGraphRouting:
                 - The search runs on `get_graph_object(metric)`. An unknown name raises a ValueError
                 - When no route by the metric joins the two points, the PathNotFoundError names the metric: an edge that is closed in the metric cannot be taken
                 - With `algorithm_fn='a_star'`, the bound of `geograph.haversine` or of `geograph.cheap_ruler` is a length: the geograph multiplies it by the smallest weight of 1 km of an edge in the metric. Another `heuristic_fn` is used as it is: it must give a lower bound of the total of the metric between two nodes
-                - The weight of an off-graph leg is its km times the weight of 1 km in the metric (`off_graph_weight_per_km` in `metrics`), with `node_addition_circuity` during pathfinding and with `off_graph_circuity` in the reported totals
+                - The weight of an off-graph leg is its km times the weight of 1 km in the metric (`off_graph_weight_per_km` in `metric_table`), with `node_addition_circuity` during pathfinding and with `off_graph_circuity` in the reported totals
         - `snap_to_node_modes`
             - Type: list of str | None
             - What: The names of the node modes (see `node_modes`) that the origin and the destination may snap to: each one is connected only to nodes of these node modes, for every `node_addition_type`
@@ -1048,6 +1049,7 @@ class GeoGraphRouting:
 
         Raises:
 
+        - `TypeError`: `metrics` is a string: give a list of names
         - `ValueError`: An argument is wrong. The message names it
         - `PathNotFoundError`: No path joins the two points with edges that are open in every metric of `metrics`
         - `MemoryError`: The search made more than `max_search_labels` labels before it found a path
@@ -1268,12 +1270,9 @@ class GeoGraphRouting:
         dominance_tolerance: float,
         max_search_labels: int | None,
     ) -> None:
-        """Raise a ValueError that names a wrong argument of `get_pareto_paths`."""
-        if (
-            isinstance(metrics, str)
-            or len(metrics) < 2
-            or len(set(metrics)) != len(metrics)
-        ):
+        """Raise the error that names a wrong argument of `get_pareto_paths`."""
+        check_is_not_string(metrics, "metrics")
+        if len(metrics) < 2 or len(set(metrics)) != len(metrics):
             raise ValueError(
                 "metrics must name two metrics or more, each one once: "
                 f"got {metrics!r}"

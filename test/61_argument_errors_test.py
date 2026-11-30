@@ -178,14 +178,7 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
     "call",
     [
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 91}),
-        lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
-        lambda geograph: geograph.add_coord_node(
-            coord_dict={"latitude": 0, "longitude": 181}
-        ),
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 0}),
-        lambda geograph: geograph.add_coord_edge(
-            {"latitude": 0, "longitude": 0}, {"latitude": 91, "longitude": 0}
-        ),
         lambda geograph: geograph.add_haversine_edge(
             origin_idx=0, destination_idx=9
         ),
@@ -203,7 +196,8 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
     "call",
     [
         lambda geograph: geograph.get_path_edges([0, 1.0]),
-        # A coordinate is a number
+        # A point is a dict, and a coordinate is a number
+        lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
         lambda geograph: geograph.add_coord_node(
             coord_dict={"latitude": "0", "longitude": 0}
         ),
@@ -227,6 +221,14 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             "a.geojson", metrics="length"
         ),
         lambda geograph: GeoGraph.load_geograph("marnet", node_modes="road"),
+        lambda geograph: GeoGraph.load_from_scgraph(
+            "a.scgraph", node_modes="road"
+        ),
+        lambda geograph: geograph.get_pareto_paths(
+            {"latitude": 0, "longitude": 0},
+            {"latitude": 0, "longitude": 2},
+            "length",
+        ),
         lambda geograph: GeoGraph.build_geograph(
             "eurostat_sea_lanes", node_modes="sea"
         ),
@@ -249,6 +251,13 @@ def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):
 def test_a_reduction_rule_is_passed_by_keyword(graph_class):
     with pytest.raises(TypeError):
         graph_class(_GRAPH).reduce(-1, "pass_through")
+
+
+def test_add_coord_edge_names_the_wrong_point(geograph):
+    with pytest.raises(ValueError, match="destination node latitude"):
+        geograph.add_coord_edge(
+            {"latitude": 0, "longitude": 0}, {"latitude": 91, "longitude": 0}
+        )
 
 
 def test_a_geograph_refuses_an_unknown_unit():

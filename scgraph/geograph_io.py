@@ -173,7 +173,7 @@ class GeoGraphIO:
         - Save the current geograph as a JSON file that can be used to recreate the geograph later
         - This is particularly useful for larger geographs that you want to save and load later without having to recreate them from scratch
         - Only the graph and nodes are saved, not the methods or any other attributes of the GeoGraph class
-        - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_modes`. A geograph loaded from the file then follows the turn restrictions too
+        - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_mode_table`. A geograph loaded from the file then follows the turn restrictions too
         - Another geograph loses its node modes. A geograph loaded from the file snaps to every node by default, so its routes can change
 
         Required Arguments:
@@ -630,7 +630,8 @@ class GeoGraphIO:
         Raises:
 
         - `ImportError` if the optional dependency `osmium` is not installed
-        - `TypeError` if `classes` is a string: give a list of names, or if `max_km_between_nodes` is not a number
+        - `TypeError` if `classes` is a string: give a list of names
+        - `TypeError` if `max_km_between_nodes` is not a number: pass `math.inf` for no cut by length
         - `ValueError` if `classes` comes with `select`, or `tag_keys` without `select`
         - `ValueError` if `classes` is empty, holds a name that is not a class, names roads and railway lines together, names vehicle ferries alone, or names a class of a sea lane or of a flight
         - `ValueError` if no way of the file is kept
@@ -915,6 +916,7 @@ class GeoGraphIO:
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
+        check_is_not_string(node_modes, "node_modes")
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_scgraph(
@@ -1043,7 +1045,7 @@ class GeoGraphIO:
             - Rounds the lengths (in kilometers) and the travel times (in seconds) to the specified precision
             - This preserves directionality of edges from the OSMnx graph
             - Numbers the nodes along a Hilbert curve (nodes close on the globe get close ids); `external_node_ids[i]` is node i's OSMnx id (its OSM id), when the ids are integers
-            - Keeps the `highway` value of each edge as its class, of the edge mode `road` (see `classes` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`
+            - Keeps the `highway` value of each edge as its class, of the edge mode `road` (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`
             - The lengths of the geograph are always the `length` of the edges, in kilometers
             - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one: `get_shortest_path(metric="travel_time")` then finds the fastest path. Its result has the kilometers of this path in `length` and its seconds in `metric_totals["travel_time"]`
             - The weight of an off-graph leg, the straight line between a query point and its node, is its kilometers times 3600 / `off_graph_travel_speed` seconds in the metric `travel_time`, or times 240 seconds without a speed
