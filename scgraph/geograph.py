@@ -259,10 +259,6 @@ class GeoGraph(
         # The iterations and the reduction rule of the last `reduce()`, which
         # the next build of the reduction runs (`scgraph/geograph_metrics.py`)
         self._reduce_arguments = None
-        # The marks of the reduction rule, one byte for each node (1 for a
-        # reduced node), or None before the reduction rule runs. A new build
-        # after a change of the metrics reads them.
-        self._node_is_reduced = None
         self.node_modes = (
             [dict(mode) for mode in node_modes]
             if node_modes
@@ -507,7 +503,6 @@ class GeoGraph(
             # now. The next query that needs a reduction builds it
             # (`scgraph/geograph_metrics.py`).
             self._reduce_arguments = reduce_arguments
-            self._node_is_reduced = None
             self._drop_reduction()
             self.graph_object.reset_cache()
         if not lazy:

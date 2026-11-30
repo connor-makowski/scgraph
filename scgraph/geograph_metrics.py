@@ -19,16 +19,15 @@ without `edge_weights`, while each metric that it names keeps the weights that i
 sum was created. The record of a plain sum holds its coefficients in `plain_sum_of`. The
 other metrics are the "metrics of the reduction": the kernel gets their weights.
 
-How the data is stored. The geograph owns five attributes:
+How the data is stored. The geograph owns four attributes:
 - `_reduce_arguments`: the iterations and the reduction rule of the last `reduce()`. The next
   build runs this reduction rule. It is None before the first `reduce()`, and after
   `reduce(iterations=0)`.
-- `_node_is_reduced`: the marks of the reduction rule, one byte for each node (1 for a reduced
-  node), or None before the reduction rule runs. A build after a change of the metrics reads
-  them, so the reduction rule runs once.
 - `_reduction`: the reduction that the kernel built, or None. Its metrics are `length` first,
   then the metrics of the reduction, in the order of `metrics`. The id of a metric in the
-  reduction is its position in this list.
+  reduction is its position in this list. Its array `node_is_reduced` holds the marks of the
+  reduction rule: a build after a change of the metrics reads them, so the reduction rule
+  runs once.
 - `_reduction_metrics`: the records of the metrics of `_reduction` after `length`. The record
   `_reduction_metrics[k]` has the metric id k + 1.
 - `_kept_node_graph`: the graph of the kept nodes of `_reduction`, or None. The search for
@@ -56,14 +55,14 @@ How a run goes.
 2. Every query gets its graph from `get_graph_object`, which first calls `_read_reduction`.
    The reduction fits while `graph_object` reads `_reduction` and the metrics of the
    reduction are the records of `_reduction_metrics`. Otherwise `_read_reduction` builds it.
-   The reduction rule runs first when `_node_is_reduced` is None. The kernel then runs once,
+   The reduction rule runs first when the geograph has no marks. The kernel then runs once,
    with the weights of `length` and of each metric of the reduction. With `length` alone, it
    runs with one metric, as `Graph.reduce` does: it reads the edges and the inverse edges that
    `graph_object` holds, and copies no edge. `graph_object` reads the result with the metric
    id 0.
 3. A metric that is created, created again or removed changes the list of the metrics of the
    reduction. The next query then builds the reduction again, with the marks of
-   `_node_is_reduced`: no reduction rule runs. The paths of a query then depend on the
+   `_reduction`: no reduction rule runs. The paths of a query then depend on the
    metrics that the geograph has, not on the order of the calls that made them.
 4. A build drops the graph of each metric, so that no graph keeps the replaced reduction
    alive. `get_graph_object` builds the graph of a metric again at its next query, and this
@@ -73,8 +72,8 @@ How a run goes.
    of the new record reads the arrays of `_reduction` with the weights of the sum. No search
    runs: the weights of the sum take one pass over the arrays of the reduction.
 6. An edit of the network, or `graph_object.reset_cache()`, drops the reduction of
-   `graph_object`. The geograph then drops `_reduction` and `_node_is_reduced`, because the
-   edges may have changed, and keeps `_reduce_arguments`. The next query that needs the
+   `graph_object`. The geograph then drops `_reduction` and its marks, because the edges may
+   have changed, and keeps `_reduce_arguments`. The next query that needs the
    reduction runs the reduction rule again, then the kernel. When `graph_object` reads a
    reduction that is not `_reduction` (after `graph_object.reduce()`), the geograph takes the
    marks of that reduction, and builds its own reduction from them.
@@ -152,11 +151,10 @@ class GeoGraphMetrics:
     def _remove_metrics(self) -> None:
         # Remove every metric other than `length`, at an edit of the network, and
         # warn with their names. The edit dropped the reduction of
-        # `graph_object`, so the geograph drops its own reduction too. It also
-        # drops the marks of the reduction rule, which may not fit the new
-        # edges, and keeps the reduction rule for the next build.
+        # `graph_object`, so the geograph drops its own reduction too, with the
+        # marks of the reduction rule, which may not fit the new edges. It
+        # keeps the reduction rule for the next build.
         self._drop_reduction()
-        self._node_is_reduced = None
         if self._metrics:
             warnings.warn(
                 "An edit of the network removed its metrics "
@@ -585,32 +583,37 @@ class GeoGraphMetrics:
             # `graph_object`, and its marks may not fit the edges now. Or
             # `graph_object.reduce()` built a reduction: its marks replace the
             # marks of the geograph.
-            self._node_is_reduced = (
+            node_is_reduced = (
                 None
                 if graph_reduction is None
                 else bytes(graph_reduction.node_is_reduced)
             )
             self._drop_reduction()
-        elif self._reduction is not None and (
-            len(metric_records) == len(self._reduction_metrics)
-            and all(map(is_, metric_records, self._reduction_metrics))
+        elif self._reduction is None:
+            node_is_reduced = None
+        elif len(metric_records) == len(self._reduction_metrics) and all(
+            map(is_, metric_records, self._reduction_metrics)
         ):
             return self._reduction
-        # The replaced reduction is released before the build
+        else:
+            # A copy of the marks, so that the replaced reduction is released
+            # before the build
+            node_is_reduced = bytes(self._reduction.node_is_reduced)
         del graph_reduction
-        if self._node_is_reduced is None and self._reduce_arguments is None:
+        if node_is_reduced is None and self._reduce_arguments is None:
             return None
-        return self._build_reduction(metric_records)
+        return self._build_reduction(metric_records, node_is_reduced)
 
-    def _build_reduction(self, metric_records: list[Metric]) -> GraphReduction:
+    def _build_reduction(
+        self, metric_records: list[Metric], node_is_reduced: bytes | None
+    ) -> GraphReduction:
         # Build the reduction for `length` and the metrics of `metric_records`,
         # and make `graph_object` read it. The reduction rule runs first when
-        # the geograph has no marks. The reduction that `graph_object` read is
-        # released before the kernel runs, so that the two reductions are
-        # never in memory together. The step is logged at INFO: every loader
-        # reduces its network by default, so the first query after a load pays
-        # this build.
-        node_is_reduced = self._node_is_reduced
+        # `node_is_reduced`, the marks of a reduction rule, is None. The
+        # reduction that `graph_object` read is released before the kernel
+        # runs, so that the two reductions are never in memory together. The
+        # step is logged at INFO: every loader reduces its network by default,
+        # so the first query after a load pays this build.
         if node_is_reduced is None:
             iterations, reduction_rule = self._reduce_arguments
             step = "reduce the graph"
@@ -662,10 +665,9 @@ class GeoGraphMetrics:
                     )
             except Exception as error:
                 # The geograph and `graph_object` read no reduction now. The
-                # geograph forgets its reduction rule and its marks, so that
-                # the next query runs on the graph that is not reduced.
+                # geograph forgets its reduction rule, so that the next query
+                # runs on the graph that is not reduced.
                 self._reduce_arguments = None
-                self._node_is_reduced = None
                 error.add_note(
                     "The reduction could not be built for the metrics of the "
                     "geograph, so the geograph is no longer reduced."
@@ -674,7 +676,6 @@ class GeoGraphMetrics:
             self.graph_object._reduce_with(reduction, 0)
             self._reduction = reduction
             self._reduction_metrics = metric_records
-            self._node_is_reduced = node_is_reduced
             values["nodes"] = reduction.node_count
             values["kept_nodes"] = reduction.kept_node_count
             values["edges"] = len(reduction.edge_destination_node_ids) + len(
