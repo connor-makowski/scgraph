@@ -814,10 +814,8 @@ class GraphReducer:
 
     def is_same_chain(
         self,
-        origin_id: int | set[int] | list[int] | dict[int, int | float],
-        destination_id: (
-            int | set[int] | list[int] | dict[int, int | float] | None
-        ),
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float] | None,
     ) -> bool:
         """
         Function:
@@ -827,47 +825,31 @@ class GraphReducer:
         Required Arguments:
 
         - `origin_id`
-            - Type: int | set[int] | list[int] | dict[int, int | float]
+            - Type: int | set[int] | dict[int, int | float]
             - What: The id(s) of the origin node(s)
         - `destination_id`
-            - Type: int | set[int] | list[int] | dict[int, int | float] | None
+            - Type: int | set[int] | dict[int, int | float] | None
             - What: The id(s) of the destination node(s)
 
         Returns:
 
-        - True if both origin and destination are reduced nodes and share the same chain_id, False otherwise.
+        - True if both origin and destination are reduced nodes and share the same chain_id, False otherwise. A node id that is not in the graph is in no chain.
+
+        Raises:
+
+        - `TypeError`: An origin or a destination is not an int, a set or a dict
         """
         reduced_node_chain_ids = getattr(self, "reduced_node_chain_ids", None)
         if reduced_node_chain_ids is None or destination_id is None:
             return False
-
-        orig_ids = (
-            [origin_id]
-            if isinstance(origin_id, int)
-            else (
-                list(origin_id.keys())
-                if isinstance(origin_id, dict)
-                else list(origin_id)
-            )
+        node_count = len(reduced_node_chain_ids)
+        origin_chain_ids = {
+            reduced_node_chain_ids[node_id]
+            for node_id in normalize_node_input(origin_id)
+            if 0 <= node_id < node_count
+        } - {None}
+        return any(
+            0 <= node_id < node_count
+            and reduced_node_chain_ids[node_id] in origin_chain_ids
+            for node_id in normalize_node_input(destination_id)
         )
-        dest_ids = (
-            [destination_id]
-            if isinstance(destination_id, int)
-            else (
-                list(destination_id.keys())
-                if isinstance(destination_id, dict)
-                else list(destination_id)
-            )
-        )
-
-        n = len(reduced_node_chain_ids)
-        for s in orig_ids:
-            if not (0 <= s < n):
-                continue
-            s_chain = reduced_node_chain_ids[s]
-            if s_chain is None:
-                continue
-            for t in dest_ids:
-                if 0 <= t < n and reduced_node_chain_ids[t] == s_chain:
-                    return True
-        return False

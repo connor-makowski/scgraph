@@ -30,7 +30,7 @@ def normalize_node_input(
         return {oid: 0.0 for oid in node_input}
     elif isinstance(node_input, dict):
         return {oid: float(dist) for oid, dist in node_input.items()}
-    raise ValueError(
+    raise TypeError(
         "node_input must be an int, set of ints, or dict mapping int to float"
     )
 
