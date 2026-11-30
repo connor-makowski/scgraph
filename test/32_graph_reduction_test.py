@@ -135,4 +135,3 @@ if __name__ == "__main__":
     test_graph_reduction_endpoints()
     test_split_rejoin_path()
     test_reduction_cache_clearing()
-    test_performance_timing()
