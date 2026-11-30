@@ -18,6 +18,8 @@ to a road node and 1 to a port node.
 from array import array
 from collections.abc import Iterable
 
+from scgraph.utils import check_is_not_string
+
 
 def get_default_node_mode_table() -> list[dict]:
     """Return the table of a network with one node mode without a name:
@@ -46,10 +48,7 @@ def list_node_mode_names(
         TypeError: `names` is a string: a list of names is expected.
         ValueError: A name of `names` is not the name of a row of `node_mode_table`.
     """
-    if isinstance(names, str):
-        raise TypeError(
-            f"{argument} must be a list of names, not the string {names!r}"
-        )
+    check_is_not_string(names, argument)
     node_mode_names = [row.get("name") for row in node_mode_table]
     unknown = [name for name in names if name not in node_mode_names]
     if unknown:

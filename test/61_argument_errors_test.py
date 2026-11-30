@@ -208,6 +208,14 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             {"latitude": 0, "longitude": 2},
             snap_to_node_modes="road",
         ),
+        lambda geograph: geograph.save_as_geojson(
+            "a.geojson", metrics="length"
+        ),
+        lambda geograph: GeoGraph.load_geograph("marnet", node_modes="road"),
+        lambda geograph: GeoGraph.build_geograph(
+            "eurostat_sea_lanes", node_modes="sea"
+        ),
+        lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
     ],
 )
 def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):

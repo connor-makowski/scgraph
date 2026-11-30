@@ -187,6 +187,7 @@ from scgraph.helpers.polylines import (
     cut_polylines,
 )
 from scgraph.step_logs import log_step
+from scgraph.utils import check_is_not_string
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
@@ -384,16 +385,14 @@ def resolve_classes(
         for roads and vehicle ferries.
 
     Raises:
+        TypeError: `classes` is a string: a list of names is expected.
         ValueError: No name is given, or a name is not a class. The names have more
             than one edge mode, or the edge mode of the sea lanes or of the flights.
             Every name is a class of ferries: a ferry joins two road nodes, so a load
             of ferries alone keeps no way.
     """
-    class_names = sorted(
-        DEFAULT_CLASSES
-        if classes is None
-        else {classes} if isinstance(classes, str) else set(classes)
-    )
+    check_is_not_string(classes, "classes")
+    class_names = sorted(DEFAULT_CLASSES if classes is None else set(classes))
     if not class_names:
         raise ValueError(
             "classes is empty: name one class at least, or give no classes to "

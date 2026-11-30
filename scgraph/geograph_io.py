@@ -5,7 +5,7 @@ GeoJSON, graphjson, `.scgraph` files, OpenStreetMap files and OSMnx graphs.
 `scgraph.geograph` imports it and re-exports it.
 """
 
-from scgraph.utils import get_line_path
+from scgraph.utils import check_is_not_string, get_line_path
 from scgraph.deprecations import warn_deprecated_parameter
 from scgraph.step_logs import log_step
 from scgraph.helpers.geojson import parse_geojson, simplify_geojson
@@ -91,10 +91,11 @@ class GeoGraphIO:
             - Type: list[str] | None
             - What: The names of the metrics whose weights the file holds; `length` is always written as `distance`
             - Default: None, which writes every metric of the geograph
-            - Note: An unknown name raises a ValueError, as in `get_shortest_path`
+            - Note: An unknown name raises a ValueError, as in `get_shortest_path`, and a string raises a TypeError
             - Note: With `compact=True`, the file holds the lines only, so `metrics` has no effect
 
         """
+        check_is_not_string(metrics, "metrics")
         if metrics is None:
             metrics = list(self._read_metrics())
         # An unknown name raises the ValueError of a query by this metric
@@ -628,6 +629,7 @@ class GeoGraphIO:
         Raises:
 
         - `ImportError` if the optional dependency `osmium` is not installed
+        - `TypeError` if `classes` is a string: give a list of names
         - `ValueError` if `classes` comes with `select`, or `tag_keys` without `select`
         - `ValueError` if `classes` is empty, holds a name that is not a class, names roads and railway lines together, names vehicle ferries alone, or names a class of a sea lane or of a flight
         - `ValueError` if no way of the file is kept

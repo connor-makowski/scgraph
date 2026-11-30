@@ -51,7 +51,7 @@ from scgraph.geograph_cache import (
 from scgraph import built_in_geographs
 from scgraph import network_release as pinned_network_release
 from scgraph.files import is_offline
-from scgraph.utils import resolve_cache_dir
+from scgraph.utils import check_is_not_string, resolve_cache_dir
 from scgraph.step_logs import log_step
 
 if TYPE_CHECKING:  # Only for annotations.
@@ -431,6 +431,7 @@ class GeoGraphNetworks:
 
         Raises:
 
+        - `TypeError` if `node_modes` is a string: give a list of names
         - `ValueError` if the downloaded file is damaged, or if it is not the file that scgraph records for the network release that it loads by default. The file does not enter the cache.
         - `ValueError` if the file does not have the digest of `content_sha256`, or if `network_release` is not a tag
         - `ValueError` if `network_release`, `content_sha256`, `node_modes` or `load_intermediate_nodes` is passed for a network that is not loaded from a network release
@@ -439,6 +440,7 @@ class GeoGraphNetworks:
         """
         from scgraph.geograph import LazyGeoGraph
 
+        check_is_not_string(node_modes, "node_modes")
         # The warnings come from this call, also for a lazy load that reads the network
         # later.
         built_in_geographs.warn_deprecated_load(name, geograph_url)
@@ -808,6 +810,7 @@ class GeoGraphNetworks:
         Raises:
 
         - `RuntimeError` with `run_validation_cases` if the network fails a validation case, or if `work_dir` holds the files of a build of another version and `refresh` is false
+        - `TypeError` if `node_modes` is a string: give a list of names
         - `ValueError` if `node_modes` names a node mode that the network does not have
         - `ValueError` for not one of `name` and `pipeline`, an unknown name, a pipeline module named like a network of scgraph, a missing, refused or invalid region, a region without a source, an option that the network does not have, or a missing option, before any large download; with `local_files_only`, for `refresh=True` or a cached network of another file format
         - `FileNotFoundError` with `local_files_only` if the network is not in the cache
@@ -816,6 +819,7 @@ class GeoGraphNetworks:
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
+        check_is_not_string(node_modes, "node_modes")
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.build_geograph(
