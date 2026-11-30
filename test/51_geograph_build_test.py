@@ -967,10 +967,15 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
         )
 
     # With the option `elevation`, the build reads the tiles of the strait: the
-    # tiles around (0, 0), so that no build downloads a tile. Their ground is
-    # 40 m below sea level, as the sea floor would be.
-    for name in ("N00E000", "S01E000", "N00W001", "S01W001"):
-        write_elevation_tile(tmp_path, name, [[-40] * 11] * 11)
+    # tiles around (0, 0), so that no build downloads a tile. Their ground is at
+    # 40 m on the meridian 0, and rises 100 m for each tenth of a degree away
+    # from it, so that a port and the road node of its connector differ.
+    for name in ("N00E000", "S01E000"):
+        rising_east = [[40 + 100 * column for column in range(11)]] * 11
+        write_elevation_tile(tmp_path, name, rising_east)
+    for name in ("N00W001", "S01W001"):
+        rising_west = [[40 + 100 * (10 - column) for column in range(11)]] * 11
+        write_elevation_tile(tmp_path, name, rising_west)
     strait = GeoGraph.build_geograph(
         "osm_region_multimodal",
         region="strait",
@@ -991,17 +996,24 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
         [0.01, 0.005],
         [0.01, 0.005],
     ]
-    # The file holds the elevations. A road node has the elevation of its
-    # ground, as an airport, but a port or a node of a sea lane is at sea level.
+    # The file holds the elevations. The road node at longitude 0.06 has the
+    # elevation of its ground, a node of a sea lane is at sea level, and a port
+    # has the elevation of the road node that its connector joins.
     arrays, _ = network_file.read(strait.scgraph_file)
     assert set(network_file.ELEVATION_ARRAYS) <= set(arrays)
     modes = _get_node_mode_names(strait)
-    assert set(zip(modes, strait.get_node_elevations())) == {
-        ("road", -40),
-        ("airport", -40),
-        ("port", 0),
-        ("sea", 0),
+    elevations = strait.get_node_elevations()
+    assert elevations[strait.nodes.index([0, 0.06])] == 100
+    assert {elevations[i] for i, mode in enumerate(modes) if mode == "sea"} == {
+        0
     }
+    assert {
+        elevations[port] - elevations[road]
+        for port, mode in enumerate(modes)
+        if mode == "port"
+        for road in strait.graph[port]
+        if modes[road] == "road"
+    } == {0}
 
 
 # From the command line, a network is built into the cache without being loaded, and

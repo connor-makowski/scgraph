@@ -28,8 +28,8 @@ from scgraph.edge_classes import (
 from scgraph.graph_utils import check_node_id
 from scgraph.helpers import elevation_tiles
 from scgraph.node_modes import (
-    NODE_MODES_AT_OR_ABOVE_SEA_LEVEL,
     NODE_MODES_AT_SEA_LEVEL,
+    NODE_MODES_THAT_PORTS_READ,
 )
 from scgraph.helpers.elevation_tiles import VOID
 import os
@@ -478,10 +478,9 @@ class GeoGraphMetrics:
         Function:
 
         - Get the elevation of each node, in metres above the EGM96 geoid (the mean sea level), as the elevation tiles give it, rounded to the metre
-        - A node on a void of the tiles gets None. A node of the node mode `sea` gets 0: the tiles give the sea floor, and a ship floats at sea level
+        - A node on a void of the tiles gets None. A node of the node mode `sea` gets 0: the tiles give the sea floor under a ship. A port gets the elevation of the road node, or else the rail node, that its connector joins, so the connector climbs nothing: the point of a port is rounded in its table, and its ground may be a hill above the quay or the bed of a lake. A port joined to no road or rail node gets 0
         - A geograph with elevations (from a network file, or from `create_elevation_metrics`) reads them. Another geograph reads the tiles of the requested nodes only, with the same reader and rounding, and keeps nothing. Both give the same values
         - The highest point of an edge that reads the tiles may lie between its two nodes. It is at most the smaller of (the elevation of its origin + its elevation gain) and (the elevation of its destination + its elevation loss). The bound does not hold for a ferry, a sea lane or a flight, which climb nothing
-        - A node of the node mode `port` below 0 m gets 0: a port lies at sea level or above
         - Example: `geograph.get_node_elevations([0, 1])` gives `[2370, 2394]`
 
         Optional Arguments:
@@ -519,11 +518,50 @@ class GeoGraphMetrics:
         ]
 
     def _make_node_point_reader(self) -> Callable:
-        # Return the function that gives the point of a node, or None for a node
-        # at sea level: a ship floats above the sea floor of the tiles
+        # Return the function that gives the point where the elevation of a node
+        # is read, or None for a node at 0 m (`scgraph.node_modes`)
         nodes, node_mode_ids = self.nodes, self._read_node_mode_ids()
         sea_mode_ids = self._find_node_mode_ids(NODE_MODES_AT_SEA_LEVEL)
-        return lambda i: None if node_mode_ids[i] in sea_mode_ids else nodes[i]
+        land_node_of_port = self._find_land_nodes_of_ports()
+
+        def get_node_point(node_id):
+            if node_id in land_node_of_port:
+                node_id = land_node_of_port[node_id]
+            if node_id is None or node_mode_ids[node_id] in sea_mode_ids:
+                return None
+            return nodes[node_id]
+
+        return get_node_point
+
+    def _find_land_nodes_of_ports(self) -> dict[int, int | None]:
+        # The node that each port joins by an edge, of the first node mode of
+        # `NODE_MODES_THAT_PORTS_READ` that it reaches, or None
+        node_first_edge_ids, edge_destination_node_ids, _ = (
+            self._read_edge_arrays()
+        )
+        node_mode_ids = self._read_node_mode_ids()
+        ranks = {}
+        for rank, name in enumerate(NODE_MODES_THAT_PORTS_READ):
+            ranks.update(dict.fromkeys(self._find_node_mode_ids({name}), rank))
+        port_mode_ids = self._find_node_mode_ids({"port"})
+        land_node_of_port = {}
+        for port_id in range(len(node_mode_ids)):
+            if node_mode_ids[port_id] not in port_mode_ids:
+                continue
+            neighbours = [
+                edge_destination_node_ids[edge_id]
+                for edge_id in range(
+                    node_first_edge_ids[port_id],
+                    node_first_edge_ids[port_id + 1],
+                )
+                if node_mode_ids[edge_destination_node_ids[edge_id]] in ranks
+            ]
+            land_node_of_port[port_id] = min(
+                neighbours,
+                key=lambda node_id: ranks[node_mode_ids[node_id]],
+                default=None,
+            )
+        return land_node_of_port
 
     def _find_node_mode_ids(self, names: frozenset) -> set[int]:
         # The ids of the node modes of these names
@@ -533,8 +571,7 @@ class GeoGraphMetrics:
     def _read_node_elevations_from_tiles(
         self, get_node_point, **tile_options
     ) -> array:
-        # The elevation of each node from the tiles, and no edge. A port below
-        # the sea level of the tiles is on the water: it gets 0.
+        # The elevation of each node from the tiles, and no edge
         _, _, node_elevations = elevation_tiles.compute_elevation_changes(
             get_edge_line=lambda edge_id: [],
             edge_count=0,
@@ -542,21 +579,7 @@ class GeoGraphMetrics:
             node_count=len(self.nodes),
             **tile_options,
         )
-        self._raise_ports_to_sea_level(node_elevations)
         return node_elevations
-
-    def _raise_ports_to_sea_level(self, node_elevations: array) -> None:
-        # A port lies at sea level or above, so a port below 0 m gets 0
-        port_mode_ids = self._find_node_mode_ids(
-            NODE_MODES_AT_OR_ABOVE_SEA_LEVEL
-        )
-        node_mode_ids = self._read_node_mode_ids()
-        for node_id, elevation in enumerate(node_elevations):
-            if (
-                node_mode_ids[node_id] in port_mode_ids
-                and 0 > elevation != VOID
-            ):
-                node_elevations[node_id] = 0
 
     def _read_elevations(
         self, cache_dir: str | os.PathLike | None, keep_tiles: bool
@@ -616,7 +639,6 @@ class GeoGraphMetrics:
                 keep_tiles=keep_tiles,
             )
         )
-        self._raise_ports_to_sea_level(node_elevations)
         for edge_id in range(edge_count):
             if is_read_at_two_ends[edge_id] and (
                 edge_class_ids[edge_id] not in skipped_ids

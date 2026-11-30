@@ -6,8 +6,10 @@ of the network, before `scgraph.network_assembly.assemble_network`. Before the
 contraction, the flag of a bridge or a tunnel is exact for each edge. The function
 reads the graph as a geograph, and `GeoGraph.create_elevation_metrics` gives the
 rules. The contraction then adds up the values of each chain, as it adds up the
-lengths. A node of the sea lanes gets 0. The shapes of these pipelines are simplified to within 50 m, so the
-samples follow the simplified line.
+lengths. A node of the sea lanes gets 0. A port gets the elevation of the land node
+that its connector joins. The shapes of these pipelines are simplified to within 50 m,
+so the samples follow the simplified line.
+
 A file stores a value in decimetres, as an unsigned 16-bit integer: from 0 to
 6,553.5 m. Example: a climb of 24.8 m is stored as 248.
 """
