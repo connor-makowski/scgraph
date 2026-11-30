@@ -37,8 +37,9 @@ Subsets (--only) and the changes that need them:
                (loaders, file formats, graph construction, snapping index)
     reduce     reduce() to each reduced state: time and results (graph_reducer and
                its two reduction rules)
-    query      get_shortest_path per algorithm, in each state
-               (graph.py, geograph.py queries, cpp/src/graph*)
+    query      get_shortest_path per algorithm, and get_pareto_paths on us_freeway,
+               in each state (graph.py, geograph.py queries, cpp/src/graph*,
+               cpp/src/pareto_paths.hpp)
     grid       GridGraph (grid.py, bucket algorithms)
     hierarchy  contraction hierarchies and TNR, in each reduction state
     misc       distance matrix, cached shortest path, a metric and a query by it,
@@ -46,6 +47,18 @@ Subsets (--only) and the changes that need them:
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
                and 1,000 queries of three kinds (cpp/src/snap_index.*,
                cpp/src/float4.hpp, helpers/snap_index.py, helpers/hilbert.py)
+
+The Pareto paths of the query section are a frozen scenario: a later version must
+find the same front on it, so that a change of time is a change of the code. The
+network is us_freeway, whose file never changes. The metrics are "hours" (100 km/h
+on every edge, as in the misc section) and "tolls" (0.1 for each km of an edge whose
+two nodes lie in a toll zone). The toll zones are the squares of 4 degrees of
+latitude and longitude of a checkerboard, a rule that reads coordinates and not node
+ids. The pairs are those of the query section. The five fronts hold 3 to 46 paths.
+The row is the mean of get_pareto_paths over the pairs, after one untimed call that
+builds the reduction for the two metrics. Its checks are the count of paths and the
+totals of the first and the last path; they are equal in the three states. A version
+without get_pareto_paths, or whose create_metric has no edge_weight_fn, gets no row.
 
 Every time is in ms from one perf_counter reading, or a mean over the pairs of a row
 (the cached tree hit: over 100 calls); one untimed call per algorithm warms up each row.
@@ -82,6 +95,7 @@ import argparse
 import gc
 import glob
 import json
+import math
 import os
 import platform
 import subprocess
@@ -174,6 +188,14 @@ REDUCTION_STATES = [
     ("Pass-Through (Full)", -1, "pass_through"),
     ("Edge Difference (Full)", -1, "edge_difference"),
 ]
+# The frozen scenario of the Pareto paths (see the docstring): the network, the
+# metric "hours" (also created by the misc section), the width in degrees of the
+# square cells of the toll zones, and the toll for 1 km in a toll zone
+PARETO_NETWORK = "us_freeway"
+HOURS_METRIC = {"weight_per_km": 1 / 100}
+TOLL_CELL_DEGREES = 4
+TOLL_PER_KM = 0.1
+PARETO_METRICS = ["hours", "tolls"]
 # The query rows of the snap section: name, call, and zone of the queries (south, north,
 # west and east bounds in degrees). Closest node is the default of get_shortest_path.
 # Per quadrant is the default of add_coord_node, and an option of get_shortest_path.
@@ -264,10 +286,21 @@ def mean_time(results, section, row, column, calls, key):
             )
             continue
         times.append(ms)
-        length = out.get("length") if isinstance(out, dict) else None
-        results.check(section, f"{key}|{i}", round_length(length))
+        results.check(section, f"{key}|{i}", summarize(out))
     value = sum(times) / len(times) if times else None
     results.cell(section, row, column, value, failed=failed)
+
+
+def summarize(out):
+    """What a call returns that must not change between versions: a length, or for a
+    list of Pareto paths their count and the totals of the first and the last."""
+    if isinstance(out, list):
+        totals = [
+            [round_length(path["metric_totals"][m]) for m in PARETO_METRICS]
+            for path in (out[0], out[-1])
+        ]
+        return [len(out), *totals]
+    return round_length(out.get("length") if isinstance(out, dict) else None)
 
 
 def round_length(length):
@@ -443,6 +476,62 @@ def bench_networks(results, networks):
             results.cell("load", [net], "Load with Reduction", ms)
             del geo
             gc.collect()
+
+
+def bench_pareto_paths(results):
+    """The mean time of get_pareto_paths over the pairs of the scenario, in each
+    reduction state. It runs on its own geograph, after every other row. The first
+    metric made in a process takes longer, and metrics in memory add to the memory
+    of the rows that follow."""
+    from scgraph import GeoGraph
+
+    geo = GeoGraph.load_geograph(
+        PARETO_NETWORK, cache_dir=CACHE_DIR, reduce_iterations=0
+    )
+    nodes = geo.nodes
+
+    def is_in_toll_zone(node_id):
+        # The zones are the squares of a checkerboard, so that the rule reads the
+        # coordinates of the node and not its numbering
+        latitude, longitude = nodes[node_id]
+        cell_ids = math.floor(latitude / TOLL_CELL_DEGREES) + math.floor(
+            longitude / TOLL_CELL_DEGREES
+        )
+        return cell_ids % 2 == 0
+
+    def get_toll(edge):
+        is_tolled = is_in_toll_zone(edge["origin_id"]) and is_in_toll_zone(
+            edge["destination_id"]
+        )
+        return TOLL_PER_KM * edge["length"] if is_tolled else 0
+
+    # A version without `get_pareto_paths`, without metrics, or without
+    # `edge_weight_fn` gets no row
+    if not hasattr(type(geo), "get_pareto_paths"):
+        return
+    try:
+        geo.create_metric("hours", **HOURS_METRIC)
+        geo.create_metric(
+            "tolls", edge_weight_fn=get_toll, off_graph_weight_per_km=0
+        )
+    except TypeError:
+        return
+    for state, iterations, reduction_rule in REDUCTION_STATES:
+        if iterations:
+            if time_reduce(geo.graph_object, iterations, reduction_rule) is None:
+                continue
+        else:
+            geo.graph_object.reduce(iterations=0)
+        # The call that is not timed builds the reduction for the two metrics
+        calls = [
+            lambda u=u, v=v: geo.get_pareto_paths(
+                point(u), point(v), PARETO_METRICS
+            )
+            for u, v in QUERY_PAIRS[PARETO_NETWORK]
+        ]
+        row = [PARETO_NETWORK, state]
+        key = f"{PARETO_NETWORK}|{state}|pareto"
+        mean_time(results, "query", row, "Pareto Paths", calls, key)
 
 
 def bench_gridgraphs(results):
@@ -629,7 +718,7 @@ def bench_misc(results):
     # A version without metrics has no `create_metric`: its two rows stay empty
     if hasattr(type(uf_geo), "create_metric"):
         # us_freeway has no classes, so every edge gets one weight per km: 100 km/h
-        ms, _ = timed(uf_geo.create_metric, "hours", weight_per_km=1 / 100)
+        ms, _ = timed(uf_geo.create_metric, "hours", **HOURS_METRIC)
         results.cell(
             "misc",
             ["Create Metric (one weight per km)", "us_freeway"],
@@ -936,6 +1025,9 @@ def run(sections, networks, json_path, commit):
     if "snap" in sections:
         print("\nSnapping indexes...")
         bench_snap(results)
+    if "query" in sections and PARETO_NETWORK in networks:
+        print("\nPareto paths...")
+        bench_pareto_paths(results)
     total = time.perf_counter() - t0
 
     tables = markdown_tables(results.cells, env["packages"]["geokdtree"])
