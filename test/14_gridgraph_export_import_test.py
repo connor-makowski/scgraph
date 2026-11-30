@@ -91,3 +91,12 @@ def test_import_keeps_cache_and_cached_path_matches_dijkstra(tmp_path):
         algorithm_fn="cached_shortest_path",
     )
     assert imported_output == dijkstra_output
+
+
+def test_export_object_writes_a_file_name_without_a_folder_in_the_current_folder(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    GridGraph(x_size=3, y_size=3, blocks=[]).export_object("grid")
+
+    assert (tmp_path / "grid.gridgraph").is_file()
