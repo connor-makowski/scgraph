@@ -524,7 +524,7 @@ class GeoGraphIO:
                 vertex_id for vertex_id, count in uses.items() if count > 1
             }
             # A GeoGraph numbers its nodes by index, so the node ids are dropped
-            graph, nodes, shapes, _, _ = build_graph_from_polylines(
+            graph, nodes, shapes = build_graph_from_polylines(
                 ((0, line) for line in lines), junctions, max_km_between_nodes
             )
             geograph = GeoGraph(
