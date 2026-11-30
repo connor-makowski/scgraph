@@ -233,6 +233,8 @@ struct RowEdits {
         std::vector<int32_t> node_first_edge_ids{0}, edge_destination_node_ids;
         std::vector<double> weights;
         node_first_edge_ids.reserve(node_count + 1);
+        edge_destination_node_ids.reserve(base.edges());
+        weights.reserve(base.edges());
         for (int u = 0; u < node_count; ++u) {
             auto edited = rows.find(u);
             if (edited != rows.end()) {
