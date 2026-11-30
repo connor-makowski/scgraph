@@ -670,7 +670,7 @@ class GraphReducer:
         graph has no route inside a chain. `contraction_hierarchy`, `tnr` and
         `run_with_reduced` call this method."""
         res = GraphReducer.dijkstra_on_graph(
-            self.unreduced_graph, origin_id, destination_id
+            self.graph, origin_id, destination_id
         )
         if length_only:
             res["path"] = []

@@ -22,11 +22,12 @@ class Graph : public GraphReducer {
 private:
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
-    // Default bucket width of the bucket algorithms on the graph that is not reduced, -1 until
-    // computed
-    double bucket_width_cache_ = -1.0;
-    double resolve_bucket_width(const CsrGraph& g,
-                                std::optional<double> bucket_width, double max_weight);
+    // The largest and the median finite weight of the graph that is not reduced, empty until
+    // a bucket search computes them
+    std::optional<std::pair<double, double>> finite_weights_cache_;
+    std::pair<double, double> get_largest_and_median_finite_weight(const CsrGraph& g);
+    double resolve_max_edge_weight(const CsrGraph& g, std::optional<double> max_edge_weight);
+    double resolve_bucket_width(const CsrGraph& g, std::optional<double> bucket_width, double max_weight);
 
     template <typename QueryFn>
     GraphResult run_query_with_reducer(
@@ -40,11 +41,12 @@ private:
                                 const NodeIdVariant& origin_id) const;
 
 public:
-    // Edges stored by origin (CSR), each node with its edges in the order a search visits them
-    Graph(std::vector<int32_t> node_first_edge_ids, std::vector<int32_t> edge_destination_node_ids,
-          std::vector<double> weights, bool validate = false);
-    // Replace the adjacency with edges stored by origin (CSR), as in a .scgraph file: read in
-    // place if an owner keeps them alive, else copied
+    // A graph without nodes: load_csr gives it its edges
+    Graph() = default;
+    // Replace the adjacency with edges stored by origin (CSR), as in a .scgraph file, each
+    // node with its edges in the order a search visits them. The edges are read in place if an
+    // owner keeps them alive, else copied. Throws std::invalid_argument for arrays that are not
+    // edges by origin, or an edge to a node outside the graph
     void load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_destination_node_ids, const double* weights, int n, int64_t m,
                   std::shared_ptr<const void> owner = nullptr);
 

@@ -406,11 +406,10 @@ class GeoGraphMetrics:
                 self._read_edge_arrays()
             )
             # The graph reads the three arrays in place and keeps them alive
-            graph = Graph.from_edge_arrays(
+            graph = Graph._from_edge_arrays(
                 node_first_edge_ids,
                 edge_destination_node_ids,
                 metric_record.weights,
-                copy=False,
             )
             if reduction is not None and metric_record.plain_sum_of is None:
                 graph._reduce_with(

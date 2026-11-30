@@ -8,31 +8,6 @@
 #include "graph.hpp"
 #include "bmssp.hpp"
 
-// Constructor
-Graph::Graph(std::vector<int32_t> node_first_edge_ids, std::vector<int32_t> edge_destination_node_ids,
-             std::vector<double> weights, bool validate) {
-    const int n = (int)node_first_edge_ids.size() - 1;
-    for (int i = 0; i < n; ++i) {
-        for (int32_t j = node_first_edge_ids[i]; j < node_first_edge_ids[i + 1]; ++j) {
-            // An edge to a node outside the graph would be indexed out of bounds
-            // by every algorithm (undefined behaviour, a crash in reduce()). It raises
-            // the type that validate() raises for this graph. With validate=True,
-            // validate() reports it with its own message.
-            const int node = edge_destination_node_ids[j];
-            if (!validate && (node < 0 || node >= n)) {
-                throw std::invalid_argument(
-                    "Destination id " + std::to_string(node) + " at origin " +
-                    std::to_string(i) + " is not in the graph");
-            }
-        }
-    }
-    this->set_graph(CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights)));
-    this->reset_cache();
-    if (validate) {
-        this->validate();
-    }
-}
-
 void Graph::load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_destination_node_ids, const double* weights, int n, int64_t m,
                      std::shared_ptr<const void> owner) {
     if (n < 0 || node_first_edge_ids[0] != 0 || node_first_edge_ids[n] != m) {
@@ -68,14 +43,33 @@ void Graph::reset_cache() {
     GraphReducer::reset_cache();
     ch_graph_ = nullptr;
     tnr_graph_ = nullptr;
-    bucket_width_cache_ = -1.0;
+    finite_weights_cache_.reset();
+}
+
+// The largest and the median finite weight of the searched graph, which the bucket searches
+// read. For a reduced graph they are numbers of its reduction: a search does not read every
+// weight of a reduction. Same rule as GraphAlgorithms._get_largest_and_median_finite_weight in
+// graph.py.
+std::pair<double, double> Graph::get_largest_and_median_finite_weight(const CsrGraph& g) {
+    if (&g == &this->reduced_graph) {
+        return {reduction_->largest_finite_weights[reduction_metric_id_],
+                reduction_->median_finite_weights[reduction_metric_id_]};
+    }
+    if (!finite_weights_cache_.has_value()) {
+        finite_weights_cache_ = find_largest_and_median_finite_weight(g.all_weights());
+    }
+    return *finite_weights_cache_;
+}
+
+// The given largest weight, else the largest finite weight of the searched graph
+double Graph::resolve_max_edge_weight(const CsrGraph& g, std::optional<double> max_edge_weight) {
+    return max_edge_weight.has_value() ? max_edge_weight.value() : get_largest_and_median_finite_weight(g).first;
 }
 
 // Width of the buckets of dijkstra_buckets and bidirectional_buckets: the given width, else
 // 8 times the median finite edge weight of the searched graph (1 if that median is 0), and
 // never so small that a bucket ring would exceed 2^16 + 1 buckets. Same rule as
-// GraphAlgorithms._get_bucket_width in graph.py. The median of a reduced graph is a number of
-// its reduction: the search does not read every weight of a reduction.
+// GraphAlgorithms._get_bucket_width in graph.py.
 double Graph::resolve_bucket_width(const CsrGraph& g,
                                    std::optional<double> bucket_width, double max_weight) {
     double width;
@@ -84,27 +78,9 @@ double Graph::resolve_bucket_width(const CsrGraph& g,
         if (!(std::isfinite(width) && width > 0.0)) {
             throw std::invalid_argument("bucket_width must be a finite number greater than 0.");
         }
-    } else if (&g == &this->reduced_graph) {
-        width = reduced_median_edge_weight > 0.0 ? 8.0 * reduced_median_edge_weight : 1.0;
     } else {
-        double& cache = bucket_width_cache_;
-        if (cache < 0.0) {
-            std::vector<double> weights;
-            weights.reserve(g.all_weights().size());
-            for (double weight : g.all_weights()) {
-                if (std::isfinite(weight)) {
-                    weights.push_back(weight);
-                }
-            }
-            double median = 0.0;
-            if (!weights.empty()) {
-                auto mid = weights.begin() + weights.size() / 2;
-                std::nth_element(weights.begin(), mid, weights.end());
-                median = *mid;
-            }
-            cache = median > 0.0 ? 8.0 * median : 1.0;
-        }
-        width = cache;
+        const double median = get_largest_and_median_finite_weight(g).second;
+        width = median > 0.0 ? 8.0 * median : 1.0;
     }
     return std::max(width, std::ceil(max_weight) / 65536.0);
 }
@@ -674,14 +650,7 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
         auto dest_entries = get_node_entries(dest);
         std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
 
-        double max_weight = 0.0;
-        if (max_edge_weight.has_value()) {
-            max_weight = max_edge_weight.value();
-        } else if (&g == &this->reduced_graph) {
-            max_weight = this->reduced_max_edge_weight;
-        } else {
-            max_weight = this->get_max_edge_weight();
-        }
+        const double max_weight = this->resolve_max_edge_weight(g, max_edge_weight);
         const double width = this->resolve_bucket_width(g, bucket_width, max_weight);
         int num_buckets = static_cast<int>(std::ceil(max_weight / width)) + 1;
 
@@ -802,14 +771,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         std::unordered_map<int, double> orig_map(origin_entries.begin(), origin_entries.end());
         std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
 
-        double max_weight = 0.0;
-        if (max_edge_weight.has_value()) {
-            max_weight = max_edge_weight.value();
-        } else if (is_reduced_g) {
-            max_weight = this->reduced_max_edge_weight;
-        } else {
-            max_weight = this->get_max_edge_weight();
-        }
+        const double max_weight = this->resolve_max_edge_weight(fwd_g, max_edge_weight);
         const double width = this->resolve_bucket_width(fwd_g, bucket_width, max_weight);
         int num_buckets = static_cast<int>(std::ceil(max_weight / width)) + 1;
 

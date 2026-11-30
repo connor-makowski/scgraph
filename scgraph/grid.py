@@ -13,6 +13,8 @@ from scgraph import Graph
 from math import ceil
 import json
 import os
+import pickle
+import zlib
 
 
 class GridGraph:
@@ -116,52 +118,11 @@ class GridGraph:
             self.conn_data = conn_data
 
         self.graph = self._create_graph()
-        self.nodes = [self._get_x_y(idx) for idx in range(len(self.graph))]
+        self.nodes = [
+            (idx % self.x_size, idx // self.x_size)
+            for idx in range(len(self.graph))
+        ]
         self.graph_object = Graph(self.graph)
-
-    def _get_idx(self, x: int, y: int):
-        """
-        Function:
-        - Get the index of a cell in a 2D grid given its x and y coordinates
-        - This does not have any error checking, so be careful with the inputs
-
-        Required Arguments:
-        - `x`
-            - Type: int
-            - What: The x coordinate of the cell
-        - `y`
-            - Type: int
-            - What: The y coordinate of the cell
-
-        Returns:
-
-        - `idx`
-            - Type: int
-            - What: The index of the cell in the grid
-        """
-        return x + y * self.x_size
-
-    def _get_x_y(self, idx: int):
-        """
-        Function:
-        - Get the x and y coordinates of a cell in a 2D grid given its index
-        - This does not have any error checking so be careful with the inputs
-
-        Required Arguments:
-
-        - `idx`
-            - Type: int
-            - What: The index of the cell
-
-        Returns:
-        - `x`
-            - Type: int
-            - What: The x coordinate of the cell
-        - `y`
-            - Type: int
-            - What: The y coordinate of the cell
-        """
-        return idx % self.x_size, idx // self.x_size
 
     def get_idx(self, x: int, y: int) -> int:
         """
@@ -353,16 +314,13 @@ class GridGraph:
         ####################
         # Convert the graph matrix into the very efficient graph format as specified by the scgraph library
         ####################
-        # A search visits the edges of a cell in this order, which decides a tie
-        # between two paths. The reverse of conn_data gives the paths of release
-        # 3.6.0 with the C++ extension on most grids.
         graph = []
         for x_data in graph_matrix:
             for connection_dict in x_data:
                 graph.append(
                     {
-                        self._get_idx(x, y): dist
-                        for (x, y), dist in reversed(connection_dict.items())
+                        x + y * self.x_size: dist
+                        for (x, y), dist in connection_dict.items()
                     }
                 )
 
@@ -663,17 +621,10 @@ class GridGraph:
             - Type: list
             - What: A list of dictionaries with keys 'x' and 'y' in the order they are visited
         """
-        output = [self._get_x_y(idx) for idx in path]
-        if output_coordinate_path == "list_of_tuples":
-            return output
-        elif output_coordinate_path == "list_of_lists":
-            return [[x, y] for x, y in output]
-        elif output_coordinate_path == "list_of_dicts":
-            return [{"x": x, "y": y} for x, y in output]
-        else:
-            raise ValueError(
-                "output_coordinate_path must be 'list_of_dicts' or 'list_of_lists' or 'list_of_tuples'"
-            )
+        return [
+            self.format_coordinate({"x": x, "y": y}, output_coordinate_path)
+            for x, y in map(self.get_x_y, path)
+        ]
 
     def export_object(
         self, filename: str = "", include_blocks: bool = False
@@ -708,14 +659,6 @@ class GridGraph:
             if filename.endswith(".gridgraph")
             else filename + ".gridgraph"
         )
-        try:
-            import pickle
-            import zlib
-            import os
-        except ImportError as error:
-            raise ImportError(
-                "os, pickle and zlib are required to export the graph"
-            ) from error
         export_data = {
             "graph_attributes": {
                 "graph": self.graph,
@@ -806,13 +749,6 @@ class GridGraph:
             if filename.endswith(".gridgraph")
             else filename + ".gridgraph"
         )
-        try:
-            import pickle
-            import zlib
-        except ImportError as error:
-            raise ImportError(
-                "pickle and zlib are required to import the graph"
-            ) from error
         with open(filename, "rb") as f:
             import_data = pickle.loads(zlib.decompress(f.read()))
 

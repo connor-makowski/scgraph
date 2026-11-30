@@ -388,7 +388,7 @@ class GeoGraph(
         """The original graph, as a list of adjacency dictionaries, whether or not it is reduced."""
         if self._graph is None:
             # The original graph, whether or not it has been reduced
-            self._graph = self.graph_object.unreduced_graph
+            self._graph = self.graph_object.graph
         return self._graph
 
     @graph.setter

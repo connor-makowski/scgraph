@@ -1506,7 +1506,7 @@ class GeoGraphRouting:
         method sets in `algorithm_kwargs` what this function needs: the graph for
         a function of the caller, or the A* bound of the metric."""
         if callable(algorithm_fn):
-            algorithm_kwargs["graph"] = graph_object.unreduced_graph
+            algorithm_kwargs["graph"] = graph_object.graph
             return algorithm_fn
         if not isinstance(algorithm_fn, str):
             raise ValueError("algorithm_fn must be a string or callable")

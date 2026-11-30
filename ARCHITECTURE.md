@@ -141,7 +141,7 @@ Weights:         [ 4.5, 7.2,   2.1,   7.2 ]      (length: m = total edges)
 ```
 
 * **Reading the edges of a node**: The edges of node `u` are at the positions `node_first_edge_ids_[u]` to `node_first_edge_ids_[u + 1] - 1` of `edge_destination_node_ids_` and `weights_`.
-* **Order of the edges**: Both builds keep the edges of a node in the order of its dictionary, and a search visits them in this order. `graph`, `search_graph` and `get` return them in this order. `GridGraph` writes the edges of a cell in the reverse order of `conn_data`. Of two paths with the same length, the builds can still return different ones in four cases:
+* **Order of the edges**: Both builds keep the edges of a node in the order of its dictionary, and a search visits them in this order. `graph`, `search_graph` and `get` return them in this order. Of two paths with the same length, the builds can still return different ones in four cases:
   * a search after `reduce()`, from or to a reduced node;
   * an origin or a destination given as a dict of several nodes;
   * `contraction_hierarchy` and `tnr`;
@@ -223,7 +223,7 @@ An algorithm takes its origin and its destination in one of three forms:
 * a set of candidate node ids: `set[int]`;
 * a dictionary of start distances: `dict[int, float]`. A query from a point uses it, with one entry for each node that the point is connected to.
 
-A node id is an `int`. The C++ extension also takes an integer with `__index__`, such as a numpy integer, and a `frozenset` as a set. Pure Python refuses them with a `TypeError`.
+A node id is an `int`, or an integer with `__index__` such as a numpy integer. The C++ extension also takes a `frozenset` as a set. Pure Python refuses it with a `TypeError`.
 
 An algorithm returns a dictionary:
 ```python

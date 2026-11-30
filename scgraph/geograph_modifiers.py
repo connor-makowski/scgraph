@@ -549,7 +549,7 @@ class GeoGraphModifiers:
             node_connection_mapper[other_node_id] = new_node_id
 
         # Store the modified other geograph graph that include the connection nodes
-        other_graph = deepcopy(other_geograph.graph_object.unreduced_graph)
+        other_graph = deepcopy(other_geograph.graph_object.graph)
         # Rows of the current graph before the other graph is appended: counted on the nodes
         # (a C++ graph would be copied to Python to count its rows), before they are extended
         graph_length = len(self.nodes)
@@ -613,7 +613,7 @@ class GeoGraphModifiers:
         for idx, node in node_connection_mapper.items():
             node_connection_map[idx] = node
         # Re establish the graph object (To support C++ Graph Objects)
-        graph = self.graph_object.unreduced_graph
+        graph = self.graph_object.graph
         # Fill the current graph with empty dictionaries to match the length of the other graph
         graph.extend(
             [{} for _ in range(len(other_graph) - len(connection_nodes))]

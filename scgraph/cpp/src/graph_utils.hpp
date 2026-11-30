@@ -38,16 +38,16 @@ struct pair_hash {
     }
 };
 
-// Helper functions to get IDs and entries from variant
-std::vector<int> get_node_ids(const NodeIdVariant& node_id);
+// The ids of an origin or a destination, each with its start distance
 std::vector<std::pair<int, double>> get_node_entries(const NodeIdVariant& node_id);
-bool node_variant_contains(const NodeIdVariant& node_variant, int node_id);
-std::vector<int> get_origin_ids(const NodeIdVariant& origin_id);
-bool origin_id_contains(const NodeIdVariant& origin_id, int node_id);
 // Throws std::invalid_argument (ValueError in Python) when node_id is not the id of
 // one of the node_count nodes of a graph. name names the node in the message, such as
 // "Origin node". The pure-Python twin is check_node_id in graph_utils.py.
 void check_node_id(int node_id, int node_count, const std::string& name);
+// Checks an origin or a destination of a search, as check_node_input in graph_utils.py does,
+// and returns its entries as get_node_entries does. name is "Origin" or "Destination".
+std::vector<std::pair<int, double>> check_node_input(const NodeIdVariant& node_input, int node_count,
+                                                     const std::string& name);
 
 class GraphUtils {
 private:
@@ -86,12 +86,8 @@ protected:
     bool inverse_graph_computed = false;
     // Cached trees by origin: only computed trees take memory
     std::unordered_map<int, TreeData> cache;
-    mutable double max_edge_weight_cache = 0.0;
-    mutable bool max_edge_weight_computed = false;
 
     // Helper methods for conversion
-    static std::vector<std::vector<std::pair<int, double>>> serialize_graph(
-        const std::vector<std::unordered_map<int, double>>& input_graph);
     std::unordered_map<int, double> get_adjacency_dict(int idx) const;
 
     // Utility methods
@@ -99,7 +95,6 @@ protected:
     std::vector<int> reconstruct_path(int destination_id, const std::vector<int>& predecessor) const;
     void cycle_check(const std::vector<int>& predecessor_matrix, int node_id) const;
     void ensure_inverse_graph();
-    double get_max_edge_weight() const;
     bool connected_check(int origin_id = 0);
     bool symmetric_check() const;
 

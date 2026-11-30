@@ -149,17 +149,15 @@ static nb::list rows_to_list(const CsrGraph& g) {
     return rows;
 }
 
-// A Graph from edges stored by origin. With copy, the graph copies the three arrays.
-// Without it, the graph reads them in place and keeps them alive.
-static std::unique_ptr<Graph> csr_graph(Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, DoubleArray weights, bool copy) {
+// A Graph from edges stored by origin. The graph reads the three arrays in place and keeps
+// them alive.
+static std::unique_ptr<Graph> csr_graph(Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, DoubleArray weights) {
     if (node_first_edge_ids.shape(0) < 1 || edge_destination_node_ids.shape(0) != weights.shape(0)) {
         throw std::invalid_argument("expected one first edge id per node plus one and one weight per edge");
     }
-    std::shared_ptr<const void> owner;
-    if (!copy) {
-        owner = std::make_shared<std::tuple<Int32Array, Int32Array, DoubleArray>>(node_first_edge_ids, edge_destination_node_ids, weights);
-    }
-    auto graph = std::make_unique<Graph>(std::vector<int32_t>{0}, std::vector<int32_t>{}, std::vector<double>{});
+    std::shared_ptr<const void> owner =
+        std::make_shared<std::tuple<Int32Array, Int32Array, DoubleArray>>(node_first_edge_ids, edge_destination_node_ids, weights);
+    auto graph = std::make_unique<Graph>();
     graph->load_csr(node_first_edge_ids.data(), edge_destination_node_ids.data(), weights.data(),
                     (int)node_first_edge_ids.shape(0) - 1, (int64_t)edge_destination_node_ids.shape(0), owner);
     return graph;
@@ -354,14 +352,25 @@ NB_MODULE(cpp, m) {
     nb::class_<Graph>(m, "Graph")
         // Constructor
         .def("__init__", [](Graph* self, nb::handle graph, bool validate) {
-            std::vector<int32_t> node_first_edge_ids{0}, edge_destination_node_ids;
-            std::vector<double> weights;
+            // The graph reads these arrays in place and keeps them alive
+            auto arrays = std::make_shared<std::tuple<std::vector<int32_t>, std::vector<int32_t>, std::vector<double>>>();
+            auto& [node_first_edge_ids, edge_destination_node_ids, weights] = *arrays;
+            node_first_edge_ids.push_back(0);
             for (nb::handle row : graph) {
                 read_row(row, edge_destination_node_ids, weights);
                 if (edge_destination_node_ids.size() > INT32_MAX) throw std::length_error("a graph holds at most 2^31 - 1 edges");
                 node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
             }
-            new (self) Graph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights), validate);
+            new (self) Graph();
+            try {
+                self->load_csr(node_first_edge_ids.data(), edge_destination_node_ids.data(), weights.data(),
+                               static_cast<int>(node_first_edge_ids.size()) - 1,
+                               static_cast<int64_t>(edge_destination_node_ids.size()), arrays);
+                if (validate) self->validate();
+            } catch (...) {
+                self->~Graph();
+                throw;
+            }
         }, nb::arg("graph"), nb::arg("validate") = false,
              "Initialize a Graph object with adjacency list representation")
 
@@ -386,8 +395,13 @@ NB_MODULE(cpp, m) {
              "The number of calls of add_node, add_edge, remove_node and remove_edge that changed the graph. GeoGraph reads it")
         .def_prop_ro("graph", [](const Graph& self) { return rows_to_list(self.edges()); },
              "Get the entire graph adjacency list")
-        .def_prop_ro("unreduced_graph", [](const Graph& self) { return rows_to_list(self.edges()); },
-             "Same as graph")
+        .def_prop_ro("unreduced_graph", [](const Graph& self) {
+            if (PyErr_WarnEx(PyExc_DeprecationWarning,
+                             "`Graph.unreduced_graph` is deprecated. Read `graph`, which is the same. Release 5.0 removes it.",
+                             1) < 0)
+                throw nb::python_error();
+            return rows_to_list(self.edges());
+        }, "Deprecated: the same as graph. Release 5.0 removes it")
         .def("_get_edge_arrays", &graph_csr, nb::arg("order") = nb::none(),
              "The graph (unreduced) as edges by origin: int32 node_first_edge_ids and edge_destination_node_ids, float64 weights, "
              "in the order searches visit them (read-only views of the graph's arrays); with an order (order[new] = old), the rows "
@@ -632,9 +646,9 @@ NB_MODULE(cpp, m) {
            nb::arg("latitudes"), nb::arg("longitudes"), nb::arg("radius"),
            "A* with the great-circle distance as heuristic, computed natively from node latitudes and longitudes in radians")
 
-        .def_static("from_edge_arrays", &csr_graph,
-           nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights"), nb::arg("copy") = true,
-           "Create a Graph from its edges stored by origin (compressed sparse rows), as in a .scgraph network file. With copy=False, the graph reads the three arrays in place and keeps them alive")
+        .def_static("_from_edge_arrays", &csr_graph,
+           nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights"),
+           "Create a Graph from its edges stored by origin (compressed sparse rows), as in a .scgraph network file. The graph reads the three arrays in place and keeps them alive. GeoGraph calls this method: it is not in the public API and may change")
 
         .def("bellman_ford", [](Graph& self,
                                 const NodeIdVariant& origin_id,

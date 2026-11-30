@@ -85,7 +85,6 @@ from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import (
     GraphUtils,
     GraphModifiers,
-    normalize_node_input,
 )
 
 
@@ -468,7 +467,6 @@ class CHGraphPreprocessing:
             # date, as other nodes were contracted since.
             if (
                 evaluated_now
-                and 0 <= node_id < len(self._shortcuts_cache_table)
                 and self._shortcuts_cache_table[node_id] is not None
             ):
                 found_shortcuts = self._shortcuts_cache_table[node_id]
@@ -624,9 +622,15 @@ class CHGraphAlgorithms:
         - A dictionary with the following keys:
             - `path`: A list of node ids representing the shortest path (empty if length_only=True)
             - `length`: The total length of the shortest path
+
+        Raises:
+
+        - `TypeError`: An origin or a destination, a node id or a distance has a wrong type
+        - `ValueError`: A node id is not in the graph, a set or a dict is empty, or a distance is negative or NaN
         """
-        origin_dict = normalize_node_input(origin_id)
-        destination_dict = normalize_node_input(destination_id)
+        origin_dict, destination_dict = self._input_check(
+            origin_id, destination_id
+        )
 
         overlap = set(origin_dict.keys()) & set(destination_dict.keys())
         best_dist = float("inf")
@@ -976,6 +980,12 @@ class CHGraph(
             ]
         ):
             self.nodes_count = nodes_count
+            if self.original_graph is None:
+                # A hierarchy saved without its graph has an empty row for each
+                # node, as in the C++ build
+                self.original_graph = self._graph = [
+                    {} for _ in range(nodes_count)
+                ]
             self.ranks = ranks
             self.forward_graph = forward_graph
             self.backward_graph = backward_graph
