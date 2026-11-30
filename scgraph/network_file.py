@@ -344,7 +344,7 @@ def write(
 def read(
     filename: str | os.PathLike,
     mapped: bool = False,
-    node_modes: str | list[str] | None = None,
+    node_modes: list[str] | None = None,
 ) -> tuple[dict[str, array | memoryview], dict]:
     """Read the arrays and the metadata of a network from a `.scgraph` file.
 
@@ -492,9 +492,6 @@ def _read(filename, file, mapped, node_modes):
         )
     is_node_mode_kept = None
     if node_modes is not None:
-        node_modes = (
-            (node_modes,) if isinstance(node_modes, str) else node_modes
-        )
         node_mode_names = list_node_mode_names(
             header["metadata"].get("node_modes") or get_default_node_modes(),
             node_modes,

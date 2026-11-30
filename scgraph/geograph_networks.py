@@ -196,7 +196,7 @@ def _load_network(
     local_files_only: bool | None,
     network_release: str | None,
     content_sha256: str | None,
-    node_modes: list[str] | str | None,
+    node_modes: list[str] | None,
     load_intermediate_nodes: bool,
 ) -> "GeoGraph":
     """Load the network of `GeoGraph.load_geograph` now. The arguments are those of
@@ -318,7 +318,7 @@ class GeoGraphNetworks:
         local_files_only: bool | None = None,
         network_release: str | None = None,
         content_sha256: str | None = None,
-        node_modes: list[str] | str | None = None,
+        node_modes: list[str] | None = None,
         load_intermediate_nodes: bool = True,
     ) -> "GeoGraph":
         """
@@ -377,7 +377,7 @@ class GeoGraphNetworks:
             - What: The `content_sha256` that the network file must have. It is the SHA-256 digest of the content of the file, and `get_scgraph_info` gives it. A file with another digest raises a ValueError. Pass it with `network_release` to load exactly the network of an earlier computation.
             - Default: None
         - `node_modes`
-            - Type: list[str] | str | None
+            - Type: list[str] | None
             - What: The names of the node modes to load, as in `load_from_scgraph`, for example `["road"]`
             - Default: None (every node mode)
         - `load_intermediate_nodes`
@@ -707,7 +707,7 @@ class GeoGraphNetworks:
         pipeline: types.ModuleType | None = None,
         refresh: bool = False,
         local_files_only: bool | None = None,
-        node_modes: list[str] | str | None = None,
+        node_modes: list[str] | None = None,
         run_validation_cases: bool = False,
     ) -> "GeoGraph":
         """
@@ -759,7 +759,7 @@ class GeoGraphNetworks:
             - What: Whether to use only the cache, without any network request
             - Default: None: True if the environment variable `SCGRAPH_OFFLINE` is `1`, else False
         - `node_modes`
-            - Type: list[str] | str | None
+            - Type: list[str] | None
             - What: The names of the node modes to load from the built network, as in `load_from_scgraph`, for example `["road"]`
             - Default: None: every node mode
         - `run_validation_cases`

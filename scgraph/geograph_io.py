@@ -55,7 +55,7 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         compact: bool = False,
         save_intermediate_nodes: bool = True,
-        metrics: list[str] | str | None = None,
+        metrics: list[str] | None = None,
     ) -> None:
         """
         Function:
@@ -86,8 +86,8 @@ class GeoGraphIO:
                     - Note: If False, each feature also has one property `metric_<name>` for each metric of `metrics`, such as `metric_hours`: the weight of the edge in this metric, or null for an edge that the metric closes
             - Default: False
         - `metrics`
-            - Type: list[str] | str | None
-            - What: The names of the metrics whose weights the file holds, or one name; `length` is always written as `distance`
+            - Type: list[str] | None
+            - What: The names of the metrics whose weights the file holds; `length` is always written as `distance`
             - Default: None, which writes every metric of the geograph
             - Note: An unknown name raises a ValueError, as in `get_shortest_path`
             - Note: With `compact=True`, the file holds the lines only, so `metrics` has no effect
@@ -95,8 +95,6 @@ class GeoGraphIO:
         """
         if metrics is None:
             metrics = list(self._read_metrics())
-        elif isinstance(metrics, str):
-            metrics = [metrics]
         # An unknown name raises the ValueError of a query by this metric
         for metric in metrics:
             self._read_metric(metric)
@@ -852,7 +850,7 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         reduce_iterations: int = -1,
         lazy: bool = False,
-        node_modes: list[str] | str | None = None,
+        node_modes: list[str] | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -888,7 +886,7 @@ class GeoGraphIO:
             - What: Whether to delay loading the geograph until its first use
             - Default: False
         - `node_modes`
-            - Type: list[str] | str | None
+            - Type: list[str] | None
             - What: The names of the node modes to load (see `node_modes`): only their nodes and the edges between them, in the order of the file; `node_modes` is the file's list, which `node_mode_ids` indexes, and the file's metadata (sources, attribution, as `scgraph_info` gives it) stays the whole file's
             - Note: This parameter is a list of names. The parameter `node_modes` of the constructor, and the attribute `node_modes`, are the table of the node modes: one dict for each node mode
             - Default: None (every node mode)

@@ -295,7 +295,7 @@ def test_a_file_loaded_on_one_node_mode_has_the_nodes_of_that_node_mode_only(
 ):
     # Loaded lazily: the file is read when the nodes are first asked for
     roads = GeoGraph.load_from_scgraph(
-        road_and_sea_file, lazy=True, node_modes="road"
+        road_and_sea_file, lazy=True, node_modes=["road"]
     )
 
     assert sorted(roads.nodes) == [[0, 0], [0, 1], [0, 2]]
@@ -307,7 +307,7 @@ def test_a_file_loaded_on_one_node_mode_routes_on_that_node_mode(
     # The destination is a sea node of the file. On roads only, the route
     # ends at the road node closest to it, (0, 1).
     roads = GeoGraph.load_from_scgraph(
-        road_and_sea_file, lazy=True, node_modes="road"
+        road_and_sea_file, lazy=True, node_modes=["road"]
     )
 
     route = roads.get_shortest_path(
@@ -1186,7 +1186,7 @@ def test_loading_one_node_mode_gives_its_nodes_and_the_edges_between_them(
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, "d")
 
-    roads = GeoGraph.load_from_scgraph(path, node_modes="road")
+    roads = GeoGraph.load_from_scgraph(path, node_modes=["road"])
 
     assert list(roads.external_node_ids) == [10, 11]
     assert roads.nodes == [[10, -10], [11, -11]]

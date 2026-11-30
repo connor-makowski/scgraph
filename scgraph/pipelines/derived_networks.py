@@ -175,7 +175,7 @@ def describe_derived_network(name: str) -> str:
 def derive_network_file(
     parent_file: str | os.PathLike,
     derived_file: str | os.PathLike,
-    node_modes: str | list[str] | None = None,
+    node_modes: list[str] | None = None,
     bbox: Sequence[float] | None = None,
     *,
     save_intermediate_nodes: bool = True,
@@ -188,8 +188,7 @@ def derive_network_file(
         parent_file: The network file to derive from. It holds several node modes, the
             shapes of its edges, and int32 coordinates.
         derived_file: The path of the network file to write.
-        node_modes: The name of the node mode to keep, or a list of names. None
-            keeps every node mode.
+        node_modes: The names of the node modes to keep. None keeps every node mode.
         bbox: `(south, west, north, east)`, in degrees. A node of a land node mode
             (`LAND_MODES` of the pipeline) outside the bbox is removed. None removes
             no node.
@@ -210,8 +209,6 @@ def derive_network_file(
             `EDGE_SOURCE_OF_MODE`. Or `node_modes` names a node mode that the parent
             file does not have. Or the derived file would hold no node.
     """
-    if isinstance(node_modes, str):
-        node_modes = [node_modes]
     # The bbox takes the unit of the node points: 1e-7 degree
     south, west, north, east = (
         encode_coordinate(degrees) for degrees in bbox or _WHOLE_GLOBE
