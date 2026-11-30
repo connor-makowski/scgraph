@@ -52,15 +52,16 @@ python -m scgraph.pipelines.network_builder osm_region_multimodal --region europ
 ```
 
 The command prints the path of the **network file**: the file `<name>.scgraph` that stores one
-network. The command logs each download. To see each step with its counts, call the **runner**, the
-module `network_builder.py`, from Python with the logging level DEBUG:
+network. The command logs each download. To see each step with its counts, call
+`GeoGraph.build_geograph` from Python with the logging level DEBUG. It calls the **runner**,
+the module `network_builder.py`:
 
 ```py
 import logging
-from scgraph.pipelines.network_builder import build_network_file
+from scgraph import GeoGraph
 
 logging.basicConfig(level=logging.DEBUG)
-build_network_file("osm_region_multimodal", region="europe/denmark", run_validation_cases=True)
+GeoGraph.build_geograph("osm_region_multimodal", region="europe/denmark", run_validation_cases=True)
 ```
 
 The runner downloads `https://download.geofabrik.de/{region}-latest.osm.pbf`: `--region europe`

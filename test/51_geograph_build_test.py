@@ -243,13 +243,17 @@ def test_build_geograph_numbers_the_nodes_along_the_hilbert_curve(
     assert get_hilbert_order(geo.nodes) == list(range(len(geo.nodes)))
 
 
+def _build_file(*arguments, **keywords):
+    """Build a network with `GeoGraph.build_geograph`, or find it in the cache, and
+    return the path of its network file."""
+    return GeoGraph.build_geograph(*arguments, **keywords).scgraph_file
+
+
 # The header of a network file says what built the network. The tests below
 # read the header of the network built from the local lines.
 @pytest.fixture
 def network_file_info(tmp_path, sea_lanes_are_the_local_lines):
-    built_file = network_builder.build_network_file(
-        "eurostat_sea_lanes", cache_dir=tmp_path
-    )
+    built_file = _build_file("eurostat_sea_lanes", cache_dir=tmp_path)
     return GeoGraph.get_scgraph_info(built_file)
 
 
@@ -315,11 +319,7 @@ def test_download_time_is_in_cache_json_and_not_in_the_network_file(
 def test_a_built_network_is_a_folder_with_cache_json_and_the_file_it_names(
     tmp_path, sea_lanes_are_the_local_lines
 ):
-    built_file = Path(
-        network_builder.build_network_file(
-            "eurostat_sea_lanes", cache_dir=tmp_path
-        )
-    )
+    built_file = Path(_build_file("eurostat_sea_lanes", cache_dir=tmp_path))
 
     folder = tmp_path / "networks" / "eurostat_sea_lanes"
     cache_json = json.loads((folder / "cache.json").read_text())
@@ -339,11 +339,7 @@ def test_a_built_network_is_a_folder_with_cache_json_and_the_file_it_names(
 def test_list_geograph_cache_does_not_count_a_network_without_its_file(
     tmp_path, sea_lanes_are_the_local_lines
 ):
-    built_file = Path(
-        network_builder.build_network_file(
-            "eurostat_sea_lanes", cache_dir=tmp_path
-        )
-    )
+    built_file = Path(_build_file("eurostat_sea_lanes", cache_dir=tmp_path))
     built_file.unlink()
 
     assert GeoGraph.list_geograph_cache(cache_dir=tmp_path) == []
@@ -363,11 +359,7 @@ def _cut_short(file):
 def test_build_geograph_builds_again_a_network_without_a_readable_file(
     tmp_path, sea_lanes_are_the_local_lines, damage
 ):
-    built_file = Path(
-        network_builder.build_network_file(
-            "eurostat_sea_lanes", cache_dir=tmp_path
-        )
-    )
+    built_file = Path(_build_file("eurostat_sea_lanes", cache_dir=tmp_path))
     damage(built_file)
 
     geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
@@ -450,11 +442,7 @@ def test_refresh_is_refused_when_scgraph_offline_forbids_the_download(
 def test_local_files_only_refuses_a_cached_network_that_cannot_be_read(
     tmp_path, sea_lanes_are_the_local_lines
 ):
-    built_file = Path(
-        network_builder.build_network_file(
-            "eurostat_sea_lanes", cache_dir=tmp_path
-        )
-    )
+    built_file = Path(_build_file("eurostat_sea_lanes", cache_dir=tmp_path))
     _cut_short(built_file)
 
     with pytest.raises(ValueError, match="can't be read"):
@@ -539,7 +527,7 @@ def test_build_file_caches_a_network_that_passes_its_validation(
 ):
     pipeline = _lines_pipeline(source)
 
-    built_file = network_builder.build_network_file(
+    built_file = _build_file(
         pipeline=pipeline, cache_dir=tmp_path, run_validation_cases=True
     )
 
@@ -557,7 +545,7 @@ def test_build_file_does_not_cache_a_network_that_fails_its_validation(
     pipeline = _lines_pipeline(source, expected_km=100)
 
     with pytest.raises(RuntimeError, match="validation failed for lines"):
-        network_builder.build_network_file(
+        _build_file(
             pipeline=pipeline, cache_dir=tmp_path, run_validation_cases=True
         )
 
@@ -567,7 +555,7 @@ def test_build_file_does_not_cache_a_network_that_fails_its_validation(
 def test_a_failed_validation_leaves_the_network_of_an_earlier_build_cached(
     tmp_path, source, monkeypatch
 ):
-    earlier_file = network_builder.build_network_file(
+    earlier_file = _build_file(
         pipeline=_lines_pipeline(source), cache_dir=tmp_path
     )
     earlier_bytes = Path(earlier_file).read_bytes()
@@ -576,14 +564,14 @@ def test_a_failed_validation_leaves_the_network_of_an_earlier_build_cached(
     failing = _lines_pipeline(source, expected_km=100)
 
     with pytest.raises(RuntimeError, match="validation failed for lines"):
-        network_builder.build_network_file(
+        _build_file(
             pipeline=failing,
             cache_dir=tmp_path,
             refresh=True,
             run_validation_cases=True,
         )
 
-    cached_file = network_builder.build_network_file(
+    cached_file = _build_file(
         pipeline=failing, cache_dir=tmp_path, local_files_only=True
     )
     assert cached_file == earlier_file
@@ -605,14 +593,12 @@ def test_build_geograph_refuses_a_network_that_fails_its_validation(
 def test_validate_checks_a_cached_network_without_building_it_again(
     tmp_path, source
 ):
-    network_builder.build_network_file(
-        pipeline=_lines_pipeline(source), cache_dir=tmp_path
-    )
+    _build_file(pipeline=_lines_pipeline(source), cache_dir=tmp_path)
     # The same pipeline, with a case that its network fails
     failing = _lines_pipeline(source, expected_km=100)
 
     with pytest.raises(RuntimeError, match="validation failed for lines"):
-        network_builder.build_network_file(
+        _build_file(
             pipeline=failing,
             cache_dir=tmp_path,
             run_validation_cases=True,
@@ -673,14 +659,14 @@ def test_a_build_refuses_a_work_folder_of_the_caller_that_another_version_left(
     broken = _lines_pipeline(source, build=_fail_to_build)
     work_dir = tmp_path / "work"
     with pytest.raises(RuntimeError, match="build failed"):
-        network_builder.build_network_file(
+        _build_file(
             pipeline=broken, cache_dir=tmp_path / "cache", work_dir=work_dir
         )
 
     next_version = _lines_pipeline(source)
     next_version.PIPELINE_VERSION = 2
     with pytest.raises(RuntimeError, match="refresh=True"):
-        network_builder.build_network_file(
+        _build_file(
             pipeline=next_version,
             cache_dir=tmp_path / "cache",
             work_dir=work_dir,
@@ -697,7 +683,7 @@ def test_a_build_keeps_its_files_in_the_work_folder_that_the_caller_gives(
     pipeline = _lines_pipeline(source, build=build_with_a_step_file)
     work_dir = tmp_path / "work"
 
-    network_builder.build_network_file(
+    _build_file(
         pipeline=pipeline, cache_dir=tmp_path / "cache", work_dir=work_dir
     )
 
@@ -717,7 +703,7 @@ def test_a_build_works_in_a_folder_on_another_disk_than_the_cache(
     tmp_path, source
 ):
     with tempfile.TemporaryDirectory(dir="/dev/shm") as work_dir:
-        network_builder.build_network_file(
+        _build_file(
             pipeline=_lines_pipeline(source),
             cache_dir=tmp_path,
             work_dir=work_dir,
@@ -776,19 +762,13 @@ def test_a_new_build_replaces_the_network_file_of_the_earlier_build(
     tmp_path, source, monkeypatch
 ):
     pipeline = _lines_pipeline(source)
-    earlier_file = Path(
-        network_builder.build_network_file(
-            pipeline=pipeline, cache_dir=tmp_path
-        )
-    )
+    earlier_file = Path(_build_file(pipeline=pipeline, cache_dir=tmp_path))
     # The source has changed since. The new network has another content,
     # so its file has another name.
     monkeypatch.setitem(_FILES, "/lines.gpkg", _LINES_GPKG_WITH_A_MOVED_END)
 
     new_file = Path(
-        network_builder.build_network_file(
-            pipeline=pipeline, cache_dir=tmp_path, refresh=True
-        )
+        _build_file(pipeline=pipeline, cache_dir=tmp_path, refresh=True)
     )
 
     folder = tmp_path / "networks" / "lines"
@@ -822,9 +802,7 @@ def test_the_file_of_a_pipeline_with_its_own_classes_table_names_those_classes(
     pipeline = _lines_pipeline(source, build=build_canals)
     pipeline.CLASSES = {"canal": "inland_water"}
 
-    file = network_builder.build_network_file(
-        pipeline=pipeline, cache_dir=tmp_path
-    )
+    file = _build_file(pipeline=pipeline, cache_dir=tmp_path)
 
     canal = {"name": "canal", "edge_mode": "inland_water"}
     assert GeoGraph.get_scgraph_info(file)["classes"] == [canal]
@@ -1486,7 +1464,7 @@ def test_a_pipeline_whose_selects_give_no_class_builds_no_edge_classes(
     tmp_path, source
 ):
     pytest.importorskip("osmium")
-    path = network_builder.build_network_file(
+    path = _build_file(
         pipeline=_main_roads_pipeline(source),
         region="strait",
         cache_dir=tmp_path,
@@ -1769,7 +1747,7 @@ def test_each_hub_joins_the_modes_it_serves(coast_network):
 def test_each_edge_has_the_class_of_its_way_its_connector_or_its_flight(
     coast_cache,
 ):
-    path = network_builder.build_network_file(
+    path = _build_file(
         "osm_region_multimodal",
         region="roads",
         cache_dir=coast_cache,

@@ -11,7 +11,7 @@ load.
 WHAT IS STABLE
 
 scgraph keeps these names working from one release to the next: the contract below,
-the four pipeline modules, `network_builder.build_network_file`,
+the four pipeline modules, the command `python -m scgraph.pipelines.network_builder`,
 `derived_networks.derive_network_file`, and the names in the `__all__` of
 `steps.step1_osm_sources` and of `steps.step4_validation_cases`. The other functions of
 `steps` are internal. A copy of a pipeline of scgraph that calls them follows one

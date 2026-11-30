@@ -1,5 +1,6 @@
 """The runner of the pipelines. `build_network_file` downloads the sources of a network, builds
-the network and keeps it in the cache. `GeoGraph.build_geograph` calls it.
+the network and keeps it in the cache. `GeoGraph.build_geograph` calls it, and its
+docstring gives the arguments.
 
 `python -m scgraph.pipelines.network_builder NAME [--region R] [--cache-dir D] [--validate]`
 builds a network without loading it, and prints the path of its file. `--help` lists
@@ -41,7 +42,7 @@ from scgraph.utils import resolve_cache_dir
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["build_network_file"]
+__all__: list[str] = []
 
 
 def join_source_values(pipeline, key: str) -> str:

@@ -629,6 +629,7 @@ def build_network(
     *,
     pipeline: types.ModuleType | None,
     options: dict | None,
+    work_dir: str | os.PathLike | None,
     refresh: bool,
     local_files_only: bool | None,
     node_modes: list[str] | str | None,
@@ -652,6 +653,7 @@ def build_network(
                 lazy=False,
                 pipeline=pipeline,
                 options=options,
+                work_dir=work_dir,
                 refresh=refresh,
                 local_files_only=local_files_only,
                 node_modes=node_modes,
@@ -667,6 +669,7 @@ def build_network(
             cache_dir,
             pipeline=pipeline,
             options=options,
+            work_dir=work_dir,
             refresh=refresh,
             local_files_only=local_files_only,
             run_validation_cases=run_validation_cases,
@@ -932,6 +935,7 @@ class GeoGraphNetworks:
         *,
         pipeline: types.ModuleType | None = None,
         options: dict | None = None,
+        work_dir: str | os.PathLike | None = None,
         refresh: bool = False,
         local_files_only: bool | None = None,
         node_modes: list[str] | str | None = None,
@@ -956,8 +960,6 @@ class GeoGraphNetworks:
         - `pipeline`
             - Type: module | None
             - What: A pipeline module of your own, with the contract of `scgraph.pipelines` (for example a copy of one, adapted); it is cached under its last name (`my.cycleways` in `networks/cycleways/`), which must not be the name of a network of scgraph; two modules with the same last name share that cache entry, and `list_buildable_geographs` does not list it
-
-        - The runner behind this function, `scgraph.pipelines.network_builder.build_network_file`, has one more argument, `work_dir`: it keeps the work folder of a long build, to resume it.
 
         Optional Arguments:
 
@@ -985,9 +987,15 @@ class GeoGraphNetworks:
             - Type: bool
             - What: Whether to delay downloading or loading the geograph until its first use
             - Default: False
+        - `work_dir`
+            - Type: str | os.PathLike | None
+            - What: The work folder, where the build keeps the downloaded sources and the files of its steps, so that a long build can be resumed
+            - Default: None: a folder in the cache directory, which the build removes after it succeeds
+            - Note: The build does not remove a folder that you give. A build that fails keeps its work folder, and the next call resumes from it
+            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the region, the options and the version of scgraph. When it records other values, the files of the folder may follow old rules. The build then empties its own folder, and refuses a `work_dir` that you give, with a RuntimeError, unless you pass `refresh=True`
         - `refresh`
             - Type: bool
-            - What: Whether to download the sources and build the network again even if the cache holds a current build
+            - What: Whether to download the sources and build the network again even if the cache holds a current build. The build empties the work folder first, also a `work_dir` that you give
             - Default: False
         - `local_files_only`
             - Type: bool | None
@@ -1008,7 +1016,7 @@ class GeoGraphNetworks:
 
         Raises:
 
-        - `RuntimeError` with `run_validation_cases` if the network fails a validation case
+        - `RuntimeError` with `run_validation_cases` if the network fails a validation case, or if `work_dir` holds the files of a build of another version and `refresh` is false
         - `ValueError` if `node_modes` names a node mode that the network does not have
         - `ValueError` for not one of `name` and `pipeline`, an unknown name, a pipeline module named like a network of scgraph, a missing, refused or invalid region, a region without a source, an option that the network does not have, or a missing option, before any large download; with `local_files_only`, for `refresh=True` or a cached network of another file format
         - `FileNotFoundError` with `local_files_only` if the network is not in the cache
@@ -1023,6 +1031,7 @@ class GeoGraphNetworks:
             lazy,
             pipeline=pipeline,
             options=options,
+            work_dir=work_dir,
             refresh=refresh,
             local_files_only=local_files_only,
             node_modes=node_modes,
