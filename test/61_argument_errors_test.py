@@ -264,6 +264,16 @@ def test_a_tnr_query_refuses_a_node_that_is_not_in_the_graph(tnr_class):
         tnr_class(_GRAPH).get_shortest_path(-1, 2)
 
 
+def test_a_tnr_search_refuses_a_keyword_that_it_does_not_take(tnr_class):
+    with pytest.raises(TypeError):
+        tnr_class(_GRAPH).get_shortest_path(0, 2, lenght_only=True)
+
+
+def test_graph_tnr_refuses_a_keyword_that_it_does_not_take(graph_class):
+    with pytest.raises(TypeError):
+        graph_class(_GRAPH).tnr(0, 2, lenght_only=True)
+
+
 # An origin is a node id, a set of node ids, or a dict of node ids and start
 # distances. A dict is never read as the set of its node ids.
 @pytest.mark.parametrize("origin_id", [1.5, [0], {"a": 1.0}, {0: "x"}])

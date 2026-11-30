@@ -471,7 +471,6 @@ class TNRGraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         length_only: bool = False,
-        **kwargs,
     ) -> dict:
         """
         Function:

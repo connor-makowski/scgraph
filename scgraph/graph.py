@@ -1436,7 +1436,6 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         length_only: bool = False,
-        **kwargs,
     ) -> dict:
         """
         Function:
@@ -1465,7 +1464,7 @@ class GraphAlgorithms:
             return self._dijkstra_on_same_chain(
                 origin_id, destination_id, length_only
             )
-        self.create_tnr_hierarchy(num_transit_nodes=50)
+        self.create_tnr_hierarchy()
         res = self._tnr_graph.search(
             origin_id, destination_id, length_only=length_only
         )
