@@ -46,7 +46,7 @@ class GeoGraphModifiers:
         Optional Arguments:
 
         - `symmetric`: Whether to add the edge in both directions
-        - `edge_class`: The name of the class of the new edge, a name of `classes`; an unknown name raises a ValueError. With None, the edge has no class: a metric made from weights per km gives it the weight of an off-graph leg (see `create_metric`)
+        - `edge_class`: The name of the class of the new edge, a name of `classes`; an unknown name raises a ValueError. With None, the edge has no class: a metric made from weights per km gives it the weight per km of the edge mode None (see `create_metric`)
 
         Raises:
 
@@ -165,7 +165,7 @@ class GeoGraphModifiers:
         - `edge_class`
             - Type: str | None
             - What: The name of the class of the new edge (see `add_edge`)
-            - Default: None (no class: a metric made from weights per km gives the new edge the weight of an off-graph leg)
+            - Default: None (no class: a metric made from weights per km gives the new edge the weight per km of the edge mode None, see `create_metric`)
         """
         check_query_point(origin_coord_dict, "origin node")
         check_query_point(destination_coord_dict, "destination node")
@@ -264,7 +264,7 @@ class GeoGraphModifiers:
         - `edge_class`
             - Type: str | None
             - What: The name of the class of the new edges (see `add_edge`)
-            - Default: None (no class: a metric made from weights per km gives each new edge the weight of an off-graph leg)
+            - Default: None (no class: a metric made from weights per km gives each new edge the weight per km of the edge mode None, see `create_metric`)
 
         Returns:
 
@@ -385,7 +385,7 @@ class GeoGraphModifiers:
         - `edge_class`
             - Type: str | None
             - What: The name of the class of the new edge (see `add_edge`)
-            - Default: None (no class: a metric made from weights per km gives the new edge the weight of an off-graph leg)
+            - Default: None (no class: a metric made from weights per km gives the new edge the weight per km of the edge mode None, see `create_metric`)
         """
         check_node_id(origin_idx, len(self.nodes), "Origin node")
         check_node_id(destination_idx, len(self.nodes), "Destination node")
