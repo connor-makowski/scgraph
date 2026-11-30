@@ -415,18 +415,16 @@ class GraphReducer:
         - `ValueError`: `iterations` is below -1, or `reduction_rule` is not one of the two reduction rules
         - `NegativeCycleError`: A search of `reduce()` met a cycle of negative length
         """
-        mark_nodes = _find_mark_nodes_function(iterations, reduction_rule)
+        # The arguments are checked before the graph drops its reduction
+        _find_mark_nodes_function(iterations, reduction_rule)
         self.reset_cache()
         if iterations == 0:
             return
-
-        self._ensure_inverse_graph()
-
         # The reduction rule marks the nodes. The kernel then builds the
         # reduction for the weights of the graph as its one metric, and the
         # graph reads it.
-        is_reduced = mark_nodes(self._graph, self._inverse_graph, iterations)
-        self._reduce_with(self._build_reduction_from_marks(is_reduced), 0)
+        node_is_reduced = self._mark_reduced_nodes(iterations, reduction_rule)
+        self._reduce_with(self._build_reduction_from_marks(node_is_reduced), 0)
 
     @_without_gc
     def _build_reduction_from_marks(

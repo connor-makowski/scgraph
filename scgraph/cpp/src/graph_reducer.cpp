@@ -93,13 +93,12 @@ std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std:
 }
 
 void GraphReducer::reduce(int iterations, const std::string& reduction_rule) {
-    const MarkNodesFunction mark_nodes = find_mark_nodes_function(iterations, reduction_rule);
+    // The arguments are checked before the graph drops its reduction
+    find_mark_nodes_function(iterations, reduction_rule);
     this->reset_cache();
-    if (iterations == 0) {
-        return;
+    if (iterations != 0) {
+        reduce_with(build_reduction_from_marks(mark_reduced_nodes(iterations, reduction_rule)), 0);
     }
-    this->ensure_inverse_graph();
-    reduce_with(build_reduction_from_marks(mark_nodes(this->graph(), inverse_graph, iterations)), 0);
 }
 
 std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::span<const uint8_t> node_is_reduced) {
