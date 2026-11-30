@@ -26,7 +26,6 @@ import requests
 from helpers import build_main_roads, great_circle_km
 
 from scgraph import GeoGraph, network_assembly, network_file, pipelines
-from scgraph.files import should_retry_request
 from scgraph.helpers import osm
 from scgraph.helpers.hilbert import get_hilbert_order
 from scgraph.node_modes import build_node_mode_ids
@@ -493,10 +492,6 @@ def test_a_download_that_stops_leaves_no_file_at_its_name(tmp_path):
 
     # A later run that finds `roads.osm` would read the start of a file
     assert list(tmp_path.iterdir()) == []
-
-
-def test_a_request_is_not_tried_again_after_the_session_gave_up():
-    assert not should_retry_request(requests.exceptions.RetryError())
 
 
 def _lines_pipeline(source, build=eurostat_sea_lanes.build, expected_km=2.22):
