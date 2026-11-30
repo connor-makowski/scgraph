@@ -69,7 +69,7 @@ Each graph operation has two implementations that give the same results:
 The package `scgraph.pipelines` builds networks from their online sources. A pipeline is one module of this package. It lists the sources of one network and has a `build` function. The docstring of `scgraph.pipelines` gives the contract of a pipeline, and lists the steps of a build with their modules.
 
 * `network_builder.build_network_file` downloads the sources and calls `build` in a work folder. It writes a `.scgraph` file with the metadata of the build in its header, then moves the file into the cache.
-* `derived_networks.derive_network_file` writes a network file from another network file, the parent file, and downloads nothing. The derived file holds some node modes of the parent file, and its land node modes inside a bbox. The pipeline of the parent file lists its land node modes in `LAND_MODES`.
+* `derived_networks.derive_network_file` writes a network file from another network file, the parent file, and downloads nothing. The derived file holds some node modes of the parent file, and the nodes of the node modes that `bbox_node_modes` names inside a bbox. It reads the header of the parent file only, and imports no pipeline.
 * The costly functions of `step2_land_mask` and of `scgraph.network_assembly` have a C++ version in `scgraph/cpp/src/` (`network_assembly.hpp`) and in `scgraph/cpp/src/pipelines/` (`land_mask.hpp`). Their pure-Python version gives the same results.
 
 A build of roads runs these steps in this order. Each line says, on the right, what the step does for the turn restrictions.
@@ -572,7 +572,7 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 | `metadata.crs` | `str` | `EPSG:4326`. `read` and `write` refuse another value, and a header without this key. |
 | `metadata.metrics` | `list[dict]` | One row for each metric, `length` first. |
 | `metadata.node_order` | `str` | `"hilbert"`. `read` and `write` refuse another value, and a header without this key. |
-| `metadata.node_modes` | `list[dict]` | One row for each node mode: its `name`, the `source` of its node ids, and its `node_count`. A row has `"has_turn_restrictions": true` when the node mode follows turn restrictions: a junction may then have several nodes (`scgraph/turn_restrictions.py`). |
+| `metadata.node_modes` | `list[dict]` | One row for each node mode: its `name`, the `source` of its node ids, and its `node_count`. A row has `"has_turn_restrictions": true` when the node mode follows turn restrictions: a junction may then have several nodes (`scgraph/turn_restrictions.py`). A row has `"edge_source"`, a source name, when the edges of the node mode come from another source than its node ids: the row of `airport` has `"edge_source": "flights"`. |
 | `metadata.classes` | `list[dict]` | Only with `edge_class_ids`: one row for each class, its `name` and `edge_mode`. 255 rows at most. |
 | `metadata.pipeline` | `dict` | The pipeline that built the file: `name`, `region`, and `PIPELINE_VERSION` as `version`. |
 | `metadata.software` | `dict` | The `scgraph` version, `backend` (`cpp` or `python`) and `platform` of the build. |

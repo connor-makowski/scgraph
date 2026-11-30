@@ -161,16 +161,11 @@ MODES = [
     {"name": "rail", "source": "osm"},
     {"name": "sea", "source": "sea"},
     {"name": "port", "source": "ports"},
-    {"name": "airport", "source": "airports"},
+    # A flight joins two airports: a file without the node mode `airport` holds no
+    # flight (`scgraph.pipelines`, *The node modes*).
+    {"name": "airport", "source": "airports", "edge_source": "flights"},
     {"name": "rail_terminal", "source": "rail_terminals"},
 ]
-# The node modes that a bbox of `derive_network_file` cuts. The nodes of the other
-# node modes (`sea`, `port`, `airport`) all stay. A route can then leave the bbox by
-# sea or by air, and reach a port or an airport outside it.
-LAND_MODES = ("road", "rail", "rail_terminal")
-# The source of the edges of a node mode, when it is not the source of its node ids. A
-# flight joins two airports: a file without the node mode `airport` holds no flight.
-EDGE_SOURCE_OF_MODE = {"airport": "flights"}
 # The land mask covers the roads of the region and this margin around them, in
 # degrees. A sea connector runs inside the mask.
 MARGIN_DEGREES = 2

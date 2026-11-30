@@ -33,9 +33,9 @@ MODES = [
     {"name": "road", "source": "osm"},
     {"name": "port", "source": "ports"},
     {"name": "sea", "source": "sea"},
-    {"name": "airport", "source": "airports"},
+    {"name": "airport", "source": "airports", "edge_source": "flights"},
 ]
-# No mode names the sources `flights` and `land`, as in a multimodal pipeline.
+# No node mode names the source `land`, as in a multimodal pipeline.
 SOURCES = [
     {"name": name}
     for name in ("osm", "ports", "sea", "airports", "flights", "land")
@@ -90,7 +90,11 @@ def bbox_file(parent_file, tmp_path_factory):
     """The file derived from the parent file with the bbox."""
     path = str(tmp_path_factory.mktemp("bbox") / "bbox.scgraph")
     derived_networks.derive_network_file(
-        parent_file, path, bbox=BBOX, min_component_nodes=1
+        parent_file,
+        path,
+        bbox=BBOX,
+        bbox_node_modes=["road"],
+        min_component_nodes=1,
     )
     return path
 
@@ -195,7 +199,11 @@ def test_a_derived_file_keeps_the_class_of_each_edge_and_the_list_of_classes(
     bbox_file = str(tmp_path / "bbox.scgraph")
 
     derived_networks.derive_network_file(
-        classed_file, bbox_file, bbox=BBOX, min_component_nodes=1
+        classed_file,
+        bbox_file,
+        bbox=BBOX,
+        bbox_node_modes=["road"],
+        min_component_nodes=1,
     )
 
     # The bbox removes node 4 and its two edges, so the other edges move up.
@@ -231,6 +239,7 @@ def test_a_file_without_shapes_holds_the_network_of_the_file_with_shapes(
         parent_file,
         no_shapes_file,
         bbox=BBOX,
+        bbox_node_modes=["road"],
         save_intermediate_nodes=False,
         min_component_nodes=1,
     )
@@ -255,6 +264,7 @@ def test_the_header_of_a_derived_file_records_its_derivation(
         ],
         "node_modes": None,
         "bbox": list(BBOX),
+        "bbox_node_modes": ["road"],
         "min_component_nodes": 1,
     }
 
@@ -362,27 +372,60 @@ def test_a_derivation_that_keeps_no_node_is_refused(parent_file, tmp_path):
         )
 
 
-# The pipeline of a parent file gives its land node modes. The pipeline
-# eurostat_sea_lanes builds a network with one node mode, so it gives none.
-# This version of scgraph has no pipeline atlantis_multimodal.
-@pytest.mark.parametrize(
-    "pipeline_name", ["eurostat_sea_lanes", "atlantis_multimodal"]
-)
-def test_a_parent_file_of_a_pipeline_without_land_modes_is_refused(
-    parent_file, tmp_path, pipeline_name
+# A derivation reads the header of the parent file only. The pipeline of the
+# parent file may be a module of scgraph or not: scgraph has no pipeline
+# atlantis_multimodal.
+def test_a_parent_file_of_a_pipeline_of_your_own_is_derived_with_bbox_node_modes(
+    parent_file, bbox_file, tmp_path
 ):
     other_parent_file = str(tmp_path / "other_parent.scgraph")
     GeoGraph.load_from_scgraph(parent_file).save_as_scgraph(
         other_parent_file,
-        metadata=pipelines.build_metadata(pipeline_name, None, 1, SOURCES),
+        metadata=pipelines.build_metadata(
+            "atlantis_multimodal", None, 1, SOURCES
+        ),
+    )
+    derived_file = str(tmp_path / "derived.scgraph")
+
+    derived_networks.derive_network_file(
+        other_parent_file,
+        derived_file,
+        bbox=BBOX,
+        bbox_node_modes=["road"],
+        min_component_nodes=1,
     )
 
-    with pytest.raises(ValueError, match=f"'{pipeline_name}'.*LAND_MODES"):
+    assert _nodes_by_mode(derived_file) == _nodes_by_mode(bbox_file)
+
+
+def test_a_bbox_without_bbox_node_modes_cuts_every_node_mode(
+    parent_file, tmp_path
+):
+    derived_file = str(tmp_path / "derived.scgraph")
+
+    derived_networks.derive_network_file(
+        parent_file, derived_file, bbox=BBOX, min_component_nodes=1
+    )
+
+    # The nodes 4, 21 and 31 are outside the bbox: a road node, a sea node and
+    # an airport.
+    assert _nodes_by_mode(derived_file) == {
+        "road": [1, 2, 3],
+        "port": [10],
+        "sea": [20],
+        "airport": [30],
+    }
+
+
+def test_a_bbox_node_mode_that_the_parent_file_lacks_is_refused(
+    parent_file, tmp_path
+):
+    with pytest.raises(ValueError, match="bbox_node_modes"):
         derived_networks.derive_network_file(
-            other_parent_file,
+            parent_file,
             str(tmp_path / "derived.scgraph"),
             bbox=BBOX,
-            min_component_nodes=1,
+            bbox_node_modes=["tram"],
         )
 
 
@@ -442,7 +485,11 @@ def test_a_derived_file_fails_only_for_a_case_that_its_parent_file_passes(
         denmark_file, whole_file, min_component_nodes=1
     )
     derived_networks.derive_network_file(
-        denmark_file, cut_file, bbox=DENMARK_BBOX, min_component_nodes=1
+        denmark_file,
+        cut_file,
+        bbox=DENMARK_BBOX,
+        bbox_node_modes=["road"],
+        min_component_nodes=1,
     )
 
     # The whole network passes one case and fails two, as its parent file.

@@ -1479,13 +1479,14 @@ def test_a_pipeline_whose_selects_give_no_class_builds_no_edge_classes(
 def test_nodes_are_stored_by_node_mode_and_each_node_mode_names_its_source(
     coast_network,
 ):
-    # The roads follow turn restrictions: a road junction may have several nodes
+    # The roads follow turn restrictions: a road junction may have several nodes.
+    # The flights, which join two airports, come from another source.
     assert coast_network.node_modes == [
         {"name": "road", "source": "osm", "has_turn_restrictions": True},
         {"name": "rail", "source": "osm"},
         {"name": "sea", "source": "sea"},
         {"name": "port", "source": "ports"},
-        {"name": "airport", "source": "airports"},
+        {"name": "airport", "source": "airports", "edge_source": "flights"},
         {"name": "rail_terminal", "source": "rail_terminals"},
     ]
     # 3 road nodes, 4 rail nodes, the 2 ends of the sea lane, 2 ports, 2 airports

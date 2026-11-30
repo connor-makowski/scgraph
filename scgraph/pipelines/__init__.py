@@ -69,11 +69,6 @@ WHAT A PIPELINE MODULE HOLDS
   options*).
 - `resolve_options(options)`, optional: the function that checks the options of a
   caller before any download, and returns them in one form (see *The options*).
-- `LAND_MODES` and `EDGE_SOURCE_OF_MODE`, optional: what
-  `derived_networks.derive_network_file` reads from the pipeline of a parent file.
-  `LAND_MODES` lists the node modes that a bbox cuts. `EDGE_SOURCE_OF_MODE` gives the
-  source of the edges of a node mode, when it is not the source of its node ids:
-  `{"airport": "flights"}`.
 
 The runner reads no other name. Names such as `MODES`, `MARGIN_DEGREES` or
 `MAX_KM_BETWEEN_NODES` are choices of one pipeline.
@@ -100,6 +95,13 @@ The node mode of a node is the kind of place where the node is: on a network (`r
 `rail`, `sea`) or at a hub (`port`, `airport`, `rail_terminal`). `node_modes`,
 the second value of `build`, lists the node modes: one dict for each node mode, with its
 `name` and the `source` that gives the ids of its nodes. A network with one node mode gives `[{"name": None}]`.
+
+A row may also have `edge_source`: the source of the edges of the node mode, when it is
+not the source of its node ids. Example: the nodes of the node mode `airport` come from
+the source `airports`, and its edges, the flights, from the source `flights`. Its row is
+`{"name": "airport", "source": "airports", "edge_source": "flights"}`.
+`derive_network_file` reads `edge_source` in the header of the parent file: a derived
+file with no airport does not cite the source `flights`.
 
 THE CLASSES
 
