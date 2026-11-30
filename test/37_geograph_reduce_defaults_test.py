@@ -1,6 +1,7 @@
 import json
 import logging
 import tempfile
+import pytest
 from scgraph import GeoGraph
 
 
@@ -85,6 +86,31 @@ def test_reduce_with_lazy_false_builds_the_reduction_at_the_call(caplog):
         == builds_of_the_call
         == [("reduce the graph", 2)]
     )
+
+
+def test_a_query_after_a_failed_build_runs_on_the_graph_that_is_not_reduced():
+    # Nodes 0 to 7 form a line of edges of 11.1 km, from (0, 0) to (0, 0.7).
+    # Node 8 hangs on node 3, and its edge to node 9 has a negative length.
+    nodes = [[0.0, 0.1 * i] for i in range(8)] + [[0.1, 0.35], [0.2, 0.35]]
+    graph = [{1: 11.1}]
+    graph += [{i - 1: 11.1, i + 1: 11.1} for i in range(1, 7)]
+    graph += [{6: 11.1}, {3: 11.0, 9: -2.0}, {8: 11.0}]
+    graph[3][8] = 11.0
+    geo = GeoGraph(graph=graph, nodes=nodes)
+    start = {"latitude": 0, "longitude": 0}
+    end = {"latitude": 0, "longitude": 0.7}
+    geo.reduce()
+    geo.get_shortest_path(start, end)
+    geo.create_metric(
+        "hours",
+        edge_weight_fn=lambda edge: abs(edge["length"]),
+        off_graph_weight_per_km=1,
+    )
+    # A reduction for several metrics refuses a negative length
+    with pytest.raises(ValueError):
+        geo.get_shortest_path(start, end, metric="hours")
+
+    assert geo.get_shortest_path(start, end)["length"] == pytest.approx(77.7)
 
 
 def test_reduce_load_geograph_default_false():

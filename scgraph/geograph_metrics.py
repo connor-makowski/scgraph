@@ -662,9 +662,10 @@ class GeoGraphMetrics:
                     )
             except Exception as error:
                 # The geograph and `graph_object` read no reduction now. The
-                # geograph forgets its reduction rule, so that the next query
-                # runs on the graph that is not reduced.
+                # geograph forgets its reduction rule and its marks, so that
+                # the next query runs on the graph that is not reduced.
                 self._reduce_arguments = None
+                self._node_is_reduced = None
                 error.add_note(
                     "The reduction could not be built for the metrics of the "
                     "geograph, so the geograph is no longer reduced."
