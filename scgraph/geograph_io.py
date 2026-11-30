@@ -244,7 +244,7 @@ class GeoGraphIO:
             - Type: str
             - What: The filename to save the network file as
             - Note: The filename must end with .scgraph
-            - Note: The file does not hold `default_node_addition_circuity` and `default_off_graph_circuity`: a geograph loaded from it has the defaults (4 and 1); a `.graphjson` file keeps them
+            - Note: The file keeps `default_node_addition_circuity` and `default_off_graph_circuity`, and `load_from_scgraph` reads them back. A file without them, such as a file of a pipeline, loads with the defaults of the constructor (4 and 1)
             - Note: A file inside the `networks/` folder of the default cache directory, or inside a folder `networks/` that holds the `CACHEDIR.TAG` of a build, raises a ValueError: save it elsewhere
             - Note: On Windows (C++ build), a file that a live GeoGraph (or its `snap_index`) was loaded from raises a PermissionError: save to another name
 
@@ -351,13 +351,19 @@ class GeoGraphIO:
         # With one node mode, every node keeps the node mode id 0
         if len(self.node_modes) > 1:
             node_mode_ids = array("B", (node_mode_ids[i] for i in old))
-        metadata = network_file.build_header_metadata(
-            self.metadata if metadata is None else metadata,
-            node_modes=self.node_modes,
-            node_mode_ids=node_mode_ids,
-            metrics=self.metrics,
-            classes=classes,
-        )
+        metadata = {
+            **network_file.build_header_metadata(
+                self.metadata if metadata is None else metadata,
+                node_modes=self.node_modes,
+                node_mode_ids=node_mode_ids,
+                metrics=self.metrics,
+                classes=classes,
+            ),
+            **{
+                key: getattr(self, key)
+                for key in network_file.GEOGRAPH_DEFAULT_KEYS
+            },
+        }
         shapes = self.intermediate_nodes if save_intermediate_nodes else None
         if shapes is not None:
             starts, points = array("i", [0]), array("d")
@@ -957,6 +963,11 @@ class GeoGraphIO:
                 else None
             ),
             geograph_units=metadata["metrics"][0]["units"],
+            **{
+                key: metadata[key]
+                for key in network_file.GEOGRAPH_DEFAULT_KEYS
+                if key in metadata
+            },
             external_node_ids=arrays.get("external_node_ids"),
             # A count of nodes would be wrong after an edit: the save counts them
             node_modes=[

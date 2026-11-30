@@ -112,9 +112,18 @@ def get_coordinate_dtype(arrays: dict[str, array | memoryview]) -> str:
     )
 
 
+# The defaults of a `GeoGraph` that its header keeps. `save_as_scgraph` writes them
+# and `load_from_scgraph` reads them back. A file without them (a file of a pipeline)
+# gives the defaults of the constructor.
+GEOGRAPH_DEFAULT_KEYS = (
+    "default_off_graph_circuity",
+    "default_node_addition_circuity",
+)
+
 # Header keys that scgraph writes or computes itself, which build metadata cannot set
 RESERVED_METADATA_KEYS = frozenset(
     {
+        *GEOGRAPH_DEFAULT_KEYS,
         "crs",
         "metrics",
         "node_modes",

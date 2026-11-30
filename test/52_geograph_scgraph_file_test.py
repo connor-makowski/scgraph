@@ -410,6 +410,21 @@ def _small_with_fine_coordinates():
     return geograph
 
 
+def test_a_loaded_file_keeps_the_circuity_defaults_of_the_saved_geograph(
+    tmp_path,
+):
+    path = str(tmp_path / "small.scgraph")
+    geograph = _small()
+    geograph.default_off_graph_circuity = 2
+    geograph.default_node_addition_circuity = 3
+    geograph.save_as_scgraph(path)
+
+    loaded = GeoGraph.load_from_scgraph(path)
+
+    assert loaded.default_off_graph_circuity == 2
+    assert loaded.default_node_addition_circuity == 3
+
+
 def test_a_file_stored_as_float64_keeps_the_exact_coordinates(tmp_path):
     path = str(tmp_path / "small.scgraph")
     _small_with_fine_coordinates().save_as_scgraph(path)
