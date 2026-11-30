@@ -50,6 +50,12 @@ class GeoGraphMetrics:
             )
             self._metrics = {}
 
+    def _drop_metric_graphs(self) -> None:
+        # Forget the graph of each metric other than `length`, so that no graph
+        # keeps a replaced reduction alive. `get_graph_object` builds it again.
+        for metric_record in self._metrics.values():
+            metric_record.graph_object = None
+
     def _read_metrics(self) -> dict[str, Metric]:
         # Return the metrics other than `length`, by name. A geograph with
         # metrics first reads its edges: an edit made on `graph_object` removes

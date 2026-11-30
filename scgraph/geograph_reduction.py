@@ -46,9 +46,10 @@ third in the three metrics, and neither of the first two dominates the other. Th
 6 and 5, so a search by the score takes the second edge.
 
 How a run goes.
-1. `reduce()` checks its arguments and records the reduction rule and the iterations. It
-   builds nothing: a user who loads a network and then creates three metrics pays one build.
-   `reduce()` asks for the graph of each metric at once, which runs the steps below.
+1. `reduce()` checks its arguments and records the reduction rule and the iterations. With
+   `lazy=True`, as the loaders call it, it builds nothing: a user who loads a network and
+   then creates three metrics pays one build. With the default `lazy=False`, `reduce()` asks
+   for the graph of each metric at once, which runs the steps below.
 2. Every query gets its graph from `get_graph_object`, which first calls `_read_reduction`.
    The reduction fits while `graph_object` reads `_reduction` and the metrics of the
    reduction are the records of `_reduction_metrics`. Otherwise `_read_reduction` builds it.
@@ -79,7 +80,7 @@ How a run goes.
    geograph forgets its reduction rule, and the error gets a note that says so. The next query
    runs on the graph that is not reduced.
 
-Example. `load_geograph("europe")` calls `reduce()`, which records "edge_difference" and -1.
+Example. `load_geograph("europe")` calls `reduce(lazy=True)`, which records "edge_difference" and -1.
 The user creates `hours`, `euros`, and `score`, a plain sum of the two. The first query by
 `hours` runs the reduction rule, then the kernel once with `length`, `hours` and `euros`. The
 log gives one line, `reduce the graph`, with 3 metrics. A query by `score` then reads the same
@@ -227,8 +228,7 @@ class GeoGraphReduction:
         self._reduction = None
         self._reduction_metrics = ()
         self._kept_node_graph = None
-        for metric_record in self._metrics.values():
-            metric_record.graph_object = None
+        self._drop_metric_graphs()
 
     def _read_reduction(self) -> "GraphReduction | None":
         # Return the reduction of the geograph, or None when the geograph is
