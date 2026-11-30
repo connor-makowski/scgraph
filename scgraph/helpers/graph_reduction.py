@@ -206,6 +206,39 @@ def find_reduced_edge(
     return best_edge_id
 
 
+def list_hidden_nodes(
+    node_first_edge_ids: array | memoryview,
+    edge_destination_node_ids: array | memoryview,
+    edge_nearest_hidden_node_ids: array | memoryview,
+    edge_next_expanded_edge_ids: array | memoryview,
+    edge_id: int,
+) -> list[int]:
+    """
+    Return the hidden nodes of the edge `edge_id` of one reduced graph of a
+    reduction, in the order of its route from the node of its row. Without
+    `edge_next_expanded_edge_ids` (one metric), the row of a hidden node holds
+    one edge to each kept node, and the edge to the kept node of `edge_id`
+    stands for the rest of the route.
+    """
+    kept_node_id = edge_destination_node_ids[edge_id]
+    hidden_node_ids = []
+    hidden_node_id = edge_nearest_hidden_node_ids[edge_id]
+    while hidden_node_id != -1:
+        hidden_node_ids.append(hidden_node_id)
+        if len(edge_next_expanded_edge_ids):
+            edge_id = edge_next_expanded_edge_ids[edge_id]
+        else:
+            # The edges of a row are sorted by their kept node
+            edge_id = bisect_left(
+                edge_destination_node_ids,
+                kept_node_id,
+                node_first_edge_ids[hidden_node_id],
+                node_first_edge_ids[hidden_node_id + 1],
+            )
+        hidden_node_id = edge_nearest_hidden_node_ids[edge_id]
+    return hidden_node_ids
+
+
 def find_largest_and_median_finite_weight(
     weights: array | memoryview,
 ) -> tuple[float, float]:

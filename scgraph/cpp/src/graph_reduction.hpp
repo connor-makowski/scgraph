@@ -179,6 +179,12 @@ struct GraphEdgeArrays {
     std::vector<std::span<const double>> weights_of_metrics;
 };
 
+// Appends the hidden nodes of the edge `edge_id` of `reduced_graph` to `node_ids`, in the order
+// of its route from the node of its row. Without edge_next_expanded_edge_ids (one metric), the
+// row of a hidden node holds one edge to each kept node, and the edge to the kept node of
+// `edge_id` stands for the rest of the route.
+void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_id, std::vector<int32_t>& node_ids);
+
 // The largest and the median finite weight of `weights`, 0 for each when no weight is finite.
 // The median is the weight in the middle of the sorted finite weights. The kernel computes the
 // two numbers of each metric of a reduction with this function, and GeoGraph computes them for

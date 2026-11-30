@@ -24,6 +24,7 @@ from array import array
 from bisect import bisect_left
 from itertools import repeat
 
+from scgraph.helpers.graph_reduction import list_hidden_nodes
 from scgraph.helpers.pareto_paths import find_pareto_paths
 
 
@@ -368,14 +369,18 @@ def find_pareto_paths_on_reduction(
             reduction_edge_id = query_reduction_edge_ids[edge_id]
             if reduction_edge_id != -1:
                 if query_edge_is_inverse[edge_id]:
-                    hidden_node_ids = _list_hidden_nodes(
+                    hidden_node_ids = list_hidden_nodes(
+                        reduction.inverse_node_first_edge_ids,
+                        reduction.inverse_edge_destination_node_ids,
                         reduction.inverse_edge_nearest_hidden_node_ids,
                         reduction.inverse_edge_next_expanded_edge_ids,
                         reduction_edge_id,
                     )
                     hidden_node_ids.reverse()
                 else:
-                    hidden_node_ids = _list_hidden_nodes(
+                    hidden_node_ids = list_hidden_nodes(
+                        reduction.node_first_edge_ids,
+                        reduction.edge_destination_node_ids,
                         reduction.edge_nearest_hidden_node_ids,
                         reduction.edge_next_expanded_edge_ids,
                         reduction_edge_id,
@@ -384,22 +389,6 @@ def find_pareto_paths_on_reduction(
             append_node(destination_id, node_ids)
         network_paths.append(node_ids)
     return network_paths, first_key_at_stop
-
-
-def _list_hidden_nodes(
-    edge_nearest_hidden_node_ids: array | memoryview,
-    edge_next_expanded_edge_ids: array | memoryview,
-    edge_id: int,
-) -> list[int]:
-    # The hidden nodes of an edge of one reduced graph, in the order of its
-    # route from the node of its row
-    hidden_node_ids = []
-    hidden_node_id = edge_nearest_hidden_node_ids[edge_id]
-    while hidden_node_id != -1:
-        hidden_node_ids.append(hidden_node_id)
-        edge_id = edge_next_expanded_edge_ids[edge_id]
-        hidden_node_id = edge_nearest_hidden_node_ids[edge_id]
-    return hidden_node_ids
 
 
 def _check_arguments(

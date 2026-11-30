@@ -162,20 +162,8 @@ int32_t GraphReducer::find_reduced_edge(int node_id, int kept_node_id, bool inve
 }
 
 std::vector<int> GraphReducer::hidden_nodes_of_edge(int32_t edge_id, bool inverse) const {
-    const ReducedGraphArrays& arrays = inverse ? reduction_->reduced_inverse_graph : reduction_->reduced_graph;
-    const int32_t kept_node_id = arrays.edge_destination_node_ids[edge_id];
     std::vector<int> path;
-    while (true) {
-        const int32_t hidden_node_id = arrays.edge_nearest_hidden_node_ids[edge_id];
-        if (hidden_node_id == -1) {
-            break;
-        }
-        path.push_back(hidden_node_id);
-        // A reduction of one metric has no array of the next edges: the row of the hidden node
-        // has one edge to the kept node
-        edge_id = arrays.edge_next_expanded_edge_ids.empty() ? find_reduced_edge(hidden_node_id, kept_node_id, inverse)
-                                                    : arrays.edge_next_expanded_edge_ids[edge_id];
-    }
+    append_hidden_nodes(inverse ? reduction_->reduced_inverse_graph : reduction_->reduced_graph, edge_id, path);
     if (inverse) {
         std::reverse(path.begin(), path.end());
     }

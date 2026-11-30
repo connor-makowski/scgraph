@@ -58,16 +58,6 @@ struct AddedEdge {
     bool is_inverse;
 };
 
-// The hidden nodes of the edge edge_id of one reduced graph, in the order of its route from
-// the node of its row
-void append_hidden_nodes(const ReducedGraphArrays& graph, int32_t edge_id, std::vector<int32_t>& node_ids) {
-    for (int32_t hidden_node_id = graph.edge_nearest_hidden_node_ids[edge_id]; hidden_node_id != -1;
-         hidden_node_id = graph.edge_nearest_hidden_node_ids[edge_id]) {
-        node_ids.push_back(hidden_node_id);
-        edge_id = graph.edge_next_expanded_edge_ids[edge_id];
-    }
-}
-
 }  // namespace
 
 std::pair<std::vector<ParetoPath>, double> find_pareto_paths_on_reduction(

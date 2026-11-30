@@ -49,6 +49,24 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
     return {largest_finite_weight, range_weights[rank]};
 }
 
+void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_id, std::vector<int32_t>& node_ids) {
+    const std::span<const int32_t> edge_destination_node_ids = reduced_graph.edge_destination_node_ids;
+    const int32_t kept_node_id = edge_destination_node_ids[edge_id];
+    for (int32_t hidden_node_id = reduced_graph.edge_nearest_hidden_node_ids[edge_id]; hidden_node_id != -1;
+         hidden_node_id = reduced_graph.edge_nearest_hidden_node_ids[edge_id]) {
+        node_ids.push_back(hidden_node_id);
+        if (!reduced_graph.edge_next_expanded_edge_ids.empty()) {
+            edge_id = reduced_graph.edge_next_expanded_edge_ids[edge_id];
+        } else {
+            // The edges of a row are sorted by their kept node
+            const auto row_begin = edge_destination_node_ids.begin() + reduced_graph.node_first_edge_ids[hidden_node_id];
+            const auto row_end = edge_destination_node_ids.begin() + reduced_graph.node_first_edge_ids[hidden_node_id + 1];
+            edge_id = static_cast<int32_t>(std::lower_bound(row_begin, row_end, kept_node_id) -
+                                           edge_destination_node_ids.begin());
+        }
+    }
+}
+
 namespace {
 
 // The edges of one reduced graph while its searches run. A row gets its edges from several

@@ -131,6 +131,7 @@ from scgraph.helpers.graph_reduction import (
     GraphReduction,
     build_graph_reduction_from_rows,
     find_reduced_edge,
+    list_hidden_nodes,
 )
 from scgraph.pass_through_graph_reducer import mark_pass_through_nodes
 
@@ -255,59 +256,25 @@ def _without_gc(fn):
 
 
 class GraphReducer:
-    def _list_hidden_nodes(self, edge_id: int, inverse: bool) -> list[int]:
-        """Hidden nodes of an edge of `reduced_graph` (of `reduced_inverse_graph`
-        if `inverse`), in the order of the route."""
-        (
-            node_first_edge_ids,
-            edge_destination_node_ids,
-            weights,
-            edge_nearest_hidden_node_ids,
-            edge_next_expanded_edge_ids,
-        ) = (
-            self._reduced_inverse_edge_arrays
-            if inverse
-            else self._reduced_edge_arrays
-        )
-        kept_node_id = edge_destination_node_ids[edge_id]
-        path = []
-        hidden_node_id = edge_nearest_hidden_node_ids[edge_id]
-        while hidden_node_id != -1:
-            path.append(hidden_node_id)
-            # A reduction of one metric has no array of the next edges: the row
-            # of the hidden node has one edge to the kept node
-            edge_id = (
-                edge_next_expanded_edge_ids[edge_id]
-                if len(edge_next_expanded_edge_ids)
-                else find_reduced_edge(
-                    node_first_edge_ids,
-                    edge_destination_node_ids,
-                    weights,
-                    hidden_node_id,
-                    kept_node_id,
-                )
-            )
-            hidden_node_id = edge_nearest_hidden_node_ids[edge_id]
-        if inverse:
-            path.reverse()
-        return path
-
     def _find_hidden_nodes(
         self, node_id: int, kept_node_id: int, inverse: bool
     ) -> list[int]:
         """Hidden nodes of the edge from `node_id` to the kept node
-        `kept_node_id` (from the kept node to `node_id` if `inverse`), or no
-        node without this edge. Of several edges, the one with the smallest
-        weight is read."""
+        `kept_node_id` (from the kept node to `node_id` if `inverse`), in the
+        order of the route, or no node without this edge. Of several edges, the
+        one with the smallest weight is read."""
         arrays = (
             self._reduced_inverse_edge_arrays
             if inverse
             else self._reduced_edge_arrays
         )
         edge_id = find_reduced_edge(*arrays[:3], node_id, kept_node_id)
-        return (
-            [] if edge_id == -1 else self._list_hidden_nodes(edge_id, inverse)
-        )
+        if edge_id == -1:
+            return []
+        hidden_node_ids = list_hidden_nodes(*arrays[:2], *arrays[3:], edge_id)
+        if inverse:
+            hidden_node_ids.reverse()
+        return hidden_node_ids
 
     def _build_reduced_graph_connections(
         self, inverse: bool
