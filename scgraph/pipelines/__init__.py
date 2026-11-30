@@ -22,7 +22,10 @@ WHAT A PIPELINE MODULE HOLDS
 - Its docstring. The first paragraph describes the network, and
   `GeoGraph.list_buildable_geographs` shows it. The network file stores the whole
   docstring.
-- `SOURCES`: a dict that gives a name to each source. A source is a dict:
+- `SOURCE_TABLE`: a list with one row for each source. A row is a dict, which starts with
+  the `name` of the source, as the rows of `sources` in the header of a network file do:
+    - `name`: the name of the source, such as `ways`. `build` finds the file of the
+      source under this name.
     - `url`: where the source is. The runner replaces `{region}` in it by the `region`
       argument of `build_geograph`. A pipeline needs a region when one of its URLs
       holds `{region}`, and takes none otherwise: the runner refuses another call.
@@ -53,7 +56,7 @@ WHAT A PIPELINE MODULE HOLDS
       writes the count of the nodes of each node mode in its place. `node_mode_table` lists
       the node modes (see below). `osm_region_multimodal` and `osm_world_multimodal`
       do this. `arrays` may hold `edge_class_ids`, the class of each edge (see *The classes*). The runner then
-      writes the rows of `CLASSES` into the header of the network file.
+      writes the rows of `CLASS_TABLE` into the header of the network file.
   `build` may take a keyword `work_dir`. The runner then passes its work folder. A
   long build keeps files there between its steps, and a later build resumes from
   them.
@@ -63,7 +66,7 @@ WHAT A PIPELINE MODULE HOLDS
   of this list. A pipeline with regions gives `{"cases": {region: [...]}}`.
 - `download`, optional: a download function for the sources that have none of their
   own. The default is `download_file`.
-- `CLASSES`, optional: the classes of the pipeline, in place of the classes of this
+- `CLASS_TABLE`, optional: the classes of the pipeline, in place of the classes of this
   package (see *The classes*).
 - `OPTIONS`, optional: the names of the options that a caller may give (see *The
   options*).
@@ -84,7 +87,7 @@ entry of the source in the header of the network file. For example, `step1_osm_s
 returns the `version` of an OpenStreetMap extract, the time that its data is up to.
 
 The runner also puts the `sha256` and the `bytes` of the downloaded file in the
-record. There is one exception. A source can have its own `download` in `SOURCES`.
+record. There is one exception. A source can have its own `download` in `SOURCE_TABLE`.
 When that function returns a dict, the dict must identify the source, and the runner
 does not compute `sha256` and `bytes`. The download function of
 `step1_osm_sources.PLANET` gives the `bytes` and the `md5` that the server publishes.
@@ -107,8 +110,8 @@ file with no airport does not cite the source `flights`.
 THE CLASSES
 
 The class of an edge is its category in the source: a motorway, a vehicle ferry, a
-main railway line, a sea passage. `CLASSES` gives the edge mode
-of each class. The edge mode of a class is the kind of transport of its edges: `road`,
+main railway line, a sea passage. `CLASS_TABLE` gives the edge mode
+of each class, in one row `{"name": ..., "edge_mode": ...}`. The edge mode of a class is the kind of transport of its edges: `road`,
 `rail`, `sea` or `air`:
 
 - `road`: `motorway`, `motorway_link`, `trunk`, `trunk_link`, `primary`,
@@ -127,11 +130,11 @@ an edge mode.
 A pipeline records classes when its select functions give them. A select function
 returns the direction of a way: 1, -1 or 0. It may return a pair in its place: the
 direction and the name of a class, for example `(1, "motorway")`. A select function
-of a pipeline uses the names of `CLASSES` only.
+of a pipeline uses the names of `CLASS_TABLE` only.
 
-A pipeline that fills `edge_class_ids` itself may define its own `CLASSES` dict in its
+A pipeline that fills `edge_class_ids` itself may define its own `CLASS_TABLE` list in its
 module, with the same form. A value of `edge_class_ids` is then the id of a class of
-that `CLASSES`, and the runner writes its classes into the header.
+that `CLASS_TABLE`, and the runner writes its classes into the header.
 
 A network file holds the class of each edge and one row `{"name", "edge_mode"}` for each
 class (`ARCHITECTURE.md`, section 7), and `network_file.read` returns them. A GeoGraph
@@ -224,7 +227,7 @@ from scgraph import GeoGraph
 from scgraph.pipelines.steps import step1_osm_sources
 
 PIPELINE_VERSION = 1
-SOURCES = {"ways": step1_osm_sources.GEOFABRIK}
+SOURCE_TABLE = [{"name": "ways", **step1_osm_sources.GEOFABRIK}]
 download = step1_osm_sources.download  # checks osmium before downloading the extract
 
 def select(tags):
@@ -303,12 +306,12 @@ import inspect
 import platform
 import sysconfig
 
-from scgraph.edge_classes import CLASSES
+from scgraph.edge_classes import CLASS_TABLE
 from scgraph.files import download_file
 from scgraph.geograph_networks import BUILDABLE_NETWORKS
 from scgraph.utils import has_cpp
 
-__all__ = ["BUILDABLE_NETWORKS", "CLASSES", "download_file"]
+__all__ = ["BUILDABLE_NETWORKS", "CLASS_TABLE", "download_file"]
 
 
 def build_metadata(

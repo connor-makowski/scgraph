@@ -19,7 +19,7 @@ The node mode of a node is the kind of place where the node is, such as `port`.
 A network file does not hold it: its header gives the count of the nodes of each node mode.
 
 `edge_class_ids`, if the pieces have classes, holds the id of the class of each edge in the classes
-table (`scgraph.pipelines.CLASSES`).
+table (`scgraph.pipelines.CLASS_TABLE`).
 
 Example: two nodes joined both ways by a trunk road of 1.5 km give
 `node_first_edge_ids = [0, 1, 2]`, `edge_destination_node_ids = [1, 0]` and `metric_length = [1.5, 1.5]`. `trunk` has

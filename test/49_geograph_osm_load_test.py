@@ -319,7 +319,7 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
     }
     # Way 10 (50-51) is the motorway of the file, one way without a oneway
     # tag. Way 4 (3-7) is its residential street, in both directions:
-    # `scgraph.pipelines.CLASSES` has no class of this name. Every other way
+    # `scgraph.pipelines.CLASS_TABLE` has no class of this name. Every other way
     # has another `highway` value, or none.
     assert classes == {
         (50, 51): "motorway",
@@ -593,7 +593,7 @@ def test_ways_of_two_modes_do_not_meet_at_a_node_that_both_have(osm_file):
 
 
 # A select function may give the class of a way with its direction. The class
-# is a name of `scgraph.pipelines.CLASSES`.
+# is a name of `scgraph.pipelines.CLASS_TABLE`.
 def test_a_select_that_returns_an_unknown_class_name_is_refused(osm_file):
     def select_roads_as_canals(tags):
         return 0, "canal"

@@ -1,10 +1,10 @@
 # Hub tables
 
-Small tables that the multimodal pipelines read (`step2_hub_connectors.HUB_TABLES`). They are snapshots kept
+Small tables that the multimodal pipelines read (`step2_hub_connectors.HUB_SOURCE_TABLE`). They are snapshots kept
 with the code, so that a build reads the same hubs on every machine.
 `utils/build_hub_tables.py` makes them again from their sources; a new snapshot is reviewed
 like any change of code. The change that brings a new snapshot also updates the `version`
-of the table in `step2_hub_connectors.HUB_TABLES` and the counts below. It raises the `PIPELINE_VERSION` of
+of the table in `step2_hub_connectors.HUB_SOURCE_TABLE` and the counts below. It raises the `PIPELINE_VERSION` of
 the pipelines that read the table, so that a cached network is built again.
 
 To build a table again, run `python utils/build_hub_tables.py --opensky-dir DIR [--wpi FILE]`
@@ -15,7 +15,7 @@ A build copies each table into its work folder. `read_ports`, `read_airports`,
 `join_networks_at_hubs` joins the networks at them. A hub that fewer than two
 networks reach within its distance limit stays out of the network. The flights of an airport count
 as one network (the pipelines README, Step 5, gives the limits). To add a hub, write
-your own table with the same columns, and name it in the `SOURCES` of your pipeline. Its `url`
+your own table with the same columns, and name it in the `SOURCE_TABLE` of your pipeline. Its `url`
 starts with http, and `copy_table` then downloads it. A `url` that does not start with http names a
 table of this folder. The script would erase a row that you add by hand to a table of this
 folder.

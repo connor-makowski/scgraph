@@ -48,7 +48,7 @@ __all__: list[str] = []
 def join_source_values(pipeline, key: str) -> str:
     """Return one field of the sources of a pipeline, such as `credit` or `license`,
     as one string. Each value appears once."""
-    return "; ".join(dict.fromkeys(s[key] for s in pipeline.SOURCES.values()))
+    return "; ".join(dict.fromkeys(row[key] for row in pipeline.SOURCE_TABLE))
 
 
 def _clean_work(work: Path, cache: Path) -> None:
@@ -141,7 +141,7 @@ def find_url_names(pipeline: types.ModuleType) -> list[str]:
     return sorted(
         {
             name
-            for source in pipeline.SOURCES.values()
+            for source in pipeline.SOURCE_TABLE
             for _, name, _, _ in string.Formatter().parse(source["url"])
             if name
         }
@@ -349,7 +349,8 @@ def _download_sources(
     """
     sources_dir.mkdir(parents=True, exist_ok=True)
     files, records = {}, []
-    for source, about in pipeline.SOURCES.items():
+    for about in pipeline.SOURCE_TABLE:
+        source = about["name"]
         url = about["url"].format(region=region, **options)
         source_path = sources_dir.joinpath(source + "".join(Path(url).suffixes))
         record_path = sources_dir.joinpath(f"{source}.meta.json")
@@ -417,12 +418,7 @@ def _write_network(
     if "edge_class_ids" in arrays:
         # A value of `edge_class_ids` is the id of a class of the class table of the
         # pipeline
-        class_table = [
-            {"name": name, "edge_mode": edge_mode}
-            for name, edge_mode in getattr(
-                pipeline, "CLASSES", pipelines.CLASSES
-            ).items()
-        ]
+        class_table = getattr(pipeline, "CLASS_TABLE", pipelines.CLASS_TABLE)
     # A file gives the count of the nodes of each node mode, and not the node mode
     # id of each node
     return network_file.write(

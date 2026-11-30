@@ -61,43 +61,43 @@ from collections.abc import Iterable
 
 from scgraph.network_file import NO_CLASS_ID
 
-# The edge mode of each class, by the name of the class (the docstring of
-# `scgraph.pipelines`, *The classes*)
-CLASSES = {
+# The classes of a network, in the order of their ids: one row `{"name",
+# "edge_mode"}` for each class (the docstring of `scgraph.pipelines`, *The classes*)
+CLASS_TABLE = [
     # Roads: the `highway` value of the way, or the `route` value of a vehicle ferry
-    "motorway": "road",
-    "motorway_link": "road",
-    "trunk": "road",
-    "trunk_link": "road",
-    "primary": "road",
-    "primary_link": "road",
-    "ferry": "road",
-    "shuttle_train": "road",
-    "road_connector": "road",
+    {"name": "motorway", "edge_mode": "road"},
+    {"name": "motorway_link", "edge_mode": "road"},
+    {"name": "trunk", "edge_mode": "road"},
+    {"name": "trunk_link", "edge_mode": "road"},
+    {"name": "primary", "edge_mode": "road"},
+    {"name": "primary_link", "edge_mode": "road"},
+    {"name": "ferry", "edge_mode": "road"},
+    {"name": "shuttle_train", "edge_mode": "road"},
+    {"name": "road_connector", "edge_mode": "road"},
     # A high-speed line is `rail_highspeed`. Another line takes its class from its
     # `usage` value.
-    "rail_highspeed": "rail",
-    "rail_main": "rail",
-    "rail_branch": "rail",
-    "rail_other": "rail",
-    "rail_connector": "rail",
+    {"name": "rail_highspeed", "edge_mode": "rail"},
+    {"name": "rail_main", "edge_mode": "rail"},
+    {"name": "rail_branch", "edge_mode": "rail"},
+    {"name": "rail_other", "edge_mode": "rail"},
+    {"name": "rail_connector", "edge_mode": "rail"},
     # Sea lanes: `open_sea` outside a passage, then the passages of the source
-    "open_sea": "sea",
-    "babelmandeb": "sea",
-    "bering": "sea",
-    "corinth": "sea",
-    "dover": "sea",
-    "gibraltar": "sea",
-    "kiel": "sea",
-    "magellan": "sea",
-    "malacca": "sea",
-    "panama": "sea",
-    "suez": "sea",
-    "sea_connector": "sea",
-    "flight": "air",
-}
+    {"name": "open_sea", "edge_mode": "sea"},
+    {"name": "babelmandeb", "edge_mode": "sea"},
+    {"name": "bering", "edge_mode": "sea"},
+    {"name": "corinth", "edge_mode": "sea"},
+    {"name": "dover", "edge_mode": "sea"},
+    {"name": "gibraltar", "edge_mode": "sea"},
+    {"name": "kiel", "edge_mode": "sea"},
+    {"name": "magellan", "edge_mode": "sea"},
+    {"name": "malacca", "edge_mode": "sea"},
+    {"name": "panama", "edge_mode": "sea"},
+    {"name": "suez", "edge_mode": "sea"},
+    {"name": "sea_connector", "edge_mode": "sea"},
+    {"name": "flight", "edge_mode": "air"},
+]
 # The id of each class: the value that `edge_class_ids` holds for an edge of the class
-CLASS_IDS = {name: class_id for class_id, name in enumerate(CLASSES)}
+CLASS_IDS = {row["name"]: class_id for class_id, row in enumerate(CLASS_TABLE)}
 
 # What `find_class` gives for an edge without a class
 _NO_CLASS_ROW = {"name": None, "edge_mode": None}

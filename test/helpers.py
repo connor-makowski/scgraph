@@ -48,6 +48,11 @@ def list_files(folder):
     }
 
 
+def find_source(pipeline, name):
+    """Return the row of the source `name` in the `SOURCE_TABLE` of a pipeline."""
+    return next(row for row in pipeline.SOURCE_TABLE if row["name"] == name)
+
+
 def great_circle_km(a, b):
     """Great-circle distance between [lat, lon] points (R = 6371 km), written apart from
     scgraph's own formula so that tests check it."""

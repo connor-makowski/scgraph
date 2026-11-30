@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import requests
-from helpers import build_main_roads, great_circle_km
+from helpers import build_main_roads, find_source, great_circle_km
 
 from scgraph import GeoGraph, network_assembly, network_file, pipelines
 from scgraph.helpers import osm
@@ -219,7 +219,9 @@ def sea_lanes_are_the_local_lines(source, monkeypatch):
     in place of its online source. The fixture gives the URL of that file. The
     network of these two lines has 4 nodes."""
     url = f"{source}/lines.gpkg"
-    monkeypatch.setitem(eurostat_sea_lanes.SOURCES["sea_lanes"], "url", url)
+    monkeypatch.setitem(
+        find_source(eurostat_sea_lanes, "sea_lanes"), "url", url
+    )
     return url
 
 
@@ -260,7 +262,7 @@ def network_file_info(tmp_path, sea_lanes_are_the_local_lines):
 def test_a_network_file_records_what_built_it_and_from_which_sources(
     network_file_info, sea_lanes_are_the_local_lines
 ):
-    source = eurostat_sea_lanes.SOURCES["sea_lanes"]
+    source = find_source(eurostat_sea_lanes, "sea_lanes")
     first_line_of_pipeline_docstring = eurostat_sea_lanes.__doc__.split("\n")[0]
 
     assert network_file_info["pipeline"] == {
@@ -500,12 +502,12 @@ def _lines_pipeline(source, build=eurostat_sea_lanes.build, expected_km=2.22):
     line, (0, 0) and (0, 0.02) (lat, lon): 0.02 degree of the equator, 2.22 km. The
     validation fails for another `expected_km`."""
     module = types.ModuleType("my_pipelines.lines")
-    module.SOURCES = {
-        "sea_lanes": {
-            **eurostat_sea_lanes.SOURCES["sea_lanes"],
+    module.SOURCE_TABLE = [
+        {
+            **eurostat_sea_lanes.SOURCE_TABLE[0],
             "url": f"{source}/lines.gpkg",
         }
-    }
+    ]
     module.PIPELINE_VERSION, module.build = 1, build
     module.VALIDATION = {
         "cases": [
@@ -799,12 +801,12 @@ def test_the_file_of_a_pipeline_with_its_own_classes_table_names_those_classes(
         )
         return arrays, [{"name": None}]
 
+    canal = {"name": "canal", "edge_mode": "inland_water"}
     pipeline = _lines_pipeline(source, build=build_canals)
-    pipeline.CLASSES = {"canal": "inland_water"}
+    pipeline.CLASS_TABLE = [canal]
 
     file = _build_file(pipeline=pipeline, cache_dir=tmp_path)
 
-    canal = {"name": "canal", "edge_mode": "inland_water"}
     assert GeoGraph.get_scgraph_info(file)["classes"] == [canal]
 
 
@@ -830,11 +832,11 @@ if backend == "pure python":
     sys.modules["scgraph.cpp"] = None  # importing the extension now fails
 from scgraph import GeoGraph
 from scgraph.pipelines import eurostat_sea_lanes, osm_region_multimodal
-eurostat_sea_lanes.SOURCES["sea_lanes"]["url"] = server + "/tangled_lines.gpkg"
-for source, path in json.loads(local_sources).items():
-    osm_region_multimodal.SOURCES[source] = {
-        **osm_region_multimodal.SOURCES[source], "url": server + path
-    }
+eurostat_sea_lanes.SOURCE_TABLE[0]["url"] = server + "/tangled_lines.gpkg"
+paths = json.loads(local_sources)
+for row in osm_region_multimodal.SOURCE_TABLE:
+    if row["name"] in paths:
+        row["url"] = server + paths[row["name"]]
 GeoGraph.build_geograph(name, region=region or None, cache_dir=cache_dir)
 """
 
@@ -933,9 +935,7 @@ def test_build_geograph_names_a_region_geofabrik_does_not_have(
     pytest.importorskip("osmium")  # checked before the download
     for name, path in _LOCAL_SOURCES.items():
         monkeypatch.setitem(
-            osm_region_multimodal.SOURCES,
-            name,
-            {**osm_region_multimodal.SOURCES[name], "url": source + path},
+            find_source(osm_region_multimodal, name), "url", source + path
         )
     # The local server has no file /nowhere.osm
     with pytest.raises(ValueError, match="The region 'nowhere' has no source"):
@@ -956,9 +956,7 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
     pytest.importorskip("osmium")
     for name, path in _LOCAL_SOURCES.items():
         monkeypatch.setitem(
-            osm_region_multimodal.SOURCES,
-            name,
-            {**osm_region_multimodal.SOURCES[name], "url": source + path},
+            find_source(osm_region_multimodal, name), "url", source + path
         )
 
     strait = GeoGraph.build_geograph(
@@ -986,7 +984,9 @@ def test_build_command_builds_the_file_build_geograph_loads(
     tmp_path, source, monkeypatch, capsys
 ):
     monkeypatch.setitem(
-        eurostat_sea_lanes.SOURCES["sea_lanes"], "url", f"{source}/lines.gpkg"
+        find_source(eurostat_sea_lanes, "sea_lanes"),
+        "url",
+        f"{source}/lines.gpkg",
     )
     network_builder.main(["eurostat_sea_lanes", "--cache-dir", str(tmp_path)])
     path = capsys.readouterr().out.strip()
@@ -1012,13 +1012,13 @@ def test_build_geograph_calls_the_download_hook_of_a_source(tmp_path):
 
     module = types.ModuleType("my_pipelines.streamed")
     url = "https://planet.example/lines.gpkg"
-    module.SOURCES = {
-        "sea_lanes": {
-            **eurostat_sea_lanes.SOURCES["sea_lanes"],
+    module.SOURCE_TABLE = [
+        {
+            **eurostat_sea_lanes.SOURCE_TABLE[0],
             "url": url,
             "download": stream,
         }
-    }
+    ]
     module.PIPELINE_VERSION, module.build = 1, eurostat_sea_lanes.build
     module.download = lambda url, filename: pytest.fail("module's hook called")
     geo = GeoGraph.build_geograph(pipeline=module, cache_dir=str(tmp_path))
@@ -1092,12 +1092,13 @@ def _main_roads_pipeline(server):
     with the steps of `osm_region_multimodal` (`helpers.build_main_roads`). Its
     select functions give no class."""
     module = types.ModuleType("my_pipelines.main_roads")
-    module.SOURCES = {
-        "roads": {
+    module.SOURCE_TABLE = [
+        {
+            "name": "roads",
             **step1_osm_sources.GEOFABRIK,
             "url": f"{server}/{{region}}.osm",
         }
-    }
+    ]
     module.PIPELINE_VERSION, module.build = 1, build_main_roads
     module.download = step1_osm_sources.download
     return module
@@ -1201,9 +1202,9 @@ def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
         graph["node_first_edge_ids"],
     )
     class_names = {
-        (ids[u], ids[graph["edge_destination_node_ids"][edge]]): list(
-            pipelines.CLASSES
-        )[graph["edge_class_ids"][edge]]
+        (ids[u], ids[graph["edge_destination_node_ids"][edge]]): (
+            pipelines.CLASS_TABLE[graph["edge_class_ids"][edge]]["name"]
+        )
         for u in range(len(ids))
         for edge in range(node_first_edge_ids[u], node_first_edge_ids[u + 1])
     }
@@ -1430,11 +1431,7 @@ def _build_coast_network(tmp_path, region="roads"):
     with _local_server() as server, pytest.MonkeyPatch.context() as patch:
         patch.setitem(_FILES, f"/{region}.osm.pbf", pbf.read_bytes())
         for name, path in paths.items():
-            patch.setitem(
-                pipeline.SOURCES,
-                name,
-                {**pipeline.SOURCES[name], "url": server + path},
-            )
+            patch.setitem(find_source(pipeline, name), "url", server + path)
         return GeoGraph.build_geograph(
             "osm_region_multimodal", region=region, cache_dir=tmp_path
         )
@@ -1839,9 +1836,9 @@ def test_the_edges_of_a_lane_of_a_passage_have_the_class_of_the_passage(
 
     latitudes = [round(value * 1e-7) for value in sea["node_points"][0::2]]
     classes = {
-        (latitudes[u], latitudes[sea["edge_destination_node_ids"][edge]]): list(
-            pipelines.CLASSES
-        )[sea["edge_class_ids"][edge]]
+        (latitudes[u], latitudes[sea["edge_destination_node_ids"][edge]]): (
+            pipelines.CLASS_TABLE[sea["edge_class_ids"][edge]]["name"]
+        )
         for u in range(len(latitudes))
         for edge in range(
             sea["node_first_edge_ids"][u], sea["node_first_edge_ids"][u + 1]

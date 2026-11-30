@@ -12,7 +12,7 @@ from scgraph.helpers.geojson import parse_geojson, simplify_geojson
 from scgraph.helpers.polylines import build_graph_from_polylines
 from scgraph.helpers.hilbert import get_hilbert_order
 from scgraph.helpers.osm import MAX_KM_BETWEEN_NODES, resolve_classes
-from scgraph.edge_classes import CLASSES
+from scgraph.edge_classes import CLASS_TABLE
 from scgraph.metrics import Metric, check_weights
 from scgraph.coordinates import (
     check_query_point,
@@ -553,7 +553,7 @@ class GeoGraphIO:
         - Load a GeoGraph from an OpenStreetMap file (`.osm.pbf`, `.osm` or `.osm.bz2`)
         - Needs the optional dependency `osmium`: `pip install scgraph[osm]`
         - A **way** of OpenStreetMap is a line of a road, of a railway or of another feature. By default, the load keeps the main roads and the vehicle ferries. A vehicle ferry is a ferry, or a shuttle train, that carries cars. `classes` names other ways
-        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name given (its attribute `classes` gives the names), or for each of the eight default names, in alphabetical order. With a `select` that gives classes, it has the rows of `scgraph.pipelines.CLASSES`
+        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name given (its attribute `classes` gives the names), or for each of the eight default names, in alphabetical order. With a `select` that gives classes, it has the rows of `scgraph.pipelines.CLASS_TABLE`
         - A road is one way when it has the tag `oneway=yes` or `oneway=-1`, when it is a motorway, or when it is a roundabout (`scgraph.helpers.osm.get_way_direction`). A railway line and a ferry go both ways
         - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A vehicle ferry is the exception: it joins the road nodes closest to its two ends, when both are within 2 km (`scgraph.helpers.osm.FERRY_END_KM`)
         - Each edge has the length of its drawing, in kilometers, so it is never shorter than the straight line between its ends. The edge of a ferry goes from one road node to the other: its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
@@ -586,7 +586,7 @@ class GeoGraphIO:
             - Note: A name may have no edge in the geograph: no way of the file has this class, or its ways are in a dropped component (`min_component_nodes`). The load logs these names at INFO
         - `select`
             - Type: Callable (tags -> int | tuple[int, str] | None), the tags of a way read as `tags.get(key)` or `key in tags`
-            - What: Gives, from the tags of a way, its direction: 1 (one way, along its drawing), -1 (one way, against it), 0 (both ways), or None to leave the way out. In place of the direction, it may give a pair: the direction and the class of the way, a name of `scgraph.pipelines.CLASSES`
+            - What: Gives, from the tags of a way, its direction: 1 (one way, along its drawing), -1 (one way, against it), 0 (both ways), or None to leave the way out. In place of the direction, it may give a pair: the direction and the class of the way, a name of `scgraph.pipelines.CLASS_TABLE`
             - Default: None: the ways of `classes`
             - Note: `select` is for the ways that `classes` cannot name, such as a waterway. A call gives `classes` or `select`, not both
             - Note: When `select` gives a direction alone for every way, the geograph has no classes. `select` gives a class to every way that it keeps, or to none
@@ -634,7 +634,7 @@ class GeoGraphIO:
         - `ValueError` if `classes` comes with `select`, or `tag_keys` without `select`
         - `ValueError` if `classes` is empty, holds a name that is not a class, names roads and railway lines together, names vehicle ferries alone, or names a class of a sea lane or of a flight
         - `ValueError` if no way of the file is kept
-        - `ValueError` if `select` returns a value that is not 1, -1, 0, None, or a pair of a direction and a name of `scgraph.pipelines.CLASSES`. `True` and `False` are refused too
+        - `ValueError` if `select` returns a value that is not 1, -1, 0, None, or a pair of a direction and a name of `scgraph.pipelines.CLASS_TABLE`. `True` and `False` are refused too
         - `ValueError` if `select` gives a class to some of the kept ways only
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
@@ -693,15 +693,12 @@ class GeoGraphIO:
             # The names that the caller gave: the load reports those without an edge
             given_class_ids = class_ids if classes is not None else {}
         else:
-            # A `select` of the caller gives names of `CLASSES`, as a pipeline does
+            # A `select` of the caller gives names of `CLASS_TABLE`, as a pipeline does
             class_names = select_ferries = class_ids = None
             given_class_ids = {}
             if tag_keys is None:
                 tag_keys = ("highway",)
-            geograph_classes = [
-                {"name": name, "edge_mode": edge_mode}
-                for name, edge_mode in CLASSES.items()
-            ]
+            geograph_classes = [dict(row) for row in CLASS_TABLE]
         # The functions that the OpenStreetMap pipelines build their graph with,
         # without the hubs and without the contraction of the chains. The shapes
         # are kept as they are.

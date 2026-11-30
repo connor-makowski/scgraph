@@ -175,7 +175,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING
 
 from scgraph.coordinates import decode_coordinate
-from scgraph.edge_classes import CLASS_IDS, CLASSES
+from scgraph.edge_classes import CLASS_IDS, CLASS_TABLE
 from scgraph.helpers.near_nodes import NearNodes
 from scgraph.helpers.osm_id_filter import (
     SortedIds,
@@ -378,7 +378,7 @@ def resolve_classes(
     and `["rail_main"]` gives `(["rail_main"], "rail")`.
 
     Args:
-        classes: A list of names, or None for the main roads and the vehicle ferries. A name is a class of `CLASSES` or a value of `HIGHWAY_VALUES`.
+        classes: A list of names, or None for the main roads and the vehicle ferries. A name is a class of `CLASS_TABLE` or a value of `HIGHWAY_VALUES`.
 
     Returns:
         The sorted names, and their edge mode: `rail` for railway lines, and `road`
@@ -398,7 +398,8 @@ def resolve_classes(
             "classes is empty: name one class at least, or give no classes to "
             "load the main roads and the vehicle ferries"
         )
-    known_names = HIGHWAY_VALUES | CLASSES.keys()
+    edge_mode_of_class = {row["name"]: row["edge_mode"] for row in CLASS_TABLE}
+    known_names = HIGHWAY_VALUES | edge_mode_of_class.keys()
     unknown_names = [
         f"'{name}'"
         + "".join(
@@ -415,7 +416,7 @@ def resolve_classes(
             "`scgraph.helpers.osm.HIGHWAY_VALUES` holds these values. Give a "
             "`select` function to keep the ways of another value"
         )
-    edge_modes = {CLASSES.get(name, "road") for name in class_names}
+    edge_modes = {edge_mode_of_class.get(name, "road") for name in class_names}
     if len(edge_modes) > 1 or not edge_modes <= {"road", "rail"}:
         raise ValueError(
             f"The classes {class_names} have the edge modes {sorted(edge_modes)}. "
@@ -531,7 +532,7 @@ def _select_ways(osmium, source, selects, tag_keys, *filters, class_names=()):
                     ):
                         raise ValueError(
                             f"select returned {selected!r}: 1, -1, 0, a pair "
-                            "(direction, name of scgraph.pipelines.CLASSES) or None"
+                            "(direction, name of scgraph.pipelines.CLASS_TABLE) or None"
                         )
                     yield mode, kind, direction, class_name, way
                     break
@@ -583,7 +584,7 @@ def locate_ways(
             passes 1 and 2. Otherwise it empties `nodes` first. The caller deletes the
             folder.
         class_names: The class names that a select function may give with the direction
-            of a way. A pipeline gives the names of `scgraph.pipelines.CLASSES`. Empty
+            of a way. A pipeline gives the names of `scgraph.pipelines.CLASS_TABLE`. Empty
             by default: a select function then gives the direction alone.
 
     Returns:
@@ -734,7 +735,7 @@ def build_way_pieces(
     pieces of that node mode. A piece has the class that the select function gave to
     its way, if it gave one. `class_ids` gives the id of each class that a select
     function may give, as `{name: id}`. None takes the ids of
-    `scgraph.pipelines.CLASSES`. The shape of a piece is simplified to within
+    `scgraph.pipelines.CLASS_TABLE`. The shape of a piece is simplified to within
     `shape_tolerance_meters`, and None keeps every shape point. With `work_dir`, the
     positions of the nodes and the pieces are kept in files of that folder, and a
     later call reuses them. A folder serves one set of arguments: the caller empties it

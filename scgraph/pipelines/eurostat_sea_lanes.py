@@ -27,14 +27,15 @@ from scgraph.utils import hard_round, haversine
 
 PIPELINE_VERSION = 1
 
-SOURCES = {
-    "sea_lanes": {
+SOURCE_TABLE = [
+    {
+        "name": "sea_lanes",
         "url": "https://raw.githubusercontent.com/eurostat/searoute/88a2e568a8e0144d1f5a81c3931a7bc2bcce6901/modules/core/src/main/resources/marnet/marnet_plus_5km.gpkg",
         "credit": "Eurostat, SeaRoute maritime network (from the Oak Ridge National Laboratory Global Shipping Lane Network, 2000, enriched with AIS-based lines around European coasts)",
         "license": "EUPL-1.2",
         "license_url": "https://github.com/eurostat/searoute/blob/88a2e568a8e0144d1f5a81c3931a7bc2bcce6901/LICENSE",
     }
-}
+]
 # The decimal places that the coordinates of the lanes are rounded to: about 1 m
 COORDINATE_DECIMALS = 5
 

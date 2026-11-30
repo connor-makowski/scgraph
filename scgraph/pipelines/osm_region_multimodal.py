@@ -92,7 +92,7 @@ SOURCES AND LIMITS
 
 - Sources: the OpenStreetMap extract of Geofabrik, the sea lanes of Eurostat
   SeaRoute, and Natural Earth for the land and the water. The hubs and the flights
-  come from small tables kept with scgraph (`step2_hub_connectors.HUB_TABLES`, made by
+  come from small tables kept with scgraph (`step2_hub_connectors.HUB_SOURCE_TABLE`, made by
   `utils/build_hub_tables.py`).
 - The Geofabrik URL always gives the newest extract, and `PIPELINE_VERSION` does not
   change when a source changes. So a rebuild can give another network.
@@ -134,8 +134,9 @@ logger = logging.getLogger(__name__)
 PIPELINE_VERSION = 1
 
 
-def _natural_earth(layer):
+def _natural_earth(name, layer):
     return {
+        "name": name,
         "url": f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/f1890d9f152c896d250a77557a5751a93d494776/geojson/ne_10m_{layer}.geojson",
         "credit": "Natural Earth (1:10m)",
         "version": "5.1.2",
@@ -146,14 +147,14 @@ def _natural_earth(layer):
 
 # The small sources come first. When one of them fails, the extract is not yet
 # downloaded.
-SOURCES = {
-    "sea": eurostat_sea_lanes.SOURCES["sea_lanes"],
-    "land": _natural_earth("land"),
-    "lakes": _natural_earth("lakes"),
-    "rivers": _natural_earth("rivers_lake_centerlines"),
-    **step2_hub_connectors.HUB_TABLES,
-    "osm": step1_osm_sources.GEOFABRIK,
-}
+SOURCE_TABLE = [
+    {**eurostat_sea_lanes.SOURCE_TABLE[0], "name": "sea"},
+    _natural_earth("land", "land"),
+    _natural_earth("lakes", "lakes"),
+    _natural_earth("rivers", "rivers_lake_centerlines"),
+    *step2_hub_connectors.HUB_SOURCE_TABLE,
+    {"name": "osm", **step1_osm_sources.GEOFABRIK},
+]
 NODE_MODE_TABLE = [
     # The roads follow turn restrictions: a road junction may have several nodes. A
     # query point snaps to a road node by default.
@@ -186,7 +187,7 @@ def build(
     function with other values of the keywords.
 
     Args:
-        files: The path of the downloaded file of each source of `SOURCES`.
+        files: The path of the downloaded file of each source of `SOURCE_TABLE`.
         max_km_between_nodes: The length in km at which a way is cut, and at which a
             chain is cut. Two nodes along a way are at most about twice this far apart.
         min_component_nodes: The smallest number of nodes of a kept component. None keeps

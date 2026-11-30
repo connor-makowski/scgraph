@@ -28,7 +28,10 @@ from scgraph.utils import has_cpp
 PIPELINE_VERSION = 1
 
 # The sources of the regional pipeline, with the planet in place of the extract
-SOURCES = {**regional.SOURCES, "osm": step1_osm_sources.PLANET}
+SOURCE_TABLE = [
+    {**row, **step1_osm_sources.PLANET} if row["name"] == "osm" else row
+    for row in regional.SOURCE_TABLE
+]
 # The length in km at which a way is cut, and at which a chain is cut. A larger
 # value gives fewer nodes: with 10, the world network has about 3.3 million nodes.
 MAX_KM_BETWEEN_NODES = 10
