@@ -209,10 +209,9 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
     // 6. The node ids of each path, from its predecessor labels
     std::vector<ParetoPath> paths;
     for (int64_t label_id : found_label_ids) {
-        const auto first_total = label_totals.begin() + label_id * metric_count;
-        ParetoPath path{{}, std::vector<double>(first_total, first_total + metric_count)};
-        for (int64_t id = label_id; id != -1; id = label_predecessor_ids[id]) path.first.push_back(label_node_ids[id]);
-        std::reverse(path.first.begin(), path.first.end());
+        ParetoPath path;
+        for (int64_t id = label_id; id != -1; id = label_predecessor_ids[id]) path.push_back(label_node_ids[id]);
+        std::reverse(path.begin(), path.end());
         paths.push_back(std::move(path));
     }
     return {std::move(paths), first_key_at_stop};

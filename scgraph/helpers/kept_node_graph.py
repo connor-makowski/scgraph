@@ -117,7 +117,7 @@ def find_pareto_paths_on_reduction(
     max_paths: int,
     dominance_tolerance: float,
     max_search_labels: int,
-) -> tuple[list[tuple[list[int], list[float]]], float]:
+) -> tuple[list[list[int]], float]:
     """
     Return every Pareto path from a node of `origin_node_ids` to a node of
     `destination_node_ids` of a reduced geograph, from a search on the graph of
@@ -138,8 +138,7 @@ def find_pareto_paths_on_reduction(
 
     Returns:
         The paths and `first_key_at_stop`, as `find_pareto_paths` returns them.
-        Each path is a list of node ids of the network, with its totals as sums
-        of the weights of the reduction.
+        Each path is a list of node ids of the network.
 
     The caller checks that no origin node and no destination node are in one
     chain, and the arguments that `find_pareto_paths` does not check.
@@ -359,7 +358,7 @@ def find_pareto_paths_on_reduction(
             node_ids.append(added_node_ids[node_id - graph_node_count])
 
     network_paths = []
-    for path, totals in paths:
+    for path in paths:
         node_ids = []
         append_node(path[0], node_ids)
         for origin_id, destination_id in zip(path, path[1:]):
@@ -383,7 +382,7 @@ def find_pareto_paths_on_reduction(
                     )
                 node_ids.extend(hidden_node_ids)
             append_node(destination_id, node_ids)
-        network_paths.append((node_ids, totals))
+        network_paths.append(node_ids)
     return network_paths, first_key_at_stop
 
 

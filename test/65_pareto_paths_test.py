@@ -396,7 +396,7 @@ def test_a_second_edge_to_one_kept_node_goes_through_a_parallel_edge_node():
         max_paths=0,
         dominance_tolerance=0.0,
         max_search_labels=0,
-    ) == ([([0, 2, 1], [1, 5]), ([0, 3, 1], [2, 3])], inf)
+    ) == ([[0, 2, 1], [0, 3, 1]], inf)
 
 
 @pytest.mark.parametrize(

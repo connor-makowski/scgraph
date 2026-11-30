@@ -12,7 +12,7 @@
 //   metric, and below it in one metric at least. A "Pareto path" is a path that no other
 //   path dominates. The totals of the Pareto paths form the "Pareto front".
 //   find_pareto_paths returns every Pareto path from a set of origin nodes to a set of
-//   destination nodes, with its total in each metric. The paths are sorted by their total
+//   destination nodes, as the ids of its nodes. The paths are sorted by their total
 //   of the first metric, then of the second, and so on. Of several paths with the same
 //   totals, it returns one.
 //   Example, used in every part: four nodes and six edges, with two metrics, hours and
@@ -167,8 +167,8 @@
 //   The arrays may come from a mapped file that nothing has checked. The kernel checks
 //   them first, and throws std::invalid_argument with the message of the Python version.
 
-// One Pareto path: the ids of its nodes, from the origin, and its total in each metric
-using ParetoPath = std::pair<std::vector<int32_t>, std::vector<double>>;
+// One Pareto path: the ids of its nodes, from the origin
+using ParetoPath = std::vector<int32_t>;
 
 // Returns the Pareto paths found, and first_key_at_stop: the first key of the next label
 // when the search stopped at max_search_labels, or infinity when it did not stop there.

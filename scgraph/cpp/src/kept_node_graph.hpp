@@ -131,9 +131,9 @@
 //     edge of the reduction.
 //   - Both ends in one chain: a path between them can avoid every kept node. The caller then
 //     searches the network.
-//   - The totals of a path are sums of the weights of the reduction, which add the weights of
-//     each route from its kept node. The caller computes them again from the edges of the
-//     network, because the two sums can differ in their last bit.
+//   - The search adds the weights of the reduction, which add the weights of each route from
+//     its kept node. The caller adds the weights of the edges of the network for the totals
+//     of a path, because the two sums can differ in their last bit.
 //
 // THE PURE-PYTHON VERSION
 //   scgraph.helpers.kept_node_graph gives the same arrays and the same paths. Both versions
@@ -153,7 +153,7 @@ struct KeptNodeGraph {
 };
 
 // Returns every Pareto path from a node of origin_node_ids to a node of destination_node_ids,
-// as node ids of the network with the totals of the reduction, and first_key_at_stop, as
+// as node ids of the network, and first_key_at_stop, as
 // find_pareto_paths does. weights_of_metrics and inverse_weights_of_metrics give, for each
 // metric of the query, the weight of each edge of reduced_graph and of reduced_inverse_graph.
 // The caller checks that no origin node and no destination node are in one chain, and the

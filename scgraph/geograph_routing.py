@@ -1407,7 +1407,7 @@ class GeoGraphRouting:
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels,
             )
-            return [path for path, _ in found_paths], first_key_at_stop
+            return found_paths, first_key_at_stop
         found_paths, first_key_at_stop = find_pareto_paths_on_reduction(
             kept_node_graph,
             reduction,
@@ -1431,7 +1431,7 @@ class GeoGraphRouting:
             self._read_metric_weights(metric) for metric in metrics
         ]
         totals_of_paths = []
-        for path, _ in found_paths:
+        for path in found_paths:
             edge_ids = self._find_path_edge_ids(path)
             totals_of_paths.append(
                 tuple(
@@ -1441,7 +1441,7 @@ class GeoGraphRouting:
             )
         kept_paths = [
             (totals, path)
-            for path_id, ((path, _), totals) in enumerate(
+            for path_id, (path, totals) in enumerate(
                 zip(found_paths, totals_of_paths)
             )
             if not any(

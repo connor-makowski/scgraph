@@ -6,7 +6,7 @@ with an example. Read it first.
 
 Both versions take the labels from the queue in the same order, visit the edges of a
 node in the same order and add the weights in the same order. So they return the same
-paths, in the same order, with the same totals, bit for bit.
+paths, in the same order.
 
 This version differs in one way: a label holds its keys and its totals in its entry of
 the queue, not in an array of labels, because a Python tuple is already one object.
@@ -31,7 +31,7 @@ def find_pareto_paths(
     max_paths: int,
     dominance_tolerance: float,
     max_search_labels: int,
-) -> tuple[list[tuple[list[int], list[float]]], float]:
+) -> tuple[list[list[int]], float]:
     """
     Return every Pareto path from a node of `origin_node_ids` to a node of
     `destination_node_ids`: every path that no other path dominates. A path
@@ -57,9 +57,9 @@ def find_pareto_paths(
             label is a path from an origin node to one node.
 
     Returns:
-        The paths and `first_key_at_stop`. The paths are one pair (node ids of
-        the path, total of each metric) for each Pareto path found, sorted by
-        the total of the first metric, then of the next ones.
+        The paths and `first_key_at_stop`. The paths are the node ids of each
+        Pareto path found, sorted by the total of the first metric, then of the
+        next ones.
         `first_key_at_stop` is the first key of the next label when the search
         stopped at `max_search_labels`, and infinity otherwise. The paths then
         hold every Pareto path whose first total is below it.
@@ -151,7 +151,7 @@ def find_pareto_paths(
         if is_destination[node_id]:
             found_label_ids.append(label_id)
             found_totals.append(totals[1:])
-            paths.append(([], list(totals)))
+            paths.append([])
             if len(paths) == max_paths:
                 break
             continue
@@ -190,7 +190,7 @@ def find_pareto_paths(
             label_predecessor_ids.append(label_id)
 
     # 6. The node ids of each path, from its predecessor labels
-    for label_id, (path, _) in zip(found_label_ids, paths):
+    for label_id, path in zip(found_label_ids, paths):
         while label_id != -1:
             path.append(label_node_ids[label_id])
             label_id = label_predecessor_ids[label_id]

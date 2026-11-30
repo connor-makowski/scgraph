@@ -230,9 +230,9 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths_on_reduction(
     };
     for (ParetoPath& path : paths) {
         std::vector<int32_t> node_ids;
-        append_node(path.first[0], node_ids);
-        for (size_t step = 1; step < path.first.size(); ++step) {
-            const int32_t origin_id = path.first[step - 1], destination_id = path.first[step];
+        append_node(path[0], node_ids);
+        for (size_t step = 1; step < path.size(); ++step) {
+            const int32_t origin_id = path[step - 1], destination_id = path[step];
             int32_t edge_id = node_first_edge_ids[origin_id];
             while (edge_destination_node_ids[edge_id] != destination_id) ++edge_id;
             const int32_t reduction_edge_id =
@@ -248,7 +248,7 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths_on_reduction(
             }
             append_node(destination_id, node_ids);
         }
-        path.first = std::move(node_ids);
+        path = std::move(node_ids);
     }
     return {std::move(paths), first_key_at_stop};
 }
