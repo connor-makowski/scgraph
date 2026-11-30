@@ -103,6 +103,9 @@ class Metric:
     # again or removed, because the sum keeps its weights: this field is then
     # None, as for every other metric (`scgraph/geograph_reduction.py`).
     plain_sum_of: dict[str, float] | None = None
+    # True for the two metrics of `create_elevation_metrics`: a save writes the
+    # decimetres of the geograph that they come from, and not their weights
+    is_read_from_decimetres: bool = False
 
     def get_info(self) -> dict:
         """Return the info of the metric: what describes it, without its weights."""

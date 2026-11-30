@@ -66,15 +66,25 @@ class GeoGraphEdges:
         self,
         edge_arrays: tuple[array | memoryview, ...],
         edge_class_ids: array | memoryview | None = None,
+        edge_is_bridge_or_tunnel: array | None = None,
+        elevations: tuple | None = None,
     ) -> None:
         # Keep the arrays of the edges of `graph_object` for `_read_edge_arrays`:
         # `node_first_edge_ids`, `edge_destination_node_ids` and the lengths. `edge_class_ids` gives the
         # class id of each of these edges when a network file holds it. With
-        # None, `_read_edge_class_ids` computes it.
+        # None, `_read_edge_class_ids` computes it. `edge_is_bridge_or_tunnel`
+        # gives 1 for each edge on a bridge or in a tunnel (`load_from_osm`).
+        # `elevations` gives the elevation gain and loss of each edge in
+        # decimetres and the elevation of each node in metres, when a network
+        # file holds them. `create_elevation_metrics`
+        # computes them otherwise. An edit calls this method without these
+        # arrays, because the edges change.
         self._edge_arrays = edge_arrays
         self._edge_arrays_graph = self.graph_object
         self._edge_arrays_edit_count = self.graph_object._edit_count
         self._edge_class_ids = edge_class_ids
+        self._edge_is_bridge_or_tunnel = edge_is_bridge_or_tunnel
+        self._elevations = elevations
 
     def _read_edge_class_ids(self) -> array | memoryview | None:
         # Return the class id of each edge of `graph_object`, by edge id: 255 for

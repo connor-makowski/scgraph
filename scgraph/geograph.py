@@ -228,6 +228,10 @@ class GeoGraph(
         # method reads them with `_read_metrics`: an edit of `graph_object`
         # removes them.
         self._metrics = {}
+        # The elevation gain and loss of each edge in decimetres and the
+        # elevation of each node in metres, three arrays, or None
+        # (`_set_edge_arrays`)
+        self._elevations = None
         # The record of `length`, as `_read_metric("length")` last built it
         self._length_metric = None
         # The description of the lengths in the network file of the geograph
@@ -244,6 +248,9 @@ class GeoGraph(
         # `_read_edge_class_ids` computed it. None before the first call and
         # after an edit.
         self._edge_class_ids = None
+        # 1 for each edge on a bridge or in a tunnel, by edge id, or None
+        # (`_set_edge_arrays`)
+        self._edge_is_bridge_or_tunnel = None
         if class_table is not None or edge_classes is not None:
             node_first_edge_ids, edge_destination_node_ids, _ = (
                 self._read_edge_arrays()
@@ -293,6 +300,8 @@ class GeoGraph(
         metrics: dict[str, Metric] | None = None,
         class_table: list[dict] | None = None,
         edge_classes: list[dict[int, str]] | None = None,
+        edge_is_bridge_or_tunnel: array | None = None,
+        elevations: tuple | None = None,
         **kwargs,
     ) -> "GeoGraph":
         # Create a geograph from what a loader read, with the other arguments of
@@ -302,7 +311,12 @@ class GeoGraph(
         # `edge_class_ids` is the class id of each edge, by edge id, when a
         # network file holds it. `metrics` are the metrics other than `length`.
         geograph = cls(**kwargs)
-        geograph._set_edge_arrays(edge_arrays, edge_class_ids)
+        geograph._set_edge_arrays(
+            edge_arrays,
+            edge_class_ids,
+            edge_is_bridge_or_tunnel,
+            elevations,
+        )
         node_first_edge_ids, edge_destination_node_ids, _ = edge_arrays
         if edge_class_ids is not None:
             geograph._edge_classes = EdgeClasses(

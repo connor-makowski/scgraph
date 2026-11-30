@@ -238,6 +238,7 @@ class GeoGraphIO:
         - Save the current geograph as a binary network file, much faster to load than graphjson
         - The format is described in ARCHITECTURE.md, section "Network File Format", and in the header of each file
         - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics with their weights and the GeoGraph defaults are saved; `default_metric` is not saved
+        - The two metrics of `create_elevation_metrics` are saved as the elevations of the edges and of the nodes, in decimetres and metres. After a load, `create_elevation_metrics()` makes the two metrics again from the file
         - The nodes are written node mode by node mode, in the order of `node_modes`, and in Hilbert order within each node mode (nodes close on the globe get close ids); the geograph itself is not renumbered, and each node keeps its id in `external_node_ids`
         - Coordinates that are not finite numbers raise a ValueError
 
@@ -294,7 +295,14 @@ class GeoGraphIO:
         # value for each edge, at the id of the edge. A geograph without classes
         # and without metrics does not read the arrays of its edges here.
         class_table, edge_value_arrays = None, {}
-        if self.class_table or self._read_metrics():
+        # The two metrics of `create_elevation_metrics` are saved as the decimetres
+        # that they come from
+        saved_metrics = {
+            name: metric_record
+            for name, metric_record in self._read_metrics().items()
+            if not metric_record.is_read_from_decimetres
+        }
+        if self.class_table or saved_metrics or self._elevations:
             geograph_node_first_edge_ids = self._read_edge_arrays(
                 check_edge_count=True
             )[0]
@@ -302,8 +310,12 @@ class GeoGraphIO:
             if edge_class_ids is not None:
                 class_table = self.class_table
                 edge_value_arrays["edge_class_ids"] = edge_class_ids
-            for name, metric_record in self._read_metrics().items():
+            for name, metric_record in saved_metrics.items():
                 edge_value_arrays[f"metric_{name}"] = metric_record.weights
+            if self._elevations is not None:
+                edge_value_arrays.update(
+                    zip(network_file.EDGE_ELEVATION_ARRAYS, self._elevations)
+                )
         check_save_path(filename)
         # Written in Hilbert order within each node mode (nodes close on the globe get
         # close ids, and the nodes of a node mode stay together); the geograph is not
@@ -350,6 +362,11 @@ class GeoGraphIO:
         external_node_ids = self.external_node_ids.array(order)
         if external_node_ids is not None:
             arrays["external_node_ids"] = external_node_ids
+        if self._elevations is not None:
+            node_elevations = self._elevations[2]
+            arrays["node_elevations_m"] = array(
+                "h", (node_elevations[i] for i in old)
+            )
         # With one node mode, every node keeps the node mode id 0
         if len(self.node_mode_table) > 1:
             node_mode_ids = array("B", (node_mode_ids[i] for i in old))
@@ -358,7 +375,8 @@ class GeoGraphIO:
                 self.metadata if metadata is None else metadata,
                 node_mode_table=self.node_mode_table,
                 node_mode_ids=node_mode_ids,
-                metric_table=self.metric_table,
+                metric_table=self.metric_table[:1]
+                + [record.get_info() for record in saved_metrics.values()],
                 class_table=class_table,
             ),
             **{
@@ -752,6 +770,7 @@ class GeoGraphIO:
         geograph = GeoGraph._build_from_edge_arrays(
             edge_arrays,
             arrays.get("edge_class_ids"),
+            edge_is_bridge_or_tunnel=arrays.get("edge_is_bridge_or_tunnel"),
             graph=Graph._from_edge_arrays(*edge_arrays),
             nodes=array_views.NodePoints(arrays["node_points"]),
             intermediate_nodes=(
@@ -970,6 +989,11 @@ class GeoGraphIO:
                 )
                 for row in metadata["metrics"][1:]
             },
+            elevations=(
+                tuple(arrays[name] for name in network_file.ELEVATION_ARRAYS)
+                if network_file.ELEVATION_ARRAYS[0] in arrays
+                else None
+            ),
             graph=graph,
             nodes=array_views.NodePoints(arrays["node_points"]),
             intermediate_nodes=(

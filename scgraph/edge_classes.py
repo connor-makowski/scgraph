@@ -96,8 +96,38 @@ CLASS_TABLE = [
     {"name": "sea_connector", "edge_mode": "sea"},
     {"name": "flight", "edge_mode": "air"},
 ]
+# The classes whose edges climb nothing, as the edge modes `sea` and `air`: a
+# vehicle ferry floats above the sea floor that the elevation tiles give
+CLASSES_WITHOUT_ELEVATION = frozenset({"ferry"})
+# The classes whose edges take the elevations of their two ends only. A connector is
+# a straight line that a pipeline draws between a hub and a road or a railway.
+CLASSES_READ_AT_TWO_ENDS = frozenset({"road_connector", "rail_connector"})
 # The id of each class: the value that `edge_class_ids` holds for an edge of the class
 CLASS_IDS = {row["name"]: class_id for class_id, row in enumerate(CLASS_TABLE)}
+
+
+def find_class_ids_without_elevation(class_rows: list[dict]) -> set[int]:
+    """Return the ids of the classes whose edges get 0 gain and 0 loss: a class of
+    the edge mode `sea` or `air`, and each class of `CLASSES_WITHOUT_ELEVATION`.
+
+    Args:
+        class_rows: The classes, as rows `{"name": ..., "edge_mode": ...}`. The id
+            of a class is the position of its row.
+    """
+    return {
+        class_id
+        for class_id, row in enumerate(class_rows)
+        if row["edge_mode"] in ("sea", "air")
+        or row["name"] in CLASSES_WITHOUT_ELEVATION
+    }
+
+
+def find_class_ids_read_at_two_ends(class_rows: list[dict]) -> set[int]:
+    """Return the ids of the classes of `CLASSES_READ_AT_TWO_ENDS`: their edges take
+    the elevations of their two ends only."""
+    names = CLASSES_READ_AT_TWO_ENDS
+    return {i for i, row in enumerate(class_rows) if row["name"] in names}
+
 
 # What `find_class` gives for an edge without a class
 _NO_CLASS_ROW = {"name": None, "edge_mode": None}

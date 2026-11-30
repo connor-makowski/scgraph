@@ -43,6 +43,7 @@ from itertools import chain, starmap
 
 from scgraph import files
 from scgraph.coordinates import COORDINATE_DTYPES, get_units_per_degree
+from scgraph.helpers.elevation_tiles import SOURCE as ELEVATION_SOURCE
 from scgraph.helpers.hilbert import NODE_ORDER
 from scgraph.node_modes import (
     build_node_mode_ids,
@@ -62,7 +63,14 @@ MAGIC = b"SCGRAPH1"
 CRS = "EPSG:4326"
 FORMAT_VERSION = 1
 # dtype -> array typecode
-DTYPES = {"int32": "i", "int64": "q", "float64": "d", "uint8": "B"}
+DTYPES = {
+    "int16": "h",
+    "int32": "i",
+    "int64": "q",
+    "float64": "d",
+    "uint8": "B",
+    "uint16": "H",
+}
 # array name -> the dtypes it may have. `write` stores the arrays in the order of
 # this table: the graph that a search reads, the class of each edge, the nodes,
 # then the edge shapes, if any.
@@ -71,6 +79,9 @@ DTYPES = {"int32": "i", "int64": "q", "float64": "d", "uint8": "B"}
 # is stored after metric_length.
 # edge_class_ids (optional): for each edge, the position of its class in
 # metadata["classes"], or NO_CLASS_ID for an edge without a class.
+# edge_elevation_gains_dm, edge_elevation_losses_dm and node_elevations_m (optional,
+# together): the elevation gain and loss of each edge in decimetres, and the
+# elevation of each node in metres (`create_elevation_metrics`).
 # node_points and shape_points are arrays of points: the latitude of a point, then its
 # longitude. Both arrays have the same dtype: float64 degrees, or int32 units of 1e-7
 # degree (see `scgraph.coordinates`).
@@ -82,13 +93,18 @@ ARRAYS = {
     "edge_destination_node_ids": ("int32",),
     "metric_length": ("float64",),
     "edge_class_ids": ("uint8",),
+    "edge_elevation_gains_dm": ("uint16",),
+    "edge_elevation_losses_dm": ("uint16",),
     "node_points": COORDINATE_DTYPES,
     "external_node_ids": ("int32", "int64"),
+    "node_elevations_m": ("int16",),
     "edge_first_shape_point_ids": ("int32",),
     "edge_has_reversed_shape": ("uint8",),
     "shape_points": COORDINATE_DTYPES,
 }
 POINT_ARRAYS = ("node_points", "shape_points")
+EDGE_ELEVATION_ARRAYS = ("edge_elevation_gains_dm", "edge_elevation_losses_dm")
+ELEVATION_ARRAYS = (*EDGE_ELEVATION_ARRAYS, "node_elevations_m")
 # A file holds the three arrays of the shapes, or none of them
 SHAPE_ARRAYS = (
     "edge_first_shape_point_ids",
@@ -243,7 +259,9 @@ def write(
             with a reversed shape once, in its reverse edge. With it, the shapes are stored as `read`
             returns them.
         metadata: The metadata of the network (metrics, node modes, sources, ...), as
-            `build_header_metadata` returns it. It must be serializable as JSON.
+            `build_header_metadata` returns it. It must be serializable as JSON. With
+            the elevation arrays, the `sources` of the header get the record of the
+            elevation tiles, if they do not have it.
 
     Returns:
         The `content_sha256` of the file: the SHA-256 digest of its content, in
@@ -261,6 +279,13 @@ def write(
         "arrays": {},
         "metadata": dict(metadata),
     }
+    if ELEVATION_ARRAYS[0] in arrays:
+        # A file with elevations credits the tiles in its sources
+        sources = header["metadata"].get("sources", [])
+        if ELEVATION_SOURCE["name"] not in {
+            source.get("name") for source in sources
+        }:
+            header["metadata"]["sources"] = [*sources, ELEVATION_SOURCE]
     # Shapes without flags are a file without edges with a reversed shape
     has_full_shapes = (
         "edge_first_shape_point_ids" in arrays
@@ -586,8 +611,10 @@ def _select_modes(filename, arrays, metadata, is_node_mode_kept, in_place):
     for name, runs, width in (
         *((name, edge_runs, 1) for name in arrays if _is_weights_array(name)),
         ("edge_class_ids", edge_runs, 1),
+        *((name, edge_runs, 1) for name in EDGE_ELEVATION_ARRAYS),
         ("node_points", node_runs, 2),
         ("external_node_ids", node_runs, 1),
+        ("node_elevations_m", node_runs, 1),
         ("edge_has_reversed_shape", edge_runs, 1),
         ("shape_points", shape_point_runs, 2),
     ):
@@ -740,6 +767,15 @@ def _check(filename, arrays, metadata, should_check_values=True):
     require(
         "edge_class_ids" not in arrays or len(arrays["edge_class_ids"]) == m,
         "one edge class per edge expected",
+    )
+    elevations = [arrays[name] for name in ELEVATION_ARRAYS if name in arrays]
+    require(
+        len(elevations) in (0, 3)
+        and all(
+            len(values) == count for values, count in zip(elevations, (m, m, n))
+        ),
+        "the three elevation arrays come together: one gain and one loss for each "
+        "edge, and one elevation for each node",
     )
     # Each value of `edge_class_ids` is the position of a row of the list
     # `metadata["classes"]`, or NO_CLASS_ID.

@@ -24,6 +24,10 @@ THE OPTIONS
 - `load_turn_restrictions`: whether a route follows the turn restrictions of the
   extract. True by default. On the command line the value is JSON, so it is
   `--option load_turn_restrictions=false`.
+- `elevation`: whether the network file keeps the elevation gain and loss of each
+  edge. False by default. With true, the build reads the elevation tiles of the
+  area. After a load, `GeoGraph.create_elevation_metrics()` makes the metrics
+  `elevation_gain` and `elevation_loss` from the file, and reads no tile.
 
 WHAT THE NETWORK HOLDS
 
@@ -47,8 +51,8 @@ SOURCES AND LIMITS
 - The build takes the memory of `GeoGraph.load_from_osm`: its docstring gives the
   figure. A later call loads the network from the cache.
 - An address with another ending, a name that is not a class, or a
-  `load_turn_restrictions` that is not true or false raises a `ValueError` before any
-  download.
+  `load_turn_restrictions` or an `elevation` that is not true or false raises a
+  `ValueError` before any download.
 """
 
 from scgraph.geograph import GeoGraph
@@ -64,7 +68,7 @@ SOURCE_TABLE = [
 download = step1_osm_sources.download
 
 # The options that a caller may give: keyword parameters of `build`
-OPTIONS = ("classes", "load_turn_restrictions")
+OPTIONS = ("classes", "load_turn_restrictions", "elevation")
 
 _EXTRACT_SUFFIXES = (".osm.pbf", ".osm", ".osm.bz2")
 
@@ -89,19 +93,17 @@ def resolve_options(options: dict) -> dict:
         TypeError: `classes` is a string: a list of names is expected.
         ValueError: The address has another ending. `classes` holds a name that is
             not a class, or names that `GeoGraph.load_from_osm` does not load
-            together, such as roads with railway lines. `load_turn_restrictions` is
-            not true or false.
+            together, such as roads with railway lines. `load_turn_restrictions` or
+            `elevation` is not true or false.
     """
     if not options["url"].endswith(_EXTRACT_SUFFIXES):
         raise ValueError(
             f"The address of an extract ends with one of {_EXTRACT_SUFFIXES}: "
             f"got {options['url']}"
         )
-    if not isinstance(options.get("load_turn_restrictions", True), bool):
-        raise ValueError(
-            "load_turn_restrictions is true or false: got "
-            f"{options['load_turn_restrictions']!r}"
-        )
+    for name in ("load_turn_restrictions", "elevation"):
+        if not isinstance(options.get(name, True), bool):
+            raise ValueError(f"{name} is true or false: got {options[name]!r}")
     if options.get("classes") is None:
         return options
     class_names, _ = resolve_classes(options["classes"])
@@ -113,6 +115,8 @@ def build(
     *,
     classes: list[str] | None = None,
     load_turn_restrictions: bool = True,
+    elevation: bool = False,
+    cache_dir: str | None = None,
 ) -> GeoGraph:
     """Load the ways of the extract, as `GeoGraph.load_from_osm` does.
 
@@ -122,11 +126,13 @@ def build(
             returns them. None keeps the main roads and the vehicle ferries.
         load_turn_restrictions: Whether a route follows the turn restrictions of the
             extract.
+        elevation: Whether the file keeps the elevation gain and loss of each edge.
+        cache_dir: The cache directory, which keeps the elevation tiles.
 
     Returns:
         The geograph of these ways.
     """
-    return GeoGraph.load_from_osm(
+    geograph = GeoGraph.load_from_osm(
         files["extract"],
         classes=classes,
         load_turn_restrictions=load_turn_restrictions,
@@ -134,3 +140,6 @@ def build(
         # when it loads the file.
         reduce_iterations=0,
     )
+    if elevation:
+        geograph.create_elevation_metrics(cache_dir=cache_dir)
+    return geograph

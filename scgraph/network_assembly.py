@@ -19,7 +19,9 @@ The node mode of a node is the kind of place where the node is, such as `port`.
 A network file does not hold it: its header gives the count of the nodes of each node mode.
 
 `edge_class_ids`, if the pieces have classes, holds the id of the class of each edge in the classes
-table (`scgraph.pipelines.CLASS_TABLE`).
+table (`scgraph.pipelines.CLASS_TABLE`). `edge_is_bridge_or_tunnel` holds 1 for an edge on a
+bridge or in a tunnel, if the pieces come from ways: the step of the elevations reads it
+before stage 2, and a network file does not hold it.
 
 Example: two nodes joined both ways by a trunk road of 1.5 km give
 `node_first_edge_ids = [0, 1, 2]`, `edge_destination_node_ids = [1, 0]` and `metric_length = [1.5, 1.5]`. `trunk` has
@@ -54,7 +56,7 @@ HOW A RUN GOES
    is never contracted across two node modes. In a graph with classes, a pass-through
    node meets one more condition. All the edges that enter it or leave it have the same
    class. So a chain is never contracted across two classes, and a contracted edge has
-   the class of its members. A node of a junction with several nodes is never
+   the class of its members, and the sum of their elevation gains and losses. A node of a junction with several nodes is never
    removed.
 4. `build_chain_shapes` gives each contracted edge the shape points of its members,
    with the removed nodes between them.
@@ -137,6 +139,7 @@ from types import SimpleNamespace
 from typing import NamedTuple
 
 from scgraph.array_views import ExternalNodeIds
+from scgraph.network_file import EDGE_ELEVATION_ARRAYS
 from scgraph.coordinates import UNITS_PER_DEGREE
 from scgraph.helpers.components import (
     build_csr_from_adjacency_list,
@@ -144,6 +147,7 @@ from scgraph.helpers.components import (
     find_strongly_connected_components_python,
     keep_strongly_connected_components,
 )
+from scgraph.helpers.elevation_tiles import encode_decimetres
 from scgraph.helpers.hilbert import hilbert_key
 from scgraph.helpers.polylines import PieceArrays
 from scgraph.helpers.reversed_shapes import find_shape_of_reverse_edge
@@ -447,6 +451,16 @@ except ImportError:
     contract_chains = contract_chains_python
 
 
+# The arrays by edge id that `forbid_turns` and `renumber_nodes` keep, with their
+# typecodes
+_VALUES_BY_EDGE = {
+    "edge_class_ids": "B",
+    "edge_is_bridge_or_tunnel": "B",
+    "edge_elevation_gains_dm": "H",
+    "edge_elevation_losses_dm": "H",
+}
+
+
 def _list_edges(pieces, skipped=frozenset()):
     """List the edges of `pieces`: two for a two-way piece, and one for a one-way piece
     in its direction. A piece of `skipped` gives no edge.
@@ -520,6 +534,8 @@ def _split_pieces(pieces, split_pieces, first_new_id):
         new_id, direction = first_new_id - j, pieces.directions[i]
         class_id = pieces.class_ids[i]
         way_id = pieces.way_ids[i] if len(pieces.way_ids) else None
+        flags = pieces.is_bridge_or_tunnel
+        is_bridge_or_tunnel = flags[i] if len(flags) else None
         halves.append(
             pieces.origins[i],
             new_id,
@@ -529,6 +545,7 @@ def _split_pieces(pieces, split_pieces, first_new_id):
             line[1:middle],
             class_id,
             way_id,
+            is_bridge_or_tunnel,
         )
         halves.append(
             new_id,
@@ -539,6 +556,7 @@ def _split_pieces(pieces, split_pieces, first_new_id):
             line[middle + 1 : -1],
             class_id,
             way_id,
+            is_bridge_or_tunnel,
         )
     halves.flush()
     return halves
@@ -564,7 +582,8 @@ def build_graph_from_pieces(
         `edge_class_ids` when the pieces have classes. The module docstring describes
         them. When the pieces have way ids, `edge_way_ids` gives the id of the way
         of each edge. It is not an array of a network file: the caller removes it
-        when the turn restrictions are applied.
+        when the turn restrictions are applied. `edge_is_bridge_or_tunnel` gives
+        the flag of the piece of each edge, when the pieces come from ways.
 
     Raises:
         ValueError: Every piece joins a node to itself. Or some pieces have a class
@@ -613,13 +632,16 @@ def build_graph_from_pieces(
         ) = build_csr_from_edges(*columns[:3])
     node_points = array("i", bytes(8 * len(external_node_ids)))
     points, edge_first_shape_point_ids = array("i"), array("i", [0])
-    edge_way_ids = array("q")
+    edge_way_ids, edge_is_bridge_or_tunnel = array("q"), array("B")
     for u in range(len(external_node_ids)):
         for a in range(node_first_edge_ids[u], node_first_edge_ids[u + 1]):
             i, b = piece[kept[a]], back[kept[a]]
             source_pieces = pieces if kept[a] < first_edge_of_halves else halves
             if len(pieces.way_ids):
                 edge_way_ids.append(source_pieces.way_ids[i])
+            if len(pieces.is_bridge_or_tunnel):
+                flag = source_pieces.is_bridge_or_tunnel[i]
+                edge_is_bridge_or_tunnel.append(flag)
             e = source_pieces.ends[4 * i : 4 * i + 4]
             # e holds the points of the two ends of the piece, in the order of the
             # piece. For an edge that goes against the piece, the ends swap.
@@ -649,6 +671,8 @@ def build_graph_from_pieces(
         graph["edge_class_ids"] = array("B", (columns[3][i] for i in kept))
     if edge_way_ids:
         graph["edge_way_ids"] = edge_way_ids
+    if edge_is_bridge_or_tunnel:
+        graph["edge_is_bridge_or_tunnel"] = edge_is_bridge_or_tunnel
     return graph
 
 
@@ -684,6 +708,9 @@ def assemble_network(
         node_mode_ids, edge_class_ids = graph.get("node_mode_ids"), graph.get(
             "edge_class_ids"
         )
+        elevations = {
+            name: graph[name] for name in EDGE_ELEVATION_ARRAYS if name in graph
+        }
         (
             kept,
             node_first_edge_ids,
@@ -715,6 +742,14 @@ def assemble_network(
             graph["edge_class_ids"] = array(
                 "B", (edge_class_ids[members[i]] for i in member_offsets[:-1])
             )
+        # A contracted edge climbs and descends what its members do, because
+        # each node of a chain is a sample of the elevations
+        for name in EDGE_ELEVATION_ARRAYS:
+            if name in elevations:
+                graph[name] = encode_decimetres(
+                    sum(elevations[name][m] for m in members[first:last]) / 10
+                    for first, last in zip(member_offsets, member_offsets[1:])
+                )
         counts.update(count_nodes_and_edges(graph, "kept_"))
     return order_nodes(graph)
 
@@ -735,8 +770,9 @@ def forbid_turns(
     Returns:
         The graph with the added nodes. An added node comes right after the node of
         its junction. It has the point, the external id and the node mode of this
-        node. Each edge of the new graph has the length, the class and the shape of
-        the edge of `graph` between the same two points. Without a forbidden turn,
+        node. Each edge of the new graph has the length, the class, the flag of a
+        bridge or a tunnel and the shape of the edge of `graph` between the same
+        two points. Without a forbidden turn,
         the function returns `graph` itself.
     """
     if not forbidden_turns:
@@ -778,10 +814,11 @@ def forbid_turns(
             "edge_first_shape_point_ids": edge_first_shape_point_ids,
             "shape_points": shape_points,
         }
-        if "edge_class_ids" in graph:
-            new["edge_class_ids"] = array(
-                "B", (graph["edge_class_ids"][e] for e in given_edge_ids)
-            )
+        for key, typecode in _VALUES_BY_EDGE.items():
+            if key in graph:
+                new[key] = array(
+                    typecode, (graph[key][e] for e in given_edge_ids)
+                )
         new.update(_select_nodes(graph, given_node_ids))
         counts.update(count_nodes_and_edges(new, "new_"))
     return new
@@ -947,8 +984,8 @@ def _select_nodes(graph, nodes):
     """Copy the arrays of `graph` that describe the nodes, for the nodes listed in
     `nodes` only. Node `nodes[i]` becomes node `i`.
 
-    The arrays are `node_points`, then `external_node_ids` and `node_mode_ids` if `graph`
-    has them. `network_file.write` writes the arrays in the order of the returned dict.
+    The arrays are `node_points`, then `external_node_ids`, `node_elevations_m` and
+    `node_mode_ids` if `graph` has them. `network_file.write` writes the arrays in the order of the returned dict.
     This order is fixed, so every run writes the same file.
     """
     # One view holds the latitudes and another the longitudes, without a copy.
@@ -959,7 +996,11 @@ def _select_nodes(graph, nodes):
     points[0::2] = array("i", (latitudes[u] for u in nodes))
     points[1::2] = array("i", (longitudes[u] for u in nodes))
     selected = {"node_points": points}
-    for key, typecode in (("external_node_ids", "q"), ("node_mode_ids", "B")):
+    for key, typecode in (
+        ("external_node_ids", "q"),
+        ("node_elevations_m", "h"),
+        ("node_mode_ids", "B"),
+    ):
         if key in graph:
             selected[key] = array(typecode, (graph[key][u] for u in nodes))
     return selected
@@ -968,9 +1009,10 @@ def _select_nodes(graph, nodes):
 def renumber_nodes(graph, order, labels=None):
     """Return `graph` with the nodes of `order` only. Node `order[i]` becomes node `i`, and
     the edges of each node are sorted by destination id. With `labels`, an edge is kept only when
-    its two ends have the same label. A kept edge keeps its shape, and its class if
-    `graph` has `edge_class_ids`. The new graph has no edge with a reversed shape: such an
-    edge of `graph` gets the shape of its reverse edge, read backwards.
+    its two ends have the same label. A kept edge keeps its shape, and its class and
+    its flag of a bridge or a tunnel if `graph` has them. The new graph has no edge
+    with a reversed shape: such an edge of `graph` gets the shape of its reverse
+    edge, read backwards.
     """
     new = array("i", [-1]) * (len(graph["node_first_edge_ids"]) - 1)
     for i, u in enumerate(order):
@@ -993,9 +1035,10 @@ def renumber_nodes(graph, order, labels=None):
     out["edge_first_shape_point_ids"], out["shape_points"] = array(
         "i", [0]
     ), array("i")
-    edge_class_ids = graph.get("edge_class_ids")
-    if edge_class_ids is not None:
-        out["edge_class_ids"] = array("B")
+    values_by_edge = {
+        key: graph[key] for key in _VALUES_BY_EDGE if key in graph
+    }
+    out.update((key, array(_VALUES_BY_EDGE[key])) for key in values_by_edge)
     for u in order:
         for v, a in sorted(
             (new[edge_destination_node_ids[a]], a)
@@ -1026,8 +1069,8 @@ def renumber_nodes(graph, order, labels=None):
                 out["edge_first_shape_point_ids"].append(
                     len(out["shape_points"]) // 2
                 )
-                if edge_class_ids is not None:
-                    out["edge_class_ids"].append(edge_class_ids[a])
+                for key, values in values_by_edge.items():
+                    out[key].append(values[a])
         out["node_first_edge_ids"].append(len(out["edge_destination_node_ids"]))
     return {**out, **_select_nodes(graph, order)}
 

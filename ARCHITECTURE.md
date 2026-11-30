@@ -187,6 +187,7 @@ Two docstrings explain this code with an example:
 * **The array of the class ids**: A network file and the weights per km of `create_metric` need a `uint8` array by edge id: the class id of each edge. The geograph keeps this array beside the arrays of the edges.
 * **The metrics**: Each metric is one record, with a `float64` array of weights by edge id and the weight per km of the off-graph legs (`off_graph_weight_per_km`). The record of `length` has no array: its weights are those of `graph_object`. The geograph builds this record without a read of the edges, and builds it again when `graph_object` or `geograph_units` changes. The attribute `metrics` lists the names of the metrics, and `metric_table` gives their rows.
 * **An edge without a class**: Its class id is 255, its edge mode is `None`, and it has no weight at a hub. In `create_metric`, it takes the weight per km of the edge mode `None`: a number of `weight_per_km` gives it, and a dict by edge mode gives it with the key `None`.
+* **The elevation metrics**: `create_elevation_metrics` creates the metrics `elevation_gain` and `elevation_loss` from elevation tiles. [`scgraph/helpers/elevation_tiles.py`](scgraph/helpers/elevation_tiles.py) reads the tiles and explains how it computes the two values, in pure Python in both builds.
 * **The kernels**: The kernels of the weights have a C++ version (`scgraph/cpp/src/metric_weights.hpp`) and a pure-Python version (`scgraph/helpers/metric_weights.py`).
 * **The default metric**: `default_metric` names the metric of a query that names no metric. It is `length`, until a loader or the caller sets it. For example, `load_from_osmnx_graph` sets it to `travel_time` with `weight_key="travel_time"`, and the `length` of this geograph is still in km.
   * A query raises a `ValueError` while the geograph does not have its default metric, for example after an edit.
@@ -468,6 +469,7 @@ scgraph keeps the networks that it builds or downloads in a cache directory (def
   * The file arrives beside its final place and takes its name in one step. `cache.json` is written the same way, after the file. `cache.json` therefore always names a whole file.
   * A build that succeeds removes its work folder. A build that fails keeps its work folder, with the downloaded sources. The next build resumes from it, and `refresh=True` empties it first.
   * The work folder holds `scgraph_work.json`: the pipeline, its `PIPELINE_VERSION`, the region, the options and the version of scgraph. When `scgraph_work.json` gives other values, a build does not reuse the files, which may follow old rules. It empties its own folder first, and it refuses a folder that the caller gave until the caller passes `refresh=True`. The other files of the folder are the downloaded sources (`sources/`) and the files of the steps, such as `ways.done` of the OpenStreetMap pipelines.
+* **Elevation tiles**: `elevation/skadi/<tile>.hgt.gz` is an elevation tile that `create_elevation_metrics` downloaded, such as `N19W100.hgt.gz`. A later call reads it from there. `clear_geograph_cache()` keeps it.
 * **Offline Operation**: With `SCGRAPH_OFFLINE=1` or `local_files_only=True`, scgraph makes no network request. It loads only what the cache holds.
 * **Cache Management**: `GeoGraph.clear_geograph_cache()` removes the cached networks. It leaves every other file of the directory in place.
 
@@ -606,6 +608,9 @@ The latitude comes first, as in `EPSG:4326`; `save_as_geojson` puts the longitud
 | `metric_length` | `float64` | $M$ | edge | Its length, in the `units` of `length`. |
 | `metric_<name>` *(opt)* | `float64` | $M$ | edge | Its weight in the metric `<name>`, infinity if closed, never below zero or NaN. |
 | `edge_class_ids` *(opt)* | `uint8` | $M$ | edge | Its class id: a row of `metadata.classes`, or 255 for no class. |
+| `edge_elevation_gains_dm` *(opt)* | `uint16` | $M$ | edge | The height that it climbs along its line, in decimetres (`create_elevation_metrics`). |
+| `edge_elevation_losses_dm` *(opt)* | `uint16` | $M$ | edge | The metres that it descends, in decimetres. |
+| `node_elevations_m` *(opt)* | `int16` | $N$ | node | Its elevation in metres above the EGM96 geoid (mean sea level), -32768 on a void, 0 for a node of the node mode `sea`; a port has the elevation of the road or rail node that its connector joins. A file holds the three elevation arrays, or none of them. |
 | `node_points` | `int32` or `float64` | $N \times 2$ | node | Its latitude, then its longitude. |
 | `external_node_ids` *(opt)* | `int32` or `int64` | $N$ | node | Its id outside this network, such as a 64-bit OpenStreetMap id. |
 | `edge_first_shape_point_ids` *(opt)* | `int32` | $M + 1$ | edge, and one more | The id of its first shape point: edge $e$ has points `edge_first_shape_point_ids[e]` to `edge_first_shape_point_ids[e+1] - 1`. |
@@ -683,7 +688,7 @@ A mapped read does not check the values; the C++ graph checks node_first_edge_id
 
 A later version can add an optional array or a metadata key and keep `format_version` at `1`. An earlier version still reads such a file:
 
-- `read` ignores an array whose name it does not know.
+- `read` ignores an array whose name it does not know. So an earlier reader skips the three elevation arrays, and `format_version` stays `1`.
 - `read` keeps all the keys of `metadata`, known or not. `GeoGraph.get_scgraph_info` returns them all.
 
 `format_version` changes when an earlier version would refuse a file or read it incorrectly. Examples: a new array that the graph needs, or a new meaning for the values of an array.

@@ -201,7 +201,9 @@ class PieceArrays:
       array is empty when the pieces have no class;
     - `way_ids` (int64): the id of its way in the OpenStreetMap file, or 0 for a
       piece of no way. The array is empty when the pieces do not come from ways. A
-      turn restriction names its ways by these ids.
+      turn restriction names its ways by these ids;
+    - `is_bridge_or_tunnel` (uint8): 1 for a piece of a way on a bridge or in a
+      tunnel. The array is empty when the pieces do not come from ways.
 
     `flush` simplifies the shapes of the new pieces to within `tolerance_meters`
     (`simplify_shapes`) and stores them. `append` calls it every BATCH pieces.
@@ -220,6 +222,7 @@ class PieceArrays:
         piece_first_shape_point_ids="q",
         class_ids="B",
         way_ids="q",
+        is_bridge_or_tunnel="B",
     )
 
     def __init__(self, tolerance_meters=50, work_dir=None, truncate=True):
@@ -257,12 +260,14 @@ class PieceArrays:
         shape_points: Iterable[Sequence[float]],
         class_id: int | None = None,
         way_id: int | None = None,
+        is_bridge_or_tunnel: bool | None = None,
     ) -> None:
         """Add one piece. `endpoint_coords` and `shape_points` are `[latitude, longitude]`
         points in degrees. `class_id` is the id of the class of the piece in the
         `class_ids` of `build_way_pieces`. It is None for pieces without a class. `way_id`
-        is the id of the way of the piece in the OpenStreetMap file. It is None for
-        pieces that do not come from ways.
+        is the id of the way of the piece in the OpenStreetMap file, and
+        `is_bridge_or_tunnel` says whether this way is a bridge or a tunnel. Both are
+        None for pieces that do not come from ways.
         """
         new = self._new
         new["origins"].append(origin_id)
@@ -280,6 +285,8 @@ class PieceArrays:
             new["class_ids"].append(class_id)
         if way_id is not None:
             new["way_ids"].append(way_id)
+        if is_bridge_or_tunnel is not None:
+            new["is_bridge_or_tunnel"].append(is_bridge_or_tunnel)
         self._starts.append(len(new["points"]) // 2)
         if len(self._starts) > self.BATCH:
             self.flush()

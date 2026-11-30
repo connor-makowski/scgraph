@@ -1,6 +1,6 @@
 # Routes by Time, Cost and CO2
 
-This guide shows how to find the fastest route, the cheapest route or the route with the least CO2. You give each edge your own weight, read the legs of a route, and close a canal.
+This guide shows how to find the fastest route, the cheapest route or the route with the least CO2. You give each edge your own weight, read the legs of a route, and close a canal. You also find the route that climbs the least, or that burns the least fuel on the slopes.
 
 ```py
 from scgraph import GeoGraph
@@ -119,6 +119,50 @@ A weighted sum can also add two metrics of different units: `weighted_sum_of={"c
 - **The name.** A metric of the same name is replaced, and `remove_metric(name)` removes a metric.
 
 The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.create_metric) gives every argument.
+
+## Routes on Slopes
+
+A truck burns more fuel uphill. `create_elevation_metrics` gives each edge the metres that it climbs and the metres that it descends, as two metrics. A metric of fuel then reads them in its function:
+
+```py
+STREETS = ["primary", "secondary", "tertiary", "residential"]
+city = GeoGraph.build_geograph(
+    "osm_extract_ways",
+    options={"url": "https://download.bbbike.org/osm/bbbike/MexicoCity/MexicoCity.osm.pbf", "classes": STREETS},
+)
+city.create_elevation_metrics()  # the metrics "elevation_gain" and "elevation_loss", in metres
+
+# Litres of diesel of a truck of 6 t: 0.25 L for each km, and 0.009 L for each metre of climb
+def get_litres(edge):
+    return 0.25 * edge["length"] + 0.009 * edge["metric_weights"]["elevation_gain"]
+
+city.create_metric("litres", edge_weight_fn=get_litres, off_graph_weight_per_km=0.25, units="L")
+
+market = {"latitude": 19.3724, "longitude": -99.0907}  # in the east of the city, on flat ground
+customer = {"latitude": 19.4462, "longitude": -99.2669}  # on the hills of the west
+route = city.get_shortest_path(origin_node=market, destination_node=customer, metric="litres")
+route["metric_totals"]  # {'length': ..., 'elevation_gain': ..., 'elevation_loss': ..., 'litres': ...}
+```
+
+| Metric | The weight of an edge |
+|---|---|
+| `elevation_gain` | The metres that the edge climbs along its line. The line of an edge goes from its origin node through its shape points to its destination node. The shape points are the points of the drawing of the road between its two nodes. The call reads the elevation every 30 m along the line |
+| `elevation_loss` | The metres that the edge descends along its line |
+
+The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: its weight is 0 in both metrics. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Routes that Save Fuel on the Slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb) uses a published fuel model of a truck, with its load.
+
+**A network that you build once.** With `options={"url": ..., "classes": STREETS, "elevation": True}`, `build_geograph("osm_extract_ways", ...)` reads the tiles during the build, and the cached network keeps the values. In a later session, `create_elevation_metrics()` after the load reads them from the file, and reads no tile. `osm_region_multimodal` has the same option. The released network `world_multimodal` keeps the values from the next network release. Until then, `create_elevation_metrics` on a released network reads the tiles.
+
+**The elevation of the nodes.** `city.get_node_elevations([node_id])` gives the metres above the mean sea level of a node, such as `[2370]`. With these values, you can close the roads above 2,000 m in winter, or find the depots below the level of a flood. A network file that keeps the elevations of its edges keeps those of its nodes too.
+
+**The credit.** The elevations come from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. The `description` of each metric in `city.metric_table` holds them.
+
+**The limits.**
+
+- An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
+- An edit of the network removes the two metrics and their values, as it removes every metric. Call `create_elevation_metrics` again. It reads the tiles again, and downloads the ones that the cache does not hold.
+
+The docstring of [`create_elevation_metrics`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.create_elevation_metrics) gives the other rules: the bridges, the tunnels and the connectors, the downloads and their size, and the calls offline.
 
 ## Every Best Trade-Off: Pareto Paths
 

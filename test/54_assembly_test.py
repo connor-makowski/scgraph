@@ -433,6 +433,35 @@ def test_an_assembled_edge_has_the_class_of_its_pieces(tmp_path):
     }
 
 
+def test_a_contracted_edge_climbs_what_its_members_climb(tmp_path):
+    # The primary road 1-2-3 (class id 5) has pieces of 1 km, both ways. The
+    # edge from u to v climbs 10 u + v dm, and descends 100 dm.
+    places = {1: [0, 0], 2: [0, 0.01], 3: [0, 0.02]}
+    pieces = PieceArrays(work_dir=tmp_path)
+    for origin in (1, 2):
+        ends = [places[origin], places[origin + 1]]
+        pieces.append(origin, origin + 1, 1.0, 0, ends, [], 5)
+    graph = network_assembly.build_graph_from_pieces(pieces)
+    gains = _by_external_node_ids(graph, lambda edge: edge)
+    graph["edge_elevation_gains_dm"] = array("H", [0] * len(gains))
+    for (u, v), edge in gains.items():
+        graph["edge_elevation_gains_dm"][edge] = 10 * u + v
+    graph["edge_elevation_losses_dm"] = array("H", [100] * len(gains))
+
+    arrays = network_assembly.assemble_network(
+        graph, max_km_between_nodes=100, min_component_nodes=1
+    )
+
+    # Place 2 is contracted: each edge adds up the values of its two members
+    assert _by_external_node_ids(
+        arrays,
+        lambda edge: (
+            arrays["edge_elevation_gains_dm"][edge],
+            arrays["edge_elevation_losses_dm"][edge],
+        ),
+    ) == {(1, 3): (12 + 23, 200), (3, 1): (32 + 21, 200)}
+
+
 def test_pieces_with_and_without_a_class_are_refused():
     pieces = PieceArrays()
     pieces.append(1, 2, 1.0, 0, [[0, 0], [0, 0.01]], [], 5)

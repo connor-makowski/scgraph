@@ -591,13 +591,12 @@ def build_network_file(
             pipeline, region, options, work.joinpath("sources")
         )
         logger.info("Building %s", name)
-        takes_work_dir = (
-            "work_dir" in inspect.signature(pipeline.build).parameters
-        )
+        parameters = inspect.signature(pipeline.build).parameters
         network = pipeline.build(
             files,
             **build_options,
-            **({"work_dir": str(work)} if takes_work_dir else {}),
+            **({"work_dir": str(work)} if "work_dir" in parameters else {}),
+            **({"cache_dir": str(cache)} if "cache_dir" in parameters else {}),
         )
         # Everything that describes the network, except clock times, so that
         # the same rules, sources and software give the same file

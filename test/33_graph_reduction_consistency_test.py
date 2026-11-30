@@ -167,12 +167,20 @@ def _small_digraphs(max_nodes):
 
 def _family_graphs(rng):
     # One small random graph per kind of structure
-    def build(n, edges, one_way=0.0, weight=lambda: rng.randint(1, 5)):
+    def build(
+        n,
+        edges,
+        one_way=0.0,
+        weight=lambda: rng.randint(1, 5),
+        asymmetric=False,
+    ):
+        # With `asymmetric`, the two directions of a two-way edge have their own
+        # weights, as the metric `elevation_gain` gives them
         graph = [dict() for _ in range(n)]
         for a, b in edges:
             graph[a][b] = weight()
             if rng.random() >= one_way:
-                graph[b][a] = graph[a][b]
+                graph[b][a] = weight() if asymmetric else graph[a][b]
         return graph
 
     def tree(n, extra):
@@ -202,6 +210,11 @@ def _family_graphs(rng):
         build(7, itertools.combinations(range(7), 2), one_way=0.3),
         build(7, [(0, i) for i in range(1, 7)], one_way=0.5),
         build(n, tree(n, n // 3), one_way=0.3),
+        build(
+            7, ring(7), weight=lambda: rng.choice([0, 1, 2]), asymmetric=True
+        ),
+        build(12, [(i, i + 1) for i in range(11)], 0.2, asymmetric=True),
+        build(9, tree(9, 3), 0.3, asymmetric=True),
     ]
 
 

@@ -534,7 +534,7 @@ def test_a_way_goes_to_the_first_select_that_keeps_it(osm_file):
 
     _, polylines = osm.locate_ways(osm_file, selects, ("highway",))
 
-    assert {kind for _, kind, _, _, _, _ in polylines} == {"ways"}
+    assert {kind for _, kind, _, _, _, _, _ in polylines} == {"ways"}
 
 
 def test_a_way_that_two_modes_keep_goes_to_each_of_them(osm_file):
@@ -550,7 +550,9 @@ def test_a_way_that_two_modes_keep_goes_to_each_of_them(osm_file):
 
     # Way 3 is the primary road from node 5 to node 6. Both modes keep it.
     modes_of_way_3 = {
-        mode for mode, _, _, _, vertices, _ in polylines if vertices[0][0] == 5
+        mode
+        for mode, _, _, _, vertices, _, _ in polylines
+        if vertices[0][0] == 5
     }
     assert modes_of_way_3 == {"road", "primary_road"}
 

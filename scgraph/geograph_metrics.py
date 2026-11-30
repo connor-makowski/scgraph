@@ -7,6 +7,7 @@ mixin through `self`. `scgraph/geograph_reduction.py` explains the reduction tha
 of each metric reads.
 """
 
+import functools
 from dataclasses import replace
 from scgraph.utils import get_units_per_km
 from scgraph.metrics import (
@@ -20,9 +21,22 @@ from scgraph.metrics import (
     check_weights,
 )
 from scgraph import network_file
+from scgraph.edge_classes import (
+    find_class_ids_read_at_two_ends,
+    find_class_ids_without_elevation,
+)
+from scgraph.graph_utils import check_node_id
+from scgraph.helpers import elevation_tiles
+from scgraph.node_modes import (
+    NODE_MODES_AT_SEA_LEVEL,
+    NODE_MODES_THAT_PORTS_READ,
+)
+from scgraph.helpers.elevation_tiles import VOID
+import os
 import warnings
 import re
 from array import array
+from bisect import bisect_right
 from collections.abc import Callable
 from scgraph import Graph
 
@@ -245,14 +259,7 @@ class GeoGraphMetrics:
                 else dict(weighted_sum_of)
             ),
         )
-        # A sum keeps its weights when a metric that it names is created
-        # again, so it is no longer a plain sum
-        for metric_record in self._metrics.values():
-            if (
-                metric_record.plain_sum_of
-                and name in metric_record.plain_sum_of
-            ):
-                metric_record.plain_sum_of = None
+        self._clear_plain_sum_of(name)
 
     def _check_metric_name(self, name: str) -> None:
         """Raise a ValueError when `name` cannot name a metric: small letters,
@@ -390,14 +397,262 @@ class GeoGraphMetrics:
         """
         self._read_metric(name)
         del self._metrics[name]
-        # A sum keeps its weights when a metric that it names is removed, so it
-        # is no longer a plain sum
+        self._clear_plain_sum_of(name)
+
+    def _clear_plain_sum_of(self, name: str) -> None:
+        # A sum keeps its weights when a metric that it names is created again
+        # or removed, so it is no longer a plain sum
         for metric_record in self._metrics.values():
             if (
                 metric_record.plain_sum_of
                 and name in metric_record.plain_sum_of
             ):
                 metric_record.plain_sum_of = None
+
+    def create_elevation_metrics(
+        self,
+        *,
+        cache_dir: str | os.PathLike | None = None,
+        keep_tiles: bool = True,
+    ) -> None:
+        """
+        Function:
+
+        - Create two metrics from the elevation of the ground: `elevation_gain`, the metres that each edge climbs along its line, and `elevation_loss`, the metres that it descends. Their units are `m`
+        - Example: `city.create_elevation_metrics()`, then `city.get_shortest_path(origin_node, destination_node, metric="elevation_gain")` finds the route that climbs the fewest metres. A metric of fuel reads both values of an edge in its function, as `edge["metric_weights"]["elevation_gain"]` (see `create_metric`)
+        - The line of an edge is its origin node, its shape points and its destination node. The call reads the elevation every 30 m along this line, so a climb between two nodes counts. Each edge reads its own line in its own direction. So on a two-way street, the gain of one edge is the loss of the other
+        - The geograph keeps the values in decimetres, until an edit. A save writes them, and not the two metrics. A geograph loaded from such a file reads them from the file and reads no tile, so it gets the same values
+        - The elevations come from the AWS Terrain Tiles (format `skadi`, a grid of about 30 m). The first call downloads the tiles of the area of the geograph into the cache directory: up to 19 MB for each square of 1 x 1 degree. A later call reads them from the cache. `clear_geograph_cache` does not remove them
+        - Before it downloads, the call counts the missing tiles. When they pass 100 MB (`scgraph.files.LARGE_DOWNLOAD_BYTES`), it logs one warning with their count and their size
+        - The call holds one tile at a time in memory (26 MB), and 20 bytes for each edge and 6 for each node. It reads each tile once. Its time grows with the km of the edges: a few seconds for the streets of a large city
+        - The two metrics replace the metrics of the same names. An edit of the network removes them, as it removes every metric (see `add_edge`)
+        - An off-graph leg climbs nothing: its weight is 0 in both metrics
+        - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: its weight is 0 in both metrics, because the tiles give the sea floor under a ship. A geograph without classes reads the tiles for every edge
+        - A bridge, a tunnel and a connector take their gain and loss from the elevations of their two end nodes only, rounded to the metre, because the ground under them means nothing. So their gain minus their loss is the difference of the stored elevations of their nodes. A connector is a straight line that a pipeline draws between a port or a terminal and a road or a railway (the class `road_connector` or `rail_connector`)
+        - The call knows the bridges and the tunnels when `load_from_osm` built the geograph in this session. The option `elevation` of `osm_extract_ways` and the pipelines use this rule. A network file does not store the bridges and the tunnels, and an edit removes them too. So when a geograph loaded from a file has no elevations, a bridge gets the elevations of the ground under it, and a tunnel those of the ground above it
+        - A grid point without an elevation (a void) is skipped
+        - Credit: the description of each metric (see `metric_table`) gives the credit lines of the tiles. Give them where you show a result
+
+        Optional Arguments:
+
+        - `cache_dir`: The cache directory that keeps the tiles, in its folder `elevation`. None is the cache directory of scgraph (see `load_geograph`)
+        - `keep_tiles`: Whether to keep the tiles in the cache. False deletes each tile that the call downloaded, just after its read. The disk then holds one downloaded tile at a time, and a later call downloads it again. The tiles that the cache held before the call stay. Use it for a large area: the roads of Brazil touch up to 821 tiles, up to 15.6 GB
+
+        Raises:
+
+        - `FileNotFoundError`: `SCGRAPH_OFFLINE` is `1`, and the cache does not hold a tile. The message names the tile
+        - `requests.RequestException`: A download failed. No metric is created
+        - `ValueError`: An edge climbs or descends more than 6,553.5 m, the most that the decimetres of the geograph hold, also without a save
+        """
+        gains_dm, losses_dm, _ = self._read_elevations(cache_dir, keep_tiles)
+        source = elevation_tiles.SOURCE
+        for name, verb, decimetres in (
+            ("elevation_gain", "climbs", gains_dm),
+            ("elevation_loss", "descends", losses_dm),
+        ):
+            description = (
+                f"The metres that each edge {verb} along its line, read every "
+                f"{elevation_tiles.SAMPLE_SPACING_M} m from elevation tiles "
+                f"that scgraph transformed. Source: {source['credit']} "
+                f"License: {source['license']}, {source['license_url']}"
+            )
+            weights = elevation_tiles.decode_decimetres(decimetres)
+            self._metrics[name] = Metric(
+                name,
+                "m",
+                description,
+                weights,
+                0.0,
+                is_read_from_decimetres=True,
+            )
+            self._clear_plain_sum_of(name)
+
+    def get_node_elevations(
+        self,
+        node_ids: list[int] | None = None,
+        *,
+        cache_dir: str | os.PathLike | None = None,
+        keep_tiles: bool = True,
+    ) -> list[int | None]:
+        """
+        Function:
+
+        - Get the elevation of each node, in metres above the EGM96 geoid (the mean sea level), as the elevation tiles give it, rounded to the metre
+        - A node on a void of the tiles gets None. A node of the node mode `sea` gets 0: the tiles give the sea floor under a ship. A port gets the elevation of the road node, or else the rail node, that its connector joins, so the connector climbs nothing: the point of a port is rounded in its table, and its ground may be a hill above the quay or the bed of a lake. A port joined to no road or rail node gets 0
+        - A geograph with elevations (from a network file, or from `create_elevation_metrics`) reads them. Another geograph reads the tiles of the requested nodes only, with the same reader and rounding, and keeps nothing. Both give the same values
+        - The highest point of an edge that reads the tiles may lie between its two nodes. It is at most the smaller of (the elevation of its origin + its elevation gain) and (the elevation of its destination + its elevation loss). The bound does not hold for a ferry, a sea lane or a flight, which climb nothing
+        - Example: `geograph.get_node_elevations([0, 1])` gives `[2370, 2394]`
+
+        Optional Arguments:
+
+        - `node_ids`: The ids of the nodes, in the order of the result. None gives every node
+        - `cache_dir`, `keep_tiles`: As in `create_elevation_metrics`
+
+        Raises:
+
+        - `TypeError`, `ValueError`: A node id is not the id of a node of the geograph. The check comes before any tile read
+        - `FileNotFoundError`: `SCGRAPH_OFFLINE` is `1`, and the cache does not hold a tile
+        - `requests.RequestException`: A download failed
+        """
+        node_count = len(self.nodes)
+        if node_ids is None:
+            node_ids = range(node_count)
+        node_ids = [check_node_id(i, node_count, "Node") for i in node_ids]
+        self._read_edge_arrays()  # an edit drops the elevations of the geograph
+        if self._elevations is not None:
+            node_elevations = self._elevations[2]
+        else:
+            requested, get_point = set(node_ids), self._make_node_point_reader()
+            node_elevations = self._read_node_elevations_from_tiles(
+                lambda i: get_point(i) if i in requested else None,
+                cache_dir=cache_dir,
+                keep_tiles=keep_tiles,
+            )
+        return [
+            (
+                None
+                if node_elevations[node_id] == elevation_tiles.VOID
+                else node_elevations[node_id]
+            )
+            for node_id in node_ids
+        ]
+
+    def _make_node_point_reader(self) -> Callable:
+        # Return the function that gives the point where the elevation of a node
+        # is read, or None for a node at 0 m (`scgraph.node_modes`)
+        nodes, node_mode_ids = self.nodes, self._read_node_mode_ids()
+        sea_mode_ids = self._find_node_mode_ids(NODE_MODES_AT_SEA_LEVEL)
+        land_node_of_port = self._find_land_nodes_of_ports()
+
+        def get_node_point(node_id):
+            if node_id in land_node_of_port:
+                node_id = land_node_of_port[node_id]
+            if node_id is None or node_mode_ids[node_id] in sea_mode_ids:
+                return None
+            return nodes[node_id]
+
+        return get_node_point
+
+    def _find_land_nodes_of_ports(self) -> dict[int, int | None]:
+        # The node that each port joins by an edge, of the first node mode of
+        # `NODE_MODES_THAT_PORTS_READ` that it reaches, or None
+        node_first_edge_ids, edge_destination_node_ids, _ = (
+            self._read_edge_arrays()
+        )
+        node_mode_ids = self._read_node_mode_ids()
+        ranks = {}
+        for rank, name in enumerate(NODE_MODES_THAT_PORTS_READ):
+            ranks.update(dict.fromkeys(self._find_node_mode_ids({name}), rank))
+        port_mode_ids = self._find_node_mode_ids({"port"})
+        land_node_of_port = {}
+        for port_id in range(len(node_mode_ids)):
+            if node_mode_ids[port_id] not in port_mode_ids:
+                continue
+            neighbours = [
+                edge_destination_node_ids[edge_id]
+                for edge_id in range(
+                    node_first_edge_ids[port_id],
+                    node_first_edge_ids[port_id + 1],
+                )
+                if node_mode_ids[edge_destination_node_ids[edge_id]] in ranks
+            ]
+            land_node_of_port[port_id] = min(
+                neighbours,
+                key=lambda node_id: ranks[node_mode_ids[node_id]],
+                default=None,
+            )
+        return land_node_of_port
+
+    def _find_node_mode_ids(self, names: frozenset) -> set[int]:
+        # The ids of the node modes of these names
+        rows = self.node_mode_table
+        return {i for i, row in enumerate(rows) if row["name"] in names}
+
+    def _read_node_elevations_from_tiles(
+        self, get_node_point, **tile_options
+    ) -> array:
+        # The elevation of each node from the tiles, and no edge
+        _, _, node_elevations = elevation_tiles.compute_elevation_changes(
+            get_edge_line=lambda edge_id: [],
+            edge_count=0,
+            get_node_point=get_node_point,
+            node_count=len(self.nodes),
+            **tile_options,
+        )
+        return node_elevations
+
+    def _read_elevations(
+        self, cache_dir: str | os.PathLike | None, keep_tiles: bool
+    ) -> tuple:
+        # Return the elevation gain and loss of each edge in decimetres, and the
+        # elevation of each node in metres: the arrays of the network file, or
+        # the values of the tiles, which the geograph then keeps until an edit
+        node_first_edge_ids, edge_destination_node_ids, _ = (
+            self._read_edge_arrays(check_edge_count=True)
+        )
+        if self._elevations is not None:
+            return self._elevations
+        nodes, shapes = self.nodes, self.intermediate_nodes or []
+        edge_count = len(edge_destination_node_ids)
+        # Without classes, the sets below are empty, so no edge is skipped
+        edge_class_ids = self._read_edge_class_ids() or bytes(edge_count)
+        skipped_ids = find_class_ids_without_elevation(self.class_table)
+        # A bridge, a tunnel and a connector do not follow the ground: their gain
+        # and loss come from the elevations of their two end nodes
+        flags = self._edge_is_bridge_or_tunnel or bytes(edge_count)
+        two_end_ids = find_class_ids_read_at_two_ends(self.class_table)
+        is_read_at_two_ends = bytes(
+            flag or class_id in two_end_ids
+            for flag, class_id in zip(flags, edge_class_ids)
+        )
+        # The edges come in the order of their origins, so the row of shapes of
+        # an origin is read once for all its edges
+        row_of = functools.lru_cache(maxsize=1)(
+            lambda origin_id: (
+                shapes[origin_id] if origin_id < len(shapes) else {}
+            )
+        )
+
+        def find_origin_id(edge_id):
+            # The last node whose first edge id is not above the id of the edge
+            return bisect_right(node_first_edge_ids, edge_id) - 1
+
+        def get_edge_line(edge_id):
+            class_id = edge_class_ids[edge_id]
+            if class_id in skipped_ids or is_read_at_two_ends[edge_id]:
+                return []
+            origin_id = find_origin_id(edge_id)
+            destination_id = edge_destination_node_ids[edge_id]
+            line = [
+                nodes[origin_id],
+                *row_of(origin_id).get(destination_id, ()),
+            ]
+            return line + [nodes[destination_id]]
+
+        gains, losses, node_elevations = (
+            elevation_tiles.compute_elevation_changes(
+                get_edge_line=get_edge_line,
+                edge_count=edge_count,
+                get_node_point=self._make_node_point_reader(),
+                node_count=len(nodes),
+                cache_dir=cache_dir,
+                keep_tiles=keep_tiles,
+            )
+        )
+        for edge_id in range(edge_count):
+            if is_read_at_two_ends[edge_id] and (
+                edge_class_ids[edge_id] not in skipped_ids
+            ):
+                start = node_elevations[find_origin_id(edge_id)]
+                end = node_elevations[edge_destination_node_ids[edge_id]]
+                if VOID not in (start, end):
+                    gains[edge_id], losses[edge_id] = (
+                        max(0, end - start),
+                        max(0, start - end),
+                    )
+        encode = elevation_tiles.encode_decimetres
+        self._elevations = (encode(gains), encode(losses), node_elevations)
+        return self._elevations
 
     def get_graph_object(self, metric: str | None = None) -> Graph:
         """

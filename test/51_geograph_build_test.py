@@ -8,6 +8,7 @@ import os
 import platform
 import random
 import re
+import shutil
 import sqlite3
 import struct
 import subprocess
@@ -23,7 +24,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import requests
-from helpers import build_main_roads, find_source, great_circle_km
+from helpers import (
+    build_main_roads,
+    find_source,
+    great_circle_km,
+    write_elevation_tile,
+)
 
 from scgraph import GeoGraph, network_assembly, network_file, pipelines
 from scgraph.helpers import osm
@@ -155,6 +161,7 @@ def _build_tangled_lines_gpkg():
 
 
 _FILES["/tangled_lines.gpkg"] = _build_tangled_lines_gpkg()
+
 
 # Where the local server has each source of `osm_region_multimodal`
 _LOCAL_SOURCES = {
@@ -959,8 +966,21 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
             find_source(osm_region_multimodal, name), "url", source + path
         )
 
+    # With the option `elevation`, the build reads the tiles of the strait: the
+    # tiles around (0, 0), so that no build downloads a tile. Their ground is at
+    # 40 m on the meridian 0, and rises 100 m for each tenth of a degree away
+    # from it, so that a port and the road node of its connector differ.
+    for name in ("N00E000", "S01E000"):
+        rising_east = [[40 + 100 * column for column in range(11)]] * 11
+        write_elevation_tile(tmp_path, name, rising_east)
+    for name in ("N00W001", "S01W001"):
+        rising_west = [[40 + 100 * (10 - column) for column in range(11)]] * 11
+        write_elevation_tile(tmp_path, name, rising_west)
     strait = GeoGraph.build_geograph(
-        "osm_region_multimodal", region="strait", cache_dir=tmp_path
+        "osm_region_multimodal",
+        region="strait",
+        options={"elevation": True},
+        cache_dir=tmp_path,
     )
 
     assert _points_of(strait, "rail") == []
@@ -976,6 +996,24 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
         [0.01, 0.005],
         [0.01, 0.005],
     ]
+    # The file holds the elevations. The road node at longitude 0.06 has the
+    # elevation of its ground, a node of a sea lane is at sea level, and a port
+    # has the elevation of the road node that its connector joins.
+    arrays, _ = network_file.read(strait.scgraph_file)
+    assert set(network_file.ELEVATION_ARRAYS) <= set(arrays)
+    modes = _get_node_mode_names(strait)
+    elevations = strait.get_node_elevations()
+    assert elevations[strait.nodes.index([0, 0.06])] == 100
+    assert {elevations[i] for i, mode in enumerate(modes) if mode == "sea"} == {
+        0
+    }
+    assert {
+        elevations[port] - elevations[road]
+        for port, mode in enumerate(modes)
+        if mode == "port"
+        for road in strait.graph[port]
+        if modes[road] == "road"
+    } == {0}
 
 
 # From the command line, a network is built into the cache without being loaded, and
@@ -1304,6 +1342,9 @@ def test_the_same_options_written_another_way_find_the_same_build(
             "true or false",
             id="turn restrictions not a boolean",
         ),
+        pytest.param(
+            {"elevation": "yes"}, "true or false", id="elevation not a boolean"
+        ),
     ],
 )
 def test_a_wrong_option_is_refused_before_any_download(
@@ -1317,6 +1358,31 @@ def test_a_wrong_option_is_refused_before_any_download(
         )
 
     assert _Source.served == []
+
+
+def test_a_network_built_with_elevation_keeps_its_elevations(
+    source, tmp_path, monkeypatch
+):
+    pytest.importorskip("osmium")
+    # The ground rises 10 m for each 0.1 degree to the east
+    rising_to_the_east = [[10 * column for column in range(11)]] * 11
+    write_elevation_tile(tmp_path, "N00E000", rising_to_the_east)
+    options = {**_strait_options(source, ["primary"]), "elevation": True}
+    GeoGraph.build_geograph(
+        "osm_extract_ways", options=options, cache_dir=tmp_path
+    )
+    # The second call loads the cached network, and the metrics come from its
+    # file. Offline and without the tile, a read of a tile would raise.
+    shutil.rmtree(tmp_path / "elevation")
+    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+    road_1 = GeoGraph.build_geograph(
+        "osm_extract_ways", options=options, cache_dir=tmp_path
+    )
+    road_1.create_elevation_metrics()
+    # Road 1 climbs 1 m from node 1, at 0 E, to node 2, at 0.01 E
+    edges = road_1.get_edges()
+    gains = [edge["metric_weights"]["elevation_gain"] for edge in edges]
+    assert sorted(gains) == [0, pytest.approx(1)]
 
 
 def test_a_network_is_refused_without_its_required_option(tmp_path):
@@ -1386,9 +1452,12 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
     assert row["option_defaults"] == {
         "classes": None,
         "load_turn_restrictions": True,
+        "elevation": False,
     }
-    # `osm_region_multimodal` declares no option
-    assert rows["osm_region_multimodal"]["option_defaults"] == {}
+    # `osm_region_multimodal` has one option
+    assert rows["osm_region_multimodal"]["option_defaults"] == {
+        "elevation": False
+    }
 
 
 def test_build_command_takes_the_options_of_a_network(source, tmp_path, capsys):

@@ -21,6 +21,9 @@ logger = logging.getLogger("scgraph.pipelines")
 # In bytes. A larger download is logged at WARNING, which shows without a logging
 # setup.
 LARGE_DOWNLOAD_BYTES = 100e6
+# In bytes. `download_file` logs the progress of a file of this size or more: a
+# small file needs no progress, and the lines of many small files hide the others.
+_PROGRESS_BYTES = 50e6
 # The failures in a row that one request may have. A build reads the planet for
 # hours, so one slow answer of the server must not stop it.
 MAX_RETRIES = 10
@@ -133,22 +136,28 @@ def check_byte_range_answer(
         raise ValueError(f"{response.url} changed or ignores byte ranges")
 
 
-def download_file(url: str, filename: str | os.PathLike) -> None:
+def download_file(
+    url: str,
+    filename: str | os.PathLike,
+    session: requests.Session | None = None,
+) -> None:
     """Download `url` to `filename`. The function first logs the size of the file: at
-    WARNING above `LARGE_DOWNLOAD_BYTES`, at INFO below. When the server gives the size, it
-    then logs at INFO the megabytes done at each tenth of the download.
+    WARNING above `LARGE_DOWNLOAD_BYTES`, at INFO below. For a file of 50 MB or more,
+    when the server gives the size, it then logs at INFO the megabytes done at each
+    tenth of the download.
 
     The function writes to a temporary file in the folder of `filename`, and renames it
     to `filename` when the download is complete. A download that stops leaves
     `filename` as it was, and removes the temporary file. A process that is killed
     during the download leaves the temporary file: its name starts with a dot and ends
-    with `.download`.
+    with `.download`. `session`, such as `create_retry_session()`, sends the request
+    in place of `requests.get`.
 
     Raises:
         requests.HTTPError: The server refuses the request.
         requests.RequestException: The download stops before its end.
     """
-    with requests.get(url, stream=True, timeout=60) as response:
+    with (session or requests).get(url, stream=True, timeout=60) as response:
         response.raise_for_status()
         size = int(response.headers.get("Content-Length", 0))
         logger.log(
@@ -167,7 +176,7 @@ def download_file(url: str, filename: str | os.PathLike) -> None:
                 # The raw stream counts the bytes received, as Content-Length does,
                 # also when requests decompresses them.
                 done = response.raw.tell()
-                if size and done >= next_tenth * size / 10:
+                if size >= _PROGRESS_BYTES and done >= next_tenth * size / 10:
                     logger.info(
                         "Downloaded %.1f of %.1f MB", done / 1e6, size / 1e6
                     )

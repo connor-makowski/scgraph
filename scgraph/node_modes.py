@@ -20,6 +20,15 @@ from collections.abc import Iterable
 
 from scgraph.utils import check_is_not_string
 
+# The node modes whose nodes are at 0 m (`GeoGraph.get_node_elevations`): under a
+# ship, the elevation tiles give the sea floor
+NODE_MODES_AT_SEA_LEVEL = frozenset({"sea"})
+# The point of a port is rounded to the minute in its table, so its ground may be a
+# hill above the quay or the bed of a lake. A port reads instead the elevation of the
+# node that its connector joins, of the first of these node modes that it reaches;
+# a port that reaches none is at 0 m.
+NODE_MODES_THAT_PORTS_READ = ("road", "rail")
+
 
 def get_default_node_mode_table() -> list[dict]:
     """Return the table of a network with one node mode without a name:

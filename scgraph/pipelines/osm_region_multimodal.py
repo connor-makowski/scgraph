@@ -5,6 +5,15 @@ of Geofabrik, for example `region="europe/denmark"`.
 `osm_world_multimodal` builds the same network for the whole world, from the
 OpenStreetMap planet. It calls the `build` of this module.
 
+THE OPTIONS
+
+- `elevation`: whether the network file keeps the elevation gain and loss of each
+  edge. False by default. With true, the build reads the elevation tiles of the
+  area, and warns before it downloads more than 100 MB of them. After a load,
+  `GeoGraph.create_elevation_metrics()` makes the metrics `elevation_gain` and
+  `elevation_loss` from the file, and reads no tile. A value that is not true or
+  false raises a `ValueError` before any download.
+
 WHAT THE NETWORK HOLDS
 
 - A distance is in km along the network. There are no times and no costs: a user
@@ -83,6 +92,9 @@ NODES AND SHAPES
   road.
 - The shape of each road, ferry or railway edge is simplified to within 50 m. Its
   length is measured on the full shape.
+- With the option `elevation`, each edge has its elevation gain and loss
+  (`step3_elevation`), read every 30 m along its simplified shape from the AWS
+  Terrain Tiles.
 - One edge at most goes from a node to another. Of several roads from one junction
   to another, the build keeps the shortest of each class. The shortest of all joins
   the two junctions. Each other one passes through a node that the build adds at its
@@ -124,14 +136,30 @@ from scgraph.helpers.osm import (
 )
 from scgraph.pipelines import eurostat_sea_lanes
 from scgraph.pipelines.steps import step1_osm_sources
-from scgraph.pipelines.steps import step2_hub_connectors
+from scgraph.pipelines.steps import step2_hub_connectors, step3_elevation
 from scgraph.pipelines.steps.step2_land_mask import LandMask
 from scgraph.step_logs import log_step
 from scgraph.turn_restrictions import list_forbidden_turns
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 1
+PIPELINE_VERSION = 2
+
+# The options that a caller may give: keyword parameters of `build`
+OPTIONS = ("elevation",)
+
+
+def resolve_options(options: dict) -> dict:
+    """Return the options of a caller, after the check that needs no download.
+
+    Raises:
+        ValueError: `elevation` is not true or false.
+    """
+    if not isinstance(options.get("elevation", False), bool):
+        raise ValueError(
+            f"elevation is true or false: got {options['elevation']!r}"
+        )
+    return options
 
 
 def _natural_earth(name, layer):
@@ -182,6 +210,9 @@ def build(
     max_km_between_nodes: float = step1_osm_sources.MAX_KM_BETWEEN_NODES,
     min_component_nodes: int | None = None,
     work_dir: str | os.PathLike | None = None,
+    cache_dir: str | os.PathLike | None = None,
+    elevation: bool = False,
+    keep_tiles: bool = True,
 ) -> tuple[dict, list[dict]]:
     """Build the multimodal network of a region. `osm_world_multimodal` calls this
     function with other values of the keywords.
@@ -194,6 +225,10 @@ def build(
             only the largest component, and 0 keeps every node and every edge.
         work_dir: A folder where the build keeps files between its steps, so that a later
             build resumes from them. None keeps nothing.
+        cache_dir: The cache directory, which keeps the elevation tiles.
+        elevation: Whether the file keeps the elevation gain and loss of each edge.
+        keep_tiles: False deletes each elevation tile that the build downloaded, after
+            its read.
 
     Returns:
         `(arrays, node_modes)`: the arrays of the network file and the node modes table.
@@ -278,7 +313,16 @@ def build(
     # a junction that still has one node, and each added node gets the connectors
     # of its junction.
     graph = network_assembly.forbid_turns(graph, forbidden_turns)
-    # 8. Keep the connected network, contract its chains, number its nodes
+    # 8. The elevation gain and loss of each edge, before the contraction. The
+    # flag of the bridges and the tunnels leaves the graph in every case.
+    flags = graph.pop("edge_is_bridge_or_tunnel", None)
+    if elevation:
+        with log_step(logger, "add the elevations", {}) as counts:
+            step3_elevation.add_elevations(
+                graph, flags, NODE_MODE_TABLE, cache_dir, keep_tiles
+            )
+            counts["edges"] = len(graph["edge_destination_node_ids"])
+    # 9. Keep the connected network, contract its chains, number its nodes
     arrays = network_assembly.assemble_network(
         graph,
         max_km_between_nodes=max_km_between_nodes,
