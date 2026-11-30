@@ -114,6 +114,10 @@ from scgraph.helpers.graph_reduction import (
 # distance, and the search scans the nodes in the order of Dijkstra.
 _MAX_DESTINATION_NODES_WITH_HEURISTIC = 4
 
+_NOT_CONNECTED_MESSAGE = (
+    "Something went wrong, the origin and destination nodes are not connected."
+)
+
 
 class GraphTrees:
     def get_shortest_path_tree(
@@ -242,9 +246,7 @@ class GraphTrees:
                     best_dest_node = did
 
         if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
+            raise PathNotFoundError(_NOT_CONNECTED_MESSAGE)
         if length_only:
             return {"path": [], "length": best_dist}
         current_id = best_dest_node
@@ -260,6 +262,38 @@ class GraphTrees:
 
 
 class GraphAlgorithms:
+    @staticmethod
+    def _find_best_destination(
+        distance_matrix: list[int | float],
+        dest_dict: dict[int, int | float],
+    ) -> tuple[int, int | float]:
+        """The destination node with the smallest distance plus its exit distance,
+        and that total. Returns -1 and infinity when no destination is reached.
+        """
+        best_dist = float("inf")
+        best_dest_node = -1
+        for did, ddist in dest_dict.items():
+            cand = distance_matrix[did] + ddist
+            if cand < best_dist:
+                best_dist = cand
+                best_dest_node = did
+        return best_dest_node, best_dist
+
+    def _get_search_result(
+        self,
+        best_dest_node: int,
+        best_dist: int | float,
+        predecessor: list[int],
+    ) -> dict:
+        """The path and the length that a search gives. Raises
+        `PathNotFoundError` when no destination was reached."""
+        if best_dest_node == -1 or best_dist == float("inf"):
+            raise PathNotFoundError(_NOT_CONNECTED_MESSAGE)
+        return {
+            "path": self._reconstruct_path(best_dest_node, predecessor),
+            "length": best_dist,
+        }
+
     @algorithm
     def dijkstra(
         self,
@@ -342,15 +376,7 @@ class GraphAlgorithms:
                             )
 
         _last_search_in_thread.node_scans = node_scans
-        if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
-
-        return {
-            "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
-        }
+        return self._get_search_result(best_dest_node, best_dist, predecessor)
 
     @algorithm(bidirectional=True)
     def bidirectional_dijkstra(
@@ -384,8 +410,6 @@ class GraphAlgorithms:
         self._input_check(origin_id=origin_id, destination_id=destination_id)
         origin_dict = normalize_node_input(origin_id)
         dest_dict = normalize_node_input(destination_id)
-        origin_ids = set(origin_dict.keys())
-        dest_ids = set(dest_dict.keys())
 
         graph = self.search_graph
         inverse_graph = self.search_inverse_graph
@@ -462,27 +486,13 @@ class GraphAlgorithms:
 
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
+            raise PathNotFoundError(_NOT_CONNECTED_MESSAGE)
 
-        forward_path = []
-        curr = meeting_node
-        while curr != -1:
-            forward_path.append(curr)
-            if curr in origin_ids and forward_pred[curr] == -1:
-                break
-            curr = forward_pred[curr]
-        forward_path.reverse()
-
-        backward_path = []
-        curr = meeting_node
-        while not (curr in dest_ids and backward_pred[curr] == -1):
-            curr = backward_pred[curr]
-            if curr != -1:
-                backward_path.append(curr)
-            else:
-                break
+        forward_path = self._reconstruct_path(meeting_node, forward_pred)
+        # The backward predecessors lead from the meeting node to the destination
+        backward_path = self._reconstruct_path(meeting_node, backward_pred)[
+            -2::-1
+        ]
 
         return {
             "path": forward_path + backward_path,
@@ -670,15 +680,7 @@ class GraphAlgorithms:
                         nodes_in_buckets += 1
 
         _last_search_in_thread.node_scans = node_scans
-        if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
-
-        return {
-            "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
-        }
+        return self._get_search_result(best_dest_node, best_dist, predecessor)
 
     @algorithm(bidirectional=True)
     def bidirectional_buckets(
@@ -733,8 +735,6 @@ class GraphAlgorithms:
             for did, ddist in normalize_node_input(destination_id).items()
             if isfinite(ddist)
         }
-        origin_ids = set(origin_dict.keys())
-        dest_ids = set(dest_dict.keys())
 
         graph = self.search_graph
         inverse_graph = self.search_inverse_graph
@@ -868,27 +868,13 @@ class GraphAlgorithms:
 
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
+            raise PathNotFoundError(_NOT_CONNECTED_MESSAGE)
 
-        forward_path = []
-        curr = meeting_node
-        while curr != -1:
-            forward_path.append(curr)
-            if curr in origin_ids and forward_pred[curr] == -1:
-                break
-            curr = forward_pred[curr]
-        forward_path.reverse()
-
-        backward_path = []
-        curr = meeting_node
-        while not (curr in dest_ids and backward_pred[curr] == -1):
-            curr = backward_pred[curr]
-            if curr != -1:
-                backward_path.append(curr)
-            else:
-                break
+        forward_path = self._reconstruct_path(meeting_node, forward_pred)
+        # The backward predecessors lead from the meeting node to the destination
+        backward_path = self._reconstruct_path(meeting_node, backward_pred)[
+            -2::-1
+        ]
 
         return {
             "path": forward_path + backward_path,
@@ -971,23 +957,10 @@ class GraphAlgorithms:
                         predecessor[connected_id] = current_id
                         heappush(open_leaves, (possible_distance, connected_id))
 
-        best_dist = float("inf")
-        best_dest_node = -1
-        for did, ddist in dest_dict.items():
-            cand = distance_matrix[did] + ddist
-            if cand < best_dist:
-                best_dist = cand
-                best_dest_node = did
-
-        if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
-
-        return {
-            "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
-        }
+        best_dest_node, best_dist = self._find_best_destination(
+            distance_matrix, dest_dict
+        )
+        return self._get_search_result(best_dest_node, best_dist, predecessor)
 
     @algorithm
     def a_star(
@@ -1102,15 +1075,7 @@ class GraphAlgorithms:
                             (connected_key, possible_distance, connected_id),
                         )
         _last_search_in_thread.node_scans = node_scans
-        if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
-
-        return {
-            "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
-        }
+        return self._get_search_result(best_dest_node, best_dist, predecessor)
 
     def _a_star_great_circle(
         self,
@@ -1233,23 +1198,10 @@ class GraphAlgorithms:
                             )
             if not updated:
                 break
-        best_dist = float("inf")
-        best_dest_node = -1
-        for did, ddist in dest_dict.items():
-            cand = distance_matrix[did] + ddist
-            if cand < best_dist:
-                best_dist = cand
-                best_dest_node = did
-
-        if best_dest_node == -1 or best_dist == float("inf"):
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            )
-
-        return {
-            "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
-        }
+        best_dest_node, best_dist = self._find_best_destination(
+            distance_matrix, dest_dict
+        )
+        return self._get_search_result(best_dest_node, best_dist, predecessor)
 
     @algorithm
     def bmssp(
@@ -1317,9 +1269,7 @@ class GraphAlgorithms:
         except Exception as error:  # noqa: BLE001
             if "not connected" not in str(error):
                 raise
-            raise PathNotFoundError(
-                "Something went wrong, the origin and destination nodes are not connected."
-            ) from error
+            raise PathNotFoundError(_NOT_CONNECTED_MESSAGE) from error
         return {
             "path": output["path"],
             "length": output["length"],
