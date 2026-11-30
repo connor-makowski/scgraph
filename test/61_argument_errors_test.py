@@ -166,6 +166,13 @@ def test_length_only_is_deprecated(geograph):
         )
 
 
+def test_unreduced_graph_is_deprecated(graph_class):
+    graph = graph_class(_GRAPH)
+
+    with pytest.warns(DeprecationWarning, match="Read `graph`"):
+        assert graph.unreduced_graph == graph.graph
+
+
 def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
     with pytest.warns(DeprecationWarning, match="Use 'closest'"):
         geograph.get_shortest_path(

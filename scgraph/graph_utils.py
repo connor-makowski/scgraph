@@ -15,6 +15,7 @@ import math
 import numbers
 import operator
 
+from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NegativeCycleError
 
 # The number of node scans of the last search in each thread (see Graph._get_last_node_scans).
@@ -133,7 +134,11 @@ class GraphUtils:
 
     @property
     def unreduced_graph(self) -> list[dict[int, int | float]]:
-        """Same as `graph`."""
+        """Deprecated: the same as `graph`. Release 5.0 removes it."""
+        warn_deprecated(
+            "`Graph.unreduced_graph`",
+            instead="Read `graph`, which is the same. Release 5.0 removes it.",
+        )
         return self.graph
 
     def _get_edge_arrays(

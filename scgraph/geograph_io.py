@@ -234,7 +234,7 @@ class GeoGraphIO:
             json.dump(
                 {
                     "type": "GeoGraph",
-                    "graph": self.graph_object.unreduced_graph,
+                    "graph": self.graph_object.graph,
                     "nodes": list(self.nodes),
                     "default_off_graph_circuity": self.default_off_graph_circuity,
                     "default_node_addition_circuity": self.default_node_addition_circuity,
@@ -1526,7 +1526,7 @@ def renumber_in_hilbert_order(geograph):
         )
     else:
         # Renumbered dicts, sharing the graph's weight objects (from_edge_arrays would not)
-        rows = geograph.graph_object.unreduced_graph
+        rows = geograph.graph_object.graph
         graph = [
             {
                 new_id[destination_id]: weight

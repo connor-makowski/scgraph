@@ -403,8 +403,13 @@ NB_MODULE(cpp, m) {
              "The number of calls of add_node, add_edge, remove_node and remove_edge that changed the graph. GeoGraph reads it")
         .def_prop_ro("graph", [](const Graph& self) { return rows_to_list(self.edges()); },
              "Get the entire graph adjacency list")
-        .def_prop_ro("unreduced_graph", [](const Graph& self) { return rows_to_list(self.edges()); },
-             "Same as graph")
+        .def_prop_ro("unreduced_graph", [](const Graph& self) {
+            if (PyErr_WarnEx(PyExc_DeprecationWarning,
+                             "`Graph.unreduced_graph` is deprecated. Read `graph`, which is the same. Release 5.0 removes it.",
+                             1) < 0)
+                throw nb::python_error();
+            return rows_to_list(self.edges());
+        }, "Deprecated: the same as graph. Release 5.0 removes it")
         .def("_get_edge_arrays", &graph_csr, nb::arg("order") = nb::none(),
              "The graph (unreduced) as edges by origin: int32 node_first_edge_ids and edge_destination_node_ids, float64 weights, "
              "in the order searches visit them (read-only views of the graph's arrays); with an order (order[new] = old), the rows "
