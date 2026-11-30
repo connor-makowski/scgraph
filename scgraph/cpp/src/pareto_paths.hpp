@@ -164,8 +164,6 @@
 //   order the queue by the same keys and label ids, visit the edges in the same order, and
 //   add the weights in the same order. This file is compiled without fused multiply-add
 //   (CMakeLists.txt), so both versions compute the same doubles.
-//   The arrays may come from a mapped file that nothing has checked. The kernel checks
-//   them first, and throws std::invalid_argument with the message of the Python version.
 
 // One Pareto path: the ids of its nodes, from the origin
 using ParetoPath = std::vector<int32_t>;
@@ -173,10 +171,9 @@ using ParetoPath = std::vector<int32_t>;
 // Returns the Pareto paths found, and first_key_at_stop: the first key of the next label
 // when the search stopped at max_search_labels, or infinity when it did not stop there.
 // max_paths is the largest count of paths to return, and the search stops when it has
-// made more than max_search_labels labels; 0 means no limit for each. The caller checks
-// max_paths, dominance_tolerance and max_search_labels. Throws std::invalid_argument for
-// fewer than two metrics, for an array of a wrong length or with a wrong value, and for an
-// origin or a destination that is not a node.
+// made more than max_search_labels labels; 0 means no limit for each. The caller gives two
+// metrics or more, one weight of each metric for each edge, and origin and destination nodes
+// of the graph, and checks max_paths, dominance_tolerance and max_search_labels.
 std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int32_t> node_first_edge_ids,
                                                              std::span<const int32_t> edge_destination_node_ids,
                                                              const std::vector<std::span<const double>>& weights_of_metrics,

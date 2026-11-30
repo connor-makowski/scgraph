@@ -22,7 +22,6 @@ from itertools import accumulate, chain
 from math import isfinite
 from operator import add, le
 
-from scgraph.array_checks import is_sorted_from_zero
 from scgraph.errors import NegativeCycleError
 
 # The edges of a graph as rows: for each node, the pairs (node that the edge goes
@@ -73,10 +72,6 @@ class GraphReduction:
             the reduced graph, 0 when it has none.
         median_finite_weights: For each metric, the median finite weight of the
             reduced graph, 0 when it has none.
-
-    Raises:
-        ValueError: The lengths of the arrays do not agree. The constructor
-            reads no array, so that buffers of a mapped file cost no page.
     """
 
     def __init__(
@@ -127,50 +122,6 @@ class GraphReduction:
         self.inverse_weights_of_metrics = [
             view(weights) for weights in inverse_weights_of_metrics
         ]
-        metric_count = len(self.largest_finite_weights)
-        is_valid = (
-            len(self.node_chain_ids) == self.node_count
-            and metric_count >= 1
-            and len(self.median_finite_weights) == metric_count
-        )
-        for (
-            node_first_edge_ids,
-            edge_destination_node_ids,
-            edge_nearest_hidden_node_ids,
-            edge_next_expanded_edge_ids,
-            weights_of_metrics,
-        ) in (
-            (
-                self.node_first_edge_ids,
-                self.edge_destination_node_ids,
-                self.edge_nearest_hidden_node_ids,
-                self.edge_next_expanded_edge_ids,
-                self.weights_of_metrics,
-            ),
-            (
-                self.inverse_node_first_edge_ids,
-                self.inverse_edge_destination_node_ids,
-                self.inverse_edge_nearest_hidden_node_ids,
-                self.inverse_edge_next_expanded_edge_ids,
-                self.inverse_weights_of_metrics,
-            ),
-        ):
-            edge_count = len(edge_destination_node_ids)
-            is_valid = (
-                is_valid
-                and len(node_first_edge_ids) == self.node_count + 1
-                and len(edge_nearest_hidden_node_ids) == edge_count
-                and len(edge_next_expanded_edge_ids) in (0, edge_count)
-                and len(weights_of_metrics) == metric_count
-                and all(
-                    len(weights) == edge_count for weights in weights_of_metrics
-                )
-            )
-        if not is_valid:
-            raise ValueError(
-                "the arrays of a reduction must have one value per node or per"
-                " edge, for one metric at least"
-            )
 
 
 def find_reduced_edge(
@@ -282,32 +233,11 @@ def build_graph_reduction(
         The reduction. `scgraph/cpp/src/graph_reduction.hpp` explains it.
 
     Raises:
-        ValueError: There is no metric, an array has a wrong length, an edge
-            goes to a node that is not in the graph, or a weight is negative
-            with several metrics.
+        ValueError: A weight is negative with several metrics.
         NegativeCycleError: A search met a cycle of negative length. The nodes
             of such a cycle are all reduced, or all reduced but one.
     """
     node_count = len(node_is_reduced)
-    edge_count = len(edge_destination_node_ids)
-    if (
-        not weights_of_metrics
-        or len(node_first_edge_ids) != node_count + 1
-        or node_first_edge_ids[0] != 0
-        or node_first_edge_ids[node_count] != edge_count
-        or any(len(weights) != edge_count for weights in weights_of_metrics)
-    ):
-        raise ValueError(
-            "expected one first edge id per node plus one, one mark per node,"
-            " and one weight per edge for one metric at least"
-        )
-    if not is_sorted_from_zero(node_first_edge_ids):
-        raise ValueError("node_first_edge_ids must be non-decreasing")
-    if edge_count and not (
-        0 <= min(edge_destination_node_ids)
-        and max(edge_destination_node_ids) < node_count
-    ):
-        raise ValueError("an edge goes to a node that is not in the graph")
     if len(weights_of_metrics) > 1 and any(
         min(weights, default=0.0) < 0 for weights in weights_of_metrics
     ):

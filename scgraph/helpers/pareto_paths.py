@@ -18,8 +18,6 @@ from itertools import accumulate, repeat
 from math import inf
 from operator import le
 
-from scgraph.array_checks import is_sorted_from_zero
-
 
 def find_pareto_paths(
     node_first_edge_ids: array | memoryview,
@@ -43,8 +41,7 @@ def find_pareto_paths(
             node_first_edge_ids[u] to node_first_edge_ids[u + 1] - 1 (int32).
         edge_destination_node_ids: The node that each edge goes to (int32).
         weights_of_metrics: For each metric, two at least, the weight of each
-            edge by edge id (float64, zero or more: the caller checks it).
-            Infinity closes an edge.
+            edge by edge id (float64, zero or more). Infinity closes an edge.
         origin_node_ids: The nodes where a path may start.
         destination_node_ids: The nodes where a path may end.
         max_paths: The largest count of paths to return, 0 for no limit. The
@@ -64,21 +61,11 @@ def find_pareto_paths(
         stopped at `max_search_labels`, and infinity otherwise. The paths then
         hold every Pareto path whose first total is below it.
 
-    The caller checks `max_paths`, `dominance_tolerance` and
-    `max_search_labels`.
-
-    Raises:
-        ValueError: There are fewer than two metrics, an array has a wrong
-            length or a wrong value, or a node id is not a node.
+    The caller checks every argument: the arrays of a graph, nodes of this
+    graph as ends, `max_paths`, `dominance_tolerance` and `max_search_labels`.
     """
     node_count = len(node_first_edge_ids) - 1
     edge_count = len(edge_destination_node_ids)
-    _check_arguments(
-        node_first_edge_ids,
-        edge_destination_node_ids,
-        weights_of_metrics,
-        [*origin_node_ids, *destination_node_ids],
-    )
     label_limit = max_search_labels or inf
     # 1. The lower bound of each node in each metric
     edge_origin_node_ids = array("i")
@@ -241,34 +228,3 @@ def _find_lower_bounds(
                 lower_bounds[origin_id] = next_lower_bound
                 heappush(queue, (next_lower_bound, origin_id))
     return lower_bounds
-
-
-def _check_arguments(
-    node_first_edge_ids: array | memoryview,
-    edge_destination_node_ids: array | memoryview,
-    weights_of_metrics: list[array | memoryview],
-    node_ids: list[int],
-) -> None:
-    # The checks of the C++ kernel, with the same messages. The arrays may come
-    # from a mapped file that nothing has checked.
-    node_count = len(node_first_edge_ids) - 1
-    edge_count = len(edge_destination_node_ids)
-    if len(weights_of_metrics) < 2 or any(
-        len(weights) != edge_count for weights in weights_of_metrics
-    ):
-        raise ValueError(
-            "expected two metrics at least, and one weight per edge"
-        )
-    if (
-        node_count < 0
-        or not is_sorted_from_zero(node_first_edge_ids)
-        or node_first_edge_ids[-1] != edge_count
-    ):
-        raise ValueError("invalid node_first_edge_ids")
-    if edge_count and not (
-        0 <= min(edge_destination_node_ids)
-        and max(edge_destination_node_ids) < node_count
-    ):
-        raise ValueError("edge to a missing node")
-    if not all(0 <= node_id < node_count for node_id in node_ids):
-        raise ValueError("an origin or a destination id is not a node")

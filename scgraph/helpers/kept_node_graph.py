@@ -45,9 +45,6 @@ def build_kept_node_graph(
         `edge_destination_node_ids`, and `edge_reduction_edge_ids` (the edge of
         `reduced_graph` of each edge, or -1 for the second half of a parallel
         edge).
-
-    Raises:
-        ValueError: An edge of `reduced_graph` goes to a reduced node.
     """
     reduced_first_edge_ids = reduction.node_first_edge_ids
     reduced_destination_node_ids = reduction.edge_destination_node_ids
@@ -78,8 +75,6 @@ def build_kept_node_graph(
         end_edge_id = reduced_first_edge_ids[node_id + 1]
         row = reduced_destination_node_ids[first_edge_id:end_edge_id]
         destination_ids = [node_kept_ids[destination] for destination in row]
-        if -1 in destination_ids:
-            raise ValueError("an edge of reduced_graph goes to a reduced node")
         for position in range(1, len(row)):
             if row[position - 1] == row[position]:
                 parallel_edge_node_destination_ids.append(
@@ -141,20 +136,10 @@ def find_pareto_paths_on_reduction(
         The paths and `first_key_at_stop`, as `find_pareto_paths` returns them.
         Each path is a list of node ids of the network.
 
-    The caller checks that no origin node and no destination node are in one
-    chain, and the arguments that `find_pareto_paths` does not check.
-
-    Raises:
-        ValueError: The reduction has one metric, an array has a wrong length,
-            or an end is not a node, besides the errors of `find_pareto_paths`.
+    The caller gives nodes of the network as ends. It checks that no origin
+    node and no destination node are in one chain, and the arguments that
+    `find_pareto_paths` does not check.
     """
-    _check_arguments(
-        kept_node_graph,
-        reduction,
-        weights_of_metrics,
-        inverse_weights_of_metrics,
-        [*origin_node_ids, *destination_node_ids],
-    )
     (
         kept_node_ids,
         graph_first_edge_ids,
@@ -389,47 +374,3 @@ def find_pareto_paths_on_reduction(
             append_node(destination_id, node_ids)
         network_paths.append(node_ids)
     return network_paths, first_key_at_stop
-
-
-def _check_arguments(
-    kept_node_graph: tuple[array | memoryview, ...],
-    reduction: object,
-    weights_of_metrics: list[array | memoryview],
-    inverse_weights_of_metrics: list[array | memoryview],
-    node_ids: list[int],
-) -> None:
-    # The checks of the C++ kernel, in the same order and with the same
-    # messages
-    edge_count = len(reduction.edge_destination_node_ids)
-    inverse_edge_count = len(reduction.inverse_edge_destination_node_ids)
-    if not (
-        len(inverse_weights_of_metrics) == len(weights_of_metrics)
-        and len(reduction.edge_next_expanded_edge_ids) == edge_count
-        and len(reduction.inverse_edge_next_expanded_edge_ids)
-        == inverse_edge_count
-        and all(len(weights) == edge_count for weights in weights_of_metrics)
-        and all(
-            len(weights) == inverse_edge_count
-            for weights in inverse_weights_of_metrics
-        )
-    ):
-        raise ValueError(
-            "expected a reduction of two metrics or more, and one weight per"
-            " edge of each reduced graph"
-        )
-    (
-        kept_node_ids,
-        node_first_edge_ids,
-        edge_destination_node_ids,
-        edge_reduction_edge_ids,
-    ) = kept_node_graph
-    graph_edge_count = len(edge_destination_node_ids)
-    if (
-        not node_first_edge_ids
-        or len(node_first_edge_ids) - 1 < len(kept_node_ids)
-        or len(edge_reduction_edge_ids) != graph_edge_count
-        or node_first_edge_ids[-1] != graph_edge_count
-    ):
-        raise ValueError("invalid graph of the kept nodes")
-    if not all(0 <= node_id < reduction.node_count for node_id in node_ids):
-        raise ValueError("an origin or a destination id is not a node")

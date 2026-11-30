@@ -166,10 +166,6 @@ struct GraphReduction {
     // has no finite weight
     std::vector<double> largest_finite_weights;
     std::vector<double> median_finite_weights;
-
-    // Throws std::invalid_argument when the lengths of the arrays do not agree. It reads no
-    // array: a reduction created from the buffers of a mapped file must cost no page.
-    void check_lengths() const;
 };
 
 // The edges of a graph by origin, with one array of weights for each metric, by edge id
@@ -193,9 +189,9 @@ void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_i
 std::pair<double, double> find_largest_and_median_finite_weight(std::span<const double> weights);
 
 // Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a
-// reduced node. Infinity closes an edge. With one metric, a weight can be negative. Throws
-// std::invalid_argument for no metric, for an array of a wrong length, for an edge to a node
-// that is not in the graph, and for a negative weight with several metrics. Throws
+// reduced node. Infinity closes an edge. With one metric, a weight can be negative. The caller
+// gives one metric or more, and arrays of a graph. Throws std::invalid_argument for a negative
+// weight with several metrics. Throws
 // NegativeCycleException (graph_utils.hpp) when a search meets a cycle of negative length. The
 // nodes of such a cycle are all reduced, or all reduced but one.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,

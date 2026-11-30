@@ -2,7 +2,6 @@
 // Read it first.
 #include "kept_node_graph.hpp"
 #include <algorithm>
-#include <stdexcept>
 
 std::array<std::vector<int32_t>, 4> build_kept_node_graph(const GraphReduction& reduction) {
     const ReducedGraphArrays& graph = reduction.reduced_graph;
@@ -24,7 +23,6 @@ std::array<std::vector<int32_t>, 4> build_kept_node_graph(const GraphReduction& 
         const int32_t first_edge_id = graph.node_first_edge_ids[node_id];
         for (int32_t edge_id = first_edge_id; edge_id < graph.node_first_edge_ids[node_id + 1]; ++edge_id) {
             const int32_t destination_id = node_kept_ids[graph.edge_destination_node_ids[edge_id]];
-            if (destination_id == -1) throw std::invalid_argument("an edge of reduced_graph goes to a reduced node");
             if (edge_id > first_edge_id && graph.edge_destination_node_ids[edge_id - 1] == graph.edge_destination_node_ids[edge_id]) {
                 edge_destination_node_ids.push_back(kept_node_count + static_cast<int32_t>(parallel_edge_node_destination_ids.size()));
                 parallel_edge_node_destination_ids.push_back(destination_id);
@@ -70,29 +68,8 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths_on_reduction(
     const ReducedGraphArrays& inverse_graph = reduction.reduced_inverse_graph;
     const std::span<const int32_t> kept_node_ids = kept_node_graph.kept_node_ids;
     const size_t metric_count = weights_of_metrics.size();
-    // The checks of the Python version, in the same order and with the same messages
-    bool is_valid = inverse_weights_of_metrics.size() == metric_count &&
-                    graph.edge_next_expanded_edge_ids.size() == graph.edge_destination_node_ids.size() &&
-                    inverse_graph.edge_next_expanded_edge_ids.size() == inverse_graph.edge_destination_node_ids.size();
-    for (size_t metric_id = 0; is_valid && metric_id < metric_count; ++metric_id) {
-        is_valid = weights_of_metrics[metric_id].size() == graph.edge_destination_node_ids.size() &&
-                   inverse_weights_of_metrics[metric_id].size() == inverse_graph.edge_destination_node_ids.size();
-    }
-    if (!is_valid) {
-        throw std::invalid_argument("expected a reduction of two metrics or more, and one weight per edge of each reduced graph");
-    }
     const int32_t graph_node_count = static_cast<int32_t>(kept_node_graph.node_first_edge_ids.size()) - 1;
     const size_t graph_edge_count = kept_node_graph.edge_destination_node_ids.size();
-    if (graph_node_count < 0 || graph_node_count < static_cast<int32_t>(kept_node_ids.size()) ||
-        kept_node_graph.edge_reduction_edge_ids.size() != graph_edge_count ||
-        static_cast<size_t>(kept_node_graph.node_first_edge_ids[graph_node_count]) != graph_edge_count) {
-        throw std::invalid_argument("invalid graph of the kept nodes");
-    }
-    for (const auto* node_ids : {&origin_node_ids, &destination_node_ids}) {
-        for (const int64_t node_id : *node_ids) {
-            if (node_id < 0 || node_id >= reduction.node_count) throw std::invalid_argument("an origin or a destination id is not a node");
-        }
-    }
 
     // 1. The node of each end, and the edges that the reduced ends add. The query adds end
     // nodes and parallel edge nodes after the graph of the kept nodes. added_node_ids[k] is the

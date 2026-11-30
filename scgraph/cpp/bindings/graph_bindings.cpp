@@ -326,7 +326,6 @@ NB_MODULE(cpp, m) {
                                    inverse_weights_of_metrics);
             self->largest_finite_weights = std::move(largest_finite_weights);
             self->median_finite_weights = std::move(median_finite_weights);
-            self->check_lengths();
             // The buffers stay alive as long as the reduction
             self->owner = std::make_shared<std::tuple<Uint8Array, std::vector<Int32Array>, std::vector<DoubleArray>,
                                                       std::vector<DoubleArray>>>(

@@ -591,26 +591,6 @@ struct InverseEdges {
 
 }  // namespace
 
-void GraphReduction::check_lengths() const {
-    const size_t metric_count = largest_finite_weights.size();
-    bool is_valid = node_count >= 0 && node_is_reduced.size() == static_cast<size_t>(node_count) &&
-                    node_chain_ids.size() == node_is_reduced.size() && metric_count >= 1 &&
-                    median_finite_weights.size() == metric_count;
-    for (const ReducedGraphArrays* arrays : {&reduced_graph, &reduced_inverse_graph}) {
-        const size_t edge_count = arrays->edge_destination_node_ids.size();
-        is_valid = is_valid && arrays->node_first_edge_ids.size() == node_is_reduced.size() + 1 &&
-                   arrays->edge_nearest_hidden_node_ids.size() == edge_count &&
-                   (arrays->edge_next_expanded_edge_ids.empty() || arrays->edge_next_expanded_edge_ids.size() == edge_count) &&
-                   arrays->weights_of_metrics.size() == metric_count;
-        for (const std::span<const double>& weights : arrays->weights_of_metrics) {
-            is_valid = is_valid && weights.size() == edge_count;
-        }
-    }
-    if (!is_valid) {
-        throw std::invalid_argument("the arrays of a reduction must have one value per node or per edge, for one metric at least");
-    }
-}
-
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       const GraphEdgeArrays& inverse_edges,
                                                       std::span<const uint8_t> node_is_reduced,
@@ -677,28 +657,6 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
 
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       std::span<const uint8_t> node_is_reduced) {
-    const size_t node_count = node_is_reduced.size();
-    const size_t edge_count = edges.edge_destination_node_ids.size();
-    bool is_valid = !edges.weights_of_metrics.empty() && edges.node_first_edge_ids.size() == node_count + 1 &&
-                    edges.node_first_edge_ids[0] == 0 && edges.node_first_edge_ids[node_count] >= 0 &&
-                    static_cast<size_t>(edges.node_first_edge_ids[node_count]) == edge_count;
-    for (const std::span<const double>& weights : edges.weights_of_metrics) {
-        is_valid = is_valid && weights.size() == edge_count;
-    }
-    if (!is_valid) {
-        throw std::invalid_argument(
-            "expected one first edge id per node plus one, one mark per node, and one weight per edge for one metric at least");
-    }
-    for (size_t node_id = 0; node_id < node_count; ++node_id) {
-        if (edges.node_first_edge_ids[node_id] > edges.node_first_edge_ids[node_id + 1]) {
-            throw std::invalid_argument("node_first_edge_ids must be non-decreasing");
-        }
-    }
-    for (const int32_t destination_node_id : edges.edge_destination_node_ids) {
-        if (destination_node_id < 0 || static_cast<size_t>(destination_node_id) >= node_count) {
-            throw std::invalid_argument("an edge goes to a node that is not in the graph");
-        }
-    }
     if (edges.weights_of_metrics.size() > 1) {
         for (const std::span<const double>& weights : edges.weights_of_metrics) {
             for (const double weight : weights) {

@@ -141,7 +141,6 @@
 
 // Returns the four arrays of the graph of the kept nodes of `reduction`, in this order:
 // kept_node_ids, node_first_edge_ids, edge_destination_node_ids, edge_reduction_edge_ids.
-// Throws std::invalid_argument when an edge of reduced_graph goes to a reduced node.
 std::array<std::vector<int32_t>, 4> build_kept_node_graph(const GraphReduction& reduction);
 
 // The four arrays of the graph of the kept nodes, read in place by a query
@@ -156,10 +155,9 @@ struct KeptNodeGraph {
 // as node ids of the network, and first_key_at_stop, as
 // find_pareto_paths does. weights_of_metrics and inverse_weights_of_metrics give, for each
 // metric of the query, the weight of each edge of reduced_graph and of reduced_inverse_graph.
-// The caller checks that no origin node and no destination node are in one chain, and the
-// arguments that find_pareto_paths does not check. Throws std::invalid_argument for a
-// reduction of one metric (it has no edge_next_expanded_edge_ids), for arrays of a wrong
-// length, and for an end that is not a node, besides the errors of find_pareto_paths.
+// The caller gives a reduction of two metrics or more, which has edge_next_expanded_edge_ids,
+// and nodes of the network as ends. It checks that no origin node and no destination node are
+// in one chain, and the arguments that find_pareto_paths does not check.
 std::pair<std::vector<ParetoPath>, double> find_pareto_paths_on_reduction(
     const KeptNodeGraph& kept_node_graph, const GraphReduction& reduction,
     const std::vector<std::span<const double>>& weights_of_metrics,

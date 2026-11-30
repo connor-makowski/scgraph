@@ -5,7 +5,6 @@
 #include <functional>
 #include <limits>
 #include <queue>
-#include <stdexcept>
 #include "csr_graph.hpp"
 
 namespace {
@@ -74,26 +73,6 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
     const int64_t node_count = (int64_t)node_first_edge_ids.size() - 1;
     const size_t edge_count = edge_destination_node_ids.size();
     const size_t metric_count = weights_of_metrics.size();
-    // The checks of the Python version, in the same order and with the same messages. The
-    // caller checks max_paths, dominance_tolerance and max_search_labels
-    if (metric_count < 2) throw std::invalid_argument("expected two metrics at least, and one weight per edge");
-    for (const auto& weights : weights_of_metrics) {
-        if (weights.size() != edge_count) throw std::invalid_argument("expected two metrics at least, and one weight per edge");
-    }
-    if (node_count < 0 || node_first_edge_ids[0] != 0 || (size_t)node_first_edge_ids[node_count] != edge_count) {
-        throw std::invalid_argument("invalid node_first_edge_ids");
-    }
-    for (int64_t node_id = 0; node_id < node_count; ++node_id) {
-        if (node_first_edge_ids[node_id + 1] < node_first_edge_ids[node_id]) throw std::invalid_argument("invalid node_first_edge_ids");
-    }
-    for (int32_t node_id : edge_destination_node_ids) {
-        if (node_id < 0 || node_id >= node_count) throw std::invalid_argument("edge to a missing node");
-    }
-    for (const auto* node_ids : {&origin_node_ids, &destination_node_ids}) {
-        for (int64_t node_id : *node_ids) {
-            if (node_id < 0 || node_id >= node_count) throw std::invalid_argument("an origin or a destination id is not a node");
-        }
-    }
 
     // 1. The lower bound of each node in each metric, from the edges sorted by the node that
     // they go to, then by edge id
