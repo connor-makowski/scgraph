@@ -331,6 +331,7 @@ def _download_missing_tiles(paths: dict, folder: Path) -> None:
             len(missing) * TILE_BYTES / 1e9,
             folder,
         )
+    folder.mkdir(parents=True, exist_ok=True)
     for tile, path in missing:
         name = _name_tile(tile)
         files.download_file(TILE_URL.format(name[:3], name), path)

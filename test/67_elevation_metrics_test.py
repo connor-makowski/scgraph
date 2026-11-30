@@ -7,7 +7,10 @@ north edge, and column 0 its west edge. A point at 0.5 N and 0.2 E is in row 5
 and column 2 of the tile `N00E000`.
 """
 
+import io
+
 import pytest
+import requests
 from helpers import write_elevation_tile
 
 from scgraph import GeoGraph
@@ -145,3 +148,41 @@ def test_a_connector_climbs_only_from_one_end_to_the_other(tmp_path):
     connector.create_elevation_metrics(cache_dir=tmp_path)
     # Both ends are at 100 m: the connector does not follow the valley
     assert _metric_weights(connector) == {(0, 1): (0, 0), (1, 0): (0, 0)}
+
+
+class _TileAnswer:
+    # The answer of the server to the request of a tile, with what
+    # `scgraph.files.download_file` reads of it
+    def __init__(self, data):
+        self.data, self.headers = data, {"Content-Length": str(len(data))}
+        self.raw = io.BytesIO(data)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, chunk_size):
+        yield self.raw.read()
+
+
+def test_the_first_call_downloads_the_missing_tiles(tmp_path, monkeypatch):
+    # The server has one tile, where the ground rises 10 m for each grid point
+    # to the east. The cache directory is empty.
+    server = tmp_path / "server"
+    rising_to_the_east = [[10 * column for column in range(11)]] * 11
+    write_elevation_tile(server, "N00E000", rising_to_the_east)
+    tile = (server / "elevation" / "skadi" / "N00E000.hgt.gz").read_bytes()
+    monkeypatch.setattr(requests, "get", lambda url, **_: _TileAnswer(tile))
+    cache_dir = tmp_path / "cache"
+    road = _two_way_road([0.5, 0.2], [0.5, 0.5])
+
+    road.create_elevation_metrics(cache_dir=cache_dir)
+
+    # From column 2 (20 m) to column 5 (50 m), and the tile stays in the cache
+    assert _metric_weights(road)[0, 1] == (pytest.approx(30), pytest.approx(0))
+    assert (cache_dir / "elevation" / "skadi" / "N00E000.hgt.gz").is_file()
