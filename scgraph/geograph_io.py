@@ -226,7 +226,7 @@ class GeoGraphIO:
         self,
         filename: str | os.PathLike,
         save_intermediate_nodes: bool = True,
-        metadata: dict | Literal["auto"] | None = "auto",
+        metadata: dict | None = None,
         coordinate_dtype: Literal["float64", "int32"] = "float64",
     ) -> str:
         """
@@ -255,12 +255,12 @@ class GeoGraphIO:
             - What: Whether to include the intermediate nodes in the saved file (if they exist)
             - Default: True
         - `metadata`
-            - Type: dict | 'auto' | None
-            - What: What the file header says about how the network was built, so that it travels with the file: the build metadata, whose fields `scgraph.pipelines` and ARCHITECTURE.md (section "Network File Format") describe, for example its `sources`, each with a `name`; 'auto' writes the geograph's own `metadata` (read from the file it was loaded from), None writes none
-            - Default: 'auto'
+            - Type: dict | None
+            - What: What the file header says about how the network was built, so that it travels with the file: the build metadata, whose fields `scgraph.pipelines` and ARCHITECTURE.md (section "Network File Format") describe, for example its `sources`, each with a `name`; None writes the geograph's own `metadata` (read from the file it was loaded from), and `{}` writes none
+            - Default: None
             - Note: Changes made to a geograph after loading are not recorded in it (its `content_sha256` changes); a merge adds the other geograph's `sources`
-            - Note: A key scgraph writes itself (`crs`, `metrics`, `node_modes`, `node_order`, ...), or a node mode whose `source` names no entry of `sources` (also with None), raises a ValueError
-            - Note: A string other than 'auto' raises a ValueError, and a value that is not a dict, a string or None raises a TypeError
+            - Note: A key scgraph writes itself (`crs`, `metrics`, `node_modes`, `node_order`, ...), or a node mode whose `source` names no entry of `sources` (also with `{}`), raises a ValueError
+            - Note: A value that is not a dict or None raises a TypeError
         - `coordinate_dtype`
             - Type: str
             - What: How coordinates are stored: 'float64' exactly, 'int32' rounded to 1e-7 degree (OSM's encoding, about 1 cm; 8 bytes less per node)
@@ -276,13 +276,9 @@ class GeoGraphIO:
             raise ValueError(
                 f"Filename must end with .scgraph, not {filename!r}"
             )
-        if isinstance(metadata, str) and metadata != "auto":
-            raise ValueError(
-                f"metadata must be a dict, 'auto' or None, not {metadata!r}"
-            )
-        if not (metadata is None or isinstance(metadata, (str, dict))):
+        if not (metadata is None or isinstance(metadata, dict)):
             raise TypeError(
-                f"metadata must be a dict, 'auto' or None, not {metadata!r}"
+                f"metadata must be a dict or None, not {metadata!r}"
             )
         if self.default_metric != "length":
             warnings.warn(
@@ -356,7 +352,7 @@ class GeoGraphIO:
         if len(self.node_modes) > 1:
             node_mode_ids = array("B", (node_mode_ids[i] for i in old))
         metadata = network_file.build_header_metadata(
-            self.metadata if metadata == "auto" else metadata or {},
+            self.metadata if metadata is None else metadata,
             node_modes=self.node_modes,
             node_mode_ids=node_mode_ids,
             metrics=self.metrics,

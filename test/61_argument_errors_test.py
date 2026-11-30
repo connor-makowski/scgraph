@@ -229,11 +229,6 @@ def test_a_query_refuses_an_unknown_unit_set_after_the_constructor():
         )
 
 
-def test_save_as_scgraph_refuses_a_metadata_string_other_than_auto(geograph):
-    with pytest.raises(ValueError, match="metadata"):
-        geograph.save_as_scgraph("network.scgraph", metadata="bad")
-
-
 # A path may be any sequence of integer node ids, such as a range or a numpy array.
 @pytest.mark.parametrize(
     "path", [range(3), (0, 1, 2), [_NodeId(0), _NodeId(1), _NodeId(2)]]
