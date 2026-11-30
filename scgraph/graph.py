@@ -282,7 +282,7 @@ class GraphAlgorithms:
     def _get_search_result(
         self,
         best_dest_node: int,
-        best_dist: int | float,
+        best_dist: float,
         predecessor: list[int],
     ) -> dict:
         """The path and the length that a search gives. Raises
