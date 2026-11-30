@@ -64,9 +64,7 @@
 //         one edge to each kept node, and this array is empty: the edge to expand next is
 //         the edge of the row of the nearest hidden node to the same kept node.
 //   - The order of a row: the ascending id of the kept node, then the ascending weights,
-//     metric after metric. This order does not depend on the build, so the C++ kernel and
-//     the pure-Python kernel give the same arrays, and a search finds an edge to a kept
-//     node with a binary search.
+//     metric after metric. So a search finds an edge to a kept node with a binary search.
 //   - For each metric, the largest finite weight and the median finite weight of
 //     reduced_graph. The searches with buckets need them, and a graph that starts to read a
 //     reduction must not read every weight.

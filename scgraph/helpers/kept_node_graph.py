@@ -12,9 +12,6 @@ of the network. A query also adds an end node for each reduced origin node and
 each reduced destination node: a node that stands for this end in the arrays of
 the query.
 
-Both versions number the nodes and order the edges in the same way, and copy
-the weights without a sum. So they give the same arrays and the same paths.
-
 This version differs in one way: it builds the arrays of a query from slices of
 the arrays of the graph of the kept nodes, because the copy of a slice runs in
 C.

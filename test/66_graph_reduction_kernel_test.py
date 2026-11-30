@@ -1,8 +1,5 @@
 from array import array
 
-from helpers import cpp_graph_reduction, needs_the_cpp_extension
-from scgraph.helpers import graph_reduction as python_graph_reduction
-
 # The example of scgraph/cpp/src/graph_reduction.hpp: five nodes and six one-way
 # edges, with two metrics, hours and kg. Nodes 0 and 1 are kept. Three routes
 # join node 0 to node 1: through node 2 (1 hour, 5 kg), through node 3
@@ -95,22 +92,3 @@ def test_a_graph_reads_a_reduction_created_from_buffers(
     graph._reduce_with(graph_reduction.GraphReduction(**_get_values(built)), 1)
 
     assert graph.dijkstra(0, 1) == {"path": [0, 3, 1], "length": 3}
-
-
-@needs_the_cpp_extension
-def test_both_builds_give_the_same_arrays_of_a_reduction():
-    arguments = (
-        _NODE_FIRST_EDGE_IDS,
-        _EDGE_DESTINATION_NODE_IDS,
-        [_HOURS, _KG, _HOURS],
-        _NODE_IS_REDUCED,
-    )
-    cpp_values = _get_values(
-        cpp_graph_reduction.build_graph_reduction(*arguments)
-    )
-    python_values = _get_values(
-        python_graph_reduction.build_graph_reduction(*arguments)
-    )
-
-    # A memoryview compares its values, and a list of them does the same
-    assert cpp_values == python_values

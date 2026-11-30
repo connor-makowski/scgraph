@@ -136,8 +136,7 @@
 //     of a path, because the two sums can differ in their last bit.
 //
 // THE PURE-PYTHON VERSION
-//   scgraph.helpers.kept_node_graph gives the same arrays and the same paths. Both versions
-//   number the nodes and order the edges in the same way, and copy the weights without a sum.
+//   scgraph.helpers.kept_node_graph gives the same Pareto paths.
 
 // Returns the four arrays of the graph of the kept nodes of `reduction`, in this order:
 // kept_node_ids, node_first_edge_ids, edge_destination_node_ids, edge_reduction_edge_ids.

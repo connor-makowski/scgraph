@@ -4,9 +4,6 @@ for one metric or for several. This module is internal.
 `scgraph/cpp/src/graph_reduction.hpp` explains the reduction, its arrays and the steps
 of a run, with an example. Read it first.
 
-Both versions run the searches in the same order, take the labels in the same order and
-add the weights in the same order. So they give the same arrays, value for value.
-
 This version differs in three ways. It reads the edges as rows, one list of pairs for
 each node, the form in which the pure-Python `Graph` holds them. A search writes the
 edges of a row to a list of this row, so no sort is needed: the searches run in the
