@@ -1145,7 +1145,7 @@ class GeoGraphRouting:
         dominance_tolerance: float = 0.0,
         max_search_labels: int | None = 30_000_000,
         output_units: str = "km",
-        off_graph_circuity: float = 1,
+        off_graph_circuity: float | None = None,
         snap_to_node_modes: list[str] | None = None,
         output_coordinate_path: str = "list_of_lists",
         output_path: bool = False,
@@ -1203,9 +1203,9 @@ class GeoGraphRouting:
             - What: The units of `length`, as in `get_shortest_path`
             - Default: 'km'
         - `off_graph_circuity`
-            - Type: int | float
+            - Type: int | float | None
             - What: The multiplier of the length of the two off-graph legs in the totals, as in `get_shortest_path`
-            - Default: 1 (more specifically `self.default_off_graph_circuity`)
+            - Default: None, which takes `self.default_off_graph_circuity`
         - `snap_to_node_modes`
             - Type: list of str | None
             - What: The names of the node modes that the origin and the destination may snap to
