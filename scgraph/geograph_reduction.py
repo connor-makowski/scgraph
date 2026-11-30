@@ -128,7 +128,8 @@ logger = logging.getLogger("scgraph.geograph")
 class GeoGraphReduction:
     """The reduction of a `GeoGraph`."""
 
-    # The four attributes of the module docstring, before the first `reduce()`
+    # The four attributes that the module docstring describes, with their
+    # values before the first `reduce()`
     _reduce_arguments: tuple[int, str] | None = None
     _reduction: "GraphReduction | None" = None
     _reduction_metrics: Sequence[Metric] = ()
