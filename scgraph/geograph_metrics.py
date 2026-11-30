@@ -555,13 +555,13 @@ class GeoGraphMetrics:
         # first record of `_reduction_metrics`, and so on
         if metric_record.name == "length":
             return 0
-        for metric_id, reduction_metric in enumerate(
-            self._reduction_metrics, start=1
-        ):
-            if reduction_metric is metric_record:
-                return metric_id
-        raise ValueError(
-            f"{metric_record.name!r} is no metric of the reduction"
+        # `_read_reduction` ran first, so the record is in `_reduction_metrics`.
+        return 1 + next(
+            metric_id
+            for metric_id, reduction_metric in enumerate(
+                self._reduction_metrics
+            )
+            if reduction_metric is metric_record
         )
 
     def _drop_reduction(self) -> None:

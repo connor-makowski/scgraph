@@ -1249,16 +1249,14 @@ class GeoGraphRouting:
                     )
                     raise error
                 # The bound in the units of `metric_totals`. Each path also has
-                # two off-graph legs, which weigh at least the shortest legs of
-                # the query: with turn restrictions, the legs of every pair of
-                # an origin node and a destination node are compared.
+                # two off-graph legs. The nodes of one junction share one point,
+                # so every pair of an origin node and a destination node gives
+                # the same legs.
                 first_metric = self._read_metric(metrics[0])
-                off_graph_km = off_graph_circuity * min(
-                    self._get_off_graph_km(
-                        [origin_id, destination_id], origin, destination
-                    )
-                    for origin_id in origin_node_ids
-                    for destination_id in destination_node_ids
+                off_graph_km = off_graph_circuity * self._get_off_graph_km(
+                    [origin_node_ids[0], destination_node_ids[0]],
+                    origin,
+                    destination,
                 )
                 bound = first_metric.convert_total(
                     first_key_at_stop
