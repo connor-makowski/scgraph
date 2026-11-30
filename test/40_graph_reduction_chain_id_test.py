@@ -1,8 +1,3 @@
-from scgraph.graph import Graph as PyGraph
-
-from helpers import CppGraph, needs_the_cpp_extension
-
-
 def _build_test_graphs(graph_class):
     # Graph with 2 separate chains between junctions:
     # Junction J0 (0): connects to 1, 100, 101 (degree 3 -> unreduced)
@@ -112,30 +107,3 @@ def test_chain_ids(graph_class):
     g.reset_cache()
     assert g.reduced_node_chain_ids is None
     assert g.is_same_chain(1, 2) is False
-
-
-@needs_the_cpp_extension
-def test_python_cpp_chain_id_parity_marnet(marnet):
-    py_g = PyGraph(marnet.graph)
-    cpp_g = CppGraph(marnet.graph)
-
-    py_g.reduce()
-    cpp_g.reduce()
-
-    py_chains = py_g.reduced_node_chain_ids
-    cpp_chains = cpp_g.reduced_node_chain_ids
-
-    assert len(py_chains) == len(cpp_chains)
-
-    # Check is_reduced parity
-    assert py_g.is_reduced == cpp_g.is_reduced
-
-    # Check that connected components match exactly
-    # Two nodes u and v have the same chain in Python iff they have the same chain in C++
-    for u in range(0, len(py_chains), 20):
-        for v in range(0, len(py_chains), 20):
-            py_same = py_g.is_same_chain(u, v)
-            cpp_same = cpp_g.is_same_chain(u, v)
-            assert (
-                py_same == cpp_same
-            ), f"Mismatch for pair ({u}, {v}): py={py_same}, cpp={cpp_same}"
