@@ -314,13 +314,16 @@ class GridGraph:
         ####################
         # Convert the graph matrix into the very efficient graph format as specified by the scgraph library
         ####################
+        # A search visits the edges of a cell in this order, which decides a tie
+        # between two paths. The reverse of conn_data gives the paths of release
+        # 3.6.0 with the C++ extension on most grids.
         graph = []
         for x_data in graph_matrix:
             for connection_dict in x_data:
                 graph.append(
                     {
                         x + y * self.x_size: dist
-                        for (x, y), dist in connection_dict.items()
+                        for (x, y), dist in reversed(connection_dict.items())
                     }
                 )
 
