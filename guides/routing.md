@@ -178,7 +178,7 @@ Pass `reduce_iterations=0` to a loader to load the network with no reduction. Us
 
 Call `reduce()` yourself on a geograph that you create with `GeoGraph(...)`: it is not reduced. An edit of a geograph, such as `add_edge`, drops its reduction, and the next query builds it again. Before a loop that alternates edits and queries on a large network, call `reduce(iterations=0)`, and call `reduce()` after the loop.
 
-`reduce()` repeats its passes until a pass reduces nothing. Pass `iterations=1` for a single pass. One reduction serves every metric of the geograph, and the first query that needs it builds it. So create your metrics before the first query, or call `reduce(lazy=False)` after you create them. `reduce(lazy=False)` builds the reduction at the call, for example at the start of a server. A metric that you create after a build makes the next query build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
+`reduce()` repeats its passes until a pass reduces nothing. Pass `iterations=1` for a single pass. One reduction serves every metric of the geograph, and the first query that needs it builds it. `reduce()` builds the reduction at the call, for example at the start of a server. Pass `lazy=True` to build it at the first query instead, as the loaders do. For a loaded network, create your metrics before the first query. After `reduce()`, a metric that you create makes the next query build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
 
 A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` chooses it:
 
@@ -276,7 +276,7 @@ Each conversion uses 1 mile = 1.609344 km and 1 foot = 0.3048 m.
 
 scgraph prints nothing. It reports through the `logging` module of Python, on the logger `scgraph`.
 
-Show the INFO messages to see the progress of a long call. Four calls can be long: the first load of a released network, `build_geograph`, `load_from_geojson` and `get_multi_path_geojson`. A download then logs its progress at each tenth of its size. A build of the reduction also logs one line, with its duration. The first query after a load builds the reduction, and the first query after a change of the metrics builds it again:
+Show the INFO messages to see the progress of a long call. Four calls can be long: the first load of a released network, `build_geograph`, `load_from_geojson` and `get_multi_path_geojson`. A download then logs its progress at each tenth of its size. A build of the reduction also logs one line, with its duration. The first query after a load or after `reduce(lazy=True)` builds the reduction, and the first query after a change of the metrics builds it again:
 
 ```py
 import logging
@@ -311,7 +311,7 @@ world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude
 | `read the network file` | `file`, `mapped`, `nodes`, `edges`, `duration_ms` |
 | `convert the built-in network` | `name`, `duration_ms` |
 | `build the snapping index` | `nodes`, `node_mode` (the name of the node mode, only for the index of one node mode), `sorted_for_the_index`, `duration_ms` |
-| `reduce the graph` (at INFO, at the first query after `reduce()` or after an edit) | `iterations`, `reduction_rule`, `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
+| `reduce the graph` (at INFO, at `reduce()`, or at the first query after a load, after `reduce(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
 | `build the reduction again` (at INFO, at the first query after a change of the metrics) | `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
 | `build the graph of the kept nodes` (at the first `get_pareto_paths` after a build of the reduction) | `nodes`, `kept_nodes`, `parallel_edge_nodes`, `kept_node_graph_edges`, `duration_ms` |
 | `find the shortest path` | `algorithm`, `distance_units`, `origin_snap_distance`, `destination_snap_distance`, `node_scans` |

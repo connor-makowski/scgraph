@@ -597,7 +597,7 @@ def _load_network(
         # A cache that can't be written: the .graphjson is read at every load, its
         # nodes ordered as the file would have them
         geograph = renumber_in_hilbert_order(geograph)
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         if len(geograph.nodes):  # as load_from_scgraph
             geograph.snap_index  # noqa: B018 (reading it builds the index)
         return geograph

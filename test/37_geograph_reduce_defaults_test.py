@@ -72,11 +72,11 @@ def test_the_first_query_after_a_load_builds_the_reduction_once_for_every_metric
     assert _read_builds_of_the_reduction(caplog) == [("reduce the graph", 3)]
 
 
-def test_reduce_with_lazy_false_builds_the_reduction_at_the_call(caplog):
+def test_reduce_builds_the_reduction_at_the_call_by_default(caplog):
     marnet = GeoGraph.load_geograph("marnet")
     marnet.create_metric("hours", weight_per_km=1 / 30)
     with caplog.at_level(logging.INFO, logger="scgraph"):
-        marnet.reduce(lazy=False)
+        marnet.reduce()
         builds_of_the_call = _read_builds_of_the_reduction(caplog)
         marnet.get_shortest_path(SHANGHAI, SAVANNAH, metric="hours")
 

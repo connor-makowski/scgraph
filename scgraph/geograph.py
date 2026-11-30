@@ -455,20 +455,20 @@ class GeoGraph(
         iterations: int = -1,
         reduction_rule: str = "edge_difference",
         *,
-        lazy: bool = True,
+        lazy: bool = False,
     ) -> None:
         """
         Function:
 
         - Reduce the graph: hide the nodes that `reduction_rule` marks, and join the nodes left by the shortest routes through the reduced nodes.
-        - By default (`lazy=True`), the call builds nothing. The first query that needs the reduction builds it: `get_shortest_path`, `distance_matrix`, `get_path_weight`, `get_pareto_paths` or `get_graph_object`. Until then, `graph_object.reduced_graph` is None, and a search called on `graph_object` itself runs on the graph that is not reduced.
-        - With `lazy=False`, the call builds the reduction now, and the graph of each metric (see `get_graph_object`). A server can pay this cost at its start, and an error of the build then comes from this call.
-        - Every loader calls `reduce()` by default (`reduce_iterations=-1`). A second call with the same arguments keeps the reduction.
+        - By default (`lazy=False`), the call builds the reduction now, and the graph of each metric (see `get_graph_object`). A server can pay this cost at its start, and an error of the build then comes from this call.
+        - With `lazy=True`, the call builds nothing. The first query that needs the reduction builds it: `get_shortest_path`, `distance_matrix`, `get_path_weight`, `get_pareto_paths` or `get_graph_object`. Until then, `graph_object.reduced_graph` is None, and a search called on `graph_object` itself runs on the graph that is not reduced.
+        - Every loader calls `reduce(lazy=True)` by default (`reduce_iterations=-1`), so a load stays fast. A second call with the same arguments keeps the reduction.
         - One reduction serves `length` and every other metric: the graph of each metric reads it (see `get_graph_object`). With other metrics, the reduction keeps several routes between two nodes: each route that no other route dominates. A route dominates another one when it is not above it in any metric. So this reduction takes more time and memory than a reduction for `length` alone, and less than one reduction for each metric.
-        - Create the metrics before the first query, or call `reduce(lazy=False)` after you create them. A metric that is created, created again or removed after a build makes the next query build the reduction again, with the same reduced nodes. A new metric made with `weighted_sum_of` needs no new reduction, unless it has `edge_weights` or a metric that it names was created again or removed.
+        - On a loaded geograph, create the metrics before the first query. A metric that is created, created again or removed after a build makes the next query build the reduction again, with the same reduced nodes. A new metric made with `weighted_sum_of` needs no new reduction, unless it has `edge_weights` or a metric that it names was created again or removed.
         - An edit of the network (`add_edge`, `add_coord_node`, `remove_node`, a merge) drops the reduction, and so does `graph_object.reset_cache()`. The next query that needs the reduction runs the reduction rule again, then builds the reduction. In a loop that alternates edits and queries on a large network, each query then builds the reduction again. Call `reduce(iterations=0)` before such a loop, and `reduce()` after it.
         - After a call of `graph_object.reduce()`, the next query builds the reduction of the geograph from the reduced nodes of that call.
-        - With metrics other than `length`, a negative length raises a ValueError: a reduction for several metrics needs weights that are not negative. The build raises it, at the first query or at `reduce(lazy=False)`. After a build that fails, the geograph is no longer reduced.
+        - With metrics other than `length`, a negative length raises a ValueError: a reduction for several metrics needs weights that are not negative. The build raises it, at the first query of a lazy reduction, or at `reduce()`. After a build that fails, the geograph is no longer reduced.
         - A build of the reduction empties the caches of `graph_object` and of the graph of each metric: their shortest path trees and their hierarchies are built again, with their default arguments, at the next query that needs them.
 
         Optional Arguments:
@@ -483,8 +483,8 @@ class GeoGraph(
             - Default: "edge_difference"
         - `lazy`:
             - Type: bool
-            - What: If True, the first query that needs the reduction builds it. If False, the call builds it now.
-            - Default: True
+            - What: If True, the first query that needs the reduction builds it, as the loaders do. If False, the call builds it now.
+            - Default: False
 
         Returns:
 
@@ -493,7 +493,7 @@ class GeoGraph(
         Raises:
 
         - `TypeError`: `iterations` is not an integer, or `reduction_rule` is not a string
-        - `ValueError`: An argument is wrong (see `Graph.reduce`). With `lazy=False`, a length is negative and the geograph has other metrics
+        - `ValueError`: An argument is wrong (see `Graph.reduce`). A length is negative and the geograph has other metrics, unless `lazy=True`
         """
         # The function of the reduction rule raises the errors of
         # `Graph.reduce` for a wrong argument

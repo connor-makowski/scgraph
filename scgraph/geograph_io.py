@@ -511,7 +511,7 @@ class GeoGraphIO:
                 intermediate_nodes=shapes if load_intermediate_nodes else None,
                 coordinate_dtype=get_coordinate_dtype_for_precision(precision),
             )
-            geograph.reduce(reduce_iterations)
+            geograph.reduce(reduce_iterations, lazy=True)
             return geograph
         data = parse_geojson(
             filename_in=filename,
@@ -528,7 +528,7 @@ class GeoGraphIO:
                 coordinate_dtype=get_coordinate_dtype_for_precision(precision),
             )
         )
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         return geograph
 
     @staticmethod
@@ -762,7 +762,7 @@ class GeoGraphIO:
                 else None
             ),
         )
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         return geograph
 
     @staticmethod
@@ -834,7 +834,7 @@ class GeoGraphIO:
             # Files saved by scgraph 3.0 to 3.6 repeat each edge's two nodes in its shape
             _keep_interior_points(data["intermediate_nodes"], data["nodes"])
         geograph = GeoGraph(**data)
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         return geograph
 
     @staticmethod
@@ -992,7 +992,7 @@ class GeoGraphIO:
         }
         geograph.scgraph_file = filename
         geograph._length_description = metadata["metrics"][0].get("description")
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         # Every route snaps its points (node ids depend on how the file was sorted): the
         # index is built now, not at the first query (an empty network has none)
         if len(geograph.nodes):
@@ -1232,7 +1232,7 @@ class GeoGraphIO:
         # The list of dicts itself, as for a geograph built from a list
         geograph.graph = graph
         geograph.default_metric = weight_key
-        geograph.reduce(reduce_iterations)
+        geograph.reduce(reduce_iterations, lazy=True)
         return geograph
 
     # Misc IO Methods

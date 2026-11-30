@@ -52,7 +52,7 @@ third in the three metrics, and neither of the first two dominates the other. Th
 How a run goes.
 1. `reduce()` checks its arguments and records the reduction rule and the iterations. It
    builds nothing: a user who loads a network and then creates three metrics pays one build.
-   `reduce(lazy=False)` asks for the graph of each metric at once, which runs the steps below.
+   `reduce()` asks for the graph of each metric at once, which runs the steps below.
 2. Every query gets its graph from `get_graph_object`, which first calls `_read_reduction`.
    The reduction fits while `graph_object` reads `_reduction` and the metrics of the
    reduction are the records of `_reduction_metrics`. Otherwise `_read_reduction` builds it.
@@ -507,7 +507,7 @@ class GeoGraphMetrics:
 
         - Get the `Graph` that a search by a metric runs on: the edges of the geograph, with the weights of the metric. A search called on it returns the total of the metric under the key `length`
         - For `length`, it is `graph_object`. For another metric, the graph is built at the first call and kept until the metric is created again or removed
-        - On a reduced geograph (see `reduce`), the graph reads the reduction of the geograph. The first call after `reduce()` builds the reduction for the metrics of the geograph. When a metric was created, created again or removed since the build, the call builds the reduction again. A build takes about the time of `reduce(lazy=False)` with these metrics.
+        - On a reduced geograph (see `reduce`), the graph reads the reduction of the geograph. The first call after `reduce(lazy=True)` builds the reduction for the metrics of the geograph. When a metric was created, created again or removed since the build, the call builds the reduction again. A build takes about the time of `reduce()` with these metrics.
         - The graph of a metric is also replaced when the reduction is built again or dropped: at `reduce`, at an edit, at `graph_object.reset_cache()`, and when another metric changes. A graph that the caller kept still reads the replaced reduction and keeps it in memory: call `get_graph_object` again after such a change. A new metric made with `weighted_sum_of` needs no new reduction, unless it has `edge_weights` or a metric that it names was created again or removed
         - Example: `geograph.get_graph_object("hours").dijkstra(origin_id=0, destination_id=2)`
 
