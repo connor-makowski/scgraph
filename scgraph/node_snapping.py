@@ -80,6 +80,13 @@ THE NODES THAT A QUERY POINT JOINS
 to each: the closest node, the closest node of each quadrant, or every node in a box.
 With turn restrictions, a junction has several nodes at one point, and the point joins
 each of them. The distance is in the units of the geograph, times a circuity.
+
+In the geograph above, the point `[0, 0.45]` joins the node 0 when the rule is
+'closest'. Its distance is 50.04 km with a circuity of 1, and 200.15 km with a circuity
+of 4 (two decimals shown):
+
+    get_connected_node_distances(geograph, [0, 0.45], "closest", 4, 5, index)
+        gives {0: 200.15}
 """
 
 import logging
