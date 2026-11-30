@@ -4,7 +4,8 @@
 path from its predecessors, validates a graph and keeps the cache of shortest path
 trees. `GraphModifiers` adds and removes nodes and edges (`add_node`, `add_edge`,
 `remove_node`, `remove_edge`). `normalize_node_input` turns an origin or a destination
-into a dict of node ids and distances.
+into a dict of node ids and distances. `check_node_id`, `check_number` and
+`check_node_input` check a node id, a number and an origin or a destination.
 """
 
 import threading
@@ -24,30 +25,55 @@ _last_search_in_thread = threading.local()
 def normalize_node_input(
     node_input: int | set[int] | dict[int, int | float],
 ) -> dict[int, float]:
-    if isinstance(node_input, int):
-        return {node_input: 0.0}
-    elif isinstance(node_input, set):
-        return {oid: 0.0 for oid in node_input}
+    if isinstance(node_input, set):
+        return {operator.index(oid): 0.0 for oid in node_input}
     elif isinstance(node_input, dict):
-        return {oid: float(dist) for oid, dist in node_input.items()}
-    raise ValueError(
-        "node_input must be an int, set of ints, or dict mapping int to float"
-    )
+        return {
+            operator.index(oid): float(dist) for oid, dist in node_input.items()
+        }
+    return {operator.index(node_input): 0.0}
 
 
-def check_node_id(node_id: int, node_count: int, name: str) -> None:
+def check_node_id(node_id: int, node_count: int, name: str) -> int:
     """Check that a node id is the id of a node of a graph.
 
     Args:
-        node_id: The node id to check.
+        node_id: The node id to check: an `int`, or an integer with `__index__`
+            such as a numpy integer.
         node_count: The number of nodes of the graph.
         name: The name of the node in the message, such as "Origin node".
 
+    Returns:
+        `node_id` as an `int`.
+
     Raises:
+        TypeError: `node_id` is not an integer.
         ValueError: `node_id` is negative, or not below `node_count`.
     """
+    try:
+        node_id = operator.index(node_id)
+    except TypeError:
+        raise TypeError(f"{name} ({node_id!r}) is not an integer") from None
     if not 0 <= node_id < node_count:
         raise ValueError(f"{name} ({node_id}) is not in this graph")
+    return node_id
+
+
+def check_number(value: object, name: str) -> None:
+    """Check that a value is a number that is not NaN.
+
+    Args:
+        value: The value to check.
+        name: The name of the value in the message, such as "distance".
+
+    Raises:
+        TypeError: `value` is not a real number.
+        ValueError: `value` is NaN.
+    """
+    if not isinstance(value, numbers.Real):
+        raise TypeError(f"{name} must be a number, not {value!r}")
+    if math.isnan(value):
+        raise ValueError(f"{name} must not be NaN")
 
 
 def check_node_input(node_input: object, node_count: int, name: str) -> None:
@@ -61,41 +87,28 @@ def check_node_input(node_input: object, node_count: int, name: str) -> None:
 
     Raises:
         TypeError: `node_input`, a node id or a distance has a wrong type.
-            The C++ extension raises `TypeError` for the same arguments.
+            The C++ extension takes a `frozenset` as a set: pure Python raises
+            `TypeError`.
         ValueError: A node id is not in the graph, the set or the dict is
             empty, or a distance is negative or NaN.
     """
-
-    def _validate_node_id(node_id):
-        if not isinstance(node_id, int):
-            raise TypeError(f"{name} node ({node_id!r}) is not an integer")
-        check_node_id(node_id, node_count, f"{name} node")
-
-    if isinstance(node_input, int):
-        _validate_node_id(node_input)
-    elif isinstance(node_input, set):
+    if isinstance(node_input, set):
         if len(node_input) == 0:
             raise ValueError(f"{name} set cannot be empty")
         for oid in node_input:
-            _validate_node_id(oid)
+            check_node_id(oid, node_count, f"{name} node")
     elif isinstance(node_input, dict):
         if len(node_input) == 0:
             raise ValueError(f"{name} dictionary cannot be empty")
         for oid, dist in node_input.items():
-            _validate_node_id(oid)
-            if not isinstance(dist, numbers.Real):
-                raise TypeError(
-                    f"{name} distance for node ({oid}) must be a number, not {dist!r}"
-                )
-            # A NaN distance fails this test too.
-            if not dist >= 0:
+            check_node_id(oid, node_count, f"{name} node")
+            check_number(dist, f"{name} distance for node ({oid})")
+            if dist < 0:
                 raise ValueError(
                     f"{name} distance for node ({oid}) must be a non-negative number"
                 )
     else:
-        raise TypeError(
-            f"{name} must be an integer, a set of integers, or a dict mapping node integers to distances"
-        )
+        check_node_id(node_input, node_count, f"{name} node")
 
 
 class GraphUtils:
@@ -387,33 +400,17 @@ class GraphUtils:
                 raise TypeError(
                     f"Your graph must be a list of dictionaries but the value for origin {origin_id} is not a dictionary"
                 )
-            destinations = list(origin_dict.keys())
-            lengths = list(origin_dict.values())
-            # A value of the wrong type raises TypeError, as the C++
-            # extension does. A value out of range raises ValueError.
-            if not all(
-                [
-                    (isinstance(i, int) and i >= 0 and i < len_graph)
-                    for i in destinations
-                ]
-            ):
-                if all([isinstance(i, int) for i in destinations]):
-                    raise ValueError(
-                        f"Destination ids must be existing indexes, but graph[{origin_id}] has a destination id that is not in the graph"
-                    )
-                raise TypeError(
-                    f"Destination ids must be non-negative integers and equivalent to an existing index, but graph[{origin_id}] has an error in the destination ids"
+            for destination_id, distance in origin_dict.items():
+                check_node_id(
+                    destination_id,
+                    len_graph,
+                    f"Destination node of graph[{origin_id}]",
                 )
-            if not all(
-                [(isinstance(i, (int, float)) and i >= 0) for i in lengths]
-            ):
-                if all([isinstance(i, (int, float)) for i in lengths]):
+                check_number(distance, f"Distance of graph[{origin_id}]")
+                if distance < 0:
                     raise ValueError(
-                        f"Distances must be non-negative, but graph[{origin_id}] contains a negative or NaN distance"
+                        f"Distances must be non-negative, but graph[{origin_id}] contains a negative distance"
                     )
-                raise TypeError(
-                    f"Distances must be integers or floats, but graph[{origin_id}] contains a non-integer or non-float distance"
-                )
 
         if check_symmetry:
             if not self._symmetric_check():
@@ -491,8 +488,7 @@ class GraphUtils:
 
         - ValueError if `idx` is not the id of a node of the graph
         """
-        check_node_id(idx, len(self._graph), "Node")
-        return self._graph[idx]
+        return self._graph[check_node_id(idx, len(self._graph), "Node")]
 
 
 class GraphModifiers:
@@ -585,22 +581,11 @@ class GraphModifiers:
         - `TypeError`: A node id is not an integer, or the distance is not a number
         - `ValueError`: The origin id or the destination id is not in the graph, or the distance is NaN
         """
-        try:
-            origin_id = operator.index(origin_id)
-            destination_id = operator.index(destination_id)
-        except TypeError:
-            raise TypeError(
-                f"Node ids must be integers, not {origin_id!r} and {destination_id!r}"
-            ) from None
-        if not hasattr(distance, "__float__"):
-            raise TypeError(f"distance must be a number, not {distance!r}")
-        if not isinstance(distance, (int, float)):
-            # A Decimal or a numpy number: the searches add floats to it
-            distance = float(distance)
-        check_node_id(origin_id, len(self._graph), "Origin node")
-        check_node_id(destination_id, len(self._graph), "Destination node")
-        if math.isnan(distance):
-            raise ValueError("distance must not be NaN")
+        origin_id = check_node_id(origin_id, len(self._graph), "Origin node")
+        destination_id = check_node_id(
+            destination_id, len(self._graph), "Destination node"
+        )
+        check_number(distance, "distance")
         if origin_id == destination_id:
             return
         self._graph[origin_id][destination_id] = distance
@@ -676,8 +661,10 @@ class GraphModifiers:
 
         - `ValueError`: The origin id or the destination id is not in the graph
         """
-        check_node_id(origin_id, len(self._graph), "Origin node")
-        check_node_id(destination_id, len(self._graph), "Destination node")
+        origin_id = check_node_id(origin_id, len(self._graph), "Origin node")
+        destination_id = check_node_id(
+            destination_id, len(self._graph), "Destination node"
+        )
         reverse_weight = (
             self._graph[destination_id].pop(origin_id, None)
             if symmetric

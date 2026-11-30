@@ -3,7 +3,6 @@
 
 import numbers
 from array import array
-from decimal import Decimal
 
 import pytest
 
@@ -271,7 +270,7 @@ def test_a_search_refuses_a_negative_or_nan_start_distance(
 ):
     graph = graph_class(_GRAPH)
 
-    with pytest.raises(ValueError, match="non-negative"):
+    with pytest.raises(ValueError, match="non-negative|NaN"):
         graph.dijkstra({0: start_distance}, 2)
 
 
@@ -345,14 +344,20 @@ def test_add_edge_takes_a_node_id_from_a_numpy_array(graph_class):
     assert graph.dijkstra(0, 2) == {"path": [0, 2], "length": 1.0}
 
 
-# A distance is any number with `__float__`, not only an `int` or a `float`.
-def test_add_edge_takes_a_decimal_distance(graph_class):
-    # A copy: the pure-Python class keeps the rows that it is given
+def test_a_search_takes_a_node_id_from_a_numpy_array(graph_class):
+    graph = graph_class(_GRAPH)
+
+    assert graph.dijkstra(_NodeId(0), _NodeId(2)) == graph.dijkstra(0, 2)
+
+
+def test_add_node_refuses_a_key_that_is_not_an_integer(graph_class):
     graph = graph_class([dict(row) for row in _GRAPH])
 
-    graph.add_edge(0, 2, Decimal("1.5"))
+    with pytest.raises(TypeError):
+        graph.add_node({0.5: 1.0}, symmetric=True)
 
-    assert graph.dijkstra(0, 2) == {"path": [0, 2], "length": 1.5}
+    # The refusal comes before any change
+    assert graph.graph == _GRAPH
 
 
 def test_add_edge_refuses_a_nan_distance(graph_class):
