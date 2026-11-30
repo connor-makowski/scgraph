@@ -110,7 +110,7 @@ from collections.abc import Sequence
 
 from scgraph import network_assembly, network_file, pipelines
 from scgraph.coordinates import encode_coordinate
-from scgraph.geograph_networks import get_released_file_name
+from scgraph.geograph_cache import get_released_file_name
 from scgraph.node_modes import build_node_mode_ids, list_node_mode_names
 from scgraph.pipelines.steps.step4_validation_cases import (
     RULES,

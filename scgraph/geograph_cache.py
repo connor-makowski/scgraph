@@ -41,6 +41,18 @@ _CACHEDIR_TAG = (
 )
 
 
+def get_released_file_name(name: str, has_shapes: bool) -> str:
+    """Return the name of a file of a network release. A network release publishes
+    each network as two files: `europe.scgraph`, and `europe.no_shapes.scgraph`
+    without the shapes of the edges.
+
+    Args:
+        name: The name of the network, such as `europe`.
+        has_shapes: False for the file without the shapes of the edges.
+    """
+    return f"{name}.scgraph" if has_shapes else f"{name}.no_shapes.scgraph"
+
+
 def check_region(region: str) -> None:
     """Refuse a region that is not a safe part of a path in the folder `networks/`.
 

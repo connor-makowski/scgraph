@@ -11,13 +11,13 @@ Each method holds its own code. The module also holds these:
   lists them, with what the network release says of each one;
 - `BUILDABLE_NETWORKS`, the names of the networks that scgraph can build. Its public
   name is `scgraph.pipelines.BUILDABLE_NETWORKS`;
-- `get_released_file_name`, which gives the name of a file of a network release;
 - `fetch_released_file`, which downloads the file of a released network into the
   cache directory;
 - `_load_network`, which loads a network of `load_geograph` at once. A lazy geograph
   calls it at its first use.
 
-`scgraph.geograph_cache` gives the layout of the cache directory.
+`scgraph.geograph_cache` gives the layout of the cache directory, and the name of a
+file of a released network.
 """
 
 import gzip
@@ -43,6 +43,7 @@ from scgraph.geograph_cache import (
     WORK_FOLDER,
     check_region,
     find_cached_file,
+    get_released_file_name,
 )
 from scgraph import built_in_geographs
 from scgraph import network_release as pinned_network_release
@@ -60,14 +61,8 @@ _geograph_logger = logging.getLogger("scgraph.geograph")
 
 
 # The names of the released networks: the networks of the network release that
-# `network_release` pins. load_geograph downloads them as network files. Each network
-# has two files: `network_release` lists the file without shapes under the name of
-# the network followed by `.no_shapes`.
-RELEASED_GEOGRAPHS = tuple(
-    name
-    for name in pinned_network_release.CONTENT_SHA256
-    if not name.endswith(".no_shapes")
-)
+# `network_release` pins. load_geograph downloads them as network files.
+RELEASED_GEOGRAPHS = tuple(pinned_network_release.NETWORKS)
 # The names of the networks that scgraph builds: one module of `scgraph.pipelines` for
 # each.
 BUILDABLE_NETWORKS = (
@@ -76,18 +71,6 @@ BUILDABLE_NETWORKS = (
     "osm_world_multimodal",
 )
 _RELEASE_URL = "https://github.com/connor-makowski/scgraph/releases/download"
-
-
-def get_released_file_name(name: str, has_shapes: bool) -> str:
-    """Return the name of a file of a network release. A network release publishes
-    each network as two files: `europe.scgraph`, and `europe.no_shapes.scgraph`
-    without the shapes of the edges.
-
-    Args:
-        name: The name of the network, such as `europe`.
-        has_shapes: False for the file without the shapes of the edges.
-    """
-    return f"{name}.scgraph" if has_shapes else f"{name}.no_shapes.scgraph"
 
 
 def fetch_released_file(
