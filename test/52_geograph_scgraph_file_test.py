@@ -1282,7 +1282,7 @@ def test_loading_some_modes_keeps_the_dtype_of_the_coordinates(
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, coordinate_typecode)
 
-    roads = GeoGraph.load_from_scgraph(path, node_modes="road")
+    roads = GeoGraph.load_from_scgraph(path, node_modes=["road"])
 
     assert roads.coordinate_dtype == coordinate_dtype
 
