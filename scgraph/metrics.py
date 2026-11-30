@@ -101,7 +101,7 @@ class Metric:
     # `create_metric` made with `weighted_sum_of` and without `edge_weights`.
     # A sum stops being a plain sum when a metric that it names is created
     # again or removed, because the sum keeps its weights: this field is then
-    # None, as for every other metric (`scgraph/geograph_metrics.py`).
+    # None, as for every other metric (`scgraph/geograph_reduction.py`).
     plain_sum_of: dict[str, float] | None = None
 
     def get_info(self) -> dict:

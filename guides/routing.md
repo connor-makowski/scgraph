@@ -285,7 +285,7 @@ logging.basicConfig()  # send log messages to the console
 logging.getLogger("scgraph").setLevel(logging.INFO)
 world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
-# INFO:scgraph.geograph_metrics:reduce the graph: {'iterations': -1, 'reduction_rule': 'edge_difference', 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'edge_difference', 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
 ```
 
 Show the DEBUG messages to see how much work a load or a query did. Each step then logs one line:
@@ -296,7 +296,7 @@ world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
 # DEBUG:scgraph.geograph:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}
 # DEBUG:scgraph.geograph:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}
-# INFO:scgraph.geograph_metrics:reduce the graph: {'iterations': -1, 'reduction_rule': 'edge_difference', 'metrics': 1, ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'edge_difference', 'metrics': 1, ...}
 # DEBUG:scgraph.geograph:find the shortest path: {'algorithm': 'bidirectional_buckets', 'node_scans': ..., ...}
 ```
 
