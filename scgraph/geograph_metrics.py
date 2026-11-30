@@ -361,7 +361,7 @@ class GeoGraphMetrics:
         )
         return weights, off_graph_weight_per_km
 
-    def remove_metric(self, metric: str) -> None:
+    def remove_metric(self, name: str) -> None:
         """
         Function:
 
@@ -370,16 +370,16 @@ class GeoGraphMetrics:
 
         Required Arguments:
 
-        - `metric`: The name of a metric of `metrics`, other than `length`; an unknown name raises a ValueError
+        - `name`: The name of a metric of `metrics`, other than `length`; an unknown name raises a ValueError
         """
-        self._read_metric(metric)
-        del self._metrics[metric]
+        self._read_metric(name)
+        del self._metrics[name]
         # A sum keeps its weights when a metric that it names is removed, so it
         # is no longer a plain sum
         for metric_record in self._metrics.values():
             if (
                 metric_record.plain_sum_of
-                and metric in metric_record.plain_sum_of
+                and name in metric_record.plain_sum_of
             ):
                 metric_record.plain_sum_of = None
 
