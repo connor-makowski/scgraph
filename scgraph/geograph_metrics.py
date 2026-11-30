@@ -19,7 +19,7 @@ without `edge_weights`, while each metric that it names keeps the weights that i
 sum was created. The record of a plain sum holds its coefficients in `plain_sum_of`. The
 other metrics are the "metrics of the reduction": the kernel gets their weights.
 
-How the data is stored. The geograph owns six attributes:
+How the data is stored. The geograph owns five attributes:
 - `_reduce_arguments`: the iterations and the reduction rule of the last `reduce()`. The next
   build runs this reduction rule. It is None before the first `reduce()`, and after
   `reduce(iterations=0)`.
@@ -637,9 +637,6 @@ class GeoGraphMetrics:
             # stays when `graph_object` reads no reduction.
             if metric_records or self.graph_object._reduction is not None:
                 self.graph_object.reset_cache()
-            node_first_edge_ids, edge_destination_node_ids, lengths = (
-                self._read_edge_arrays()
-            )
             try:
                 # With one metric, the graph already holds the edges and their
                 # weights in the form that the kernel reads, so no copy is made
@@ -648,6 +645,9 @@ class GeoGraphMetrics:
                         node_is_reduced
                     )
                 else:
+                    node_first_edge_ids, edge_destination_node_ids, lengths = (
+                        self._read_edge_arrays()
+                    )
                     reduction = build_graph_reduction(
                         node_first_edge_ids,
                         edge_destination_node_ids,

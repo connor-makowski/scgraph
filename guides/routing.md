@@ -295,8 +295,8 @@ logging.getLogger("scgraph").setLevel(logging.DEBUG)
 world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
 # DEBUG:scgraph.geograph:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}
-# INFO:scgraph.geograph_metrics:reduce the graph: {'iterations': -1, 'reduction_rule': 'edge_difference', 'metrics': 1, ...}
 # DEBUG:scgraph.geograph:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}
+# INFO:scgraph.geograph_metrics:reduce the graph: {'iterations': -1, 'reduction_rule': 'edge_difference', 'metrics': 1, ...}
 # DEBUG:scgraph.geograph:find the shortest path: {'algorithm': 'bidirectional_buckets', 'node_scans': ..., ...}
 ```
 
