@@ -191,10 +191,13 @@ def algorithm(
         wrapper._is_graph_algorithm = True
 
         if name is not None:
-            import scgraph.graph as _graph_mod
+            import scgraph
+            import scgraph.graph
 
-            if hasattr(_graph_mod, "Graph"):
-                setattr(_graph_mod.Graph, name, wrapper)
+            # With the C++ extension, `scgraph.Graph` is the C++ class, and the
+            # pure-Python class stays in `scgraph.graph`: both get the method.
+            for graph_class in {scgraph.graph.Graph, scgraph.Graph}:
+                setattr(graph_class, name, wrapper)
 
         return wrapper
 

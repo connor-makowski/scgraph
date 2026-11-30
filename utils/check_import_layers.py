@@ -69,6 +69,13 @@ ALLOWED = [
         "`GridGraph` extends the `Graph` that the package chooses: the C++ one when it is built.",
     ),
     (
+        "graph_reducer",
+        "",
+        "`@Graph.algorithm(name=...)` adds the method to the `Graph` that the "
+        "package exports: the C++ one when it is built. The import is inside the "
+        "decorator, which runs after the package is loaded.",
+    ),
+    (
         "geograph",
         "",
         "`GeoGraph` builds on the `Graph` that the package chooses, and raises its errors.",
