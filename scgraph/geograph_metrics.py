@@ -430,7 +430,7 @@ class GeoGraphMetrics:
         - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: its weight is 0 in both metrics, because the tiles give the sea floor under a ship. A geograph without classes reads the tiles for every edge
         - A bridge, a tunnel and a connector take their gain and loss from the elevations of their two end nodes only, rounded to the metre, because the ground under them means nothing. So their gain minus their loss is the difference of the stored elevations of their nodes. A connector is a straight line that a pipeline draws between a port or a terminal and a road or a railway (the class `road_connector` or `rail_connector`)
         - The call knows the bridges and the tunnels when `load_from_osm` built the geograph in this session. The option `elevation` of `osm_extract_ways` and the pipelines use this rule. A network file does not store the bridges and the tunnels, and an edit removes them too. So when a geograph loaded from a file has no elevations, a bridge gets the elevations of the ground under it, and a tunnel those of the ground above it
-        - A grid point without an elevation (a void) is skipped
+        - A grid point without an elevation (a void) is skipped. A grid point below 0 m reads 0 m: under water, the tiles give the bed of the sea, and a road beside the water must not dive to it. So the few roads below sea level, such as at the Dead Sea, read 0 m
         - Credit: the description of each metric (see `metric_table`) gives the credit lines of the tiles. Give them where you show a result
 
         Optional Arguments:
@@ -650,6 +650,22 @@ class GeoGraphMetrics:
                         max(0, end - start),
                         max(0, start - end),
                     )
+        # The largest value names its edge, so that a failed build of a network
+        # says where to look
+        worst_id = max(
+            range(edge_count),
+            key=lambda edge_id: max(gains[edge_id], losses[edge_id]),
+            default=None,
+        )
+        if worst_id is not None and max(gains[worst_id], losses[worst_id]) > (
+            elevation_tiles.MAX_METRES
+        ):
+            line = get_edge_line(worst_id)
+            raise ValueError(
+                f"The edge {worst_id}, from {line[0]} to {line[-1]}, climbs "
+                f"{gains[worst_id]:.1f} m and descends {losses[worst_id]:.1f} m: "
+                f"a network file stores {elevation_tiles.MAX_METRES} m at most"
+            )
         encode = elevation_tiles.encode_decimetres
         self._elevations = (encode(gains), encode(losses), node_elevations)
         return self._elevations

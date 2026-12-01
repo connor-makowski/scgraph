@@ -124,6 +124,16 @@ def test_a_void_grid_point_adds_no_climb(tmp_path):
     assert _metric_weights(road)[0, 1] == (0, 0)
 
 
+def test_a_road_beside_the_water_does_not_dive_to_the_sea_floor(tmp_path):
+    # Land at 10 m, and the bed of a fjord at -600 m in column 4, under the road
+    fjord = [[-600 if column == 4 else 10 for column in range(11)]] * 11
+    write_elevation_tile(tmp_path, "N00E000", fjord)
+    road = _two_way_road([0.5, 0.2], [0.5, 0.6])
+    road.create_elevation_metrics(cache_dir=tmp_path)
+    # The water reads sea level: the road dips from 10 m to 0 m and climbs back
+    assert _metric_weights(road)[0, 1] == (pytest.approx(10), pytest.approx(10))
+
+
 def test_a_sea_node_is_at_0_m_and_a_node_on_a_void_has_no_elevation(tmp_path):
     # Ground at 50 m, with a void at row 5 and column 3, under the first node
     ground_with_a_void = [[50] * 11 for _ in range(11)]
@@ -174,10 +184,12 @@ def test_a_ferry_or_a_sea_lane_climbs_nothing(tmp_path, edge_class, edge_mode):
 def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path):
     pytest.importorskip("osmium")
     write_elevation_tile(tmp_path, "N00E000", VALLEY)
-    # A primary road on a bridge, from 0.2 E to 0.8 E, over the valley. At its
-    # east end, a road goes north and a road goes south, on flat ground, and a
-    # driver from the bridge may not turn left. The load adds nodes at that
-    # junction, and edges from the bridge to these nodes.
+    # A primary road on a bridge, from 0.2 E to 0.8 E, with a point over the
+    # valley at 0.5 E: the load does not cut a bridge there, although the
+    # bridge is longer than 2 km. At its east end, a road goes north and a road
+    # goes south, on flat ground, and a driver from the bridge may not turn
+    # left. The load adds nodes at that junction, and edges from the bridge to
+    # these nodes.
     osm_file = tmp_path / "bridge.osm"
     osm_file.write_text(
         '<osm version="0.6">'
@@ -185,7 +197,8 @@ def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path):
         '<node id="2" version="1" lat="0.5" lon="0.8"/>'
         '<node id="3" version="1" lat="0.8" lon="0.8"/>'
         '<node id="4" version="1" lat="0.2" lon="0.8"/>'
-        '<way id="1" version="1"><nd ref="1"/><nd ref="2"/>'
+        '<node id="5" version="1" lat="0.5" lon="0.5"/>'
+        '<way id="1" version="1"><nd ref="1"/><nd ref="5"/><nd ref="2"/>'
         '<tag k="highway" v="primary"/><tag k="bridge" v="yes"/></way>'
         '<way id="2" version="1"><nd ref="2"/><nd ref="3"/>'
         '<tag k="highway" v="primary"/></way>'

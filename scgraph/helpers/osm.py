@@ -799,8 +799,12 @@ def build_way_pieces(
                 ferries[mode].append((class_id, flag, direction, vertices))
                 continue
             vertex_points = dict(vertices)
+            # A bridge or a tunnel is cut only where it meets another way. A node
+            # inside a tunnel would read the mountain above it, and the elevation
+            # of a bridge or a tunnel comes from its two ends.
+            cut_km = math.inf if flag else max_km_between_nodes
             for origin_id, destination_id, km, _, shape in cut_polylines(
-                (direction, vertices), junctions[mode], max_km_between_nodes
+                (direction, vertices), junctions[mode], cut_km
             ):
                 ends = vertex_points[origin_id], vertex_points[destination_id]
                 pieces[mode].append(
