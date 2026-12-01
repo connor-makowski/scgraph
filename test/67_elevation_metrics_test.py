@@ -105,6 +105,20 @@ def test_an_edge_across_a_tile_border_gets_the_climb_of_both_tiles(
     assert _metric_weights(road)[0, 1] == (pytest.approx(60), pytest.approx(0))
 
 
+def test_a_road_to_the_meridian_180_climbs_what_its_reverse_descends(tmp_path):
+    # The ground rises 10 m for each grid point to the east, to 100 m on the
+    # meridian 180. The road goes from 179.8 E to 180 E, in the tile N00E179.
+    write_elevation_tile(
+        tmp_path, "N00E179", [[10 * column for column in range(11)]] * 11
+    )
+    road = _two_way_road([0.5, 179.8], [0.5, 180.0])
+    road.create_elevation_metrics(cache_dir=tmp_path)
+    assert _metric_weights(road) == {
+        (0, 1): (pytest.approx(20), pytest.approx(0)),
+        (1, 0): (pytest.approx(0), pytest.approx(20)),
+    }
+
+
 def test_create_elevation_metrics_offline_without_the_tile_raises(
     tmp_path, monkeypatch
 ):
