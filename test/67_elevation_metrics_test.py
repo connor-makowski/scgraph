@@ -15,6 +15,7 @@ import requests
 from helpers import write_elevation_tile
 
 from scgraph import GeoGraph
+from scgraph.helpers import elevation_tiles
 
 VOID = -32768
 # A valley at 0 m in the columns 4 to 6, and ground at 100 m elsewhere
@@ -288,6 +289,47 @@ def test_a_call_that_deletes_its_tiles_deletes_the_tiles_it_downloaded(
 
     assert _metric_weights(road)[0, 1] == (pytest.approx(30), pytest.approx(0))
     assert not (cache_dir / "elevation" / "skadi" / "N00E000.hgt.gz").exists()
+
+
+def test_a_call_that_deletes_its_tiles_holds_few_tiles_on_the_disk(
+    tmp_path, monkeypatch
+):
+    # 20 roads, one in each tile from `N00E000` to `N00E019`. The server answers
+    # with the tile rising to the east, and counts the tiles on the disk.
+    server = tmp_path / "server"
+    rising_to_the_east = [[10 * column for column in range(11)]] * 11
+    write_elevation_tile(server, "N00E000", rising_to_the_east)
+    tile = (server / "elevation" / "skadi" / "N00E000.hgt.gz").read_bytes()
+    folder = tmp_path / "cache" / "elevation" / "skadi"
+    tiles_on_the_disk = []
+
+    def answer(self, url, **_):
+        tiles_on_the_disk.append(len(list(folder.glob("*.hgt.gz"))))
+        return _TileAnswer(tile)
+
+    monkeypatch.setattr(requests.Session, "get", answer)
+    roads = GeoGraph(
+        graph=[{j + 1: 30} if j % 2 == 0 else {j - 1: 30} for j in range(40)],
+        nodes=[
+            [0.5, east + 0.2 + 0.3 * end]
+            for east in range(20)
+            for end in (0, 1)
+        ],
+    )
+
+    roads.create_elevation_metrics(
+        cache_dir=tmp_path / "cache", keep_tiles=False
+    )
+
+    # Each road climbs 30 m. The disk never held more than the tiles that wait
+    # for their read and the tile being read, and it holds none at the end.
+    weights = _metric_weights(roads).values()
+    assert {(round(gain), round(loss)) for gain, loss in weights} == {
+        (30, 0),
+        (0, 30),
+    }
+    assert max(tiles_on_the_disk) <= elevation_tiles.DOWNLOAD_THREADS + 1
+    assert list(folder.glob("*.hgt.gz")) == []
 
 
 def test_a_call_that_deletes_its_tiles_keeps_the_tiles_of_the_cache(tmp_path):

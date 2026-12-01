@@ -79,8 +79,9 @@ edge" has samples in two tiles or more.
    `SAMPLE_SPACING_M` metres between two of them.
    Put the edge in the group of the tile of each sample, and each node in the group
    of the tile of its point.
-2. Warn if the missing tiles are large, then download them.
-3. Read the tiles one after the other. For each edge of the group of a tile, read the
+2. Warn if the missing tiles are large. Threads then download the missing tiles,
+   `DOWNLOAD_THREADS` at a time, in the order of the reads of step 3.
+3. Read the tiles one after the other, each once it is on the disk. For each edge of the group of a tile, read the
    elevation of each sample in this tile. Add each rise between two samples to the
    elevation gain, and each fall to the elevation loss. A sample without an
    elevation is skipped. Each node of the group gets the elevation of its point.
@@ -121,12 +122,15 @@ WHY THE RESULT IS RIGHT
 """
 
 import gzip
+import itertools
 import logging
 import math
+import threading
 import os
 import sys
 from array import array
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from scgraph import files
@@ -140,6 +144,10 @@ TILE_FORMAT = "skadi"
 # In bytes: the largest tiles, of high mountains, such as `N27E086` (18.9 MB). A tile
 # of sea is about 1.2 MB. So the warning before a download gives an upper bound.
 LARGEST_TILE_BYTES = 19e6
+# The count of tiles downloaded at once. One download from S3 runs at a few MB/s, so
+# 8 fill the link of a GitHub runner. With keep_tiles=False, the disk then holds at
+# most 8 tiles that wait for their read: about 150 MB.
+DOWNLOAD_THREADS = 8
 # The value that a node without an elevation stores
 VOID = -32768
 # In metres: above this value, a grid point is a void too. The tiles of the United
@@ -253,20 +261,14 @@ def compute_elevation_changes(
         for tile in {*edge_groups, *node_groups}
     }
     missing = _check_missing_tiles(paths, folder)
-    session = files.create_retry_session()
-    if keep_tiles:
-        for tile in missing:
-            _download_tile(tile, paths[tile], session)
     # 3. Read each tile once. Sum the rises and falls of the edges of its group.
     gains = array("d", bytes(8 * edge_count))
     losses = array("d", bytes(8 * edge_count))
     node_elevations = array("h", bytes(2 * node_count))
     # By border edge: the elevation of each sample, or None before its tile
     kept_elevations = {}
-    for tile in sorted(paths):
+    for tile in _wait_for_tiles(sorted(paths), paths, missing, keep_tiles):
         is_downloaded_now = tile in missing and not keep_tiles
-        if is_downloaded_now:
-            _download_tile(tile, paths[tile], session)
         tile_grid = _read_tile(paths[tile])
         if is_downloaded_now:
             paths[tile].unlink()
@@ -377,6 +379,47 @@ def _check_missing_tiles(paths: dict, folder: Path) -> set[tuple[int, int]]:
             TILE_FORMAT,
         )
     return missing
+
+
+def _wait_for_tiles(
+    tiles: list[tuple[int, int]],
+    paths: dict,
+    missing: set[tuple[int, int]],
+    keep_tiles: bool,
+) -> Iterator[tuple[int, int]]:
+    """Yield the tiles in their order, each once it is on the disk. Threads download
+    the missing tiles ahead of the reads. With `keep_tiles` False, at most
+    `DOWNLOAD_THREADS` downloaded tiles wait for their read, and a call that stops
+    removes them."""
+    queue = iter([tile for tile in tiles if tile in missing])
+    sessions = threading.local()
+
+    def download(tile):
+        # A session is not safe across threads, so each thread has its own
+        if not hasattr(sessions, "session"):
+            sessions.session = files.create_retry_session()
+        _download_tile(tile, paths[tile], sessions.session)
+
+    downloads = {}
+    pool = ThreadPoolExecutor(DOWNLOAD_THREADS)
+
+    def start(count):
+        for tile in itertools.islice(queue, count):
+            downloads[tile] = pool.submit(download, tile)
+
+    try:
+        start(len(missing) if keep_tiles else DOWNLOAD_THREADS)
+        for tile in tiles:
+            if tile in downloads:
+                # A failed download raises its error here, before the read
+                downloads.pop(tile).result()
+                start(0 if keep_tiles else 1)
+            yield tile
+    finally:
+        pool.shutdown(cancel_futures=True)
+        for tile, done in downloads.items():
+            if not keep_tiles and done.done() and done.exception() is None:
+                paths[tile].unlink()
 
 
 def _download_tile(tile: tuple[int, int], path: Path, session) -> None:

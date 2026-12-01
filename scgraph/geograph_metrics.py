@@ -431,6 +431,7 @@ class GeoGraphMetrics:
         - A bridge, a tunnel and a connector take their gain and loss from the elevations of their two end nodes only, rounded to the metre, because the ground under them means nothing. So their gain minus their loss is the difference of the stored elevations of their nodes. A connector is a straight line that a pipeline draws between a port or a terminal and a road or a railway (the class `road_connector` or `rail_connector`)
         - The call knows the bridges and the tunnels when `load_from_osm` built the geograph in this session. The option `elevation` of `osm_extract_ways` and the pipelines use this rule. A network file does not store the bridges and the tunnels, and an edit removes them too. So when a geograph loaded from a file has no elevations, a bridge gets the elevations of the ground under it, and a tunnel those of the ground above it
         - A grid point without an elevation (a void) is skipped. A grid point below 0 m reads 0 m: under water, the tiles give the bed of the sea, and a road beside the water must not dive to it. So the few roads below sea level, such as at the Dead Sea, read 0 m
+        - In very steep terrain, such as a gorge of the Himalaya, a grid point can be wrong by hundreds of metres, and a few edges then climb more than the road does
         - Credit: the description of each metric (see `metric_table`) gives the credit lines of the tiles. Give them where you show a result
 
         Optional Arguments:
