@@ -114,10 +114,13 @@ def test_create_elevation_metrics_offline_without_the_tile_raises(
     assert road.metrics == ["length"]
 
 
-def test_a_void_grid_point_adds_no_climb(tmp_path):
+# The tiles mark a void with -32768, and the tiles of the United States also with
+# 32767
+@pytest.mark.parametrize("void", [VOID, 32767])
+def test_a_void_grid_point_adds_no_climb(tmp_path, void):
     # Flat ground at 50 m, with a void at row 5 and column 3, on the road
     flat_with_a_void = [[50] * 11 for _ in range(11)]
-    flat_with_a_void[5][3] = VOID
+    flat_with_a_void[5][3] = void
     write_elevation_tile(tmp_path, "N00E000", flat_with_a_void)
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
     road.create_elevation_metrics(cache_dir=tmp_path)

@@ -35,7 +35,9 @@ The tile `N19W100` covers the latitudes 19 to 20 N and the longitudes 100 to 99 
 tile is named by its south-west corner. The file is gzip. It holds 3,601 x 3,601
 signed 16-bit integers, big-endian, row after row. The first row is the north edge,
 and a row goes from west to east. Each integer is an elevation in metres. The value
--32768 marks a "void": a grid point without an elevation. An "arc-second" is 1/3,600
+-32768 marks a "void": a grid point without an elevation. The tiles of the United
+States also mark a void with 32767, so a value above 9,000 m is a void too. An
+"arc-second" is 1/3,600
 of a degree. The grid points are 1 arc-second apart: 30.9 m from north to south, and
 29.2 m from west to east at 19 N.
 The reader takes the count of grid points from the length of the file, as GDAL does.
@@ -138,7 +140,12 @@ TILE_FORMAT = "skadi"
 # In bytes: the largest tiles, of high mountains, such as `N27E086` (18.9 MB). A tile
 # of sea is about 1.2 MB. So the warning before a download gives an upper bound.
 LARGEST_TILE_BYTES = 19e6
+# The value that a node without an elevation stores
 VOID = -32768
+# In metres: above this value, a grid point is a void too. The tiles of the United
+# States mark a void with 32767 (13,551 grid points of `N41W072`), and no point of
+# the Earth is above 9,000 m.
+HIGHEST_GROUND_M = 9000
 # In metres: the step of the grid of the tiles, 1 arc-second
 SAMPLE_SPACING_M = 30
 # The record of the tiles, in the form of a row of the `SOURCE_TABLE` of a pipeline.
@@ -412,7 +419,8 @@ def _get_elevation(
     first = upper_row * side + left_column
     upper_left, upper_right = grid[first], grid[first + 1]
     lower_left, lower_right = grid[first + side], grid[first + side + 1]
-    if VOID in (upper_left, upper_right, lower_left, lower_right):
+    corners = (upper_left, upper_right, lower_left, lower_right)
+    if VOID in corners or max(corners) > HIGHEST_GROUND_M:
         return None
     # A grid point under water holds the bed of the sea: it reads sea level
     upper_left, upper_right = max(0, upper_left), max(0, upper_right)
