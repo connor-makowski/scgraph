@@ -31,8 +31,8 @@ from scgraph.node_modes import (
     NODE_MODES_AT_SEA_LEVEL,
     NODE_MODES_THAT_PORTS_READ,
 )
-from scgraph.helpers.elevation_tiles import VOID
 import heapq
+import math
 import os
 import warnings
 import re
@@ -180,20 +180,20 @@ def _place_inside_nodes(
     # Place each node inside a bridge or a tunnel on the line between its two
     # nearest ends, in proportion to the length from each end, so that the
     # bridge or the tunnel keeps one grade between them. Example: 3,217 m at
-    # 1.541 km and 3,190 m at 1.554 km give 3,204 m. An end on a void is left
+    # 1.541 km and 3,190 m at 1.554 km give 3,203.6 m. An end on a void is left
     # out. A node with one known end takes its elevation, and a node with none
     # keeps the elevation of the ground.
     for node_id in node_ids:
         known = [
             (node_elevations[end_id], km)
             for end_id, km in nearest_ends.get(node_id, ())
-            if node_elevations[end_id] != VOID
+            if not math.isnan(node_elevations[end_id])
         ]
         if len(known) == 2:
             (first, first_km), (second, second_km) = known
             total_km = first_km + second_km
             share = first_km / total_km if total_km else 0.5
-            node_elevations[node_id] = round(first + share * (second - first))
+            node_elevations[node_id] = first + share * (second - first)
         elif known:
             node_elevations[node_id] = known[0][0]
 
@@ -572,7 +572,7 @@ class GeoGraphMetrics:
 
         - Create two metrics from the elevation of the ground: `elevation_gain`, the metres that each edge climbs along its line, and `elevation_loss`, the metres that it descends. Their units are `m`
         - Example: `city.create_elevation_metrics()`, then `city.get_shortest_path(origin_node, destination_node, metric="elevation_gain")` finds the route that climbs the fewest metres. A metric of fuel reads both values of an edge in its function, as `edge["metric_weights"]["elevation_gain"]` (see `create_metric`)
-        - The line of an edge is its origin node, its shape points and its destination node. The call reads the elevation every 30 m along this line, so a climb between two nodes counts. Each edge reads its own line in its own direction. So on a two-way street, the gain of one edge is the loss of the other
+        - The line of an edge is its origin node, its shape points and its destination node. The call reads the elevation every 30 m along this line, so a climb between two nodes counts. Along a route without a ferry, a sea lane, a flight or a node on a void, the gains minus the losses add up to the difference of the elevations of its two end nodes, within 1 m plus 0.1 m for each edge: `get_node_elevations` rounds each elevation to the metre, and the geograph keeps each gain and loss in decimetres. Each edge reads its own line in its own direction. So on a two-way street, the gain of one edge is the loss of the other
         - The geograph keeps the values in decimetres, until an edit. A save writes them, and not the two metrics. A geograph loaded from such a file reads them from the file and reads no tile, so it gets the same values
         - The elevations come from the AWS Terrain Tiles (format `skadi`, a grid of about 30 m). The first call downloads the tiles of the area of the geograph into the cache directory: up to 19 MB for each square of 1 x 1 degree. A later call reads them from the cache. `clear_geograph_cache` does not remove them
         - Before it downloads, the call counts the missing tiles. When they pass 100 MB (`scgraph.files.LARGE_DOWNLOAD_BYTES`), it logs one warning with their count and their size
@@ -580,7 +580,7 @@ class GeoGraphMetrics:
         - The two metrics replace the metrics of the same names. An edit of the network removes them, as it removes every metric (see `add_edge`)
         - An off-graph leg climbs nothing: its weight is 0 in both metrics
         - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: its weight is 0 in both metrics, because the tiles give the sea floor under a ship. A geograph without classes reads the tiles for every edge
-        - A bridge, a tunnel and a connector take their gain and loss from the elevations of their two end nodes only, rounded to the metre, because the ground under them means nothing. So their gain minus their loss is the difference of the stored elevations of their nodes. A connector is a straight line that a pipeline draws between a port or a terminal and a road or a railway (the class `road_connector` or `rail_connector`)
+        - A bridge, a tunnel and a connector take their gain and loss from the elevations of their two end nodes only, because the ground under them means nothing. So their gain minus their loss is the difference of the elevations of their nodes, within about 1 m of the rounded elevations that `get_node_elevations` gives. A connector is a straight line that a pipeline draws between a port or a terminal and a road or a railway (the class `road_connector` or `rail_connector`)
         - A long bridge or tunnel is often mapped as several ways, and the ground at the node where two of them meet means nothing. An end of a bridge or a tunnel is a node with an edge on the bridge or in the tunnel and an edge on the ground. A node inside a bridge or a tunnel gets an elevation on the line between its two nearest ends, in proportion to the length along the bridge or the tunnel from each end. So the bridge or the tunnel climbs at one grade between them. A node with one end gets the elevation of this end, and a node without an end keeps the elevation of the ground. An end on a void is left out
         - The call knows the bridges and the tunnels when `load_from_osm` built the geograph in this session. The option `elevation` of `osm_extract_ways` and the pipelines use this rule. A network file does not store the bridges and the tunnels, and an edit removes them too. So when a geograph loaded from a file has no elevations, a bridge gets the elevations of the ground under it, and a tunnel those of the ground above it
         - A grid point without an elevation (a void) is skipped. A grid point below 0 m reads 0 m: under water, the tiles give the bed of the sea, and a road beside the water must not dive to it. So the few roads below sea level, such as at the Dead Sea, read 0 m
@@ -680,6 +680,7 @@ class GeoGraphMetrics:
                 keep_tiles=keep_tiles,
             )
             _place_inside_nodes(node_elevations, nearest_ends, node_ids)
+            node_elevations = elevation_tiles.round_elevations(node_elevations)
         return [
             (
                 None
@@ -849,7 +850,7 @@ class GeoGraphMetrics:
             if is_read_at_two_ends[edge_id]:
                 start = node_elevations[find_origin_id(edge_id)]
                 end = node_elevations[edge_destination_node_ids[edge_id]]
-                if VOID not in (start, end):
+                if not (math.isnan(start) or math.isnan(end)):
                     gains[edge_id], losses[edge_id] = (
                         max(0, end - start),
                         max(0, start - end),
@@ -881,7 +882,11 @@ class GeoGraphMetrics:
                 f"stores. The largest: {worst}"
             )
         encode = elevation_tiles.encode_decimetres
-        self._elevations = (encode(gains), encode(losses), node_elevations)
+        self._elevations = (
+            encode(gains),
+            encode(losses),
+            elevation_tiles.round_elevations(node_elevations),
+        )
         return self._elevations
 
     def get_graph_object(self, metric: str | None = None) -> Graph:

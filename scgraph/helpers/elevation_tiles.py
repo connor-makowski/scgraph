@@ -21,7 +21,7 @@ WORDS
 WHAT IT ANSWERS
 
 For each edge, two numbers: its elevation gain and its elevation loss. In the same
-reads of the tiles, each node gets its elevation, rounded to the metre. The reverse
+reads of the tiles, each node gets its elevation. The reverse
 edge of an edge has the same line in the other direction. So its gain is the loss of
 the edge.
 
@@ -103,14 +103,19 @@ A call holds one decompressed tile (25.9 MB) and the groups: 4 bytes for each pa
 an edge and a tile. The streets of Mexico City (the classes primary, secondary,
 tertiary and residential of the BBBike extract `MexicoCity`) have 278,928 edges, so
 their groups take 1.1 MB. A call also holds the elevations of the border edges that
-wait for a tile, two float64 arrays of 8 bytes per edge, and 4 bytes of group and 2
+wait for a tile, two float64 arrays of 8 bytes per edge, and 4 bytes of group and 8
 bytes of elevation for each node.
 
 WHY THE RESULT IS RIGHT
 
 - Each pair of consecutive samples adds its rise to the gain or its fall to the loss,
   never to both. So the gain minus the loss is the elevation of the last sample minus
-  the elevation of the first one.
+  the elevation of the first one: the difference of the elevations of the two nodes.
+  The elevations of the nodes are rounded to the metre only at the end of a call
+  (`round_elevations`), as a file stores them. A bridge takes its gain and loss from
+  the same unrounded elevations of its nodes. So along a chain of edges and bridges,
+  the gains minus the losses add up to the difference of the two end nodes. Only the
+  decimetres in which each gain and loss is stored add up to 0.1 m for each edge.
 - The samples follow the line of the edge, not the straight line between its two
   nodes. So a climb between two nodes at the same elevation counts.
 - A border edge sums its samples in their order along the line, after every tile is
@@ -224,8 +229,9 @@ def compute_elevation_changes(
 
     Returns:
         Two float64 arrays by edge id: the elevation gains, then the elevation
-        losses. Then an int16 array by node id: the elevation of the node in
-        metres, rounded to the nearest metre, or `VOID` next to a void.
+        losses. Then a float64 array by node id: the elevation of the node in
+        metres, or NaN next to a void. `round_elevations` rounds it as a file
+        stores it.
 
     Raises:
         FileNotFoundError: `SCGRAPH_OFFLINE` is `1`, and the cache does not
@@ -264,7 +270,7 @@ def compute_elevation_changes(
     # 3. Read each tile once. Sum the rises and falls of the edges of its group.
     gains = array("d", bytes(8 * edge_count))
     losses = array("d", bytes(8 * edge_count))
-    node_elevations = array("h", bytes(2 * node_count))
+    node_elevations = array("d", bytes(8 * node_count))
     # By border edge: the elevation of each sample, or None before its tile
     kept_elevations = {}
     for tile in _wait_for_tiles(sorted(paths), paths, missing, keep_tiles):
@@ -276,7 +282,7 @@ def compute_elevation_changes(
             point = get_node_point(node_id)
             elevation = _get_elevation(tile_grid, tile, point)
             node_elevations[node_id] = (
-                VOID if elevation is None else round(elevation)
+                math.nan if elevation is None else elevation
             )
         for edge_id in edge_groups.get(tile, ()):
             samples = _sample_line(get_edge_line(edge_id))
@@ -319,6 +325,15 @@ def encode_decimetres(metres: Iterable[float]) -> array:
             )
         decimetres.append(round(10 * value))
     return decimetres
+
+
+def round_elevations(elevations: array) -> array:
+    """Return the elevations of the nodes rounded to the metre, as the int16
+    array of a network file: NaN, next to a void, becomes `VOID`."""
+    return array(
+        "h",
+        (VOID if math.isnan(value) else round(value) for value in elevations),
+    )
 
 
 def decode_decimetres(decimetres: array | memoryview) -> array:
