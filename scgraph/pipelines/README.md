@@ -357,15 +357,15 @@ output folder must exist. The command writes two files and prints their paths:
 Without a name, the command writes the files of the ten derived networks, and the world file
 without shapes. The workflow of Part 3 runs the command in this way.
 
-The numbers below come from one derivation of `oceania` on 2026-11-27, on Linux, with the C++
+The numbers below come from one derivation of `oceania` on 2026-12-01, on Linux, with the C++
 extension. The parent file is the `world_multimodal` of the network release
-`networks-2026.11.27-dev.1` (313.1 MB).
+`networks-2026.12.01-dev.3` (350.9 MB).
 
 | Step | Nodes | Edges |
 |---|---|---|
-| the parent file | 4,143,455 | 7,403,940 |
-| select the nodes and remove the other edges | 147,844 | 367,584 |
-| keep the components of at least 10 nodes | 147,795 | 367,548 |
+| the parent file | 4,142,680 | 7,402,173 |
+| select the nodes and remove the other edges | 147,848 | 367,584 |
+| keep the components of at least 10 nodes | 147,799 | 367,548 |
 
 - **Select the nodes.** The bbox of `oceania` is `(-50, 110, 0, 180)`. It selects the roads,
   the railways and the rail terminals inside it. The sea lanes, the ports and the airports of
@@ -374,7 +374,7 @@ extension. The parent file is the `world_multimodal` of the network release
   connected components of fewer than 10 nodes. `derive_network_file` removes them. It does not
   contract the chains again: a junction that lost a road stays as a node.
 
-The derivation took 1.8 s. The derived file is 15.7 MB, and 7.7 MB without the shapes. Its
+The derivation took 2.0 s. The derived file is 17.4 MB, and 9.5 MB without the shapes. Its
 header records the node modes, the bbox and the `content_sha256` of the parent file.
 
 The **`content_sha256`** of a network file is the SHA-256 digest of its bytes from byte 40 to
@@ -405,7 +405,7 @@ for download.
 The date of the data is in the code, not in the tag. The constant `PLANET` of
 `steps/step1_osm_sources.py` holds the URL of one planet file of OpenStreetMap, and this URL
 holds the date of the file. To take newer data, a PR changes this URL. The network release
-`networks-2026.11.27-dev.1` holds the planet of 2026-11-02.
+`networks-2026.12.01-dev.3` holds the planet of 2026-11-02.
 
 ### Run Triggers
 
@@ -448,11 +448,11 @@ flowchart TD
 
 | Job | Time |
 |---|---|
-| 1. Check the tag | 6 s |
-| 2. `world_multimodal` | 1 h 6 min |
-| 3. Derive and draft | 5 min 5 s |
+| 1. Check the tag | 3 s |
+| 2. `world_multimodal` | 2 h 8 min |
+| 3. Derive and draft | 6 min 26 s |
 
-The times come from the run of the network release `networks-2026.11.27-dev.1`.
+The times come from the run of the network release `networks-2026.12.01-dev.3`.
 
 - **Job 2 reads the planet from another server.** The workflow first replaces the planet URL
   of the code by a mirror that is faster from a machine of GitHub. The header of the world
@@ -469,11 +469,11 @@ network of the cache that another `PIPELINE_VERSION` built, or that it cannot re
 
 ### Contents of a Network Release
 
-The network release `networks-2026.11.27-dev.1` holds 23 files.
+The network release `networks-2026.12.01-dev.3` holds 23 files.
 
 - 22 network files, compressed with gzip: `world_multimodal` and the ten derived networks, each
   with and without the shapes of its edges.
-  - For example `oceania.scgraph.gz` (7.6 MB) and `oceania.no_shapes.scgraph.gz` (3.8 MB).
+  - For example `oceania.scgraph.gz` (8.1 MB) and `oceania.no_shapes.scgraph.gz` (4.3 MB).
   - The shapes are a large part of a file. With `load_intermediate_nodes=False`,
     `load_geograph` loads the file without shapes, for a user who needs only the route lengths.
 - `networks.json`, the index of the network release. It gives for each file its size, its
@@ -544,8 +544,8 @@ This part follows one load of `oceania` without its edge shapes. The **cache** i
 where scgraph keeps network files on the machine of a user.
 
 1. **Download.** The first call downloads
-   `https://github.com/connor-makowski/scgraph/releases/download/networks-2026.11.27-dev.1/oceania.no_shapes.scgraph.gz`
-   (3.8 MB), and decompresses it (7.7 MB).
+   `https://github.com/connor-makowski/scgraph/releases/download/networks-2026.12.01-dev.3/oceania.no_shapes.scgraph.gz`
+   (4.3 MB), and decompresses it (9.5 MB).
 2. **Check the content.** `network_file.check_content` computes the `content_sha256` of the
    decompressed file, and compares it with the one in the header of the file. Two files with
    the same `content_sha256` hold the same network. This check finds a download that was cut
@@ -554,21 +554,21 @@ where scgraph keeps network files on the machine of a user.
    that `scgraph/network_release.py` records. This check finds a file that was replaced on the
    server. A file of another network release has the first check only.
 4. **Keep.** The cache keeps the decompressed file as
-   `releases/networks-2026.11.27-dev.1/oceania.no_shapes.scgraph`. A later load makes no
+   `releases/networks-2026.12.01-dev.3/oceania.no_shapes.scgraph`. A later load makes no
    request, and does not check the file again.
    - The cache is not compressed. With the C++ extension, and without `node_modes`, scgraph
      maps the file and does not copy it into memory.
-5. **Read.** The load reads 147,795 nodes and 367,548 edges. When the caller passes a
+5. **Read.** The load reads 147,799 nodes and 367,548 edges. When the caller passes a
    `content_sha256`, the load fails if the file of the cache has another one.
 
 scgraph deletes a download that fails step 2 or 3. The file does not enter the cache, and the
 load raises a `ValueError`. A file of the cache that has another `content_sha256` than the one
 of the caller (step 5) stays: it is a whole file of the network release.
 
-The numbers come from one first load and one later load on 2026-11-22, on Linux, with the C++
-extension. The first load took 2.7 s, download included, and the later load 0.01 s. The
-shortest route from Sydney (-33.8688, 151.2093) to Perth (-31.9523, 115.8613) is 3311.7 km,
-with a flight. With `node_modes=["road"]`, the route is 3930.3 km.
+The numbers come from one first load and one later load on 2026-12-01, on Linux, with the C++
+extension. The first load took 0.6 s, download included, and the later load 0.01 s. The
+shortest route from Sydney (-33.8688, 151.2093) to Perth (-31.9523, 115.8613) is 3312.5 km,
+with a flight. With `node_modes=["road"]`, the route is 3931.1 km.
 
 Where to read more: the docstring of `fetch_released_file`, in `geograph_networks.py`.
 
