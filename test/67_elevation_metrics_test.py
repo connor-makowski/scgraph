@@ -105,6 +105,20 @@ def test_an_edge_across_a_tile_border_gets_the_climb_of_both_tiles(
     assert _metric_weights(road)[0, 1] == (pytest.approx(60), pytest.approx(0))
 
 
+def test_a_road_to_the_meridian_180_climbs_what_its_reverse_descends(tmp_path):
+    # The ground rises 10 m for each grid point to the east, to 100 m on the
+    # meridian 180. The road goes from 179.8 E to 180 E, in the tile N00E179.
+    write_elevation_tile(
+        tmp_path, "N00E179", [[10 * column for column in range(11)]] * 11
+    )
+    road = _two_way_road([0.5, 179.8], [0.5, 180.0])
+    road.create_elevation_metrics(cache_dir=tmp_path)
+    assert _metric_weights(road) == {
+        (0, 1): (pytest.approx(20), pytest.approx(0)),
+        (1, 0): (pytest.approx(0), pytest.approx(20)),
+    }
+
+
 def test_create_elevation_metrics_offline_without_the_tile_raises(
     tmp_path, monkeypatch
 ):
@@ -276,6 +290,33 @@ def test_a_node_inside_a_tunnel_lies_on_the_line_between_its_ends(tmp_path):
     # The node under the ridge is a third of the way from the end at 20 m to
     # the end at 80 m
     assert elevations == [40]
+
+
+def test_a_road_and_a_connector_climb_the_difference_of_their_ends(tmp_path):
+    write_elevation_tile(
+        tmp_path, "N00E000", [[10 * column for column in range(11)]] * 11
+    )
+    # A road from 0.2 E, at 20 m, to 0.444 E, at 44.4 m, then a connector to
+    # 0.5 E, at 50 m. A connector takes its climb from its two nodes, and the
+    # node at 44.4 m stores 44 m.
+    route = GeoGraph(
+        graph=[{1: 26}, {0: 26, 2: 6}, {1: 6}],
+        nodes=[[0.5, 0.2], [0.5, 0.444], [0.5, 0.5]],
+        class_table=[
+            {"name": "primary", "edge_mode": "road"},
+            {"name": "road_connector", "edge_mode": "road"},
+        ],
+        edge_classes=[
+            {1: "primary"},
+            {0: "primary", 2: "road_connector"},
+            {1: "road_connector"},
+        ],
+    )
+    route.create_elevation_metrics(cache_dir=tmp_path)
+    weights = _metric_weights(route)
+    # Together they climb from 20 m to 50 m, whatever the rounding of the node
+    # between them
+    assert weights[0, 1][0] + weights[1, 2][0] == pytest.approx(30)
 
 
 def test_a_connector_climbs_only_from_one_end_to_the_other(tmp_path):
