@@ -37,7 +37,7 @@ LAYERS = {
     "edge_classes": 1,
     "network_assembly": 1,
     "graph_utils": 2,
-    "edge_difference_graph_reducer": 2,
+    "star_triangle_graph_reducer": 2,
     "pass_through_graph_reducer": 2,
     "graph_reducer": 2,
     "graph": 2,

@@ -32,15 +32,15 @@ DESTINATION = {"latitude": 1, "longitude": 1}  # the point of node 3
 
 
 # The three states of the example network in the tests below. reduce() with
-# iterations=0 leaves the geograph as it is. The edge difference reduces the
+# iterations=0 leaves the geograph as it is. The star-triangle rule reduces the
 # nodes 0, 1 and 2, and the pass through reduces the nodes 1 and 2. On a reduced
 # geograph, the paths A, B and C are then three edges from node 0 to node 3,
 # two of them parallel edges: in the row of the reduced origin, or in the row
 # of the kept node 0.
 REDUCTIONS = pytest.mark.parametrize(
     "iterations, reduction_rule",
-    [(0, "edge_difference"), (-1, "edge_difference"), (-1, "pass_through")],
-    ids=["not reduced", "edge difference", "pass through"],
+    [(0, "star_triangle"), (-1, "star_triangle"), (-1, "pass_through")],
+    ids=["not reduced", "star triangle", "pass through"],
 )
 
 
@@ -249,7 +249,7 @@ def test_no_path_with_open_edges_raises_path_not_found(
     iterations, reduction_rule, points
 ):
     # The edges into node 3 are closed in euros, and no edge enters node 0. The
-    # edge difference reduces node 0, which then has no route from a kept node.
+    # star-triangle rule reduces node 0, which then has no route from a kept node.
     geograph = _example_geograph(edges_closed_in_euros=[(0, 3), (1, 3), (2, 3)])
     geograph.reduce(iterations=iterations, reduction_rule=reduction_rule)
 
@@ -300,7 +300,7 @@ def test_length_is_a_metric_of_the_pareto_paths():
 
 
 @pytest.mark.filterwarnings("error")
-@pytest.mark.parametrize("reduction_rule", ["edge_difference", "pass_through"])
+@pytest.mark.parametrize("reduction_rule", ["star_triangle", "pass_through"])
 @pytest.mark.parametrize(
     "ends",
     [("origin", "middle"), ("first", "last")],
@@ -448,7 +448,7 @@ def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
         array("d", (km * generator.uniform(0.5, 1.5) for km in lengths))
         for _ in range(2)
     ]
-    # The marks of the edge difference, from a graph of its own: the shared
+    # The marks of the star-triangle rule, from a graph of its own: the shared
     # geograph stays as it is
     graph = Graph(graph=[dict(row) for row in us_freeway.graph])
     graph.reduce()

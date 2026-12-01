@@ -2,9 +2,9 @@
 #include <vector>
 #include "csr_graph.hpp"
 
-// mark_edge_difference_nodes says which nodes of a graph the reducer reduces, with the
-// reduction rule of the edge difference. GraphReducer::reduce calls it for
-// reduction_rule = "edge_difference". graph_reducer.py explains what the reducer stores
+// mark_star_triangle_nodes says which nodes of a graph the reducer reduces, with the
+// star-triangle reduction rule. GraphReducer::reduce calls it for
+// reduction_rule = "star_triangle". graph_reducer.py explains what the reducer stores
 // for the marked nodes and how a query reads it.
 //
 // WHAT IT ANSWERS
@@ -19,6 +19,12 @@
 //   "contraction" of the node, a new edge is a "shortcut", and the number of edges added
 //   minus the number of edges removed is the "edge difference" of the node. The
 //   reduction rule contracts the nodes whose edge difference is zero or less.
+//   The name of the rule gives its image. A node and its edges form a star. On a two-way
+//   network, the rule marks a node with three neighbors or fewer: its star of three
+//   two-way edges becomes a triangle of three two-way edges between its neighbors, as in
+//   the star-triangle transformation of electrical networks. With one-way edges, a node
+//   with more neighbors can pass: one edge in and four edges out give four new edges for
+//   five edges removed.
 //   Example, used in every part: seven nodes, with edges both ways.
 //     0-1, 0-2, 0-3, 0-4, and one edge between each pair of the nodes 1, 2, 3, 5 and 6
 //   The reduction rule marks nodes 0 and 4, and keeps the five other nodes.
@@ -75,11 +81,11 @@
 //   the node goes on to an out-neighbor of the node. So `added` and `removed` count edges
 //   of the reduced graph, and the reduced graph never has more edges between kept nodes
 //   than the graph has.
-//   The pure-Python version (edge_difference_graph_reducer.py) looks at the nodes in the
+//   The pure-Python version (star_triangle_graph_reducer.py) looks at the nodes in the
 //   same order, and the test of a node reads only the sizes of its sets and the count of
 //   the nodes in both. So both versions give the same marks.
 //
 // Returns one mark for each node, as a byte: 1 for a node that the reduction rule marks.
 // `inverse_graph` holds the edges of `graph` reversed. `iterations` is the largest count
 // of passes, 1 or more, or -1 to run passes until one marks no node.
-std::vector<uint8_t> mark_edge_difference_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);
+std::vector<uint8_t> mark_star_triangle_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);

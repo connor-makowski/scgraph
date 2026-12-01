@@ -1,11 +1,12 @@
 """
-Pure-Python version of the C++ function `mark_edge_difference_nodes`: the reduction rule
-of the edge difference, one of the reduction rules that `Graph.reduce` marks the nodes
-with. This module is internal. `scgraph/cpp/src/edge_difference_graph_reducer.hpp`
+Pure-Python version of the C++ function `mark_star_triangle_nodes`: the reduction rule
+of the star-triangle rule, one of the reduction rules that `Graph.reduce` marks the nodes
+with. This module is internal. `scgraph/cpp/src/star_triangle_graph_reducer.hpp`
 explains this reduction rule, its data and its passes, with an example. Read it first.
 
 This reduction rule marks a node when the new edges between its neighbors are not more
-than its own edges. Example: a node with edges both ways to three other nodes gets
+than its own edges. On a two-way network, the star of edges of a marked node becomes at
+most a triangle of edges between its neighbors: hence its name. Example: a node with edges both ways to three other nodes gets
 3 * 3 - 3 = 6 new edges for 6 edges of its own, so it is marked. A node with edges both
 ways to four other nodes gets 12 new edges for 8, so it stays.
 
@@ -19,13 +20,13 @@ copy the rows of a node whose neighbors all stay.
 """
 
 
-def mark_edge_difference_nodes(
+def mark_star_triangle_nodes(
     graph: list[dict[int, int | float]],
     inverse_graph: list[dict[int, int | float]],
     iterations: int,
 ) -> list[bool]:
     """
-    Mark the nodes that the reduction rule of the edge difference reduces.
+    Mark the nodes that the star-triangle reduction rule reduces.
 
     Args:
         graph: For each node, the nodes that its edges go to, with their weights.

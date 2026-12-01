@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include "graph_reducer.hpp"
-#include "edge_difference_graph_reducer.hpp"
+#include "star_triangle_graph_reducer.hpp"
 #include "pass_through_graph_reducer.hpp"
 #include "contraction_hierarchies.hpp"
 #include "transit_node_routing.hpp"
@@ -32,11 +32,11 @@ MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& re
     if (iterations < -1) {
         throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
     }
-    if (reduction_rule == "edge_difference") {
-        return mark_edge_difference_nodes;
+    if (reduction_rule == "star_triangle") {
+        return mark_star_triangle_nodes;
     }
     if (reduction_rule != "pass_through") {
-        throw std::invalid_argument("reduction_rule must be 'edge_difference' or 'pass_through', not '" + reduction_rule + "'");
+        throw std::invalid_argument("reduction_rule must be 'star_triangle' or 'pass_through', not '" + reduction_rule + "'");
     }
     return mark_pass_through_nodes;
 }

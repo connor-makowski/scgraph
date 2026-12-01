@@ -335,16 +335,16 @@ flowchart TD
 
 ### Reduction of a Loaded Graph (`GraphReducer`)
 
-`graph.reduce(iterations=-1, *, reduction_rule="edge_difference")` reduces a `Graph` in memory:
+`graph.reduce(iterations=-1, *, reduction_rule="star_triangle")` reduces a `Graph` in memory:
 
 1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. The module of each reduction rule gives it, with examples.
 
    | `reduction_rule` | The nodes that it hides | Module |
    |---|---|---|
-   | `"edge_difference"`, the default | A node whose neighbors can be joined by no more edges than the node has. A node with edges both ways to three other nodes is reduced, and a node with four is kept | `scgraph/edge_difference_graph_reducer.py` |
+   | `"star_triangle"`, the default | A node whose neighbors can be joined by no more edges than the node has. A node with edges both ways to three other nodes is reduced: its star of edges becomes a triangle between its neighbors. A node with four is kept | `scgraph/star_triangle_graph_reducer.py` |
    | `"pass_through"`, the reduction rule of release 3.6 | A pass-through node | `scgraph/pass_through_graph_reducer.py` |
 
-   A pass-through node also passes the test of the edge difference, so the default reduction rule usually hides more nodes.
+   A pass-through node also passes the star-triangle test, so the default reduction rule usually hides more nodes.
 2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node.
 3. **Build the reduction**: A boundary node is a kept node with an edge to or from a chain. The kernel `build_graph_reduction` adds one contracted edge for each pair of boundary nodes that a route through the chain joins. It also adds an edge from each node of the chain to the boundary nodes that it leads to. The result is a reduction: one object of flat arrays, which the graph then reads. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them.
 4. **Answer a query (`run_with_reduced`)**:
