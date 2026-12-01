@@ -185,15 +185,33 @@ def test_a_ferry_or_a_sea_lane_climbs_nothing(tmp_path, edge_class, edge_mode):
     assert _metric_weights(route) == {(0, 1): (0, 0), (1, 0): (0, 0)}
 
 
-def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path):
+# A bridge from node 1 to node 2 with a point over the valley, node 5: one
+# way, or two ways that meet over the valley. The east half keeps the id 1,
+# which the turn restriction of the test names.
+BRIDGE = '<tag k="highway" v="primary"/><tag k="bridge" v="yes"/>'
+ONE_WAY = (
+    '<way id="1" version="1"><nd ref="1"/><nd ref="5"/><nd ref="2"/>'
+    f"{BRIDGE}</way>"
+)
+TWO_WAYS = (
+    f'<way id="4" version="1"><nd ref="1"/><nd ref="5"/>{BRIDGE}</way>'
+    f'<way id="1" version="1"><nd ref="5"/><nd ref="2"/>{BRIDGE}</way>'
+)
+
+
+@pytest.mark.parametrize(
+    "bridge_ways", [ONE_WAY, TWO_WAYS], ids=["one way", "two ways"]
+)
+def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path, bridge_ways):
     pytest.importorskip("osmium")
     write_elevation_tile(tmp_path, "N00E000", VALLEY)
     # A primary road on a bridge, from 0.2 E to 0.8 E, with a point over the
-    # valley at 0.5 E: the load does not cut a bridge there, although the
-    # bridge is longer than 2 km. At its east end, a road goes north and a road
-    # goes south, on flat ground, and a driver from the bridge may not turn
-    # left. The load adds nodes at that junction, and edges from the bridge to
-    # these nodes.
+    # valley at 0.5 E. In one way, the load does not cut the bridge there,
+    # although the bridge is longer than 2 km. In two ways, the node where they
+    # meet takes its elevation from the ends of the bridge. At its east end, a
+    # road goes north and a road goes south, on flat ground, and a driver from
+    # the bridge may not turn left. The load adds nodes at that junction, and
+    # edges from the bridge to these nodes.
     osm_file = tmp_path / "bridge.osm"
     osm_file.write_text(
         '<osm version="0.6">'
@@ -202,8 +220,7 @@ def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path):
         '<node id="3" version="1" lat="0.8" lon="0.8"/>'
         '<node id="4" version="1" lat="0.2" lon="0.8"/>'
         '<node id="5" version="1" lat="0.5" lon="0.5"/>'
-        '<way id="1" version="1"><nd ref="1"/><nd ref="5"/><nd ref="2"/>'
-        '<tag k="highway" v="primary"/><tag k="bridge" v="yes"/></way>'
+        f"{bridge_ways}"
         '<way id="2" version="1"><nd ref="2"/><nd ref="3"/>'
         '<tag k="highway" v="primary"/></way>'
         '<way id="3" version="1"><nd ref="2"/><nd ref="4"/>'
@@ -221,6 +238,44 @@ def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path):
     # Every node is at 100 m. The ground under the bridge falls 100 m and
     # climbs 100 m, but no edge of the bridge follows it.
     assert set(_metric_weights(bridge).values()) == {(0, 0)}
+
+
+def test_a_node_inside_a_tunnel_lies_on_the_line_between_its_ends(tmp_path):
+    pytest.importorskip("osmium")
+    # Ground that rises 10 m in each column to the east, and a ridge of 1,000 m
+    # in column 4
+    write_elevation_tile(
+        tmp_path,
+        "N00E000",
+        [[1000 if column == 4 else 10 * column for column in range(11)]] * 11,
+    )
+    # A one-way tunnel, as each tube of a motorway tunnel is, from 0.2 E at
+    # 20 m to 0.8 E at 80 m. It is mapped as two ways that meet under the ridge
+    # at 0.4 E. One-way roads on the ground lead to it, and from it back to
+    # the start, so that the load keeps the loop.
+    osm_file = tmp_path / "tunnel.osm"
+    road_tags = '<tag k="highway" v="primary"/><tag k="oneway" v="yes"/>'
+    tunnel_tags = f'{road_tags}<tag k="tunnel" v="yes"/>'
+    osm_file.write_text(
+        '<osm version="0.6">'
+        '<node id="1" version="1" lat="0.5" lon="0.1"/>'
+        '<node id="2" version="1" lat="0.5" lon="0.2"/>'
+        '<node id="3" version="1" lat="0.5" lon="0.4"/>'
+        '<node id="4" version="1" lat="0.5" lon="0.8"/>'
+        '<node id="5" version="1" lat="0.5" lon="0.9"/>'
+        f'<way id="1" version="1"><nd ref="1"/><nd ref="2"/>{road_tags}</way>'
+        f'<way id="2" version="1"><nd ref="2"/><nd ref="3"/>{tunnel_tags}</way>'
+        f'<way id="3" version="1"><nd ref="3"/><nd ref="4"/>{tunnel_tags}</way>'
+        f'<way id="4" version="1"><nd ref="4"/><nd ref="5"/>{road_tags}</way>'
+        f'<way id="5" version="1"><nd ref="5"/><nd ref="1"/>{road_tags}</way>'
+        "</osm>"
+    )
+    tunnel = GeoGraph.load_from_osm(osm_file, classes=["primary"])
+    node_id = [list(node) for node in tunnel.nodes].index([0.5, 0.4])
+    elevations = tunnel.get_node_elevations([node_id], cache_dir=tmp_path)
+    # The node under the ridge is a third of the way from the end at 20 m to
+    # the end at 80 m
+    assert elevations == [40]
 
 
 def test_a_connector_climbs_only_from_one_end_to_the_other(tmp_path):

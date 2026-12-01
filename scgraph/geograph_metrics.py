@@ -32,18 +32,170 @@ from scgraph.node_modes import (
     NODE_MODES_THAT_PORTS_READ,
 )
 from scgraph.helpers.elevation_tiles import VOID
+import heapq
 import os
 import warnings
 import re
 from array import array
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from scgraph import Graph
 
 try:
     from scgraph.cpp import compute_weights_from_km
 except ImportError:
     from scgraph.helpers.metric_weights import compute_weights_from_km
+
+
+def _find_nearest_ends(
+    node_first_edge_ids: array | memoryview,
+    edge_destination_node_ids: array | memoryview,
+    lengths: array | memoryview,
+    nodes: Sequence[Sequence[float]],
+    is_bridge_or_tunnel: bytes,
+    is_on_ground: bytes,
+) -> dict[int, list[tuple[int, float]]]:
+    """Return the two nearest ends of each node inside a bridge or a tunnel.
+
+    WHAT IT ANSWERS
+
+    A bridge or a tunnel takes its elevations from its two ends, because the
+    ground under a bridge or above a tunnel means nothing. A long bridge or
+    tunnel is often mapped as several ways, for example one way in each
+    country. The node where two of these ways meet is inside the bridge or the
+    tunnel, and the ground at this node means nothing either. This function
+    finds the two nearest ends of each such node, along the edges of the
+    bridge or the tunnel. `_place_inside_nodes` then places the node on the
+    line between these two ends.
+
+    An edge on the ground is an edge that reads the tiles along its line. An
+    end is a node with an edge on a bridge or in a tunnel and an edge on the
+    ground. A node inside a bridge or a tunnel has an edge on a bridge or in a
+    tunnel, and no edge on the ground. A turn restriction adds copies of a
+    junction node at its point (`scgraph.turn_restrictions`), and a copy may
+    lose its edges on the ground. So a node at the point of an end is an end
+    too.
+
+    Example: the Cristo Redentor road tunnel, 3.1 km long, joins Chile and
+    Argentina. OpenStreetMap maps it as two ways, which meet at the border.
+    The tiles give 3,190 m at the Chilean end, about 3,900 m on the ridge above
+    the border, and 3,217 m at the Argentine end. The node at the border is
+    inside the tunnel. Its two nearest ends are the Argentine end, 1.541 km
+    away, and the Chilean end, 1.554 km away.
+
+    HOW THE DATA IS STORED
+
+    A dict gives each node with an edge on a bridge or in a tunnel the list of
+    its neighbours along these edges, as pairs (id of the node, km of the
+    edge). The list holds the edges in both directions, so that the search can
+    also go against a one-way bridge or tunnel. A set holds the ends. A label
+    of the search is a tuple (km, id of a node, id of an end) in a heap. A node
+    keeps its labels in a list of at most two pairs (id of an end, km). In all,
+    the function holds about 650 bytes for each edge on a bridge or in a
+    tunnel.
+
+    HOW A RUN GOES
+
+    1. One pass over the edges lists the neighbours of each node along the
+       bridges and the tunnels, and finds the ends.
+    2. A search starts from every end at once. It follows the edges on a bridge
+       or in a tunnel in both directions, by length, as Dijkstra's algorithm
+       does. A node keeps the first two labels that reach it from two
+       different ends. The search never goes through an end, so it stays
+       inside each bridge or tunnel.
+
+    Example: the heap starts with (0, Chilean end, Chilean end) and (0,
+    Argentine end, Argentine end). The node at the border keeps (Argentine
+    end, 1.541) and then (Chilean end, 1.554).
+
+    WHY THE RESULT IS RIGHT
+
+    The search takes the labels in the order of their lengths. So the two
+    labels that a node keeps hold its two nearest ends, with their shortest
+    lengths along the bridge or the tunnel. The cases:
+
+    | Node inside a bridge or a tunnel | Labels |
+    |---|---|
+    | In a chain of ways between two ends | These two ends |
+    | At a junction of three tunnels | The two nearest of their three ends |
+    | In a bridge with one end | This end |
+    | In a bridge without an end, whose roads are not in the geograph | None |
+
+    Args:
+        node_first_edge_ids, edge_destination_node_ids, lengths: The arrays of
+            the edges, with the lengths in km.
+        nodes: The point of each node.
+        is_bridge_or_tunnel: 1 for each edge on a bridge or in a tunnel, by edge
+            id.
+        is_on_ground: 1 for each edge on the ground, by edge id.
+
+    Returns:
+        For each node inside a bridge or a tunnel that an end reaches, a list of
+        one or two pairs: the id of an end, and the km from this end.
+    """
+    node_count = len(node_first_edge_ids) - 1
+    neighbours = {}  # node id -> [(node id, km)], along bridges and tunnels
+    has_ground_edge = bytearray(node_count)
+    for origin_id in range(node_count):
+        for edge_id in range(
+            node_first_edge_ids[origin_id], node_first_edge_ids[origin_id + 1]
+        ):
+            destination_id = edge_destination_node_ids[edge_id]
+            if is_bridge_or_tunnel[edge_id]:
+                km = lengths[edge_id]
+                neighbours.setdefault(origin_id, []).append(
+                    (destination_id, km)
+                )
+                neighbours.setdefault(destination_id, []).append(
+                    (origin_id, km)
+                )
+            elif is_on_ground[edge_id]:
+                has_ground_edge[origin_id] = has_ground_edge[destination_id] = 1
+    end_points = {tuple(nodes[i]) for i in neighbours if has_ground_edge[i]}
+    ends = {i for i in neighbours if tuple(nodes[i]) in end_points}
+    labels = {}  # node id -> [(id of an end, km)]
+    queue = [(0.0, end_id, end_id) for end_id in ends]
+    heapq.heapify(queue)
+    while queue:
+        km, node_id, end_id = heapq.heappop(queue)
+        node_labels = labels.setdefault(node_id, [])
+        if len(node_labels) == 2 or end_id in (e for e, _ in node_labels):
+            continue
+        node_labels.append((end_id, km))
+        for neighbour_id, edge_km in neighbours[node_id]:
+            if neighbour_id not in ends:
+                heapq.heappush(queue, (km + edge_km, neighbour_id, end_id))
+    return {
+        node_id: node_labels
+        for node_id, node_labels in labels.items()
+        if node_id not in ends
+    }
+
+
+def _place_inside_nodes(
+    node_elevations: array,
+    nearest_ends: dict[int, list[tuple[int, float]]],
+    node_ids: Iterable[int],
+) -> None:
+    # Place each node inside a bridge or a tunnel on the line between its two
+    # nearest ends, in proportion to the length from each end, so that the
+    # bridge or the tunnel keeps one grade between them. Example: 3,217 m at
+    # 1.541 km and 3,190 m at 1.554 km give 3,204 m. An end on a void is left
+    # out. A node with one known end takes its elevation, and a node with none
+    # keeps the elevation of the ground.
+    for node_id in node_ids:
+        known = [
+            (node_elevations[end_id], km)
+            for end_id, km in nearest_ends.get(node_id, ())
+            if node_elevations[end_id] != VOID
+        ]
+        if len(known) == 2:
+            (first, first_km), (second, second_km) = known
+            total_km = first_km + second_km
+            share = first_km / total_km if total_km else 0.5
+            node_elevations[node_id] = round(first + share * (second - first))
+        elif known:
+            node_elevations[node_id] = known[0][0]
 
 
 class GeoGraphMetrics:
@@ -424,11 +576,12 @@ class GeoGraphMetrics:
         - The geograph keeps the values in decimetres, until an edit. A save writes them, and not the two metrics. A geograph loaded from such a file reads them from the file and reads no tile, so it gets the same values
         - The elevations come from the AWS Terrain Tiles (format `skadi`, a grid of about 30 m). The first call downloads the tiles of the area of the geograph into the cache directory: up to 19 MB for each square of 1 x 1 degree. A later call reads them from the cache. `clear_geograph_cache` does not remove them
         - Before it downloads, the call counts the missing tiles. When they pass 100 MB (`scgraph.files.LARGE_DOWNLOAD_BYTES`), it logs one warning with their count and their size
-        - The call holds one tile at a time in memory (26 MB), and 20 bytes for each edge and 6 for each node. It reads each tile once. Its time grows with the km of the edges: a few seconds for the streets of a large city
+        - The call holds one tile at a time in memory (26 MB), 20 bytes for each edge, 6 for each node, and about 650 bytes for each edge on a bridge or in a tunnel. It reads each tile once. Its time grows with the km of the edges: a few seconds for the streets of a large city
         - The two metrics replace the metrics of the same names. An edit of the network removes them, as it removes every metric (see `add_edge`)
         - An off-graph leg climbs nothing: its weight is 0 in both metrics
         - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: its weight is 0 in both metrics, because the tiles give the sea floor under a ship. A geograph without classes reads the tiles for every edge
         - A bridge, a tunnel and a connector take their gain and loss from the elevations of their two end nodes only, rounded to the metre, because the ground under them means nothing. So their gain minus their loss is the difference of the stored elevations of their nodes. A connector is a straight line that a pipeline draws between a port or a terminal and a road or a railway (the class `road_connector` or `rail_connector`)
+        - A long bridge or tunnel is often mapped as several ways, and the ground at the node where two of them meet means nothing. An end of a bridge or a tunnel is a node with an edge on the bridge or in the tunnel and an edge on the ground. A node inside a bridge or a tunnel gets an elevation on the line between its two nearest ends, in proportion to the length along the bridge or the tunnel from each end. So the bridge or the tunnel climbs at one grade between them. A node with one end gets the elevation of this end, and a node without an end keeps the elevation of the ground. An end on a void is left out
         - The call knows the bridges and the tunnels when `load_from_osm` built the geograph in this session. The option `elevation` of `osm_extract_ways` and the pipelines use this rule. A network file does not store the bridges and the tunnels, and an edit removes them too. So when a geograph loaded from a file has no elevations, a bridge gets the elevations of the ground under it, and a tunnel those of the ground above it
         - A grid point without an elevation (a void) is skipped. A grid point below 0 m reads 0 m: under water, the tiles give the bed of the sea, and a road beside the water must not dive to it. So the few roads below sea level, such as at the Dead Sea, read 0 m
         - In very steep terrain, such as a gorge of the Himalaya, a few edges climb more than their road can: a node may read the slope hundreds of metres above its road
@@ -479,8 +632,8 @@ class GeoGraphMetrics:
         Function:
 
         - Get the elevation of each node, in metres above the EGM96 geoid (the mean sea level), as the elevation tiles give it, rounded to the metre
-        - A node on a void of the tiles gets None. A node of the node mode `sea` gets 0: the tiles give the sea floor under a ship. A port gets the elevation of the road node, or else the rail node, that its connector joins, so the connector climbs nothing: the point of a port is rounded in its table, and its ground may be a hill above the quay or the bed of a lake. A port joined to no road or rail node gets 0
-        - A geograph with elevations (from a network file, or from `create_elevation_metrics`) reads them. Another geograph reads the tiles of the requested nodes only, with the same reader and rounding, and keeps nothing. Both give the same values
+        - A node inside a bridge or a tunnel gets an elevation on the line between its ends, as `create_elevation_metrics` says. A node on a void of the tiles gets None. A node of the node mode `sea` gets 0: the tiles give the sea floor under a ship. A port gets the elevation of the road node, or else the rail node, that its connector joins, so the connector climbs nothing: the point of a port is rounded in its table, and its ground may be a hill above the quay or the bed of a lake. A port joined to no road or rail node gets 0
+        - A geograph with elevations (from a network file, or from `create_elevation_metrics`) reads them. Another geograph reads the tiles of the requested nodes only, and of the two ends of a requested node inside a bridge or a tunnel, with the same reader and rounding, and keeps nothing. Both give the same values
         - The highest point of an edge that reads the tiles may lie between its two nodes. It is at most the smaller of (the elevation of its origin + its elevation gain) and (the elevation of its destination + its elevation loss). The bound does not hold for a ferry, a sea lane or a flight, which climb nothing
         - Example: `geograph.get_node_elevations([0, 1])` gives `[2370, 2394]`
 
@@ -503,12 +656,30 @@ class GeoGraphMetrics:
         if self._elevations is not None:
             node_elevations = self._elevations[2]
         else:
-            requested, get_point = set(node_ids), self._make_node_point_reader()
+            nearest_ends = {}
+            if self._edge_is_bridge_or_tunnel is not None:
+                is_on_ground, _, is_bridge_or_tunnel = (
+                    self._classify_edges_for_elevation()
+                )
+                nearest_ends = _find_nearest_ends(
+                    *self._read_edge_arrays(),
+                    self.nodes,
+                    is_bridge_or_tunnel,
+                    is_on_ground,
+                )
+            # A node inside a bridge or a tunnel needs its two nearest ends
+            requested = set(node_ids).union(
+                end_id
+                for node_id in node_ids
+                for end_id, _ in nearest_ends.get(node_id, ())
+            )
+            get_point = self._make_node_point_reader()
             node_elevations = self._read_node_elevations_from_tiles(
                 lambda i: get_point(i) if i in requested else None,
                 cache_dir=cache_dir,
                 keep_tiles=keep_tiles,
             )
+            _place_inside_nodes(node_elevations, nearest_ends, node_ids)
         return [
             (
                 None
@@ -582,6 +753,33 @@ class GeoGraphMetrics:
         )
         return node_elevations
 
+    def _classify_edges_for_elevation(self) -> tuple[bytes, bytes, bytes]:
+        # Return three flags by edge id. The first marks an edge on the ground,
+        # which reads the tiles along its line. The second marks a bridge, a
+        # tunnel or a connector. They do not follow the ground, so their gain
+        # and loss come from the elevations of their two end nodes. The third
+        # marks a bridge or a tunnel. A ferry, a sea lane or a flight has no
+        # flag.
+        edge_count = len(self._read_edge_arrays()[1])
+        # Without classes, the sets below are empty, so no edge is skipped
+        edge_class_ids = self._read_edge_class_ids() or bytes(edge_count)
+        skipped_ids = find_class_ids_without_elevation(self.class_table)
+        two_end_ids = find_class_ids_read_at_two_ends(self.class_table)
+        flags = self._edge_is_bridge_or_tunnel or bytes(edge_count)
+        is_bridge_or_tunnel = bytes(
+            flag and class_id not in skipped_ids
+            for flag, class_id in zip(flags, edge_class_ids)
+        )
+        is_read_at_two_ends = bytes(
+            flag or class_id in two_end_ids
+            for flag, class_id in zip(is_bridge_or_tunnel, edge_class_ids)
+        )
+        is_on_ground = bytes(
+            not (flag or class_id in skipped_ids)
+            for flag, class_id in zip(is_read_at_two_ends, edge_class_ids)
+        )
+        return is_on_ground, is_read_at_two_ends, is_bridge_or_tunnel
+
     def _read_elevations(
         self, cache_dir: str | os.PathLike | None, keep_tiles: bool
     ) -> tuple:
@@ -595,17 +793,17 @@ class GeoGraphMetrics:
             return self._elevations
         nodes, shapes = self.nodes, self.intermediate_nodes or []
         edge_count = len(edge_destination_node_ids)
-        # Without classes, the sets below are empty, so no edge is skipped
-        edge_class_ids = self._read_edge_class_ids() or bytes(edge_count)
-        skipped_ids = find_class_ids_without_elevation(self.class_table)
-        # A bridge, a tunnel and a connector do not follow the ground: their gain
-        # and loss come from the elevations of their two end nodes
-        flags = self._edge_is_bridge_or_tunnel or bytes(edge_count)
-        two_end_ids = find_class_ids_read_at_two_ends(self.class_table)
-        is_read_at_two_ends = bytes(
-            flag or class_id in two_end_ids
-            for flag, class_id in zip(flags, edge_class_ids)
+        is_on_ground, is_read_at_two_ends, is_bridge_or_tunnel = (
+            self._classify_edges_for_elevation()
         )
+        nearest_ends = {}
+        if self._edge_is_bridge_or_tunnel is not None:
+            nearest_ends = _find_nearest_ends(
+                *self._read_edge_arrays(),
+                nodes,
+                is_bridge_or_tunnel,
+                is_on_ground,
+            )
         # The edges come in the order of their origins, so the row of shapes of
         # an origin is read once for all its edges
         row_of = functools.lru_cache(maxsize=1)(
@@ -619,8 +817,7 @@ class GeoGraphMetrics:
             return bisect_right(node_first_edge_ids, edge_id) - 1
 
         def get_edge_line(edge_id):
-            class_id = edge_class_ids[edge_id]
-            if class_id in skipped_ids or is_read_at_two_ends[edge_id]:
+            if not is_on_ground[edge_id]:
                 return []
             origin_id = find_origin_id(edge_id)
             destination_id = edge_destination_node_ids[edge_id]
@@ -640,10 +837,16 @@ class GeoGraphMetrics:
                 keep_tiles=keep_tiles,
             )
         )
+        _place_inside_nodes(node_elevations, nearest_ends, nearest_ends.keys())
+        if nearest_ends:
+            # A port takes the elevation of its land node, which may now lie
+            # inside a bridge. Only a pipeline gives a geograph both ports and
+            # the flags of its bridges, and it reads all the nodes here.
+            for port_id, land_id in self._find_land_nodes_of_ports().items():
+                if land_id in nearest_ends:
+                    node_elevations[port_id] = node_elevations[land_id]
         for edge_id in range(edge_count):
-            if is_read_at_two_ends[edge_id] and (
-                edge_class_ids[edge_id] not in skipped_ids
-            ):
+            if is_read_at_two_ends[edge_id]:
                 start = node_elevations[find_origin_id(edge_id)]
                 end = node_elevations[edge_destination_node_ids[edge_id]]
                 if VOID not in (start, end):
@@ -666,8 +869,9 @@ class GeoGraphMetrics:
         if too_high:
             lengths = self._read_edge_arrays()[2]
             worst = "; ".join(
-                f"edge {edge_id} from {get_edge_line(edge_id)[0]} to "
-                f"{get_edge_line(edge_id)[-1]}, length {lengths[edge_id]:.3f}, "
+                f"edge {edge_id} from {nodes[find_origin_id(edge_id)]} to "
+                f"{nodes[edge_destination_node_ids[edge_id]]}, "
+                f"length {lengths[edge_id]:.3f}, "
                 f"climbs {gains[edge_id]:.1f} m, descends {losses[edge_id]:.1f} m"
                 for edge_id in too_high[:10]
             )
