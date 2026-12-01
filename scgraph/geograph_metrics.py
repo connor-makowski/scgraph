@@ -650,21 +650,30 @@ class GeoGraphMetrics:
                         max(0, end - start),
                         max(0, start - end),
                     )
-        # The largest value names its edge, so that a failed build of a network
+        # The error names every edge above the limit, and the ten largest with
+        # their ends and their length, so that one failed build of a network
         # says where to look
-        worst_id = max(
-            range(edge_count),
-            key=lambda edge_id: max(gains[edge_id], losses[edge_id]),
-            default=None,
+        too_high = sorted(
+            (
+                edge_id
+                for edge_id in range(edge_count)
+                if max(gains[edge_id], losses[edge_id])
+                > elevation_tiles.MAX_METRES
+            ),
+            key=lambda edge_id: -max(gains[edge_id], losses[edge_id]),
         )
-        if worst_id is not None and max(gains[worst_id], losses[worst_id]) > (
-            elevation_tiles.MAX_METRES
-        ):
-            line = get_edge_line(worst_id)
+        if too_high:
+            lengths = self._read_edge_arrays()[2]
+            worst = "; ".join(
+                f"edge {edge_id} from {get_edge_line(edge_id)[0]} to "
+                f"{get_edge_line(edge_id)[-1]}, length {lengths[edge_id]:.3f}, "
+                f"climbs {gains[edge_id]:.1f} m, descends {losses[edge_id]:.1f} m"
+                for edge_id in too_high[:10]
+            )
             raise ValueError(
-                f"The edge {worst_id}, from {line[0]} to {line[-1]}, climbs "
-                f"{gains[worst_id]:.1f} m and descends {losses[worst_id]:.1f} m: "
-                f"a network file stores {elevation_tiles.MAX_METRES} m at most"
+                f"{len(too_high)} edges climb or descend more than "
+                f"{elevation_tiles.MAX_METRES} m, the most that a network file "
+                f"stores. The largest: {worst}"
             )
         encode = elevation_tiles.encode_decimetres
         self._elevations = (encode(gains), encode(losses), node_elevations)
