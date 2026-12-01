@@ -7,7 +7,7 @@ marks the nodes to hide. Each reduction rule has its module, which explains it:
 
 | `reduction_rule` | Module | The nodes that it marks |
 |---|---|---|
-| `"edge_difference"`, the default | `scgraph/edge_difference_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
+| `"star_triangle"`, the default | `scgraph/star_triangle_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
 | `"pass_through"` | `scgraph/pass_through_graph_reducer.py` | A node that offers no choice: a shortest route that enters it has one way to leave it |
 
 This module holds what comes after the marks: the reduction that a graph reads, and
@@ -120,7 +120,7 @@ from itertools import islice
 from operator import sub
 from typing import TYPE_CHECKING
 
-from scgraph.edge_difference_graph_reducer import mark_edge_difference_nodes
+from scgraph.star_triangle_graph_reducer import mark_star_triangle_nodes
 from scgraph.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
 from scgraph.graph_utils import (
     check_node_input,
@@ -141,7 +141,7 @@ if TYPE_CHECKING:  # annotations only
 
 # The function that marks the nodes to reduce, for each value of `reduction_rule`
 _MARK_NODES_OF_REDUCTION_RULE = {
-    "edge_difference": mark_edge_difference_nodes,
+    "star_triangle": mark_star_triangle_nodes,
     "pass_through": mark_pass_through_nodes,
 }
 
@@ -157,7 +157,7 @@ def _find_mark_nodes_function(iterations: int, reduction_rule: str) -> Callable:
         raise TypeError(f"reduction_rule must be a str, not {reduction_rule!r}")
     if reduction_rule not in _MARK_NODES_OF_REDUCTION_RULE:
         raise ValueError(
-            "reduction_rule must be 'edge_difference' or 'pass_through',"
+            "reduction_rule must be 'star_triangle' or 'pass_through',"
             f" not '{reduction_rule}'"
         )
     return _MARK_NODES_OF_REDUCTION_RULE[reduction_rule]
@@ -410,7 +410,7 @@ class GraphReducer:
         self,
         iterations: int = -1,
         *,
-        reduction_rule: str = "edge_difference",
+        reduction_rule: str = "star_triangle",
     ) -> None:
         """
         Function:
@@ -437,9 +437,9 @@ class GraphReducer:
         - `reduction_rule`:
             - Type: str
             - What: The reduction rule that marks the nodes to hide. Route lengths are the same with both reduction rules, up to rounding in their last digits.
-              - `"edge_difference"`: Hide a node when the edges that join its neighbors are not more than its own edges. It usually hides more nodes.
+              - `"star_triangle"`: Hide a node when the edges that join its neighbors are not more than its own edges. On a two-way network, it hides a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. It usually hides more nodes.
               - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It is the reduction rule of release 3.6.
-            - Default: "edge_difference"
+            - Default: "star_triangle"
 
         Returns:
 

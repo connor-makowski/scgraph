@@ -184,7 +184,7 @@ A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` cho
 
 | `reduction_rule` | The nodes that it hides |
 |---|---|
-| `"edge_difference"`, the default | A node whose neighbors can be joined by no more edges than the node has, for example a node with three neighbors on a two-way network |
+| `"star_triangle"`, the default | A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference |
 | `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. This is the reduction rule of release 3.6 |
 
 The default reduction rule usually hides more nodes. Route lengths are the same with both reduction rules, and without a reduction, up to rounding in their last digits. A reduced graph adds the weights of a route in another order. So compare two lengths with a tolerance, for example with `math.isclose`, and not with `==` or `>`.
@@ -285,7 +285,7 @@ logging.basicConfig()  # send log messages to the console
 logging.getLogger("scgraph").setLevel(logging.INFO)
 world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
-# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'edge_difference', 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_triangle', 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
 ```
 
 Show the DEBUG messages to see how much work a load or a query did. Each step then logs one line:
@@ -296,7 +296,7 @@ world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
 # DEBUG:scgraph.geograph:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}
 # DEBUG:scgraph.geograph:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}
-# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'edge_difference', 'metrics': 1, ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_triangle', 'metrics': 1, ...}
 # DEBUG:scgraph.geograph:find the shortest path: {'algorithm': 'bidirectional_buckets', 'node_scans': ..., ...}
 ```
 

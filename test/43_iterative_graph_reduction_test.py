@@ -140,7 +140,7 @@ def test_reduce_by_default_leaves_no_pass_through_node(graph_class):
         ] == [], graph
 
 
-# The reduction rule of the edge difference reduces a node when the new edges
+# The star-triangle reduction rule reduces a node when the new edges
 # between its neighbors are not more than its own edges. The seven nodes have
 # edges both ways: 0-1, 0-2, 0-3, 0-4, and one edge between each pair of the
 # nodes 1, 2, 3, 5 and 6. The first pass reduces node 4: 1 * 1 - 1 = 0 new edges
@@ -150,7 +150,7 @@ def test_reduce_by_default_leaves_no_pass_through_node(graph_class):
 @pytest.mark.parametrize(
     "iterations, reduced_ids", [(1, [4]), (-1, [0, 4])], ids=["1", "-1"]
 )
-def test_edge_difference_reduces_a_node_that_adds_no_more_edges_than_it_removes(
+def test_star_triangle_reduces_a_node_that_adds_no_more_edges_than_it_removes(
     graph_class, iterations, reduced_ids
 ):
     graph = graph_class(
@@ -165,7 +165,7 @@ def test_edge_difference_reduces_a_node_that_adds_no_more_edges_than_it_removes(
         ]
     )
 
-    graph.reduce(iterations, reduction_rule="edge_difference")
+    graph.reduce(iterations, reduction_rule="star_triangle")
 
     assert [
         node_id for node_id in range(7) if graph.is_reduced[node_id]

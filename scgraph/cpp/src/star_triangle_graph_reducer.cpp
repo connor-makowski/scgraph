@@ -5,7 +5,7 @@
 #include <span>
 #include <stdexcept>
 #include <unordered_set>
-#include "edge_difference_graph_reducer.hpp"
+#include "star_triangle_graph_reducer.hpp"
 
 namespace {
 
@@ -126,7 +126,7 @@ class NeighborSets {
         // The id of a slot is a 32-bit number, so that the record of a set stays small.
         // The two graphs hold 2^32 - 2 edges at most, so only a set that moves can pass it
         if (new_first_slot_id + record.capacity > UINT32_MAX) {
-            throw std::length_error("the graph has too many edges for the reduction rule of the edge difference");
+            throw std::length_error("the graph has too many edges for the star-triangle reduction rule");
         }
         slots_.resize(new_first_slot_id + record.capacity);
         std::copy_n(slots_.data() + record.first_slot_id, record.count, slots_.data() + new_first_slot_id);
@@ -258,7 +258,7 @@ public:
 
 }  // namespace
 
-std::vector<uint8_t> mark_edge_difference_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations) {
+std::vector<uint8_t> mark_star_triangle_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations) {
     const int node_count = graph.size();
     std::vector<uint8_t> is_reduced(node_count, false);
     NeighborSets sets(graph, inverse_graph);

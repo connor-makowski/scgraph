@@ -11,7 +11,7 @@
 // weights of the graph as its one metric.
 //
 // WHAT IT ANSWERS
-//   A reduction rule marks some nodes of a graph (edge_difference_graph_reducer.hpp,
+//   A reduction rule marks some nodes of a graph (star_triangle_graph_reducer.hpp,
 //   pass_through_graph_reducer.hpp). A marked node is a "reduced" node, and the other nodes
 //   are "kept" nodes. A "route" joins a node to a kept node, and every node between its two
 //   ends is reduced. A route has one weight for each metric: the sum of the weights of its

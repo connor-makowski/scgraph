@@ -79,7 +79,7 @@ compare runs of the same --only and --networks. Reduction states are explicit:
 
     Not Reduced             no reduction (the loads pass reduce_iterations=0)
     Pass-Through (Full)     the reduction rule of the pass-through nodes
-    Edge Difference (Full)  the reduction rule of the edge difference
+    Star-Triangle (Full)  the star-triangle reduction rule
 
 "Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
 A state of n passes would be named "Pass-Through (n Pass)". A version without the
@@ -186,7 +186,7 @@ ALGORITHMS = [
 REDUCTION_STATES = [
     ("Not Reduced", 0, None),
     ("Pass-Through (Full)", -1, "pass_through"),
-    ("Edge Difference (Full)", -1, "edge_difference"),
+    ("Star-Triangle (Full)", -1, "star_triangle"),
 ]
 # The frozen scenario of the Pareto paths (see the docstring): the network, the
 # metric "hours" (also created by the misc section), the width in degrees of the
