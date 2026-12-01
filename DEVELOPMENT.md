@@ -1,6 +1,6 @@
 # scgraph — Developer Guide
 
-<!-- Budget: 200 lines. `.claude/CLAUDE.md` and `AGENTS.md` link to this file. Detail lives in ARCHITECTURE.md, guides/ and pyproject.toml. -->
+<!-- Budget: 200 lines and 24,000 bytes. `.claude/CLAUDE.md` and `AGENTS.md` link to this file. Detail lives in ARCHITECTURE.md, guides/ and pyproject.toml. -->
 
 This guide is for people and for coding agents who change scgraph. *Getting Started* takes a new contributor to a first passing test run. The sections after it are reference: where the code is, how it is built and tested, and the rules of a contribution.
 
@@ -23,55 +23,20 @@ This guide is for people and for coding agents who change scgraph. *Getting Star
 
 ```
 scgraph/
-  __init__.py                    # Exports: Graph, CHGraph, TNRGraph, GeoGraph, GridGraph, PathNotFoundError, NegativeCycleError
-  graph.py                       # Core Graph class — Dijkstra, Bidirectional Dijkstra, Bellman-Ford, A*, BMSSP, tree ops
-  graph_reducer.py               # GraphReducer + @algorithm decorator (chain contraction, path expansion)
-  star_triangle_graph_reducer.py, pass_through_graph_reducer.py  # Internal: the two reduction rules, which mark the nodes that reduce() hides: the star-triangle rule (the default) and the pass-through nodes (release 3.6)
-  errors.py, files.py, geograph_cache.py, coordinates.py, node_modes.py, array_views.py  # Internal: PathNotFoundError and NegativeCycleError; writing, downloading and offline mode of a file; the folders of the cache directory, cache.json and the guard of the savers; a coordinate in degrees and in units of 1e-7 degree; the table of the node modes; list-like views of the arrays of a network file
-  geograph.py                    # GeoGraph + LazyGeoGraph — constructor, properties, snapping, validation of nodes, reduce
-  geograph_io.py, geograph_networks.py, geograph_modifiers.py, geograph_edges.py, geograph_metrics.py, geograph_reduction.py, geograph_routing.py  # Internal: the mixins of GeoGraph: load and save of files; load, build, list and clear of the networks of scgraph, and the files of the released networks in the cache; edits; edges and their classes; metrics; the reduction that the graph of each metric reads; queries and legs
-  edge_classes.py, metrics.py    # Internal: the class of each edge; the record of a metric and how its weights are computed
-  node_snapping.py               # The snapping indexes of a GeoGraph (every node, each node mode), the index that a query point snaps with, and the nodes that it joins. Public: OrderedSnapIndex and NodeOrderError of the build
-  contraction_hierarchies.py, transit_node_routing.py  # CHGraph — CH preprocessing and queries; TNRGraph — Transit Node Routing (extends CHGraph)
-  grid.py                        # GridGraph — 2D grid pathfinding
-  network_file.py                # Reading and writing .scgraph network files (stdlib)
-  network_release.py             # The network release that this version of scgraph loads (written by utils/pin_network_release.py)
-  network_assembly.py, turn_restrictions.py  # Internal: the graph of a network from the pieces of its ways, for load_from_osm and the pipelines; the nodes that turn restrictions add to a junction, and the forbidden turns of a graph
-  built_in_geographs.py          # Internal: the seven networks of release 3.6.0, with their download
-  graph_utils.py                 # GraphUtils (validation, path reconstruction) + GraphModifiers
-  utils.py, deprecations.py, step_logs.py, array_checks.py  # Distance math, coordinate helpers, has_cpp, the cache directory; internal: deprecation warnings, the log of a step, the checks of a sorted array
-  pipelines/                     # One module per buildable network; contract: docstring of __init__.py; guide: README.md
-    osm_region_multimodal.py, osm_world_multimodal.py  # Roads, railways, sea lanes and flights of one region (from an OpenStreetMap extract) and of the world (from the planet)
-    eurostat_sea_lanes.py        # Sea lanes of Eurostat SeaRoute
-    osm_extract_ways.py          # The ways of some classes of one OpenStreetMap extract, by the options of the caller
-    network_builder.py           # The runner: build_network_file (download, build, cache); runs with python -m
-    derived_networks.py          # derive_network_file: some node modes and a bbox of another network file; runs with python -m
-    data/                        # Hub tables: ports, airports, flights and rail terminals (data/README.md)
-    steps/                       # step1_osm_sources (the downloads of an OpenStreetMap file), step1_osm_range_streamer, step2_hub_connectors, step2_land_mask, step3_elevation (the elevations of the edges and the nodes), step4_validation_cases (docstring of __init__.py)
-  helpers/
-    geojson.py, visvalingam.py, douglas_peucker.py, elevation_tiles.py  # GeoJSON parsing; line simplification (Visvalingam-Whyatt, Douglas-Peucker); the elevation gain and loss of each edge, from the AWS Terrain Tiles
-    polylines.py, near_nodes.py  # Polylines to a graph: nodes where they end or meet, edges with their shape, the arrays that store the pieces; the nodes near a point
-    osm.py, osm_id_filter.py     # The ways and the turn restrictions of an OpenStreetMap file, and the pieces of its ways, for load_from_osm and the pipelines. Public: get_way_direction, select_main_roads, select_main_roads_with_class, HIGHWAY_VALUES; the objects of a sorted list of ids, with a memory that follows the count of the ids
-    components.py                # Strongly connected components, and the choice of the ones to keep, for load_from_osm and the pipelines
-    hilbert.py, snap_index.py    # Hilbert-curve order of nodes; snapping index, pure-Python version of cpp/src/snap_index.cpp
-    edge_selection.py, metric_weights.py, reversed_shapes.py, pareto_paths.py, graph_reduction.py, kept_node_graph.py  # Pure-Python versions of cpp/src/edge_selection.cpp (nodes and edges of some node modes of a file), cpp/src/metric_weights.cpp (weights of a metric from weights per km or as a sum), cpp/src/reversed_shapes.hpp (the shape of a two-way road stored once in a file), cpp/src/pareto_paths.cpp (every Pareto path between two points, for several metrics), cpp/src/graph_reduction.cpp (the reduction of a graph for one metric or more, which a Graph reads after reduce()) and cpp/src/kept_node_graph.cpp (the Pareto paths of a reduced geograph, from a search on the kept nodes of its reduction)
+  __init__.py          # Public exports: Graph, CHGraph, TNRGraph, GeoGraph, GridGraph, PathNotFoundError, NegativeCycleError
+  graph.py, graph_reducer.py, graph_utils.py, contraction_hierarchies.py, transit_node_routing.py, grid.py  # Core graph classes (see Key Classes)
+  geograph.py, geograph_*.py, node_snapping.py, edge_classes.py, metrics.py  # GeoGraph, its mixins, snapping, classes and metrics
+  network_file.py, network_release.py, network_assembly.py, turn_restrictions.py, built_in_geographs.py  # .scgraph I/O, pinned release, network assembly, built-in 3.6 networks
+  utils.py, errors.py, files.py, geograph_cache.py, coordinates.py, node_modes.py, deprecations.py, step_logs.py  # Shared helpers and internal modules
+  pipelines/           # Buildable networks, hub tables (data/), and build steps (steps/); runner: network_builder.py; guide: README.md
+  helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction), plus GeoJSON, polyline, OSM, elevation and simplification helpers
   cpp/
-    src/                         # C++ source: csr_graph, graph, graph_utils, graph_reducer, graph_reduction, star_triangle_graph_reducer, pass_through_graph_reducer, contraction_hierarchies,
-    │                            #   transit_node_routing, snap_index, edge_selection, metric_weights, pareto_paths, kept_node_graph, coordinates, float4 and reversed_shapes (headers), bmssp (template header), network_assembly (header); pipelines/ (land_mask)
-    bindings/                    # nanobind Python/C++ interface: graph_bindings.cpp (graph classes, the reduction of a graph), geograph_bindings.cpp (snapping, node points, edge shapes and their reversed shapes, edge selection, metric weights, Pareto paths on the network and on a reduction), pipelines_bindings.cpp
-test/                            # 50+ numbered files NN_module_feature_test.py; conftest.py (session fixtures), helpers.py
-utils/
-  bench.py, compare_versions.py  # Fast benchmark runner (<30s), outputs benchmark.md; before/after of two git refs with bench.py
-  prettify.py, check_import_layers.py  # ruff (unused imports) + black (line-length=80); the layer of each import of scgraph (run by the lint session)
-  docs.py                        # Generate pdoc HTML docs — DO NOT RUN (release only)
-  draft_network_release.py       # Notes and file list of a network release (run by build_networks.yml)
-  pin_network_release.py         # Write scgraph/network_release.py for a published network release
-  build_hub_tables.py            # Rebuild the hub tables of scgraph/pipelines/data
-  validation_references/         # Scripts that built the validation cases from their published sources
-noxfile.py                       # nox sessions: pytest across Python 3.11–3.14 and PyPy 3.11, and lint (ruff, pyrefly, the layers of the imports)
-pyproject.toml                   # Package metadata, scikit-build-core config, black + ruff + pytest config
-CMakeLists.txt                   # C++ build configuration (nanobind, C++20, -O3)
-README.md, guides/, MIGRATING.md, WRITING.md # User documents: the entry page, one guide for each task (with a module that gives it a page of the site), the changes since release 3.6; how to write a text
+    src/               # C++20 graph classes and kernels (mirroring Python classes and helpers/); pipelines/ (land_mask)
+    bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp
+test/                  # Numbered pytest files NN_module_feature_test.py; conftest.py (fixtures), helpers.py
+utils/                 # bench.py, compare_versions.py, prettify.py, check_import_layers.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, docs.py (release only)
+noxfile.py, pyproject.toml, CMakeLists.txt  # Test and lint sessions; package, build and lint config; C++20 build
+README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and developer docs
 ```
 
 ## Development Commands
@@ -81,12 +46,10 @@ README.md, guides/, MIGRATING.md, WRITING.md # User documents: the entry page, o
 | `uv run pytest` / `uv run pytest test/NN_*.py` | Run all tests in the local venv or a specific test file |
 | `uv run nox` | Run tests (C++ then no-C++) across Python 3.11–3.14 and PyPy 3.11 (no-C++ only), and the lint session |
 | `uv run nox -s tests-3.14` | Run both build variants on a single Python version |
-| `uv run utils/bench.py` | Run benchmarks (<30s), output `benchmark.md` |
+| `uv run utils/bench.py` | Run timing benchmarks (<30s) and write `benchmark.md`. Sections in its docstring: `load`, `reduce`, `query`, `grid`, `hierarchy`, `misc`, `snap` |
 | `python3 utils/compare_versions.py BASE HEAD` | Benchmark two git refs side by side; options in `--help` |
 | `uv run utils/prettify.py` | Remove unused imports (ruff), format (black) |
 | `uv run nox -s lint` | Check `scgraph` and `test` with ruff, the types of `scgraph` with pyrefly, and the imports of `scgraph` with `utils/check_import_layers.py`. `.github/workflows/tests.yml` runs this session and `tests-3.12` on every pull request |
-
-**Benchmarks** (`utils/bench.py`): Runs timing benchmarks across GeoGraphs, GridGraphs, hierarchical routing, and specialized features, and outputs `benchmark.md`. Its docstring lists the sections (`load`, `reduce`, `query`, `grid`, `hierarchy`, `misc`, `snap`).
 
 ## Core Architecture
 
@@ -125,21 +88,7 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 - `test/helpers.py` — `assert_result(realized, expected)` (`realized` is the result of the call) rounds `length` to 3dp, and ignores `metric_totals` when `expected` has none, before comparing; `needs_the_cpp_extension` marks a test that compares the C++ classes with the pure-Python classes, or that checks the C++ classes alone
 - `scgraph/pipelines/steps/step4_validation_cases/` — `validate_network` checks a built network against the cases of `cases/*.csv`: `python -m scgraph.pipelines.network_builder NAME --validate` (add `--local-files-only` to check a network in the cache without a download)
 
-**Rough groupings:** `00` C++ extension check · `01–02` core `Graph` algorithms · `04–11` `GeoGraph` with built-in networks + I/O · `12–14` `GridGraph` · `15–22` specialized (negative cycles, helpers, merge, cache of trees, distance matrix, BMSSP) · `23–31` CH and TNR, save/load, buckets, modifiers, caches · `32–33`, `40–43`, `66` graph reduction · `35–39` CH/TNR edge cases, lazy loading, reduce defaults, bidirectional Dijkstra · `44–47` buckets, origin dicts, static shortest path, dict weights · `48–50` OSMNx, OSM and GeoJSON loaders · `51–61` network builds, `.scgraph` files, snapping index, assembly, land mask, validation, logging, A* search, derived network files, released networks, argument errors · `62–63` classes, metrics, default metric and legs of a `GeoGraph` · `64` turn restrictions · `65` Pareto paths · `67` elevation metrics. `CH` is `CHGraph` and `TNR` is `TNRGraph`. `BMSSP` is the algorithm `bmssp`. A bucket test checks `dijkstra_buckets` or `bidirectional_buckets`. A leg is the line between a query point and its node.
-
-**Test pattern:**
-```python
-from helpers import assert_result
-
-def test_dijkstra(marnet):  # marnet is a session fixture from conftest.py
-    assert_result(
-        marnet.get_shortest_path(
-            origin_node={"latitude": 30, "longitude": 160},
-            destination_node={"latitude": 30, "longitude": -160},
-        ),
-        {"coordinate_path": [...], "length": 4477.148},
-    )
-```
+**Test models:** `test/63_geograph_default_metric_test.py` shows a `GeoGraph` test file. `test/58_a_star_search_test.py` shows a `graph_class` test file that runs in both builds.
 
 **Rules for a new or changed test:**
 - **One requirement:** A test states one requirement that a user relies on, through the public API, and runs in both builds (with the C++ extension, and pure Python). A test of one step of a build calls the function of that step, because no public call runs one step alone (`test/54`).
