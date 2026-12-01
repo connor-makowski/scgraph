@@ -55,7 +55,10 @@ HOW AN ELEVATION IS READ
 
 The elevation of a point is the bilinear interpolation of the four grid points around
 it: first along each of the two rows, then between the two rows. A point next to a
-void gets no elevation.
+void gets no elevation. A grid point below 0 m reads 0 m. Under water, the tiles give
+the bed of the sea or of a fjord: in the tiles of the Sognefjord, two grid points 30 m
+apart hold 1 m and -679 m. A road beside the water must not dive to that bed. The few
+roads below sea level, such as at the Dead Sea, then read 0 m.
 
 Example: the Zocalo, at 19.4326 N, 99.1332 W, is in the tile `N19W100`. It lies
 between the rows 2,042 and 2,043, at 0.64 of the way down, because (20 - 19.4326) x
@@ -168,6 +171,8 @@ SOURCE = {
 TILE_URL = SOURCE["url"] + "{}/{}.hgt.gz"
 # The largest value of a network file, in decimetres: a uint16
 _MAX_DECIMETRES = 65535
+# The largest value of a uint16 array of decimetres, in metres: 6,553.5
+MAX_METRES = _MAX_DECIMETRES / 10
 
 
 def compute_elevation_changes(
@@ -409,6 +414,9 @@ def _get_elevation(
     lower_left, lower_right = grid[first + side], grid[first + side + 1]
     if VOID in (upper_left, upper_right, lower_left, lower_right):
         return None
+    # A grid point under water holds the bed of the sea: it reads sea level
+    upper_left, upper_right = max(0, upper_left), max(0, upper_right)
+    lower_left, lower_right = max(0, lower_left), max(0, lower_right)
     upper = upper_left + across * (upper_right - upper_left)
     lower = lower_left + across * (lower_right - lower_left)
     return upper + down * (lower - upper)

@@ -160,6 +160,7 @@ The reverse edge of an edge climbs what the edge descends. An off-graph leg clim
 **The limits.**
 
 - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
+- The tiles give the bed of the sea under water, so a value below sea level reads 0 m. A road beside a fjord does not dive to its bed, and the few roads below sea level, such as at the Dead Sea, read 0 m.
 - An edit of the network removes the two metrics and their values, as it removes every metric. Call `create_elevation_metrics` again. It reads the tiles again, and downloads the ones that the cache does not hold.
 
 The docstring of [`create_elevation_metrics`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.create_elevation_metrics) gives the other rules: the bridges, the tunnels and the connectors, the downloads and their size, and the calls offline.

@@ -576,7 +576,7 @@ class GeoGraphIO:
         - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A vehicle ferry is the exception: it joins the road nodes closest to its two ends, when both are within 2 km (`scgraph.helpers.osm.FERRY_END_KM`)
         - Each edge has the length of its drawing, in kilometers, so it is never shorter than the straight line between its ends. The edge of a ferry goes from one road node to the other: its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
         - One edge at most goes from a node to another. Of two ways of one class between the same two nodes, the shortest is kept. A longer way of another class is kept too, with one more node at its middle: this node has an id below zero in `external_node_ids`
-        - Nodes are the OSM nodes where kept ways meet or end; a way is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`
+        - Nodes are the OSM nodes where kept ways meet or end; a way is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`, except a bridge or a tunnel, which is cut only where it meets another way
         - Nodes are numbered along a Hilbert curve (nodes close on the globe get close ids), and `external_node_ids[i]` is node i's OSM id
         - A route makes no turn that a turn restriction of the file forbids, for cars (`load_turn_restrictions`)
         - Some junctions then have more than one node, with the same point and the same external id. `scgraph/turn_restrictions.py` explains these nodes
