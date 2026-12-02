@@ -3,17 +3,22 @@
 #include <algorithm>
 #include <limits>
 #include <cmath>
+#include <sstream>
 #include <stdexcept>
 
-// Throws std::invalid_argument (ValueError in Python) for a negative or NaN weight. The
-// query stops and prunes on the rule that a longer start cannot give a shorter route,
-// which holds only for weights of 0 or more. The pure-Python twin is
-// _check_hierarchy_weight in contraction_hierarchies.py.
-static void check_hierarchy_weight(double weight) {
+// Throws std::invalid_argument (ValueError in Python) for a negative or NaN weight, with a
+// message that names the edge. The query does not queue a node at the best length or more,
+// and it stops when both queue heads reach the best length. This is right only when no weight
+// is negative: a route never gets shorter as it goes on. The pure-Python twin is
+// _check_hierarchy_weight in contraction_hierarchies.py. The default format of a stream
+// writes the weight as Python's format "g" does.
+static void check_hierarchy_weight(int origin_id, int destination_id, double weight) {
     if (!(weight >= 0.0)) {
-        throw std::invalid_argument(
-            "CHGraph and TNRGraph need edge weights of 0 or more, and a weight is negative or NaN. "
-            "For a graph with a negative weight, use Graph.bellman_ford or Graph.dijkstra_negative.");
+        std::ostringstream message;
+        message << "CHGraph and TNRGraph need edge weights of 0 or more: the edge from node " << origin_id
+                << " to node " << destination_id << " has the weight " << weight
+                << ". For a graph with a negative weight, use Graph.bellman_ford or Graph.dijkstra_negative.";
+        throw std::invalid_argument(message.str());
     }
 }
 
@@ -23,10 +28,10 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
                  const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
     : nodes_count(graph.size()), original_graph(graph), contracted_count(0), settled_limit(settled_limit) {
     const std::string destination_name = "Destination node";
-    for (const auto& row : original_graph) {
-        for (const auto& [destination_id, weight] : row) {
+    for (int origin_id = 0; origin_id < nodes_count; ++origin_id) {
+        for (const auto& [destination_id, weight] : original_graph[origin_id]) {
             check_node_id(destination_id, nodes_count, destination_name);
-            check_hierarchy_weight(weight);
+            check_hierarchy_weight(origin_id, destination_id, weight);
         }
     }
 
@@ -73,22 +78,22 @@ CHGraph::CHGraph(int nodes_count,
     } else {
         this->original_graph.assign(nodes_count, {});
     }
-    const int node_count = static_cast<int>(this->original_graph.size());
-    auto check_upward_graph = [node_count](const CsrGraph& upward_graph, const std::string& name) {
+    const int original_node_count = static_cast<int>(this->original_graph.size());
+    auto check_upward_graph = [original_node_count](const CsrGraph& upward_graph, const std::string& name) {
         const std::string destination_name = "Destination node of " + name;
-        const auto destination_ids = upward_graph.all_edge_destination_node_ids();
-        const auto weights = upward_graph.all_weights();
-        for (size_t edge_id = 0; edge_id < destination_ids.size(); ++edge_id) {
-            check_node_id(destination_ids[edge_id], node_count, destination_name);
-            check_hierarchy_weight(weights[edge_id]);
+        for (int origin_id = 0; origin_id < upward_graph.size(); ++origin_id) {
+            for (const auto& [destination_id, weight] : upward_graph[origin_id]) {
+                check_node_id(destination_id, original_node_count, destination_name);
+                check_hierarchy_weight(origin_id, destination_id, weight);
+            }
         }
     };
     check_upward_graph(forward_graph_, "forward_graph");
     check_upward_graph(backward_graph_, "backward_graph");
-    for (const auto& row : this->original_graph) {
-        for (const auto& [destination_id, weight] : row) {
-            check_node_id(destination_id, node_count, "Destination node of original_graph");
-            check_hierarchy_weight(weight);
+    for (int origin_id = 0; origin_id < original_node_count; ++origin_id) {
+        for (const auto& [destination_id, weight] : this->original_graph[origin_id]) {
+            check_node_id(destination_id, original_node_count, "Destination node of original_graph");
+            check_hierarchy_weight(origin_id, destination_id, weight);
         }
     }
 }
@@ -342,18 +347,18 @@ int CHGraph::add_node(const std::unordered_map<int, double>& node_dict, bool sym
 }
 
 GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
-    const int node_count = static_cast<int>(original_graph.size());
-    auto origin_entries = check_node_input(origin_id, node_count, "Origin");
-    auto dest_entries = check_node_input(destination_id, node_count, "Destination");
+    const int original_node_count = static_cast<int>(original_graph.size());
+    auto origin_entries = check_node_input(origin_id, original_node_count, "Origin");
+    auto dest_entries = check_node_input(destination_id, original_node_count, "Destination");
 
     // Every node id that the search reads is below the node count. The build and the load
     // check the destination ids, add_node checks its keys, and no call of the class removes a
     // node.
-    if (static_cast<int>(query_f_distances.size()) < node_count) {
-        query_f_distances.resize(node_count, std::numeric_limits<double>::infinity());
-        query_b_distances.resize(node_count, std::numeric_limits<double>::infinity());
-        query_f_parents.resize(node_count, -1);
-        query_b_parents.resize(node_count, -1);
+    if (static_cast<int>(query_f_distances.size()) < original_node_count) {
+        query_f_distances.resize(original_node_count, std::numeric_limits<double>::infinity());
+        query_b_distances.resize(original_node_count, std::numeric_limits<double>::infinity());
+        query_f_parents.resize(original_node_count, -1);
+        query_b_parents.resize(original_node_count, -1);
     }
 
     auto& forward_open_leaves = query_forward_open;
