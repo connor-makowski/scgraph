@@ -85,7 +85,30 @@ from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import (
     GraphUtils,
     GraphModifiers,
+    check_node_id,
+    check_number,
 )
+
+
+def _check_hierarchy_weight(weight: float) -> None:
+    """Check that a hierarchy can use an edge weight.
+
+    The query stops and prunes on the rule that a longer start cannot give a
+    shorter route. This rule holds only for weights of 0 or more. An infinite
+    weight is accepted: no route uses its edge.
+
+    Args:
+        weight: The weight of an edge.
+
+    Raises:
+        ValueError: `weight` is negative or NaN.
+    """
+    if not weight >= 0:
+        raise ValueError(
+            "CHGraph and TNRGraph need edge weights of 0 or more, and a weight"
+            " is negative or NaN. For a graph with a negative weight, use"
+            " Graph.bellman_ford or Graph.dijkstra_negative."
+        )
 
 
 class CHGraphIO:
@@ -145,6 +168,11 @@ class CHGraphIO:
         Returns:
 
         - A CHGraph object loaded from the JSON file
+
+        Raises:
+
+        - `ValueError`: The file is not a saved CHGraph, its parts do not have `nodes_count` entries, a destination id is not a node, or a weight is negative or NaN
+        - `TypeError`: A destination id or a weight of the file has a wrong type
         """
         if not filename.endswith(".chjson"):
             raise ValueError("Filename must end with .chjson")
@@ -901,6 +929,11 @@ class CHGraph(
             - Type: list[dict[int, int | float]] | None
             - What: The original graph, used when loading from a saved state
             - Default: None
+
+        Raises:
+
+        - `ValueError`: A weight is negative or NaN. From a saved state, `ranks`, `forward_graph` or `backward_graph` does not have `nodes_count` entries, `original_graph` has fewer, or a destination id is not a node
+        - `TypeError`: From a saved state, `forward_graph` or `backward_graph` is not a list of dicts, or a destination id or a weight has a wrong type
         """
         # Set original_graph from either 'graph' or 'original_graph'
         self.original_graph = graph if graph is not None else original_graph
@@ -917,14 +950,12 @@ class CHGraph(
                 nodes_count,
             ]
         ):
-            if nodes_count < 0:
-                raise ValueError("nodes_count must be 0 or more.")
             if not isinstance(forward_graph, (list, tuple)) or not isinstance(
                 backward_graph, (list, tuple)
             ):
                 raise TypeError(
-                    "graph must be a sequence of dicts"
-                    " {destination id: weight}"
+                    "forward_graph and backward_graph must each be a list of"
+                    " dicts {destination id: weight}"
                 )
             if (
                 len(ranks) != nodes_count
@@ -946,19 +977,21 @@ class CHGraph(
                 raise ValueError(
                     "original_graph must have at least nodes_count entries."
                 )
-            max_node_count = len(self.original_graph)
-            for adj in (forward_graph, backward_graph):
-                for row in adj:
+            node_count = len(self.original_graph)
+            for name, rows in (
+                ("forward_graph", forward_graph),
+                ("backward_graph", backward_graph),
+                ("original_graph", self.original_graph),
+            ):
+                for row in rows:
                     for destination_id, weight in row.items():
-                        if (
-                            destination_id < 0
-                            or destination_id >= max_node_count
-                        ):
-                            raise ValueError(
-                                "Edge destination id is out of bounds."
-                            )
-                        if not (weight >= 0.0):
-                            raise ValueError("Edge weight must be 0 or more.")
+                        check_node_id(
+                            destination_id,
+                            node_count,
+                            f"Destination node of {name}",
+                        )
+                        check_number(weight, f"Weight of {name}")
+                        _check_hierarchy_weight(weight)
             self.ranks = ranks
             self.forward_graph = forward_graph
             self.backward_graph = backward_graph
@@ -981,6 +1014,9 @@ class CHGraph(
                 raise ValueError(
                     "Original graph must be provided if not loading from saved state."
                 )
+            for row in self.original_graph:
+                for weight in row.values():
+                    _check_hierarchy_weight(weight)
             self.nodes_count = len(self.original_graph)
             self.ranks = [-1] * self.nodes_count
             self.forward_graph = [{} for _ in range(self.nodes_count)]

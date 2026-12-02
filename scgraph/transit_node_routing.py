@@ -136,6 +136,10 @@ class TNRGraphIO:
         - `filename`
             - Type: str
             - What: The filename of the JSON file to load
+
+        Raises:
+        - `ValueError`: The file is not a saved TNRGraph, its parts do not have `nodes_count` entries, a destination id is not a node, or a weight is negative or NaN
+        - `TypeError`: A destination id or a weight of the file has a wrong type
         """
         if not filename.endswith(".tnrjson"):
             raise ValueError("Filename must end with .tnrjson")
@@ -543,6 +547,14 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
                         {int(k): v for k, v in d.items()} for d in ch_data[key]
                     ]
             super().__init__(settled_limit=settled_limit, **ch_data)
+            if (
+                len(self.forward_access_nodes) != self.nodes_count
+                or len(self.backward_access_nodes) != self.nodes_count
+            ):
+                raise ValueError(
+                    "forward_access_nodes and backward_access_nodes must each"
+                    " have nodes_count entries."
+                )
             # A search from a node added after the load reads these flags
             self.transit_nodes_bool = [
                 node_id in self.transit_nodes

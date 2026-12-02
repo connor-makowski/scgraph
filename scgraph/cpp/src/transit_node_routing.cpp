@@ -182,6 +182,10 @@ TNRGraph::TNRGraph(int nodes_count,
     : CHGraph(nodes_count, ranks, std::move(forward_edges), std::move(backward_edges), shortcuts, original_graph, settled_limit),
       transit_nodes(transit_nodes), distance_table(distance_table),
       forward_access_nodes(forward_access_nodes), backward_access_nodes(backward_access_nodes) {
+    if (static_cast<int64_t>(forward_access_nodes.size()) != nodes_count ||
+        static_cast<int64_t>(backward_access_nodes.size()) != nodes_count) {
+        throw std::invalid_argument("forward_access_nodes and backward_access_nodes must each have nodes_count entries.");
+    }
     initialize_fast_lookup();
 }
 

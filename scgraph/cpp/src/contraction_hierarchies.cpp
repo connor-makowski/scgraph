@@ -5,11 +5,28 @@
 #include <cmath>
 #include <stdexcept>
 
+// Throws std::invalid_argument (ValueError in Python) for a negative or NaN weight. The
+// query stops and prunes on the rule that a longer start cannot give a shorter route,
+// which holds only for weights of 0 or more. The pure-Python twin is
+// _check_hierarchy_weight in contraction_hierarchies.py.
+static void check_hierarchy_weight(double weight) {
+    if (!(weight >= 0.0)) {
+        throw std::invalid_argument(
+            "CHGraph and TNRGraph need edge weights of 0 or more, and a weight is negative or NaN. "
+            "For a graph with a negative weight, use Graph.bellman_ford or Graph.dijkstra_negative.");
+    }
+}
+
 CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
                  int settled_limit,
                  std::function<double(CHGraph*, int)> heuristic_fn,
                  const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
     : nodes_count(graph.size()), original_graph(graph), contracted_count(0), settled_limit(settled_limit) {
+    for (const auto& row : original_graph) {
+        for (const auto& [destination_id, weight] : row) {
+            check_hierarchy_weight(weight);
+        }
+    }
 
     ranks.assign(nodes_count, -1);
     contracted.assign(nodes_count, false);
@@ -42,37 +59,36 @@ CHGraph::CHGraph(int nodes_count,
                  int settled_limit)
     : nodes_count(nodes_count), ranks(ranks), forward_edges_(std::move(forward_edges)),
       backward_edges_(std::move(backward_edges)), shortcuts(shortcuts), settled_limit(settled_limit) {
-    if (nodes_count < 0) {
-        throw std::invalid_argument("nodes_count must be 0 or more.");
-    }
-    const size_t expected = static_cast<size_t>(nodes_count);
-    if (this->ranks.size() != expected || forward_edges_.size() != nodes_count ||
+    if (static_cast<int64_t>(this->ranks.size()) != nodes_count || forward_edges_.size() != nodes_count ||
         backward_edges_.size() != nodes_count) {
         throw std::invalid_argument("ranks, forward_graph, and backward_graph must each have nodes_count entries.");
     }
     if (original_graph.has_value()) {
-        if (original_graph->size() < expected) {
+        if (static_cast<int64_t>(original_graph->size()) < nodes_count) {
             throw std::invalid_argument("original_graph must have at least nodes_count entries.");
         }
         this->original_graph = original_graph.value();
     } else {
         this->original_graph.assign(nodes_count, {});
     }
-    const int max_node_count = static_cast<int>(this->original_graph.size());
-    auto validate_edges = [max_node_count](const CsrGraph& edges) {
-        const auto destinations = edges.all_edge_destination_node_ids();
-        const auto weights = edges.all_weights();
-        for (size_t i = 0; i < destinations.size(); ++i) {
-            if (destinations[i] < 0 || destinations[i] >= max_node_count) {
-                throw std::invalid_argument("Edge destination id is out of bounds.");
-            }
-            if (!(weights[i] >= 0.0)) {
-                throw std::invalid_argument("Edge weight must be 0 or more.");
-            }
+    const int node_count = static_cast<int>(this->original_graph.size());
+    auto check_upward_graph = [node_count](const CsrGraph& upward_graph, const std::string& name) {
+        const std::string destination_name = "Destination node of " + name;
+        const auto destination_ids = upward_graph.all_edge_destination_node_ids();
+        const auto weights = upward_graph.all_weights();
+        for (size_t edge_id = 0; edge_id < destination_ids.size(); ++edge_id) {
+            check_node_id(destination_ids[edge_id], node_count, destination_name);
+            check_hierarchy_weight(weights[edge_id]);
         }
     };
-    validate_edges(forward_edges_);
-    validate_edges(backward_edges_);
+    check_upward_graph(forward_edges_, "forward_graph");
+    check_upward_graph(backward_edges_, "backward_graph");
+    for (const auto& row : this->original_graph) {
+        for (const auto& [destination_id, weight] : row) {
+            check_node_id(destination_id, node_count, "Destination node of original_graph");
+            check_hierarchy_weight(weight);
+        }
+    }
 }
 
 double CHGraph::get_rank(int node_id) const {
