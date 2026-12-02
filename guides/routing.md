@@ -256,6 +256,8 @@ route = world_sea.get_shortest_path(
 
 With any metric, scgraph scales its two heuristics to the weights of the metric. It does not scale a function of your own. Such a function must never exceed the total of the metric left to the destination.
 
+A function of your own receives two node ids: the node that the search reaches, and a destination node that you passed, also on a reduced graph. The search calls it once for each node that it reaches.
+
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#3-shortest-path-search) gives the rule of the scale, and the case where A* computes no lower bound.
 
 ## Distance Utilities
