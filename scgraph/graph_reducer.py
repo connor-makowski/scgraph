@@ -81,8 +81,7 @@ HOW A RUN GOES
   `reduced_graph`. A bidirectional search starts instead from the boundary nodes in this
   row, with their distances as start distances.
 - The destination is reduced. It is replaced by the boundary nodes of its row of
-  `reduced_inverse_graph`, with their distances as exit distances. A* still reads
-  its heuristic to the destination nodes before their replacement.
+  `reduced_inverse_graph`, with their distances as exit distances.
 - Both ends are kept. The search runs on the reduced graph as it is.
 `contraction_hierarchy` and `tnr` do not go through `run_with_reduced`. Each method
 routes a pair of one chain with `dijkstra_on_graph`, or searches its own hierarchy.
@@ -114,7 +113,6 @@ with the same weight in this metric.
 
 import gc
 import inspect
-import threading
 from collections.abc import Callable
 from functools import wraps
 from heapq import heappop, heappush
@@ -139,10 +137,6 @@ from scgraph.pass_through_graph_reducer import mark_pass_through_nodes
 
 if TYPE_CHECKING:  # annotations only
     from scgraph.contraction_hierarchies import CHGraph
-
-
-# The original destination nodes of a reduced-graph search in this thread, read by a_star.
-_reduced_query_context = threading.local()
 
 
 # The function that marks the nodes to reduce, for each value of `reduction_rule`
@@ -190,14 +184,7 @@ def algorithm(
         @wraps(fn)
         def wrapper(self, *args, **kwargs):
             if getattr(self, "reduced_graph", None) is None:
-                prev = getattr(
-                    _reduced_query_context, "original_destination", None
-                )
-                _reduced_query_context.original_destination = None
-                try:
-                    return fn(self, *args, **kwargs)
-                finally:
-                    _reduced_query_context.original_destination = prev
+                return fn(self, *args, **kwargs)
             return GraphReducer.run_with_reduced(
                 self, fn, *args, is_bidirectional=bidirectional, **kwargs
             )
@@ -635,14 +622,7 @@ class GraphReducer:
         if dest_dict is None or all(
             not is_reduced[did] for did in dest_dict.keys()
         ):
-            prev_original_dest = getattr(
-                _reduced_query_context, "original_destination", None
-            )
-            _reduced_query_context.original_destination = None
-            try:
-                res = func(self, *args, **kwargs)
-            finally:
-                _reduced_query_context.original_destination = prev_original_dest
+            res = func(self, *args, **kwargs)
             if isinstance(res, dict) and "path" in res:
                 res["path"] = self.expand_path(restore_origin(res["path"]))
             return res
@@ -661,14 +641,7 @@ class GraphReducer:
         else:
             call_kwargs["destination_id"] = effective_dest_dict
 
-        prev_original_dest = getattr(
-            _reduced_query_context, "original_destination", None
-        )
-        _reduced_query_context.original_destination = (self, dest_dict)
-        try:
-            res = func(self, *call_args, **call_kwargs)
-        finally:
-            _reduced_query_context.original_destination = prev_original_dest
+        res = func(self, *call_args, **call_kwargs)
         if not isinstance(res, dict):
             return res
 
