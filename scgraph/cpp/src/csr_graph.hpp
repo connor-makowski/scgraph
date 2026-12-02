@@ -15,6 +15,14 @@
 #define SCGRAPH_INLINE inline __attribute__((always_inline))
 #endif
 
+// Throws std::length_error when a graph would hold more edges than a 32-bit edge id can
+// number: node_first_edge_ids are 32-bit, as in a .scgraph file.
+inline void check_edge_count(size_t edge_count) {
+    if (edge_count > INT32_MAX) {
+        throw std::length_error("a graph holds at most 2^31 - 1 edges");
+    }
+}
+
 // One edge: `destination_id` is the node it leads to. An aggregate, so that a loop over a row can
 // name both members (`auto [node, distance]`)
 struct Edge {
@@ -116,9 +124,7 @@ public:
         size_t total_edges = 0;
         for (const auto& row : rows) {
             total_edges += row.size();
-            if (total_edges > INT32_MAX) {
-                throw std::length_error("a graph holds at most 2^31 - 1 edges");
-            }
+            check_edge_count(total_edges);
             node_first_edge_ids.push_back(static_cast<int32_t>(total_edges));
         }
         std::vector<int32_t> edge_destination_node_ids;
@@ -245,9 +251,7 @@ struct RowEdits {
             } else if (u < base.size()) {
                 base[u].append_to(edge_destination_node_ids, weights);
             }
-            if (edge_destination_node_ids.size() > INT32_MAX) {
-                throw std::length_error("a graph holds at most 2^31 - 1 edges");
-            }
+            check_edge_count(edge_destination_node_ids.size());
             node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
         }
         return CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids),

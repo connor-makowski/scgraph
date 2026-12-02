@@ -90,7 +90,7 @@ A **bucket** holds the nodes whose distance from the origin is in one range. A b
 | `'bellman_ford'` | A graph with negative weights. Slower than Dijkstra | O(n·m) |
 | `'bmssp'` | The [BMSSP algorithm](https://arxiv.org/pdf/2504.17033) ([implementation](https://github.com/connor-makowski/bmsspy)) | O(m log^(2/3)(n)) |
 | `'cached_shortest_path'` | Many queries from one origin. It keeps the **shortest path tree** of the origin: the shortest path from the origin to every node | O((n+m) log n) first, O(1) after |
-| `'contraction_hierarchy'` | Many queries between any points of a fixed graph, after a preprocessing | O(k log k) per query |
+| `'contraction_hierarchy'` | Many queries between any points of a fixed graph with weights of zero or more, after a preprocessing | O(k log k) per query |
 | `'tnr'` | The same need, for long routes: [Transit Node Routing](https://en.wikipedia.org/wiki/Transit_node_routing) | O(1) per long query |
 
 Each algorithm minimises one metric. `get_pareto_paths` finds every best trade-off between two metrics or more, such as hours and CO2: [Every Best Trade-Off: Pareto Paths](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#every-best-trade-off-pareto-paths).
