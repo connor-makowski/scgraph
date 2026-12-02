@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from scgraph import PathNotFoundError
 
@@ -302,3 +304,101 @@ def test_tnr_path_to_a_node_added_next_to_an_added_node(tnr_class):
     tnr.add_node({0: 1}, symmetric=True)
     tnr.add_node({3: 1}, symmetric=True)
     assert tnr.search(2, 4) == {"path": [2, 1, 0, 3, 4], "length": 4}
+
+
+# A hierarchy of two nodes, as a load reads it: one upward edge from node 0 to node 1
+_SAVED_HIERARCHY = {
+    "nodes_count": 2,
+    "ranks": [0, 1],
+    "forward_graph": [{1: 1.0}, {}],
+    "backward_graph": [{}, {}],
+    "shortcuts": {},
+    "original_graph": None,
+}
+
+
+@pytest.mark.parametrize(
+    "changed_part, error",
+    [
+        pytest.param({"nodes_count": 10}, ValueError, id="sizes"),
+        pytest.param(
+            {"forward_graph": [{5: 1.0}, {}]},
+            ValueError,
+            id="destination out of bounds",
+        ),
+        pytest.param(
+            {"forward_graph": [{1: float("nan")}, {}]},
+            ValueError,
+            id="NaN weight",
+        ),
+        pytest.param(
+            {"forward_graph": [{1: -1.0}, {}]}, ValueError, id="negative weight"
+        ),
+        pytest.param({"forward_graph": {}}, TypeError, id="wrong type"),
+        pytest.param(
+            {"original_graph": [{}], "forward_graph": [{}, {}]},
+            ValueError,
+            id="short original_graph",
+        ),
+        pytest.param(
+            {"original_graph": [{}, {}, {7: 1.0}]},
+            ValueError,
+            id="destination out of bounds in original_graph",
+        ),
+    ],
+)
+def test_a_hierarchy_loaded_with_inconsistent_parts_is_refused(
+    ch_class, changed_part, error
+):
+    with pytest.raises(error):
+        ch_class(**{**_SAVED_HIERARCHY, **changed_part})
+
+
+@pytest.mark.parametrize(
+    "graph",
+    [
+        pytest.param([{1: -1.0}, {}], id="negative weight"),
+        pytest.param([{1: float("nan")}, {}], id="NaN weight"),
+        pytest.param([{1: 1.0}, {7: 1.0}], id="destination not a node"),
+    ],
+)
+def test_a_hierarchy_is_not_built_from_a_graph_that_it_cannot_search(
+    ch_class, graph
+):
+    with pytest.raises(ValueError):
+        ch_class(graph)
+
+
+# The same hierarchy as a .tnrjson file, with node 1 as its transit node
+_SAVED_TNR_HIERARCHY = {
+    "type": "TNRGraph",
+    "nodes_count": 2,
+    "transit_nodes": [1],
+    "distance_table": {"(1,1)": 0.0},
+    "forward_access_nodes": [{"1": 1.0}, {"1": 0.0}],
+    "backward_access_nodes": [{}, {"1": 0.0}],
+    "ch_data": {
+        "ranks": [0, 1],
+        "forward_graph": [{"1": 1.0}, {}],
+        "backward_graph": [{}, {}],
+        "shortcuts": {},
+        "original_graph": None,
+        "nodes_count": 2,
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "changed_part",
+    [
+        pytest.param({"forward_access_nodes": []}, id="short forward list"),
+        pytest.param({"backward_access_nodes": [{}]}, id="short backward list"),
+    ],
+)
+def test_a_tnr_hierarchy_loaded_with_short_access_lists_is_refused(
+    tnr_class, tmp_path, changed_part
+):
+    path = tmp_path / "hierarchy.tnrjson"
+    path.write_text(json.dumps({**_SAVED_TNR_HIERARCHY, **changed_part}))
+    with pytest.raises(ValueError):
+        tnr_class.load_from_tnrjson(str(path))

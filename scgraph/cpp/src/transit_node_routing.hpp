@@ -1,3 +1,6 @@
+// Transit Node Routing (TNR): a contraction hierarchy with a table of distances. The
+// docstring of scgraph/transit_node_routing.py explains the data and the query, with an
+// example: read it first. This class follows its names and its steps.
 #pragma once
 #include <vector>
 #include <unordered_map>
@@ -18,6 +21,17 @@ private:
     std::vector<int> transit_node_to_local_idx;
     std::vector<double> distance_table_flat;
     int num_transit = 0;
+    // The transit id of a transit node is its position in transit_nodes, read from
+    // transit_node_to_local_idx. In one query, query_forward_access_[transit_id] is the
+    // shortest distance from the origin to this transit node through the access nodes.
+    // query_backward_access_ holds the distances from the transit nodes to the destination.
+    // Between two queries, every entry is infinity. The two *_transit_ids_ lists hold the
+    // transit ids whose entries the query wrote, so that the reset sets only these entries back to infinity. An
+    // object runs one query at a time: the binding keeps the interpreter lock during a search.
+    mutable std::vector<double> query_forward_access_;
+    mutable std::vector<double> query_backward_access_;
+    mutable std::vector<int> query_forward_transit_ids_;
+    mutable std::vector<int> query_backward_transit_ids_;
 
     // Helper methods
     void initialize_fast_lookup();
@@ -34,8 +48,8 @@ public:
     // Constructor for loading from saved state
     TNRGraph(int nodes_count,
              const std::vector<int>& ranks,
-             const std::vector<std::unordered_map<int, double>>& forward_graph,
-             const std::vector<std::unordered_map<int, double>>& backward_graph,
+             CsrGraph forward_graph,
+             CsrGraph backward_graph,
              const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
              const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
              const std::set<int>& transit_nodes,

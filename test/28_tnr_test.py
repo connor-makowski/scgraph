@@ -15,6 +15,12 @@ def test_tnr_basic(tnr_class):
     res = tnr.get_shortest_path(0, 5)
     assert res["length"] == 10
     assert res["path"] == [0, 2, 1, 3, 5]
+    # A ring with edges both ways: 0-1: 7, 0-3: 4, 1-2: 2, 2-3: 7. With one
+    # transit node, the shortest route from 2 to 0 is 2, 1, 0, of length 9.
+    ring = [{1: 7, 3: 4}, {0: 7, 2: 2}, {1: 2, 3: 7}, {0: 4, 2: 7}]
+    ring_tnr = tnr_class(graph=ring, num_transit_nodes=1)
+    assert ring_tnr.search(2, 0, length_only=True)["length"] == 9
+    assert ring_tnr.search(0, 2, length_only=True)["length"] == 9
 
 
 def test_tnr_geograph(graph_class):
