@@ -78,14 +78,16 @@ the call: the caller wrote it for these nodes, not for the boundary nodes. Examp
 a graph of 8 nodes, the edges 0 -> 1 and 1 -> 3 weigh 1, the edges 0 -> 2 and 2 -> 3
 weigh 1.5, and the tail 3 -> 4 -> 5 weighs 1 + 1. Nodes 6 and 7 are joined to nodes 0 to
 3 by edges of weight 9. With these edges, `reduce()` hides only nodes 4 and 5.
-`heuristic_fn` gives 2.9 at node 1 and 0 elsewhere. `a_star(origin_id=0, destination_id=5)` searches toward
-`{3: 2}`, so the smallest exit distance is 2. Node 1 gets the heuristic 2.9, and every
-other node gets 2.
+`heuristic_fn` gives 2.9 at node 1 and 0 elsewhere. The call
+`a_star(origin_id=0, destination_id=5)` searches toward `{3: 2}`, so the smallest exit
+distance is 2. Node 1 gets the heuristic 2.9, and every other node gets 2.
 1. The search scans node 0 (key 2). Node 1 gets the key 1 + 2.9 = 3.9, and node 2 gets
-   1.5 + 2 = 3.5.
-2. It scans node 2. Node 3 is at 3, and the best length is 3 + 2 = 5.
-3. It scans node 1. Node 3 is reached again at 2, and the best length is 4.
-4. The next key is 5, the key of node 3 from step 2, so the search stops. The path is
+   1.5 + 2 = 3.5. Nodes 6 and 7 get the key 9 + 2 = 11.
+2. It scans node 2. Node 3 is at 3, and the best length is 3 + 2 = 5. The key of
+   node 3 is 3 + 2 = 5, which is not below the best length, so node 3 is not queued.
+3. It scans node 1. Node 3 is reached again at 2, and the best length is 4. Its key
+   2 + 2 = 4 is not below 4, so node 3 is not queued.
+4. The next key is 11, the key of node 6, so the search stops. The path is
    `[0, 1, 3, 4, 5]`, of length 4.
 A call of `heuristic_fn` with the boundary node 3 would give 2.9 + 2 = 4.9 at node 1.
 Its key would be 5.9, and the search would return the length 5.
