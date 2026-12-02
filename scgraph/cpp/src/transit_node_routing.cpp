@@ -501,6 +501,11 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
     }
 
     if (length_only) {
+        // The local search found no route, so an infinite table length means that no route
+        // joins the two ends
+        if (best_dist == inf) {
+            throw PathNotFoundException("No path found between origin and destination");
+        }
         return {{}, best_dist};
     }
 
