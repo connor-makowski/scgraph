@@ -919,6 +919,13 @@ class CHGraph(
         ):
             if nodes_count < 0:
                 raise ValueError("nodes_count must be 0 or more.")
+            if not isinstance(forward_graph, (list, tuple)) or not isinstance(
+                backward_graph, (list, tuple)
+            ):
+                raise TypeError(
+                    "graph must be a sequence of dicts"
+                    " {destination id: weight}"
+                )
             if (
                 len(ranks) != nodes_count
                 or len(forward_graph) != nodes_count
@@ -939,6 +946,19 @@ class CHGraph(
                 raise ValueError(
                     "original_graph must have at least nodes_count entries."
                 )
+            max_node_count = len(self.original_graph)
+            for adj in (forward_graph, backward_graph):
+                for row in adj:
+                    for destination_id, weight in row.items():
+                        if (
+                            destination_id < 0
+                            or destination_id >= max_node_count
+                        ):
+                            raise ValueError(
+                                "Edge destination id is out of bounds."
+                            )
+                        if not (weight >= 0.0):
+                            raise ValueError("Edge weight must be 0 or more.")
             self.ranks = ranks
             self.forward_graph = forward_graph
             self.backward_graph = backward_graph

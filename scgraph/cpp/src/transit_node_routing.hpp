@@ -41,8 +41,8 @@ public:
     // Constructor for loading from saved state
     TNRGraph(int nodes_count,
              const std::vector<int>& ranks,
-             const std::vector<std::unordered_map<int, double>>& forward_graph,
-             const std::vector<std::unordered_map<int, double>>& backward_graph,
+             CsrGraph forward_edges,
+             CsrGraph backward_edges,
              const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
              const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
              const std::set<int>& transit_nodes,

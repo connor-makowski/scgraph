@@ -330,3 +330,51 @@ def test_ch_deserialization_rejects_mismatched_sizes(ch_class):
             shortcuts={},
             original_graph=None,
         )
+
+
+def test_ch_deserialization_rejects_out_of_bounds_destination(ch_class):
+    with pytest.raises(ValueError):
+        ch_class(
+            nodes_count=2,
+            ranks=[0, 1],
+            forward_graph=[{5: 1.0}, {}],
+            backward_graph=[{}, {}],
+            shortcuts={},
+            original_graph=None,
+        )
+
+
+def test_ch_deserialization_rejects_negative_edge_weight(ch_class):
+    with pytest.raises(ValueError):
+        ch_class(
+            nodes_count=2,
+            ranks=[0, 1],
+            forward_graph=[{1: -1.0}, {}],
+            backward_graph=[{}, {}],
+            shortcuts={},
+            original_graph=None,
+        )
+
+
+def test_ch_deserialization_rejects_nan_edge_weight(ch_class):
+    with pytest.raises(ValueError):
+        ch_class(
+            nodes_count=2,
+            ranks=[0, 1],
+            forward_graph=[{1: float("nan")}, {}],
+            backward_graph=[{}, {}],
+            shortcuts={},
+            original_graph=None,
+        )
+
+
+def test_ch_deserialization_rejects_dict_as_forward_graph(ch_class):
+    with pytest.raises(TypeError):
+        ch_class(
+            nodes_count=0,
+            ranks=[],
+            forward_graph={},
+            backward_graph=[],
+            shortcuts={},
+            original_graph=None,
+        )

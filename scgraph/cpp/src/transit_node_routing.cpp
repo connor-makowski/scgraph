@@ -170,8 +170,8 @@ TNRGraph::TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
 
 TNRGraph::TNRGraph(int nodes_count,
                    const std::vector<int>& ranks,
-                   const std::vector<std::unordered_map<int, double>>& forward_graph,
-                   const std::vector<std::unordered_map<int, double>>& backward_graph,
+                   CsrGraph forward_edges,
+                   CsrGraph backward_edges,
                    const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
                    const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
                    const std::set<int>& transit_nodes,
@@ -179,7 +179,7 @@ TNRGraph::TNRGraph(int nodes_count,
                    const std::vector<std::unordered_map<int, double>>& forward_access_nodes,
                    const std::vector<std::unordered_map<int, double>>& backward_access_nodes,
                    int settled_limit)
-    : CHGraph(nodes_count, ranks, forward_graph, backward_graph, shortcuts, original_graph, settled_limit),
+    : CHGraph(nodes_count, ranks, std::move(forward_edges), std::move(backward_edges), shortcuts, original_graph, settled_limit),
       transit_nodes(transit_nodes), distance_table(distance_table),
       forward_access_nodes(forward_access_nodes), backward_access_nodes(backward_access_nodes) {
     initialize_fast_lookup();
@@ -440,36 +440,49 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
             }
         };
 
+        auto search_added_node_access = [&](int start_node, double start_offset, const CsrGraph& ch_edges, auto&& record_access) {
+            std::unordered_map<int, double> distances;
+            distances[start_node] = 0.0;
+            using PQItem = std::pair<double, int>;
+            std::priority_queue<PQItem, std::vector<PQItem>, std::greater<PQItem>> open_leaves;
+            open_leaves.push({0.0, start_node});
+            while (!open_leaves.empty()) {
+                auto [current_distance, current_id] = open_leaves.top();
+                open_leaves.pop();
+                if (current_distance > distances[current_id]) {
+                    continue;
+                }
+                if (current_id >= 0 && current_id < nodes_count && transit_node_to_local_idx[current_id] != -1) {
+                    record_access(current_id, start_offset + current_distance);
+                    continue;
+                }
+                auto relax = [&](int neighbor_id, double weight) {
+                    double new_dist = current_distance + weight;
+                    auto it = distances.find(neighbor_id);
+                    if (it == distances.end() || new_dist < it->second) {
+                        distances[neighbor_id] = new_dist;
+                        open_leaves.push({new_dist, neighbor_id});
+                    }
+                };
+                if (current_id < nodes_count) {
+                    for (const auto& [neighbor_id, weight] : ch_edges[current_id]) {
+                        relax(neighbor_id, weight);
+                    }
+                } else {
+                    for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
+                        relax(neighbor_id, weight);
+                    }
+                }
+            }
+        };
+
         for (const auto& [s, d_s] : origin_entries) {
             if (s < nodes_count) {
                 for (const auto& [tf, df] : forward_access_nodes[s]) {
                     record_forward_access(tf, d_s + df);
                 }
             } else {
-                // Compute for added node
-                std::unordered_map<int, double> distances;
-                distances[s] = 0.0;
-                using PQItem = std::pair<double, int>;
-                std::priority_queue<PQItem, std::vector<PQItem>, std::greater<PQItem>> open_leaves;
-                open_leaves.push({0.0, s});
-                while (!open_leaves.empty()) {
-                    auto [current_distance, current_id] = open_leaves.top();
-                    open_leaves.pop();
-                    if (current_id >= 0 && current_id < nodes_count && transit_node_to_local_idx[current_id] != -1) {
-                        record_forward_access(current_id, d_s + current_distance);
-                        continue;
-                    }
-                    double current_rank = get_rank(current_id);
-                    const auto& neighbors = (current_id < nodes_count) ? forward_graph[current_id] : original_graph[current_id];
-                    for (const auto& [neighbor_id, weight] : neighbors) {
-                        if (current_id < nodes_count && get_rank(neighbor_id) <= current_rank && neighbor_id < nodes_count) continue;
-                        double new_dist = current_distance + weight;
-                        if (distances.find(neighbor_id) == distances.end() || new_dist < distances[neighbor_id]) {
-                            distances[neighbor_id] = new_dist;
-                            open_leaves.push({new_dist, neighbor_id});
-                        }
-                    }
-                }
+                search_added_node_access(s, d_s, forward_edges_, record_forward_access);
             }
         }
 
@@ -479,30 +492,7 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
                     record_backward_access(tb, d_t + db);
                 }
             } else {
-                // Compute for added node
-                std::unordered_map<int, double> distances;
-                distances[t] = 0.0;
-                using PQItem = std::pair<double, int>;
-                std::priority_queue<PQItem, std::vector<PQItem>, std::greater<PQItem>> open_leaves;
-                open_leaves.push({0.0, t});
-                while (!open_leaves.empty()) {
-                    auto [current_distance, current_id] = open_leaves.top();
-                    open_leaves.pop();
-                    if (current_id >= 0 && current_id < nodes_count && transit_node_to_local_idx[current_id] != -1) {
-                        record_backward_access(current_id, d_t + current_distance);
-                        continue;
-                    }
-                    double current_rank = get_rank(current_id);
-                    const auto& neighbors = (current_id < nodes_count) ? backward_graph[current_id] : original_graph[current_id];
-                    for (const auto& [neighbor_id, weight] : neighbors) {
-                        if (current_id < nodes_count && get_rank(neighbor_id) <= current_rank && neighbor_id < nodes_count) continue;
-                        double new_dist = current_distance + weight;
-                        if (distances.find(neighbor_id) == distances.end() || new_dist < distances[neighbor_id]) {
-                            distances[neighbor_id] = new_dist;
-                            open_leaves.push({new_dist, neighbor_id});
-                        }
-                    }
-                }
+                search_added_node_access(t, d_t, backward_edges_, record_backward_access);
             }
         }
 

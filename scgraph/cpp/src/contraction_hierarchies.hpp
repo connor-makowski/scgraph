@@ -13,11 +13,8 @@ class CHGraph {
 protected:
     int nodes_count;
     std::vector<int> ranks;
-    std::vector<std::unordered_map<int, double>> forward_graph;
-    std::vector<std::unordered_map<int, double>> backward_graph;
-    // Flat CSR copies of forward_graph and backward_graph for fast query scans.
-    // The maps remain for serialization and Python getters. add_node edits only
-    // original_graph, so these arrays stay valid after construction.
+    // Upward CH edges stored in CSR arrays. add_node edits only original_graph,
+    // so these arrays stay valid after construction.
     CsrGraph forward_edges_;
     CsrGraph backward_edges_;
     std::unordered_map<std::pair<int, int>, int, pair_hash> shortcuts;
@@ -56,7 +53,6 @@ protected:
     const std::vector<double>& witness_search(int start_node, int avoid_node, double max_dist, size_t num_targets) const;
     std::pair<int, std::vector<std::tuple<int, int, double, int>>> count_shortcuts(int node_id) const;
     void preprocess(std::function<double(CHGraph*, int)> heuristic_fn = nullptr);
-    void build_edge_arrays();
     std::vector<int> reconstruct_ch_path(int origin_id, int destination_id, int meeting_node,
                                         const std::vector<int>& forward_parent,
                                         const std::vector<int>& backward_parent) const;
@@ -74,8 +70,8 @@ public:
     // Constructor for loading from saved state
     CHGraph(int nodes_count,
             const std::vector<int>& ranks,
-            const std::vector<std::unordered_map<int, double>>& forward_graph,
-            const std::vector<std::unordered_map<int, double>>& backward_graph,
+            CsrGraph forward_edges,
+            CsrGraph backward_edges,
             const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
             const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
             int settled_limit = 50);
@@ -92,8 +88,8 @@ public:
     // Accessors for serialization
     int get_nodes_count() const { return nodes_count; }
     const std::vector<int>& get_ranks() const { return ranks; }
-    const std::vector<std::unordered_map<int, double>>& get_forward_graph() const { return forward_graph; }
-    const std::vector<std::unordered_map<int, double>>& get_backward_graph() const { return backward_graph; }
+    const CsrGraph& forward_edges() const { return forward_edges_; }
+    const CsrGraph& backward_edges() const { return backward_edges_; }
     const std::unordered_map<std::pair<int, int>, int, pair_hash>& get_shortcuts() const { return shortcuts; }
     const std::vector<std::unordered_map<int, double>>& get_original_graph() const { return original_graph; }
 };

@@ -12,8 +12,6 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
     : nodes_count(graph.size()), original_graph(graph), contracted_count(0), settled_limit(settled_limit) {
 
     ranks.assign(nodes_count, -1);
-    forward_graph.assign(nodes_count, {});
-    backward_graph.assign(nodes_count, {});
     contracted.assign(nodes_count, false);
 
     contracting_graph = original_graph;
@@ -33,50 +31,23 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
     witness_resolved.assign(nodes_count, false);
 
     preprocess(heuristic_fn);
-    build_edge_arrays();
 }
-
-namespace {
-CsrGraph build_csr_from_maps(const std::vector<std::unordered_map<int, double>>& rows) {
-    std::vector<int32_t> node_first_edge_ids{0};
-    node_first_edge_ids.reserve(rows.size() + 1);
-    size_t total_edges = 0;
-    for (const auto& row : rows) {
-        total_edges += row.size();
-        if (total_edges > INT32_MAX) {
-            throw std::length_error("a graph holds at most 2^31 - 1 edges");
-        }
-        node_first_edge_ids.push_back(static_cast<int32_t>(total_edges));
-    }
-    std::vector<int32_t> edge_destination_node_ids;
-    std::vector<double> weights;
-    edge_destination_node_ids.reserve(total_edges);
-    weights.reserve(total_edges);
-    for (const auto& row : rows) {
-        for (const auto& [destination_id, weight] : row) {
-            edge_destination_node_ids.push_back(destination_id);
-            weights.push_back(weight);
-        }
-    }
-    return CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights));
-}
-}  // namespace
 
 CHGraph::CHGraph(int nodes_count,
                  const std::vector<int>& ranks,
-                 const std::vector<std::unordered_map<int, double>>& forward_graph,
-                 const std::vector<std::unordered_map<int, double>>& backward_graph,
+                 CsrGraph forward_edges,
+                 CsrGraph backward_edges,
                  const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
                  const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
                  int settled_limit)
-    : nodes_count(nodes_count), ranks(ranks), forward_graph(forward_graph),
-      backward_graph(backward_graph), shortcuts(shortcuts), settled_limit(settled_limit) {
+    : nodes_count(nodes_count), ranks(ranks), forward_edges_(std::move(forward_edges)),
+      backward_edges_(std::move(backward_edges)), shortcuts(shortcuts), settled_limit(settled_limit) {
     if (nodes_count < 0) {
         throw std::invalid_argument("nodes_count must be 0 or more.");
     }
     const size_t expected = static_cast<size_t>(nodes_count);
-    if (this->ranks.size() != expected || this->forward_graph.size() != expected ||
-        this->backward_graph.size() != expected) {
+    if (this->ranks.size() != expected || forward_edges_.size() != nodes_count ||
+        backward_edges_.size() != nodes_count) {
         throw std::invalid_argument("ranks, forward_graph, and backward_graph must each have nodes_count entries.");
     }
     if (original_graph.has_value()) {
@@ -87,12 +58,21 @@ CHGraph::CHGraph(int nodes_count,
     } else {
         this->original_graph.assign(nodes_count, {});
     }
-    build_edge_arrays();
-}
-
-void CHGraph::build_edge_arrays() {
-    forward_edges_ = build_csr_from_maps(forward_graph);
-    backward_edges_ = build_csr_from_maps(backward_graph);
+    const int max_node_count = static_cast<int>(this->original_graph.size());
+    auto validate_edges = [max_node_count](const CsrGraph& edges) {
+        const auto destinations = edges.all_edge_destination_node_ids();
+        const auto weights = edges.all_weights();
+        for (size_t i = 0; i < destinations.size(); ++i) {
+            if (destinations[i] < 0 || destinations[i] >= max_node_count) {
+                throw std::invalid_argument("Edge destination id is out of bounds.");
+            }
+            if (!(weights[i] >= 0.0)) {
+                throw std::invalid_argument("Edge weight must be 0 or more.");
+            }
+        }
+    };
+    validate_edges(forward_edges_);
+    validate_edges(backward_edges_);
 }
 
 double CHGraph::get_rank(int node_id) const {
@@ -294,15 +274,39 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
         }
     }
 
-    // Build final graphs
-    for (int origin_id = 0; origin_id < nodes_count; ++origin_id) {
-        for (const auto& [destination_id, weight] : contracting_graph[origin_id]) {
-            if (ranks[origin_id] < ranks[destination_id]) forward_graph[origin_id][destination_id] = weight;
+    // Pack upward edges into CSR arrays in one pass, then free preprocessing tables.
+    auto build_upward_csr = [this](const std::vector<std::unordered_map<int, double>>& source) {
+        std::vector<int32_t> node_first_edge_ids;
+        node_first_edge_ids.reserve(static_cast<size_t>(nodes_count) + 1);
+        node_first_edge_ids.push_back(0);
+        std::vector<int32_t> edge_destination_node_ids;
+        std::vector<double> weights;
+        for (int origin_id = 0; origin_id < nodes_count; ++origin_id) {
+            for (const auto& [destination_id, weight] : source[origin_id]) {
+                if (ranks[origin_id] < ranks[destination_id]) {
+                    if (edge_destination_node_ids.size() == INT32_MAX) {
+                        throw std::length_error("a graph holds at most 2^31 - 1 edges");
+                    }
+                    edge_destination_node_ids.push_back(destination_id);
+                    weights.push_back(weight);
+                }
+            }
+            node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
         }
-        for (const auto& [destination_id, weight] : contracting_inverse_graph[origin_id]) {
-            if (ranks[origin_id] < ranks[destination_id]) backward_graph[origin_id][destination_id] = weight;
-        }
-    }
+        return CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights));
+    };
+    forward_edges_ = build_upward_csr(contracting_graph);
+    backward_edges_ = build_upward_csr(contracting_inverse_graph);
+
+    contracting_graph = {};
+    contracting_inverse_graph = {};
+    contracted = {};
+    witness_distances = {};
+    witness_visited = {};
+    witness_targets = {};
+    witness_target_ids = {};
+    witness_resolved = {};
+    shortcuts_cache_table = {};
 }
 
 int CHGraph::add_node(const std::unordered_map<int, double>& node_dict, bool symmetric) {
