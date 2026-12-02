@@ -390,6 +390,8 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
         query_backward_access_.assign(num_transit, inf);
     }
 
+    // Restores the infinity invariant of query_forward_access_ and
+    // query_backward_access_ on return or exception.
     struct AccessDistancesCleaner {
         std::vector<double>& forward_access;
         std::vector<double>& backward_access;

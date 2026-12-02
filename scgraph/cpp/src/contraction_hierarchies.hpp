@@ -15,6 +15,9 @@ protected:
     std::vector<int> ranks;
     std::vector<std::unordered_map<int, double>> forward_graph;
     std::vector<std::unordered_map<int, double>> backward_graph;
+    // Flat CSR copies of forward_graph and backward_graph for fast query scans.
+    // The maps remain for serialization and Python getters. add_node edits only
+    // original_graph, so these arrays stay valid after construction.
     CsrGraph forward_edges_;
     CsrGraph backward_edges_;
     std::unordered_map<std::pair<int, int>, int, pair_hash> shortcuts;

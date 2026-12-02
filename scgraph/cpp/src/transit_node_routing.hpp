@@ -18,6 +18,9 @@ private:
     std::vector<int> transit_node_to_local_idx;
     std::vector<double> distance_table_flat;
     int num_transit = 0;
+    // Reusable flat arrays indexed by local transit node id (invariant: every
+    // slot holds infinity between queries). They replace per-query hash maps.
+    // The *_ids_ vectors list the modified slots so reset touches only them.
     mutable std::vector<double> query_forward_access_;
     mutable std::vector<double> query_backward_access_;
     mutable std::vector<int> query_forward_access_ids_;
