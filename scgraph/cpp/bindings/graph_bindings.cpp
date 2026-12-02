@@ -159,9 +159,7 @@ static CsrGraph read_csr_graph(nb::handle rows) {
     std::vector<double> weights;
     for (nb::handle row : rows) {
         read_row(row, edge_destination_node_ids, weights);
-        if (edge_destination_node_ids.size() > INT32_MAX) {
-            throw std::length_error("a graph holds at most 2^31 - 1 edges");
-        }
+        check_edge_count(edge_destination_node_ids.size());
         node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
     }
     return CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights));
@@ -176,9 +174,6 @@ static CsrGraph read_json_csr_graph(nb::list raw_graph) {
     for (auto item : raw_graph) {
         nb::dict row = nb::cast<nb::dict>(item);
         for (auto [k, v] : row) {
-            if (edge_destination_node_ids.size() == INT32_MAX) {
-                throw std::length_error("a graph holds at most 2^31 - 1 edges");
-            }
             double weight;
             if (!nb::try_cast<double>(v, weight)) {
                 throw nb::type_error("a graph maps each destination id (int) to a weight (number)");
@@ -186,6 +181,7 @@ static CsrGraph read_json_csr_graph(nb::list raw_graph) {
             edge_destination_node_ids.push_back(static_cast<int32_t>(std::stoi(nb::cast<std::string>(k))));
             weights.push_back(weight);
         }
+        check_edge_count(edge_destination_node_ids.size());
         node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
     }
     return CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights));
@@ -419,7 +415,7 @@ NB_MODULE(cpp, m) {
             node_first_edge_ids.push_back(0);
             for (nb::handle row : graph) {
                 read_row(row, edge_destination_node_ids, weights);
-                if (edge_destination_node_ids.size() > INT32_MAX) throw std::length_error("a graph holds at most 2^31 - 1 edges");
+                check_edge_count(edge_destination_node_ids.size());
                 node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
             }
             new (self) Graph();

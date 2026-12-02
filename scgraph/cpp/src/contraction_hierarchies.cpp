@@ -300,13 +300,11 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
         for (int origin_id = 0; origin_id < nodes_count; ++origin_id) {
             for (const auto& [destination_id, weight] : source[origin_id]) {
                 if (ranks[origin_id] < ranks[destination_id]) {
-                    if (edge_destination_node_ids.size() == INT32_MAX) {
-                        throw std::length_error("a graph holds at most 2^31 - 1 edges");
-                    }
                     edge_destination_node_ids.push_back(destination_id);
                     weights.push_back(weight);
                 }
             }
+            check_edge_count(edge_destination_node_ids.size());
             node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
         }
         return CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights));
@@ -345,17 +343,13 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
     auto origin_entries = check_node_input(origin_id, node_count, "Origin");
     auto dest_entries = check_node_input(destination_id, node_count, "Destination");
 
-    int max_node_id = 0;
-    for (const auto& [oid, _] : origin_entries) max_node_id = std::max(max_node_id, oid);
-    for (const auto& [did, _] : dest_entries) max_node_id = std::max(max_node_id, did);
-
-    int current_sz = static_cast<int>(query_f_distances.size());
-    if (max_node_id >= current_sz) {
-        int new_sz = max_node_id + 1;
-        query_f_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-        query_b_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-        query_f_parents.resize(new_sz, -1);
-        query_b_parents.resize(new_sz, -1);
+    // Every node id that the search reads is below the node count. The load checks the
+    // destination ids, add_node checks its keys, and no call of the class removes a node.
+    if (static_cast<int>(query_f_distances.size()) < node_count) {
+        query_f_distances.resize(node_count, std::numeric_limits<double>::infinity());
+        query_b_distances.resize(node_count, std::numeric_limits<double>::infinity());
+        query_f_parents.resize(node_count, -1);
+        query_b_parents.resize(node_count, -1);
     }
 
     auto& forward_open_leaves = query_forward_open;
@@ -413,13 +407,6 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
 
             auto relax_fwd = [&](int neighbor_id, double weight) {
                 double new_dist = current_distance + weight;
-                if (neighbor_id >= static_cast<int>(query_f_distances.size())) {
-                    int new_sz = neighbor_id + 1;
-                    query_f_distances.resize(new_sz, inf);
-                    query_b_distances.resize(new_sz, inf);
-                    query_f_parents.resize(new_sz, -1);
-                    query_b_parents.resize(new_sz, -1);
-                }
                 if (new_dist < query_f_distances[neighbor_id]) {
                     if (query_f_distances[neighbor_id] == inf && query_b_distances[neighbor_id] == inf) {
                         query_visited.push_back(neighbor_id);
@@ -452,13 +439,6 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
 
             auto relax_bwd = [&](int neighbor_id, double weight) {
                 double new_dist = current_distance + weight;
-                if (neighbor_id >= static_cast<int>(query_f_distances.size())) {
-                    int new_sz = neighbor_id + 1;
-                    query_f_distances.resize(new_sz, inf);
-                    query_b_distances.resize(new_sz, inf);
-                    query_f_parents.resize(new_sz, -1);
-                    query_b_parents.resize(new_sz, -1);
-                }
                 if (new_dist < query_b_distances[neighbor_id]) {
                     if (query_b_distances[neighbor_id] == inf && query_f_distances[neighbor_id] == inf) {
                         query_visited.push_back(neighbor_id);

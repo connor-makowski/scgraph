@@ -336,13 +336,10 @@ class TNRGraphAlgorithms:
                     if is_added
                     else self.forward_graph[current_id]
                 )
-                current_rank = self._get_rank(current_id) if is_added else 0
                 for neighbor_id, weight in adj.items():
-                    if (
-                        is_added
-                        and self._get_rank(neighbor_id) <= current_rank
-                        and neighbor_id < self.nodes_count
-                    ):
+                    # An added node follows only the edges to other added nodes:
+                    # the routes into the hierarchy go through its access nodes.
+                    if is_added and neighbor_id < self.nodes_count:
                         continue
                     new_dist = current_distance + weight
                     if new_dist < forward_distances.get(neighbor_id, inf):
@@ -375,13 +372,10 @@ class TNRGraphAlgorithms:
                     if is_added
                     else self.backward_graph[current_id]
                 )
-                current_rank = self._get_rank(current_id) if is_added else 0
                 for neighbor_id, weight in adj.items():
-                    if (
-                        is_added
-                        and self._get_rank(neighbor_id) <= current_rank
-                        and neighbor_id < self.nodes_count
-                    ):
+                    # An added node follows only the edges to other added nodes:
+                    # the routes into the hierarchy go through its access nodes.
+                    if is_added and neighbor_id < self.nodes_count:
                         continue
                     new_dist = current_distance + weight
                     if new_dist < backward_distances.get(neighbor_id, inf):
