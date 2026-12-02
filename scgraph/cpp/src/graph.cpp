@@ -61,9 +61,17 @@ std::pair<double, double> Graph::get_largest_and_median_finite_weight(const CsrG
     return *finite_weights_cache_;
 }
 
-// The given largest weight, else the largest finite weight of the searched graph
+// The given largest weight, else the largest finite weight of the searched graph. Same rule
+// as GraphAlgorithms._get_max_edge_weight in graph.py.
 double Graph::resolve_max_edge_weight(const CsrGraph& g, std::optional<double> max_edge_weight) {
-    return max_edge_weight.has_value() ? max_edge_weight.value() : get_largest_and_median_finite_weight(g).first;
+    if (!max_edge_weight.has_value()) {
+        return get_largest_and_median_finite_weight(g).first;
+    }
+    const double weight = max_edge_weight.value();
+    if (!(std::isfinite(weight) && weight >= 0.0)) {
+        throw std::invalid_argument("max_edge_weight must be a finite number of 0 or more.");
+    }
+    return weight;
 }
 
 // Width of the buckets of dijkstra_buckets and bidirectional_buckets: the given width, else
@@ -80,6 +88,8 @@ double Graph::resolve_bucket_width(const CsrGraph& g,
         }
     } else {
         const double median = get_largest_and_median_finite_weight(g).second;
+        // A narrower bucket holds fewer nodes, so the search scans fewer nodes twice. A much
+        // narrower one leaves many empty buckets to step over.
         width = median > 0.0 ? 4.0 * median : 1.0;
     }
     return std::max(width, std::ceil(max_weight) / 65536.0);
@@ -376,22 +386,46 @@ thread_local std::vector<BidirNodeState> tl_bidir_state;
 thread_local uint32_t tl_bidir_stamp = 0;
 thread_local std::vector<std::pair<double, int>> tl_bidir_forward_open;
 thread_local std::vector<std::pair<double, int>> tl_bidir_backward_open;
-// Thread-local bucket rings keep their vector capacities across queries.
-// BucketRingCleaner empties the active slots on return or exception.
-// Clearing the ring at exit avoids tracking touched buckets on every push.
+// A "ring" is the list of buckets of a bucket search: the search reuses its buckets in turn.
+// Each thread keeps its rings and the vectors of their buckets after a query, so the next
+// bucket search does not allocate them again. A ring for each thread is safe, because no
+// bucket search calls the code of the caller.
 thread_local std::vector<std::vector<int>> tl_forward_buckets;
 thread_local std::vector<std::vector<int>> tl_backward_buckets;
 thread_local std::vector<int> tl_bucket_batch;
 
+// Empties the first num_buckets buckets of a ring when the search ends, also by an
+// exception. The next search then finds the ring empty, without a list of the buckets
+// that this search filled.
 struct BucketRingCleaner {
     std::vector<std::vector<int>>& buckets;
-    int bucket_count;
+    int num_buckets;
     ~BucketRingCleaner() {
-        for (int i = 0; i < bucket_count; ++i) {
+        for (int i = 0; i < num_buckets; ++i) {
             buckets[i].clear();
         }
     }
 };
+
+// The bucket number of a distance is the distance divided by the bucket width. It has 64
+// bits, because a start distance can be far above the largest edge weight. When no edge
+// weighs more than max_edge_weight, an edge spans at most 2^16 buckets. So a route of fewer
+// than 2^31 nodes adds less than 2^47 to the number of its start distance. With start and
+// exit numbers below 2^62, the sum of the two numbers of bidirectional_buckets stays below
+// 2^63. Same limit as _MAX_START_BUCKET_NUMBER in graph.py.
+constexpr double MAX_START_BUCKET_NUMBER = 0x1p62;
+
+// The number of the bucket of a start distance, or of an exit distance of
+// bidirectional_buckets. Throws std::invalid_argument when it is MAX_START_BUCKET_NUMBER or
+// more.
+int64_t get_start_bucket_number(double distance, double width) {
+    const double bucket_number = distance / width;
+    if (bucket_number >= MAX_START_BUCKET_NUMBER) {
+        throw std::invalid_argument(
+            "A start or exit distance of a bucket search must be below 2^62 times bucket_width.");
+    }
+    return static_cast<int64_t>(bucket_number);
+}
 
 // The number of node scans of the last search in this thread. A search that counts its
 // node scans writes it once, at its end. reset_node_scans empties it
@@ -686,6 +720,9 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
     ) -> GraphResult {
         auto origin_entries = get_node_entries(orig);
         auto dest_entries = get_node_entries(dest);
+        // A node at an infinite distance has no bucket. On a reduced graph, a boundary node
+        // gets this distance when its path to the node of the query takes an edge whose
+        // weight is infinite. A caller can also give this distance.
         auto is_at_infinite_distance = [](const std::pair<int, double>& entry) {
             return !std::isfinite(entry.second);
         };
@@ -720,7 +757,7 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
             state[oid].dist = odist;
             state[oid].pred = -1;
             state[oid].stamp = stamp;
-            int64_t ob = static_cast<int64_t>(odist / width);
+            int64_t ob = get_start_bucket_number(odist, width);
             buckets[ob % num_buckets].push_back(oid);
             if (ob < min_orig_dist) {
                 min_orig_dist = ob;
@@ -763,14 +800,14 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
             nodes_in_buckets -= batch.size();
 
             for (int current_id : batch) {
-                const double cur_d = state[current_id].dist;
-                if (static_cast<int64_t>(cur_d / width) < current_dist) {
+                const double node_distance = state[current_id].dist;
+                if (static_cast<int64_t>(node_distance / width) < current_dist) {
                     continue;
                 }
 
                 ++node_scans;
                 for (const auto& [connected_id, connected_distance] : g[current_id]) {
-                    double possible_distance = cur_d + connected_distance;
+                    double possible_distance = node_distance + connected_distance;
                     if (state[connected_id].stamp != stamp || possible_distance < state[connected_id].dist) {
                         state[connected_id].dist = possible_distance;
                         state[connected_id].pred = current_id;
@@ -831,7 +868,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         auto dest_entries = get_node_entries(dest);
         // A node at an infinite distance has no bucket. On a reduced graph, a boundary node
         // gets this distance when its path to the node of the query takes an edge whose
-        // weight is infinite
+        // weight is infinite. A caller can also give this distance.
         auto is_at_infinite_distance = [](const std::pair<int, double>& entry) {
             return !std::isfinite(entry.second);
         };
@@ -876,7 +913,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
             state[oid].forward_dist = odist;
             state[oid].forward_pred = -1;
             state[oid].forward_stamp = stamp;
-            int64_t ob = static_cast<int64_t>(odist / width);
+            int64_t ob = get_start_bucket_number(odist, width);
             forward_buckets[ob % num_buckets].push_back(oid);
             if (ob < min_fwd) {
                 min_fwd = ob;
@@ -888,7 +925,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
             state[did].backward_dist = ddist;
             state[did].backward_pred = -1;
             state[did].backward_stamp = stamp;
-            int64_t db = static_cast<int64_t>(ddist / width);
+            int64_t db = get_start_bucket_number(ddist, width);
             backward_buckets[db % num_buckets].push_back(did);
             if (db < min_bwd) {
                 min_bwd = db;

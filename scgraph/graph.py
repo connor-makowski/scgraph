@@ -147,6 +147,37 @@ from scgraph.helpers.graph_reduction import (
 # distance, and the search scans the nodes in the order of Dijkstra.
 _MAX_DESTINATION_NODES_WITH_HEURISTIC = 4
 
+# The bucket number of a distance is the distance divided by the bucket width.
+# The C++ build stores it in 64 bits. When no edge weighs more than
+# max_edge_weight, an edge spans at most 2^16 buckets. So a route of fewer than
+# 2^31 nodes adds less than 2^47 to the number of its start distance. With
+# start and exit numbers below 2^62, the sum of the two numbers of a
+# bidirectional search stays below 2^63.
+_MAX_START_BUCKET_NUMBER = 2**62
+
+
+def _get_start_bucket_number(distance: float, width: float) -> int:
+    """Return the number of the bucket of a start or exit distance.
+
+    Args:
+        distance: A start distance, or an exit distance of a bidirectional
+            search.
+        width: The width of a bucket.
+
+    Returns:
+        The distance divided by the width, rounded down.
+
+    Raises:
+        ValueError: The number is `_MAX_START_BUCKET_NUMBER` or more.
+    """
+    bucket_number = distance / width
+    if bucket_number >= _MAX_START_BUCKET_NUMBER:
+        raise ValueError(
+            "A start or exit distance of a bucket search must be below 2^62"
+            " times bucket_width."
+        )
+    return int(bucket_number)
+
 
 class GraphTrees:
     def get_shortest_path_tree(
@@ -553,9 +584,18 @@ class GraphAlgorithms:
         max_edge_weight: float | None,
     ) -> int:
         """Round up the maximum edge weight for bucket allocation: the given
-        weight, else the largest finite weight of the searched graph."""
+        weight, else the largest finite weight of the searched graph. Same rule
+        as Graph::resolve_max_edge_weight (C++).
+
+        Raises:
+            ValueError: The given weight is not finite, or is negative.
+        """
         if max_edge_weight is None:
             max_edge_weight = self._get_largest_and_median_finite_weight()[0]
+        elif not (isfinite(max_edge_weight) and max_edge_weight >= 0):
+            raise ValueError(
+                "max_edge_weight must be a finite number of 0 or more."
+            )
         return ceil(max_edge_weight)
 
     def _get_bucket_width(
@@ -576,6 +616,9 @@ class GraphAlgorithms:
             width = float(bucket_width)
         else:
             median = self._get_largest_and_median_finite_weight()[1]
+            # A narrower bucket holds fewer nodes, so the search scans fewer
+            # nodes twice. A much narrower one leaves many empty buckets to
+            # step over.
             width = 4.0 * median if median > 0 else 1.0
         return max(width, max_edge_weight / 65536)
 
@@ -611,18 +654,19 @@ class GraphAlgorithms:
 
         - `max_edge_weight`
             - Type: int | float | None
-            - What: The maximum edge weight in the graph. If None, it will be calculated.
+            - What: The maximum edge weight in the graph. If None, it will be calculated. Must be a finite number of 0 or more, else a ValueError is raised.
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^62 times the width, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         # A node at an infinite distance has no bucket. On a reduced graph, a
         # boundary node gets this distance when its path to the node of the query
-        # takes an edge whose weight is infinite.
+        # takes an edge whose weight is infinite. A caller can also give this
+        # distance.
         origin_dict = {
             oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
         }
@@ -642,7 +686,9 @@ class GraphAlgorithms:
 
         for oid, odist in origin_dict.items():
             distance_matrix[oid] = odist
-            buckets[int(odist / width) % num_buckets].append(oid)
+            buckets[
+                _get_start_bucket_number(odist, width) % num_buckets
+            ].append(oid)
 
         current_dist = (
             min(int(odist / width) for odist in origin_dict.values())
@@ -748,18 +794,19 @@ class GraphAlgorithms:
 
         - `max_edge_weight`
             - Type: int | float | None
-            - What: The maximum edge weight in the graph. If None, it will be calculated.
+            - What: The maximum edge weight in the graph. If None, it will be calculated. Must be a finite number of 0 or more, else a ValueError is raised.
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^62 times the width, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         # A node at an infinite distance has no bucket. On a reduced graph, a
         # boundary node gets this distance when its path to the node of the query
-        # takes an edge whose weight is infinite.
+        # takes an edge whose weight is infinite. A caller can also give this
+        # distance.
         origin_dict = {
             oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
         }
@@ -789,11 +836,15 @@ class GraphAlgorithms:
 
         for oid, odist in origin_dict.items():
             forward_dist[oid] = odist
-            forward_buckets[int(odist / width) % num_buckets].append(oid)
+            forward_buckets[
+                _get_start_bucket_number(odist, width) % num_buckets
+            ].append(oid)
 
         for did, ddist in dest_dict.items():
             backward_dist[did] = ddist
-            backward_buckets[int(ddist / width) % num_buckets].append(did)
+            backward_buckets[
+                _get_start_bucket_number(ddist, width) % num_buckets
+            ].append(did)
             if did in origin_dict:
                 cand = origin_dict[did] + ddist
                 if cand < best_dist:

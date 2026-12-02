@@ -328,6 +328,31 @@ def test_a_search_refuses_a_negative_or_nan_start_distance(
         graph.dijkstra({0: start_distance}, 2)
 
 
+# A bucket search needs a finite max_edge_weight, and a start distance whose
+# bucket number fits in 64 bits: 1e300 / 0.1 is above 2^62.
+@pytest.mark.parametrize(
+    "algorithm, origin_id, destination_id, options",
+    [
+        ("dijkstra_buckets", 0, 2, {"max_edge_weight": float("inf")}),
+        ("dijkstra_buckets", 0, 2, {"max_edge_weight": float("nan")}),
+        ("dijkstra_buckets", 0, 2, {"max_edge_weight": -1.0}),
+        ("dijkstra_buckets", {0: 1e300}, 2, {"bucket_width": 0.1}),
+        ("bidirectional_buckets", 0, 2, {"max_edge_weight": float("inf")}),
+        ("bidirectional_buckets", 0, 2, {"max_edge_weight": float("nan")}),
+        ("bidirectional_buckets", 0, 2, {"max_edge_weight": -1.0}),
+        ("bidirectional_buckets", {0: 1e300}, 2, {"bucket_width": 0.1}),
+        ("bidirectional_buckets", 0, {2: 1e300}, {"bucket_width": 0.1}),
+    ],
+)
+def test_a_bucket_search_refuses_a_value_that_it_cannot_place_in_a_bucket(
+    graph_class, algorithm, origin_id, destination_id, options
+):
+    graph = graph_class(_GRAPH)
+
+    with pytest.raises(ValueError, match="max_edge_weight|bucket_width"):
+        getattr(graph, algorithm)(origin_id, destination_id, **options)
+
+
 def test_validate_refuses_a_nan_distance(graph_class):
     graph = graph_class([{1: float("nan")}, {0: 1.0}])
 
