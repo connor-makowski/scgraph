@@ -446,9 +446,9 @@ struct BucketRingCleaner {
 
 // The bucket number of a distance is the distance divided by the bucket width. It has 64
 // bits, because a start distance can be far above the largest edge weight. The width is
-// never below the largest finite weight / 65536 (resolve_max_edge_weight), so an edge adds at
-// most 2^16 + 1 to a bucket number. A path has fewer than 2^31 edges, so it adds less than
-// 2^48 to the number of its start distance. With start and exit numbers below 2^61, each side
+// never below the largest finite weight / 65536 (resolve_bucket_width), so an edge adds at
+// most 2^16 + 1 to a bucket number. A shortest path visits a node once, and a graph has fewer
+// than 2^31 nodes, so a path adds less than 2^48 to the number of its start distance. With start and exit numbers below 2^61, each side
 // of bidirectional_buckets stays below 2^62, and the sum of the two sides stays below 2^63.
 // Same limit as _MAX_START_BUCKET_NUMBER in graph.py.
 constexpr double MAX_START_BUCKET_NUMBER = 0x1p61;
@@ -884,8 +884,8 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         if (static_cast<int>(backward_buckets.size()) < num_buckets) {
             backward_buckets.resize(num_buckets);
         }
-        BucketRingCleaner fwd_cleaner{forward_buckets, num_buckets};
-        BucketRingCleaner bwd_cleaner{backward_buckets, num_buckets};
+        BucketRingCleaner forward_ring_cleaner{forward_buckets, num_buckets};
+        BucketRingCleaner backward_ring_cleaner{backward_buckets, num_buckets};
 
         double best_dist = std::numeric_limits<double>::infinity();
         int meeting_node = -1;
@@ -1137,7 +1137,7 @@ GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeI
 constexpr size_t MAX_DESTINATION_NODES_WITH_HEURISTIC = 4;
 
 template <typename EstimateFn>
-GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+GraphResult Graph::run_a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                size_t destination_node_count, EstimateFn&& estimate_to_destination) {
     const bool calls_heuristic = destination_node_count <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
     auto run_astar = [this, calls_heuristic, &estimate_to_destination](
@@ -1273,7 +1273,7 @@ GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& d
         }
         return smallest_estimate;
     };
-    return a_star_impl(origin_id, destination_id, destination_entries.size(), estimate_to_destination);
+    return run_a_star(origin_id, destination_id, destination_entries.size(), estimate_to_destination);
 }
 
 GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
@@ -1293,7 +1293,7 @@ GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const Nod
     }
     // The formula and the order of its operations are those of
     // _a_star_great_circle in graph.py. A square is x * x and a root is
-    // std::sqrt: both are exact IEEE operations, so both builds compute the
+    // std::sqrt: both are correctly rounded IEEE operations, so both builds compute the
     // same values. std::pow can differ in the last bit.
     auto estimate_to_destination = [latitudes, longitudes, radius, &destinations](int node) -> double {
         const double node_latitude = latitudes[node];
@@ -1311,7 +1311,7 @@ GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const Nod
         }
         return smallest_estimate;
     };
-    return a_star_impl(origin_id, destination_id, destinations.size(), estimate_to_destination);
+    return run_a_star(origin_id, destination_id, destinations.size(), estimate_to_destination);
 }
 
 GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {

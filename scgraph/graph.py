@@ -74,10 +74,10 @@ node 1 (key 4). The best length is then 4, and the next key is 5, so the search 
 
 On a reduced graph, a reduced destination node is replaced by boundary nodes with exit
 distances (`graph_reducer.py`). `heuristic_fn` still receives the destination nodes of
-the call: the caller wrote it for these nodes, not for the boundary nodes. Example: in
-a graph of 8 nodes, the edges 0 -> 1 and 1 -> 3 weigh 1, the edges 0 -> 2 and 2 -> 3
-weigh 1.5, and the tail 3 -> 4 -> 5 weighs 1 + 1. Nodes 6 and 7 are joined to nodes 0 to
-3 by edges of weight 9. With these edges, `reduce()` hides only nodes 4 and 5.
+the call: the caller wrote it for these nodes, not for the boundary nodes. Example: a
+graph of 8 nodes, where every edge goes both ways. The edges 0 - 1 and 1 - 3 weigh 1,
+the edges 0 - 2 and 2 - 3 weigh 1.5, and the tail 3 - 4 - 5 weighs 1 + 1. Nodes 6 and 7
+are joined to nodes 0 to 3 by edges of weight 9, so `reduce()` hides only nodes 4 and 5.
 `heuristic_fn` gives 2.9 at node 1 and 0 elsewhere. The call
 `a_star(origin_id=0, destination_id=5)` searches toward `{3: 2}`, so the smallest exit
 distance is 2. Node 1 gets the heuristic 2.9, and every other node gets 2.
@@ -89,8 +89,8 @@ distance is 2. Node 1 gets the heuristic 2.9, and every other node gets 2.
    2 + 2 = 4 is not below 4, so node 3 is not queued.
 4. The next key is 11, the key of node 6, so the search stops. The path is
    `[0, 1, 3, 4, 5]`, of length 4.
-A call of `heuristic_fn` with the boundary node 3 would give 2.9 + 2 = 4.9 at node 1.
-Its key would be 5.9, and the search would return the length 5.
+If the search called `heuristic_fn` with the boundary node 3, node 1 would get the
+heuristic 2.9 + 2 = 4.9 and the key 5.9, and the search would return the length 5.
 
 WHY THE RESULT IS RIGHT
 
@@ -102,10 +102,12 @@ as the sum of the two queue heads. A* gives the shortest path when the heuristic
 exceeds the real distance that is left. Example: the estimate 2 of node 2 is below its
 real distance 3 to node 3. The larger of two lower bounds is a lower bound too. On a
 reduced graph, the distance that is left to a destination node of the call is the
-smallest sum of a distance to a boundary node and its exit distance. So `heuristic_fn`
-bounds the distance that the search computes. The heuristic need not be "consistent":
-it may drop by more than the weight of an edge. A node is then reached again by a
-shorter route after its scan, and the search scans it again.
+smallest sum of a distance to a boundary node and its exit distance. So a lower
+bound to the destination node is also a lower bound of the distance that the search
+computes. A heuristic is "consistent" when the heuristic of a node never exceeds the
+weight of an edge from it plus the heuristic of the next node. The heuristic need not
+be consistent: a node is then reached again by a shorter route after its scan, and the
+search scans it again.
 
 An edge whose weight is infinite is closed: no search takes it. A distance through a
 closed edge is infinite, and a search keeps a new distance only when it is lower than
@@ -151,9 +153,10 @@ _MAX_DESTINATION_NODES_WITH_HEURISTIC = 4
 
 # The bucket number of a distance is the distance divided by the bucket width.
 # The C++ build stores it in 64 bits. The width is never below the largest
-# finite weight / 65536 (`_get_max_edge_weight`), so an edge adds at most
-# 2^16 + 1 to a bucket number. A path has fewer than 2^31 edges, so it adds less
-# than 2^48 to the number of its start distance. With start and exit numbers
+# finite weight / 65536 (`_get_bucket_width`), so an edge adds at most
+# 2^16 + 1 to a bucket number. A shortest path visits a node once, and a graph
+# has fewer than 2^31 nodes, so a path adds less than 2^48 to the number of its
+# start distance. With start and exit numbers
 # below 2^61, each side of a bidirectional search stays below 2^62, and the sum
 # of the two sides stays below 2^63.
 _MAX_START_BUCKET_NUMBER = 2**61
@@ -593,7 +596,7 @@ class GraphAlgorithms:
         The search never uses a given weight below the largest finite weight.
         On a reduced graph, the search reads edges that are longer than any
         edge of the caller, so the caller cannot know the right value. A value
-        that is too small would give bucket numbers above 2^63.
+        that is too small could give the C++ build bucket numbers above 2^63.
 
         Raises:
             ValueError: The given weight is not finite, or is negative.
@@ -665,11 +668,11 @@ class GraphAlgorithms:
 
         - `max_edge_weight`
             - Type: int | float | None
-            - What: An upper bound of the edge weights that you know. The search uses the largest finite edge weight of the searched graph when this value is lower or None. Must be a finite number of 0 or more, else a ValueError is raised.
+            - What: A value at least as large as every edge weight. With a lower value, or None, the search uses the largest finite edge weight of the graph that it searches. The value does not change the result. Must be a finite number of 0 or more, else a ValueError is raised.
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^61 times the width, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
@@ -805,7 +808,7 @@ class GraphAlgorithms:
 
         - `max_edge_weight`
             - Type: int | float | None
-            - What: An upper bound of the edge weights that you know. The search uses the largest finite edge weight of the searched graph when this value is lower or None. Must be a finite number of 0 or more, else a ValueError is raised.
+            - What: A value at least as large as every edge weight. With a lower value, or None, the search uses the largest finite edge weight of the graph that it searches. The value does not change the result. Must be a finite number of 0 or more, else a ValueError is raised.
             - Default: None
         - `bucket_width`
             - Type: int | float | None
@@ -1080,7 +1083,7 @@ class GraphAlgorithms:
             - What: A heuristic function that takes two node ids and returns an estimated distance between them
             - Note: If None, returns the shortest path using Dijkstra's algorithm
             - Note: The second node id is always a destination node of `destination_id`, also on a reduced graph
-            - Note: The search calls the heuristic once for each node that it reaches
+            - Note: The search calls the heuristic once for each pair of a node that it reaches and a destination node
             - Note: The path is the shortest one if the heuristic never exceeds the real distance between the two nodes (it is admissible). The heuristic need not be consistent
             - Note: With more than 4 destination nodes, the heuristic is not called and the search scans the nodes as Dijkstra's algorithm does
             - Default: None
@@ -1260,7 +1263,7 @@ class GraphAlgorithms:
             )
 
         # The formula of `scgraph.utils.haversine`. A square is `x * x` and a
-        # root is `sqrt`: both are exact IEEE operations, so the C++ build
+        # root is `sqrt`: both are correctly rounded IEEE operations, so the C++ build
         # computes the same values. `x**2` calls `pow` of the C library, which
         # can differ in the last bit.
         def heuristic_fn(origin, destination):
