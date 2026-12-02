@@ -77,14 +77,14 @@ route = oceania.get_shortest_path(
 
 `algorithm_fn` names the algorithm of a query. The default, `'bidirectional_buckets'`, is adapted to a single query on a geographic network.
 
-A **bucket** holds the nodes whose distance from the origin is in one range. A bucket search scans the buckets in the order of their distances. `n` is the number of nodes, `m` the number of edges, `W` the number of buckets that the search scans, and `k` the number of nodes that a query in a hierarchy visits.
+A **bucket** holds the nodes whose distance from the origin is in one range. A bucket search scans the buckets in the order of their distances. By default, `bidirectional_buckets` and `dijkstra_buckets` give a bucket the range of 4 times the median of the edge weights that are not infinite. `n` is the number of nodes, `m` the number of edges, `W` the number of buckets that the search scans, and `k` the number of nodes that a query in a hierarchy visits.
 
 | `algorithm_fn` | Use it for | Time |
 |---|---|---|
 | `'bidirectional_buckets'` | A single query, with weights of zero or more. Bidirectional Dijkstra with buckets (Dial's algorithm) | O(n+m+W) |
 | `'dijkstra'` | A single query, with weights of zero or more. Standard Dijkstra | O((n+m) log n) |
 | `'bidirectional_dijkstra'` | A single query. The search runs from the origin and from the destination at the same time | O((n+m) log n) |
-| `'dijkstra_buckets'` | A search in one direction, with weights of zero or more. By default, the range of a bucket is 8 times the median of the edge weights that are not infinite | O(n+m+W) |
+| `'dijkstra_buckets'` | A search in one direction, with weights of zero or more | O(n+m+W) |
 | `'a_star'` | A single query with a good heuristic ([A* Heuristics](#a-heuristics)) | O((n+m) log n) |
 | `'dijkstra_negative'` | A graph with negative weights. Dijkstra with cycle detection | O(n·m) |
 | `'bellman_ford'` | A graph with negative weights. Slower than Dijkstra | O(n·m) |

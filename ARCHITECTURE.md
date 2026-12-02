@@ -441,6 +441,8 @@ flowchart TD
 
 An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again.
 
+**Of a thread, in the C++ build.** Each thread keeps the rings of `dijkstra_buckets` and `bidirectional_buckets` after a query. A ring is the list of buckets that a search reuses in turn, with up to 65,537 buckets, so that the next bucket search does not allocate them again. They are freed when the thread ends.
+
 **Of a `GeoGraph`.** A `GeoGraph` keeps what it builds from its nodes and from its edges:
 
 | Cache | Built | Dropped |

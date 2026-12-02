@@ -1,4 +1,5 @@
 import pytest
+from scgraph import PathNotFoundError
 
 ALL_ALGORITHMS = [
     "dijkstra",
@@ -249,3 +250,11 @@ def test_reduced_graph_with_weight_inversions(edge_case_graph, graph_class):
             2,
         ], f"{algo} failed on reduced graph origin inversion"
         assert abs(res["length"] - 6.0) < 1e-6
+
+
+def test_dijkstra_buckets_with_an_infinite_start_distance_raises_path_not_found(
+    graph_class,
+):
+    g = graph_class([{1: 1.0}, {}])
+    with pytest.raises(PathNotFoundError):
+        g.dijkstra_buckets({0: float("inf")}, 1, max_edge_weight=30.0)
