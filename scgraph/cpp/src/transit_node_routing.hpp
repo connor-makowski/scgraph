@@ -18,6 +18,10 @@ private:
     std::vector<int> transit_node_to_local_idx;
     std::vector<double> distance_table_flat;
     int num_transit = 0;
+    mutable std::vector<double> query_forward_access_;
+    mutable std::vector<double> query_backward_access_;
+    mutable std::vector<int> query_forward_access_ids_;
+    mutable std::vector<int> query_backward_access_ids_;
 
     // Helper methods
     void initialize_fast_lookup();

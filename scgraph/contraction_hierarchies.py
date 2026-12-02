@@ -47,12 +47,12 @@ no witness.
 
 Query. `search` runs two Dijkstra searches that only go up in rank. The forward search
 starts at the origin and reads `forward_graph`. The backward search starts at the
-destination and reads `backward_graph`. They take one step each in turn. When one side
-lowers the distance of a node that the other side has reached, the sum of the two
-distances is a candidate length. A side stops when the distance it takes from its queue
-is above the best length. `_unpack_shortcut` then replaces each shortcut from u to w
-by the edges from u to v and from v to w, with v = `shortcuts[(u, w)]`, and repeats this
-on the two edges.
+destination and reads `backward_graph`. At each step, the side with the smaller distance
+at the head of its queue scans its next node. When one side lowers the distance of a node
+that the other side has reached, the sum of the two distances is a candidate length. The
+search stops when both queue heads are not below the best length. `_unpack_shortcut` then
+replaces each shortcut from u to w by the edges from u to v and from v to w, with v =
+`shortcuts[(u, w)]`, and repeats this on the two edges.
 
 Example: every node starts with the key 4, and node 0 comes first by its id. Its value
 is 2 shortcuts - 2 edges in - 2 edges out = -2. This value is not above the next key, 4,
@@ -660,135 +660,73 @@ class CHGraphAlgorithms:
         ]
         heapify(backward_open_leaves)
 
+        inf = float("inf")
         while forward_open_leaves or backward_open_leaves:
-            # Forward step
-            if forward_open_leaves:
-                current_distance, current_id = heappop(forward_open_leaves)
-                if current_distance > best_dist:
-                    forward_open_leaves = []  # Done with forward search
-                else:
-                    # Optimization: Split edge relaxation loops based on node status.
-                    # Since forward_graph only contains upward rank edges, we bypass rank checks completely.
-                    if current_id < self.nodes_count:
-                        for neighbor_id, weight in self.forward_graph[
-                            current_id
-                        ].items():
-                            new_dist = current_distance + weight
-                            if new_dist < forward_distances.get(
-                                neighbor_id, float("inf")
-                            ):
-                                forward_distances[neighbor_id] = new_dist
-                                forward_parent[neighbor_id] = current_id
-                                heappush(
-                                    forward_open_leaves, (new_dist, neighbor_id)
-                                )
-                                if (
-                                    neighbor_id in backward_distances
-                                    and new_dist
-                                    + backward_distances[neighbor_id]
-                                    < best_dist
-                                ):
-                                    best_dist = (
-                                        new_dist
-                                        + backward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
-                    else:
-                        for neighbor_id, weight in self.original_graph[
-                            current_id
-                        ].items():
-                            new_dist = current_distance + weight
-                            if new_dist < forward_distances.get(
-                                neighbor_id, float("inf")
-                            ):
-                                forward_distances[neighbor_id] = new_dist
-                                forward_parent[neighbor_id] = current_id
-                                heappush(
-                                    forward_open_leaves, (new_dist, neighbor_id)
-                                )
-                                if (
-                                    neighbor_id in backward_distances
-                                    and new_dist
-                                    + backward_distances[neighbor_id]
-                                    < best_dist
-                                ):
-                                    best_dist = (
-                                        new_dist
-                                        + backward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
-
-            # Backward step
-            if backward_open_leaves:
-                current_distance, current_id = heappop(backward_open_leaves)
-                if current_distance > best_dist:
-                    backward_open_leaves = []  # Done with backward search
-                else:
-                    # Optimization: Split edge relaxation loops based on node status.
-                    # Since backward_graph only contains upward rank edges, we bypass rank checks completely.
-                    if current_id < self.nodes_count:
-                        for neighbor_id, weight in self.backward_graph[
-                            current_id
-                        ].items():
-                            new_dist = current_distance + weight
-                            if new_dist < backward_distances.get(
-                                neighbor_id, float("inf")
-                            ):
-                                backward_distances[neighbor_id] = new_dist
-                                backward_parent[neighbor_id] = current_id
-                                heappush(
-                                    backward_open_leaves,
-                                    (new_dist, neighbor_id),
-                                )
-                                if (
-                                    neighbor_id in forward_distances
-                                    and new_dist
-                                    + forward_distances[neighbor_id]
-                                    < best_dist
-                                ):
-                                    best_dist = (
-                                        new_dist
-                                        + forward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
-                    else:
-                        for neighbor_id, weight in self.original_graph[
-                            current_id
-                        ].items():
-                            new_dist = current_distance + weight
-                            if new_dist < backward_distances.get(
-                                neighbor_id, float("inf")
-                            ):
-                                backward_distances[neighbor_id] = new_dist
-                                backward_parent[neighbor_id] = current_id
-                                heappush(
-                                    backward_open_leaves,
-                                    (new_dist, neighbor_id),
-                                )
-                                if (
-                                    neighbor_id in forward_distances
-                                    and new_dist
-                                    + forward_distances[neighbor_id]
-                                    < best_dist
-                                ):
-                                    best_dist = (
-                                        new_dist
-                                        + forward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
-
             forward_min = (
-                forward_open_leaves[0][0]
-                if forward_open_leaves
-                else float("inf")
+                forward_open_leaves[0][0] if forward_open_leaves else inf
             )
             backward_min = (
-                backward_open_leaves[0][0]
-                if backward_open_leaves
-                else float("inf")
+                backward_open_leaves[0][0] if backward_open_leaves else inf
             )
-            if forward_min > best_dist and backward_min > best_dist:
+            if forward_min >= best_dist and backward_min >= best_dist:
                 break
+
+            if forward_open_leaves and (
+                not backward_open_leaves or forward_min <= backward_min
+            ):
+                current_distance, current_id = heappop(forward_open_leaves)
+                if current_distance > forward_distances[current_id]:
+                    continue
+                adj = (
+                    self.forward_graph[current_id]
+                    if current_id < self.nodes_count
+                    else self.original_graph[current_id]
+                )
+                for neighbor_id, weight in adj.items():
+                    new_dist = current_distance + weight
+                    if new_dist < forward_distances.get(neighbor_id, inf):
+                        forward_distances[neighbor_id] = new_dist
+                        forward_parent[neighbor_id] = current_id
+                        if (
+                            neighbor_id in backward_distances
+                            and new_dist + backward_distances[neighbor_id]
+                            < best_dist
+                        ):
+                            best_dist = (
+                                new_dist + backward_distances[neighbor_id]
+                            )
+                            meeting_node = neighbor_id
+                        if new_dist < best_dist:
+                            heappush(
+                                forward_open_leaves, (new_dist, neighbor_id)
+                            )
+            else:
+                current_distance, current_id = heappop(backward_open_leaves)
+                if current_distance > backward_distances[current_id]:
+                    continue
+                adj = (
+                    self.backward_graph[current_id]
+                    if current_id < self.nodes_count
+                    else self.original_graph[current_id]
+                )
+                for neighbor_id, weight in adj.items():
+                    new_dist = current_distance + weight
+                    if new_dist < backward_distances.get(neighbor_id, inf):
+                        backward_distances[neighbor_id] = new_dist
+                        backward_parent[neighbor_id] = current_id
+                        if (
+                            neighbor_id in forward_distances
+                            and new_dist + forward_distances[neighbor_id]
+                            < best_dist
+                        ):
+                            best_dist = (
+                                new_dist + forward_distances[neighbor_id]
+                            )
+                            meeting_node = neighbor_id
+                        if new_dist < best_dist:
+                            heappush(
+                                backward_open_leaves, (new_dist, neighbor_id)
+                            )
 
         if meeting_node == -1:
             raise PathNotFoundError(
@@ -979,6 +917,17 @@ class CHGraph(
                 nodes_count,
             ]
         ):
+            if nodes_count < 0:
+                raise ValueError("nodes_count must be 0 or more.")
+            if (
+                len(ranks) != nodes_count
+                or len(forward_graph) != nodes_count
+                or len(backward_graph) != nodes_count
+            ):
+                raise ValueError(
+                    "ranks, forward_graph, and backward_graph must each have"
+                    " nodes_count entries."
+                )
             self.nodes_count = nodes_count
             if self.original_graph is None:
                 # A hierarchy saved without its graph has an empty row for each
@@ -986,6 +935,10 @@ class CHGraph(
                 self.original_graph = self._graph = [
                     {} for _ in range(nodes_count)
                 ]
+            elif len(self.original_graph) < nodes_count:
+                raise ValueError(
+                    "original_graph must have at least nodes_count entries."
+                )
             self.ranks = ranks
             self.forward_graph = forward_graph
             self.backward_graph = backward_graph

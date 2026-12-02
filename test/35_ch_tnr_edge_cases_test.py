@@ -302,3 +302,31 @@ def test_tnr_path_to_a_node_added_next_to_an_added_node(tnr_class):
     tnr.add_node({0: 1}, symmetric=True)
     tnr.add_node({3: 1}, symmetric=True)
     assert tnr.search(2, 4) == {"path": [2, 1, 0, 3, 4], "length": 4}
+
+
+def test_ch_search_with_infinite_destination_weight_raises_path_not_found(
+    ch_class,
+):
+    ch = ch_class([{}, {}])
+    with pytest.raises(PathNotFoundError):
+        ch.search(0, {1: float("inf")})
+
+
+def test_tnr_search_with_infinite_destination_weight_raises_path_not_found(
+    tnr_class,
+):
+    tnr = tnr_class([{}, {}], num_transit_nodes=1)
+    with pytest.raises(PathNotFoundError):
+        tnr.search(0, {1: float("inf")})
+
+
+def test_ch_deserialization_rejects_mismatched_sizes(ch_class):
+    with pytest.raises(ValueError):
+        ch_class(
+            nodes_count=10,
+            ranks=[],
+            forward_graph=[],
+            backward_graph=[],
+            shortcuts={},
+            original_graph=None,
+        )

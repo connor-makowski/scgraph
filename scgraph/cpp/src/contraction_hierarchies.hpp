@@ -15,6 +15,8 @@ protected:
     std::vector<int> ranks;
     std::vector<std::unordered_map<int, double>> forward_graph;
     std::vector<std::unordered_map<int, double>> backward_graph;
+    CsrGraph forward_edges_;
+    CsrGraph backward_edges_;
     std::unordered_map<std::pair<int, int>, int, pair_hash> shortcuts;
     std::vector<std::unordered_map<int, double>> original_graph;
 
@@ -51,6 +53,7 @@ protected:
     const std::vector<double>& witness_search(int start_node, int avoid_node, double max_dist, size_t num_targets) const;
     std::pair<int, std::vector<std::tuple<int, int, double, int>>> count_shortcuts(int node_id) const;
     void preprocess(std::function<double(CHGraph*, int)> heuristic_fn = nullptr);
+    void build_edge_arrays();
     std::vector<int> reconstruct_ch_path(int origin_id, int destination_id, int meeting_node,
                                         const std::vector<int>& forward_parent,
                                         const std::vector<int>& backward_parent) const;
