@@ -331,12 +331,12 @@ class TNRGraphAlgorithms:
                 if current_id in self.transit_nodes:
                     continue
                 is_added = current_id >= self.nodes_count
-                adj = (
+                edges = (
                     self.original_graph[current_id]
                     if is_added
                     else self.forward_graph[current_id]
                 )
-                for neighbor_id, weight in adj.items():
+                for neighbor_id, weight in edges.items():
                     # An added node follows only the edges to other added nodes:
                     # the routes into the hierarchy go through its access nodes.
                     if is_added and neighbor_id < self.nodes_count:
@@ -367,12 +367,12 @@ class TNRGraphAlgorithms:
                 if current_id in self.transit_nodes:
                     continue
                 is_added = current_id >= self.nodes_count
-                adj = (
+                edges = (
                     self.original_graph[current_id]
                     if is_added
                     else self.backward_graph[current_id]
                 )
-                for neighbor_id, weight in adj.items():
+                for neighbor_id, weight in edges.items():
                     # An added node follows only the edges to other added nodes:
                     # the routes into the hierarchy go through its access nodes.
                     if is_added and neighbor_id < self.nodes_count:

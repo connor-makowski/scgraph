@@ -149,7 +149,8 @@ static nb::list rows_to_list(const CsrGraph& g) {
     return rows;
 }
 
-// Builds a CsrGraph from a Python sequence of dicts {destination id (int): weight (number)}.
+// Reads forward_graph or backward_graph of a CHGraph from a Python list of dicts
+// {destination id: weight}, and keeps the order of each dict.
 static CsrGraph read_csr_graph(nb::handle rows) {
     if (!PySequence_Check(rows.ptr()) || PyUnicode_Check(rows.ptr()) || PyBytes_Check(rows.ptr())) {
         throw nb::type_error("forward_graph and backward_graph must each be a list of dicts {destination id: weight}");
@@ -165,7 +166,8 @@ static CsrGraph read_csr_graph(nb::handle rows) {
     return CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights));
 }
 
-// Builds a CsrGraph from a JSON list of dicts {"destination_id": weight}.
+// Reads forward_graph or backward_graph of a saved CHGraph from a JSON list of dicts that map a
+// destination id, written as a string, to a weight.
 static CsrGraph read_json_csr_graph(nb::list raw_graph) {
     std::vector<int32_t> node_first_edge_ids{0};
     node_first_edge_ids.reserve(raw_graph.size() + 1);
@@ -187,8 +189,9 @@ static CsrGraph read_json_csr_graph(nb::list raw_graph) {
     return CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights));
 }
 
-// Builds map-based adjacency rows from a JSON list of dicts {"node_id": weight}.
-static std::vector<std::unordered_map<int, double>> read_json_map_graph(nb::list raw_graph) {
+// Reads a JSON list of dicts that map a node id, written as a string, to a number: the
+// original_graph of a saved CHGraph, or the access nodes of a saved TNRGraph.
+static std::vector<std::unordered_map<int, double>> read_json_node_maps(nb::list raw_graph) {
     std::vector<std::unordered_map<int, double>> graph;
     graph.reserve(raw_graph.size());
     for (auto item : raw_graph) {
@@ -790,9 +793,7 @@ NB_MODULE(cpp, m) {
                             const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
                             const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
                             int settled_limit) {
-            CsrGraph forward_edges = read_csr_graph(forward_graph);
-            CsrGraph backward_edges = read_csr_graph(backward_graph);
-            new (self) CHGraph(nodes_count, ranks, std::move(forward_edges), std::move(backward_edges),
+            new (self) CHGraph(nodes_count, ranks, read_csr_graph(forward_graph), read_csr_graph(backward_graph),
                                shortcuts, original_graph, settled_limit);
         },
              nb::arg("nodes_count"), nb::arg("ranks"), nb::arg("forward_graph"),
@@ -820,8 +821,8 @@ NB_MODULE(cpp, m) {
            "Wrapper for search to match scgraph naming conventions")
         .def_prop_ro("nodes_count", &CHGraph::get_nodes_count)
         .def_prop_ro("ranks", &CHGraph::get_ranks)
-        .def_prop_ro("forward_graph", [](const CHGraph& self) { return rows_to_list(self.forward_edges()); })
-        .def_prop_ro("backward_graph", [](const CHGraph& self) { return rows_to_list(self.backward_edges()); })
+        .def_prop_ro("forward_graph", [](const CHGraph& self) { return rows_to_list(self.get_forward_graph()); })
+        .def_prop_ro("backward_graph", [](const CHGraph& self) { return rows_to_list(self.get_backward_graph()); })
         .def_prop_ro("shortcuts", [](const CHGraph& self) {
             nb::dict d;
             for (const auto& [key, via_node_id] : self.get_shortcuts()) {
@@ -840,8 +841,8 @@ NB_MODULE(cpp, m) {
             d["type"] = "CHGraph";
             d["nodes_count"] = self.get_nodes_count();
             d["ranks"] = self.get_ranks();
-            d["forward_graph"] = rows_to_list(self.forward_edges());
-            d["backward_graph"] = rows_to_list(self.backward_edges());
+            d["forward_graph"] = rows_to_list(self.get_forward_graph());
+            d["backward_graph"] = rows_to_list(self.get_backward_graph());
             
             nb::dict shortcuts_str;
             for (const auto& [key, via_node_id] : self.get_shortcuts()) {
@@ -874,8 +875,8 @@ NB_MODULE(cpp, m) {
 
             int nodes_count = nb::cast<int>(data["nodes_count"]);
             std::vector<int> ranks = nb::cast<std::vector<int>>(data["ranks"]);
-            CsrGraph forward_edges = read_json_csr_graph(nb::cast<nb::list>(data["forward_graph"]));
-            CsrGraph backward_edges = read_json_csr_graph(nb::cast<nb::list>(data["backward_graph"]));
+            CsrGraph forward_graph = read_json_csr_graph(nb::cast<nb::list>(data["forward_graph"]));
+            CsrGraph backward_graph = read_json_csr_graph(nb::cast<nb::list>(data["backward_graph"]));
 
             nb::dict shortcuts_raw = nb::cast<nb::dict>(data["shortcuts"]);
             std::unordered_map<std::pair<int, int>, int, pair_hash> shortcuts;
@@ -892,10 +893,10 @@ NB_MODULE(cpp, m) {
 
             std::optional<std::vector<std::unordered_map<int, double>>> original_graph = std::nullopt;
             if (data.contains("original_graph") && !data["original_graph"].is_none()) {
-                original_graph = read_json_map_graph(nb::cast<nb::list>(data["original_graph"]));
+                original_graph = read_json_node_maps(nb::cast<nb::list>(data["original_graph"]));
             }
 
-            return CHGraph(nodes_count, ranks, std::move(forward_edges), std::move(backward_edges), shortcuts, original_graph);
+            return CHGraph(nodes_count, ranks, std::move(forward_graph), std::move(backward_graph), shortcuts, original_graph);
             }, nb::arg("filename"), "Load a CHGraph from a JSON file.");
 
             // TNRGraph class
@@ -918,9 +919,7 @@ NB_MODULE(cpp, m) {
                                     const std::vector<std::unordered_map<int, double>>& forward_access_nodes,
                                     const std::vector<std::unordered_map<int, double>>& backward_access_nodes,
                                     int settled_limit) {
-                    CsrGraph forward_edges = read_csr_graph(forward_graph);
-                    CsrGraph backward_edges = read_csr_graph(backward_graph);
-                    new (self) TNRGraph(nodes_count, ranks, std::move(forward_edges), std::move(backward_edges),
+                    new (self) TNRGraph(nodes_count, ranks, read_csr_graph(forward_graph), read_csr_graph(backward_graph),
                                         shortcuts, original_graph, transit_nodes, distance_table,
                                         forward_access_nodes, backward_access_nodes, settled_limit);
                 },
@@ -998,8 +997,8 @@ NB_MODULE(cpp, m) {
 
                 nb::dict ch_data;
                 ch_data["ranks"] = self.get_ranks();
-                ch_data["forward_graph"] = rows_to_list(self.forward_edges());
-                ch_data["backward_graph"] = rows_to_list(self.backward_edges());
+                ch_data["forward_graph"] = rows_to_list(self.get_forward_graph());
+                ch_data["backward_graph"] = rows_to_list(self.get_backward_graph());
 
                 nb::dict shortcuts_str;
                 for (const auto& [key, via_node_id] : self.get_shortcuts()) {
@@ -1049,13 +1048,13 @@ NB_MODULE(cpp, m) {
                     distance_table[{t_f, t_b}] = nb::cast<double>(dist);
                 }
 
-                std::vector<std::unordered_map<int, double>> forward_access_nodes = read_json_map_graph(nb::cast<nb::list>(data["forward_access_nodes"]));
-                std::vector<std::unordered_map<int, double>> backward_access_nodes = read_json_map_graph(nb::cast<nb::list>(data["backward_access_nodes"]));
+                std::vector<std::unordered_map<int, double>> forward_access_nodes = read_json_node_maps(nb::cast<nb::list>(data["forward_access_nodes"]));
+                std::vector<std::unordered_map<int, double>> backward_access_nodes = read_json_node_maps(nb::cast<nb::list>(data["backward_access_nodes"]));
 
                 nb::dict ch_data = nb::cast<nb::dict>(data["ch_data"]);
                 std::vector<int> ranks = nb::cast<std::vector<int>>(ch_data["ranks"]);
-                CsrGraph forward_edges = read_json_csr_graph(nb::cast<nb::list>(ch_data["forward_graph"]));
-                CsrGraph backward_edges = read_json_csr_graph(nb::cast<nb::list>(ch_data["backward_graph"]));
+                CsrGraph forward_graph = read_json_csr_graph(nb::cast<nb::list>(ch_data["forward_graph"]));
+                CsrGraph backward_graph = read_json_csr_graph(nb::cast<nb::list>(ch_data["backward_graph"]));
 
                 nb::dict shortcuts_raw = nb::cast<nb::dict>(ch_data["shortcuts"]);
                 std::unordered_map<std::pair<int, int>, int, pair_hash> shortcuts;
@@ -1071,9 +1070,9 @@ NB_MODULE(cpp, m) {
 
                 std::optional<std::vector<std::unordered_map<int, double>>> original_graph = std::nullopt;
                 if (ch_data.contains("original_graph") && !ch_data["original_graph"].is_none()) {
-                    original_graph = read_json_map_graph(nb::cast<nb::list>(ch_data["original_graph"]));
+                    original_graph = read_json_node_maps(nb::cast<nb::list>(ch_data["original_graph"]));
                 }
 
-                return TNRGraph(nodes_count, ranks, std::move(forward_edges), std::move(backward_edges), shortcuts, original_graph, transit_nodes, distance_table, forward_access_nodes, backward_access_nodes);
+                return TNRGraph(nodes_count, ranks, std::move(forward_graph), std::move(backward_graph), shortcuts, original_graph, transit_nodes, distance_table, forward_access_nodes, backward_access_nodes);
             }, nb::arg("filename"), "Load a TNRGraph from a JSON file.");
             }

@@ -52,15 +52,15 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
 
 CHGraph::CHGraph(int nodes_count,
                  const std::vector<int>& ranks,
-                 CsrGraph forward_edges,
-                 CsrGraph backward_edges,
+                 CsrGraph forward_graph,
+                 CsrGraph backward_graph,
                  const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
                  const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
                  int settled_limit)
-    : nodes_count(nodes_count), ranks(ranks), forward_edges_(std::move(forward_edges)),
-      backward_edges_(std::move(backward_edges)), shortcuts(shortcuts), settled_limit(settled_limit) {
-    if (static_cast<int64_t>(this->ranks.size()) != nodes_count || forward_edges_.size() != nodes_count ||
-        backward_edges_.size() != nodes_count) {
+    : nodes_count(nodes_count), ranks(ranks), forward_graph_(std::move(forward_graph)),
+      backward_graph_(std::move(backward_graph)), shortcuts(shortcuts), settled_limit(settled_limit) {
+    if (static_cast<int64_t>(this->ranks.size()) != nodes_count || forward_graph_.size() != nodes_count ||
+        backward_graph_.size() != nodes_count) {
         throw std::invalid_argument("ranks, forward_graph, and backward_graph must each have nodes_count entries.");
     }
     if (original_graph.has_value()) {
@@ -81,8 +81,8 @@ CHGraph::CHGraph(int nodes_count,
             check_hierarchy_weight(weights[edge_id]);
         }
     };
-    check_upward_graph(forward_edges_, "forward_graph");
-    check_upward_graph(backward_edges_, "backward_graph");
+    check_upward_graph(forward_graph_, "forward_graph");
+    check_upward_graph(backward_graph_, "backward_graph");
     for (const auto& row : this->original_graph) {
         for (const auto& [destination_id, weight] : row) {
             check_node_id(destination_id, node_count, "Destination node of original_graph");
@@ -290,8 +290,9 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
         }
     }
 
-    // Pack upward edges into CSR arrays in one pass, then free preprocessing tables.
-    auto build_upward_csr = [this](const std::vector<std::unordered_map<int, double>>& source) {
+    // The searches read only the upward edges and original_graph. The preprocessing tables
+    // are freed, so that the hierarchy holds one copy of its edges.
+    auto build_upward_graph = [this](const std::vector<std::unordered_map<int, double>>& source) {
         std::vector<int32_t> node_first_edge_ids;
         node_first_edge_ids.reserve(static_cast<size_t>(nodes_count) + 1);
         node_first_edge_ids.push_back(0);
@@ -309,8 +310,8 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
         }
         return CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights));
     };
-    forward_edges_ = build_upward_csr(contracting_graph);
-    backward_edges_ = build_upward_csr(contracting_inverse_graph);
+    forward_graph_ = build_upward_graph(contracting_graph);
+    backward_graph_ = build_upward_graph(contracting_inverse_graph);
 
     contracting_graph = {};
     contracting_inverse_graph = {};
@@ -405,7 +406,7 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
 
             if (current_distance > query_f_distances[current_id]) continue;
 
-            auto relax_fwd = [&](int neighbor_id, double weight) {
+            auto relax_forward_edge = [&](int neighbor_id, double weight) {
                 double new_dist = current_distance + weight;
                 if (new_dist < query_f_distances[neighbor_id]) {
                     if (query_f_distances[neighbor_id] == inf && query_b_distances[neighbor_id] == inf) {
@@ -423,12 +424,12 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
                 }
             };
             if (current_id < nodes_count) {
-                for (const auto& [neighbor_id, weight] : forward_edges_[current_id]) {
-                    relax_fwd(neighbor_id, weight);
+                for (const auto& [neighbor_id, weight] : forward_graph_[current_id]) {
+                    relax_forward_edge(neighbor_id, weight);
                 }
             } else {
                 for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
-                    relax_fwd(neighbor_id, weight);
+                    relax_forward_edge(neighbor_id, weight);
                 }
             }
         } else {
@@ -437,7 +438,7 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
 
             if (current_distance > query_b_distances[current_id]) continue;
 
-            auto relax_bwd = [&](int neighbor_id, double weight) {
+            auto relax_backward_edge = [&](int neighbor_id, double weight) {
                 double new_dist = current_distance + weight;
                 if (new_dist < query_b_distances[neighbor_id]) {
                     if (query_b_distances[neighbor_id] == inf && query_f_distances[neighbor_id] == inf) {
@@ -455,12 +456,12 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
                 }
             };
             if (current_id < nodes_count) {
-                for (const auto& [neighbor_id, weight] : backward_edges_[current_id]) {
-                    relax_bwd(neighbor_id, weight);
+                for (const auto& [neighbor_id, weight] : backward_graph_[current_id]) {
+                    relax_backward_edge(neighbor_id, weight);
                 }
             } else {
                 for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
-                    relax_bwd(neighbor_id, weight);
+                    relax_backward_edge(neighbor_id, weight);
                 }
             }
         }

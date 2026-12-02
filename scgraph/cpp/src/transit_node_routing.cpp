@@ -69,7 +69,7 @@ TNRGraph::TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
                         continue;
                     }
 
-                    const Row neighbors = forward ? forward_edges_[current_id] : backward_edges_[current_id];
+                    const Row neighbors = forward ? forward_graph_[current_id] : backward_graph_[current_id];
                     for (const auto& [neighbor_id, weight] : neighbors) {
                         double new_dist = dist + weight;
                         if (new_dist < distances[neighbor_id]) {
@@ -170,8 +170,8 @@ TNRGraph::TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
 
 TNRGraph::TNRGraph(int nodes_count,
                    const std::vector<int>& ranks,
-                   CsrGraph forward_edges,
-                   CsrGraph backward_edges,
+                   CsrGraph forward_graph,
+                   CsrGraph backward_graph,
                    const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
                    const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
                    const std::set<int>& transit_nodes,
@@ -179,7 +179,7 @@ TNRGraph::TNRGraph(int nodes_count,
                    const std::vector<std::unordered_map<int, double>>& forward_access_nodes,
                    const std::vector<std::unordered_map<int, double>>& backward_access_nodes,
                    int settled_limit)
-    : CHGraph(nodes_count, ranks, std::move(forward_edges), std::move(backward_edges), shortcuts, original_graph, settled_limit),
+    : CHGraph(nodes_count, ranks, std::move(forward_graph), std::move(backward_graph), shortcuts, original_graph, settled_limit),
       transit_nodes(transit_nodes), distance_table(distance_table),
       forward_access_nodes(forward_access_nodes), backward_access_nodes(backward_access_nodes) {
     if (static_cast<int64_t>(forward_access_nodes.size()) != nodes_count ||
@@ -276,7 +276,7 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
             if (current_distance > query_f_distances[current_id]) continue;
 
             if (current_id < 0 || current_id >= nodes_count || transit_node_to_local_idx[current_id] == -1) {
-                auto relax_forward = [&](int neighbor_id, double weight) {
+                auto relax_forward_edge = [&](int neighbor_id, double weight) {
                     double new_dist = current_distance + weight;
                     if (new_dist < query_f_distances[neighbor_id]) {
                         if (query_f_distances[neighbor_id] == inf && query_b_distances[neighbor_id] == inf) {
@@ -294,15 +294,15 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
                     }
                 };
                 if (current_id < nodes_count) {
-                    for (const auto& [neighbor_id, weight] : forward_edges_[current_id]) {
-                        relax_forward(neighbor_id, weight);
+                    for (const auto& [neighbor_id, weight] : forward_graph_[current_id]) {
+                        relax_forward_edge(neighbor_id, weight);
                     }
                 } else {
                     // An added node follows only the edges to other added nodes: the routes into
                     // the hierarchy go through its access nodes.
                     for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
                         if (neighbor_id < nodes_count) continue;
-                        relax_forward(neighbor_id, weight);
+                        relax_forward_edge(neighbor_id, weight);
                     }
                 }
             }
@@ -313,7 +313,7 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
             if (current_distance > query_b_distances[current_id]) continue;
 
             if (current_id < 0 || current_id >= nodes_count || transit_node_to_local_idx[current_id] == -1) {
-                auto relax_backward = [&](int neighbor_id, double weight) {
+                auto relax_backward_edge = [&](int neighbor_id, double weight) {
                     double new_dist = current_distance + weight;
                     if (new_dist < query_b_distances[neighbor_id]) {
                         if (query_b_distances[neighbor_id] == inf && query_f_distances[neighbor_id] == inf) {
@@ -331,15 +331,15 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
                     }
                 };
                 if (current_id < nodes_count) {
-                    for (const auto& [neighbor_id, weight] : backward_edges_[current_id]) {
-                        relax_backward(neighbor_id, weight);
+                    for (const auto& [neighbor_id, weight] : backward_graph_[current_id]) {
+                        relax_backward_edge(neighbor_id, weight);
                     }
                 } else {
                     // An added node follows only the edges to other added nodes: the routes into
                     // the hierarchy go through its access nodes.
                     for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
                         if (neighbor_id < nodes_count) continue;
-                        relax_backward(neighbor_id, weight);
+                        relax_backward_edge(neighbor_id, weight);
                     }
                 }
             }
@@ -380,35 +380,39 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
     }
 
     double best_dist = inf;
-    auto record_forward_access = [&](int tf, double tot) {
-        if (tf >= 0 && tf < nodes_count) {
-            int u = transit_node_to_local_idx[tf];
-            if (u != -1 && tot < query_forward_access_[u]) {
-                if (query_forward_access_[u] == inf) {
-                    query_forward_access_ids_.push_back(u);
+    // Keeps the shortest distance to each transit node through the access nodes
+    auto record_forward_access = [&](int transit_node_id, double distance) {
+        if (transit_node_id >= 0 && transit_node_id < nodes_count) {
+            int transit_id = transit_node_to_local_idx[transit_node_id];
+            if (transit_id != -1 && distance < query_forward_access_[transit_id]) {
+                if (query_forward_access_[transit_id] == inf) {
+                    query_forward_transit_ids_.push_back(transit_id);
                 }
-                query_forward_access_[u] = tot;
+                query_forward_access_[transit_id] = distance;
             }
         }
     };
-    auto record_backward_access = [&](int tb, double tot) {
-        if (tb >= 0 && tb < nodes_count) {
-            int v = transit_node_to_local_idx[tb];
-            if (v != -1 && tot < query_backward_access_[v]) {
-                if (query_backward_access_[v] == inf) {
-                    query_backward_access_ids_.push_back(v);
+    auto record_backward_access = [&](int transit_node_id, double distance) {
+        if (transit_node_id >= 0 && transit_node_id < nodes_count) {
+            int transit_id = transit_node_to_local_idx[transit_node_id];
+            if (transit_id != -1 && distance < query_backward_access_[transit_id]) {
+                if (query_backward_access_[transit_id] == inf) {
+                    query_backward_transit_ids_.push_back(transit_id);
                 }
-                query_backward_access_[v] = tot;
+                query_backward_access_[transit_id] = distance;
             }
         }
     };
 
-    auto search_added_node_access = [&](int start_node, double start_offset, const CsrGraph& ch_edges, auto&& record_access) {
+    // The access nodes of a node added after the build: an upward search from it that stops at
+    // each transit node, as forward_access_nodes holds for the other nodes.
+    auto search_added_node_access = [&](int start_node_id, double start_distance, const CsrGraph& upward_graph,
+                                        auto&& record_access) {
         std::unordered_map<int, double> distances;
-        distances[start_node] = 0.0;
+        distances[start_node_id] = 0.0;
         using PQItem = std::pair<double, int>;
         std::priority_queue<PQItem, std::vector<PQItem>, std::greater<PQItem>> open_leaves;
-        open_leaves.push({0.0, start_node});
+        open_leaves.push({0.0, start_node_id});
         while (!open_leaves.empty()) {
             auto [current_distance, current_id] = open_leaves.top();
             open_leaves.pop();
@@ -416,7 +420,7 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
                 continue;
             }
             if (current_id >= 0 && current_id < nodes_count && transit_node_to_local_idx[current_id] != -1) {
-                record_access(current_id, start_offset + current_distance);
+                record_access(current_id, start_distance + current_distance);
                 continue;
             }
             auto relax = [&](int neighbor_id, double weight) {
@@ -428,7 +432,7 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
                 }
             };
             if (current_id < nodes_count) {
-                for (const auto& [neighbor_id, weight] : ch_edges[current_id]) {
+                for (const auto& [neighbor_id, weight] : upward_graph[current_id]) {
                     relax(neighbor_id, weight);
                 }
             } else {
@@ -445,7 +449,7 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
                 record_forward_access(tf, d_s + df);
             }
         } else {
-            search_added_node_access(s, d_s, forward_edges_, record_forward_access);
+            search_added_node_access(s, d_s, forward_graph_, record_forward_access);
         }
     }
 
@@ -455,7 +459,7 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
                 record_backward_access(tb, d_t + db);
             }
         } else {
-            search_added_node_access(t, d_t, backward_edges_, record_backward_access);
+            search_added_node_access(t, d_t, backward_graph_, record_backward_access);
         }
     }
 
@@ -467,13 +471,13 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
         }
     }
 
-    for (int u : query_forward_access_ids_) {
-        const double d_f = query_forward_access_[u];
-        const double* row = distance_table_flat.data() + u * num_transit;
-        for (int v : query_backward_access_ids_) {
-            const double d_table = row[v];
+    for (int forward_transit_id : query_forward_transit_ids_) {
+        const double d_f = query_forward_access_[forward_transit_id];
+        const double* row = distance_table_flat.data() + forward_transit_id * num_transit;
+        for (int backward_transit_id : query_backward_transit_ids_) {
+            const double d_table = row[backward_transit_id];
             if (d_table != inf) {
-                const double total = d_f + d_table + query_backward_access_[v];
+                const double total = d_f + d_table + query_backward_access_[backward_transit_id];
                 if (total < best_dist) {
                     best_dist = total;
                 }
@@ -481,14 +485,14 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
         }
     }
     // The next query must find every entry at infinity again.
-    for (int u : query_forward_access_ids_) {
-        query_forward_access_[u] = inf;
+    for (int transit_id : query_forward_transit_ids_) {
+        query_forward_access_[transit_id] = inf;
     }
-    for (int v : query_backward_access_ids_) {
-        query_backward_access_[v] = inf;
+    for (int transit_id : query_backward_transit_ids_) {
+        query_backward_access_[transit_id] = inf;
     }
-    query_forward_access_ids_.clear();
-    query_backward_access_ids_.clear();
+    query_forward_transit_ids_.clear();
+    query_backward_transit_ids_.clear();
 
     auto local_res = local_search(origin_id, destination_id, best_dist, length_only);
     if (local_res.has_value()) {

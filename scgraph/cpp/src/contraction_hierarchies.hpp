@@ -1,3 +1,6 @@
+// Contraction Hierarchies (CH): shortest paths on a graph prepared once. The docstring of
+// scgraph/contraction_hierarchies.py explains the preprocessing and the query, with an
+// example: read it first. This class follows its names and its steps.
 #pragma once
 #include <vector>
 #include <unordered_map>
@@ -13,10 +16,13 @@ class CHGraph {
 protected:
     int nodes_count;
     std::vector<int> ranks;
-    // Upward CH edges stored in CSR arrays. add_node edits only original_graph,
-    // so these arrays stay valid after construction.
-    CsrGraph forward_edges_;
-    CsrGraph backward_edges_;
+    // forward_graph_[u] holds the edges from u to the nodes of higher rank, and
+    // backward_graph_[w] holds the edges into w from the nodes of higher rank, as in
+    // contraction_hierarchies.py. Each is a CsrGraph (csr_graph.hpp): the compressed sparse
+    // rows (CSR) of a graph, which store the edges of all its rows one after the other in one
+    // array. add_node changes only original_graph, so these edges stay valid.
+    CsrGraph forward_graph_;
+    CsrGraph backward_graph_;
     std::unordered_map<std::pair<int, int>, int, pair_hash> shortcuts;
     std::vector<std::unordered_map<int, double>> original_graph;
 
@@ -33,6 +39,8 @@ protected:
     mutable std::vector<bool> witness_resolved;
     // std::nullopt: default_heuristic has not counted the shortcuts of the node
     mutable std::vector<std::optional<std::vector<std::tuple<int, int, double, int>>>> shortcuts_cache_table;
+    // The buffers of a query. An object runs one query at a time: the binding keeps the
+    // interpreter lock during a search, so two Python threads never write them at once.
     mutable std::vector<double> query_f_distances;
     mutable std::vector<double> query_b_distances;
     mutable std::vector<int> query_f_parents;
@@ -70,8 +78,8 @@ public:
     // Constructor for loading from saved state
     CHGraph(int nodes_count,
             const std::vector<int>& ranks,
-            CsrGraph forward_edges,
-            CsrGraph backward_edges,
+            CsrGraph forward_graph,
+            CsrGraph backward_graph,
             const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
             const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
             int settled_limit = 50);
@@ -88,8 +96,8 @@ public:
     // Accessors for serialization
     int get_nodes_count() const { return nodes_count; }
     const std::vector<int>& get_ranks() const { return ranks; }
-    const CsrGraph& forward_edges() const { return forward_edges_; }
-    const CsrGraph& backward_edges() const { return backward_edges_; }
+    const CsrGraph& get_forward_graph() const { return forward_graph_; }
+    const CsrGraph& get_backward_graph() const { return backward_graph_; }
     const std::unordered_map<std::pair<int, int>, int, pair_hash>& get_shortcuts() const { return shortcuts; }
     const std::vector<std::unordered_map<int, double>>& get_original_graph() const { return original_graph; }
 };

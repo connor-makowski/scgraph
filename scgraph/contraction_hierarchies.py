@@ -47,12 +47,18 @@ no witness.
 
 Query. `search` runs two Dijkstra searches that only go up in rank. The forward search
 starts at the origin and reads `forward_graph`. The backward search starts at the
-destination and reads `backward_graph`. At each step, the side with the smaller distance
-at the head of its queue scans its next node. When one side lowers the distance of a node
-that the other side has reached, the sum of the two distances is a candidate length. The
-search stops when both queue heads are not below the best length. `_unpack_shortcut` then
-replaces each shortcut from u to w by the edges from u to v and from v to w, with v =
-`shortcuts[(u, w)]`, and repeats this on the two edges.
+destination and reads `backward_graph`. At each step, the side whose queue head has the
+smaller distance scans its next node. To scan a node is to relax each of its edges: the
+side adds the weight of the edge to the distance of the node. It keeps this sum for the
+neighbour when the sum is below the distance that it holds for the neighbour. When one
+side lowers the distance of a node that the other side has reached, the sum of the two
+distances is a candidate length. The smallest candidate is the best length. A side skips
+an entry of its queue whose distance is above the distance that it holds for the node:
+the node was queued again since, at a shorter distance. A side queues a node only when
+its distance is below the best length. The search stops when the head of each queue is
+at or above the best length. `_unpack_shortcut` then replaces each shortcut from u to w
+by the edges from u to v and from v to w, with v = `shortcuts[(u, w)]`, and repeats this
+on the two edges.
 
 Example: every node starts with the key 4, and node 0 comes first by its id. Its value
 is 2 shortcuts - 2 edges in - 2 edges out = -2. This value is not above the next key, 4,
@@ -71,11 +77,18 @@ hierarchy stands for a route of the original graph. The contractions keep the sh
 distances between the nodes that are left. A witness search that stops early only adds
 shortcuts that are not needed. So for each pair of nodes, a shortest route exists that
 goes up in rank, then down. The forward search finds its upward part, and the backward
-search finds its downward part. The two meet at its highest node. The weights are not
-negative, so a distance that a side takes later from its queue is never lower. A side
-can then stop once it passes the best length. Example: the route 1, 0, 3 goes down to
-node 0, of rank 0. The shortcut from 1 to 3 replaces it by a route that goes up from
-rank 1 to rank 3.
+search finds its downward part. The two meet at its highest node. Example: the route
+1, 0, 3 goes down to node 0, of rank 0. The shortcut from 1 to 3 replaces it by a route
+that goes up from rank 1 to rank 3.
+
+The weights are not negative, so each side takes its distances from its queue in
+increasing order. A route through a node that a side holds at the distance d is at least
+d long. So a node at the best length or more cannot give a shorter route, and the side
+does not queue it. For the same reason, the search can stop when both queue heads are at
+or above the best length. A skipped entry loses no route: the side has queued the same
+node at a shorter distance, or has not queued it because this distance is not below the
+best length. Example: from 0 to 2, the best length becomes 8 when the forward search
+reaches node 2 through node 1. Node 2 is not queued, because 8 is not below 8.
 """
 
 import json
@@ -705,12 +718,12 @@ class CHGraphAlgorithms:
                 current_distance, current_id = heappop(forward_open_leaves)
                 if current_distance > forward_distances[current_id]:
                     continue
-                adj = (
+                edges = (
                     self.forward_graph[current_id]
                     if current_id < self.nodes_count
                     else self.original_graph[current_id]
                 )
-                for neighbor_id, weight in adj.items():
+                for neighbor_id, weight in edges.items():
                     new_dist = current_distance + weight
                     if new_dist < forward_distances.get(neighbor_id, inf):
                         forward_distances[neighbor_id] = new_dist
@@ -732,12 +745,12 @@ class CHGraphAlgorithms:
                 current_distance, current_id = heappop(backward_open_leaves)
                 if current_distance > backward_distances[current_id]:
                     continue
-                adj = (
+                edges = (
                     self.backward_graph[current_id]
                     if current_id < self.nodes_count
                     else self.original_graph[current_id]
                 )
-                for neighbor_id, weight in adj.items():
+                for neighbor_id, weight in edges.items():
                     new_dist = current_distance + weight
                     if new_dist < backward_distances.get(neighbor_id, inf):
                         backward_distances[neighbor_id] = new_dist
