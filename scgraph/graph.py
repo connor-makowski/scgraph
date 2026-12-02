@@ -57,14 +57,40 @@ Example: the forward search scans nodes 0 and 2, and the backward search scans n
 Node 1 is at 3 from the origin and at 1 from the destination, so the best length is 4.
 The queue heads are then at 4 and 1, and 4 + 1 is at least 4, so the search stops.
 
-A* (`a_star`). The key of a node is its distance from the origin plus
-`heuristic_fn(node, destination)`, an estimate of the distance that is left. The queue
-orders the nodes by their key. The search stops when the key taken from the queue is
-not below the best length. With more than
+A* (`a_star`). The key of a node is its distance from the origin plus its
+"heuristic", a lower bound of the distance that is left. The queue orders the nodes by
+their key. The search stops when the key taken from the queue is not below the best
+length. The heuristic of a node is the larger of two lower bounds:
+- the smallest exit distance, because every route ends with an exit distance;
+- the smallest `heuristic_fn(node, destination) + exit distance`, over the destination
+  nodes of the call.
+The search computes the heuristic of a node once, when it first reaches the node. A
+node that the search reaches again by a shorter route keeps its heuristic, goes back
+into the queue, and can be scanned again. With more than
 `_MAX_DESTINATION_NODES_WITH_HEURISTIC` (4) destination nodes, the search calls no
-heuristic, and it scans the nodes in the order of Dijkstra. Example: the estimates of
-nodes 0 to 3 are 3, 1, 2 and 0. The search scans node 0 (key 3), node 2 (key 3) and
+`heuristic_fn`, and it scans the nodes in the order of Dijkstra. Example: the estimates
+of nodes 0 to 3 are 3, 1, 2 and 0. The search scans node 0 (key 3), node 2 (key 3) and
 node 1 (key 4). The best length is then 4, and the next key is 5, so the search stops.
+
+On a reduced graph, a reduced destination node is replaced by boundary nodes with exit
+distances (`graph_reducer.py`). `heuristic_fn` still receives the destination nodes of
+the call: the caller wrote it for these nodes, not for the boundary nodes. Example: a
+graph of 8 nodes, where every edge goes both ways. The edges 0 - 1 and 1 - 3 weigh 1,
+the edges 0 - 2 and 2 - 3 weigh 1.5, and the tail 3 - 4 - 5 weighs 1 + 1. Nodes 6 and 7
+are joined to nodes 0 to 3 by edges of weight 9, so `reduce()` hides only nodes 4 and 5.
+`heuristic_fn` gives 2.9 at node 1 and 0 elsewhere. The call
+`a_star(origin_id=0, destination_id=5)` searches toward `{3: 2}`, so the smallest exit
+distance is 2. Node 1 gets the heuristic 2.9, and every other node gets 2.
+1. The search scans node 0 (key 2). Node 1 gets the key 1 + 2.9 = 3.9, and node 2 gets
+   1.5 + 2 = 3.5. Nodes 6 and 7 get the key 9 + 2 = 11.
+2. It scans node 2. Node 3 is at 3, and the best length is 3 + 2 = 5. The key of
+   node 3 is 3 + 2 = 5, which is not below the best length, so node 3 is not queued.
+3. It scans node 1. Node 3 is reached again at 2, and the best length is 4. Its key
+   2 + 2 = 4 is not below 4, so node 3 is not queued.
+4. The next key is 11, the key of node 6, so the search stops. The path is
+   `[0, 1, 3, 4, 5]`, of length 4.
+If the search called `heuristic_fn` with the boundary node 3, node 1 would get the
+heuristic 2.9 + 2 = 4.9 and the key 5.9, and the search would return the length 5.
 
 WHY THE RESULT IS RIGHT
 
@@ -74,7 +100,14 @@ head, and the search can stop once the head reaches the best length. In a
 bidirectional search, every route that the search has not found is at least as long
 as the sum of the two queue heads. A* gives the shortest path when the heuristic never
 exceeds the real distance that is left. Example: the estimate 2 of node 2 is below its
-real distance 3 to node 3.
+real distance 3 to node 3. The larger of two lower bounds is a lower bound too. On a
+reduced graph, the distance that is left to a destination node of the call is the
+smallest sum of a distance to a boundary node and its exit distance. So a lower
+bound to the destination node is also a lower bound of the distance that the search
+computes. A heuristic is "consistent" when the heuristic of a node never exceeds the
+weight of an edge from it plus the heuristic of the next node. The heuristic need not
+be consistent: a node is then reached again by a shorter route after its scan, and the
+search scans it again.
 
 An edge whose weight is infinite is closed: no search takes it. A distance through a
 closed edge is infinite, and a search keeps a new distance only when it is lower than
@@ -90,7 +123,7 @@ weight -2 on the edge from node 2 to node 1, both return `[0, 2, 1, 3]` and the 
 from array import array
 from collections.abc import Callable
 from heapq import heappop, heappush
-from math import asin, ceil, cos, isfinite, sin
+from math import asin, ceil, cos, isfinite, sin, sqrt
 from scgraph.array_checks import is_sorted_from_zero
 from scgraph.deprecations import warn_deprecated
 from scgraph.errors import (
@@ -952,7 +985,6 @@ class GraphAlgorithms:
         )
         return self._get_search_result(best_dest_node, best_dist, predecessor)
 
-    @algorithm
     def a_star(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -979,7 +1011,9 @@ class GraphAlgorithms:
             - Type: function
             - What: A heuristic function that takes two node ids and returns an estimated distance between them
             - Note: If None, returns the shortest path using Dijkstra's algorithm
-            - Note: The path is the shortest one if the heuristic never exceeds the real distance between the two nodes
+            - Note: The second node id is always a destination node of `destination_id`, also on a reduced graph
+            - Note: The search calls the heuristic once for each pair of a node that it reaches and a destination node
+            - Note: The path is the shortest one if the heuristic never exceeds the real distance between the two nodes (it is admissible). The heuristic need not be consistent
             - Note: With more than 4 destination nodes, the heuristic is not called and the search scans the nodes as Dijkstra's algorithm does
             - Default: None
 
@@ -992,6 +1026,49 @@ class GraphAlgorithms:
                 origin_id=origin_id,
                 destination_id=destination_id,
             )
+        _, dest_dict = self._input_check(origin_id, destination_id)
+        # The estimate reads the destination nodes of this call. On a reduced
+        # graph, `_run_a_star` gets boundary nodes in their place.
+        destination_items = tuple(dest_dict.items())
+
+        def estimate_to_destination(node: int) -> int | float:
+            return min(
+                heuristic_fn(node, did) + ddist
+                for did, ddist in destination_items
+            )
+
+        return self._run_a_star(
+            origin_id,
+            destination_id,
+            (
+                estimate_to_destination
+                if len(dest_dict) <= _MAX_DESTINATION_NODES_WITH_HEURISTIC
+                else None
+            ),
+        )
+
+    @algorithm
+    def _run_a_star(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+        estimate_to_destination: Callable[[int], int | float] | None,
+    ) -> dict:
+        """Run the A* search of `a_star` on the search graph.
+
+        Args:
+            origin_id: The origin node, or the origin nodes with their start
+                distances.
+            destination_id: The destination node, or the destination nodes with
+                their exit distances. On a reduced graph, `algorithm` replaces a
+                reduced destination node by its boundary nodes.
+            estimate_to_destination: A lower bound of the distance from a node
+                to the destination, exit distance included. None calls no
+                heuristic.
+
+        Returns:
+            The path and its length, as `a_star` returns them.
+        """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
 
@@ -1010,26 +1087,25 @@ class GraphAlgorithms:
                     best_dist = cand
                     best_dest_node = did
 
-        # The heuristic of a node estimates its distance to the destination
-        # point. It is the smallest sum of the estimate to a destination node
-        # and the exit distance of that node.
+        # Every route ends with an exit distance, so this distance is a lower
+        # bound on every graph. The module explanation gives the example.
         smallest_exit_distance = min(dest_dict.values())
 
         def _h(node):
-            if isinstance(destination_id, int):
-                return heuristic_fn(node, destination_id)
-            if len(dest_dict) > _MAX_DESTINATION_NODES_WITH_HEURISTIC:
+            if estimate_to_destination is None:
                 return smallest_exit_distance
-            return min(
-                heuristic_fn(node, did) + ddist
-                for did, ddist in dest_dict.items()
-            )
+            return max(smallest_exit_distance, estimate_to_destination(node))
+
+        # The heuristic of a node, computed when the search first reaches it
+        node_heuristics = [0.0] * len(graph)
+        inf = float("inf")
 
         # A queue entry holds the key of a node (its distance from the origin
         # plus its heuristic), this distance, and the node.
         for oid, odist in origin_dict.items():
+            node_heuristics[oid] = _h(oid)
             distance_matrix[oid] = odist
-            heappush(open_leaves, (odist + _h(oid), odist, oid))
+            heappush(open_leaves, (odist + node_heuristics[oid], odist, oid))
 
         node_scans = 0
         while open_leaves:
@@ -1048,15 +1124,20 @@ class GraphAlgorithms:
             node_scans += 1
             for connected_id, connected_distance in graph[current_id].items():
                 possible_distance = current_distance + connected_distance
-                if possible_distance < distance_matrix[connected_id]:
+                previous_distance = distance_matrix[connected_id]
+                if possible_distance < previous_distance:
                     distance_matrix[connected_id] = possible_distance
                     predecessor[connected_id] = current_id
+                    if previous_distance == inf:
+                        node_heuristics[connected_id] = _h(connected_id)
                     if connected_id in dest_dict:
                         cand = possible_distance + dest_dict[connected_id]
                         if cand < best_dist:
                             best_dist = cand
                             best_dest_node = connected_id
-                    connected_key = possible_distance + _h(connected_id)
+                    connected_key = (
+                        possible_distance + node_heuristics[connected_id]
+                    )
                     if connected_key < best_dist:
                         heappush(
                             open_leaves,
@@ -1110,14 +1191,27 @@ class GraphAlgorithms:
                 "latitudes and longitudes must have an entry for every graph node"
             )
 
+        # The formula of `scgraph.utils.haversine`. A square is `x * x` and a
+        # root is `sqrt`: both are correctly rounded IEEE operations, so the C++ build
+        # computes the same values. `x**2` calls `pow` of the C library, which
+        # can differ in the last bit.
         def heuristic_fn(origin, destination):
+            sin_half_latitude_difference = sin(
+                (latitudes[destination] - latitudes[origin]) / 2
+            )
+            sin_half_longitude_difference = sin(
+                (longitudes[destination] - longitudes[origin]) / 2
+            )
             a = (
-                sin((latitudes[destination] - latitudes[origin]) / 2) ** 2
+                sin_half_latitude_difference * sin_half_latitude_difference
                 + cos(latitudes[origin])
                 * cos(latitudes[destination])
-                * sin((longitudes[destination] - longitudes[origin]) / 2) ** 2
+                * (
+                    sin_half_longitude_difference
+                    * sin_half_longitude_difference
+                )
             )
-            return 2 * asin(a**0.5) * radius
+            return 2 * asin(sqrt(a)) * radius
 
         return self.a_star(
             origin_id=origin_id,

@@ -36,6 +36,16 @@ private:
         QueryFn&& query_fn,
         bool bidirectional = false
     );
+    // The A* search of a_star and a_star_great_circle. It calls
+    // estimate_to_destination(node) only when destination_node_count is at most
+    // MAX_DESTINATION_NODES_WITH_HEURISTIC (graph.cpp).
+    template <typename EstimateFn>
+    GraphResult run_a_star(
+        const NodeIdVariant& origin_id,
+        const NodeIdVariant& destination_id,
+        size_t destination_node_count,
+        EstimateFn&& estimate_to_destination
+    );
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,
                                 const NodeIdVariant& origin_id) const;
@@ -70,6 +80,12 @@ public:
                                   std::optional<int> cycle_check_iterations = std::nullopt);
     GraphResult a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                       std::function<double(int, int)> heuristic_fn = nullptr);
+    // A* with the great-circle distance as its heuristic, for
+    // GeoGraph.haversine. The compiler inlines the formula, so the search does
+    // not call a std::function for each node. The template run_a_star is
+    // defined in graph.cpp, which holds its thread-local buffers.
+    GraphResult a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                    const double* latitudes, const double* longitudes, double radius);
     GraphResult bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
     GraphResult bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
 
