@@ -102,10 +102,10 @@ def test_a_star_on_a_reduced_graph_returns_the_shortest_path_with_a_heuristic_to
     graph_with_reduced_tail = graph_class(GRAPH_WITH_A_TAIL)
     graph_with_reduced_tail.reduce()
 
-    # The distance left from node 1 to destination 5 is 3.0. If the search
-    # added the boundary exit distance 2.0 (from node 3 to node 5) on top of
-    # 2.9, node 1 would get key 1.0 + 4.9 = 5.9 and the search would settle the
-    # longer route 0 -> 2 -> 3 -> 4 -> 5 of length 5.0 first.
+    # The distance left from node 1 to the destination 5 is 3.0, so 2.9 is a
+    # lower bound. With the boundary node 3 in place of node 5, the heuristic
+    # of node 1 would be 2.9 + 2.0 = 4.9, above the distance left. The search
+    # would then return the route 0 -> 2 -> 3 -> 4 -> 5, of length 5.0.
     def high_at_node_1(node, destination):
         return 2.9 if node == 1 else 0.0
 

@@ -1156,7 +1156,7 @@ GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeI
 constexpr size_t MAX_DESTINATION_NODES_WITH_HEURISTIC = 4;
 
 template <typename EstimateFn>
-GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+GraphResult Graph::run_a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                size_t destination_node_count, EstimateFn&& estimate_to_destination) {
     const bool calls_heuristic = destination_node_count <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
     auto run_astar = [this, calls_heuristic, &estimate_to_destination](
@@ -1322,7 +1322,7 @@ GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& d
         }
         return smallest_estimate;
     };
-    return a_star_impl(origin_id, destination_id, destination_entries.size(), estimate_to_destination);
+    return run_a_star(origin_id, destination_id, destination_entries.size(), estimate_to_destination);
 }
 
 GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
@@ -1342,7 +1342,7 @@ GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const Nod
     }
     // The formula and the order of its operations are those of
     // _a_star_great_circle in graph.py. A square is x * x and a root is
-    // std::sqrt: both are exact IEEE operations, so both builds compute the
+    // std::sqrt: both are correctly rounded IEEE operations, so both builds compute the
     // same values. std::pow can differ in the last bit.
     auto estimate_to_destination = [latitudes, longitudes, radius, &destinations](int node) -> double {
         const double node_latitude = latitudes[node];
@@ -1360,7 +1360,7 @@ GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const Nod
         }
         return smallest_estimate;
     };
-    return a_star_impl(origin_id, destination_id, destinations.size(), estimate_to_destination);
+    return run_a_star(origin_id, destination_id, destinations.size(), estimate_to_destination);
 }
 
 GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
