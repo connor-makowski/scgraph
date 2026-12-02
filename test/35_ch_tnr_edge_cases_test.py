@@ -98,6 +98,15 @@ def test_disconnected_graph(graph_class, tnr_class):
         tnr.get_shortest_path(0, 2)
 
 
+# No path joins node 0 to node 2. A search for the length alone raises the
+# error of a search for the path.
+def test_tnr_length_only_raises_when_no_path_exists(tnr_class):
+    tnr = tnr_class([{1: 1}, {}, {}], num_transit_nodes=1)
+
+    with pytest.raises(PathNotFoundError):
+        tnr.search(0, 2, length_only=True)
+
+
 # --- Very Small Graphs Test ---
 def test_very_small_graph(graph_class, tnr_class):
     # Single node graph

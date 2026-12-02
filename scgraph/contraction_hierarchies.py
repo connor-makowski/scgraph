@@ -104,23 +104,29 @@ from scgraph.graph_utils import (
 )
 
 
-def _check_hierarchy_weight(weight: float) -> None:
+def _check_hierarchy_weight(
+    origin_id: int, destination_id: int, weight: float
+) -> None:
     """Check that a hierarchy can use an edge weight.
 
-    The query stops and prunes on the rule that a longer start cannot give a
-    shorter route. This rule holds only for weights of 0 or more. An infinite
+    The query does not queue a node at the best length or more, and it stops
+    when both queue heads reach the best length. This is right only when no
+    weight is negative: a route never gets shorter as it goes on. An infinite
     weight is accepted: no route uses its edge.
 
     Args:
-        weight: The weight of an edge.
+        origin_id: The id of the node where the edge starts.
+        destination_id: The id of the node where the edge ends.
+        weight: The weight of the edge.
 
     Raises:
-        ValueError: `weight` is negative or NaN.
+        ValueError: `weight` is negative or NaN. The message names the edge.
     """
     if not weight >= 0:
         raise ValueError(
-            "CHGraph and TNRGraph need edge weights of 0 or more, and a weight"
-            " is negative or NaN. For a graph with a negative weight, use"
+            "CHGraph and TNRGraph need edge weights of 0 or more: the edge from"
+            f" node {origin_id} to node {destination_id} has the weight"
+            f" {weight:g}. For a graph with a negative weight, use"
             " Graph.bellman_ford or Graph.dijkstra_negative."
         )
 
@@ -991,21 +997,23 @@ class CHGraph(
                 raise ValueError(
                     "original_graph must have at least nodes_count entries."
                 )
-            node_count = len(self.original_graph)
+            original_node_count = len(self.original_graph)
             for name, rows in (
                 ("forward_graph", forward_graph),
                 ("backward_graph", backward_graph),
                 ("original_graph", self.original_graph),
             ):
-                for row in rows:
+                for origin_id, row in enumerate(rows):
                     for destination_id, weight in row.items():
                         check_node_id(
                             destination_id,
-                            node_count,
+                            original_node_count,
                             f"Destination node of {name}",
                         )
                         check_number(weight, f"Weight of {name}")
-                        _check_hierarchy_weight(weight)
+                        _check_hierarchy_weight(
+                            origin_id, destination_id, weight
+                        )
             self.ranks = ranks
             self.forward_graph = forward_graph
             self.backward_graph = backward_graph
@@ -1028,13 +1036,13 @@ class CHGraph(
                 raise ValueError(
                     "Original graph must be provided if not loading from saved state."
                 )
-            node_count = len(self.original_graph)
-            for row in self.original_graph:
+            original_node_count = len(self.original_graph)
+            for origin_id, row in enumerate(self.original_graph):
                 for destination_id, weight in row.items():
                     check_node_id(
-                        destination_id, node_count, "Destination node"
+                        destination_id, original_node_count, "Destination node"
                     )
-                    _check_hierarchy_weight(weight)
+                    _check_hierarchy_weight(origin_id, destination_id, weight)
             self.nodes_count = len(self.original_graph)
             self.ranks = [-1] * self.nodes_count
             self.forward_graph = [{} for _ in range(self.nodes_count)]

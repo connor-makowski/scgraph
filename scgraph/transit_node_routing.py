@@ -41,7 +41,8 @@ HOW A RUN GOES
 4. The search returns the path of the local search if there is one. Otherwise the
    table length is the answer. The table holds lengths only, so the path then comes
    from a full search of `CHGraph.search`. With `length_only=True`, the search returns
-   the length and runs no full search.
+   the length and runs no full search. If this length is infinite, no route exists, and
+   the search raises `PathNotFoundError`.
 
 Example: from 0 to 1, the best candidate is 3 + 0 + 5 = 8, through node 3 on both
 sides. The local search finds the edge from 0 to 1, of length 2, and returns `[0, 1]`.
@@ -68,6 +69,7 @@ import json
 from heapq import heappush, heappop, heapify
 from collections.abc import Callable
 from scgraph.contraction_hierarchies import CHGraph
+from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import normalize_node_input
 
 
@@ -397,20 +399,18 @@ class TNRGraphAlgorithms:
                                 (new_dist, neighbor_id),
                             )
 
+        if meeting_node == -1:
+            return None
         if length_only:
             return {"path": [], "length": best_dist}
-
-        if meeting_node != -1:
-            path = self._reconstruct_ch_path(
-                origin_id,
-                destination_id,
-                meeting_node,
-                forward_parent,
-                backward_parent,
-            )
-            return {"path": path, "length": best_dist}
-
-        return None
+        path = self._reconstruct_ch_path(
+            origin_id,
+            destination_id,
+            meeting_node,
+            forward_parent,
+            backward_parent,
+        )
+        return {"path": path, "length": best_dist}
 
     def search(
         self,
@@ -425,6 +425,7 @@ class TNRGraphAlgorithms:
         Raises:
         - `TypeError`: An origin or a destination, a node id or a distance has a wrong type
         - `ValueError`: A node id is not in the graph, a set or a dict is empty, or a distance is negative or NaN
+        - `PathNotFoundError`: No path joins the origin to the destination, also with `length_only=True`
         """
         origin_dict, destination_dict = self._input_check(
             origin_id, destination_id
@@ -474,16 +475,19 @@ class TNRGraphAlgorithms:
                     best_dist = total
 
         # Locality Filter / Correctness Check
-        if length_only:
-            return self._local_search(
-                origin_dict, destination_dict, best_dist, True
-            ) or {"path": [], "length": best_dist}
-
         local_res = self._local_search(
-            origin_dict, destination_dict, best_dist, False
+            origin_dict, destination_dict, best_dist, length_only
         )
         if local_res is not None:
             return local_res
+        if length_only:
+            # The local search found no route, so an infinite table length means
+            # that no route joins the two ends
+            if best_dist == float("inf"):
+                raise PathNotFoundError(
+                    "No path found between origin and destination"
+                )
+            return {"path": [], "length": best_dist}
 
         # Reconstructing path from transit pairs is complex without unpacking tables.
         # Fall back to a standard CH search if global TNR path is needed.
