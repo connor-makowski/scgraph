@@ -96,7 +96,11 @@ def test_reduction_consistency(built_in):
 # weights and chains reduced over several passes; weighted with ties; one-way;
 # a ring with a chord, where the two edges between nodes 5 and 0 have an
 # infinite weight, so no search may take them. Its long edges between nodes 2
-# and 3 give the bucket searches a ring of three buckets.
+# and 3 give the bucket searches a ring of three buckets. The last graph keeps
+# nodes 0 to 4, joined by two-way edges of weight 10. The star-triangle rule
+# reduces node 5, with edges in from nodes 0 and 1 and edges out to nodes 0 and
+# 2. It also reduces node 6, which has no edge out, and node 7, which has no
+# edge in.
 REDUCIBLE_GRAPHS = [
     [
         {1: 1, 6: 1},
@@ -138,6 +142,16 @@ REDUCIBLE_GRAPHS = [
         {0: 3, 2: 40, 4: 1},
         {3: 1, 5: 1},
         {0: float("inf"), 4: 1},
+    ],
+    [
+        {1: 10, 2: 10, 3: 10, 4: 10, 5: 1},
+        {0: 10, 2: 10, 3: 10, 4: 10, 5: 2},
+        {0: 10, 1: 10, 3: 10, 4: 10},
+        {0: 10, 1: 10, 2: 10, 4: 10},
+        {0: 10, 1: 10, 2: 10, 3: 10, 6: 1},
+        {0: 3, 2: 1},
+        {},
+        {3: 1},
     ],
 ]
 
@@ -529,18 +543,20 @@ def test_reduced_graph_matches_unreduced_graph(
                     (o, {d, (d + 1) % n}),
                 ):
                     case = (reduction_rule, graph, origin, destination)
-                    try:
-                        expected = getattr(reference, reference_algorithm)(
-                            origin, destination
-                        )
-                    except PathNotFoundError:
-                        continue  # not connected in the original graph
                     if algorithm == "bmssp" and (
                         n < 2 or (graph_class is PyGraph and destination == 0)
                     ):
                         # Limits of bmsspy, not of reduction: it needs 2 nodes
                         # or more, and its pure-Python solver returns no path
                         # to node 0. Remove once bmsspy handles both.
+                        continue
+                    try:
+                        expected = getattr(reference, reference_algorithm)(
+                            origin, destination
+                        )
+                    except PathNotFoundError:
+                        with pytest.raises(PathNotFoundError):
+                            getattr(g, algorithm)(origin, destination)
                         continue
                     result = getattr(g, algorithm)(origin, destination)
                     path = result["path"]
@@ -617,7 +633,9 @@ def test_tnr_length_only_on_a_reduced_graph_gives_the_shortest_length(
                     try:
                         expected = reference.dijkstra(origin, destination)
                     except PathNotFoundError:
-                        continue  # not connected in the original graph
+                        with pytest.raises(PathNotFoundError):
+                            g.tnr(origin, destination, length_only=True)
+                        continue
                     result = g.tnr(origin, destination, length_only=True)
                     assert result["length"] == pytest.approx(
                         expected["length"]

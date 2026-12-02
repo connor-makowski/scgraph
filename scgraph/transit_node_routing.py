@@ -41,7 +41,8 @@ HOW A RUN GOES
 4. The search returns the path of the local search if there is one. Otherwise the
    table length is the answer. The table holds lengths only, so the path then comes
    from a full search of `CHGraph.search`. With `length_only=True`, the search returns
-   the length and runs no full search.
+   the length and runs no full search. If this length is infinite, no route exists, and
+   the search raises `PathNotFoundError`.
 
 Example: from 0 to 1, the best candidate is 3 + 0 + 5 = 8, through node 3 on both
 sides. The local search finds the edge from 0 to 1, of length 2, and returns `[0, 1]`.
@@ -68,6 +69,7 @@ import json
 from heapq import heappush, heappop, heapify
 from collections.abc import Callable
 from scgraph.contraction_hierarchies import CHGraph
+from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import normalize_node_input
 
 
@@ -136,6 +138,10 @@ class TNRGraphIO:
         - `filename`
             - Type: str
             - What: The filename of the JSON file to load
+
+        Raises:
+        - `ValueError`: The file is not a saved TNRGraph, its parts do not have `nodes_count` entries, a destination id is not a node, or a weight is negative or NaN
+        - `TypeError`: A destination id or a weight of the file has a wrong type
         """
         if not filename.endswith(".tnrjson"):
             raise ValueError("Filename must end with .tnrjson")
@@ -307,164 +313,104 @@ class TNRGraphAlgorithms:
         ]
         heapify(backward_open_leaves)
 
+        inf = float("inf")
         while forward_open_leaves or backward_open_leaves:
-            if forward_open_leaves:
-                current_distance, current_id = heappop(forward_open_leaves)
-                if current_distance > best_dist:
-                    forward_open_leaves = []
-                elif current_id not in self.transit_nodes:
-                    # Optimization: Split edge relaxation loops based on node status.
-                    # Since forward_graph only contains upward rank edges, we bypass rank checks completely.
-                    if current_id < self.nodes_count:
-                        for neighbor_id, weight in self.forward_graph[
-                            current_id
-                        ].items():
-                            new_dist = current_distance + weight
-                            if new_dist < forward_distances.get(
-                                neighbor_id, float("inf")
-                            ):
-                                forward_distances[neighbor_id] = new_dist
-                                if not length_only:
-                                    forward_parent[neighbor_id] = current_id
-                                heappush(
-                                    forward_open_leaves, (new_dist, neighbor_id)
-                                )
-                                if (
-                                    neighbor_id in backward_distances
-                                    and new_dist
-                                    + backward_distances[neighbor_id]
-                                    < best_dist
-                                ):
-                                    best_dist = (
-                                        new_dist
-                                        + backward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
-                    else:
-                        current_rank = self._get_rank(current_id)
-                        for neighbor_id, weight in self.original_graph[
-                            current_id
-                        ].items():
-                            if (
-                                self._get_rank(neighbor_id) <= current_rank
-                                and neighbor_id < self.nodes_count
-                            ):
-                                continue
-                            new_dist = current_distance + weight
-                            if new_dist < forward_distances.get(
-                                neighbor_id, float("inf")
-                            ):
-                                forward_distances[neighbor_id] = new_dist
-                                if not length_only:
-                                    forward_parent[neighbor_id] = current_id
-                                heappush(
-                                    forward_open_leaves, (new_dist, neighbor_id)
-                                )
-                                if (
-                                    neighbor_id in backward_distances
-                                    and new_dist
-                                    + backward_distances[neighbor_id]
-                                    < best_dist
-                                ):
-                                    best_dist = (
-                                        new_dist
-                                        + backward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
-
-            if backward_open_leaves:
-                current_distance, current_id = heappop(backward_open_leaves)
-                if current_distance > best_dist:
-                    backward_open_leaves = []
-                elif current_id not in self.transit_nodes:
-                    # Optimization: Split edge relaxation loops based on node status.
-                    # Since backward_graph only contains upward rank edges, we bypass rank checks completely.
-                    if current_id < self.nodes_count:
-                        for neighbor_id, weight in self.backward_graph[
-                            current_id
-                        ].items():
-                            new_dist = current_distance + weight
-                            if new_dist < backward_distances.get(
-                                neighbor_id, float("inf")
-                            ):
-                                backward_distances[neighbor_id] = new_dist
-                                if not length_only:
-                                    backward_parent[neighbor_id] = current_id
-                                heappush(
-                                    backward_open_leaves,
-                                    (new_dist, neighbor_id),
-                                )
-                                if (
-                                    neighbor_id in forward_distances
-                                    and new_dist
-                                    + forward_distances[neighbor_id]
-                                    < best_dist
-                                ):
-                                    best_dist = (
-                                        new_dist
-                                        + forward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
-                    else:
-                        current_rank = self._get_rank(current_id)
-                        for neighbor_id, weight in self.original_graph[
-                            current_id
-                        ].items():
-                            if (
-                                self._get_rank(neighbor_id) <= current_rank
-                                and neighbor_id < self.nodes_count
-                            ):
-                                continue
-                            new_dist = current_distance + weight
-                            if new_dist < backward_distances.get(
-                                neighbor_id, float("inf")
-                            ):
-                                backward_distances[neighbor_id] = new_dist
-                                if not length_only:
-                                    backward_parent[neighbor_id] = current_id
-                                heappush(
-                                    backward_open_leaves,
-                                    (new_dist, neighbor_id),
-                                )
-                                if (
-                                    neighbor_id in forward_distances
-                                    and new_dist
-                                    + forward_distances[neighbor_id]
-                                    < best_dist
-                                ):
-                                    best_dist = (
-                                        new_dist
-                                        + forward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
-
             forward_min = (
-                forward_open_leaves[0][0]
-                if forward_open_leaves
-                else float("inf")
+                forward_open_leaves[0][0] if forward_open_leaves else inf
             )
             backward_min = (
-                backward_open_leaves[0][0]
-                if backward_open_leaves
-                else float("inf")
+                backward_open_leaves[0][0] if backward_open_leaves else inf
             )
-            if forward_min > best_dist and backward_min > best_dist:
+            if forward_min >= best_dist and backward_min >= best_dist:
                 break
 
+            if forward_open_leaves and (
+                not backward_open_leaves or forward_min <= backward_min
+            ):
+                current_distance, current_id = heappop(forward_open_leaves)
+                if current_distance > forward_distances[current_id]:
+                    continue
+                if current_id in self.transit_nodes:
+                    continue
+                is_added = current_id >= self.nodes_count
+                edges = (
+                    self.original_graph[current_id]
+                    if is_added
+                    else self.forward_graph[current_id]
+                )
+                for neighbor_id, weight in edges.items():
+                    # An added node follows only the edges to other added nodes:
+                    # the routes into the hierarchy go through its access nodes.
+                    if is_added and neighbor_id < self.nodes_count:
+                        continue
+                    new_dist = current_distance + weight
+                    if new_dist < forward_distances.get(neighbor_id, inf):
+                        forward_distances[neighbor_id] = new_dist
+                        if not length_only:
+                            forward_parent[neighbor_id] = current_id
+                        if (
+                            neighbor_id in backward_distances
+                            and new_dist + backward_distances[neighbor_id]
+                            < best_dist
+                        ):
+                            best_dist = (
+                                new_dist + backward_distances[neighbor_id]
+                            )
+                            meeting_node = neighbor_id
+                        if new_dist < best_dist:
+                            heappush(
+                                forward_open_leaves,
+                                (new_dist, neighbor_id),
+                            )
+            else:
+                current_distance, current_id = heappop(backward_open_leaves)
+                if current_distance > backward_distances[current_id]:
+                    continue
+                if current_id in self.transit_nodes:
+                    continue
+                is_added = current_id >= self.nodes_count
+                edges = (
+                    self.original_graph[current_id]
+                    if is_added
+                    else self.backward_graph[current_id]
+                )
+                for neighbor_id, weight in edges.items():
+                    # An added node follows only the edges to other added nodes:
+                    # the routes into the hierarchy go through its access nodes.
+                    if is_added and neighbor_id < self.nodes_count:
+                        continue
+                    new_dist = current_distance + weight
+                    if new_dist < backward_distances.get(neighbor_id, inf):
+                        backward_distances[neighbor_id] = new_dist
+                        if not length_only:
+                            backward_parent[neighbor_id] = current_id
+                        if (
+                            neighbor_id in forward_distances
+                            and new_dist + forward_distances[neighbor_id]
+                            < best_dist
+                        ):
+                            best_dist = (
+                                new_dist + forward_distances[neighbor_id]
+                            )
+                            meeting_node = neighbor_id
+                        if new_dist < best_dist:
+                            heappush(
+                                backward_open_leaves,
+                                (new_dist, neighbor_id),
+                            )
+
+        if meeting_node == -1:
+            return None
         if length_only:
             return {"path": [], "length": best_dist}
-
-        if meeting_node != -1:
-            path = self._reconstruct_ch_path(
-                origin_id,
-                destination_id,
-                meeting_node,
-                forward_parent,
-                backward_parent,
-            )
-            return {"path": path, "length": best_dist}
-
-        return None
+        path = self._reconstruct_ch_path(
+            origin_id,
+            destination_id,
+            meeting_node,
+            forward_parent,
+            backward_parent,
+        )
+        return {"path": path, "length": best_dist}
 
     def search(
         self,
@@ -479,6 +425,7 @@ class TNRGraphAlgorithms:
         Raises:
         - `TypeError`: An origin or a destination, a node id or a distance has a wrong type
         - `ValueError`: A node id is not in the graph, a set or a dict is empty, or a distance is negative or NaN
+        - `PathNotFoundError`: No path joins the origin to the destination, also with `length_only=True`
         """
         origin_dict, destination_dict = self._input_check(
             origin_id, destination_id
@@ -528,16 +475,19 @@ class TNRGraphAlgorithms:
                     best_dist = total
 
         # Locality Filter / Correctness Check
-        if length_only:
-            return self._local_search(
-                origin_dict, destination_dict, best_dist, True
-            ) or {"path": [], "length": best_dist}
-
         local_res = self._local_search(
-            origin_dict, destination_dict, best_dist, False
+            origin_dict, destination_dict, best_dist, length_only
         )
         if local_res is not None:
             return local_res
+        if length_only:
+            # The local search found no route, so an infinite table length means
+            # that no route joins the two ends
+            if best_dist == float("inf"):
+                raise PathNotFoundError(
+                    "No path found between origin and destination"
+                )
+            return {"path": [], "length": best_dist}
 
         # Reconstructing path from transit pairs is complex without unpacking tables.
         # Fall back to a standard CH search if global TNR path is needed.
@@ -595,6 +545,14 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
                         {int(k): v for k, v in d.items()} for d in ch_data[key]
                     ]
             super().__init__(settled_limit=settled_limit, **ch_data)
+            if (
+                len(self.forward_access_nodes) != self.nodes_count
+                or len(self.backward_access_nodes) != self.nodes_count
+            ):
+                raise ValueError(
+                    "forward_access_nodes and backward_access_nodes must each"
+                    " have nodes_count entries."
+                )
             # A search from a node added after the load reads these flags
             self.transit_nodes_bool = [
                 node_id in self.transit_nodes
