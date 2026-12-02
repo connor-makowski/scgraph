@@ -309,20 +309,63 @@ GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVar
 }
 
 namespace {
-struct DijkstraNodeState {
+struct SearchNodeState {
     double dist;
     int pred;
     uint32_t stamp = 0;
 };
+static_assert(sizeof(SearchNodeState) == 16,
+              "SearchNodeState must stay 16 bytes (four per 64-byte cache line)");
 
-thread_local std::vector<DijkstraNodeState> tl_dijkstra_state;
-thread_local uint32_t tl_dijkstra_stamp = 0;
-thread_local std::vector<std::pair<double, int>> tl_dijkstra_open;
+struct BidirNodeState {
+    double forward_dist;
+    double backward_dist;
+    int forward_pred;
+    int backward_pred;
+    uint32_t forward_stamp = 0;
+    uint32_t backward_stamp = 0;
+};
 
-struct AStarNodeState {
-    double dist;
-    int pred;
-    uint32_t stamp = 0;
+template <typename NodeState>
+consteval bool has_zero_default_stamp() {
+    if constexpr (requires { NodeState{}.stamp; }) {
+        return NodeState{}.stamp == 0;
+    } else if constexpr (requires { NodeState{}.forward_stamp; NodeState{}.backward_stamp; }) {
+        return NodeState{}.forward_stamp == 0 && NodeState{}.backward_stamp == 0;
+    } else {
+        return false;
+    }
+}
+
+template <typename NodeState>
+struct StampedStates {
+    NodeState* states;
+    uint32_t stamp;
+};
+
+// Reusable per-node search state. Each search calls acquire(node_count) to get
+// a fresh non-zero stamp instead of clearing the whole vector. When the 32-bit
+// stamp wraps to 0, acquire resets every entry to its zero-stamp default.
+template <typename NodeState>
+class StampedNodeStates {
+    static_assert(has_zero_default_stamp<NodeState>(),
+                  "NodeState must default-initialize its stamp fields to 0");
+
+    std::vector<NodeState> states_;
+    uint32_t current_stamp_ = 0;
+
+public:
+    StampedStates<NodeState> acquire(size_t node_count) {
+        if (states_.size() < node_count) {
+            states_.resize(node_count);
+        }
+        ++current_stamp_;
+        if (current_stamp_ == 0) {
+            std::fill(states_.begin(), states_.end(), NodeState{});
+            current_stamp_ = 1;
+        }
+        return {states_.data(), current_stamp_};
+    }
 };
 
 // An entry of the A* queue. The queue gives the entry with the smallest key
@@ -337,38 +380,70 @@ struct AStarQueueEntry {
     }
 };
 
-thread_local std::vector<AStarNodeState> tl_astar_state;
-// Stored outside AStarNodeState so each state stays 16 bytes (four per
-// 64-byte cache line). An entry is valid when state[node].stamp == stamp.
-thread_local std::vector<double> tl_astar_heuristics;
-thread_local uint32_t tl_astar_stamp = 0;
-thread_local std::vector<AStarQueueEntry> tl_astar_open;
-// A custom heuristic_fn can call a_star again on the same thread. A nested
-// call uses local buffers so it does not reallocate the outer thread-local
-// vectors. ScopedFlag resets tl_astar_busy even if heuristic_fn throws.
-thread_local bool tl_astar_busy = false;
+// Thread-local scratch buffers for A*. Heuristics stay in a separate vector so
+// SearchNodeState remains 16 bytes. A custom heuristic_fn can call a_star again
+// on the same thread; in_use lets AStarScratchLease use local buffers instead
+// of reallocating the outer search's vectors.
+struct AStarScratch {
+    StampedNodeStates<SearchNodeState> node_states;
+    std::vector<double> heuristics;
+    std::vector<AStarQueueEntry> open_entries;
+    bool in_use = false;
+};
 
-struct ScopedFlag {
-    bool& flag;
-    bool active;
-    ~ScopedFlag() {
-        if (active) {
-            flag = false;
+class AStarScratchLease {
+    AStarScratch* owned_scratch_ = nullptr;
+    std::vector<SearchNodeState> local_states_;
+    std::vector<double> local_heuristics_;
+    std::vector<AStarQueueEntry> local_open_;
+
+public:
+    SearchNodeState* states = nullptr;
+    double* heuristics = nullptr;
+    std::vector<AStarQueueEntry>* open_entries = nullptr;
+    uint32_t stamp = 1;
+
+    AStarScratchLease(AStarScratch& scratch, size_t node_count) {
+        if (!scratch.in_use) {
+            // Resize and acquire before marking in_use so a bad_alloc leaves
+            // scratch.in_use false on this thread.
+            auto [state_ptr, acquired_stamp] = scratch.node_states.acquire(node_count);
+            if (scratch.heuristics.size() < node_count) {
+                scratch.heuristics.resize(node_count);
+            }
+            scratch.open_entries.clear();
+            states = state_ptr;
+            heuristics = scratch.heuristics.data();
+            open_entries = &scratch.open_entries;
+            stamp = acquired_stamp;
+            scratch.in_use = true;
+            owned_scratch_ = &scratch;
+        } else {
+            local_states_.assign(node_count, SearchNodeState{});
+            local_heuristics_.resize(node_count);
+            states = local_states_.data();
+            heuristics = local_heuristics_.data();
+            open_entries = &local_open_;
+            stamp = 1;
+        }
+    }
+
+    AStarScratchLease(const AStarScratchLease&) = delete;
+    AStarScratchLease& operator=(const AStarScratchLease&) = delete;
+    AStarScratchLease(AStarScratchLease&&) = delete;
+    AStarScratchLease& operator=(AStarScratchLease&&) = delete;
+
+    ~AStarScratchLease() {
+        if (owned_scratch_ != nullptr) {
+            owned_scratch_->in_use = false;
         }
     }
 };
 
-struct BidirNodeState {
-    double forward_dist;
-    double backward_dist;
-    int forward_pred;
-    int backward_pred;
-    uint32_t forward_stamp = 0;
-    uint32_t backward_stamp = 0;
-};
-
-thread_local std::vector<BidirNodeState> tl_bidir_state;
-thread_local uint32_t tl_bidir_stamp = 0;
+thread_local StampedNodeStates<SearchNodeState> tl_dijkstra_states;
+thread_local std::vector<std::pair<double, int>> tl_dijkstra_open;
+thread_local AStarScratch tl_astar_scratch;
+thread_local StampedNodeStates<BidirNodeState> tl_bidir_states;
 thread_local std::vector<std::pair<double, int>> tl_bidir_forward_open;
 thread_local std::vector<std::pair<double, int>> tl_bidir_backward_open;
 // Thread-local bucket rings keep their vector capacities across queries.
@@ -416,17 +491,7 @@ GraphResult Graph::dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant&
         }
 
         const size_t n = g.size();
-        if (tl_dijkstra_state.size() < n) {
-            tl_dijkstra_state.resize(n);
-        }
-
-        tl_dijkstra_stamp++;
-        if (tl_dijkstra_stamp == 0) {
-            std::fill(tl_dijkstra_state.begin(), tl_dijkstra_state.end(), DijkstraNodeState{});
-            tl_dijkstra_stamp = 1;
-        }
-        const uint32_t stamp = tl_dijkstra_stamp;
-        auto* state = tl_dijkstra_state.data();
+        const auto [state, stamp] = tl_dijkstra_states.acquire(n);
 
         auto& open_leaves = tl_dijkstra_open;
         open_leaves.clear();
@@ -523,17 +588,7 @@ GraphResult Graph::bidirectional_dijkstra(const NodeIdVariant& origin_id, const 
         std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
 
         const size_t n = fwd_g.size();
-        if (tl_bidir_state.size() < n) {
-            tl_bidir_state.resize(n);
-        }
-
-        tl_bidir_stamp++;
-        if (tl_bidir_stamp == 0) {
-            std::fill(tl_bidir_state.begin(), tl_bidir_state.end(), BidirNodeState{});
-            tl_bidir_stamp = 1;
-        }
-        const uint32_t stamp = tl_bidir_stamp;
-        auto* state = tl_bidir_state.data();
+        const auto [state, stamp] = tl_bidir_states.acquire(n);
 
         auto& forward_open = tl_bidir_forward_open;
         auto& backward_open = tl_bidir_backward_open;
@@ -693,16 +748,7 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
         int num_buckets = static_cast<int>(std::ceil(max_weight / width)) + 1;
 
         const size_t n = g.size();
-        if (tl_dijkstra_state.size() < n) {
-            tl_dijkstra_state.resize(n);
-        }
-        tl_dijkstra_stamp++;
-        if (tl_dijkstra_stamp == 0) {
-            std::fill(tl_dijkstra_state.begin(), tl_dijkstra_state.end(), DijkstraNodeState{});
-            tl_dijkstra_stamp = 1;
-        }
-        const uint32_t stamp = tl_dijkstra_stamp;
-        auto* state = tl_dijkstra_state.data();
+        const auto [state, stamp] = tl_dijkstra_states.acquire(n);
 
         auto& buckets = tl_forward_buckets;
         if (static_cast<int>(buckets.size()) < num_buckets) {
@@ -840,17 +886,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         int num_buckets = static_cast<int>(std::ceil(max_weight / width)) + 1;
 
         const size_t n = fwd_g.size();
-        if (tl_bidir_state.size() < n) {
-            tl_bidir_state.resize(n);
-        }
-
-        tl_bidir_stamp++;
-        if (tl_bidir_stamp == 0) {
-            std::fill(tl_bidir_state.begin(), tl_bidir_state.end(), BidirNodeState{});
-            tl_bidir_stamp = 1;
-        }
-        const uint32_t stamp = tl_bidir_stamp;
-        auto* state = tl_bidir_state.data();
+        const auto [state, stamp] = tl_bidir_states.acquire(n);
 
         auto& forward_buckets = tl_forward_buckets;
         auto& backward_buckets = tl_backward_buckets;
@@ -1125,40 +1161,11 @@ GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVaria
         std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
 
         size_t n = g.size();
-        // Reuse thread-local buffers unless a heuristic callback re-enters a_star.
-        const bool use_tl = !tl_astar_busy;
-        if (use_tl) {
-            tl_astar_busy = true;
-        }
-        ScopedFlag busy_guard{tl_astar_busy, use_tl};
-
-        std::vector<AStarNodeState> local_state;
-        std::vector<double> local_heuristics;
-        std::vector<AStarQueueEntry> local_open;
-
-        uint32_t stamp;
-        if (use_tl) {
-            if (tl_astar_state.size() < n) {
-                tl_astar_state.resize(n);
-            }
-            if (tl_astar_heuristics.size() < n) {
-                tl_astar_heuristics.resize(n);
-            }
-            tl_astar_stamp++;
-            if (tl_astar_stamp == 0) {
-                std::fill(tl_astar_state.begin(), tl_astar_state.end(), AStarNodeState{});
-                tl_astar_stamp = 1;
-            }
-            stamp = tl_astar_stamp;
-            tl_astar_open.clear();
-        } else {
-            local_state.assign(n, AStarNodeState{});
-            local_heuristics.resize(n);
-            stamp = 1;
-        }
-        auto* state = use_tl ? tl_astar_state.data() : local_state.data();
-        auto* cached_heuristics = use_tl ? tl_astar_heuristics.data() : local_heuristics.data();
-        auto& open_leaves = use_tl ? tl_astar_open : local_open;
+        AStarScratchLease scratch(tl_astar_scratch, n);
+        auto* state = scratch.states;
+        auto* cached_heuristics = scratch.heuristics;
+        auto& open_leaves = *scratch.open_entries;
+        const uint32_t stamp = scratch.stamp;
         const std::greater<> compare;
 
         // The heuristic of a node estimates its distance to the destination
