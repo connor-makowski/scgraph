@@ -409,9 +409,9 @@ struct BucketRingCleaner {
 
 // The bucket number of a distance is the distance divided by the bucket width. It has 64
 // bits, because a start distance can be far above the largest edge weight. The width is
-// never below the largest finite weight / 65536 (resolve_max_edge_weight), so an edge adds at
-// most 2^16 + 1 to a bucket number. A path has fewer than 2^31 edges, so it adds less than
-// 2^48 to the number of its start distance. With start and exit numbers below 2^61, each side
+// never below the largest finite weight / 65536 (resolve_bucket_width), so an edge adds at
+// most 2^16 + 1 to a bucket number. A shortest path visits a node once, and a graph has fewer
+// than 2^31 nodes, so a path adds less than 2^48 to the number of its start distance. With start and exit numbers below 2^61, each side
 // of bidirectional_buckets stays below 2^62, and the sum of the two sides stays below 2^63.
 // Same limit as _MAX_START_BUCKET_NUMBER in graph.py.
 constexpr double MAX_START_BUCKET_NUMBER = 0x1p61;
@@ -903,8 +903,8 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         if (static_cast<int>(backward_buckets.size()) < num_buckets) {
             backward_buckets.resize(num_buckets);
         }
-        BucketRingCleaner fwd_cleaner{forward_buckets, num_buckets};
-        BucketRingCleaner bwd_cleaner{backward_buckets, num_buckets};
+        BucketRingCleaner forward_ring_cleaner{forward_buckets, num_buckets};
+        BucketRingCleaner backward_ring_cleaner{backward_buckets, num_buckets};
 
         double best_dist = std::numeric_limits<double>::infinity();
         int meeting_node = -1;

@@ -153,9 +153,10 @@ _MAX_DESTINATION_NODES_WITH_HEURISTIC = 4
 
 # The bucket number of a distance is the distance divided by the bucket width.
 # The C++ build stores it in 64 bits. The width is never below the largest
-# finite weight / 65536 (`_get_max_edge_weight`), so an edge adds at most
-# 2^16 + 1 to a bucket number. A path has fewer than 2^31 edges, so it adds less
-# than 2^48 to the number of its start distance. With start and exit numbers
+# finite weight / 65536 (`_get_bucket_width`), so an edge adds at most
+# 2^16 + 1 to a bucket number. A shortest path visits a node once, and a graph
+# has fewer than 2^31 nodes, so a path adds less than 2^48 to the number of its
+# start distance. With start and exit numbers
 # below 2^61, each side of a bidirectional search stays below 2^62, and the sum
 # of the two sides stays below 2^63.
 _MAX_START_BUCKET_NUMBER = 2**61
@@ -595,7 +596,7 @@ class GraphAlgorithms:
         The search never uses a given weight below the largest finite weight.
         On a reduced graph, the search reads edges that are longer than any
         edge of the caller, so the caller cannot know the right value. A value
-        that is too small would give bucket numbers above 2^63.
+        that is too small could give the C++ build bucket numbers above 2^63.
 
         Raises:
             ValueError: The given weight is not finite, or is negative.
@@ -667,11 +668,11 @@ class GraphAlgorithms:
 
         - `max_edge_weight`
             - Type: int | float | None
-            - What: An upper bound of the edge weights that you know. The search uses the largest finite edge weight of the searched graph when this value is lower or None. Must be a finite number of 0 or more, else a ValueError is raised.
+            - What: A value at least as large as every edge weight. With a lower value, or None, the search uses the largest finite edge weight of the graph that it searches. The value does not change the result. Must be a finite number of 0 or more, else a ValueError is raised.
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^61 times the width, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
@@ -807,7 +808,7 @@ class GraphAlgorithms:
 
         - `max_edge_weight`
             - Type: int | float | None
-            - What: An upper bound of the edge weights that you know. The search uses the largest finite edge weight of the searched graph when this value is lower or None. Must be a finite number of 0 or more, else a ValueError is raised.
+            - What: A value at least as large as every edge weight. With a lower value, or None, the search uses the largest finite edge weight of the graph that it searches. The value does not change the result. Must be a finite number of 0 or more, else a ValueError is raised.
             - Default: None
         - `bucket_width`
             - Type: int | float | None
