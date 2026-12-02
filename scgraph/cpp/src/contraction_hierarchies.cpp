@@ -22,8 +22,10 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
                  std::function<double(CHGraph*, int)> heuristic_fn,
                  const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
     : nodes_count(graph.size()), original_graph(graph), contracted_count(0), settled_limit(settled_limit) {
+    const std::string destination_name = "Destination node";
     for (const auto& row : original_graph) {
         for (const auto& [destination_id, weight] : row) {
+            check_node_id(destination_id, nodes_count, destination_name);
             check_hierarchy_weight(weight);
         }
     }
@@ -344,8 +346,9 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
     auto origin_entries = check_node_input(origin_id, node_count, "Origin");
     auto dest_entries = check_node_input(destination_id, node_count, "Destination");
 
-    // Every node id that the search reads is below the node count. The load checks the
-    // destination ids, add_node checks its keys, and no call of the class removes a node.
+    // Every node id that the search reads is below the node count. The build and the load
+    // check the destination ids, add_node checks its keys, and no call of the class removes a
+    // node.
     if (static_cast<int>(query_f_distances.size()) < node_count) {
         query_f_distances.resize(node_count, std::numeric_limits<double>::infinity());
         query_b_distances.resize(node_count, std::numeric_limits<double>::infinity());

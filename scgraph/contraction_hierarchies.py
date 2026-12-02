@@ -945,8 +945,8 @@ class CHGraph(
 
         Raises:
 
-        - `ValueError`: A weight is negative or NaN. From a saved state, `ranks`, `forward_graph` or `backward_graph` does not have `nodes_count` entries, `original_graph` has fewer, or a destination id is not a node
-        - `TypeError`: From a saved state, `forward_graph` or `backward_graph` is not a list of dicts, or a destination id or a weight has a wrong type
+        - `ValueError`: A weight is negative or NaN, or a destination id is not a node. From a saved state, `ranks`, `forward_graph` or `backward_graph` does not have `nodes_count` entries, or `original_graph` has fewer
+        - `TypeError`: A destination id or a weight has a wrong type. From a saved state, `forward_graph` or `backward_graph` is not a list of dicts
         """
         # Set original_graph from either 'graph' or 'original_graph'
         self.original_graph = graph if graph is not None else original_graph
@@ -1027,8 +1027,12 @@ class CHGraph(
                 raise ValueError(
                     "Original graph must be provided if not loading from saved state."
                 )
+            node_count = len(self.original_graph)
             for row in self.original_graph:
-                for weight in row.values():
+                for destination_id, weight in row.items():
+                    check_node_id(
+                        destination_id, node_count, "Destination node"
+                    )
                     _check_hierarchy_weight(weight)
             self.nodes_count = len(self.original_graph)
             self.ranks = [-1] * self.nodes_count

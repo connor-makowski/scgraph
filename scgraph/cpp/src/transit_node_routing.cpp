@@ -213,8 +213,9 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
     auto dest_entries = get_node_entries(destination_id);
 
     const int node_count = static_cast<int>(original_graph.size());
-    // Every node id that the search reads is below the node count. The load checks the
-    // destination ids, add_node checks its keys, and no call of the class removes a node.
+    // Every node id that the search reads is below the node count. The build and the load
+    // check the destination ids, add_node checks its keys, and no call of the class removes a
+    // node.
     if (static_cast<int>(query_f_distances.size()) < node_count) {
         query_f_distances.resize(node_count, std::numeric_limits<double>::infinity());
         query_b_distances.resize(node_count, std::numeric_limits<double>::infinity());

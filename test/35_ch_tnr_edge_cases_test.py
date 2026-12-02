@@ -352,6 +352,21 @@ def test_a_hierarchy_loaded_with_inconsistent_parts_is_refused(
         ch_class(**{**_SAVED_HIERARCHY, **changed_part})
 
 
+@pytest.mark.parametrize(
+    "graph",
+    [
+        pytest.param([{1: -1.0}, {}], id="negative weight"),
+        pytest.param([{1: float("nan")}, {}], id="NaN weight"),
+        pytest.param([{1: 1.0}, {7: 1.0}], id="destination not a node"),
+    ],
+)
+def test_a_hierarchy_is_not_built_from_a_graph_that_it_cannot_search(
+    ch_class, graph
+):
+    with pytest.raises(ValueError):
+        ch_class(graph)
+
+
 # The same hierarchy as a .tnrjson file, with node 1 as its transit node
 _SAVED_TNR_HIERARCHY = {
     "type": "TNRGraph",
