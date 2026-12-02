@@ -338,8 +338,20 @@ struct AStarQueueEntry {
 };
 
 thread_local std::vector<AStarNodeState> tl_astar_state;
+thread_local std::vector<double> tl_astar_heuristics;
 thread_local uint32_t tl_astar_stamp = 0;
 thread_local std::vector<AStarQueueEntry> tl_astar_open;
+thread_local bool tl_astar_busy = false;
+
+struct ScopedFlag {
+    bool& flag;
+    bool active;
+    ~ScopedFlag() {
+        if (active) {
+            flag = false;
+        }
+    }
+};
 
 struct BidirNodeState {
     double forward_dist;
@@ -1039,15 +1051,10 @@ GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeI
 // distance, and the search scans the nodes in the order of Dijkstra.
 constexpr size_t MAX_DESTINATION_NODES_WITH_HEURISTIC = 4;
 
-GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                          std::function<double(int, int)> heuristic_fn) {
-    if (!heuristic_fn) {
-        return dijkstra(origin_id, destination_id);
-    }
-
-    input_check(origin_id, destination_id);
-
-    auto run_astar = [this, heuristic_fn](
+template <typename NodeHeuristicFn>
+GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                               bool calls_heuristic, NodeHeuristicFn&& orig_h_fn) {
+    auto run_astar = [this, calls_heuristic, &orig_h_fn](
         const CsrGraph& g,
         const NodeIdVariant& orig,
         const NodeIdVariant& dest
@@ -1057,49 +1064,70 @@ GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& d
         std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
 
         size_t n = g.size();
-        if (tl_astar_state.size() < n) {
-            tl_astar_state.resize(n);
+        // Reuse thread-local buffers unless a heuristic callback re-enters a_star.
+        const bool use_tl = !tl_astar_busy;
+        if (use_tl) {
+            tl_astar_busy = true;
         }
+        ScopedFlag busy_guard{tl_astar_busy, use_tl};
 
-        tl_astar_stamp++;
-        if (tl_astar_stamp == 0) {
-            std::fill(tl_astar_state.begin(), tl_astar_state.end(), AStarNodeState{});
-            tl_astar_stamp = 1;
+        std::vector<AStarNodeState> local_state;
+        std::vector<double> local_heuristics;
+        std::vector<AStarQueueEntry> local_open;
+
+        uint32_t stamp;
+        if (use_tl) {
+            if (tl_astar_state.size() < n) {
+                tl_astar_state.resize(n);
+            }
+            if (tl_astar_heuristics.size() < n) {
+                tl_astar_heuristics.resize(n);
+            }
+            tl_astar_stamp++;
+            if (tl_astar_stamp == 0) {
+                std::fill(tl_astar_state.begin(), tl_astar_state.end(), AStarNodeState{});
+                tl_astar_stamp = 1;
+            }
+            stamp = tl_astar_stamp;
+            tl_astar_open.clear();
+        } else {
+            local_state.assign(n, AStarNodeState{});
+            local_heuristics.resize(n);
+            stamp = 1;
         }
-        const uint32_t stamp = tl_astar_stamp;
-        auto* state = tl_astar_state.data();
-
-        auto& open_leaves = tl_astar_open;
-        open_leaves.clear();
+        auto* state = use_tl ? tl_astar_state.data() : local_state.data();
+        auto* cached_heuristics = use_tl ? tl_astar_heuristics.data() : local_heuristics.data();
+        auto& open_leaves = use_tl ? tl_astar_open : local_open;
         const std::greater<> compare;
 
         // The heuristic of a node estimates its distance to the destination
         // point. It is the smallest sum of the estimate to a destination node
-        // and the exit distance of that node.
+        // and the exit distance of that node. On a reduced graph, the estimate
+        // is read to the destination nodes before their replacement, and it is
+        // never below the smallest exit distance of the boundary nodes.
         double smallest_exit_distance = std::numeric_limits<double>::infinity();
         for (const auto& [did, ddist] : dest_entries) {
             smallest_exit_distance = std::min(smallest_exit_distance, ddist);
         }
-        const bool calls_heuristic = dest_entries.size() <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
         auto h_to_dest = [&](int u) -> double {
             if (!calls_heuristic) {
                 return smallest_exit_distance;
             }
-            double min_h = std::numeric_limits<double>::infinity();
-            for (const auto& [did, ddist] : dest_entries) {
-                min_h = std::min(min_h, heuristic_fn(u, did) + ddist);
-            }
-            return min_h;
+            return std::max(smallest_exit_distance, orig_h_fn(u));
         };
 
         double best_dist = std::numeric_limits<double>::infinity();
         int best_target = -1;
 
         for (const auto& [oid, odist] : origin_entries) {
+            const bool first_visit = (state[oid].stamp != stamp);
             state[oid].dist = odist;
             state[oid].pred = -1;
             state[oid].stamp = stamp;
-            open_leaves.push_back({odist + h_to_dest(oid), odist, oid});
+            if (first_visit) {
+                cached_heuristics[oid] = h_to_dest(oid);
+            }
+            open_leaves.push_back({odist + cached_heuristics[oid], odist, oid});
             std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
 
             auto it = dest_map.find(oid);
@@ -1130,10 +1158,14 @@ GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& d
             ++node_scans;
             for (const auto& [connected_id, connected_distance] : g[current_id]) {
                 double possible_distance = current_distance + connected_distance;
-                if (state[connected_id].stamp != stamp || possible_distance < state[connected_id].dist) {
+                const bool first_visit = (state[connected_id].stamp != stamp);
+                if (first_visit || possible_distance < state[connected_id].dist) {
                     state[connected_id].dist = possible_distance;
                     state[connected_id].pred = current_id;
                     state[connected_id].stamp = stamp;
+                    if (first_visit) {
+                        cached_heuristics[connected_id] = h_to_dest(connected_id);
+                    }
 
                     auto it = dest_map.find(connected_id);
                     if (it != dest_map.end()) {
@@ -1144,7 +1176,7 @@ GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& d
                         }
                     }
 
-                    double connected_key = possible_distance + h_to_dest(connected_id);
+                    double connected_key = possible_distance + cached_heuristics[connected_id];
                     if (connected_key < best_dist) {
                         open_leaves.push_back({connected_key, possible_distance, connected_id});
                         std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
@@ -1170,6 +1202,64 @@ GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& d
     };
 
     return run_query_with_reducer(origin_id, destination_id, run_astar);
+}
+
+GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                          std::function<double(int, int)> heuristic_fn) {
+    if (!heuristic_fn) {
+        return dijkstra(origin_id, destination_id);
+    }
+
+    input_check(origin_id, destination_id);
+
+    auto orig_dest_entries = get_node_entries(destination_id);
+    const bool calls_heuristic = orig_dest_entries.size() <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
+    auto orig_h_fn = [&heuristic_fn, &orig_dest_entries](int u) -> double {
+        double min_h = std::numeric_limits<double>::infinity();
+        for (const auto& [did, ddist] : orig_dest_entries) {
+            min_h = std::min(min_h, heuristic_fn(u, did) + ddist);
+        }
+        return min_h;
+    };
+    return a_star_impl(origin_id, destination_id, calls_heuristic, orig_h_fn);
+}
+
+GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                       const double* latitudes, const double* longitudes, double radius) {
+    input_check(origin_id, destination_id);
+
+    auto orig_dest_entries = get_node_entries(destination_id);
+    const bool calls_heuristic = orig_dest_entries.size() <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
+    struct TargetCoord {
+        double latitude;
+        double longitude;
+        double cos_latitude;
+        double exit_distance;
+    };
+    TargetCoord targets[MAX_DESTINATION_NODES_WITH_HEURISTIC];
+    size_t target_count = 0;
+    if (calls_heuristic) {
+        for (const auto& [did, ddist] : orig_dest_entries) {
+            targets[target_count++] = {latitudes[did], longitudes[did], std::cos(latitudes[did]), ddist};
+        }
+    }
+    auto orig_h_fn = [latitudes, longitudes, radius, &targets, target_count](int u) -> double {
+        const double lat_u = latitudes[u];
+        const double lon_u = longitudes[u];
+        const double cos_lat_u = std::cos(lat_u);
+        double min_h = std::numeric_limits<double>::infinity();
+        for (size_t i = 0; i < target_count; ++i) {
+            const double dlat = std::sin((targets[i].latitude - lat_u) * 0.5);
+            const double dlon = std::sin((targets[i].longitude - lon_u) * 0.5);
+            const double a = dlat * dlat + cos_lat_u * targets[i].cos_latitude * dlon * dlon;
+            const double h = 2.0 * std::asin(std::sqrt(std::min(1.0, a))) * radius + targets[i].exit_distance;
+            if (h < min_h) {
+                min_h = h;
+            }
+        }
+        return min_h;
+    };
+    return a_star_impl(origin_id, destination_id, calls_heuristic, orig_h_fn);
 }
 
 GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {

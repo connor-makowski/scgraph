@@ -79,3 +79,84 @@ def test_a_star_returns_the_shortest_path_when_the_heuristic_is_not_consistent(
         "path": [0, 1, 3, 4, 5],
         "length": 4.0,
     }
+
+
+def test_a_star_on_reduced_graph_evaluates_heuristic_against_original_destination(
+    graph_class,
+):
+    # Nodes 0, 1, 2, 3, 6, 7 have degree >= 4 and stay kept; nodes 4 and 5 form
+    # a tail that reduce() hides. Two routes go from 0 to 3: 0 -> 1 -> 3 (length 2)
+    # and 0 -> 2 -> 3 (length 3), then 3 -> 4 -> 5 (length 2).
+    graph_with_reduced_tail = graph_class(
+        [
+            {1: 1.0, 2: 1.5, 6: 9.0, 7: 9.0},
+            {0: 1.0, 3: 1.0, 6: 9.0, 7: 9.0, 2: 9.0},
+            {0: 1.5, 3: 1.5, 6: 9.0, 7: 9.0, 1: 9.0},
+            {1: 1.0, 2: 1.5, 4: 1.0, 6: 9.0, 7: 9.0},
+            {3: 1.0, 5: 1.0},
+            {4: 1.0},
+            {0: 9.0, 1: 9.0, 2: 9.0, 3: 9.0, 7: 9.0},
+            {0: 9.0, 1: 9.0, 2: 9.0, 3: 9.0, 6: 9.0},
+        ]
+    )
+    graph_with_reduced_tail.reduce()
+
+    # The distance left from node 1 to destination 5 is 3.0. If the search
+    # added the boundary exit distance 2.0 (from node 3 to node 5) on top of
+    # 2.9, node 1 would get key 1.0 + 4.9 = 5.9 and the search would settle the
+    # longer route 0 -> 2 -> 3 -> 4 -> 5 of length 5.0 first.
+    def high_at_node_1(node, destination):
+        return 2.9 if node == 1 else 0.0
+
+    assert graph_with_reduced_tail.a_star(
+        0, 5, heuristic_fn=high_at_node_1
+    ) == {
+        "path": [0, 1, 3, 4, 5],
+        "length": 4.0,
+    }
+
+
+def test_a_star_reentrant_heuristic_does_not_leak_reduced_destination(
+    graph_class,
+):
+    outer = graph_class(
+        [
+            {1: 1.0, 2: 1.5, 6: 9.0, 7: 9.0},
+            {0: 1.0, 3: 1.0, 6: 9.0, 7: 9.0, 2: 9.0},
+            {0: 1.5, 3: 1.5, 6: 9.0, 7: 9.0, 1: 9.0},
+            {1: 1.0, 2: 1.5, 4: 1.0, 6: 9.0, 7: 9.0},
+            {3: 1.0, 5: 1.0},
+            {4: 1.0},
+            {0: 9.0, 1: 9.0, 2: 9.0, 3: 9.0, 7: 9.0},
+            {0: 9.0, 1: 9.0, 2: 9.0, 3: 9.0, 6: 9.0},
+        ]
+    )
+    outer.reduce()
+    inner = graph_class([{1: 1.0}, {}])
+
+    def inner_heuristic(node, destination):
+        return float(destination - node)
+
+    def outer_heuristic(node, destination):
+        assert inner.a_star(0, 1, heuristic_fn=inner_heuristic)["length"] == 1.0
+        return 0.0
+
+    assert outer.a_star(0, 5, heuristic_fn=outer_heuristic) == {
+        "path": [0, 1, 3, 4, 5],
+        "length": 4.0,
+    }
+
+
+def test_a_star_reentrant_heuristic_on_larger_graph(graph_class):
+    outer = graph_class([{1: 1.0, 2: 4.0}, {2: 1.0}, {}])
+    larger = graph_class([{i + 1: 1.0} for i in range(63)] + [{}])
+
+    def outer_heuristic(node, destination):
+        res = larger.a_star(0, 63, heuristic_fn=lambda u, d: 0.0)
+        assert res["length"] == 63.0
+        return 0.0
+
+    assert outer.a_star(0, 2, heuristic_fn=outer_heuristic) == {
+        "path": [0, 1, 2],
+        "length": 2.0,
+    }

@@ -632,16 +632,9 @@ NB_MODULE(cpp, m) {
             if (latitudes.shape(0) < (size_t)self.size() || longitudes.shape(0) < (size_t)self.size()) {
                 throw std::invalid_argument("latitudes and longitudes must have an entry for every graph node");
             }
-            const double* latitude = latitudes.data();
-            const double* longitude = longitudes.data();
-            // Same formula and operation order as scgraph.utils.haversine
-            std::function<double(int, int)> heuristic_fn = [latitude, longitude, radius](int origin, int destination) {
-                double a = std::pow(std::sin((latitude[destination] - latitude[origin]) / 2), 2)
-                    + std::cos(latitude[origin]) * std::cos(latitude[destination])
-                    * std::pow(std::sin((longitude[destination] - longitude[origin]) / 2), 2);
-                return 2 * std::asin(std::pow(a, 0.5)) * radius;
-            };
-            return graph_result_to_dict(self.a_star(origin_id, destination_id, heuristic_fn));
+            return graph_result_to_dict(
+                self.a_star_great_circle(origin_id, destination_id, latitudes.data(), longitudes.data(), radius)
+            );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("latitudes"), nb::arg("longitudes"), nb::arg("radius"),
            "A* with the great-circle distance as heuristic, computed natively from node latitudes and longitudes in radians")

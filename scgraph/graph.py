@@ -107,7 +107,11 @@ from scgraph.graph_utils import (
 from scgraph.contraction_hierarchies import CHGraph
 from scgraph.transit_node_routing import TNRGraph
 from bmsspy import Bmssp
-from scgraph.graph_reducer import GraphReducer, algorithm
+from scgraph.graph_reducer import (
+    GraphReducer,
+    _reduced_query_context,
+    algorithm,
+)
 from scgraph.helpers.graph_reduction import (
     find_largest_and_median_finite_weight,
 )
@@ -1012,24 +1016,61 @@ class GraphAlgorithms:
 
         # The heuristic of a node estimates its distance to the destination
         # point. It is the smallest sum of the estimate to a destination node
-        # and the exit distance of that node.
+        # and the exit distance of that node. On a reduced graph, the estimate
+        # is read to the destination nodes before their replacement, and it is
+        # never below the smallest exit distance of the boundary nodes.
+        reduced_context = getattr(
+            _reduced_query_context, "original_destination", None
+        )
+        _reduced_query_context.original_destination = None
+        if reduced_context is not None and reduced_context[0] is self:
+            orig_dest_dict = reduced_context[1]
+        else:
+            orig_dest_dict = dest_dict
         smallest_exit_distance = min(dest_dict.values())
+        calls_heuristic = (
+            len(orig_dest_dict) <= _MAX_DESTINATION_NODES_WITH_HEURISTIC
+        )
+        if not calls_heuristic:
 
-        def _h(node):
-            if isinstance(destination_id, int):
-                return heuristic_fn(node, destination_id)
-            if len(dest_dict) > _MAX_DESTINATION_NODES_WITH_HEURISTIC:
+            def _h(node):
                 return smallest_exit_distance
-            return min(
-                heuristic_fn(node, did) + ddist
-                for did, ddist in dest_dict.items()
-            )
+
+        elif len(orig_dest_dict) == 1:
+            single_did, single_ddist = next(iter(orig_dest_dict.items()))
+
+            def _h(node):
+                val = heuristic_fn(node, single_did) + single_ddist
+                return (
+                    smallest_exit_distance
+                    if smallest_exit_distance > val
+                    else val
+                )
+
+        else:
+            orig_dest_items = tuple(orig_dest_dict.items())
+
+            def _h(node):
+                val = min(
+                    heuristic_fn(node, did) + ddist
+                    for did, ddist in orig_dest_items
+                )
+                return (
+                    smallest_exit_distance
+                    if smallest_exit_distance > val
+                    else val
+                )
+
+        h_cache = [0.0] * len(graph)
+        inf = float("inf")
 
         # A queue entry holds the key of a node (its distance from the origin
         # plus its heuristic), this distance, and the node.
         for oid, odist in origin_dict.items():
+            if distance_matrix[oid] == inf:
+                h_cache[oid] = _h(oid)
             distance_matrix[oid] = odist
-            heappush(open_leaves, (odist + _h(oid), odist, oid))
+            heappush(open_leaves, (odist + h_cache[oid], odist, oid))
 
         node_scans = 0
         while open_leaves:
@@ -1048,15 +1089,18 @@ class GraphAlgorithms:
             node_scans += 1
             for connected_id, connected_distance in graph[current_id].items():
                 possible_distance = current_distance + connected_distance
-                if possible_distance < distance_matrix[connected_id]:
+                old_dist = distance_matrix[connected_id]
+                if possible_distance < old_dist:
                     distance_matrix[connected_id] = possible_distance
                     predecessor[connected_id] = current_id
+                    if old_dist == inf:
+                        h_cache[connected_id] = _h(connected_id)
                     if connected_id in dest_dict:
                         cand = possible_distance + dest_dict[connected_id]
                         if cand < best_dist:
                             best_dist = cand
                             best_dest_node = connected_id
-                    connected_key = possible_distance + _h(connected_id)
+                    connected_key = possible_distance + h_cache[connected_id]
                     if connected_key < best_dist:
                         heappush(
                             open_leaves,
@@ -1117,7 +1161,7 @@ class GraphAlgorithms:
                 * cos(latitudes[destination])
                 * sin((longitudes[destination] - longitudes[origin]) / 2) ** 2
             )
-            return 2 * asin(a**0.5) * radius
+            return 2 * asin(min(1.0, a) ** 0.5) * radius
 
         return self.a_star(
             origin_id=origin_id,

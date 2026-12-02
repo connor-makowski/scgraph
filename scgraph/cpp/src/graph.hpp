@@ -36,6 +36,13 @@ private:
         QueryFn&& query_fn,
         bool bidirectional = false
     );
+    template <typename NodeHeuristicFn>
+    GraphResult a_star_impl(
+        const NodeIdVariant& origin_id,
+        const NodeIdVariant& destination_id,
+        bool calls_heuristic,
+        NodeHeuristicFn&& orig_h_fn
+    );
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,
                                 const NodeIdVariant& origin_id) const;
@@ -70,6 +77,8 @@ public:
                                   std::optional<int> cycle_check_iterations = std::nullopt);
     GraphResult a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                       std::function<double(int, int)> heuristic_fn = nullptr);
+    GraphResult a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                    const double* latitudes, const double* longitudes, double radius);
     GraphResult bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
     GraphResult bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
 
