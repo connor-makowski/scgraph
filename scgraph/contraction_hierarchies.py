@@ -53,12 +53,12 @@ side adds the weight of the edge to the distance of the node. It keeps this sum 
 neighbour when the sum is below the distance that it holds for the neighbour. When one
 side lowers the distance of a node that the other side has reached, the sum of the two
 distances is a candidate length. The smallest candidate is the best length. A side skips
-an entry of its queue whose distance is above the distance that it holds for the node:
-the node was queued again since, at a shorter distance. A side queues a node only when
-its distance is below the best length. The search stops when the head of each queue is
-at or above the best length. `_unpack_shortcut` then replaces each shortcut from u to w
-by the edges from u to v and from v to w, with v = `shortcuts[(u, w)]`, and repeats this
-on the two edges.
+an entry of its queue whose distance is above the distance that it holds for the node.
+Such an entry is old: the side reached the node again later, at a shorter distance. A
+side queues a node only when its distance is below the best length. The search stops
+when the head of each queue is at or above the best length. `_unpack_shortcut` then
+replaces each shortcut from u to w by the edges from u to v and from v to w, with v =
+`shortcuts[(u, w)]`, and repeats this on the two edges.
 
 Example: every node starts with the key 4, and node 0 comes first by its id. Its value
 is 2 shortcuts - 2 edges in - 2 edges out = -2. This value is not above the next key, 4,
@@ -85,10 +85,11 @@ The weights are not negative, so each side takes its distances from its queue in
 increasing order. A route through a node that a side holds at the distance d is at least
 d long. So a node at the best length or more cannot give a shorter route, and the side
 does not queue it. For the same reason, the search can stop when both queue heads are at
-or above the best length. A skipped entry loses no route: the side has queued the same
-node at a shorter distance, or has not queued it because this distance is not below the
-best length. Example: from 0 to 2, the best length becomes 8 when the forward search
-reaches node 2 through node 1. Node 2 is not queued, because 8 is not below 8.
+or above the best length. A skipped entry loses no route, because the side holds its
+node at a shorter distance. Either the node is in the queue at that distance, or that
+distance is not below the best length and the node needs no scan. Example: from 0 to
+2, the best length becomes 8 when the forward search reaches node 2 through node 1.
+Node 2 is not queued, because 8 is not below 8. These two searches skip no entry.
 """
 
 import json
@@ -946,7 +947,7 @@ class CHGraph(
         Raises:
 
         - `ValueError`: A weight is negative or NaN, or a destination id is not a node. From a saved state, `ranks`, `forward_graph` or `backward_graph` does not have `nodes_count` entries, or `original_graph` has fewer
-        - `TypeError`: A destination id or a weight has a wrong type. From a saved state, `forward_graph` or `backward_graph` is not a list of dicts
+        - `TypeError`: A destination id or a weight has a wrong type. From a saved state, `forward_graph` or `backward_graph` is not a list
         """
         # Set original_graph from either 'graph' or 'original_graph'
         self.original_graph = graph if graph is not None else original_graph

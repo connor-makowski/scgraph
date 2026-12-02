@@ -26,7 +26,7 @@ private:
     // shortest distance from the origin to this transit node through the access nodes.
     // query_backward_access_ holds the distances from the transit nodes to the destination.
     // Between two queries, every entry is infinity. The two *_transit_ids_ lists hold the
-    // transit ids whose entries the query wrote, so that the reset reads only these. An
+    // transit ids whose entries the query wrote, so that the reset sets only these entries back to infinity. An
     // object runs one query at a time: the binding keeps the interpreter lock during a search.
     mutable std::vector<double> query_forward_access_;
     mutable std::vector<double> query_backward_access_;
