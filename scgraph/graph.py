@@ -1528,6 +1528,10 @@ class GraphAlgorithms:
             - Type: int
             - What: The settled count limit for witness search
             - Default: 50
+
+        Raises:
+
+        - `ValueError`: The graph has a negative or NaN weight. A hierarchy needs weights of 0 or more
         """
         if ch_graph_kwargs is not None:
             warn_deprecated(
@@ -1579,6 +1583,10 @@ class GraphAlgorithms:
             - Type: function or None
             - What: A heuristic function for TNR/CH preprocessing
             - Default: None
+
+        Raises:
+
+        - `ValueError`: The graph has a negative or NaN weight. A hierarchy needs weights of 0 or more
         """
         if tnr_graph_kwargs is not None:
             warn_deprecated(

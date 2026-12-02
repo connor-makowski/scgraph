@@ -3,17 +3,39 @@
 #include <algorithm>
 #include <limits>
 #include <cmath>
+#include <sstream>
 #include <stdexcept>
+
+// Throws std::invalid_argument (ValueError in Python) for a negative or NaN weight, with a
+// message that names the edge. The query does not queue a node at the best length or more,
+// and it stops when both queue heads reach the best length. This is right only when no weight
+// is negative: a route never gets shorter as it goes on. The pure-Python twin is
+// _check_hierarchy_weight in contraction_hierarchies.py. The default format of a stream
+// writes the weight as Python's format "g" does.
+static void check_hierarchy_weight(int origin_id, int destination_id, double weight) {
+    if (!(weight >= 0.0)) {
+        std::ostringstream message;
+        message << "CHGraph and TNRGraph need edge weights of 0 or more: the edge from node " << origin_id
+                << " to node " << destination_id << " has the weight " << weight
+                << ". For a graph with a negative weight, use Graph.bellman_ford or Graph.dijkstra_negative.";
+        throw std::invalid_argument(message.str());
+    }
+}
 
 CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
                  int settled_limit,
                  std::function<double(CHGraph*, int)> heuristic_fn,
                  const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
     : nodes_count(graph.size()), original_graph(graph), contracted_count(0), settled_limit(settled_limit) {
+    const std::string destination_name = "Destination node";
+    for (int origin_id = 0; origin_id < nodes_count; ++origin_id) {
+        for (const auto& [destination_id, weight] : original_graph[origin_id]) {
+            check_node_id(destination_id, nodes_count, destination_name);
+            check_hierarchy_weight(origin_id, destination_id, weight);
+        }
+    }
 
     ranks.assign(nodes_count, -1);
-    forward_graph.assign(nodes_count, {});
-    backward_graph.assign(nodes_count, {});
     contracted.assign(nodes_count, false);
 
     contracting_graph = original_graph;
@@ -37,17 +59,42 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
 
 CHGraph::CHGraph(int nodes_count,
                  const std::vector<int>& ranks,
-                 const std::vector<std::unordered_map<int, double>>& forward_graph,
-                 const std::vector<std::unordered_map<int, double>>& backward_graph,
+                 CsrGraph forward_graph,
+                 CsrGraph backward_graph,
                  const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
                  const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
                  int settled_limit)
-    : nodes_count(nodes_count), ranks(ranks), forward_graph(forward_graph),
-      backward_graph(backward_graph), shortcuts(shortcuts), settled_limit(settled_limit) {
+    : nodes_count(nodes_count), ranks(ranks), forward_graph_(std::move(forward_graph)),
+      backward_graph_(std::move(backward_graph)), shortcuts(shortcuts), settled_limit(settled_limit) {
+    if (static_cast<int64_t>(this->ranks.size()) != nodes_count || forward_graph_.size() != nodes_count ||
+        backward_graph_.size() != nodes_count) {
+        throw std::invalid_argument("ranks, forward_graph, and backward_graph must each have nodes_count entries.");
+    }
     if (original_graph.has_value()) {
+        if (static_cast<int64_t>(original_graph->size()) < nodes_count) {
+            throw std::invalid_argument("original_graph must have at least nodes_count entries.");
+        }
         this->original_graph = original_graph.value();
     } else {
         this->original_graph.assign(nodes_count, {});
+    }
+    const int original_node_count = static_cast<int>(this->original_graph.size());
+    auto check_upward_graph = [original_node_count](const CsrGraph& upward_graph, const std::string& name) {
+        const std::string destination_name = "Destination node of " + name;
+        for (int origin_id = 0; origin_id < upward_graph.size(); ++origin_id) {
+            for (const auto& [destination_id, weight] : upward_graph[origin_id]) {
+                check_node_id(destination_id, original_node_count, destination_name);
+                check_hierarchy_weight(origin_id, destination_id, weight);
+            }
+        }
+    };
+    check_upward_graph(forward_graph_, "forward_graph");
+    check_upward_graph(backward_graph_, "backward_graph");
+    for (int origin_id = 0; origin_id < original_node_count; ++origin_id) {
+        for (const auto& [destination_id, weight] : this->original_graph[origin_id]) {
+            check_node_id(destination_id, original_node_count, "Destination node of original_graph");
+            check_hierarchy_weight(origin_id, destination_id, weight);
+        }
     }
 }
 
@@ -250,15 +297,38 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
         }
     }
 
-    // Build final graphs
-    for (int origin_id = 0; origin_id < nodes_count; ++origin_id) {
-        for (const auto& [destination_id, weight] : contracting_graph[origin_id]) {
-            if (ranks[origin_id] < ranks[destination_id]) forward_graph[origin_id][destination_id] = weight;
+    // The searches read only the upward edges and original_graph. The preprocessing tables
+    // are freed, so that the hierarchy holds one copy of its edges.
+    auto build_upward_graph = [this](const std::vector<std::unordered_map<int, double>>& source) {
+        std::vector<int32_t> node_first_edge_ids;
+        node_first_edge_ids.reserve(static_cast<size_t>(nodes_count) + 1);
+        node_first_edge_ids.push_back(0);
+        std::vector<int32_t> edge_destination_node_ids;
+        std::vector<double> weights;
+        for (int origin_id = 0; origin_id < nodes_count; ++origin_id) {
+            for (const auto& [destination_id, weight] : source[origin_id]) {
+                if (ranks[origin_id] < ranks[destination_id]) {
+                    edge_destination_node_ids.push_back(destination_id);
+                    weights.push_back(weight);
+                }
+            }
+            check_edge_count(edge_destination_node_ids.size());
+            node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
         }
-        for (const auto& [destination_id, weight] : contracting_inverse_graph[origin_id]) {
-            if (ranks[origin_id] < ranks[destination_id]) backward_graph[origin_id][destination_id] = weight;
-        }
-    }
+        return CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids), std::move(weights));
+    };
+    forward_graph_ = build_upward_graph(contracting_graph);
+    backward_graph_ = build_upward_graph(contracting_inverse_graph);
+
+    contracting_graph = {};
+    contracting_inverse_graph = {};
+    contracted = {};
+    witness_distances = {};
+    witness_visited = {};
+    witness_targets = {};
+    witness_target_ids = {};
+    witness_resolved = {};
+    shortcuts_cache_table = {};
 }
 
 int CHGraph::add_node(const std::unordered_map<int, double>& node_dict, bool symmetric) {
@@ -277,21 +347,18 @@ int CHGraph::add_node(const std::unordered_map<int, double>& node_dict, bool sym
 }
 
 GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
-    const int node_count = static_cast<int>(original_graph.size());
-    auto origin_entries = check_node_input(origin_id, node_count, "Origin");
-    auto dest_entries = check_node_input(destination_id, node_count, "Destination");
+    const int original_node_count = static_cast<int>(original_graph.size());
+    auto origin_entries = check_node_input(origin_id, original_node_count, "Origin");
+    auto dest_entries = check_node_input(destination_id, original_node_count, "Destination");
 
-    int max_node_id = 0;
-    for (const auto& [oid, _] : origin_entries) max_node_id = std::max(max_node_id, oid);
-    for (const auto& [did, _] : dest_entries) max_node_id = std::max(max_node_id, did);
-
-    int current_sz = static_cast<int>(query_f_distances.size());
-    if (max_node_id >= current_sz) {
-        int new_sz = max_node_id + 1;
-        query_f_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-        query_b_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-        query_f_parents.resize(new_sz, -1);
-        query_b_parents.resize(new_sz, -1);
+    // Every node id that the search reads is below the node count. The build and the load
+    // check the destination ids, add_node checks its keys, and no call of the class removes a
+    // node.
+    if (static_cast<int>(query_f_distances.size()) < original_node_count) {
+        query_f_distances.resize(original_node_count, std::numeric_limits<double>::infinity());
+        query_b_distances.resize(original_node_count, std::numeric_limits<double>::infinity());
+        query_f_parents.resize(original_node_count, -1);
+        query_b_parents.resize(original_node_count, -1);
     }
 
     auto& forward_open_leaves = query_forward_open;
@@ -335,124 +402,77 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
         }
     }
 
+    const double inf = std::numeric_limits<double>::infinity();
     while (!forward_open_leaves.empty() || !backward_open_leaves.empty()) {
-        if (!forward_open_leaves.empty()) {
+        double forward_min = forward_open_leaves.empty() ? inf : forward_open_leaves.top().first;
+        double backward_min = backward_open_leaves.empty() ? inf : backward_open_leaves.top().first;
+        if (forward_min >= best_dist && backward_min >= best_dist) break;
+
+        if (!forward_open_leaves.empty() && (backward_open_leaves.empty() || forward_min <= backward_min)) {
             auto [current_distance, current_id] = forward_open_leaves.top();
             forward_open_leaves.pop();
 
-            if (current_distance <= best_dist) {
-                if (current_id < nodes_count) {
-                    for (const auto& [neighbor_id, weight] : forward_graph[current_id]) {
-                        double new_dist = current_distance + weight;
-                        if (neighbor_id >= static_cast<int>(query_f_distances.size())) {
-                            int new_sz = neighbor_id + 1;
-                            query_f_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-                            query_b_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-                            query_f_parents.resize(new_sz, -1);
-                            query_b_parents.resize(new_sz, -1);
-                        }
-                        if (query_f_distances[neighbor_id] == std::numeric_limits<double>::infinity()) {
-                            query_visited.push_back(neighbor_id);
-                        }
-                        if (new_dist < query_f_distances[neighbor_id]) {
-                            query_f_distances[neighbor_id] = new_dist;
-                            query_f_parents[neighbor_id] = current_id;
-                            forward_open_leaves.push({new_dist, neighbor_id});
-                            if (query_b_distances[neighbor_id] != std::numeric_limits<double>::infinity() && new_dist + query_b_distances[neighbor_id] < best_dist) {
-                                best_dist = new_dist + query_b_distances[neighbor_id];
-                                meeting_node = neighbor_id;
-                            }
-                        }
+            if (current_distance > query_f_distances[current_id]) continue;
+
+            auto relax_forward_edge = [&](int neighbor_id, double weight) {
+                double new_dist = current_distance + weight;
+                if (new_dist < query_f_distances[neighbor_id]) {
+                    if (query_f_distances[neighbor_id] == inf && query_b_distances[neighbor_id] == inf) {
+                        query_visited.push_back(neighbor_id);
                     }
-                } else {
-                    for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
-                        double new_dist = current_distance + weight;
-                        if (neighbor_id >= static_cast<int>(query_f_distances.size())) {
-                            int new_sz = neighbor_id + 1;
-                            query_f_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-                            query_b_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-                            query_f_parents.resize(new_sz, -1);
-                            query_b_parents.resize(new_sz, -1);
-                        }
-                        if (query_f_distances[neighbor_id] == std::numeric_limits<double>::infinity()) {
-                            query_visited.push_back(neighbor_id);
-                        }
-                        if (new_dist < query_f_distances[neighbor_id]) {
-                            query_f_distances[neighbor_id] = new_dist;
-                            query_f_parents[neighbor_id] = current_id;
-                            forward_open_leaves.push({new_dist, neighbor_id});
-                            if (query_b_distances[neighbor_id] != std::numeric_limits<double>::infinity() && new_dist + query_b_distances[neighbor_id] < best_dist) {
-                                best_dist = new_dist + query_b_distances[neighbor_id];
-                                meeting_node = neighbor_id;
-                            }
-                        }
+                    query_f_distances[neighbor_id] = new_dist;
+                    query_f_parents[neighbor_id] = current_id;
+                    if (query_b_distances[neighbor_id] != inf && new_dist + query_b_distances[neighbor_id] < best_dist) {
+                        best_dist = new_dist + query_b_distances[neighbor_id];
+                        meeting_node = neighbor_id;
+                    }
+                    if (new_dist < best_dist) {
+                        forward_open_leaves.push({new_dist, neighbor_id});
                     }
                 }
+            };
+            if (current_id < nodes_count) {
+                for (const auto& [neighbor_id, weight] : forward_graph_[current_id]) {
+                    relax_forward_edge(neighbor_id, weight);
+                }
             } else {
-                while (!forward_open_leaves.empty()) forward_open_leaves.pop();
+                for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
+                    relax_forward_edge(neighbor_id, weight);
+                }
             }
-        }
-
-        if (!backward_open_leaves.empty()) {
+        } else {
             auto [current_distance, current_id] = backward_open_leaves.top();
             backward_open_leaves.pop();
 
-            if (current_distance <= best_dist) {
-                if (current_id < nodes_count) {
-                    for (const auto& [neighbor_id, weight] : backward_graph[current_id]) {
-                        double new_dist = current_distance + weight;
-                        if (neighbor_id >= static_cast<int>(query_f_distances.size())) {
-                            int new_sz = neighbor_id + 1;
-                            query_f_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-                            query_b_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-                            query_f_parents.resize(new_sz, -1);
-                            query_b_parents.resize(new_sz, -1);
-                        }
-                        if (query_b_distances[neighbor_id] == std::numeric_limits<double>::infinity()) {
-                            query_visited.push_back(neighbor_id);
-                        }
-                        if (new_dist < query_b_distances[neighbor_id]) {
-                            query_b_distances[neighbor_id] = new_dist;
-                            query_b_parents[neighbor_id] = current_id;
-                            backward_open_leaves.push({new_dist, neighbor_id});
-                            if (query_f_distances[neighbor_id] != std::numeric_limits<double>::infinity() && new_dist + query_f_distances[neighbor_id] < best_dist) {
-                                best_dist = new_dist + query_f_distances[neighbor_id];
-                                meeting_node = neighbor_id;
-                            }
-                        }
+            if (current_distance > query_b_distances[current_id]) continue;
+
+            auto relax_backward_edge = [&](int neighbor_id, double weight) {
+                double new_dist = current_distance + weight;
+                if (new_dist < query_b_distances[neighbor_id]) {
+                    if (query_b_distances[neighbor_id] == inf && query_f_distances[neighbor_id] == inf) {
+                        query_visited.push_back(neighbor_id);
                     }
-                } else {
-                    for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
-                        double new_dist = current_distance + weight;
-                        if (neighbor_id >= static_cast<int>(query_f_distances.size())) {
-                            int new_sz = neighbor_id + 1;
-                            query_f_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-                            query_b_distances.resize(new_sz, std::numeric_limits<double>::infinity());
-                            query_f_parents.resize(new_sz, -1);
-                            query_b_parents.resize(new_sz, -1);
-                        }
-                        if (query_b_distances[neighbor_id] == std::numeric_limits<double>::infinity()) {
-                            query_visited.push_back(neighbor_id);
-                        }
-                        if (new_dist < query_b_distances[neighbor_id]) {
-                            query_b_distances[neighbor_id] = new_dist;
-                            query_b_parents[neighbor_id] = current_id;
-                            backward_open_leaves.push({new_dist, neighbor_id});
-                            if (query_f_distances[neighbor_id] != std::numeric_limits<double>::infinity() && new_dist + query_f_distances[neighbor_id] < best_dist) {
-                                best_dist = new_dist + query_f_distances[neighbor_id];
-                                meeting_node = neighbor_id;
-                            }
-                        }
+                    query_b_distances[neighbor_id] = new_dist;
+                    query_b_parents[neighbor_id] = current_id;
+                    if (query_f_distances[neighbor_id] != inf && new_dist + query_f_distances[neighbor_id] < best_dist) {
+                        best_dist = new_dist + query_f_distances[neighbor_id];
+                        meeting_node = neighbor_id;
+                    }
+                    if (new_dist < best_dist) {
+                        backward_open_leaves.push({new_dist, neighbor_id});
                     }
                 }
+            };
+            if (current_id < nodes_count) {
+                for (const auto& [neighbor_id, weight] : backward_graph_[current_id]) {
+                    relax_backward_edge(neighbor_id, weight);
+                }
             } else {
-                while (!backward_open_leaves.empty()) backward_open_leaves.pop();
+                for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
+                    relax_backward_edge(neighbor_id, weight);
+                }
             }
         }
-
-        double forward_min = forward_open_leaves.empty() ? std::numeric_limits<double>::infinity() : forward_open_leaves.top().first;
-        double backward_min = backward_open_leaves.empty() ? std::numeric_limits<double>::infinity() : backward_open_leaves.top().first;
-        if (forward_min > best_dist && backward_min > best_dist) break;
     }
 
     if (meeting_node == -1) {
