@@ -371,6 +371,9 @@ thread_local std::vector<BidirNodeState> tl_bidir_state;
 thread_local uint32_t tl_bidir_stamp = 0;
 thread_local std::vector<std::pair<double, int>> tl_bidir_forward_open;
 thread_local std::vector<std::pair<double, int>> tl_bidir_backward_open;
+// Thread-local bucket rings keep their vector capacities across queries.
+// BucketRingCleaner empties the active slots on return or exception.
+// Clearing the ring at exit avoids tracking touched buckets on every push.
 thread_local std::vector<std::vector<int>> tl_forward_buckets;
 thread_local std::vector<std::vector<int>> tl_backward_buckets;
 thread_local std::vector<int> tl_bucket_batch;
