@@ -77,6 +77,11 @@ public:
                                   std::optional<int> cycle_check_iterations = std::nullopt);
     GraphResult a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                       std::function<double(int, int)> heuristic_fn = nullptr);
+    // `a_star` and `a_star_great_circle` both call the template `a_star_impl`
+    // in `graph.cpp`. A separate entry point lets the compiler inline the
+    // great-circle formula without `std::function`. It also keeps `a_star_impl`
+    // and its thread-local buffers out of `graph.hpp`. It precomputes
+    // `cos(latitude)` once per destination and once per visited node.
     GraphResult a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                     const double* latitudes, const double* longitudes, double radius);
     GraphResult bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
