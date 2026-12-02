@@ -338,9 +338,14 @@ struct AStarQueueEntry {
 };
 
 thread_local std::vector<AStarNodeState> tl_astar_state;
+// Stored outside AStarNodeState so each state stays 16 bytes (four per
+// 64-byte cache line). An entry is valid when state[node].stamp == stamp.
 thread_local std::vector<double> tl_astar_heuristics;
 thread_local uint32_t tl_astar_stamp = 0;
 thread_local std::vector<AStarQueueEntry> tl_astar_open;
+// A custom heuristic_fn can call a_star again on the same thread. A nested
+// call uses local buffers so it does not reallocate the outer thread-local
+// vectors. ScopedFlag resets tl_astar_busy even if heuristic_fn throws.
 thread_local bool tl_astar_busy = false;
 
 struct ScopedFlag {
