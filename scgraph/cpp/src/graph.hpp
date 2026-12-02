@@ -36,12 +36,15 @@ private:
         QueryFn&& query_fn,
         bool bidirectional = false
     );
-    template <typename NodeHeuristicFn>
+    // The A* search of a_star and a_star_great_circle. It calls
+    // estimate_to_destination(node) only when destination_node_count is at most
+    // MAX_DESTINATION_NODES_WITH_HEURISTIC (graph.cpp).
+    template <typename EstimateFn>
     GraphResult a_star_impl(
         const NodeIdVariant& origin_id,
         const NodeIdVariant& destination_id,
-        bool calls_heuristic,
-        NodeHeuristicFn&& orig_h_fn
+        size_t destination_node_count,
+        EstimateFn&& estimate_to_destination
     );
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,
@@ -77,11 +80,10 @@ public:
                                   std::optional<int> cycle_check_iterations = std::nullopt);
     GraphResult a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                       std::function<double(int, int)> heuristic_fn = nullptr);
-    // `a_star` and `a_star_great_circle` both call the template `a_star_impl`
-    // in `graph.cpp`. A separate entry point lets the compiler inline the
-    // great-circle formula without `std::function`. It also keeps `a_star_impl`
-    // and its thread-local buffers out of `graph.hpp`. It precomputes
-    // `cos(latitude)` once per destination and once per visited node.
+    // A* with the great-circle distance as its heuristic, for
+    // GeoGraph.haversine. The compiler inlines the formula, so the search does
+    // not call a std::function for each node. The template a_star_impl is
+    // defined in graph.cpp, next to its thread-local buffers.
     GraphResult a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                     const double* latitudes, const double* longitudes, double radius);
     GraphResult bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);

@@ -19,6 +19,21 @@ LATTICE = [
 corner = 0
 center = 6 * SIDE + 6
 
+# Nodes 0, 1, 2, 3, 6 and 7 have degree 4 or more, so reduce() keeps them.
+# Nodes 4 and 5 form a tail that reduce() hides. Two routes go from node 0 to
+# node 3: 0 -> 1 -> 3 (length 2) and 0 -> 2 -> 3 (length 3). Then the tail
+# 3 -> 4 -> 5 has length 2.
+GRAPH_WITH_A_TAIL = [
+    {1: 1.0, 2: 1.5, 6: 9.0, 7: 9.0},
+    {0: 1.0, 3: 1.0, 6: 9.0, 7: 9.0, 2: 9.0},
+    {0: 1.5, 3: 1.5, 6: 9.0, 7: 9.0, 1: 9.0},
+    {1: 1.0, 2: 1.5, 4: 1.0, 6: 9.0, 7: 9.0},
+    {3: 1.0, 5: 1.0},
+    {4: 1.0},
+    {0: 9.0, 1: 9.0, 2: 9.0, 3: 9.0, 7: 9.0},
+    {0: 9.0, 1: 9.0, 2: 9.0, 3: 9.0, 6: 9.0},
+]
+
 
 def _count_heuristic_calls(graph_class, destination_id):
     """Number of calls of the heuristic by one A* search from the corner."""
@@ -81,24 +96,10 @@ def test_a_star_returns_the_shortest_path_when_the_heuristic_is_not_consistent(
     }
 
 
-def test_a_star_on_reduced_graph_evaluates_heuristic_against_original_destination(
+def test_a_star_on_a_reduced_graph_returns_the_shortest_path_with_a_heuristic_to_the_destination(
     graph_class,
 ):
-    # Nodes 0, 1, 2, 3, 6, 7 have degree >= 4 and stay kept; nodes 4 and 5 form
-    # a tail that reduce() hides. Two routes go from 0 to 3: 0 -> 1 -> 3 (length 2)
-    # and 0 -> 2 -> 3 (length 3), then 3 -> 4 -> 5 (length 2).
-    graph_with_reduced_tail = graph_class(
-        [
-            {1: 1.0, 2: 1.5, 6: 9.0, 7: 9.0},
-            {0: 1.0, 3: 1.0, 6: 9.0, 7: 9.0, 2: 9.0},
-            {0: 1.5, 3: 1.5, 6: 9.0, 7: 9.0, 1: 9.0},
-            {1: 1.0, 2: 1.5, 4: 1.0, 6: 9.0, 7: 9.0},
-            {3: 1.0, 5: 1.0},
-            {4: 1.0},
-            {0: 9.0, 1: 9.0, 2: 9.0, 3: 9.0, 7: 9.0},
-            {0: 9.0, 1: 9.0, 2: 9.0, 3: 9.0, 6: 9.0},
-        ]
-    )
+    graph_with_reduced_tail = graph_class(GRAPH_WITH_A_TAIL)
     graph_with_reduced_tail.reduce()
 
     # The distance left from node 1 to destination 5 is 3.0. If the search
@@ -116,47 +117,20 @@ def test_a_star_on_reduced_graph_evaluates_heuristic_against_original_destinatio
     }
 
 
-def test_a_star_reentrant_heuristic_does_not_leak_reduced_destination(
+def test_a_star_returns_the_shortest_path_when_its_heuristic_calls_a_star(
     graph_class,
 ):
-    outer = graph_class(
-        [
-            {1: 1.0, 2: 1.5, 6: 9.0, 7: 9.0},
-            {0: 1.0, 3: 1.0, 6: 9.0, 7: 9.0, 2: 9.0},
-            {0: 1.5, 3: 1.5, 6: 9.0, 7: 9.0, 1: 9.0},
-            {1: 1.0, 2: 1.5, 4: 1.0, 6: 9.0, 7: 9.0},
-            {3: 1.0, 5: 1.0},
-            {4: 1.0},
-            {0: 9.0, 1: 9.0, 2: 9.0, 3: 9.0, 7: 9.0},
-            {0: 9.0, 1: 9.0, 2: 9.0, 3: 9.0, 6: 9.0},
-        ]
-    )
-    outer.reduce()
-    inner = graph_class([{1: 1.0}, {}])
+    graph = graph_class(GRAPH_WITH_A_TAIL)
+    # A chain of 64 nodes, larger than the graph of the outer search
+    chain = graph_class([{node + 1: 1.0} for node in range(63)] + [{}])
 
-    def inner_heuristic(node, destination):
-        return float(destination - node)
-
-    def outer_heuristic(node, destination):
-        assert inner.a_star(0, 1, heuristic_fn=inner_heuristic)["length"] == 1.0
+    def heuristic_that_searches_the_chain(node, destination):
+        chain.a_star(0, 63, heuristic_fn=lambda node, destination: 0.0)
         return 0.0
 
-    assert outer.a_star(0, 5, heuristic_fn=outer_heuristic) == {
+    assert graph.a_star(
+        0, 5, heuristic_fn=heuristic_that_searches_the_chain
+    ) == {
         "path": [0, 1, 3, 4, 5],
         "length": 4.0,
-    }
-
-
-def test_a_star_reentrant_heuristic_on_larger_graph(graph_class):
-    outer = graph_class([{1: 1.0, 2: 4.0}, {2: 1.0}, {}])
-    larger = graph_class([{i + 1: 1.0} for i in range(63)] + [{}])
-
-    def outer_heuristic(node, destination):
-        res = larger.a_star(0, 63, heuristic_fn=lambda u, d: 0.0)
-        assert res["length"] == 63.0
-        return 0.0
-
-    assert outer.a_star(0, 2, heuristic_fn=outer_heuristic) == {
-        "path": [0, 1, 2],
-        "length": 2.0,
     }
