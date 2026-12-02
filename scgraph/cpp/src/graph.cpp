@@ -319,53 +319,37 @@ GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVar
 }
 
 namespace {
+// The state of a node in a search. A "stamp" is the number of the search that last wrote a
+// state. A search reads a state only when its stamp is the stamp of the search, so no search
+// has to clear the states of the search before it.
 struct SearchNodeState {
-    double dist;
-    int pred;
-    uint32_t stamp = 0;
+    double dist;         // the distance of the best route found from an origin
+    int pred;            // the node before this one on that route, or -1 at an origin
+    uint32_t stamp = 0;  // a search never uses the stamp 0, so a new state holds no route
 };
 static_assert(sizeof(SearchNodeState) == 16,
               "SearchNodeState must stay 16 bytes (four per 64-byte cache line)");
 
+// The state of a node in a bidirectional search, with one stamp for each side
 struct BidirNodeState {
     double forward_dist;
     double backward_dist;
     int forward_pred;
     int backward_pred;
-    uint32_t forward_stamp = 0;
-    uint32_t backward_stamp = 0;
+    uint32_t forward_stamp = 0;   // a search never uses the stamp 0
+    uint32_t backward_stamp = 0;  // a search never uses the stamp 0
 };
 
-template <typename NodeState>
-consteval bool has_zero_default_stamp() {
-    if constexpr (requires { NodeState{}.stamp; }) {
-        return NodeState{}.stamp == 0;
-    } else if constexpr (requires { NodeState{}.forward_stamp; NodeState{}.backward_stamp; }) {
-        return NodeState{}.forward_stamp == 0 && NodeState{}.backward_stamp == 0;
-    } else {
-        return false;
-    }
-}
-
-template <typename NodeState>
-struct StampedStates {
-    NodeState* states;
-    uint32_t stamp;
-};
-
-// Reusable per-node search state. Each search calls acquire(node_count) to get
-// a fresh non-zero stamp instead of clearing the whole vector. When the 32-bit
-// stamp wraps to 0, acquire resets every entry to its zero-stamp default.
+// The states of the nodes, kept from one search to the next
 template <typename NodeState>
 class StampedNodeStates {
-    static_assert(has_zero_default_stamp<NodeState>(),
-                  "NodeState must default-initialize its stamp fields to 0");
-
     std::vector<NodeState> states_;
     uint32_t current_stamp_ = 0;
 
 public:
-    StampedStates<NodeState> acquire(size_t node_count) {
+    // Returns the states of at least node_count nodes, and the stamp of a new search. When
+    // the 32-bit stamp comes back to 0, every state is reset, so an old stamp cannot match.
+    std::pair<NodeState*, uint32_t> acquire(size_t node_count) {
         if (states_.size() < node_count) {
             states_.resize(node_count);
         }
@@ -377,6 +361,18 @@ public:
         return {states_.data(), current_stamp_};
     }
 };
+
+// The path from an origin to node, read backward along the predecessors of the states of
+// the search with this stamp
+std::vector<int> build_path_from_states(const SearchNodeState* states, uint32_t stamp, int node) {
+    std::vector<int> path{node};
+    while (states[node].stamp == stamp && states[node].pred != -1) {
+        node = states[node].pred;
+        path.push_back(node);
+    }
+    std::reverse(path.begin(), path.end());
+    return path;
+}
 
 // An entry of the A* queue. The queue gives the entry with the smallest key
 // first; equal keys are ordered by distance, then by node, as in pure Python.
@@ -390,69 +386,40 @@ struct AStarQueueEntry {
     }
 };
 
-// Thread-local scratch buffers for A*. Heuristics stay in a separate vector so
-// SearchNodeState remains 16 bytes. A custom heuristic_fn can call a_star again
-// on the same thread; in_use lets AStarScratchLease use local buffers instead
-// of reallocating the outer search's vectors.
-struct AStarScratch {
+// The buffers of an A* search. The heuristic of each node is kept apart from its state, so
+// that a state stays 16 bytes. A value is valid when the state of its node has the stamp of
+// the search.
+struct AStarBuffers {
     StampedNodeStates<SearchNodeState> node_states;
-    std::vector<double> heuristics;
-    std::vector<AStarQueueEntry> open_entries;
-    bool in_use = false;
+    std::vector<double> node_heuristics;
+    std::vector<AStarQueueEntry> queue_entries;
 };
 
-class AStarScratchLease {
-    AStarScratch* owned_scratch_ = nullptr;
-    std::vector<SearchNodeState> local_states_;
-    std::vector<double> local_heuristics_;
-    std::vector<AStarQueueEntry> local_open_;
+// True while an A* search runs on this thread. A heuristic_fn of the caller can call a_star
+// again. With the buffers of the thread, this nested search would empty the queue of the
+// outer search and overwrite its node states, and the outer search would return a wrong
+// length. So a nested search uses buffers of its own.
+thread_local bool tl_astar_is_running = false;
 
-public:
-    SearchNodeState* states = nullptr;
-    double* heuristics = nullptr;
-    std::vector<AStarQueueEntry>* open_entries = nullptr;
-    uint32_t stamp = 1;
+// Sets a flag to true, and puts its previous value back when the scope ends, also by an
+// exception
+struct RestoreOnExit {
+    bool& flag;
+    const bool previous_value;
 
-    AStarScratchLease(AStarScratch& scratch, size_t node_count) {
-        if (!scratch.in_use) {
-            // Resize and acquire before marking in_use so a bad_alloc leaves
-            // scratch.in_use false on this thread.
-            auto [state_ptr, acquired_stamp] = scratch.node_states.acquire(node_count);
-            if (scratch.heuristics.size() < node_count) {
-                scratch.heuristics.resize(node_count);
-            }
-            scratch.open_entries.clear();
-            states = state_ptr;
-            heuristics = scratch.heuristics.data();
-            open_entries = &scratch.open_entries;
-            stamp = acquired_stamp;
-            scratch.in_use = true;
-            owned_scratch_ = &scratch;
-        } else {
-            local_states_.assign(node_count, SearchNodeState{});
-            local_heuristics_.resize(node_count);
-            states = local_states_.data();
-            heuristics = local_heuristics_.data();
-            open_entries = &local_open_;
-            stamp = 1;
-        }
+    explicit RestoreOnExit(bool& flag_to_set) : flag(flag_to_set), previous_value(flag_to_set) {
+        flag = true;
     }
-
-    AStarScratchLease(const AStarScratchLease&) = delete;
-    AStarScratchLease& operator=(const AStarScratchLease&) = delete;
-    AStarScratchLease(AStarScratchLease&&) = delete;
-    AStarScratchLease& operator=(AStarScratchLease&&) = delete;
-
-    ~AStarScratchLease() {
-        if (owned_scratch_ != nullptr) {
-            owned_scratch_->in_use = false;
-        }
+    ~RestoreOnExit() {
+        flag = previous_value;
     }
+    RestoreOnExit(const RestoreOnExit&) = delete;
+    RestoreOnExit& operator=(const RestoreOnExit&) = delete;
 };
 
 thread_local StampedNodeStates<SearchNodeState> tl_dijkstra_states;
 thread_local std::vector<std::pair<double, int>> tl_dijkstra_open;
-thread_local AStarScratch tl_astar_scratch;
+thread_local AStarBuffers tl_astar_buffers;
 thread_local StampedNodeStates<BidirNodeState> tl_bidir_states;
 thread_local std::vector<std::pair<double, int>> tl_bidir_forward_open;
 thread_local std::vector<std::pair<double, int>> tl_bidir_backward_open;
@@ -587,17 +554,8 @@ GraphResult Graph::dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant&
             throw PathNotFoundException("The origin and destination nodes are not connected.");
         }
 
-        std::vector<int> output_path;
-        int curr = best_target;
-        output_path.push_back(curr);
-        while (state[curr].stamp == stamp && state[curr].pred != -1) {
-            curr = state[curr].pred;
-            output_path.push_back(curr);
-        }
-        std::reverse(output_path.begin(), output_path.end());
-
         return GraphResult{
-            output_path,
+            build_path_from_states(state, stamp, best_target),
             best_dist
         };
     };
@@ -878,15 +836,7 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
             throw PathNotFoundException("The origin and destination nodes are not connected.");
         }
 
-        std::vector<int> path;
-        int path_node = best_target;
-        path.push_back(path_node);
-        while (state[path_node].stamp == stamp && state[path_node].pred != -1) {
-            path_node = state[path_node].pred;
-            path.push_back(path_node);
-        }
-        std::reverse(path.begin(), path.end());
-        return GraphResult{path, best_dist};
+        return GraphResult{build_path_from_states(state, stamp, best_target), best_dist};
     };
 
     return run_query_with_reducer(origin_id, destination_id, run_buckets);
@@ -1199,11 +1149,18 @@ GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVaria
         std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
 
         size_t n = g.size();
-        AStarScratchLease scratch(tl_astar_scratch, n);
-        auto* state = scratch.states;
-        auto* node_heuristics = scratch.heuristics;
-        auto& open_leaves = *scratch.open_entries;
-        const uint32_t stamp = scratch.stamp;
+        // A search called from heuristic_fn uses buffers of its own. The buffers grow before
+        // the flag is set, so a failed allocation leaves the flag as it was.
+        AStarBuffers nested_buffers;
+        AStarBuffers& buffers = tl_astar_is_running ? nested_buffers : tl_astar_buffers;
+        const auto [state, stamp] = buffers.node_states.acquire(n);
+        if (buffers.node_heuristics.size() < n) {
+            buffers.node_heuristics.resize(n);
+        }
+        buffers.queue_entries.clear();
+        RestoreOnExit restore{tl_astar_is_running};
+        auto* node_heuristics = buffers.node_heuristics.data();
+        auto& open_leaves = buffers.queue_entries;
         const std::greater<> compare;
 
         // Every route ends with an exit distance, so this distance is a lower
@@ -1291,15 +1248,7 @@ GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVaria
             throw PathNotFoundException("The origin and destination nodes are not connected.");
         }
 
-        std::vector<int> path;
-        int path_node = best_target;
-        path.push_back(path_node);
-        while (state[path_node].stamp == stamp && state[path_node].pred != -1) {
-            path_node = state[path_node].pred;
-            path.push_back(path_node);
-        }
-        std::reverse(path.begin(), path.end());
-        return GraphResult{path, best_dist};
+        return GraphResult{build_path_from_states(state, stamp, best_target), best_dist};
     };
 
     return run_query_with_reducer(origin_id, destination_id, run_astar);
