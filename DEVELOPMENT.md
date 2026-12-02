@@ -27,7 +27,8 @@ scgraph/
   graph.py, graph_reducer.py, graph_utils.py, contraction_hierarchies.py, transit_node_routing.py, grid.py  # Core graph classes (see Key Classes)
   geograph.py, geograph_*.py, node_snapping.py, edge_classes.py, metrics.py  # GeoGraph, its mixins, snapping, classes and metrics
   network_file.py, network_release.py, network_assembly.py, turn_restrictions.py, built_in_geographs.py  # .scgraph I/O, pinned release, network assembly, built-in 3.6 networks
-  utils.py, errors.py, files.py, geograph_cache.py, coordinates.py, node_modes.py, deprecations.py, step_logs.py  # Shared helpers and internal modules
+  utils.py             # Public: the distance functions (haversine, cheap_ruler, distance_converter) and has_cpp
+  errors.py, files.py, geograph_cache.py, coordinates.py, node_modes.py, deprecations.py, step_logs.py  # Internal modules
   pipelines/           # Buildable networks, hub tables (data/), and build steps (steps/); runner: network_builder.py; guide: README.md
   helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction), plus GeoJSON, polyline, OSM, elevation and simplification helpers
   cpp/
