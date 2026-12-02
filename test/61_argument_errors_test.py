@@ -329,7 +329,7 @@ def test_a_search_refuses_a_negative_or_nan_start_distance(
 
 
 # A bucket search needs a finite max_edge_weight, and a start distance whose
-# bucket number fits in 64 bits: 1e300 / 0.1 is above 2^62.
+# bucket number fits in 64 bits: 1e300 / 0.1 is above 2^61.
 @pytest.mark.parametrize(
     "algorithm, origin_id, destination_id, options",
     [

@@ -148,12 +148,13 @@ from scgraph.helpers.graph_reduction import (
 _MAX_DESTINATION_NODES_WITH_HEURISTIC = 4
 
 # The bucket number of a distance is the distance divided by the bucket width.
-# The C++ build stores it in 64 bits. When no edge weighs more than
-# max_edge_weight, an edge spans at most 2^16 buckets. So a route of fewer than
-# 2^31 nodes adds less than 2^47 to the number of its start distance. With
-# start and exit numbers below 2^62, the sum of the two numbers of a
-# bidirectional search stays below 2^63.
-_MAX_START_BUCKET_NUMBER = 2**62
+# The C++ build stores it in 64 bits. The width is never below the largest
+# finite weight / 65536 (`_get_max_edge_weight`), so an edge adds at most
+# 2^16 + 1 to a bucket number. A path has fewer than 2^31 edges, so it adds less
+# than 2^48 to the number of its start distance. With start and exit numbers
+# below 2^61, each side of a bidirectional search stays below 2^62, and the sum
+# of the two sides stays below 2^63.
+_MAX_START_BUCKET_NUMBER = 2**61
 
 
 def _get_start_bucket_number(distance: float, width: float) -> int:
@@ -173,7 +174,7 @@ def _get_start_bucket_number(distance: float, width: float) -> int:
     bucket_number = distance / width
     if bucket_number >= _MAX_START_BUCKET_NUMBER:
         raise ValueError(
-            "A start or exit distance of a bucket search must be below 2^62"
+            "A start or exit distance of a bucket search must be below 2^61"
             " times bucket_width."
         )
     return int(bucket_number)
@@ -583,20 +584,28 @@ class GraphAlgorithms:
         self,
         max_edge_weight: float | None,
     ) -> int:
-        """Round up the maximum edge weight for bucket allocation: the given
-        weight, else the largest finite weight of the searched graph. Same rule
-        as Graph::resolve_max_edge_weight (C++).
+        """Round up the largest edge weight for bucket allocation: the larger
+        of the given weight and the largest finite weight of the searched graph.
+        Same rule as Graph::resolve_max_edge_weight (C++).
+
+        The search never uses a given weight below the largest finite weight.
+        On a reduced graph, the search reads edges that are longer than any
+        edge of the caller, so the caller cannot know the right value. A value
+        that is too small would give bucket numbers above 2^63.
 
         Raises:
             ValueError: The given weight is not finite, or is negative.
         """
-        if max_edge_weight is None:
-            max_edge_weight = self._get_largest_and_median_finite_weight()[0]
-        elif not (isfinite(max_edge_weight) and max_edge_weight >= 0):
+        if max_edge_weight is not None and not (
+            isfinite(max_edge_weight) and max_edge_weight >= 0
+        ):
             raise ValueError(
                 "max_edge_weight must be a finite number of 0 or more."
             )
-        return ceil(max_edge_weight)
+        largest_finite_weight = self._get_largest_and_median_finite_weight()[0]
+        if max_edge_weight is None:
+            return ceil(largest_finite_weight)
+        return ceil(max(max_edge_weight, largest_finite_weight))
 
     def _get_bucket_width(
         self,
@@ -654,11 +663,11 @@ class GraphAlgorithms:
 
         - `max_edge_weight`
             - Type: int | float | None
-            - What: The maximum edge weight in the graph. If None, it will be calculated. Must be a finite number of 0 or more, else a ValueError is raised.
+            - What: An upper bound of the edge weights that you know. The search uses the largest finite edge weight of the searched graph when this value is lower or None. Must be a finite number of 0 or more, else a ValueError is raised.
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^62 times the width, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
@@ -794,11 +803,11 @@ class GraphAlgorithms:
 
         - `max_edge_weight`
             - Type: int | float | None
-            - What: The maximum edge weight in the graph. If None, it will be calculated. Must be a finite number of 0 or more, else a ValueError is raised.
+            - What: An upper bound of the edge weights that you know. The search uses the largest finite edge weight of the searched graph when this value is lower or None. Must be a finite number of 0 or more, else a ValueError is raised.
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^62 times the width, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
         """
         # Input Validation

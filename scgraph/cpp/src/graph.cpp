@@ -61,17 +61,17 @@ std::pair<double, double> Graph::get_largest_and_median_finite_weight(const CsrG
     return *finite_weights_cache_;
 }
 
-// The given largest weight, else the largest finite weight of the searched graph. Same rule
-// as GraphAlgorithms._get_max_edge_weight in graph.py.
+// The larger of the given weight and the largest finite weight of the searched graph. The
+// search never uses a given weight below the largest one: on a reduced graph, it reads edges
+// longer than any edge of the caller, and a value that is too small would give bucket numbers
+// above 2^63. Same rule as GraphAlgorithms._get_max_edge_weight in graph.py.
 double Graph::resolve_max_edge_weight(const CsrGraph& g, std::optional<double> max_edge_weight) {
-    if (!max_edge_weight.has_value()) {
-        return get_largest_and_median_finite_weight(g).first;
-    }
-    const double weight = max_edge_weight.value();
-    if (!(std::isfinite(weight) && weight >= 0.0)) {
+    if (max_edge_weight.has_value()
+        && !(std::isfinite(max_edge_weight.value()) && max_edge_weight.value() >= 0.0)) {
         throw std::invalid_argument("max_edge_weight must be a finite number of 0 or more.");
     }
-    return weight;
+    const double largest_finite_weight = get_largest_and_median_finite_weight(g).first;
+    return std::max(max_edge_weight.value_or(largest_finite_weight), largest_finite_weight);
 }
 
 // Width of the buckets of dijkstra_buckets and bidirectional_buckets: the given width, else
@@ -408,12 +408,13 @@ struct BucketRingCleaner {
 };
 
 // The bucket number of a distance is the distance divided by the bucket width. It has 64
-// bits, because a start distance can be far above the largest edge weight. When no edge
-// weighs more than max_edge_weight, an edge spans at most 2^16 buckets. So a route of fewer
-// than 2^31 nodes adds less than 2^47 to the number of its start distance. With start and
-// exit numbers below 2^62, the sum of the two numbers of bidirectional_buckets stays below
-// 2^63. Same limit as _MAX_START_BUCKET_NUMBER in graph.py.
-constexpr double MAX_START_BUCKET_NUMBER = 0x1p62;
+// bits, because a start distance can be far above the largest edge weight. The width is
+// never below the largest finite weight / 65536 (resolve_max_edge_weight), so an edge adds at
+// most 2^16 + 1 to a bucket number. A path has fewer than 2^31 edges, so it adds less than
+// 2^48 to the number of its start distance. With start and exit numbers below 2^61, each side
+// of bidirectional_buckets stays below 2^62, and the sum of the two sides stays below 2^63.
+// Same limit as _MAX_START_BUCKET_NUMBER in graph.py.
+constexpr double MAX_START_BUCKET_NUMBER = 0x1p61;
 
 // The number of the bucket of a start distance, or of an exit distance of
 // bidirectional_buckets. Throws std::invalid_argument when it is MAX_START_BUCKET_NUMBER or
@@ -422,7 +423,7 @@ int64_t get_start_bucket_number(double distance, double width) {
     const double bucket_number = distance / width;
     if (bucket_number >= MAX_START_BUCKET_NUMBER) {
         throw std::invalid_argument(
-            "A start or exit distance of a bucket search must be below 2^62 times bucket_width.");
+            "A start or exit distance of a bucket search must be below 2^61 times bucket_width.");
     }
     return static_cast<int64_t>(bucket_number);
 }
