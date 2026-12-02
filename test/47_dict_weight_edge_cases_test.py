@@ -1,4 +1,7 @@
 import pytest
+from scgraph import PathNotFoundError
+from scgraph.graph import Graph as PythonGraph
+from helpers import CppGraph, needs_the_cpp_extension
 
 ALL_ALGORITHMS = [
     "dijkstra",
@@ -249,3 +252,24 @@ def test_reduced_graph_with_weight_inversions(edge_case_graph, graph_class):
             2,
         ], f"{algo} failed on reduced graph origin inversion"
         assert abs(res["length"] - 6.0) < 1e-6
+
+
+def test_dijkstra_buckets_with_infinite_origin_weight_raises_path_not_found(
+    graph_class,
+):
+    g = graph_class([{1: 1.0}, {}])
+    with pytest.raises(PathNotFoundError):
+        g.dijkstra_buckets({0: float("inf")}, 1)
+
+
+@needs_the_cpp_extension
+def test_dijkstra_buckets_node_scans_match_between_cpp_and_python():
+    data = [{1: 1.0, 2: 10.0}, {3: 1.0}, {4: 1.0}, {}, {}]
+    py_graph = PythonGraph(data)
+    cpp_graph = CppGraph(data)
+    py_res = py_graph.dijkstra_buckets(0, 1)
+    py_scans = py_graph._get_last_node_scans()
+    cpp_res = cpp_graph.dijkstra_buckets(0, 1)
+    cpp_scans = cpp_graph._get_last_node_scans()
+    assert py_res == cpp_res
+    assert cpp_scans == py_scans

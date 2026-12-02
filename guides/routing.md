@@ -84,7 +84,7 @@ A **bucket** holds the nodes whose distance from the origin is in one range. A b
 | `'bidirectional_buckets'` | A single query, with weights of zero or more. Bidirectional Dijkstra with buckets (Dial's algorithm) | O(n+m+W) |
 | `'dijkstra'` | A single query, with weights of zero or more. Standard Dijkstra | O((n+m) log n) |
 | `'bidirectional_dijkstra'` | A single query. The search runs from the origin and from the destination at the same time | O((n+m) log n) |
-| `'dijkstra_buckets'` | A search in one direction, with weights of zero or more. By default, the range of a bucket is 8 times the median of the edge weights that are not infinite | O(n+m+W) |
+| `'dijkstra_buckets'` | A search in one direction, with weights of zero or more. By default, the range of a bucket is 4 times the median of the edge weights that are not infinite | O(n+m+W) |
 | `'a_star'` | A single query with a good heuristic ([A* Heuristics](#a-heuristics)) | O((n+m) log n) |
 | `'dijkstra_negative'` | A graph with negative weights. Dijkstra with cycle detection | O(n·m) |
 | `'bellman_ford'` | A graph with negative weights. Slower than Dijkstra | O(n·m) |

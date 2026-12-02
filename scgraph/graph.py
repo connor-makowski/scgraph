@@ -39,7 +39,7 @@ distance 3. Node 1 gives node 3 the distance 4, the best length. The next entry 
 queue is at distance 4, so the search stops before it scans node 3.
 
 Buckets (`dijkstra_buckets`). The queue is a ring of buckets. A bucket holds the nodes
-whose distance falls in one range of width `bucket_width`. By default, the width is 8
+whose distance falls in one range of width `bucket_width`. By default, the width is 4
 times the median edge weight. The search takes the buckets in order of distance, and
 scans the nodes of one bucket as one batch. These nodes are not sorted, so the search
 can scan a node twice. It stops when the best length is below the lowest distance of
@@ -538,7 +538,7 @@ class GraphAlgorithms:
         bucket_width: float | None,
         max_edge_weight: int,
     ) -> float:
-        """Width of the buckets of the bucket algorithms: the given width, else 8 times the
+        """Width of the buckets of the bucket algorithms: the given width, else 4 times the
         median finite edge weight of the graph (1 if that median is 0), never so small that a
         bucket ring would exceed 2^16 + 1 buckets. Same rule as Graph::resolve_bucket_width
         (C++).
@@ -551,7 +551,7 @@ class GraphAlgorithms:
             width = float(bucket_width)
         else:
             median = self._get_largest_and_median_finite_weight()[1]
-            width = 8.0 * median if median > 0 else 1.0
+            width = 4.0 * median if median > 0 else 1.0
         return max(width, max_edge_weight / 65536)
 
     @algorithm
@@ -590,11 +590,20 @@ class GraphAlgorithms:
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 8 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
+        # A node at an infinite distance has no bucket. On a reduced graph, a
+        # boundary node gets this distance when its path to the node of the query
+        # takes an edge whose weight is infinite.
+        origin_dict = {
+            oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
+        }
+        dest_dict = {
+            did: ddist for did, ddist in dest_dict.items() if isfinite(ddist)
+        }
         graph = self.search_graph
 
         max_edge_weight = self._get_max_edge_weight(max_edge_weight)
@@ -673,10 +682,11 @@ class GraphAlgorithms:
                             if cand < best_dist:
                                 best_dist = cand
                                 best_dest_node = connected_id
-                        buckets[
-                            int(possible_distance / width) % num_buckets
-                        ].append(connected_id)
-                        nodes_in_buckets += 1
+                        if possible_distance < best_dist:
+                            buckets[
+                                int(possible_distance / width) % num_buckets
+                            ].append(connected_id)
+                            nodes_in_buckets += 1
 
         _last_search_in_thread.node_scans = node_scans
         return self._get_search_result(best_dest_node, best_dist, predecessor)
@@ -717,7 +727,7 @@ class GraphAlgorithms:
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 8 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
