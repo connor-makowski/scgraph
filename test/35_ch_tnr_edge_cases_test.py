@@ -345,7 +345,9 @@ _SAVED_HIERARCHY = {
         ),
         pytest.param({"forward_graph": {}}, TypeError, id="wrong type"),
         pytest.param(
-            {"original_graph": [{}]}, ValueError, id="short original_graph"
+            {"original_graph": [{}], "forward_graph": [{}, {}]},
+            ValueError,
+            id="short original_graph",
         ),
         pytest.param(
             {"original_graph": [{}, {}, {7: 1.0}]},

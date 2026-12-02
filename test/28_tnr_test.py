@@ -20,6 +20,7 @@ def test_tnr_basic(tnr_class):
     ring = [{1: 7, 3: 4}, {0: 7, 2: 2}, {1: 2, 3: 7}, {0: 4, 2: 7}]
     ring_tnr = tnr_class(graph=ring, num_transit_nodes=1)
     assert ring_tnr.search(2, 0, length_only=True)["length"] == 9
+    assert ring_tnr.search(0, 2, length_only=True)["length"] == 9
 
 
 def test_tnr_geograph(graph_class):
