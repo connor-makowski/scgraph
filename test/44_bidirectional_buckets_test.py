@@ -110,6 +110,20 @@ def test_basic_bidirectional_buckets(graph_class):
                 algorithm(0, 5, bucket_width=width)
 
 
+# The edge from node 0 to node 1 weighs 1e18, far above max_edge_weight
+@pytest.mark.parametrize(
+    "search", ["dijkstra_buckets", "bidirectional_buckets"]
+)
+def test_a_bucket_search_gives_the_shortest_path_when_max_edge_weight_is_below_the_largest_weight(
+    graph_class, search
+):
+    graph = graph_class([{1: 1e18}, {2: 1.0}, {}])
+
+    assert getattr(graph, search)(
+        0, 2, max_edge_weight=1.0, bucket_width=0.1
+    ) == {"path": [0, 1, 2], "length": 1e18}
+
+
 def test_disconnected_bidirectional_buckets(graph_class):
     g = graph_class(_DISCONNECTED_DATA)
     with pytest.raises(PathNotFoundError):
