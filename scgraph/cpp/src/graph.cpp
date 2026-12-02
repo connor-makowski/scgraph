@@ -61,9 +61,17 @@ std::pair<double, double> Graph::get_largest_and_median_finite_weight(const CsrG
     return *finite_weights_cache_;
 }
 
-// The given largest weight, else the largest finite weight of the searched graph
+// The given largest weight, else the largest finite weight of the searched graph. Same rule
+// as GraphAlgorithms._get_max_edge_weight in graph.py.
 double Graph::resolve_max_edge_weight(const CsrGraph& g, std::optional<double> max_edge_weight) {
-    return max_edge_weight.has_value() ? max_edge_weight.value() : get_largest_and_median_finite_weight(g).first;
+    if (!max_edge_weight.has_value()) {
+        return get_largest_and_median_finite_weight(g).first;
+    }
+    const double weight = max_edge_weight.value();
+    if (!(std::isfinite(weight) && weight >= 0.0)) {
+        throw std::invalid_argument("max_edge_weight must be a finite number of 0 or more.");
+    }
+    return weight;
 }
 
 // Width of the buckets of dijkstra_buckets and bidirectional_buckets: the given width, else
@@ -80,6 +88,8 @@ double Graph::resolve_bucket_width(const CsrGraph& g,
         }
     } else {
         const double median = get_largest_and_median_finite_weight(g).second;
+        // A narrower bucket holds fewer nodes, so the search scans fewer nodes twice. A much
+        // narrower one leaves many empty buckets to step over.
         width = median > 0.0 ? 4.0 * median : 1.0;
     }
     return std::max(width, std::ceil(max_weight) / 65536.0);
@@ -446,22 +456,46 @@ thread_local AStarScratch tl_astar_scratch;
 thread_local StampedNodeStates<BidirNodeState> tl_bidir_states;
 thread_local std::vector<std::pair<double, int>> tl_bidir_forward_open;
 thread_local std::vector<std::pair<double, int>> tl_bidir_backward_open;
-// Thread-local bucket rings keep their vector capacities across queries.
-// BucketRingCleaner empties the active slots on return or exception.
-// Clearing the ring at exit avoids tracking touched buckets on every push.
+// A "ring" is the list of buckets of a bucket search: the search reuses its buckets in turn.
+// Each thread keeps its rings and the vectors of their buckets after a query, so the next
+// bucket search does not allocate them again. A ring for each thread is safe, because no
+// bucket search calls the code of the caller.
 thread_local std::vector<std::vector<int>> tl_forward_buckets;
 thread_local std::vector<std::vector<int>> tl_backward_buckets;
 thread_local std::vector<int> tl_bucket_batch;
 
+// Empties the first num_buckets buckets of a ring when the search ends, also by an
+// exception. The next search then finds the ring empty, without a list of the buckets
+// that this search filled.
 struct BucketRingCleaner {
     std::vector<std::vector<int>>& buckets;
-    int bucket_count;
+    int num_buckets;
     ~BucketRingCleaner() {
-        for (int i = 0; i < bucket_count; ++i) {
+        for (int i = 0; i < num_buckets; ++i) {
             buckets[i].clear();
         }
     }
 };
+
+// The bucket number of a distance is the distance divided by the bucket width. It has 64
+// bits, because a start distance can be far above the largest edge weight. When no edge
+// weighs more than max_edge_weight, an edge spans at most 2^16 buckets. So a route of fewer
+// than 2^31 nodes adds less than 2^47 to the number of its start distance. With start and
+// exit numbers below 2^62, the sum of the two numbers of bidirectional_buckets stays below
+// 2^63. Same limit as _MAX_START_BUCKET_NUMBER in graph.py.
+constexpr double MAX_START_BUCKET_NUMBER = 0x1p62;
+
+// The number of the bucket of a start distance, or of an exit distance of
+// bidirectional_buckets. Throws std::invalid_argument when it is MAX_START_BUCKET_NUMBER or
+// more.
+int64_t get_start_bucket_number(double distance, double width) {
+    const double bucket_number = distance / width;
+    if (bucket_number >= MAX_START_BUCKET_NUMBER) {
+        throw std::invalid_argument(
+            "A start or exit distance of a bucket search must be below 2^62 times bucket_width.");
+    }
+    return static_cast<int64_t>(bucket_number);
+}
 
 // The number of node scans of the last search in this thread. A search that counts its
 // node scans writes it once, at its end. reset_node_scans empties it
@@ -736,6 +770,9 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
     ) -> GraphResult {
         auto origin_entries = get_node_entries(orig);
         auto dest_entries = get_node_entries(dest);
+        // A node at an infinite distance has no bucket. On a reduced graph, a boundary node
+        // gets this distance when its path to the node of the query takes an edge whose
+        // weight is infinite. A caller can also give this distance.
         auto is_at_infinite_distance = [](const std::pair<int, double>& entry) {
             return !std::isfinite(entry.second);
         };
@@ -761,7 +798,7 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
             state[oid].dist = odist;
             state[oid].pred = -1;
             state[oid].stamp = stamp;
-            int64_t ob = static_cast<int64_t>(odist / width);
+            int64_t ob = get_start_bucket_number(odist, width);
             buckets[ob % num_buckets].push_back(oid);
             if (ob < min_orig_dist) {
                 min_orig_dist = ob;
@@ -804,14 +841,14 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
             nodes_in_buckets -= batch.size();
 
             for (int current_id : batch) {
-                const double cur_d = state[current_id].dist;
-                if (static_cast<int64_t>(cur_d / width) < current_dist) {
+                const double node_distance = state[current_id].dist;
+                if (static_cast<int64_t>(node_distance / width) < current_dist) {
                     continue;
                 }
 
                 ++node_scans;
                 for (const auto& [connected_id, connected_distance] : g[current_id]) {
-                    double possible_distance = cur_d + connected_distance;
+                    double possible_distance = node_distance + connected_distance;
                     if (state[connected_id].stamp != stamp || possible_distance < state[connected_id].dist) {
                         state[connected_id].dist = possible_distance;
                         state[connected_id].pred = current_id;
@@ -872,7 +909,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         auto dest_entries = get_node_entries(dest);
         // A node at an infinite distance has no bucket. On a reduced graph, a boundary node
         // gets this distance when its path to the node of the query takes an edge whose
-        // weight is infinite
+        // weight is infinite. A caller can also give this distance.
         auto is_at_infinite_distance = [](const std::pair<int, double>& entry) {
             return !std::isfinite(entry.second);
         };
@@ -907,7 +944,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
             state[oid].forward_dist = odist;
             state[oid].forward_pred = -1;
             state[oid].forward_stamp = stamp;
-            int64_t ob = static_cast<int64_t>(odist / width);
+            int64_t ob = get_start_bucket_number(odist, width);
             forward_buckets[ob % num_buckets].push_back(oid);
             if (ob < min_fwd) {
                 min_fwd = ob;
@@ -919,7 +956,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
             state[did].backward_dist = ddist;
             state[did].backward_pred = -1;
             state[did].backward_stamp = stamp;
-            int64_t db = static_cast<int64_t>(ddist / width);
+            int64_t db = get_start_bucket_number(ddist, width);
             backward_buckets[db % num_buckets].push_back(did);
             if (db < min_bwd) {
                 min_bwd = db;
@@ -1148,10 +1185,11 @@ GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeI
 // distance, and the search scans the nodes in the order of Dijkstra.
 constexpr size_t MAX_DESTINATION_NODES_WITH_HEURISTIC = 4;
 
-template <typename NodeHeuristicFn>
+template <typename EstimateFn>
 GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                               bool calls_heuristic, NodeHeuristicFn&& orig_h_fn) {
-    auto run_astar = [this, calls_heuristic, &orig_h_fn](
+                               size_t destination_node_count, EstimateFn&& estimate_to_destination) {
+    const bool calls_heuristic = destination_node_count <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
+    auto run_astar = [this, calls_heuristic, &estimate_to_destination](
         const CsrGraph& g,
         const NodeIdVariant& orig,
         const NodeIdVariant& dest
@@ -1163,16 +1201,13 @@ GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVaria
         size_t n = g.size();
         AStarScratchLease scratch(tl_astar_scratch, n);
         auto* state = scratch.states;
-        auto* cached_heuristics = scratch.heuristics;
+        auto* node_heuristics = scratch.heuristics;
         auto& open_leaves = *scratch.open_entries;
         const uint32_t stamp = scratch.stamp;
         const std::greater<> compare;
 
-        // The heuristic of a node estimates its distance to the destination
-        // point. It is the smallest sum of the estimate to a destination node
-        // and the exit distance of that node. On a reduced graph, the estimate
-        // is read to the destination nodes before their replacement, and it is
-        // never below the smallest exit distance of the boundary nodes.
+        // Every route ends with an exit distance, so this distance is a lower
+        // bound on every graph. The explanation of graph.py gives the example.
         double smallest_exit_distance = std::numeric_limits<double>::infinity();
         for (const auto& [did, ddist] : dest_entries) {
             smallest_exit_distance = std::min(smallest_exit_distance, ddist);
@@ -1181,21 +1216,18 @@ GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVaria
             if (!calls_heuristic) {
                 return smallest_exit_distance;
             }
-            return std::max(smallest_exit_distance, orig_h_fn(u));
+            return std::max(smallest_exit_distance, estimate_to_destination(u));
         };
 
         double best_dist = std::numeric_limits<double>::infinity();
         int best_target = -1;
 
         for (const auto& [oid, odist] : origin_entries) {
-            const bool first_visit = (state[oid].stamp != stamp);
             state[oid].dist = odist;
             state[oid].pred = -1;
             state[oid].stamp = stamp;
-            if (first_visit) {
-                cached_heuristics[oid] = h_to_dest(oid);
-            }
-            open_leaves.push_back({odist + cached_heuristics[oid], odist, oid});
+            node_heuristics[oid] = h_to_dest(oid);
+            open_leaves.push_back({odist + node_heuristics[oid], odist, oid});
             std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
 
             auto it = dest_map.find(oid);
@@ -1226,13 +1258,14 @@ GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVaria
             ++node_scans;
             for (const auto& [connected_id, connected_distance] : g[current_id]) {
                 double possible_distance = current_distance + connected_distance;
-                const bool first_visit = (state[connected_id].stamp != stamp);
-                if (first_visit || possible_distance < state[connected_id].dist) {
+                const bool was_reached = (state[connected_id].stamp == stamp);
+                if (!was_reached || possible_distance < state[connected_id].dist) {
                     state[connected_id].dist = possible_distance;
                     state[connected_id].pred = current_id;
                     state[connected_id].stamp = stamp;
-                    if (first_visit) {
-                        cached_heuristics[connected_id] = h_to_dest(connected_id);
+                    // A node reached again keeps its heuristic.
+                    if (!was_reached) {
+                        node_heuristics[connected_id] = h_to_dest(connected_id);
                     }
 
                     auto it = dest_map.find(connected_id);
@@ -1244,7 +1277,7 @@ GraphResult Graph::a_star_impl(const NodeIdVariant& origin_id, const NodeIdVaria
                         }
                     }
 
-                    double connected_key = possible_distance + cached_heuristics[connected_id];
+                    double connected_key = possible_distance + node_heuristics[connected_id];
                     if (connected_key < best_dist) {
                         open_leaves.push_back({connected_key, possible_distance, connected_id});
                         std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
@@ -1280,54 +1313,55 @@ GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& d
 
     input_check(origin_id, destination_id);
 
-    auto orig_dest_entries = get_node_entries(destination_id);
-    const bool calls_heuristic = orig_dest_entries.size() <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
-    auto orig_h_fn = [&heuristic_fn, &orig_dest_entries](int u) -> double {
-        double min_h = std::numeric_limits<double>::infinity();
-        for (const auto& [did, ddist] : orig_dest_entries) {
-            min_h = std::min(min_h, heuristic_fn(u, did) + ddist);
+    // The estimate reads the destination nodes of this call. On a reduced
+    // graph, the search gets boundary nodes in their place.
+    const auto destination_entries = get_node_entries(destination_id);
+    auto estimate_to_destination = [&heuristic_fn, &destination_entries](int node) -> double {
+        double smallest_estimate = std::numeric_limits<double>::infinity();
+        for (const auto& [did, ddist] : destination_entries) {
+            smallest_estimate = std::min(smallest_estimate, heuristic_fn(node, did) + ddist);
         }
-        return min_h;
+        return smallest_estimate;
     };
-    return a_star_impl(origin_id, destination_id, calls_heuristic, orig_h_fn);
+    return a_star_impl(origin_id, destination_id, destination_entries.size(), estimate_to_destination);
 }
 
 GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                        const double* latitudes, const double* longitudes, double radius) {
     input_check(origin_id, destination_id);
 
-    auto orig_dest_entries = get_node_entries(destination_id);
-    const bool calls_heuristic = orig_dest_entries.size() <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
-    struct TargetCoord {
+    // A destination node of the call, with the values that the formula reads
+    struct DestinationPoint {
         double latitude;
         double longitude;
         double cos_latitude;
         double exit_distance;
     };
-    TargetCoord targets[MAX_DESTINATION_NODES_WITH_HEURISTIC];
-    size_t target_count = 0;
-    if (calls_heuristic) {
-        for (const auto& [did, ddist] : orig_dest_entries) {
-            targets[target_count++] = {latitudes[did], longitudes[did], std::cos(latitudes[did]), ddist};
-        }
+    std::vector<DestinationPoint> destinations;
+    for (const auto& [did, ddist] : get_node_entries(destination_id)) {
+        destinations.push_back({latitudes[did], longitudes[did], std::cos(latitudes[did]), ddist});
     }
-    auto orig_h_fn = [latitudes, longitudes, radius, &targets, target_count](int u) -> double {
-        const double lat_u = latitudes[u];
-        const double lon_u = longitudes[u];
-        const double cos_lat_u = std::cos(lat_u);
-        double min_h = std::numeric_limits<double>::infinity();
-        for (size_t i = 0; i < target_count; ++i) {
-            const double dlat = std::sin((targets[i].latitude - lat_u) * 0.5);
-            const double dlon = std::sin((targets[i].longitude - lon_u) * 0.5);
-            const double a = dlat * dlat + cos_lat_u * targets[i].cos_latitude * dlon * dlon;
-            const double h = 2.0 * std::asin(std::sqrt(std::min(1.0, a))) * radius + targets[i].exit_distance;
-            if (h < min_h) {
-                min_h = h;
-            }
+    // The formula and the order of its operations are those of
+    // _a_star_great_circle in graph.py. A square is x * x and a root is
+    // std::sqrt: both are exact IEEE operations, so both builds compute the
+    // same values. std::pow can differ in the last bit.
+    auto estimate_to_destination = [latitudes, longitudes, radius, &destinations](int node) -> double {
+        const double node_latitude = latitudes[node];
+        const double node_longitude = longitudes[node];
+        const double cos_node_latitude = std::cos(node_latitude);
+        double smallest_estimate = std::numeric_limits<double>::infinity();
+        for (const auto& destination : destinations) {
+            const double sin_half_latitude_difference = std::sin((destination.latitude - node_latitude) / 2);
+            const double sin_half_longitude_difference = std::sin((destination.longitude - node_longitude) / 2);
+            const double a = sin_half_latitude_difference * sin_half_latitude_difference
+                + cos_node_latitude * destination.cos_latitude
+                * (sin_half_longitude_difference * sin_half_longitude_difference);
+            const double estimate = 2 * std::asin(std::sqrt(a)) * radius + destination.exit_distance;
+            smallest_estimate = std::min(smallest_estimate, estimate);
         }
-        return min_h;
+        return smallest_estimate;
     };
-    return a_star_impl(origin_id, destination_id, calls_heuristic, orig_h_fn);
+    return a_star_impl(origin_id, destination_id, destinations.size(), estimate_to_destination);
 }
 
 GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {

@@ -57,14 +57,38 @@ Example: the forward search scans nodes 0 and 2, and the backward search scans n
 Node 1 is at 3 from the origin and at 1 from the destination, so the best length is 4.
 The queue heads are then at 4 and 1, and 4 + 1 is at least 4, so the search stops.
 
-A* (`a_star`). The key of a node is its distance from the origin plus
-`heuristic_fn(node, destination)`, an estimate of the distance that is left. The queue
-orders the nodes by their key. The search stops when the key taken from the queue is
-not below the best length. With more than
+A* (`a_star`). The key of a node is its distance from the origin plus its
+"heuristic", a lower bound of the distance that is left. The queue orders the nodes by
+their key. The search stops when the key taken from the queue is not below the best
+length. The heuristic of a node is the larger of two lower bounds:
+- the smallest exit distance, because every route ends with an exit distance;
+- the smallest `heuristic_fn(node, destination) + exit distance`, over the destination
+  nodes of the call.
+The search computes the heuristic of a node once, when it first reaches the node. A
+node that the search reaches again by a shorter route keeps its heuristic, goes back
+into the queue, and can be scanned again. With more than
 `_MAX_DESTINATION_NODES_WITH_HEURISTIC` (4) destination nodes, the search calls no
-heuristic, and it scans the nodes in the order of Dijkstra. Example: the estimates of
-nodes 0 to 3 are 3, 1, 2 and 0. The search scans node 0 (key 3), node 2 (key 3) and
+`heuristic_fn`, and it scans the nodes in the order of Dijkstra. Example: the estimates
+of nodes 0 to 3 are 3, 1, 2 and 0. The search scans node 0 (key 3), node 2 (key 3) and
 node 1 (key 4). The best length is then 4, and the next key is 5, so the search stops.
+
+On a reduced graph, a reduced destination node is replaced by boundary nodes with exit
+distances (`graph_reducer.py`). `heuristic_fn` still receives the destination nodes of
+the call: the caller wrote it for these nodes, not for the boundary nodes. Example: in
+a graph of 8 nodes, the edges 0 -> 1 and 1 -> 3 weigh 1, the edges 0 -> 2 and 2 -> 3
+weigh 1.5, and the tail 3 -> 4 -> 5 weighs 1 + 1. Nodes 6 and 7 are joined to nodes 0 to
+3 by edges of weight 9. With these edges, `reduce()` hides only nodes 4 and 5.
+`heuristic_fn` gives 2.9 at node 1 and 0 elsewhere. `a_star(origin_id=0, destination_id=5)` searches toward
+`{3: 2}`, so the smallest exit distance is 2. Node 1 gets the heuristic 2.9, and every
+other node gets 2.
+1. The search scans node 0 (key 2). Node 1 gets the key 1 + 2.9 = 3.9, and node 2 gets
+   1.5 + 2 = 3.5.
+2. It scans node 2. Node 3 is at 3, and the best length is 3 + 2 = 5.
+3. It scans node 1. Node 3 is reached again at 2, and the best length is 4.
+4. The next key is 5, the key of node 3 from step 2, so the search stops. The path is
+   `[0, 1, 3, 4, 5]`, of length 4.
+A call of `heuristic_fn` with the boundary node 3 would give 2.9 + 2 = 4.9 at node 1.
+Its key would be 5.9, and the search would return the length 5.
 
 WHY THE RESULT IS RIGHT
 
@@ -74,7 +98,12 @@ head, and the search can stop once the head reaches the best length. In a
 bidirectional search, every route that the search has not found is at least as long
 as the sum of the two queue heads. A* gives the shortest path when the heuristic never
 exceeds the real distance that is left. Example: the estimate 2 of node 2 is below its
-real distance 3 to node 3.
+real distance 3 to node 3. The larger of two lower bounds is a lower bound too. On a
+reduced graph, the distance that is left to a destination node of the call is the
+smallest sum of a distance to a boundary node and its exit distance. So `heuristic_fn`
+bounds the distance that the search computes. The heuristic need not be "consistent":
+it may drop by more than the weight of an edge. A node is then reached again by a
+shorter route after its scan, and the search scans it again.
 
 An edge whose weight is infinite is closed: no search takes it. A distance through a
 closed edge is infinite, and a search keeps a new distance only when it is lower than
@@ -90,7 +119,7 @@ weight -2 on the edge from node 2 to node 1, both return `[0, 2, 1, 3]` and the 
 from array import array
 from collections.abc import Callable
 from heapq import heappop, heappush
-from math import asin, ceil, cos, isfinite, sin
+from math import asin, ceil, cos, isfinite, sin, sqrt
 from scgraph.array_checks import is_sorted_from_zero
 from scgraph.deprecations import warn_deprecated
 from scgraph.errors import (
@@ -107,11 +136,7 @@ from scgraph.graph_utils import (
 from scgraph.contraction_hierarchies import CHGraph
 from scgraph.transit_node_routing import TNRGraph
 from bmsspy import Bmssp
-from scgraph.graph_reducer import (
-    GraphReducer,
-    _reduced_query_context,
-    algorithm,
-)
+from scgraph.graph_reducer import GraphReducer, algorithm
 from scgraph.helpers.graph_reduction import (
     find_largest_and_median_finite_weight,
 )
@@ -121,6 +146,37 @@ from scgraph.helpers.graph_reduction import (
 # Dijkstra on the built-in networks. The heuristic is then the smallest exit
 # distance, and the search scans the nodes in the order of Dijkstra.
 _MAX_DESTINATION_NODES_WITH_HEURISTIC = 4
+
+# The bucket number of a distance is the distance divided by the bucket width.
+# The C++ build stores it in 64 bits. When no edge weighs more than
+# max_edge_weight, an edge spans at most 2^16 buckets. So a route of fewer than
+# 2^31 nodes adds less than 2^47 to the number of its start distance. With
+# start and exit numbers below 2^62, the sum of the two numbers of a
+# bidirectional search stays below 2^63.
+_MAX_START_BUCKET_NUMBER = 2**62
+
+
+def _get_start_bucket_number(distance: float, width: float) -> int:
+    """Return the number of the bucket of a start or exit distance.
+
+    Args:
+        distance: A start distance, or an exit distance of a bidirectional
+            search.
+        width: The width of a bucket.
+
+    Returns:
+        The distance divided by the width, rounded down.
+
+    Raises:
+        ValueError: The number is `_MAX_START_BUCKET_NUMBER` or more.
+    """
+    bucket_number = distance / width
+    if bucket_number >= _MAX_START_BUCKET_NUMBER:
+        raise ValueError(
+            "A start or exit distance of a bucket search must be below 2^62"
+            " times bucket_width."
+        )
+    return int(bucket_number)
 
 
 class GraphTrees:
@@ -528,9 +584,18 @@ class GraphAlgorithms:
         max_edge_weight: float | None,
     ) -> int:
         """Round up the maximum edge weight for bucket allocation: the given
-        weight, else the largest finite weight of the searched graph."""
+        weight, else the largest finite weight of the searched graph. Same rule
+        as Graph::resolve_max_edge_weight (C++).
+
+        Raises:
+            ValueError: The given weight is not finite, or is negative.
+        """
         if max_edge_weight is None:
             max_edge_weight = self._get_largest_and_median_finite_weight()[0]
+        elif not (isfinite(max_edge_weight) and max_edge_weight >= 0):
+            raise ValueError(
+                "max_edge_weight must be a finite number of 0 or more."
+            )
         return ceil(max_edge_weight)
 
     def _get_bucket_width(
@@ -551,6 +616,9 @@ class GraphAlgorithms:
             width = float(bucket_width)
         else:
             median = self._get_largest_and_median_finite_weight()[1]
+            # A narrower bucket holds fewer nodes, so the search scans fewer
+            # nodes twice. A much narrower one leaves many empty buckets to
+            # step over.
             width = 4.0 * median if median > 0 else 1.0
         return max(width, max_edge_weight / 65536)
 
@@ -586,18 +654,19 @@ class GraphAlgorithms:
 
         - `max_edge_weight`
             - Type: int | float | None
-            - What: The maximum edge weight in the graph. If None, it will be calculated.
+            - What: The maximum edge weight in the graph. If None, it will be calculated. Must be a finite number of 0 or more, else a ValueError is raised.
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^62 times the width, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         # A node at an infinite distance has no bucket. On a reduced graph, a
         # boundary node gets this distance when its path to the node of the query
-        # takes an edge whose weight is infinite.
+        # takes an edge whose weight is infinite. A caller can also give this
+        # distance.
         origin_dict = {
             oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
         }
@@ -617,7 +686,9 @@ class GraphAlgorithms:
 
         for oid, odist in origin_dict.items():
             distance_matrix[oid] = odist
-            buckets[int(odist / width) % num_buckets].append(oid)
+            buckets[
+                _get_start_bucket_number(odist, width) % num_buckets
+            ].append(oid)
 
         current_dist = (
             min(int(odist / width) for odist in origin_dict.values())
@@ -723,18 +794,19 @@ class GraphAlgorithms:
 
         - `max_edge_weight`
             - Type: int | float | None
-            - What: The maximum edge weight in the graph. If None, it will be calculated.
+            - What: The maximum edge weight in the graph. If None, it will be calculated. Must be a finite number of 0 or more, else a ValueError is raised.
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^62 times the width, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
         # A node at an infinite distance has no bucket. On a reduced graph, a
         # boundary node gets this distance when its path to the node of the query
-        # takes an edge whose weight is infinite.
+        # takes an edge whose weight is infinite. A caller can also give this
+        # distance.
         origin_dict = {
             oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
         }
@@ -764,11 +836,15 @@ class GraphAlgorithms:
 
         for oid, odist in origin_dict.items():
             forward_dist[oid] = odist
-            forward_buckets[int(odist / width) % num_buckets].append(oid)
+            forward_buckets[
+                _get_start_bucket_number(odist, width) % num_buckets
+            ].append(oid)
 
         for did, ddist in dest_dict.items():
             backward_dist[did] = ddist
-            backward_buckets[int(ddist / width) % num_buckets].append(did)
+            backward_buckets[
+                _get_start_bucket_number(ddist, width) % num_buckets
+            ].append(did)
             if did in origin_dict:
                 cand = origin_dict[did] + ddist
                 if cand < best_dist:
@@ -966,7 +1042,6 @@ class GraphAlgorithms:
         )
         return self._get_search_result(best_dest_node, best_dist, predecessor)
 
-    @algorithm
     def a_star(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -993,7 +1068,9 @@ class GraphAlgorithms:
             - Type: function
             - What: A heuristic function that takes two node ids and returns an estimated distance between them
             - Note: If None, returns the shortest path using Dijkstra's algorithm
-            - Note: The path is the shortest one if the heuristic never exceeds the real distance between the two nodes
+            - Note: The second node id is always a destination node of `destination_id`, also on a reduced graph
+            - Note: The search calls the heuristic once for each node that it reaches
+            - Note: The path is the shortest one if the heuristic never exceeds the real distance between the two nodes (it is admissible). The heuristic need not be consistent
             - Note: With more than 4 destination nodes, the heuristic is not called and the search scans the nodes as Dijkstra's algorithm does
             - Default: None
 
@@ -1006,6 +1083,49 @@ class GraphAlgorithms:
                 origin_id=origin_id,
                 destination_id=destination_id,
             )
+        _, dest_dict = self._input_check(origin_id, destination_id)
+        # The estimate reads the destination nodes of this call. On a reduced
+        # graph, `_run_a_star` gets boundary nodes in their place.
+        destination_items = tuple(dest_dict.items())
+
+        def estimate_to_destination(node: int) -> int | float:
+            return min(
+                heuristic_fn(node, did) + ddist
+                for did, ddist in destination_items
+            )
+
+        return self._run_a_star(
+            origin_id,
+            destination_id,
+            (
+                estimate_to_destination
+                if len(dest_dict) <= _MAX_DESTINATION_NODES_WITH_HEURISTIC
+                else None
+            ),
+        )
+
+    @algorithm
+    def _run_a_star(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+        estimate_to_destination: Callable[[int], int | float] | None,
+    ) -> dict:
+        """Run the A* search of `a_star` on the search graph.
+
+        Args:
+            origin_id: The origin node, or the origin nodes with their start
+                distances.
+            destination_id: The destination node, or the destination nodes with
+                their exit distances. On a reduced graph, `algorithm` replaces a
+                reduced destination node by its boundary nodes.
+            estimate_to_destination: A lower bound of the distance from a node
+                to the destination, exit distance included. None calls no
+                heuristic.
+
+        Returns:
+            The path and its length, as `a_star` returns them.
+        """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
 
@@ -1024,63 +1144,25 @@ class GraphAlgorithms:
                     best_dist = cand
                     best_dest_node = did
 
-        # The heuristic of a node estimates its distance to the destination
-        # point. It is the smallest sum of the estimate to a destination node
-        # and the exit distance of that node. On a reduced graph, the estimate
-        # is read to the destination nodes before their replacement, and it is
-        # never below the smallest exit distance of the boundary nodes.
-        reduced_context = getattr(
-            _reduced_query_context, "original_destination", None
-        )
-        _reduced_query_context.original_destination = None
-        if reduced_context is not None and reduced_context[0] is self:
-            orig_dest_dict = reduced_context[1]
-        else:
-            orig_dest_dict = dest_dict
+        # Every route ends with an exit distance, so this distance is a lower
+        # bound on every graph. The module explanation gives the example.
         smallest_exit_distance = min(dest_dict.values())
-        calls_heuristic = (
-            len(orig_dest_dict) <= _MAX_DESTINATION_NODES_WITH_HEURISTIC
-        )
-        if not calls_heuristic:
 
-            def _h(node):
+        def _h(node):
+            if estimate_to_destination is None:
                 return smallest_exit_distance
+            return max(smallest_exit_distance, estimate_to_destination(node))
 
-        elif len(orig_dest_dict) == 1:
-            single_did, single_ddist = next(iter(orig_dest_dict.items()))
-
-            def _h(node):
-                val = heuristic_fn(node, single_did) + single_ddist
-                return (
-                    smallest_exit_distance
-                    if smallest_exit_distance > val
-                    else val
-                )
-
-        else:
-            orig_dest_items = tuple(orig_dest_dict.items())
-
-            def _h(node):
-                val = min(
-                    heuristic_fn(node, did) + ddist
-                    for did, ddist in orig_dest_items
-                )
-                return (
-                    smallest_exit_distance
-                    if smallest_exit_distance > val
-                    else val
-                )
-
-        h_cache = [0.0] * len(graph)
+        # The heuristic of a node, computed when the search first reaches it
+        node_heuristics = [0.0] * len(graph)
         inf = float("inf")
 
         # A queue entry holds the key of a node (its distance from the origin
         # plus its heuristic), this distance, and the node.
         for oid, odist in origin_dict.items():
-            if distance_matrix[oid] == inf:
-                h_cache[oid] = _h(oid)
+            node_heuristics[oid] = _h(oid)
             distance_matrix[oid] = odist
-            heappush(open_leaves, (odist + h_cache[oid], odist, oid))
+            heappush(open_leaves, (odist + node_heuristics[oid], odist, oid))
 
         node_scans = 0
         while open_leaves:
@@ -1099,18 +1181,20 @@ class GraphAlgorithms:
             node_scans += 1
             for connected_id, connected_distance in graph[current_id].items():
                 possible_distance = current_distance + connected_distance
-                old_dist = distance_matrix[connected_id]
-                if possible_distance < old_dist:
+                previous_distance = distance_matrix[connected_id]
+                if possible_distance < previous_distance:
                     distance_matrix[connected_id] = possible_distance
                     predecessor[connected_id] = current_id
-                    if old_dist == inf:
-                        h_cache[connected_id] = _h(connected_id)
+                    if previous_distance == inf:
+                        node_heuristics[connected_id] = _h(connected_id)
                     if connected_id in dest_dict:
                         cand = possible_distance + dest_dict[connected_id]
                         if cand < best_dist:
                             best_dist = cand
                             best_dest_node = connected_id
-                    connected_key = possible_distance + h_cache[connected_id]
+                    connected_key = (
+                        possible_distance + node_heuristics[connected_id]
+                    )
                     if connected_key < best_dist:
                         heappush(
                             open_leaves,
@@ -1164,14 +1248,27 @@ class GraphAlgorithms:
                 "latitudes and longitudes must have an entry for every graph node"
             )
 
+        # The formula of `scgraph.utils.haversine`. A square is `x * x` and a
+        # root is `sqrt`: both are exact IEEE operations, so the C++ build
+        # computes the same values. `x**2` calls `pow` of the C library, which
+        # can differ in the last bit.
         def heuristic_fn(origin, destination):
+            sin_half_latitude_difference = sin(
+                (latitudes[destination] - latitudes[origin]) / 2
+            )
+            sin_half_longitude_difference = sin(
+                (longitudes[destination] - longitudes[origin]) / 2
+            )
             a = (
-                sin((latitudes[destination] - latitudes[origin]) / 2) ** 2
+                sin_half_latitude_difference * sin_half_latitude_difference
                 + cos(latitudes[origin])
                 * cos(latitudes[destination])
-                * sin((longitudes[destination] - longitudes[origin]) / 2) ** 2
+                * (
+                    sin_half_longitude_difference
+                    * sin_half_longitude_difference
+                )
             )
-            return 2 * asin(min(1.0, a) ** 0.5) * radius
+            return 2 * asin(sqrt(a)) * radius
 
         return self.a_star(
             origin_id=origin_id,
