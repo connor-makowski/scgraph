@@ -187,6 +187,7 @@ REDUCTION_STATES = [
     ("Not Reduced", 0, None),
     ("Pass-Through (Full)", -1, "pass_through"),
     ("Star-Triangle (Full)", -1, "star_triangle"),
+    ("Star-Mesh (Full)", -1, "star_mesh"),
 ]
 # The frozen scenario of the Pareto paths (see the docstring): the network, the
 # metric "hours" (also created by the misc section), the width in degrees of the

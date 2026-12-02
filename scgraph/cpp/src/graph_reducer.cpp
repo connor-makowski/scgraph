@@ -3,13 +3,15 @@
 #include <stdexcept>
 #include "graph_reducer.hpp"
 #include "star_triangle_graph_reducer.hpp"
+#include "star_mesh_graph_reducer.hpp"
 #include "pass_through_graph_reducer.hpp"
 #include "contraction_hierarchies.hpp"
 #include "transit_node_routing.hpp"
 
 namespace {
 
-using MarkNodesFunction = std::vector<uint8_t> (*)(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);
+using MarkNodesFunction = std::vector<uint8_t> (*)(const CsrGraph& graph, const CsrGraph& inverse_graph,
+                                                   int iterations, int max_chain_size);
 
 // The rows of a reduced graph as dictionaries. Of several edges to one kept node, a
 // dictionary keeps the smallest weight.
@@ -27,16 +29,25 @@ std::vector<std::unordered_map<int, double>> rows_to_dictionaries(const CsrGraph
 }
 
 // The function of the reduction rule `reduction_rule`, which marks the nodes to reduce. Throws
-// std::invalid_argument for a count of iterations below -1 or an unknown reduction rule.
-MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& reduction_rule) {
+// std::invalid_argument for a count of iterations below -1, an unknown reduction rule, or a
+// max_chain_size below 1.
+MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& reduction_rule,
+                                           std::optional<int> max_chain_size) {
     if (iterations < -1) {
         throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
+    }
+    if (max_chain_size.has_value() && *max_chain_size < 1) {
+        throw std::invalid_argument("max_chain_size must be 1 or more, not " + std::to_string(*max_chain_size));
     }
     if (reduction_rule == "star_triangle") {
         return mark_star_triangle_nodes;
     }
+    if (reduction_rule == "star_mesh") {
+        return mark_star_mesh_nodes;
+    }
     if (reduction_rule != "pass_through") {
-        throw std::invalid_argument("reduction_rule must be 'star_triangle' or 'pass_through', not '" + reduction_rule + "'");
+        throw std::invalid_argument("reduction_rule must be 'star_triangle', 'star_mesh' or 'pass_through', not '" +
+                                    reduction_rule + "'");
     }
     return mark_pass_through_nodes;
 }
@@ -80,18 +91,19 @@ void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int me
     reduction_ = std::move(reduction);
 }
 
-std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std::string& reduction_rule) {
-    const MarkNodesFunction mark_nodes = find_mark_nodes_function(iterations, reduction_rule);
+std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std::string& reduction_rule,
+                                                      std::optional<int> max_chain_size) {
+    const MarkNodesFunction mark_nodes = find_mark_nodes_function(iterations, reduction_rule, max_chain_size);
     this->ensure_inverse_graph();
-    return mark_nodes(this->graph(), inverse_graph, iterations);
+    return mark_nodes(this->graph(), inverse_graph, iterations, max_chain_size.value_or(-1));
 }
 
-void GraphReducer::reduce(int iterations, const std::string& reduction_rule) {
+void GraphReducer::reduce(int iterations, const std::string& reduction_rule, std::optional<int> max_chain_size) {
     // The arguments are checked before the graph drops its reduction
-    find_mark_nodes_function(iterations, reduction_rule);
+    find_mark_nodes_function(iterations, reduction_rule, max_chain_size);
     this->reset_cache();
     if (iterations != 0) {
-        reduce_with(build_reduction_from_marks(mark_reduced_nodes(iterations, reduction_rule)), 0);
+        reduce_with(build_reduction_from_marks(mark_reduced_nodes(iterations, reduction_rule, max_chain_size)), 0);
     }
 }
 

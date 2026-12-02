@@ -256,3 +256,73 @@ def test_geograph_reduce_method():
         assert (
             getattr(geo.get_graph_object(), "reduced_graph", None) is not None
         )
+
+
+def test_load_geograph_forwards_reduction_rule_and_max_chain_size(
+    marnet, tmp_path
+):
+    scgraph_path = tmp_path / "marnet.scgraph"
+    marnet.save_as_scgraph(scgraph_path)
+    geo = GeoGraph.load_from_scgraph(
+        scgraph_path,
+        reduction_rule="star_mesh",
+        max_chain_size=10,
+    )
+    g = geo.get_graph_object()
+    chain_sizes = {}
+    for chain_id in g.reduced_node_chain_ids:
+        if chain_id is not None:
+            chain_sizes[chain_id] = chain_sizes.get(chain_id, 0) + 1
+    assert max(chain_sizes.values()) <= 10
+
+
+def test_load_from_scgraph_lazy_forwards_reduction_rule_and_max_chain_size(
+    marnet, tmp_path
+):
+    scgraph_path = tmp_path / "marnet.scgraph"
+    marnet.save_as_scgraph(scgraph_path)
+    lazy_geo = GeoGraph.load_from_scgraph(
+        scgraph_path,
+        lazy=True,
+        reduction_rule="star_mesh",
+        max_chain_size=8,
+    )
+    g = lazy_geo.get_graph_object()
+    chain_sizes = {}
+    for chain_id in g.reduced_node_chain_ids:
+        if chain_id is not None:
+            chain_sizes[chain_id] = chain_sizes.get(chain_id, 0) + 1
+    assert max(chain_sizes.values()) <= 8
+
+
+def test_load_from_graphjson_forwards_reduction_rule_and_max_chain_size(
+    marnet, tmp_path
+):
+    json_path = tmp_path / "marnet.graphjson"
+    marnet.save_as_graphjson(json_path)
+    geo = GeoGraph.load_from_graphjson(
+        json_path,
+        reduction_rule="star_mesh",
+        max_chain_size=10,
+    )
+    g = geo.get_graph_object()
+    chain_sizes = {}
+    for chain_id in g.reduced_node_chain_ids:
+        if chain_id is not None:
+            chain_sizes[chain_id] = chain_sizes.get(chain_id, 0) + 1
+    assert max(chain_sizes.values()) <= 10
+
+
+def test_load_from_osmnx_forwards_reduction_rule_and_max_chain_size():
+    mock_g = MockOSMNxGraph()
+    geo = GeoGraph.load_from_osmnx_graph(
+        mock_g,
+        reduction_rule="star_mesh",
+        max_chain_size=1,
+    )
+    g = geo.get_graph_object()
+    chain_sizes = {}
+    for chain_id in g.reduced_node_chain_ids:
+        if chain_id is not None:
+            chain_sizes[chain_id] = chain_sizes.get(chain_id, 0) + 1
+    assert max(chain_sizes.values(), default=0) <= 1

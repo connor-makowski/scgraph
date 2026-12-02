@@ -1,9 +1,12 @@
 #include <set>
 #include "pass_through_graph_reducer.hpp"
+#include "reduction_sets.hpp"
 
-std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations) {
+std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
+                                             int max_chain_size) {
     size_t n = graph.size();
     std::vector<uint8_t> is_reduced(n, false);
+    ChainSizeTracker chain_tracker(static_cast<int>(n), max_chain_size);
 
     int current_iter = 0;
     // Nodes to examine in later passes (never read with one pass)
@@ -28,7 +31,8 @@ std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGra
                 }
 
                 if (outflows_len == 1) {
-                    if (inflows_len >= 1) {
+                    if (inflows_len >= 1 &&
+                        chain_tracker.try_reduce(static_cast<int>(u), graph, inverse_graph, is_reduced)) {
                         is_reduced[u] = true;
                         newly_reduced_count++;
                     }
@@ -50,7 +54,8 @@ std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGra
                                 }
                             }
                         }
-                        if (subset) {
+                        if (subset &&
+                            chain_tracker.try_reduce(static_cast<int>(u), graph, inverse_graph, is_reduced)) {
                             is_reduced[u] = true;
                             newly_reduced_count++;
                         }
@@ -138,7 +143,8 @@ std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGra
                 size_t inflows_len = inflows.size();
 
                 if (outflows_len == 1) {
-                    if (inflows_len >= 1) {
+                    if (inflows_len >= 1 &&
+                        chain_tracker.try_reduce(static_cast<int>(u), graph, inverse_graph, is_reduced)) {
                         is_reduced[u] = true;
                         newly_reduced_count++;
                     }
@@ -151,7 +157,8 @@ std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGra
                                 break;
                             }
                         }
-                        if (subset) {
+                        if (subset &&
+                            chain_tracker.try_reduce(static_cast<int>(u), graph, inverse_graph, is_reduced)) {
                             is_reduced[u] = true;
                             newly_reduced_count++;
                         }

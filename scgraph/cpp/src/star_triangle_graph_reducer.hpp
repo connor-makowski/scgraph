@@ -87,5 +87,7 @@
 //
 // Returns one mark for each node, as a byte: 1 for a node that the reduction rule marks.
 // `inverse_graph` holds the edges of `graph` reversed. `iterations` is the largest count
-// of passes, 1 or more, or -1 to run passes until one marks no node.
-std::vector<uint8_t> mark_star_triangle_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);
+// of passes, 1 or more, or -1 to run passes until one marks no node. `max_chain_size` is
+// the largest node count of one chain, 1 or more, or -1 for no limit.
+std::vector<uint8_t> mark_star_triangle_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
+                                              int max_chain_size = -1);

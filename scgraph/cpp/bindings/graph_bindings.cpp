@@ -419,12 +419,30 @@ NB_MODULE(cpp, m) {
             }
             return nb::cast(self.get_inverse_graph());
         }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else inverse_graph")
-        .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_triangle",
-             "Reduce the graph: hide the nodes that the reduction rule marks (\"star_triangle\" or \"pass_through\")")
-        .def("_mark_reduced_nodes", [](Graph& self, int iterations, const std::string& reduction_rule) {
-            const std::vector<uint8_t> node_is_reduced = self.mark_reduced_nodes(iterations, reduction_rule);
+        .def("reduce", [](Graph& self, int iterations, const std::string& reduction_rule, const nb::object& max_chain_size) {
+            std::optional<int> chain_limit;
+            if (!max_chain_size.is_none()) {
+                if (PyBool_Check(max_chain_size.ptr()) || !PyLong_Check(max_chain_size.ptr())) {
+                    throw nb::type_error("max_chain_size must be an int or None");
+                }
+                chain_limit = nb::cast<int>(max_chain_size);
+            }
+            self.reduce(iterations, reduction_rule, chain_limit);
+        }, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_triangle",
+             nb::arg("max_chain_size") = nb::none(),
+             "Reduce the graph: hide the nodes that the reduction rule marks (\"star_triangle\", \"star_mesh\" or \"pass_through\")")
+        .def("_mark_reduced_nodes", [](Graph& self, int iterations, const std::string& reduction_rule,
+                                       const nb::object& max_chain_size) {
+            std::optional<int> chain_limit;
+            if (!max_chain_size.is_none()) {
+                if (PyBool_Check(max_chain_size.ptr()) || !PyLong_Check(max_chain_size.ptr())) {
+                    throw nb::type_error("max_chain_size must be an int or None");
+                }
+                chain_limit = nb::cast<int>(max_chain_size);
+            }
+            const std::vector<uint8_t> node_is_reduced = self.mark_reduced_nodes(iterations, reduction_rule, chain_limit);
             return nb::bytes(node_is_reduced.data(), node_is_reduced.size());
-        }, nb::arg("iterations"), nb::arg("reduction_rule"),
+        }, nb::arg("iterations"), nb::arg("reduction_rule"), nb::arg("max_chain_size") = nb::none(),
              "The marks of the reduction rule, one byte for each node: 1 for a node to reduce. The graph builds no "
              "reduction. GeoGraph calls this method")
         .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced) {

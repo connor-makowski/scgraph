@@ -253,6 +253,35 @@ def test_a_reduction_rule_is_passed_by_keyword(graph_class):
         graph_class(_GRAPH).reduce(-1, "pass_through")
 
 
+def test_max_chain_size_is_passed_by_keyword(graph_class):
+    with pytest.raises(TypeError):
+        graph_class(_GRAPH).reduce(-1, "star_mesh", 10)
+
+
+@pytest.mark.parametrize("max_chain_size", [True, False, 1.5, "10"])
+def test_reduce_refuses_non_int_max_chain_size(graph_class, max_chain_size):
+    with pytest.raises(TypeError):
+        graph_class(_GRAPH).reduce(max_chain_size=max_chain_size)
+
+
+@pytest.mark.parametrize("max_chain_size", [0, -1, -10])
+def test_reduce_refuses_max_chain_size_below_one(graph_class, max_chain_size):
+    with pytest.raises(ValueError, match="max_chain_size"):
+        graph_class(_GRAPH).reduce(max_chain_size=max_chain_size)
+
+
+def test_geograph_reduce_refuses_max_chain_size_below_one(geograph):
+    with pytest.raises(ValueError, match="max_chain_size"):
+        geograph.reduce(max_chain_size=0)
+
+
+def test_loader_refuses_invalid_reduction_options_when_lazy():
+    with pytest.raises(ValueError, match="not 'bogus'"):
+        GeoGraph.load_geograph("marnet", lazy=True, reduction_rule="bogus")
+    with pytest.raises(ValueError, match="max_chain_size"):
+        GeoGraph.load_geograph("marnet", lazy=True, max_chain_size=0)
+
+
 def test_add_coord_edge_names_the_wrong_point(geograph):
     with pytest.raises(ValueError, match="destination node latitude"):
         geograph.add_coord_edge(

@@ -43,11 +43,14 @@ how many nodes a search skips. A pass-through node is a sure choice: a route tha
 it goes on to one node, so the reduced graph has no more edges than the graph.
 """
 
+from scgraph.helpers.chain_sizes import ChainSizeTracker
+
 
 def mark_pass_through_nodes(
     graph: list[dict[int, int | float]],
     inverse_graph: list[dict[int, int | float]],
     iterations: int,
+    max_chain_size: int | None = None,
 ) -> list[bool]:
     """
     Mark the pass-through nodes of a graph.
@@ -58,12 +61,15 @@ def mark_pass_through_nodes(
             their weights.
         iterations: The largest count of passes, 1 or more, or -1 to run passes
             until one marks no new node.
+        max_chain_size: Largest node count of one chain of reduced nodes, 1 or
+            more, or None for no limit.
 
     Returns:
         One mark for each node: True for a node that the reducer hides.
     """
     n = len(graph)
     is_reduced = [False] * n
+    chain_tracker = ChainSizeTracker(n, max_chain_size)
 
     current_iter = 0
     # Nodes to examine in later passes (never read with one pass)
@@ -78,7 +84,9 @@ def mark_pass_through_nodes(
                 out_len = len(out_dict) - (1 if u in out_dict else 0)
                 if out_len == 1:
                     in_len = len(in_dict) - (1 if u in in_dict else 0)
-                    if in_len >= 1:
+                    if in_len >= 1 and chain_tracker.try_reduce(
+                        u, graph, inverse_graph, is_reduced
+                    ):
                         is_reduced[u] = True
                         newly_reduced_count += 1
                 elif out_len == 2:
@@ -86,7 +94,11 @@ def mark_pass_through_nodes(
                     if in_len > 0:
                         outflows = {v for v in out_dict if v != u}
                         inflows = {v for v in in_dict if v != u}
-                        if inflows.issubset(outflows):
+                        if inflows.issubset(
+                            outflows
+                        ) and chain_tracker.try_reduce(
+                            u, graph, inverse_graph, is_reduced
+                        ):
                             is_reduced[u] = True
                             newly_reduced_count += 1
             # Later passes can only change nodes next to a reduced node
@@ -145,12 +157,18 @@ def mark_pass_through_nodes(
                 out_len = len(outflows)
                 in_len = len(inflows)
                 if out_len == 1:
-                    if in_len >= 1:
+                    if in_len >= 1 and chain_tracker.try_reduce(
+                        u, graph, inverse_graph, is_reduced
+                    ):
                         is_reduced[u] = True
                         newly_reduced_count += 1
                 elif out_len == 2:
                     if in_len > 0:
-                        if inflows.issubset(outflows):
+                        if inflows.issubset(
+                            outflows
+                        ) and chain_tracker.try_reduce(
+                            u, graph, inverse_graph, is_reduced
+                        ):
                             is_reduced[u] = True
                             newly_reduced_count += 1
                 if is_reduced[u]:

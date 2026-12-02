@@ -20,6 +20,7 @@ from scgraph.coordinates import (
     get_coordinate_dtype_for_precision,
 )
 from scgraph.geograph_cache import check_save_path
+from scgraph.graph_reducer import _find_mark_nodes_function
 from scgraph.node_modes import build_node_mode_ids, get_default_node_mode_table
 from scgraph.turn_restrictions import has_turn_restrictions
 from scgraph import array_views, network_file
@@ -428,6 +429,8 @@ class GeoGraphIO:
         lazy: bool = False,
         *,
         max_km_between_nodes: float | None = None,
+        reduction_rule: str = "star_triangle",
+        max_chain_size: int | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -488,10 +491,21 @@ class GeoGraphIO:
             - What: With None, every point of a polyline is a node. With a number of km, the nodes are the points where polylines meet or end. A polyline is also cut at the first point where the edge since the previous node reaches this length. The other points become the shape of the edges, whose length is the length of their full polyline
             - Default: None
             - Note: Useful for sources with many points per line, such as rail or road networks, to keep the graph small
+        - `reduction_rule`
+            - Type: str
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - Default: "star_triangle"
+        - `max_chain_size`
+            - Type: int | None
+            - What: Largest node count of one chain of reduced nodes, 1 or more, or None for no limit
+            - Default: None
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         warn_deprecated_parameter("silent", silent)
+        _find_mark_nodes_function(
+            reduce_iterations, reduction_rule, max_chain_size
+        )
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_geojson(
@@ -503,6 +517,8 @@ class GeoGraphIO:
                     reduce_iterations=reduce_iterations,
                     lazy=False,
                     max_km_between_nodes=max_km_between_nodes,
+                    reduction_rule=reduction_rule,
+                    max_chain_size=max_chain_size,
                 )
             )
         if max_km_between_nodes is not None:
@@ -531,7 +547,12 @@ class GeoGraphIO:
                 intermediate_nodes=shapes if load_intermediate_nodes else None,
                 coordinate_dtype=get_coordinate_dtype_for_precision(precision),
             )
-            geograph.reduce(reduce_iterations, lazy=True)
+            geograph.reduce(
+                reduce_iterations,
+                reduction_rule=reduction_rule,
+                max_chain_size=max_chain_size,
+                lazy=True,
+            )
             return geograph
         data = parse_geojson(
             filename_in=filename,
@@ -548,7 +569,12 @@ class GeoGraphIO:
                 coordinate_dtype=get_coordinate_dtype_for_precision(precision),
             )
         )
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.reduce(
+            reduce_iterations,
+            reduction_rule=reduction_rule,
+            max_chain_size=max_chain_size,
+            lazy=True,
+        )
         return geograph
 
     @staticmethod
@@ -564,6 +590,8 @@ class GeoGraphIO:
         reduce_iterations: int = -1,
         lazy: bool = False,
         load_turn_restrictions: bool = True,
+        reduction_rule: str = "star_triangle",
+        max_chain_size: int | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -644,6 +672,14 @@ class GeoGraphIO:
             - Default: True
             - Note: Some junctions then have more than one node, with the same point and the same external id (`scgraph/turn_restrictions.py`)
             - Note: The turn restrictions are read in one more pass over the file
+        - `reduction_rule`
+            - Type: str
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - Default: "star_triangle"
+        - `max_chain_size`
+            - Type: int | None
+            - What: Largest node count of one chain of reduced nodes, 1 or more, or None for no limit
+            - Default: None
 
         Raises:
 
@@ -676,6 +712,9 @@ class GeoGraphIO:
             class_names, edge_mode = resolve_classes(classes)
             if classes is not None:
                 classes = class_names
+        _find_mark_nodes_function(
+            reduce_iterations, reduction_rule, max_chain_size
+        )
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osm(
@@ -689,6 +728,8 @@ class GeoGraphIO:
                     reduce_iterations=reduce_iterations,
                     lazy=False,
                     load_turn_restrictions=load_turn_restrictions,
+                    reduction_rule=reduction_rule,
+                    max_chain_size=max_chain_size,
                 )
             )
         from scgraph import network_assembly
@@ -789,7 +830,12 @@ class GeoGraphIO:
                 else None
             ),
         )
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.reduce(
+            reduce_iterations,
+            reduction_rule=reduction_rule,
+            max_chain_size=max_chain_size,
+            lazy=True,
+        )
         return geograph
 
     @staticmethod
@@ -797,6 +843,9 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         reduce_iterations: int = -1,
         lazy: bool = False,
+        *,
+        reduction_rule: str = "star_triangle",
+        max_chain_size: int | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -824,6 +873,14 @@ class GeoGraphIO:
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
             - Default: False
+        - `reduction_rule`
+            - Type: str
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - Default: "star_triangle"
+        - `max_chain_size`
+            - Type: int | None
+            - What: Largest node count of one chain of reduced nodes, 1 or more, or None for no limit
+            - Default: None
 
         Returns:
 
@@ -831,12 +888,17 @@ class GeoGraphIO:
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
+        _find_mark_nodes_function(
+            reduce_iterations, reduction_rule, max_chain_size
+        )
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_graphjson(
                     filename=filename,
                     reduce_iterations=reduce_iterations,
                     lazy=False,
+                    reduction_rule=reduction_rule,
+                    max_chain_size=max_chain_size,
                 )
             )
         filename = os.fspath(filename)
@@ -861,7 +923,12 @@ class GeoGraphIO:
             # Files saved by scgraph 3.0 to 3.6 repeat each edge's two nodes in its shape
             _keep_interior_points(data["intermediate_nodes"], data["nodes"])
         geograph = GeoGraph(**data)
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.reduce(
+            reduce_iterations,
+            reduction_rule=reduction_rule,
+            max_chain_size=max_chain_size,
+            lazy=True,
+        )
         return geograph
 
     @staticmethod
@@ -893,6 +960,8 @@ class GeoGraphIO:
         lazy: bool = False,
         *,
         node_modes: list[str] | None = None,
+        reduction_rule: str = "star_triangle",
+        max_chain_size: int | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -932,10 +1001,21 @@ class GeoGraphIO:
             - What: The names of the node modes to load (see `node_modes`): only their nodes and the edges between them, in the order of the file; the file's metadata (sources, attribution, as `scgraph_info` gives it) stays the whole file's
             - Note: The attributes `node_modes` and `node_mode_table` of the loaded geograph describe every node mode of the file, whatever this parameter keeps, because `node_mode_ids` are positions in them
             - Default: None (every node mode)
+        - `reduction_rule`
+            - Type: str
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - Default: "star_triangle"
+        - `max_chain_size`
+            - Type: int | None
+            - What: Largest node count of one chain of reduced nodes, 1 or more, or None for no limit
+            - Default: None
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         check_is_not_string(node_modes, "node_modes")
+        _find_mark_nodes_function(
+            reduce_iterations, reduction_rule, max_chain_size
+        )
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_scgraph(
@@ -943,6 +1023,8 @@ class GeoGraphIO:
                     reduce_iterations=reduce_iterations,
                     lazy=False,
                     node_modes=node_modes,
+                    reduction_rule=reduction_rule,
+                    max_chain_size=max_chain_size,
                 )
             )
         filename = os.fspath(filename)
@@ -1037,7 +1119,12 @@ class GeoGraphIO:
         }
         geograph.scgraph_file = filename
         geograph._length_description = metadata["metrics"][0].get("description")
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.reduce(
+            reduce_iterations,
+            reduction_rule=reduction_rule,
+            max_chain_size=max_chain_size,
+            lazy=True,
+        )
         # Every route snaps its points (node ids depend on how the file was sorted): the
         # index is built now, not at the first query (an empty network has none)
         if len(geograph.nodes):
@@ -1058,6 +1145,9 @@ class GeoGraphIO:
         silent: bool | None = None,
         reduce_iterations: int = -1,
         lazy: bool = False,
+        *,
+        reduction_rule: str = "star_triangle",
+        max_chain_size: int | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -1125,11 +1215,22 @@ class GeoGraphIO:
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
             - Default: False
+        - `reduction_rule`
+            - Type: str
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - Default: "star_triangle"
+        - `max_chain_size`
+            - Type: int | None
+            - What: Largest node count of one chain of reduced nodes, 1 or more, or None for no limit
+            - Default: None
 
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         warn_deprecated_parameter("silent", silent)
+        _find_mark_nodes_function(
+            reduce_iterations, reduction_rule, max_chain_size
+        )
         if weight_key not in ("length", "travel_time"):
             raise ValueError(
                 f"weight_key must be 'length' or 'travel_time': got {weight_key!r}"
@@ -1145,6 +1246,8 @@ class GeoGraphIO:
                     load_intermediate_nodes=load_intermediate_nodes,
                     reduce_iterations=reduce_iterations,
                     lazy=False,
+                    reduction_rule=reduction_rule,
+                    max_chain_size=max_chain_size,
                 )
             )
         located = {
@@ -1277,7 +1380,12 @@ class GeoGraphIO:
         # The list of dicts itself, as for a geograph built from a list
         geograph.graph = graph
         geograph.default_metric = weight_key
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.reduce(
+            reduce_iterations,
+            reduction_rule=reduction_rule,
+            max_chain_size=max_chain_size,
+            lazy=True,
+        )
         return geograph
 
     # Misc IO Methods

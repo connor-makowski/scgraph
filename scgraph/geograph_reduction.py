@@ -131,7 +131,7 @@ class GeoGraphReduction:
 
     # The four attributes that the module docstring describes, with their
     # values before the first `reduce()`
-    _reduce_arguments: tuple[int, str] | None = None
+    _reduce_arguments: tuple[int, str, int | None] | None = None
     _reduction: "GraphReduction | None" = None
     _reduction_metrics: Sequence[Metric] = ()
     _kept_node_graph: tuple | None = None
@@ -141,6 +141,7 @@ class GeoGraphReduction:
         iterations: int = -1,
         *,
         reduction_rule: str = "star_triangle",
+        max_chain_size: int | None = None,
         lazy: bool = False,
     ) -> None:
         """
@@ -165,8 +166,12 @@ class GeoGraphReduction:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide: `"star_triangle"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes both. Route lengths are the same with both, up to rounding in their last digits.
+            - What: The reduction rule that marks the nodes to hide: `"star_triangle"`, `"star_mesh"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes all three. Route lengths are the same with every rule, up to rounding in their last digits.
             - Default: "star_triangle"
+        - `max_chain_size`:
+            - Type: int | None
+            - What: Largest node count of one chain of reduced nodes, 1 or more, or None for no limit.
+            - Default: None
         - `lazy`:
             - Type: bool
             - What: If True, the first query that needs the reduction builds it, as the loaders do. If False, the call builds it now.
@@ -178,13 +183,15 @@ class GeoGraphReduction:
 
         Raises:
 
-        - `TypeError`: `iterations` is not an integer, or `reduction_rule` is not a string
+        - `TypeError`: `iterations` is not an integer, `reduction_rule` is not a string, or `max_chain_size` is not an integer or None
         - `ValueError`: An argument is wrong (see `Graph.reduce`). A length is negative and the geograph has other metrics, unless `lazy=True`
         """
         # The function of the reduction rule raises the errors of
         # `Graph.reduce` for a wrong argument
-        _find_mark_nodes_function(iterations, reduction_rule)
-        reduce_arguments = (iterations, reduction_rule) if iterations else None
+        _find_mark_nodes_function(iterations, reduction_rule, max_chain_size)
+        reduce_arguments = (
+            (iterations, reduction_rule, max_chain_size) if iterations else None
+        )
         if (
             reduce_arguments != self._reduce_arguments
             or self.graph_object._reduction is not self._reduction
@@ -273,12 +280,14 @@ class GeoGraphReduction:
         # step is logged at INFO: every loader reduces its network by default,
         # so the first query after a load pays this build.
         if node_is_reduced is None:
-            iterations, reduction_rule = self._reduce_arguments
+            iterations, reduction_rule, max_chain_size = self._reduce_arguments
             step = "reduce the graph"
             values = {
                 "iterations": iterations,
                 "reduction_rule": reduction_rule,
             }
+            if max_chain_size is not None:
+                values["max_chain_size"] = max_chain_size
         else:
             step = "build the reduction again"
             values = {}

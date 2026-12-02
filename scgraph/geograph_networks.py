@@ -49,6 +49,7 @@ from scgraph.geograph_cache import (
 from scgraph import built_in_geographs
 from scgraph import network_release as pinned_network_release
 from scgraph.files import is_offline
+from scgraph.graph_reducer import _find_mark_nodes_function
 from scgraph.utils import check_is_not_string, resolve_cache_dir
 from scgraph.step_logs import log_step
 
@@ -200,6 +201,8 @@ def _load_network(
     content_sha256: str | None,
     node_modes: list[str] | None,
     load_intermediate_nodes: bool,
+    reduction_rule: str = "star_triangle",
+    max_chain_size: int | None = None,
 ) -> "GeoGraph":
     """Load the network of `GeoGraph.load_geograph` now. The arguments are those of
     that method."""
@@ -228,6 +231,8 @@ def _load_network(
             str(released_file),
             reduce_iterations=reduce_iterations,
             node_modes=node_modes,
+            reduction_rule=reduction_rule,
+            max_chain_size=max_chain_size,
         )
     if (
         network_release,
@@ -257,6 +262,8 @@ def _load_network(
                 str(converted),
                 reduce_iterations=reduce_iterations,
                 lazy=False,
+                reduction_rule=reduction_rule,
+                max_chain_size=max_chain_size,
             )
         except ValueError:  # damaged, or another format: converted again
             pass
@@ -299,13 +306,22 @@ def _load_network(
         # A cache that can't be written: the .graphjson is read at every load, its
         # nodes ordered as the file would have them
         geograph = renumber_in_hilbert_order(geograph)
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.reduce(
+            reduce_iterations,
+            reduction_rule=reduction_rule,
+            max_chain_size=max_chain_size,
+            lazy=True,
+        )
         if len(geograph.nodes):  # as load_from_scgraph
             geograph.snap_index  # noqa: B018 (reading it builds the index)
         return geograph
     del geograph  # one copy of the network in memory at a time
     return GeoGraph.load_from_scgraph(
-        str(converted), reduce_iterations=reduce_iterations, lazy=False
+        str(converted),
+        reduce_iterations=reduce_iterations,
+        lazy=False,
+        reduction_rule=reduction_rule,
+        max_chain_size=max_chain_size,
     )
 
 
@@ -323,6 +339,8 @@ class GeoGraphNetworks:
         content_sha256: str | None = None,
         node_modes: list[str] | None = None,
         load_intermediate_nodes: bool = True,
+        reduction_rule: str = "star_triangle",
+        max_chain_size: int | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -387,6 +405,14 @@ class GeoGraphNetworks:
             - Type: bool
             - What: Whether to load the shapes of the edges. The shape of an edge is the list of points that draw it on a map between its two nodes. False downloads a file of about half the size. The route lengths are the same, and a `coordinate_path` then goes in a straight line from node to node.
             - Default: True
+        - `reduction_rule`
+            - Type: str
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - Default: "star_triangle"
+        - `max_chain_size`
+            - Type: int | None
+            - What: Largest node count of one chain of reduced nodes, 1 or more, or None for no limit
+            - Default: None
 
         Raises:
 
@@ -400,6 +426,9 @@ class GeoGraphNetworks:
         from scgraph.geograph import LazyGeoGraph
 
         check_is_not_string(node_modes, "node_modes")
+        _find_mark_nodes_function(
+            reduce_iterations, reduction_rule, max_chain_size
+        )
         # The warnings come from this call, also for a lazy load that reads the network
         # later.
         built_in_geographs.warn_deprecated_load(name, geograph_url)
@@ -414,6 +443,8 @@ class GeoGraphNetworks:
             content_sha256,
             node_modes,
             load_intermediate_nodes,
+            reduction_rule,
+            max_chain_size,
         )
         return LazyGeoGraph(load_now) if lazy else load_now()
 
@@ -721,6 +752,8 @@ class GeoGraphNetworks:
         local_files_only: bool | None = None,
         node_modes: list[str] | None = None,
         run_validation_cases: bool = False,
+        reduction_rule: str = "star_triangle",
+        max_chain_size: int | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -790,6 +823,14 @@ class GeoGraphNetworks:
             - Type: bool
             - What: Whether to check the built network against the validation cases of its pipeline; a network that fails is not kept in the cache, and a RuntimeError names the failed cases; a network that the cache already holds is checked as it is, and stays
             - Default: False
+        - `reduction_rule`
+            - Type: str
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - Default: "star_triangle"
+        - `max_chain_size`
+            - Type: int | None
+            - What: Largest node count of one chain of reduced nodes, 1 or more, or None for no limit
+            - Default: None
 
         Returns:
 
@@ -808,6 +849,9 @@ class GeoGraphNetworks:
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         check_is_not_string(node_modes, "node_modes")
+        _find_mark_nodes_function(
+            reduce_iterations, reduction_rule, max_chain_size
+        )
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.build_geograph(
@@ -823,6 +867,8 @@ class GeoGraphNetworks:
                     local_files_only=local_files_only,
                     node_modes=node_modes,
                     run_validation_cases=run_validation_cases,
+                    reduction_rule=reduction_rule,
+                    max_chain_size=max_chain_size,
                 )
             )
         from scgraph.pipelines.network_builder import build_network_file
@@ -841,6 +887,8 @@ class GeoGraphNetworks:
             ),
             reduce_iterations=reduce_iterations,
             node_modes=node_modes,
+            reduction_rule=reduction_rule,
+            max_chain_size=max_chain_size,
         )
 
     @staticmethod

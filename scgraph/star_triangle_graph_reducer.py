@@ -19,11 +19,14 @@ and reads its rows of `graph` and `inverse_graph` before that. So the run does n
 copy the rows of a node whose neighbors all stay.
 """
 
+from scgraph.helpers.chain_sizes import ChainSizeTracker
+
 
 def mark_star_triangle_nodes(
     graph: list[dict[int, int | float]],
     inverse_graph: list[dict[int, int | float]],
     iterations: int,
+    max_chain_size: int | None = None,
 ) -> list[bool]:
     """
     Mark the nodes that the star-triangle reduction rule reduces.
@@ -34,6 +37,8 @@ def mark_star_triangle_nodes(
             their weights.
         iterations: The largest count of passes, 1 or more, or -1 to run passes
             until one marks no node.
+        max_chain_size: Largest node count of one chain of reduced nodes, 1 or
+            more, or None for no limit.
 
     Returns:
         One mark for each node: True for a reduced node.
@@ -43,6 +48,7 @@ def mark_star_triangle_nodes(
     # None until a neighbor of the node is reduced
     in_sets: list[set[int] | None] = [None] * node_count
     out_sets: list[set[int] | None] = [None] * node_count
+    chain_tracker = ChainSizeTracker(node_count, max_chain_size)
     is_dirty = bytearray(b"\x01") * node_count
 
     pass_count = 0
@@ -71,7 +77,11 @@ def mark_star_triangle_nodes(
                     in_ids.discard(node_id)
                     out_ids = set(out_row)
                     out_ids.discard(node_id)
-                if pair_count - len(in_ids & out_ids) <= removed:
+                if pair_count - len(
+                    in_ids & out_ids
+                ) <= removed and chain_tracker.try_reduce(
+                    node_id, graph, inverse_graph, is_reduced
+                ):
                     is_reduced[node_id] = True
                     marked_count += 1
                     in_sets[node_id] = out_sets[node_id] = None

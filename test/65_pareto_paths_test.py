@@ -39,8 +39,13 @@ DESTINATION = {"latitude": 1, "longitude": 1}  # the point of node 3
 # of the kept node 0.
 REDUCTIONS = pytest.mark.parametrize(
     "iterations, reduction_rule",
-    [(0, "star_triangle"), (-1, "star_triangle"), (-1, "pass_through")],
-    ids=["not reduced", "star triangle", "pass through"],
+    [
+        (0, "star_triangle"),
+        (-1, "star_triangle"),
+        (-1, "star_mesh"),
+        (-1, "pass_through"),
+    ],
+    ids=["not reduced", "star triangle", "star mesh", "pass through"],
 )
 
 

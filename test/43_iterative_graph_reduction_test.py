@@ -170,3 +170,89 @@ def test_star_triangle_reduces_a_node_that_adds_no_more_edges_than_it_removes(
     assert [
         node_id for node_id in range(7) if graph.is_reduced[node_id]
     ] == reduced_ids
+
+
+# Node 0 has four neighbors {1, 2, 3, 4} (8 directed edges removed). Pairs 1-2
+# and 3-4 already have edges both ways (4 directed edges), so only 12 - 4 = 8
+# directed edges are missing. star_triangle keeps node 0 (12 > 8), while
+# star_mesh reduces node 0 (8 <= 8). Hubs 5 and 6 keep nodes 1..4 at degree 5+
+# without enough edges among their neighbors to be reduced.
+def _degree_four_with_two_neighbor_edges():
+    return [
+        {1: 1, 2: 1, 3: 1, 4: 1},
+        {0: 1, 2: 1, 5: 1, 6: 1, 7: 1},
+        {0: 1, 1: 1, 5: 1, 6: 1, 8: 1},
+        {0: 1, 4: 1, 5: 1, 7: 1, 8: 1},
+        {0: 1, 3: 1, 6: 1, 7: 1, 8: 1},
+        {1: 1, 2: 1, 3: 1, 9: 1, 10: 1},
+        {1: 1, 2: 1, 4: 1, 9: 1, 10: 1},
+        {1: 1, 3: 1, 4: 1, 9: 1, 10: 1},
+        {2: 1, 3: 1, 4: 1, 9: 1, 10: 1},
+        {5: 1, 6: 1, 7: 1, 8: 1, 10: 1},
+        {5: 1, 6: 1, 7: 1, 8: 1, 9: 1},
+    ]
+
+
+def test_star_mesh_reduces_degree_four_node_when_missing_edges_fit(graph_class):
+    star_triangle_graph = graph_class(_degree_four_with_two_neighbor_edges())
+    star_triangle_graph.reduce(1, reduction_rule="star_triangle")
+    assert star_triangle_graph.is_reduced[0] is False
+
+    star_mesh_graph = graph_class(_degree_four_with_two_neighbor_edges())
+    star_mesh_graph.reduce(1, reduction_rule="star_mesh")
+    assert star_mesh_graph.is_reduced[0] is True
+
+
+# A degree-4 node whose neighbors have no edges between them needs 12 new edges
+# for 8 removed, so star_mesh keeps it.
+def test_star_mesh_keeps_degree_four_node_when_missing_edges_exceed_removed(
+    graph_class,
+):
+    # Node 0 joins {1, 2, 3, 4} with no edges between {1, 2, 3, 4}.
+    # Nodes 1..4 each also join four separate hubs so none of them is reduced.
+    adj = [{} for _ in range(9)]
+    for neighbor in (1, 2, 3, 4):
+        adj[0][neighbor] = 1
+        adj[neighbor][0] = 1
+        for hub in (5, 6, 7, 8):
+            adj[neighbor][hub] = 1
+            adj[hub][neighbor] = 1
+    graph = graph_class(adj)
+    graph.reduce(1, reduction_rule="star_mesh")
+    assert graph.is_reduced[0] is False
+
+
+# The missing-edge pair check stops at degree 16: a complete graph of 18 nodes
+# (each node has 17 in-neighbors and 17 out-neighbors) keeps every node.
+def test_star_mesh_keeps_clique_above_degree_16(graph_class):
+    clique = [{v: 1 for v in range(18) if v != u} for u in range(18)]
+    graph = graph_class(clique)
+    graph.reduce(-1, reduction_rule="star_mesh")
+    assert not any(graph.is_reduced)
+
+
+@pytest.mark.parametrize(
+    "reduction_rule", ["star_triangle", "star_mesh", "pass_through"]
+)
+def test_max_chain_size_caps_every_chain(graph_class, reduction_rule):
+    # A line of 12 nodes (0-1-...-11) joined at both ends to a 5-node core
+    adj = [{v: 1 for v in range(5) if v != u} for u in range(5)]
+    for _ in range(10):
+        adj.append({})
+    # Link 0 - 5 - 6 - ... - 14 - 1
+    line = [0, *range(5, 15), 1]
+    for u, v in zip(line, line[1:]):
+        adj[u][v] = 1
+        adj[v][u] = 1
+    graph = graph_class(adj)
+
+    graph.reduce(reduction_rule=reduction_rule, max_chain_size=3)
+
+    chain_sizes = {}
+    for chain_id in graph.reduced_node_chain_ids:
+        if chain_id is not None:
+            chain_sizes[chain_id] = chain_sizes.get(chain_id, 0) + 1
+    assert chain_sizes
+    assert max(chain_sizes.values()) <= 3
+    # Node 9 sits five hops from node 0 along 0-5-6-7-8-9 (and six hops via 0-1-14-..-9)
+    assert graph.bidirectional_dijkstra(0, 9)["length"] == 5.0

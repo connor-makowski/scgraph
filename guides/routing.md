@@ -180,14 +180,15 @@ Call `reduce()` yourself on a geograph that you create with `GeoGraph(...)`: it 
 
 `reduce()` repeats its passes until a pass reduces nothing. Pass `iterations=1` for a single pass. One reduction serves every metric of the geograph, and the first query that needs it builds it. `reduce()` builds the reduction at the call, for example at the start of a server. Pass `lazy=True` to build it at the first query instead, as the loaders do. For a loaded network, create your metrics before the first query. After `reduce()`, a metric that you create makes the next query build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
 
-A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` chooses it:
+A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` chooses it, and `max_chain_size` limits the node count of each chain of reduced nodes:
 
 | `reduction_rule` | The nodes that it hides |
 |---|---|
 | `"star_triangle"`, the default | A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference |
+| `"star_mesh"` | A node whose missing edges between neighbors (those not already in the graph) are not more than its own edges, checking missing edges up to degree 16. Usually hides more nodes than `"star_triangle"` without increasing the kept edge count |
 | `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. This is the reduction rule of release 3.6 |
 
-The default reduction rule usually hides more nodes. Route lengths are the same with both reduction rules, and without a reduction, up to rounding in their last digits. A reduced graph adds the weights of a route in another order. So compare two lengths with a tolerance, for example with `math.isclose`, and not with `==` or `>`.
+Every `GeoGraph` loader also accepts `reduction_rule` and `max_chain_size` as keyword arguments. Route lengths are the same with every reduction rule, and without a reduction, up to rounding in their last digits. A reduced graph adds the weights of a route in another order. So compare two lengths with a tolerance, for example with `math.isclose`, and not with `==` or `>`.
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#4-graph-reduction) explains the reduction.
 
