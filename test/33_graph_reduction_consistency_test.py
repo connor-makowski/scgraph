@@ -495,6 +495,8 @@ def _list_reduced_graphs(
         "bidirectional_buckets",
         "dijkstra_negative",
         "a_star",
+        "alt",
+        "bidirectional_alt",
         "bellman_ford",
         "bmssp",
         "cached_shortest_path",

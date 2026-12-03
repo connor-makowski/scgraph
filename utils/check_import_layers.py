@@ -44,6 +44,7 @@ LAYERS = {
     "graph": 2,
     "contraction_hierarchies": 2,
     "transit_node_routing": 2,
+    "alt_landmarks": 2,
     "grid": 2,
     "metrics": 3,
     "node_snapping": 3,

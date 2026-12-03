@@ -734,7 +734,24 @@ NB_MODULE(cpp, m) {
         .def("tnr", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.tnr(origin_id, destination_id, length_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
-           "Get shortest path using Transit Node Routing");
+           "Get shortest path using Transit Node Routing")
+
+        // ALT Landmarks
+        .def("create_alt_landmarks", [](Graph& self, const nb::object& num_landmarks) {
+            if (PyBool_Check(num_landmarks.ptr()) || !PyLong_Check(num_landmarks.ptr())) {
+                throw nb::type_error("num_landmarks must be an int");
+            }
+            return self.create_alt_landmarks(nb::cast<int>(num_landmarks));
+        }, nb::arg("num_landmarks") = 16,
+           "Precompute ALT landmark distance tables on the searched graph and return the landmark node ids")
+        .def("alt", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) -> nb::dict {
+            return graph_result_to_dict(self.alt(origin_id, destination_id));
+        }, nb::arg("origin_id"), nb::arg("destination_id"),
+           "Get shortest path using unidirectional ALT (A*, Landmarks, and Triangle inequality)")
+        .def("bidirectional_alt", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) -> nb::dict {
+            return graph_result_to_dict(self.bidirectional_alt(origin_id, destination_id));
+        }, nb::arg("origin_id"), nb::arg("destination_id"),
+           "Get shortest path using bidirectional ALT with Goldberg-Harrelson average potentials");
 
     // CHGraph class
     nb::class_<CHGraph>(m, "CHGraph")

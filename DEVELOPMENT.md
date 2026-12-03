@@ -32,7 +32,7 @@ scgraph/
   geograph_io.py, geograph_networks.py, geograph_modifiers.py, geograph_edges.py, geograph_metrics.py, geograph_reduction.py, geograph_routing.py  # Internal: the mixins of GeoGraph: load and save of files; load, build, list and clear of the networks of scgraph, and the files of the released networks in the cache; edits; edges and their classes; metrics; the reduction that the graph of each metric reads; queries and legs
   edge_classes.py, metrics.py    # Internal: the class of each edge; the record of a metric and how its weights are computed
   node_snapping.py               # The snapping indexes of a GeoGraph (every node, each node mode), the index that a query point snaps with, and the nodes that it joins. Public: OrderedSnapIndex and NodeOrderError of the build
-  contraction_hierarchies.py, transit_node_routing.py  # CHGraph — CH preprocessing and queries; TNRGraph — Transit Node Routing (extends CHGraph)
+  contraction_hierarchies.py, transit_node_routing.py, alt_landmarks.py  # CHGraph — CH preprocessing and queries; TNRGraph — Transit Node Routing (extends CHGraph); AltLandmarks — ALT landmark tables and unidirectional/bidirectional searches
   grid.py                        # GridGraph — 2D grid pathfinding
   network_file.py                # Reading and writing .scgraph network files (stdlib)
   network_release.py             # The network release that this version of scgraph loads (written by utils/pin_network_release.py)
@@ -56,7 +56,7 @@ scgraph/
     hilbert.py, snap_index.py    # Hilbert-curve order of nodes; snapping index, pure-Python version of cpp/src/snap_index.cpp
     edge_selection.py, metric_weights.py, reversed_shapes.py, pareto_paths.py, graph_reduction.py, kept_node_graph.py  # Pure-Python versions of cpp/src/edge_selection.cpp (nodes and edges of some node modes of a file), cpp/src/metric_weights.cpp (weights of a metric from weights per km or as a sum), cpp/src/reversed_shapes.hpp (the shape of a two-way road stored once in a file), cpp/src/pareto_paths.cpp (every Pareto path between two points, for several metrics), cpp/src/graph_reduction.cpp (the reduction of a graph for one metric or more, which a Graph reads after reduce()) and cpp/src/kept_node_graph.cpp (the Pareto paths of a reduced geograph, from a search on the kept nodes of its reduction)
   cpp/
-    src/                         # C++ source: csr_graph, graph, graph_utils, graph_reducer, graph_reduction, reduction_sets (header), star_triangle_graph_reducer, star_mesh_graph_reducer, pass_through_graph_reducer, contraction_hierarchies,
+    src/                         # C++ source: csr_graph, graph, graph_utils, graph_reducer, graph_reduction, reduction_sets (header), star_triangle_graph_reducer, star_mesh_graph_reducer, pass_through_graph_reducer, contraction_hierarchies, alt_landmarks,
     │                            #   transit_node_routing, snap_index, edge_selection, metric_weights, pareto_paths, kept_node_graph, coordinates, float4 and reversed_shapes (headers), bmssp (template header), network_assembly (header); pipelines/ (land_mask)
     bindings/                    # nanobind Python/C++ interface: graph_bindings.cpp (graph classes, the reduction of a graph), geograph_bindings.cpp (snapping, node points, edge shapes and their reversed shapes, edge selection, metric weights, Pareto paths on the network and on a reduction), pipelines_bindings.cpp
 test/                            # 50+ numbered files NN_module_feature_test.py; conftest.py (session fixtures), helpers.py

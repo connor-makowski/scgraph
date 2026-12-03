@@ -43,6 +43,7 @@ void Graph::reset_cache() {
     GraphReducer::reset_cache();
     ch_graph_ = nullptr;
     tnr_graph_ = nullptr;
+    alt_landmarks_ = nullptr;
     finite_weights_cache_.reset();
 }
 
@@ -1435,5 +1436,59 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
         res.path = expand_path(res.path);
     }
     return res;
+}
+
+std::vector<int> Graph::create_alt_landmarks(int num_landmarks) {
+    if (!reduction_) {
+        this->ensure_inverse_graph();
+    }
+    const CsrGraph& search_g = reduction_ ? this->reduced_graph : this->graph();
+    const CsrGraph& search_inv_g = reduction_ ? this->reduced_inverse_graph : this->inverse_graph;
+    const std::span<const uint8_t> reduced_marks = reduction_ ? this->is_reduced : std::span<const uint8_t>{};
+    alt_landmarks_ = AltLandmarks::build(search_g, search_inv_g, reduced_marks, num_landmarks);
+    return alt_landmarks_->landmark_ids();
+}
+
+GraphResult Graph::alt(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
+    input_check(origin_id, destination_id);
+    if (is_same_chain(origin_id, destination_id)) {
+        return dijkstra(origin_id, destination_id);
+    }
+    if (alt_landmarks_ == nullptr) {
+        create_alt_landmarks();
+    }
+    auto run_alt = [this](const CsrGraph& g,
+                          const NodeIdVariant& orig,
+                          const NodeIdVariant& dest) -> GraphResult {
+        size_t node_scans = 0;
+        GraphResult res = alt_landmarks_->search(g, get_node_entries(orig), get_node_entries(dest), node_scans);
+        tl_node_scans = node_scans;
+        return res;
+    };
+    return run_query_with_reducer(origin_id, destination_id, run_alt, false);
+}
+
+GraphResult Graph::bidirectional_alt(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
+    input_check(origin_id, destination_id);
+    if (is_same_chain(origin_id, destination_id)) {
+        return dijkstra(origin_id, destination_id);
+    }
+    if (alt_landmarks_ == nullptr) {
+        create_alt_landmarks();
+    }
+    if (!reduction_) {
+        this->ensure_inverse_graph();
+    }
+    auto run_bidir_alt = [this](const CsrGraph& g,
+                                const NodeIdVariant& orig,
+                                const NodeIdVariant& dest) -> GraphResult {
+        const CsrGraph& inv_g = (&g == &this->reduced_graph) ? this->reduced_inverse_graph : this->inverse_graph;
+        size_t node_scans = 0;
+        GraphResult res = alt_landmarks_->bidirectional_search(
+            g, inv_g, get_node_entries(orig), get_node_entries(dest), node_scans);
+        tl_node_scans = node_scans;
+        return res;
+    };
+    return run_query_with_reducer(origin_id, destination_id, run_bidir_alt, true);
 }
 

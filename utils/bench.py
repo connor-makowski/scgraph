@@ -28,20 +28,20 @@ Two uses of one script:
    median of the runs and are reported beyond x1.05 and 5 MiB. It then prints the
    tables of benchmark.md with both versions side by side: the change in bold where
    the rule sees one, ≈ elsewhere (without reduce's Added memory, mostly noise, and
-   the CH/TNR speed-up columns, which are ratios already). A surprising row is simply
-   re-run.
+   the CH/TNR/ALT speed-up columns, which are ratios already). A surprising row is
+   simply re-run.
 
 Subsets (--only) and the changes that need them:
     load       load_geograph as each version does it (snap index included), first query,
                and the time to a reduced geograph (Load with Reduction)
                (loaders, file formats, graph construction, snapping index)
     reduce     reduce() to each reduced state: time and results (graph_reducer and
-               its two reduction rules)
+               its three reduction rules)
     query      get_shortest_path per algorithm, and get_pareto_paths on us_freeway,
                in each state (graph.py, geograph.py queries, cpp/src/graph*,
-               cpp/src/pareto_paths.hpp)
+               cpp/src/alt_landmarks.*, cpp/src/pareto_paths.hpp)
     grid       GridGraph (grid.py, bucket algorithms)
-    hierarchy  contraction hierarchies and TNR, in each reduction state
+    hierarchy  contraction hierarchies, TNR and ALT landmarks, in each reduction state
     misc       distance matrix, cached shortest path, a metric and a query by it,
                Visvalingam
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
@@ -79,12 +79,14 @@ compare runs of the same --only and --networks. Reduction states are explicit:
 
     Not Reduced             no reduction (the loads pass reduce_iterations=0)
     Pass-Through (Full)     the reduction rule of the pass-through nodes
-    Star-Triangle (Full)  the star-triangle reduction rule
+    Star-Triangle (Full)    the star-triangle reduction rule
+    Star-Mesh (Full)        the star-mesh reduction rule
 
 "Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
 A state of n passes would be named "Pass-Through (n Pass)". A version without the
-parameter `reduction_rule` of reduce() has the first two states only, and gets no row
-for the third. No row depends on the version's reduction default:
+parameter `reduction_rule` of reduce() has the first two states only, and a version
+without a reduction rule gets no row for it. No row depends on the version's reduction
+default:
 "Load with Reduction" is the time of load_geograph with reduce_iterations=-1, then of
 reduce(lazy=False), which builds the reduction that the load asked for. A version without
 the parameter `lazy` builds it in the load. Both reduce with the default reduction rule of
@@ -177,6 +179,8 @@ ALGORITHMS = [
     ("dijkstra", "Dijkstra"),
     ("bidirectional_dijkstra", "BiDijkstra"),
     ("a_star", "A* Haversine"),
+    ("alt", "ALT"),
+    ("bidirectional_alt", "BiALT"),
     ("dijkstra_buckets", "Buckets"),
     ("bidirectional_buckets", "BiBuckets"),
     ("bmssp", "BMSSP"),
@@ -294,7 +298,8 @@ def mean_time(results, section, row, column, calls, key):
 
 def summarize(out):
     """What a call returns that must not change between versions: a length, or for a
-    list of Pareto paths their count and the totals of the first and the last."""
+    list of Pareto paths their count and the totals of the first and the last.
+    """
     if isinstance(out, list):
         totals = [
             [round_length(path["metric_totals"][m]) for m in PARETO_METRICS]
@@ -329,6 +334,9 @@ def time_reduce(graph_object, iterations, reduction_rule):
         if reduction_rule != "pass_through":
             return None
         return timed(graph_object.reduce, iterations=iterations)[0]
+    except ValueError:
+        # A version without this reduction rule skips its row
+        return None
 
 
 def load_reduced_geograph(net):
@@ -454,7 +462,19 @@ def bench_networks(results, networks):
                 results.cell(
                     "query", row, "Effective nodes", nodes, unit="count"
                 )
+                alt_built = False
                 for algorithm, label in ALGORITHMS:
+                    # A version without an algorithm (such as ALT) gets no column
+                    if not hasattr(geo.graph_object, algorithm):
+                        continue
+                    # Build shared ALT landmarks once before timing ALT or BiALT so
+                    # a same-component warm-up pair cannot leak prep time into queries
+                    if (
+                        algorithm in ("alt", "bidirectional_alt")
+                        and not alt_built
+                    ):
+                        geo.graph_object.create_alt_landmarks()
+                        alt_built = True
                     # About 1 s per query on the world network: it would double the run
                     if (
                         algorithm == "bmssp"
@@ -519,7 +539,10 @@ def bench_pareto_paths(results):
         return
     for state, iterations, reduction_rule in REDUCTION_STATES:
         if iterations:
-            if time_reduce(geo.graph_object, iterations, reduction_rule) is None:
+            if (
+                time_reduce(geo.graph_object, iterations, reduction_rule)
+                is None
+            ):
                 continue
         else:
             geo.graph_object.reduce(iterations=0)
@@ -631,11 +654,37 @@ def bench_hierarchy(results):
                 [lambda u=u, v=v: g.tnr(u, v) for u, v in pairs],
                 f"{key}|tnr",
             )
+            has_alt = hasattr(g, "create_alt_landmarks")
+            if has_alt:
+                ms, _ = timed(g.create_alt_landmarks)
+                results.cell("hierarchy", row, "ALT Prep", ms)
+                mean_time(
+                    results,
+                    "hierarchy",
+                    row,
+                    "ALT Query",
+                    [lambda u=u, v=v: g.alt(u, v) for u, v in pairs],
+                    f"{key}|alt",
+                )
+                mean_time(
+                    results,
+                    "hierarchy",
+                    row,
+                    "BiALT Query",
+                    [
+                        lambda u=u, v=v: g.bidirectional_alt(u, v)
+                        for u, v in pairs
+                    ],
+                    f"{key}|bialt",
+                )
             cells = results.cells
             dijkstra = cells.get(("hierarchy", tuple(row), "Dijkstra"), {})
             if dijkstra_not_reduced is None:
                 dijkstra_not_reduced = dijkstra.get("value")
-            for query in ["CH", "TNR"]:
+            speedup_queries = ["CH", "TNR"]
+            if has_alt:
+                speedup_queries += ["ALT", "BiALT"]
+            for query in speedup_queries:
                 q = cells.get(("hierarchy", tuple(row), f"{query} Query"), {})
                 speedup = (
                     dijkstra_not_reduced / q["value"]
@@ -659,6 +708,9 @@ def bench_hierarchy(results):
     results.cell("hierarchy", row, "CH Prep", ms)
     ms, _ = timed(g.create_tnr_hierarchy, num_transit_nodes=20)
     results.cell("hierarchy", row, "TNR Prep", ms)
+    if hasattr(g, "create_alt_landmarks"):
+        ms, _ = timed(g.create_alt_landmarks)
+        results.cell("hierarchy", row, "ALT Prep", ms)
 
 
 def bench_misc(results):
@@ -906,7 +958,7 @@ TABLES = {
     "query": ("Shortest Path Queries on GeoGraphs", ["Graph", "State"]),
     "grid": ("GridGraph Pathfinding & Obstacles", ["Configuration"]),
     "hierarchy": (
-        "Hierarchical Preprocessing & Routing (CH & TNR)",
+        "Preprocessed Routing (CH, TNR & ALT)",
         ["Graph", "State"],
     ),
     "misc": (
@@ -937,7 +989,9 @@ def snap_table(rows, geokdtree_version):
     """The snap table of one run: GeoKDTree as the reference, then OrderedSnapIndex and the
     factor between the two. A version without OrderedSnapIndex gets the reference alone.
     """
-    with_snap_index = any("OrderedSnapIndex" in values for values in rows.values())
+    with_snap_index = any(
+        "OrderedSnapIndex" in values for values in rows.values()
+    )
     headers = ["Measure", f"GeoKDTree {geokdtree_version}"]
     if with_snap_index:
         headers += ["OrderedSnapIndex", "OrderedSnapIndex against GeoKDTree"]
@@ -1018,7 +1072,7 @@ def run(sections, networks, json_path, commit):
         print("\nGridGraph...")
         bench_gridgraphs(results)
     if "hierarchy" in sections:
-        print("\nCH & TNR...")
+        print("\nCH, TNR & ALT...")
         bench_hierarchy(results)
     if "misc" in sections:
         print("\nSpecialized features...")
@@ -1265,7 +1319,9 @@ def snap_comparison(units, times, memory, labels, geokdtree_versions):
     lines = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
     for row, unit in units.items():
         reference = best(1, row, "GeoKDTree") or best(0, row, "GeoKDTree")
-        b, h = best(0, row, "OrderedSnapIndex"), best(1, row, "OrderedSnapIndex")
+        b, h = best(0, row, "OrderedSnapIndex"), best(
+            1, row, "OrderedSnapIndex"
+        )
         change = "–"
         if b and h and unit == "ms":
             cell = ("snap", row, "OrderedSnapIndex")

@@ -86,6 +86,8 @@ A **bucket** holds the nodes whose distance from the origin is in one range. A b
 | `'bidirectional_dijkstra'` | A single query. The search runs from the origin and from the destination at the same time | O((n+m) log n) |
 | `'dijkstra_buckets'` | A search in one direction, with weights of zero or more. By default, the range of a bucket is 8 times the median of the edge weights that are not infinite | O(n+m+W) |
 | `'a_star'` | A single query with a good heuristic ([A* Heuristics](#a-heuristics)) | O((n+m) log n) |
+| `'alt'` | Many queries on any metric (roads, sea detours, cost, CO2) with fast preprocessing via `create_alt_landmarks()` (unidirectional A* with triangle-inequality landmark bounds) | O((n+m) log n), much smaller search space |
+| `'bidirectional_alt'` | Same as `'alt'`, using bidirectional A* with Goldberg-Harrelson average potentials; usually faster on long routes | O((n+m) log n), smallest non-CH search space |
 | `'dijkstra_negative'` | A graph with negative weights. Dijkstra with cycle detection | O(n·m) |
 | `'bellman_ford'` | A graph with negative weights. Slower than Dijkstra | O(n·m) |
 | `'bmssp'` | The [BMSSP algorithm](https://arxiv.org/pdf/2504.17033) ([implementation](https://github.com/connor-makowski/bmsspy)) | O(m log^(2/3)(n)) |

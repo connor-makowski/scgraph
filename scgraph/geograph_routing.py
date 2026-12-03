@@ -601,6 +601,12 @@ class GeoGraphRouting:
                     - Modified Dijkstra supporting negative edge weights; detects negative cycles
                 - 'a_star' -> GraphAlgorithms.a_star
                     - A* algorithm; requires a heuristic_fn passed via algorithm_kwargs for speedup
+                - 'alt' -> GraphAlgorithms.alt
+                    - Unidirectional A* with ALT landmark potentials (A*, Landmarks, and Triangle inequality)
+                    - Precomputes 16 landmarks on first use via graph_object.create_alt_landmarks()
+                - 'bidirectional_alt' -> GraphAlgorithms.bidirectional_alt
+                    - Bidirectional ALT with Goldberg-Harrelson average potentials
+                    - Shares the landmark table of graph_object.create_alt_landmarks()
                 - 'bellman_ford' -> GraphAlgorithms.bellman_ford
                     - Bellman-Ford algorithm; supports negative weights but slower than dijkstra
                 - 'bmssp' -> GraphAlgorithms.bmssp

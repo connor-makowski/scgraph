@@ -48,6 +48,7 @@ nanobind_add_module(
     scgraph/cpp/src/star_mesh_graph_reducer.cpp
     scgraph/cpp/src/contraction_hierarchies.cpp
     scgraph/cpp/src/transit_node_routing.cpp
+    scgraph/cpp/src/alt_landmarks.cpp
     scgraph/cpp/src/snap_index.cpp
     scgraph/cpp/src/edge_selection.cpp
     scgraph/cpp/src/metric_weights.cpp

@@ -106,6 +106,7 @@ from scgraph.graph_utils import (
 )
 from scgraph.contraction_hierarchies import CHGraph
 from scgraph.transit_node_routing import TNRGraph
+from scgraph.alt_landmarks import AltLandmarks
 from bmsspy import Bmssp
 from scgraph.graph_reducer import GraphReducer, algorithm
 from scgraph.helpers.graph_reduction import (
@@ -1508,6 +1509,106 @@ class GraphAlgorithms:
         res["path"] = self.expand_path(res["path"])
         return res
 
+    def create_alt_landmarks(self, num_landmarks: int = 16) -> list[int]:
+        """
+        Function:
+
+        - Precompute ALT (A*, Landmarks, and Triangle inequality) landmark distance tables on `search_graph`
+        - Landmarks are allocated across weakly connected components of kept nodes using farthest-point sampling
+        - Both `alt` and `bidirectional_alt` share this table and build it lazily on first use with 16 landmarks if not created beforehand
+
+        Optional Arguments:
+
+        - `num_landmarks`:
+            - Type: int
+            - What: Number of landmarks to precompute (1 or more, capped at the number of kept nodes)
+            - Default: 16
+
+        Returns:
+
+        - A list of the chosen landmark node ids, in selection order
+
+        Raises:
+
+        - `TypeError`: `num_landmarks` is not an integer
+        - `ValueError`: `num_landmarks` is below 1, or `search_graph` has a negative edge weight
+        """
+        self._alt_landmarks = AltLandmarks.build(
+            self.search_graph,
+            self.search_inverse_graph,
+            self.is_reduced,
+            num_landmarks,
+        )
+        return list(self._alt_landmarks.landmark_ids)
+
+    @algorithm
+    def alt(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+    ) -> dict:
+        """
+        Function:
+
+        - Identify the shortest path between two nodes using unidirectional ALT (A*, Landmarks, and Triangle inequality)
+        - Automatically creates 16 ALT landmarks on first use if `create_alt_landmarks` has not been called
+        - Works on any graph with non-negative edge weights, including directed graphs, maritime detours, and multimodal metrics
+
+        Required Arguments:
+
+        - `origin_id`:
+            - Type: int | set[int] | dict[int, int | float]
+            - What: Origin node id, set of node ids, or dict of start distances
+        - `destination_id`:
+            - Type: int | set[int] | dict[int, int | float]
+            - What: Destination node id, set of node ids, or dict of exit distances
+
+        Returns:
+
+        - A dictionary with `path` (list of node ids) and `length` (total path weight)
+        """
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
+        if self._alt_landmarks is None:
+            self.create_alt_landmarks()
+        assert self._alt_landmarks is not None
+        return self._alt_landmarks.search(
+            self.search_graph, origin_dict, dest_dict
+        )
+
+    @algorithm(bidirectional=True)
+    def bidirectional_alt(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+    ) -> dict:
+        """
+        Function:
+
+        - Identify the shortest path between two nodes using bidirectional ALT with Goldberg-Harrelson average potentials
+        - Automatically creates 16 ALT landmarks on first use if `create_alt_landmarks` has not been called
+        - Works on any graph with non-negative edge weights, including directed graphs, maritime detours, and multimodal metrics
+
+        Required Arguments:
+
+        - `origin_id`:
+            - Type: int | set[int] | dict[int, int | float]
+            - What: Origin node id, set of node ids, or dict of start distances
+        - `destination_id`:
+            - Type: int | set[int] | dict[int, int | float]
+            - What: Destination node id, set of node ids, or dict of exit distances
+
+        Returns:
+
+        - A dictionary with `path` (list of node ids) and `length` (total path weight)
+        """
+        origin_dict, dest_dict = self._input_check(origin_id, destination_id)
+        if self._alt_landmarks is None:
+            self.create_alt_landmarks()
+        assert self._alt_landmarks is not None
+        return self._alt_landmarks.bidirectional_search(
+            self.search_graph, self.search_inverse_graph, origin_dict, dest_dict
+        )
+
 
 class Graph(
     GraphUtils, GraphModifiers, GraphTrees, GraphAlgorithms, GraphReducer
@@ -1664,9 +1765,11 @@ class Graph(
 
     def reset_cache(self) -> None:
         super().reset_cache()
-        # The hierarchies, the graph of `bmssp` and the largest and the median
-        # finite weights: each one is built again at its first use
-        self._ch_graph = self._tnr_graph = self._bmssp_graph = None
+        # The hierarchies, ALT landmarks, the graph of `bmssp` and the largest
+        # and the median finite weights: each one is built again at its first use
+        self._ch_graph = self._tnr_graph = self._alt_landmarks = (
+            self._bmssp_graph
+        ) = None
         self._finite_weights = None
         # A search on a reduced graph does not read the inverse graph, and a
         # search that needs it builds it again, as in the C++ build. Its

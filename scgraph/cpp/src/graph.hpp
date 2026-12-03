@@ -11,6 +11,7 @@
 
 #include "contraction_hierarchies.hpp"
 #include "transit_node_routing.hpp"
+#include "alt_landmarks.hpp"
 
 // Number of node scans of the last search in this thread. A node scan is one pass over the
 // edges of one node. Dijkstra, A* and bucket searches count them. Empty if no such search
@@ -22,6 +23,7 @@ class Graph : public GraphReducer {
 private:
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
+    std::shared_ptr<AltLandmarks> alt_landmarks_ = nullptr;
     // The largest and the median finite weight of the graph that is not reduced, empty until
     // a bucket search computes them
     std::optional<std::pair<double, double>> finite_weights_cache_;
@@ -84,4 +86,9 @@ public:
     std::shared_ptr<TNRGraph> create_tnr_hierarchy(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50);
     void set_tnr_graph(std::shared_ptr<TNRGraph> tnr_graph);
     GraphResult tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
+
+    // ALT Landmarks (A*, Landmarks, and Triangle inequality)
+    std::vector<int> create_alt_landmarks(int num_landmarks = 16);
+    GraphResult alt(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
+    GraphResult bidirectional_alt(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
 };
