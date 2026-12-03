@@ -28,19 +28,19 @@
 //   star-triangle rule counts 12 edges for 8, and keeps it.
 //
 //   A chain is a group of marked nodes that edges of the graph join. The rule keeps every
-//   chain at STAR_MESH_MAX_CHAIN_NODE_COUNT nodes or fewer. A node whose mark would make a
-//   longer chain stays. A reduction can then leave out the routes of the reduced nodes, because
-//   a query searches a chain of this size quickly (chain_searches.hpp).
+//   chain at STAR_MESH_MAX_NODE_COUNT_OF_CHAIN nodes or fewer. A node whose mark would make a
+//   longer chain stays. A reduction can then omit the routes to the boundary of the reduced
+//   nodes, because a query searches a chain of this size quickly (searches_in_chain.hpp).
 //
 // HOW THE DATA IS STORED
 //   The rule reads the edges and not their weights. An edge from a node to itself does not
 //   count.
-//   - The original neighbors hold the in-neighbors and the out-neighbors of every node in the
+//   - The neighbors in the graph hold the in-neighbors and the out-neighbors of every node in the
 //     graph, before any mark, in ascending id. They hold each neighbor once.
 //   - A node gets its own in_neighbor_ids and out_neighbor_ids when one of its neighbors is
 //     marked. They hold its in-neighbors and its out-neighbors in the reduced graph: the graph
 //     where edges between its neighbors replace each marked node. They hold kept nodes only, in
-//     ascending id. Before that, its original neighbors give them.
+//     ascending id. Before that, its neighbors in the graph give them.
 //   - has_changed_neighbors is 1 for a node whose neighbors changed since the rule last looked
 //     at it. It is 1 for every node at the start, because the rule has not looked at any node
 //     yet.
@@ -72,14 +72,14 @@
 //   The passes go on until one marks no node, or until `iterations` passes are done.
 //
 //   The rule runs its passes in two stages, so that several threads can share the work.
-//   Stage 1. The rule cuts the node ids into windows of STAR_MESH_WINDOW_NODE_COUNT consecutive
+//   Stage 1. The rule cuts the node ids into windows of STAR_MESH_NODE_COUNT_OF_WINDOW consecutive
 //      ids. A node with an edge to or from another window has a neighbor outside its window.
 //      Stage 1 does not look at such a node. The passes run inside each window, and the windows
-//      are the tasks of the threads (thread_tasks.hpp).
+//      are the tasks of the threads (tasks_on_threads.hpp).
 //   Stage 2. The nodes with a neighbor outside their window get has_changed_neighbors set, and
 //      the passes run over all the nodes, on the calling thread, with its context.
 //   Example: five nodes in a line, 0-1-2-3-4, with edges both ways, and windows of 3 nodes
-//   in place of STAR_MESH_WINDOW_NODE_COUNT: {0, 1, 2} and {3, 4}. Nodes 2 and 3 have a
+//   in place of STAR_MESH_NODE_COUNT_OF_WINDOW: {0, 1, 2} and {3, 4}. Nodes 2 and 3 have a
 //   neighbor outside their window.
 //   In the first window, stage 1 marks node 0, which has one neighbor, then node 1, whose
 //   only neighbor is now node 2. In the second window it marks node 4. Stage 2 looks at
@@ -120,10 +120,10 @@
 //     of its in-neighbors once for each out-neighbor, and a node with many neighbors rarely
 //     passes the test.
 
-// STAR_MESH_MAX_CHAIN_NODE_COUNT is the largest node count of a chain.
-inline constexpr int32_t STAR_MESH_MAX_CHAIN_NODE_COUNT = 256;
-// STAR_MESH_WINDOW_NODE_COUNT is the node count of a window of stage 1.
-inline constexpr int32_t STAR_MESH_WINDOW_NODE_COUNT = 4096;
+// STAR_MESH_MAX_NODE_COUNT_OF_CHAIN is the largest node count of a chain.
+inline constexpr int32_t STAR_MESH_MAX_NODE_COUNT_OF_CHAIN = 256;
+// STAR_MESH_NODE_COUNT_OF_WINDOW is the node count of a window of stage 1.
+inline constexpr int32_t STAR_MESH_NODE_COUNT_OF_WINDOW = 4096;
 // STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES is the largest size of in_neighbor_ids and
 // of out_neighbor_ids for which the rule counts the missing edges.
 inline constexpr int64_t STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES = 16;

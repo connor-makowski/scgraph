@@ -43,7 +43,7 @@ nanobind_add_module(
     scgraph/cpp/src/graph_utils.cpp
     scgraph/cpp/src/graph_reducer.cpp
     scgraph/cpp/src/graph_reduction.cpp
-    scgraph/cpp/src/chain_searches.cpp
+    scgraph/cpp/src/searches_in_chain.cpp
     scgraph/cpp/src/pass_through_graph_reducer.cpp
     scgraph/cpp/src/star_triangle_graph_reducer.cpp
     scgraph/cpp/src/star_mesh_graph_reducer.cpp

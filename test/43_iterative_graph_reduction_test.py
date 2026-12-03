@@ -243,11 +243,12 @@ def test_star_mesh_keeps_a_chain_at_256_nodes(graph_class):
     assert max(chain_node_counts.values()) == 256
 
 
-# The reduction of a large graph by the star-mesh rule holds no boundary routes.
-# A query searches the chain of a reduced node. A boundary route joins a reduced
-# node to a boundary node of its chain, through reduced nodes only. A line of
-# 262,144 nodes with edges both ways is such a graph, and nodes 100 and 262,044
-# are reduced.
+# The reduction of a large graph by the star-mesh rule holds no routes to the
+# boundary. A query searches the chain of a reduced node. A route to the
+# boundary joins a reduced node to a boundary node of its chain, through reduced
+# nodes only. A search follows it from the reduced node: forwards for an origin,
+# backwards for a destination. A line of 262,144 nodes with edges both ways is
+# such a graph, and nodes 100 and 262,044 are reduced.
 @needs_the_cpp_extension
 def test_star_mesh_on_a_large_graph_searches_the_chains_of_the_reduced_nodes():
     node_count = 1 << 18
@@ -262,7 +263,7 @@ def test_star_mesh_on_a_large_graph_searches_the_chains_of_the_reduced_nodes():
     result = graph.dijkstra(100, node_count - 100)
 
     # The private attribute shows that the test reaches a reduction without
-    # boundary routes
-    assert not graph._reduction.has_boundary_routes
+    # routes to the boundary
+    assert not graph._reduction.has_routes_to_boundary
     assert result["length"] == node_count - 200
     assert result["path"] == list(range(100, node_count - 99))

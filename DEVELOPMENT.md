@@ -74,7 +74,7 @@ Each class has a C++ version in `scgraph/cpp/src/` when the extension is built, 
 Located in `scgraph/cpp/`, compiled via scikit-build-core + nanobind:
 - The pure Python implementations in the `.py` files serve as the fallback. `utils/compare_versions.py --backends cpp,python` measures both builds
 - Skip C++ build: `SCGRAPH_NO_BUILD=1`. Fail if it cannot be compiled: `SCGRAPH_REQUIRE_CPP=1`. Check the installed build: `scgraph.utils.has_cpp()`. A test run with `SCGRAPH_REQUIRE_PYTHON=1` fails if the extension is installed
-- A kernel shares its independent tasks between threads with `run_tasks` (`cpp/src/thread_tasks.hpp`). Its result must not depend on the count of threads
+- A kernel shares its independent tasks between threads with `run_tasks_on_threads` (`cpp/src/tasks_on_threads.hpp`). Its result must not depend on the count of threads
 - C++20 standard, compiled with `-O3 -DNDEBUG -fno-math-errno -fomit-frame-pointer` (`/O2 /DNDEBUG` with MSVC)
 - The C++ build is installed as a copy: after a change, run `uv sync --extra dev --reinstall-package scgraph` before a test run
 

@@ -347,11 +347,13 @@ GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
 }
 
 # This table lists the graphs that the general test also checks with a reduction
-# without boundary routes, for each build. reduce() builds this form for the
-# star-mesh rule on a large graph, with the C++ extension only. A boundary route
-# joins a reduced node to a boundary node of its chain, through reduced nodes
-# only (scgraph/cpp/src/graph_reduction.hpp).
-GRAPHS_CHECKED_WITHOUT_BOUNDARY_ROUTES = {"cpp": CHECKED_GRAPHS}
+# without routes to the boundary, for each build. reduce() builds this form for
+# the star-mesh rule on a large graph, with the C++ extension only. A route to
+# the boundary joins a reduced node to a boundary node of its chain, through
+# reduced nodes only. A search follows it from the reduced node: forwards for an
+# origin, backwards for a destination
+# (scgraph/cpp/src/graph_reduction.hpp).
+GRAPHS_CHECKED_WITHOUT_ROUTES_TO_BOUNDARY = {"cpp": CHECKED_GRAPHS}
 
 # In this graph, five nodes are joined to each other, both ways. `star_triangle`
 # and `pass_through` keep them all.
@@ -499,9 +501,9 @@ def _list_reduced_graphs(
         g = graph_class(deepcopy(graph))
         g._reduce_with(reduction, metric_id)
         yield graph, g, "dijkstra", f"metric {metric_id} of two"
-    # These cases use a reduction without boundary routes. A search then finds
-    # the boundary routes of a reduced node inside its chain.
-    for graph in GRAPHS_CHECKED_WITHOUT_BOUNDARY_ROUTES.get(build, []):
+    # These cases use a reduction without routes to the boundary. A search then
+    # finds the routes to the boundary of a reduced node inside its chain.
+    for graph in GRAPHS_CHECKED_WITHOUT_ROUTES_TO_BOUNDARY.get(build, []):
         g = graph_class(deepcopy(graph))
         g._reduce_with(
             graph_reduction.build_graph_reduction(
@@ -509,11 +511,11 @@ def _list_reduced_graphs(
                 array("i", itertools.chain.from_iterable(graph)),
                 [array("d", [w for row in graph for w in row.values()])],
                 bytes(g._mark_reduced_nodes(iterations, "star_mesh")),
-                may_leave_out_boundary_routes=True,
+                may_omit_routes_to_boundary=True,
             ),
             0,
         )
-        yield graph, g, "dijkstra", "no boundary routes"
+        yield graph, g, "dijkstra", "no routes to the boundary"
     # Dijkstra's algorithm does not accept a negative weight, so the shortest
     # lengths of these graphs come from bellman_ford
     for graph, reduction_rule in itertools.product(
@@ -611,15 +613,15 @@ def test_reduced_graph_matches_unreduced_graph(
                     ), case
 
 
-# With the C++ extension, reduce() by the star-mesh rule leaves out the boundary
-# routes on a large graph. Then the reduced graphs and their connections, in the
-# form of release 3.6, come from a reduction with boundary routes. This
-# reduction is built from the same marks. In this graph, nodes 0 and 1 are
+# With the C++ extension, reduce() by the star-mesh rule omits the routes to the
+# boundary on a large graph. Then the reduced graphs and their connections, in
+# the form of release 3.6, come from a reduction with routes to the boundary.
+# This reduction is built from the same marks. In this graph, nodes 0 and 1 are
 # reduced, and the route from node 0 through node 1 to node 2 has an infinite
-# weight. A search inside the chain ignores it, and a reduction with boundary
-# routes holds it.
+# weight. A search inside the chain ignores it, and a reduction with routes to
+# the boundary holds it.
 @needs_the_cpp_extension
-def test_attributes_are_the_same_without_boundary_routes():
+def test_attributes_are_the_same_without_routes_to_boundary():
     graph = [{0: 3, 1: 3}, {2: float("inf")}, {2: 3, 1: 2, 0: 1}]
     edge_arrays = (
         array("i", [0, 2, 3, 6]),
@@ -633,25 +635,25 @@ def test_attributes_are_the_same_without_boundary_routes():
         "reduced_graph_connections",
         "reduced_inverse_graph_connections",
     ]
-    without_boundary_routes = CppGraph(deepcopy(graph))
-    without_boundary_routes._reduce_with(
+    without_routes_to_boundary = CppGraph(deepcopy(graph))
+    without_routes_to_boundary._reduce_with(
         cpp_graph_reduction.build_graph_reduction(
-            *edge_arrays, node_is_reduced, may_leave_out_boundary_routes=True
+            *edge_arrays, node_is_reduced, may_omit_routes_to_boundary=True
         ),
         0,
     )
-    with_boundary_routes = CppGraph(deepcopy(graph))
-    with_boundary_routes._reduce_with(
+    with_routes_to_boundary = CppGraph(deepcopy(graph))
+    with_routes_to_boundary._reduce_with(
         cpp_graph_reduction.build_graph_reduction(
             *edge_arrays, node_is_reduced
         ),
         0,
     )
 
-    assert not without_boundary_routes._reduction.has_boundary_routes
-    assert [getattr(without_boundary_routes, name) for name in attributes] == [
-        getattr(with_boundary_routes, name) for name in attributes
-    ]
+    assert not without_routes_to_boundary._reduction.has_routes_to_boundary
+    assert [
+        getattr(without_routes_to_boundary, name) for name in attributes
+    ] == [getattr(with_routes_to_boundary, name) for name in attributes]
 
 
 # A search of reduce() on such a cycle would lower its distances without end.

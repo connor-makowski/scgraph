@@ -8,7 +8,7 @@
 #include <memory>
 #include <functional>
 #include <span>
-#include "chain_searches.hpp"
+#include "searches_in_chain.hpp"
 #include "graph_reduction.hpp"
 #include "graph_utils.hpp"
 
@@ -40,24 +40,26 @@ protected:
     CsrGraph reduced_graph;
     CsrGraph reduced_inverse_graph;
 
-    // A reduction can leave out its boundary routes (graph_reduction.hpp). The boundary routes
-    // are most of the edges of a reduction, and a query reads the boundary routes of two nodes
-    // at most: its origin and its destination. So a reduction without them holds much less
-    // memory. A query then finds the boundary routes that it needs with a search inside a
-    // chain (chain_searches.hpp):
-    // - search_boundary_routes gives the boundary routes of a reduced origin or destination;
-    // - hidden_nodes gives the hidden nodes of an edge, with search_hidden_nodes.
-    // Three readers need the boundary routes of every reduced node: the reduced graphs in the
-    // form of release 3.6, their connections, and the hierarchies. They call
-    // get_or_build_reduction_with_boundary_routes. Its first call makes the kernel build a
-    // second reduction, which has boundary routes. The graph keeps it in
-    // reduction_with_boundary_routes_ until reset_cache(). The graph then holds two
-    // reductions, so these readers lose the memory that the first reduction saved.
+    // Some reductions do not contain routes to the boundary (graph_reduction.hpp). These routes
+    // are most of the edges of a reduction. A query uses the routes to the boundary of two nodes
+    // at most: its origin and its destination. As a result, a reduction without them uses less
+    // memory. A query then finds the necessary routes with a search in a chain
+    // (searches_in_chain.hpp):
+    // - search_routes_to_boundary gives the routes to the boundary of a reduced origin or
+    //   destination;
+    // - hidden_nodes gives the hidden nodes of an edge, with find_hidden_nodes_between.
+    // Three readers use the routes to the boundary of all the reduced nodes: the reduced graphs
+    // in the form of release 3.6, their connections, and the hierarchies. These readers call
+    // get_or_build_reduction_with_routes_to_boundary. At its first call, the kernel makes a
+    // second reduction, with routes to the boundary. The graph keeps the second reduction in
+    // reduction_with_routes_to_boundary_ until reset_cache(). The graph then contains two
+    // reductions. It uses more memory than a graph with one reduction with routes to the
+    // boundary.
     // Example: edges 0->2 (1), 2->3 (2), 3->1 (4), with nodes 2 and 3 reduced. The reduction
     // holds the edge 0->1 of weight 7, whose nearest hidden node is 2. The search from node 2
     // to node 1 inside the chain returns the nodes between its two ends, here node 3.
     // hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
-    mutable std::shared_ptr<GraphReduction> reduction_with_boundary_routes_;
+    mutable std::shared_ptr<GraphReduction> reduction_with_routes_to_boundary_;
 
 public:
     virtual ~GraphReducer() = default;
@@ -78,20 +80,20 @@ public:
     // the order of the route
     std::vector<int> hidden_nodes_of_edge(int32_t edge_id, bool inverse) const;
     // The hidden nodes of the edge that find_reduced_edge() gives, or no node without this edge.
-    // On a reduction without boundary routes, a search inside a chain gives them.
+    // On a reduction without routes to the boundary, a search inside a chain gives them.
     std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse) const;
 
     // Getters for python bindings
     bool get_has_reduced_graph() const { return reduction_ != nullptr; }
-    // This method returns the reduction that the graph reads, when it has boundary routes.
-    // Otherwise it returns a reduction with boundary routes. The kernel builds this reduction
-    // from the same marks at the first call, and the graph keeps it in
-    // reduction_with_boundary_routes_.
-    const GraphReduction& get_or_build_reduction_with_boundary_routes() const;
-    // This method returns reduced_graph (reduced_inverse_graph if `inverse`) with the boundary
-    // routes of every reduced node. Its first call builds the reduction with boundary routes
-    // when the graph reads a reduction without them, and the graph keeps it.
-    CsrGraph get_or_build_reduced_graph_with_boundary_routes(bool inverse) const;
+    // This method returns the reduction that the graph reads, when it has routes to the
+    // boundary. Otherwise it returns a reduction with routes to the boundary. The kernel builds
+    // this reduction from the same marks at the first call, and the graph keeps it in
+    // reduction_with_routes_to_boundary_.
+    const GraphReduction& get_or_build_reduction_with_routes_to_boundary() const;
+    // This method returns reduced_graph (reduced_inverse_graph if `inverse`) with the routes to
+    // the boundary of every reduced node. Its first call builds the reduction with routes to the
+    // boundary when the graph reads a reduction without them, and the graph keeps it.
+    CsrGraph get_or_build_reduced_graph_with_routes_to_boundary(bool inverse) const;
     std::span<const uint8_t> get_is_reduced_internal() const { return is_reduced; }
     std::span<const int32_t> get_reduced_node_chain_ids_internal() const { return reduced_node_chain_ids; }
     // The two reduced graphs as dictionaries, with the smallest weight for each kept node
@@ -115,8 +117,8 @@ public:
     // This method builds the reduction of the weights of the graph, as its one metric, from the
     // marks of the reduction rule `reduction_rule`: one byte for each node, 1 for a reduced node.
     // The kernel reads the edges and the inverse edges that the graph holds, and frees the
-    // inverse edges when it has read them. The reduction has no boundary routes for "star_mesh"
-    // on a large graph. graph_reduction.hpp explains this form, and graph_reducer.cpp gives the
+    // inverse edges when it has read them. The reduction has no routes to the boundary for
+    // "star_mesh" on a large graph. graph_reduction.hpp explains this form, and graph_reducer.cpp gives the
     // size of a large graph. The graph does not read the reduction: GeoGraph calls this method.
     std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
                                                                const std::string& reduction_rule = "star_triangle");

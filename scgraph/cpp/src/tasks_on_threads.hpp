@@ -13,18 +13,18 @@
 #include <sched.h>
 #endif
 
-// run_tasks shares the tasks of a kernel between the threads of the machine.
+// run_tasks_on_threads shares the tasks of a kernel between the threads of the machine.
 //
 // WHAT IT ANSWERS
 //   A kernel has some tasks that do not depend on each other: the windows of a reduction
-//   rule, the chains of a reduction. run_tasks runs each task once, on as many threads as
-//   the process has processors. A processor is one logical CPU: a core with two hardware
+//   rule, the chains of a reduction. run_tasks_on_threads runs each task once, on as many threads
+//   as the process has processors. A processor is one logical CPU: a core with two hardware
 //   threads counts as two. A machine with 2 processors uses 2 threads and a machine with 32
 //   uses 32, with no setting. A kernel with one task, or a process with one processor, runs
 //   the tasks on the calling thread, and starts no thread.
 //
 // HOW MANY THREADS
-//   count_threads gives the count: one thread for each processor of the process, and at
+//   count_threads_for_tasks gives the count: one thread for each processor of the process, and at
 //   most one thread for each task. On Linux, the processors of a process are the ones that
 //   it may run on: `taskset` or the processor set of a container can give it fewer than
 //   the machine has. On another system, they are the processors of the machine.
@@ -32,8 +32,8 @@
 //   machine, or who runs several processes, sets it to the count of threads that one call
 //   may use. A container can also limit the processor time of a process without a processor
 //   set. The system does not report that limit, so such a container needs the variable too.
-//   With SCGRAPH_MAX_THREADS=1, run_tasks starts no thread.
-//   count_threads throws for a value that is not a whole number of 1 or more. A wrong
+//   With SCGRAPH_MAX_THREADS=1, run_tasks_on_threads starts no thread.
+//   count_threads_for_tasks throws for a value that is not a whole number of 1 or more. A wrong
 //   setting is an error, and no kernel guesses a count.
 //   Example: with 8 processors, 140 tasks run on 8 threads, 3 tasks on 3 threads, and 140
 //   tasks with SCGRAPH_MAX_THREADS=2 on 2 threads.
@@ -45,9 +45,9 @@
 //   0 to thread count - 1. A kernel keeps one context for each thread: the arrays that the
 //   thread reuses from one task to the next. No other thread reads it.
 //   A task that throws stops the run. The other threads end their current task and take no
-//   new one, and run_tasks throws the first exception again on the calling thread. When the
-//   system cannot start a thread, the started threads take no new task, run_tasks joins
-//   them, and it throws the error of the system.
+//   new one, and run_tasks_on_threads throws the first exception again on the calling thread.
+//   When the system cannot start a thread, the started threads take no new task,
+//   run_tasks_on_threads joins them, and it throws the error of the system.
 //
 // WHAT A TASK MAY DO
 //   Two tasks may run at the same time, in any order. A task must write only to memory
@@ -69,7 +69,7 @@ inline int64_t count_processors_of_process() {
 
 // This function returns the count of threads for `task_count` tasks. It throws
 // std::invalid_argument when SCGRAPH_MAX_THREADS is not a whole number of 1 or more.
-inline int count_threads(int64_t task_count) {
+inline int count_threads_for_tasks(int64_t task_count) {
     int64_t thread_count = count_processors_of_process();
     if (const char* max_threads = std::getenv("SCGRAPH_MAX_THREADS")) {
         char* end = nullptr;
@@ -85,9 +85,10 @@ inline int count_threads(int64_t task_count) {
 }
 
 // This function runs task(task_id, thread_id) once for each task id from 0 to task_count - 1, on
-// `thread_count` threads. `thread_count` is the count that count_threads gave for these tasks.
+// `thread_count` threads. `thread_count` is the count that count_threads_for_tasks gave for these
+// tasks.
 template <typename Task>
-void run_tasks(int64_t task_count, int thread_count, Task&& task) {
+void run_tasks_on_threads(int64_t task_count, int thread_count, Task&& task) {
     std::atomic<int64_t> next_task_id{0};
     std::exception_ptr first_exception;
     std::mutex exception_mutex;

@@ -64,43 +64,20 @@ its nearest hidden node is 4, the edge from 4 to 1 has the nearest hidden node 5
 the edge from 5 to 1 has none. `reduced_graph[4]` is `{0: 2, 1: 7}`.
 `reduced_inverse_graph[5]` is `{0: 5, 1: 4}`.
 
-A reduction can leave out its boundary routes. It then holds much less memory, and three
-attributes cost more to read. The next paragraphs explain why.
+A search visits kept nodes only. So a query that starts or ends at a reduced node must
+first reach the kept nodes around its chain. A route to the boundary joins a reduced
+node to a boundary node of its chain, through reduced nodes only. The row of a reduced
+node in `reduced_graph` contains its routes to the boundary. Example: `reduced_graph[4]`
+is `{0: 2, 1: 7}`.
 
-What is a boundary route? It joins a reduced node to a boundary node of its chain,
-through reduced nodes only. The row of a reduced node in `reduced_graph` holds its
-boundary routes. Example: `reduced_graph[4]` is `{0: 2, 1: 7}`. Node 4 reaches the
-boundary node 0 at a distance of 2. It reaches the boundary node 1 at a distance of 7,
-through node 5.
-
-Why does a reduction leave them out? A query reads the boundary routes of two nodes at
-most: its origin and its destination, when they are reduced. But a reduction that stores
-boundary routes stores them for every reduced node, and they are most of its edges. On a
-large graph, they are most of the memory of the reduction.
-
-How does a query work without them? It finds the boundary routes of its origin, and of
-its destination, with one search inside the chain of each. Example: a query from node 4
-searches chain 0 from node 4. The search reaches node 0 at a distance of 2, then node 5
-at 3, then node 1 at 7. These are the two routes of `reduced_graph[4]`.
-
-When does a reduction leave them out? The search inside a chain must stay short beside
-the search of the query. So the C++ extension leaves out the boundary routes only for
-the star-mesh rule, which keeps every chain small, and only on a large graph. The
-pure-Python version stores the boundary routes of every reduced node, because its
-searches read the rows as dictionaries.
-
-What does it change for the code that reads a graph?
-- The results of a query do not change.
-- `reduced_graph`, `reduced_inverse_graph` and their connections still show the boundary
-  routes of every reduced node, as in release 3.6. On a reduction without boundary
-  routes, their first read builds a second reduction that has them. The graph keeps this
-  second reduction until `reset_cache()`. A `CHGraph` or a `TNRGraph` built from the
-  graph does the same.
-- So a program that reads these attributes, or builds a hierarchy, loses the memory that
-  the reduction saved.
-
-`scgraph/cpp/src/graph_reduction.hpp` explains a reduction without boundary routes, and
-`scgraph/cpp/src/chain_searches.hpp` explains the searches inside a chain.
+A query uses the routes to the boundary of two nodes at most: its origin and its
+destination. But these routes are most of the edges of a reduction. For this reason, the
+C++ extension omits them for the star-mesh rule on a large graph. A query then finds
+them with a search in the chain, and its results are the same. The attributes above
+always give them. On a reduction without them, their first read makes a second
+reduction that contains them. The graph keeps the second reduction until
+`reset_cache()`, so it then uses more memory. The pure-Python version always stores
+them. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction without these routes.
 
 HOW A RUN GOES
 
@@ -465,7 +442,7 @@ class GraphReducer:
         - `reduce()` raises `NegativeCycleError` when one of its searches meets a cycle of negative length, in both builds. The nodes of such a cycle are all hidden, or all hidden but one.
         - `reduce()` does not look for every cycle of negative length. A cycle through two kept nodes or more stays in the reduced graph, and `bellman_ford` raises `NegativeCycleError` on it, as before `reduce()`.
         - The other searches need weights that are not negative, with or without `reduce()`.
-        - With the C++ extension, the reduction of a large graph by `"star_mesh"` holds no boundary routes. The explanation at the top of this module describes this form. The first read of `reduced_graph`, `reduced_inverse_graph` or of their connections then builds a second reduction with boundary routes, and the graph keeps it until `reset_cache()`.
+        - With the C++ extension, the reduction of a large graph by `"star_mesh"` holds no routes to the boundary. The explanation at the top of this module describes this form. The first read of `reduced_graph`, `reduced_inverse_graph` or of their connections then builds a second reduction with routes to the boundary, and the graph keeps it until `reset_cache()`.
 
         Optional Arguments:
 
@@ -519,9 +496,9 @@ class GraphReducer:
         method.
 
         Only the C++ build reads `reduction_rule`, the rule of the marks. Its
-        reduction of a large graph by `"star_mesh"` holds no boundary routes.
-        The pure-Python version builds the boundary routes of every reduced
-        node, because its searches read them.
+        reduction of a large graph by `"star_mesh"` holds no routes to the
+        boundary. The pure-Python version builds the routes to the boundary of
+        every reduced node, because its searches read them.
         """
         self._ensure_inverse_graph()
         return build_graph_reduction_from_rows(

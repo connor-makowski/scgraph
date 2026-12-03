@@ -303,10 +303,10 @@ class GeoGraphReduction:
                 # weights in the form that the kernel reads, so no copy is made
                 if not metric_records:
                     # The reduction rule of the geograph decides whether the
-                    # reduction has boundary routes (`Graph.reduce`), so the
-                    # same geograph always gets the same reduction. A geograph
-                    # that took its marks from `graph_object.reduce()` has no
-                    # reduction rule of its own.
+                    # reduction has routes to the boundary (`Graph.reduce`),
+                    # so the same geograph always gets the same reduction. A
+                    # geograph that took its marks from
+                    # `graph_object.reduce()` has no reduction rule of its own.
                     build = self.graph_object._build_reduction_from_marks
                     if self._reduce_arguments is None:
                         reduction = build(node_is_reduced)

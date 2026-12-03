@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <limits>
 #include <queue>
-#include "chain_searches.hpp"
+#include "searches_in_chain.hpp"
 
 namespace {
 
@@ -10,14 +10,14 @@ using MembersToVisit = std::priority_queue<MemberToVisit, std::vector<MemberToVi
 
 }  // namespace
 
-int32_t find_member_id(std::span<const int32_t> member_node_ids, int32_t node_id) {
+int32_t find_member_id_of_node(std::span<const int32_t> member_node_ids, int32_t node_id) {
     return static_cast<int32_t>(std::lower_bound(member_node_ids.begin(), member_node_ids.end(), node_id) -
                                 member_node_ids.begin());
 }
 
 void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
-                                    const GraphReduction& reduction, std::span<const int32_t> node_member_ids,
-                                    int32_t chain_id, ChainSearchContext& context,
+                                    const GraphReduction& reduction, std::span<const int32_t> member_id_of_each_node,
+                                    int32_t chain_id, ThreadContextForSearchInChain& context,
                                     std::vector<ContractedEdge>& contracted_edges) {
     const std::span<const uint8_t> node_is_reduced = reduction.node_is_reduced;
     const std::span<const int32_t> member_node_ids =
@@ -42,18 +42,18 @@ void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdg
         return a > b;
     };
     for (const int32_t exit_node_id : context.exit_node_ids) {
-        context.member_distances.assign(member_node_ids.size(), std::numeric_limits<double>::infinity());
+        context.distance_from_each_member_to_exit_node.assign(member_node_ids.size(), std::numeric_limits<double>::infinity());
         context.member_last_hidden_node_ids.assign(member_node_ids.size(), -1);
-        context.entry_weights.assign(entry_node_ids.size(), std::numeric_limits<double>::infinity());
+        context.weight_from_each_entry_node_to_exit_node.assign(entry_node_ids.size(), std::numeric_limits<double>::infinity());
         context.entry_first_hidden_node_ids.assign(entry_node_ids.size(), -1);
         context.entry_last_hidden_node_ids.assign(entry_node_ids.size(), -1);
         context.members_to_visit.clear();
         // This function takes a shorter route to a member. It stores the distance and the last
         // hidden node of the route.
         const auto reach_member = [&](int32_t member_node_id, double distance, int32_t last_hidden_node_id) {
-            const int32_t member_id = node_member_ids[member_node_id];
-            if (distance < context.member_distances[member_id]) {
-                context.member_distances[member_id] = distance;
+            const int32_t member_id = member_id_of_each_node[member_node_id];
+            if (distance < context.distance_from_each_member_to_exit_node[member_id]) {
+                context.distance_from_each_member_to_exit_node[member_id] = distance;
                 context.member_last_hidden_node_ids[member_id] = last_hidden_node_id;
                 context.members_to_visit.emplace_back(distance, member_id);
                 std::push_heap(context.members_to_visit.begin(), context.members_to_visit.end(), is_farther);
@@ -71,7 +71,7 @@ void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdg
             std::pop_heap(context.members_to_visit.begin(), context.members_to_visit.end(), is_farther);
             const auto [distance, member_id] = context.members_to_visit.back();
             context.members_to_visit.pop_back();
-            if (distance > context.member_distances[member_id]) {
+            if (distance > context.distance_from_each_member_to_exit_node[member_id]) {
                 continue;
             }
             const int32_t member_node_id = member_node_ids[member_id];
@@ -86,8 +86,8 @@ void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdg
                     const size_t entry_id =
                         std::lower_bound(entry_node_ids.begin(), entry_node_ids.end(), origin_node_id) -
                         entry_node_ids.begin();
-                    if (candidate < context.entry_weights[entry_id]) {
-                        context.entry_weights[entry_id] = candidate;
+                    if (candidate < context.weight_from_each_entry_node_to_exit_node[entry_id]) {
+                        context.weight_from_each_entry_node_to_exit_node[entry_id] = candidate;
                         context.entry_first_hidden_node_ids[entry_id] = member_node_id;
                         context.entry_last_hidden_node_ids[entry_id] = last_hidden_node_id;
                     }
@@ -95,17 +95,18 @@ void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdg
             }
         }
         for (size_t entry_id = 0; entry_id < entry_node_ids.size(); ++entry_id) {
-            if (context.entry_weights[entry_id] != std::numeric_limits<double>::infinity()) {
+            if (context.weight_from_each_entry_node_to_exit_node[entry_id] != std::numeric_limits<double>::infinity()) {
                 contracted_edges.push_back(
                     {entry_node_ids[entry_id], exit_node_id, context.entry_first_hidden_node_ids[entry_id],
-                     context.entry_last_hidden_node_ids[entry_id], context.entry_weights[entry_id]});
+                     context.entry_last_hidden_node_ids[entry_id], context.weight_from_each_entry_node_to_exit_node[entry_id]});
             }
         }
     }
 }
 
-std::vector<BoundaryRoute> search_boundary_routes(const CsrGraph& edges, const GraphReduction& reduction,
-                                                   int node_id, bool inverse) {
+std::vector<RouteToBoundary> search_routes_to_boundary(const CsrGraph& edges,
+                                                       const GraphReduction& reduction, int node_id,
+                                                       bool inverse) {
     const double infinity = std::numeric_limits<double>::infinity();
     const int32_t chain_id = reduction.node_chain_ids[node_id];
     const std::span<const int32_t> member_node_ids =
@@ -137,7 +138,7 @@ std::vector<BoundaryRoute> search_boundary_routes(const CsrGraph& edges, const G
     const auto add_edges_of = [&](int origin_node_id, int32_t origin_member_id, int32_t origin_kept_id) {
         for (const auto& [destination_node_id, weight] : edges[origin_node_id]) {
             if (is_member(destination_node_id)) {
-                const int32_t destination_member_id = find_member_id(member_node_ids, destination_node_id);
+                const int32_t destination_member_id = find_member_id_of_node(member_node_ids, destination_node_id);
                 if (inverse) {
                     searched_edges.push_back({destination_member_id, origin_member_id, origin_kept_id, weight});
                 } else {
@@ -176,42 +177,42 @@ std::vector<BoundaryRoute> search_boundary_routes(const CsrGraph& edges, const G
     // This is one Dijkstra search from the node, inside its chain. It keeps for each member and
     // each kept node its distance, and the member next to it on its route towards the node. This
     // member is -1 when the node itself is next to it.
-    std::vector<double> member_distances(member_node_ids.size(), infinity);
+    std::vector<double> distance_to_each_member(member_node_ids.size(), infinity);
     std::vector<int32_t> member_next_member_ids(member_node_ids.size(), -1);
-    std::vector<double> kept_distances(kept_node_ids.size(), infinity);
+    std::vector<double> distance_to_each_kept_node(kept_node_ids.size(), infinity);
     std::vector<int32_t> kept_next_member_ids(kept_node_ids.size(), -1);
     MembersToVisit members_to_visit;
-    const int32_t node_member_id = find_member_id(member_node_ids, node_id);
-    member_distances[node_member_id] = 0.0;
+    const int32_t node_member_id = find_member_id_of_node(member_node_ids, node_id);
+    distance_to_each_member[node_member_id] = 0.0;
     members_to_visit.emplace(0.0, node_member_id);
     while (!members_to_visit.empty()) {
         const auto [distance, member_id] = members_to_visit.top();
         members_to_visit.pop();
-        if (distance > member_distances[member_id]) {
+        if (distance > distance_to_each_member[member_id]) {
             continue;
         }
         for (int32_t edge_id = member_first_edge_ids[member_id]; edge_id < member_first_edge_ids[member_id + 1]; ++edge_id) {
             const SearchedEdge& edge = searched_edges[edge_id];
             const double candidate = distance + edge.weight;
             if (edge.other_member_id >= 0) {
-                if (candidate < member_distances[edge.other_member_id]) {
-                    member_distances[edge.other_member_id] = candidate;
+                if (candidate < distance_to_each_member[edge.other_member_id]) {
+                    distance_to_each_member[edge.other_member_id] = candidate;
                     member_next_member_ids[edge.other_member_id] = member_id;
                     members_to_visit.emplace(candidate, edge.other_member_id);
                 }
-            } else if (candidate < kept_distances[edge.kept_id]) {
-                kept_distances[edge.kept_id] = candidate;
+            } else if (candidate < distance_to_each_kept_node[edge.kept_id]) {
+                distance_to_each_kept_node[edge.kept_id] = candidate;
                 kept_next_member_ids[edge.kept_id] = member_id;
             }
         }
     }
 
-    std::vector<BoundaryRoute> routes;
+    std::vector<RouteToBoundary> routes;
     for (size_t kept_id = 0; kept_id < kept_node_ids.size(); ++kept_id) {
-        if (kept_distances[kept_id] == infinity) {
+        if (distance_to_each_kept_node[kept_id] == infinity) {
             continue;
         }
-        BoundaryRoute& route = routes.emplace_back(BoundaryRoute{kept_node_ids[kept_id], kept_distances[kept_id], {}});
+        RouteToBoundary& route = routes.emplace_back(RouteToBoundary{kept_node_ids[kept_id], distance_to_each_kept_node[kept_id], {}});
         if (inverse) {
             // This loop collects the members from the kept node towards the node, without the
             // node itself.
@@ -223,11 +224,11 @@ std::vector<BoundaryRoute> search_boundary_routes(const CsrGraph& edges, const G
     }
     // A row is in ascending id of its kept nodes
     std::sort(routes.begin(), routes.end(),
-              [](const BoundaryRoute& a, const BoundaryRoute& b) { return a.kept_node_id < b.kept_node_id; });
+              [](const RouteToBoundary& a, const RouteToBoundary& b) { return a.kept_node_id < b.kept_node_id; });
     return routes;
 }
 
-std::vector<int> search_hidden_nodes(const CsrGraph& edges, const GraphReduction& reduction, int origin_node_id,
+std::vector<int> find_hidden_nodes_between(const CsrGraph& edges, const GraphReduction& reduction, int origin_node_id,
                                      int destination_node_id, int32_t chain_id) {
     const double infinity = std::numeric_limits<double>::infinity();
     const std::span<const int32_t> member_node_ids =
@@ -246,7 +247,7 @@ std::vector<int> search_hidden_nodes(const CsrGraph& edges, const GraphReduction
         for (const auto& [next_node_id, weight] : edges[node_id]) {
             const double candidate = distance + weight;
             if (is_member(next_node_id)) {
-                const int32_t next_member_id = find_member_id(member_node_ids, next_node_id);
+                const int32_t next_member_id = find_member_id_of_node(member_node_ids, next_node_id);
                 if (candidate < distances[next_member_id]) {
                     distances[next_member_id] = candidate;
                     previous_member_ids[next_member_id] = member_id;
@@ -258,9 +259,9 @@ std::vector<int> search_hidden_nodes(const CsrGraph& edges, const GraphReduction
             }
         }
     };
-    const int32_t origin_member_id = is_member(origin_node_id) ? find_member_id(member_node_ids, origin_node_id) : -1;
+    const int32_t origin_member_id = is_member(origin_node_id) ? find_member_id_of_node(member_node_ids, origin_node_id) : -1;
     const int32_t destination_member_id =
-        is_member(destination_node_id) ? find_member_id(member_node_ids, destination_node_id) : -1;
+        is_member(destination_node_id) ? find_member_id_of_node(member_node_ids, destination_node_id) : -1;
     if (origin_member_id != -1) {
         distances[origin_member_id] = 0.0;
         members_to_visit.emplace(0.0, origin_member_id);

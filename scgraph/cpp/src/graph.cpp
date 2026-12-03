@@ -114,15 +114,15 @@ GraphResult Graph::run_query_with_reducer(
     // origins are replaced by the boundary nodes they reach (rows of
     // reduced_graph); reduced destinations are replaced below for every search.
     // One-sided searches keep a reduced origin: they only read reduced_graph.
-    // A reduction without boundary routes (graph_reduction.hpp) has none to read. Every
-    // search then starts from the boundary nodes. A search inside the chain gives the
-    // boundary routes of a reduced origin or destination.
-    const bool has_boundary_routes = reduction_->has_boundary_routes();
+    // A reduction without routes to the boundary (graph_reduction.hpp) has none to read.
+    // Every search then starts from the boundary nodes. A search inside the chain gives the
+    // routes to the boundary of a reduced origin or destination.
+    const bool has_routes_to_boundary = reduction_->has_routes_to_boundary();
     NodeIdVariant search_origin = origin_id;
     std::unordered_map<int, int> origin_map;
     auto origin_entries = get_node_entries(origin_id);
     bool any_reduced_origin = false;
-    if (bidirectional || !has_boundary_routes) {
+    if (bidirectional || !has_routes_to_boundary) {
         for (const auto& [oid, _] : origin_entries) {
             if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
                 any_reduced_origin = true;
@@ -135,10 +135,10 @@ GraphResult Graph::run_query_with_reducer(
         for (const auto& [oid, o_start] : origin_entries) {
             std::vector<std::pair<int, double>> exits;
             if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
-                if (has_boundary_routes) {
+                if (has_routes_to_boundary) {
                     exits = reduced_graph[oid].to_vector();
                 } else {
-                    for (const BoundaryRoute& route : search_boundary_routes(this->graph(), *reduction_, oid, false)) {
+                    for (const RouteToBoundary& route : search_routes_to_boundary(this->graph(), *reduction_, oid, false)) {
                         exits.emplace_back(route.kept_node_id, route.weight);
                     }
                 }
@@ -192,8 +192,8 @@ GraphResult Graph::run_query_with_reducer(
                 boundary_dests[did] = d_exit;
                 boundary_reconstruct[did] = {did, {}};
             }
-        } else if (!has_boundary_routes) {
-            for (BoundaryRoute& route : search_boundary_routes(this->graph(), *reduction_, did, true)) {
+        } else if (!has_routes_to_boundary) {
+            for (RouteToBoundary& route : search_routes_to_boundary(this->graph(), *reduction_, did, true)) {
                 const double total_exit = d_exit + route.weight;
                 if (boundary_dests.find(route.kept_node_id) == boundary_dests.end() ||
                     total_exit < boundary_dests[route.kept_node_id]) {
@@ -1527,14 +1527,14 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
                 }
                 return res;
             }
-            if (reduction_ && !reduction_->has_boundary_routes() && is_reduced[orig]) {
-                // The reduction has no boundary routes for this origin. Its tree starts at the
-                // boundary nodes of its chain, with the weights of its routes. The cache keeps
+            if (reduction_ && !reduction_->has_routes_to_boundary() && is_reduced[orig]) {
+                // The reduction has no routes to the boundary for this origin. Its tree starts at
+                // the boundary nodes of its chain, with the weights of its routes. The cache keeps
                 // this tree, so a later query from the same origin does not search the chain
                 // again. The start distance of the query is added to the length of each path.
                 if (cache[orig].predecessors.empty()) {
                     std::unordered_map<int, double> tree_origin;
-                    for (const BoundaryRoute& route : search_boundary_routes(this->graph(), *reduction_, orig, false)) {
+                    for (const RouteToBoundary& route : search_routes_to_boundary(this->graph(), *reduction_, orig, false)) {
                         tree_origin[route.kept_node_id] = route.weight;
                     }
                     cache[orig] = shortest_path_tree(g, tree_origin);

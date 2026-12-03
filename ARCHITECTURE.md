@@ -339,20 +339,12 @@ The code, the tests and the documents use these words for a reduction, each with
 
 | Word | Meaning |
 |---|---|
-| Reduced node, kept node | A node that the reduction rule marked, and a node that it did not mark |
+| Reduced node, kept node | A node that the reduction rule marked, and a node that it did not mark. A search visits kept nodes only |
 | Chain | A group of reduced nodes joined by edges |
-| Member of a chain | One of the reduced nodes of the chain |
-| Boundary node of a chain | A kept node with an edge to or from the chain. An entry node has an edge into a member. An exit node has an edge from a member |
+| Boundary node of a chain | A kept node with an edge to or from the chain |
 | Contracted edge | An edge between two boundary nodes that stands for the shortest route between them through the chain |
 | Hidden nodes of an edge | The reduced nodes of the route that the edge stands for |
-| Boundary route | A route between a reduced node and a boundary node of its chain, through reduced nodes only. A reduction stores the boundary routes of every reduced node, or it stores none |
-| In-neighbor, out-neighbor of a node | A node with an edge into the node, and a node with an edge from it |
-| Missing edge of a node | An edge from an in-neighbor of the node to one of its out-neighbors that the graph does not have yet. The reduction must add it to hide the node |
-| Pass | One look at the nodes of a range, in ascending id. `iterations` counts the passes |
-| Window, stage | The star-mesh rule cuts the node ids into windows of consecutive ids. It runs its passes in two stages: inside each window, then over all the nodes |
-| Original neighbors of a node | Its in-neighbors and its out-neighbors in the graph |
-| Reduced neighbors of a node | Its in-neighbors and its out-neighbors in the reduced graph, where edges between the neighbors of each reduced node replace that node |
-| Context of a thread | The arrays that one thread reuses from one task to the next. No other thread reads them |
+| Route to the boundary | A route that joins a reduced node to a boundary node of its chain, through reduced nodes only |
 
 `graph.reduce(iterations=-1, *, reduction_rule="star_triangle")` reduces a `Graph` in memory:
 
@@ -368,13 +360,13 @@ The code, the tests and the documents use these words for a reduction, each with
 2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node.
 3. **Build the reduction**: The function `build_graph_reduction` computes two kinds of edges for each chain.
    * **Contracted edges**: A boundary node of a chain is a kept node with an edge to or from the chain. The kernel adds one contracted edge between two boundary nodes when a route joins them through the chain. The weight of the edge is the length of the shortest such route.
-   * **Boundary routes**: A boundary route joins a reduced node of the chain to one of its boundary nodes, through reduced nodes only. A query that starts or ends at a reduced node needs them.
+   * **Routes to the boundary**: A search visits kept nodes only. So a query that starts or ends at a reduced node must first reach the kept nodes around its chain. A route to the boundary joins a reduced node of the chain to one of its boundary nodes, through reduced nodes only.
 
-   Example: the edges 0-4, 4-5 and 5-1 go both ways, with the weights 2, 3 and 4. Nodes 4 and 5 are reduced. They form one chain, and its boundary nodes are 0 and 1. The contracted edge from node 0 to node 1 has the weight 2 + 3 + 4 = 9. Node 4 has two boundary routes: one to node 0, of weight 2, and one to node 1, of weight 7.
+   Example: the edges 0-4, 4-5 and 5-1 go both ways, with the weights 2, 3 and 4. Nodes 4 and 5 are reduced. They form one chain, and its boundary nodes are 0 and 1. The contracted edge from node 0 to node 1 has the weight 2 + 3 + 4 = 9. Node 4 has two routes to the boundary: one to node 0, of weight 2, and one to node 1, of weight 7.
 
    The result is a reduction. A reduction is one object that holds these edges in arrays. The graph reads it for its searches. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them.
 
-   A reduction can leave out its boundary routes. They are most of its edges, so the reduction then holds less memory. A query finds the boundary routes that it needs with a search inside the chain (`scgraph/cpp/src/chain_searches.hpp`). With the C++ extension, `reduce(reduction_rule="star_mesh")` builds a reduction without boundary routes when the graph is large.
+   A reduction can omit its routes to the boundary. They are most of its edges, so the reduction then uses less memory. A query finds the routes that it needs with a search in the chain (`scgraph/cpp/src/searches_in_chain.hpp`). With the C++ extension, `reduce(reduction_rule="star_mesh")` builds such a reduction when the graph is large.
 4. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph.
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.
@@ -388,7 +380,7 @@ The kernel builds a reduction for one metric or for several. An edge of a reduct
 
 Every loader of `GeoGraph` calls `GeoGraph.reduce` at the end of its load, unless it gets `reduce_iterations=0`. Every loader calls it with `lazy=True`: it records the reduction rule and the iterations, and builds nothing. The first query that needs the reduction builds one reduction for every metric of the geograph (section 2, *Classes and Metrics*). So a user who creates metrics after the load pays one build. The reduction rule runs once, because every reduction rule reads the edges and not the weights. The kernel then runs once, with the weights of `length` and of each metric that is not a plain sum. A plain sum is a metric that `create_metric` made with `weighted_sum_of` and without `edge_weights`, while each metric that it names keeps its weights. `graph_object` and the graph of each metric read this reduction with the weights of their metric. The graph of a plain sum reads the same arrays, with one array of weights for each reduced graph: the same sum of the weights of the metrics that it names. Called without `lazy=True`, `reduce()` builds the reduction at the call.
 
-With the C++ extension, the star-mesh rule and the build of its reduction run on several threads. `scgraph/cpp/src/thread_tasks.hpp` explains how many threads a kernel uses, and why its result does not depend on their count.
+With the C++ extension, the star-mesh rule and the build of its reduction run on several threads. `scgraph/cpp/src/tasks_on_threads.hpp` explains how many threads a kernel uses, and why its result does not depend on their count.
 
 When a metric is created, created again or removed, the reduction no longer fits the metrics of the geograph. The next query builds it again for the new list, with the marks of the reduction rule that the geograph kept: no reduction rule runs. A plain sum needs no new reduction. An edit drops the reduction and the marks, and the next query runs the reduction rule again. The docstring of [`geograph_reduction.py`](scgraph/geograph_reduction.py) explains the reduction of a geograph, with an example.
 
