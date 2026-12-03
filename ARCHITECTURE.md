@@ -347,7 +347,7 @@ flowchart TD
 
    A pass-through node passes the star-triangle test, and a star-triangle node passes the star-mesh test, so `"star_mesh"` usually hides the most nodes.
 2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node.
-3. **Build the reduction**: A boundary node is a kept node with an edge to or from a chain. The kernel `build_graph_reduction` adds one contracted edge for each pair of boundary nodes that a route through the chain joins. It also adds an edge from each node of the chain to the boundary nodes that it leads to. The result is a reduction: one object of flat arrays, which the graph then reads. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them.
+3. **Build the reduction**: A boundary node is a kept node with an edge to or from a chain. The kernel `build_graph_reduction` adds one contracted edge for each pair of boundary nodes that a route through the chain joins. It also adds an edge from each node of the chain to the boundary nodes that it leads to. With one metric and non-negative weights, it prunes kept-to-kept edges strictly beaten by a 2-hop kept path (`w_uk + w_kv < w_uv`, for kept nodes up to degree 64) from both reduced graphs. The result is a reduction: one object of flat arrays, which the graph then reads. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them.
 4. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph.
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.

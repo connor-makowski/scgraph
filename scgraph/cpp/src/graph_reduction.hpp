@@ -102,7 +102,12 @@
 //   4. Sort the edges of each reduced graph by row with a counting sort, which keeps the
 //      order of the edges of one row. The searches ran in the order of the kept nodes, and
 //      each took its labels in the order of their weights: this is the order of a row.
-//   5. Compute the largest and the median finite weight of each metric.
+//   5. With one metric and no negative weight, prune every kept-to-kept edge (u -> v) that
+//      a 2-hop kept path u -> k -> v strictly beats (w_uk + w_kv < w_uv), for kept nodes
+//      with 2 to 64 outgoing edges through intermediate kept nodes with at most 64 outgoing
+//      edges. Remove the same (v <- u) edges from reduced_inverse_graph so both reduced
+//      graphs stay exact reverses on kept nodes. Rows of reduced nodes stay unchanged.
+//   6. Compute the largest and the median finite weight of each metric.
 //   Example: the search from node 1 for reduced_graph, with (hours, kg).
 //     label taken        result
 //     node 1, (0, 0)     the start; makes node 2 (0.5, 3), node 3 (1, 2), node 4 (2, 2)
@@ -138,6 +143,10 @@
 //     so they give the same weights to the last bit.
 //   - One search builds an edge with its weights, its nearest hidden node and the edge that
 //     is expanded next, so the three always describe the same route.
+//   - Step 5 prunes an edge (u -> v) only when w_uk + w_kv < w_uv with non-negative weights,
+//     so w_uk < w_uv and w_kv < w_uv. By induction on edge weight, no shortest path can use
+//     a pruned edge and no cycle of equal-weight edges can prune itself. Rows of reduced
+//     nodes are never pruned, so path expansion through hidden nodes is untouched.
 
 // One of the two reduced graphs of a reduction. Each array is read in place.
 struct ReducedGraphArrays {

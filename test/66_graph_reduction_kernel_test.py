@@ -72,3 +72,131 @@ def test_a_graph_reads_a_reduction_with_the_weights_of_a_sum(
     )
 
     assert graph.dijkstra(0, 1) == {"path": [0, 3, 1], "length": 5}
+
+
+def _row_pairs(first_edge_ids, dest_ids, weights, node_id):
+    return {
+        dest_ids[edge_id]: weights[edge_id]
+        for edge_id in range(
+            first_edge_ids[node_id], first_edge_ids[node_id + 1]
+        )
+    }
+
+
+def test_witness_pruning_drops_strictly_dominated_kept_edge_from_both_graphs(
+    graph_reduction,
+):
+    # Kept nodes 0, 1, 2: edge 0 -> 2 (10) is strictly beaten by 0 -> 1 -> 2 (7).
+    reduction = graph_reduction.build_graph_reduction(
+        array("i", [0, 2, 3, 3]),
+        array("i", [1, 2, 2]),
+        [array("d", [3.0, 10.0, 4.0])],
+        bytes([0, 0, 0]),
+    )
+
+    assert _row_pairs(
+        reduction.node_first_edge_ids,
+        reduction.edge_destination_node_ids,
+        reduction.weights_of_metrics[0],
+        0,
+    ) == {1: 3.0}
+    assert _row_pairs(
+        reduction.inverse_node_first_edge_ids,
+        reduction.inverse_edge_destination_node_ids,
+        reduction.inverse_weights_of_metrics[0],
+        2,
+    ) == {1: 4.0}
+
+
+def test_witness_pruning_keeps_equal_weight_tie(graph_reduction):
+    # Kept nodes 0, 1, 2: edge 0 -> 2 (7) ties 0 -> 1 -> 2 (3 + 4 = 7), so it stays.
+    reduction = graph_reduction.build_graph_reduction(
+        array("i", [0, 2, 3, 3]),
+        array("i", [1, 2, 2]),
+        [array("d", [3.0, 7.0, 4.0])],
+        bytes([0, 0, 0]),
+    )
+
+    assert _row_pairs(
+        reduction.node_first_edge_ids,
+        reduction.edge_destination_node_ids,
+        reduction.weights_of_metrics[0],
+        0,
+    ) == {1: 3.0, 2: 7.0}
+
+
+def test_witness_pruning_keeps_zero_weight_triangle(graph_reduction):
+    # A zero-weight triangle among kept nodes 0, 1, 2 keeps every edge.
+    reduction = graph_reduction.build_graph_reduction(
+        array("i", [0, 2, 4, 6]),
+        array("i", [1, 2, 0, 2, 0, 1]),
+        [array("d", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])],
+        bytes([0, 0, 0]),
+    )
+
+    assert list(reduction.edge_destination_node_ids) == [1, 2, 0, 2, 0, 1]
+    assert list(reduction.inverse_edge_destination_node_ids) == [
+        1,
+        2,
+        0,
+        2,
+        0,
+        1,
+    ]
+
+
+def test_witness_pruning_never_prunes_rows_of_reduced_nodes(graph_reduction):
+    # Node 0 is reduced; nodes 1 and 2 are kept. Even though 0 -> 1 -> 2 (7)
+    # beats 0 -> 2 (10), node 0's row keeps both kept outlets.
+    reduction = graph_reduction.build_graph_reduction(
+        array("i", [0, 2, 3, 3]),
+        array("i", [1, 2, 2]),
+        [array("d", [3.0, 10.0, 4.0])],
+        bytes([1, 0, 0]),
+    )
+
+    assert _row_pairs(
+        reduction.node_first_edge_ids,
+        reduction.edge_destination_node_ids,
+        reduction.weights_of_metrics[0],
+        0,
+    ) == {1: 3.0, 2: 10.0}
+
+
+def test_witness_pruning_skips_graph_with_negative_weight(graph_reduction):
+    # Kept nodes 0, 1, 2 with a negative edge weight skip pruning.
+    reduction = graph_reduction.build_graph_reduction(
+        array("i", [0, 2, 3, 3]),
+        array("i", [1, 2, 2]),
+        [array("d", [-1.0, 10.0, 2.0])],
+        bytes([0, 0, 0]),
+    )
+
+    assert _row_pairs(
+        reduction.node_first_edge_ids,
+        reduction.edge_destination_node_ids,
+        reduction.weights_of_metrics[0],
+        0,
+    ) == {1: -1.0, 2: 10.0}
+
+
+def test_witness_pruning_skips_kept_node_above_degree_64(graph_reduction):
+    # Kept node 0 has 65 outgoing edges (above the 64 cap), so 0 -> 2 (10) stays
+    # even though 0 -> 1 -> 2 has length 2.
+    dests = list(range(1, 66)) + [2]
+    weights = [1.0, 10.0] + [5.0] * 63 + [1.0]
+    first = [0, 65, 66] + [66] * 64
+    reduction = graph_reduction.build_graph_reduction(
+        array("i", first),
+        array("i", dests),
+        [array("d", weights)],
+        bytes([0] * 66),
+    )
+
+    row0 = _row_pairs(
+        reduction.node_first_edge_ids,
+        reduction.edge_destination_node_ids,
+        reduction.weights_of_metrics[0],
+        0,
+    )
+    assert row0[2] == 10.0

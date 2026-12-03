@@ -252,6 +252,128 @@ def build_graph_reduction(
     )
 
 
+# Largest out-degree of a kept node checked during 2-hop witness pruning.
+# Matches MAX_WITNESS_PRUNE_DEGREE in scgraph/cpp/src/graph_reduction.cpp.
+_MAX_WITNESS_PRUNE_DEGREE = 64
+
+
+def _prune_dominated_kept_edges(
+    reduced_graph: tuple[array, array, array, array, list[array]],
+    node_is_reduced: bytes,
+) -> tuple[tuple[array, array, array, array, list[array]], bool]:
+    # Removes every kept-to-kept edge (u -> v) strictly beaten by a 2-hop kept
+    # path u -> k -> v (w_uk + w_kv < w_uv), for kept nodes u with 2..64
+    # outgoing edges and intermediate kept nodes k with at most 64 outgoing
+    # edges. Rows of reduced nodes stay unchanged.
+    first_edge_ids, dest_ids, hidden_ids, next_expanded_ids, weights_list = (
+        reduced_graph
+    )
+    weights = weights_list[0]
+    if not dest_ids or not all(weight >= 0.0 for weight in weights):
+        return reduced_graph, False
+
+    node_count = len(node_is_reduced)
+    kept_rows: dict[int, dict[int, float]] = {}
+    for u in range(node_count):
+        if node_is_reduced[u]:
+            continue
+        row_begin = first_edge_ids[u]
+        row_end = first_edge_ids[u + 1]
+        deg = row_end - row_begin
+        if 1 <= deg <= _MAX_WITNESS_PRUNE_DEGREE:
+            kept_rows[u] = {
+                dest_ids[edge_id]: weights[edge_id]
+                for edge_id in range(row_begin, row_end)
+            }
+
+    dominated_by_node: dict[int, set[int]] = {}
+    for u, row_u in kept_rows.items():
+        if len(row_u) < 2:
+            continue
+        max_w_u = max(row_u.values())
+        dominated: set[int] = set()
+        for k, w_uk in row_u.items():
+            if not (w_uk < max_w_u):
+                continue
+            row_k = kept_rows.get(k)
+            if row_k is None:
+                continue
+            for v, w_kv in row_k.items():
+                w_uv = row_u.get(v)
+                if w_uv is not None and w_uk + w_kv < w_uv:
+                    dominated.add(v)
+        if dominated:
+            dominated_by_node[u] = dominated
+
+    if not dominated_by_node:
+        return reduced_graph, False
+
+    new_first = array("i", [0])
+    new_dests = array("i")
+    new_hidden = array("i")
+    new_weights = array("d")
+    for u in range(node_count):
+        row_begin = first_edge_ids[u]
+        row_end = first_edge_ids[u + 1]
+        dominated = dominated_by_node.get(u)
+        if dominated is None:
+            new_dests.extend(dest_ids[row_begin:row_end])
+            new_hidden.extend(hidden_ids[row_begin:row_end])
+            new_weights.extend(weights[row_begin:row_end])
+        else:
+            for edge_id in range(row_begin, row_end):
+                v = dest_ids[edge_id]
+                if v not in dominated:
+                    new_dests.append(v)
+                    new_hidden.append(hidden_ids[edge_id])
+                    new_weights.append(weights[edge_id])
+        new_first.append(len(new_dests))
+    return (
+        new_first,
+        new_dests,
+        new_hidden,
+        next_expanded_ids,
+        [new_weights],
+    ), True
+
+
+def _filter_inverse_kept_edges(
+    reduced_inverse_graph: tuple[array, array, array, array, list[array]],
+    reduced_graph: tuple[array, array, array, array, list[array]],
+    node_is_reduced: bytes,
+) -> tuple[array, array, array, array, list[array]]:
+    # Keeps the rows of kept nodes in `reduced_inverse_graph` as the exact
+    # reverse of `reduced_graph` after witness pruning. Rows of reduced nodes
+    # stay unchanged.
+    fwd_first, fwd_dests = reduced_graph[0], reduced_graph[1]
+    inv_first, inv_dests, inv_hidden, inv_next, inv_weights_list = (
+        reduced_inverse_graph
+    )
+    inv_weights = inv_weights_list[0]
+    new_first = array("i", [0])
+    new_dests = array("i")
+    new_hidden = array("i")
+    new_weights = array("d")
+    for v, is_reduced in enumerate(node_is_reduced):
+        row_begin = inv_first[v]
+        row_end = inv_first[v + 1]
+        if is_reduced:
+            new_dests.extend(inv_dests[row_begin:row_end])
+            new_hidden.extend(inv_hidden[row_begin:row_end])
+            new_weights.extend(inv_weights[row_begin:row_end])
+        else:
+            for edge_id in range(row_begin, row_end):
+                u = inv_dests[edge_id]
+                u_end = fwd_first[u + 1]
+                pos = bisect_left(fwd_dests, v, fwd_first[u], u_end)
+                if pos < u_end and fwd_dests[pos] == v:
+                    new_dests.append(u)
+                    new_hidden.append(inv_hidden[edge_id])
+                    new_weights.append(inv_weights[edge_id])
+        new_first.append(len(new_dests))
+    return (new_first, new_dests, new_hidden, inv_next, [new_weights])
+
+
 def build_graph_reduction_from_rows(
     rows: Rows,
     inverse_rows: Rows,
@@ -281,9 +403,18 @@ def build_graph_reduction_from_rows(
     reduced_graph = _build_reduced_graph(
         inverse_rows, node_is_reduced, metric_count
     )
+    did_prune_kept_edges = False
+    if metric_count == 1:
+        reduced_graph, did_prune_kept_edges = _prune_dominated_kept_edges(
+            reduced_graph, node_is_reduced
+        )
     reduced_inverse_graph = _build_reduced_graph(
         rows, node_is_reduced, metric_count
     )
+    if did_prune_kept_edges:
+        reduced_inverse_graph = _filter_inverse_kept_edges(
+            reduced_inverse_graph, reduced_graph, node_is_reduced
+        )
     largest_finite_weights, median_finite_weights = [], []
     for weights in reduced_graph[4]:
         largest_finite_weight, median_finite_weight = (

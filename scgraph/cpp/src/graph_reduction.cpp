@@ -531,6 +531,172 @@ void sort_records_by_row(const ReducedGraphRecords& records, size_t metric_count
     }
 }
 
+// Largest out-degree of a kept node checked during 2-hop witness pruning.
+constexpr int32_t MAX_WITNESS_PRUNE_DEGREE = 64;
+
+bool has_only_non_negative_weights(std::span<const double> weights) {
+    for (const double weight : weights) {
+        if (!(weight >= 0.0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Removes every kept-to-kept edge (u -> v) in `reduced_graph` whose weight is strictly
+// beaten by a 2-hop kept path u -> k -> v (w_uk + w_kv < w_uv), for kept nodes u with
+// 2..64 outgoing edges and intermediate kept nodes k with at most 64 outgoing edges.
+// Rows of reduced nodes stay unchanged. Returns true when at least one edge was removed.
+bool prune_dominated_kept_edges(OwnedReducedGraph& reduced_graph, std::span<const uint8_t> node_is_reduced) {
+    const int32_t node_count = static_cast<int32_t>(node_is_reduced.size());
+    const std::vector<int32_t>& first_edge_ids = reduced_graph.node_first_edge_ids;
+    const std::vector<int32_t>& destination_ids = reduced_graph.edge_destination_node_ids;
+    const std::vector<double>& weights = reduced_graph.weights_of_metrics[0];
+    const size_t edge_count = destination_ids.size();
+    if (edge_count == 0) {
+        return false;
+    }
+
+    std::vector<double> direct_weight(static_cast<size_t>(node_count));
+    std::vector<uint32_t> row_stamp(static_cast<size_t>(node_count), 0);
+    std::vector<uint32_t> dom_stamp(static_cast<size_t>(node_count), 0);
+    std::vector<uint8_t> keep_edge(edge_count, 1);
+    uint32_t stamp = 0;
+    size_t pruned_count = 0;
+
+    for (int32_t u = 0; u < node_count; ++u) {
+        if (node_is_reduced[u]) {
+            continue;
+        }
+        const int32_t row_begin = first_edge_ids[u];
+        const int32_t row_end = first_edge_ids[u + 1];
+        const int32_t deg_u = row_end - row_begin;
+        if (deg_u < 2 || deg_u > MAX_WITNESS_PRUNE_DEGREE) {
+            continue;
+        }
+        if (++stamp == 0) {
+            std::fill(row_stamp.begin(), row_stamp.end(), 0);
+            std::fill(dom_stamp.begin(), dom_stamp.end(), 0);
+            stamp = 1;
+        }
+        double max_w_u = 0.0;
+        for (int32_t edge_id = row_begin; edge_id < row_end; ++edge_id) {
+            const int32_t v = destination_ids[edge_id];
+            const double w = weights[edge_id];
+            row_stamp[v] = stamp;
+            direct_weight[v] = w;
+            if (w > max_w_u) {
+                max_w_u = w;
+            }
+        }
+        bool row_pruned = false;
+        for (int32_t edge_id = row_begin; edge_id < row_end; ++edge_id) {
+            const double w_uk = weights[edge_id];
+            if (!(w_uk < max_w_u)) {
+                continue;
+            }
+            const int32_t k = destination_ids[edge_id];
+            const int32_t k_begin = first_edge_ids[k];
+            const int32_t k_end = first_edge_ids[k + 1];
+            if (k_end - k_begin > MAX_WITNESS_PRUNE_DEGREE) {
+                continue;
+            }
+            for (int32_t k_edge_id = k_begin; k_edge_id < k_end; ++k_edge_id) {
+                const int32_t v = destination_ids[k_edge_id];
+                if (row_stamp[v] == stamp && w_uk + weights[k_edge_id] < direct_weight[v]) {
+                    dom_stamp[v] = stamp;
+                    row_pruned = true;
+                }
+            }
+        }
+        if (row_pruned) {
+            for (int32_t edge_id = row_begin; edge_id < row_end; ++edge_id) {
+                if (dom_stamp[destination_ids[edge_id]] == stamp) {
+                    keep_edge[edge_id] = 0;
+                    ++pruned_count;
+                }
+            }
+        }
+    }
+
+    if (pruned_count == 0) {
+        return false;
+    }
+
+    std::vector<int32_t>& out_first = reduced_graph.node_first_edge_ids;
+    std::vector<int32_t>& out_dests = reduced_graph.edge_destination_node_ids;
+    std::vector<int32_t>& out_hidden = reduced_graph.edge_nearest_hidden_node_ids;
+    std::vector<double>& out_weights = reduced_graph.weights_of_metrics[0];
+    int32_t write_id = 0;
+    for (int32_t u = 0; u < node_count; ++u) {
+        const int32_t row_begin = out_first[u];
+        const int32_t row_end = out_first[u + 1];
+        out_first[u] = write_id;
+        for (int32_t edge_id = row_begin; edge_id < row_end; ++edge_id) {
+            if (keep_edge[edge_id]) {
+                out_dests[write_id] = out_dests[edge_id];
+                out_hidden[write_id] = out_hidden[edge_id];
+                out_weights[write_id] = out_weights[edge_id];
+                ++write_id;
+            }
+        }
+    }
+    out_first[node_count] = write_id;
+    out_dests.resize(static_cast<size_t>(write_id));
+    out_hidden.resize(static_cast<size_t>(write_id));
+    out_weights.resize(static_cast<size_t>(write_id));
+    return true;
+}
+
+// Keeps the rows of kept nodes in `reduced_inverse_graph` as the exact reverse of
+// `reduced_graph` after witness pruning. Rows of reduced nodes stay unchanged.
+void filter_inverse_kept_edges(OwnedReducedGraph& reduced_inverse_graph, const OwnedReducedGraph& reduced_graph,
+                               std::span<const uint8_t> node_is_reduced) {
+    const int32_t node_count = static_cast<int32_t>(node_is_reduced.size());
+    const std::vector<int32_t>& fwd_first = reduced_graph.node_first_edge_ids;
+    const std::vector<int32_t>& fwd_dests = reduced_graph.edge_destination_node_ids;
+
+    std::vector<int32_t>& inv_first = reduced_inverse_graph.node_first_edge_ids;
+    std::vector<int32_t>& inv_dests = reduced_inverse_graph.edge_destination_node_ids;
+    std::vector<int32_t>& inv_hidden = reduced_inverse_graph.edge_nearest_hidden_node_ids;
+    std::vector<double>& inv_weights = reduced_inverse_graph.weights_of_metrics[0];
+
+    int32_t write_id = 0;
+    for (int32_t v = 0; v < node_count; ++v) {
+        const int32_t row_begin = inv_first[v];
+        const int32_t row_end = inv_first[v + 1];
+        inv_first[v] = write_id;
+        if (node_is_reduced[v]) {
+            if (write_id != row_begin) {
+                for (int32_t edge_id = row_begin; edge_id < row_end; ++edge_id) {
+                    inv_dests[write_id] = inv_dests[edge_id];
+                    inv_hidden[write_id] = inv_hidden[edge_id];
+                    inv_weights[write_id] = inv_weights[edge_id];
+                    ++write_id;
+                }
+            } else {
+                write_id = row_end;
+            }
+            continue;
+        }
+        for (int32_t edge_id = row_begin; edge_id < row_end; ++edge_id) {
+            const int32_t u = inv_dests[edge_id];
+            const auto u_begin = fwd_dests.begin() + fwd_first[u];
+            const auto u_end = fwd_dests.begin() + fwd_first[u + 1];
+            if (std::binary_search(u_begin, u_end, v)) {
+                inv_dests[write_id] = u;
+                inv_hidden[write_id] = inv_hidden[edge_id];
+                inv_weights[write_id] = inv_weights[edge_id];
+                ++write_id;
+            }
+        }
+    }
+    inv_first[node_count] = write_id;
+    inv_dests.resize(static_cast<size_t>(write_id));
+    inv_hidden.resize(static_cast<size_t>(write_id));
+    inv_weights.resize(static_cast<size_t>(write_id));
+}
+
 // Numbers the chains: the groups of reduced nodes joined by edges, in any direction
 void number_chains(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
                    std::span<const uint8_t> node_is_reduced, std::vector<int32_t>& node_chain_ids) {
@@ -620,6 +786,7 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
     // The searches on the inverse edges find the routes that end at a kept node: they build
     // reduced_graph. The searches on the edges find the routes that start at a kept node: they
     // build reduced_inverse_graph.
+    bool did_prune_kept_edges = false;
     for (const bool is_inverse_graph : {false, true}) {
         const GraphEdgeArrays& searched_edges = is_inverse_graph ? edges : inverse_edges;
         records.start_round();
@@ -636,6 +803,9 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
         sort_records_by_row(records, metric_count, with_next_expanded_edge_ids,
                             is_inverse_graph ? arrays->reduced_inverse_graph : arrays->reduced_graph);
         if (!is_inverse_graph) {
+            if (metric_count == 1 && has_only_non_negative_weights(arrays->reduced_graph.weights_of_metrics[0])) {
+                did_prune_kept_edges = prune_dominated_kept_edges(arrays->reduced_graph, node_is_reduced);
+            }
             // The maximum and the median read the finite weights only, as the searches with
             // buckets do on a graph that is not reduced
             for (const std::vector<double>& weights : arrays->reduced_graph.weights_of_metrics) {
@@ -644,6 +814,8 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
                 reduction->largest_finite_weights.push_back(largest_finite_weight);
                 reduction->median_finite_weights.push_back(median_finite_weight);
             }
+        } else if (did_prune_kept_edges) {
+            filter_inverse_kept_edges(arrays->reduced_inverse_graph, arrays->reduced_graph, node_is_reduced);
         }
     }
 
