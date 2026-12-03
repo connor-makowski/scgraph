@@ -124,7 +124,7 @@ def mark_star_mesh_nodes(
         chain_node_counts[node_id] = chain_node_count
         return True
 
-    def give_own_neighbors(node_id: int) -> None:
+    def ensure_neighbors_in_reduced_graph(node_id: int) -> None:
         if out_neighbor_ids_of_each_node[node_id] is None:
             in_neighbor_ids_of_each_node[node_id] = inverse_graph[
                 node_id
@@ -144,14 +144,14 @@ def mark_star_mesh_nodes(
             node_id
         ] = None
         for in_id in in_neighbor_ids:
-            give_own_neighbors(in_id)
+            ensure_neighbors_in_reduced_graph(in_id)
             out_neighbor_ids_of_in_id = out_neighbor_ids_of_each_node[in_id]
             out_neighbor_ids_of_in_id.discard(node_id)
             out_neighbor_ids_of_in_id |= out_neighbor_ids
             out_neighbor_ids_of_in_id.discard(in_id)
             has_changed_neighbors[in_id] = 1
         for out_id in out_neighbor_ids:
-            give_own_neighbors(out_id)
+            ensure_neighbors_in_reduced_graph(out_id)
             in_neighbor_ids_of_out_id = in_neighbor_ids_of_each_node[out_id]
             in_neighbor_ids_of_out_id.discard(node_id)
             in_neighbor_ids_of_out_id |= in_neighbor_ids

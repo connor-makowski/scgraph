@@ -35,11 +35,11 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
     if (finite_count == 0) {
         return {0.0, 0.0};
     }
-    // The median is the weight number `rank` of its range, from 0
-    size_t rank = finite_count / 2;
+    // The median is the weight at the index `median_index` in the weights of its range, from 0
+    size_t median_index = finite_count / 2;
     size_t median_range = 0;
-    while (rank >= range_counts[median_range]) {
-        rank -= range_counts[median_range++];
+    while (median_index >= range_counts[median_range]) {
+        median_index -= range_counts[median_range++];
     }
     std::vector<double> range_weights;
     range_weights.reserve(range_counts[median_range]);
@@ -48,8 +48,8 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
             range_weights.push_back(weight);
         }
     }
-    std::nth_element(range_weights.begin(), range_weights.begin() + rank, range_weights.end());
-    return {largest_finite_weight, range_weights[rank]};
+    std::nth_element(range_weights.begin(), range_weights.begin() + median_index, range_weights.end());
+    return {largest_finite_weight, range_weights[median_index]};
 }
 
 void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_id, std::vector<int32_t>& node_ids) {
@@ -225,7 +225,8 @@ struct OwnedArrays {
     std::vector<int32_t> node_chain_ids;
     OwnedReducedGraph reduced_graph, reduced_inverse_graph;
     // These arrays are empty when the reduction has routes to the boundary.
-    std::vector<int32_t> chain_first_member_ids, member_node_ids, chain_first_entry_ids, entry_node_ids;
+    std::vector<int32_t> start_of_each_chain_in_reduced_node_ids, chain_reduced_node_ids;
+    std::vector<int32_t> start_of_each_chain_in_inbound_node_ids, chain_inbound_node_ids;
 };
 
 // Throws NegativeCycleException when the route of `node_id` in the current search goes through
@@ -596,50 +597,57 @@ struct InverseEdges {
     }
 };
 
-// This function lists the members and the entry nodes of each chain, in ascending node id.
-// `member_id_of_each_node` gets the member id of each reduced node, its place in the list of the
-// members of its chain.
-void list_members_and_entry_nodes_of_chains(const GraphEdgeArrays& inverse_edges, std::span<const uint8_t> node_is_reduced,
-                      int32_t chain_count, OwnedArrays& arrays, std::vector<int32_t>& member_id_of_each_node) {
+// This function lists the reduced nodes and the inbound nodes of each chain, in ascending node id.
+// `index_of_each_node_in_reduced_node_ids_of_its_chain` gets the index of each reduced node in
+// `reduced_node_ids_of_chain` (searches_in_chain.hpp).
+void list_reduced_nodes_and_inbound_nodes_of_chains(
+    const GraphEdgeArrays& inverse_edges, std::span<const uint8_t> node_is_reduced, int32_t chain_count,
+    OwnedArrays& arrays, std::vector<int32_t>& index_of_each_node_in_reduced_node_ids_of_its_chain) {
     const int32_t node_count = static_cast<int32_t>(node_is_reduced.size());
     const std::vector<int32_t>& node_chain_ids = arrays.node_chain_ids;
-    std::vector<int32_t>& chain_first_member_ids = arrays.chain_first_member_ids;
-    chain_first_member_ids.assign(chain_count + 1, 0);
+    std::vector<int32_t>& start_of_each_chain_in_reduced_node_ids = arrays.start_of_each_chain_in_reduced_node_ids;
+    start_of_each_chain_in_reduced_node_ids.assign(chain_count + 1, 0);
     for (int32_t node_id = 0; node_id < node_count; ++node_id) {
         if (node_is_reduced[node_id]) {
-            ++chain_first_member_ids[node_chain_ids[node_id] + 1];
+            ++start_of_each_chain_in_reduced_node_ids[node_chain_ids[node_id] + 1];
         }
     }
     for (int32_t chain_id = 0; chain_id < chain_count; ++chain_id) {
-        chain_first_member_ids[chain_id + 1] += chain_first_member_ids[chain_id];
+        start_of_each_chain_in_reduced_node_ids[chain_id + 1] += start_of_each_chain_in_reduced_node_ids[chain_id];
     }
-    arrays.member_node_ids.resize(chain_first_member_ids[chain_count]);
-    member_id_of_each_node.assign(node_count, -1);
-    std::vector<int32_t> chain_member_counts(chain_count, 0);
+    arrays.chain_reduced_node_ids.resize(start_of_each_chain_in_reduced_node_ids[chain_count]);
+    index_of_each_node_in_reduced_node_ids_of_its_chain.assign(node_count, -1);
+    std::vector<int32_t> reduced_node_count_of_each_chain(chain_count, 0);
     for (int32_t node_id = 0; node_id < node_count; ++node_id) {
         if (node_is_reduced[node_id]) {
             const int32_t chain_id = node_chain_ids[node_id];
-            member_id_of_each_node[node_id] = chain_member_counts[chain_id]++;
-            arrays.member_node_ids[chain_first_member_ids[chain_id] + member_id_of_each_node[node_id]] = node_id;
+            index_of_each_node_in_reduced_node_ids_of_its_chain[node_id] =
+                reduced_node_count_of_each_chain[chain_id]++;
+            arrays.chain_reduced_node_ids[start_of_each_chain_in_reduced_node_ids[chain_id] +
+                                          index_of_each_node_in_reduced_node_ids_of_its_chain[node_id]] =
+                node_id;
         }
     }
-    // The entry nodes of a chain are the kept nodes with an edge into one of its members.
-    arrays.chain_first_entry_ids.assign(1, 0);
+    // The inbound nodes of a chain are the kept nodes with an edge into one of its reduced nodes.
+    arrays.start_of_each_chain_in_inbound_node_ids.assign(1, 0);
     std::vector<int32_t> node_last_chain_ids(node_count, -1);
     for (int32_t chain_id = 0; chain_id < chain_count; ++chain_id) {
-        for (int32_t member_id = 0; member_id < chain_member_counts[chain_id]; ++member_id) {
-            const int32_t member_node_id = arrays.member_node_ids[chain_first_member_ids[chain_id] + member_id];
-            for (int32_t edge_id = inverse_edges.node_first_edge_ids[member_node_id];
-                 edge_id < inverse_edges.node_first_edge_ids[member_node_id + 1]; ++edge_id) {
+        for (int32_t index_in_reduced_node_ids_of_chain = 0;
+             index_in_reduced_node_ids_of_chain < reduced_node_count_of_each_chain[chain_id];
+             ++index_in_reduced_node_ids_of_chain) {
+            const int32_t reduced_node_id = arrays.chain_reduced_node_ids
+                [start_of_each_chain_in_reduced_node_ids[chain_id] + index_in_reduced_node_ids_of_chain];
+            for (int32_t edge_id = inverse_edges.node_first_edge_ids[reduced_node_id];
+                 edge_id < inverse_edges.node_first_edge_ids[reduced_node_id + 1]; ++edge_id) {
                 const int32_t origin_node_id = inverse_edges.edge_destination_node_ids[edge_id];
                 if (!node_is_reduced[origin_node_id] && node_last_chain_ids[origin_node_id] != chain_id) {
                     node_last_chain_ids[origin_node_id] = chain_id;
-                    arrays.entry_node_ids.push_back(origin_node_id);
+                    arrays.chain_inbound_node_ids.push_back(origin_node_id);
                 }
             }
         }
-        std::sort(arrays.entry_node_ids.begin() + arrays.chain_first_entry_ids.back(), arrays.entry_node_ids.end());
-        arrays.chain_first_entry_ids.push_back(static_cast<int32_t>(arrays.entry_node_ids.size()));
+        std::sort(arrays.chain_inbound_node_ids.begin() + arrays.start_of_each_chain_in_inbound_node_ids.back(), arrays.chain_inbound_node_ids.end());
+        arrays.start_of_each_chain_in_inbound_node_ids.push_back(static_cast<int32_t>(arrays.chain_inbound_node_ids.size()));
     }
 }
 
@@ -760,17 +768,20 @@ void build_reduction_without_routes_to_boundary(const GraphEdgeArrays& edges,
                                                 const GraphEdgeArrays& inverse_edges, int32_t chain_count,
                                                 const std::function<void()>& free_inverse_edges,
                                                 OwnedArrays& arrays, GraphReduction& reduction) {
-    std::vector<int32_t> member_id_of_each_node;
-    list_members_and_entry_nodes_of_chains(inverse_edges, reduction.node_is_reduced, chain_count, arrays, member_id_of_each_node);
-    reduction.chain_first_member_ids = arrays.chain_first_member_ids;
-    reduction.member_node_ids = arrays.member_node_ids;
-    reduction.chain_first_entry_ids = arrays.chain_first_entry_ids;
-    reduction.entry_node_ids = arrays.entry_node_ids;
+    std::vector<int32_t> index_of_each_node_in_reduced_node_ids_of_its_chain;
+    list_reduced_nodes_and_inbound_nodes_of_chains(inverse_edges, reduction.node_is_reduced, chain_count,
+                                                   arrays,
+                                                   index_of_each_node_in_reduced_node_ids_of_its_chain);
+    reduction.start_of_each_chain_in_reduced_node_ids = arrays.start_of_each_chain_in_reduced_node_ids;
+    reduction.chain_reduced_node_ids = arrays.chain_reduced_node_ids;
+    reduction.start_of_each_chain_in_inbound_node_ids = arrays.start_of_each_chain_in_inbound_node_ids;
+    reduction.chain_inbound_node_ids = arrays.chain_inbound_node_ids;
     const int thread_count = count_threads_for_tasks(chain_count);
     std::vector<ThreadContextForSearchInChain> context_of_each_thread(thread_count);
     std::vector<std::vector<ContractedEdge>> contracted_edges_of_threads(thread_count);
     run_tasks_on_threads(chain_count, thread_count, [&](int64_t chain_id, int thread_id) {
-        find_contracted_edges_of_chain(edges, inverse_edges, reduction, member_id_of_each_node,
+        find_contracted_edges_of_chain(edges, inverse_edges, reduction,
+                                       index_of_each_node_in_reduced_node_ids_of_its_chain,
                                        static_cast<int32_t>(chain_id), context_of_each_thread[thread_id],
                                        contracted_edges_of_threads[thread_id]);
     });

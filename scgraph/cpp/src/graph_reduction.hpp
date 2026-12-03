@@ -163,17 +163,16 @@
 //   - reduced_inverse_graph holds the same edges by their destination. In
 //     reduced_inverse_graph, the nearest hidden node of an edge is the last hidden node of
 //     its route.
-//   - Four arrays list the members and the entry nodes of each chain. A member of a chain
-//     is one of its reduced nodes. An entry node is a kept node with an edge into a member,
-//     and an exit node is a kept node with an edge from a member.
+//   - Four arrays list the reduced nodes and the inbound nodes of each chain. Inbound nodes,
+//     outbound nodes and indexes in a chain are defined in searches_in_chain.hpp.
 //   Example: the graph above, with its hours as the one metric. Nodes 2, 3 and 4 are three
-//   chains of one member, each with the entry node 0 and the exit node 1. The row of node 0
-//   holds one edge to node 1, of 1 hour, with the nearest hidden node 2. The rows of nodes
+//   chains of one reduced node, each with the inbound node 0 and the outbound node 1. The row
+//   of node 0 holds one edge to node 1, of 1 hour, with the nearest hidden node 2. The rows of nodes
 //   2, 3 and 4 are empty.
 //
 //   How a run goes.
-//   1. Number the chains, and list the members and the entry nodes of each chain.
-//   2. For each chain, find one shortest route from each entry node to each exit node
+//   1. Number the chains, and list the reduced nodes and the inbound nodes of each chain.
+//   2. For each chain, find one shortest route from each inbound node to each outbound node
 //      (find_contracted_edges_of_chain, searches_in_chain.hpp). The chains are the tasks of
 //      the threads (tasks_on_threads.hpp).
 //   3. Write the rows of the kept nodes, from these routes and from the edges of the graph
@@ -221,22 +220,22 @@ struct GraphReduction {
     // has no finite weight
     std::vector<double> largest_finite_weights;
     std::vector<double> median_finite_weights;
-    // The four arrays below list the members and the entry nodes of each chain when the
+    // The four arrays below list the reduced nodes and the inbound nodes of each chain when the
     // reduction has no routes to the boundary, and they are empty otherwise.
-    // The members of chain c are member_node_ids[chain_first_member_ids[c]] to
-    // member_node_ids[chain_first_member_ids[c + 1] - 1], and its entry nodes are read from
-    // chain_first_entry_ids and entry_node_ids in the same way. Both are in ascending node id.
-    // The member id of a member is its place among the members of its chain, from 0: the
-    // member m of chain c is member_node_ids[chain_first_member_ids[c] + m]. The entry id of an
-    // entry node is its place among the entry nodes of the chain, in the same way.
-    std::span<const int32_t> chain_first_member_ids;
-    std::span<const int32_t> member_node_ids;
-    std::span<const int32_t> chain_first_entry_ids;
-    std::span<const int32_t> entry_node_ids;
+    // The reduced nodes of chain c are chain_reduced_node_ids from
+    // start_of_each_chain_in_reduced_node_ids[c] up to, but not including,
+    // start_of_each_chain_in_reduced_node_ids[c + 1]. Its inbound nodes are read from
+    // start_of_each_chain_in_inbound_node_ids and chain_inbound_node_ids in the same way.
+    // Both are in ascending node id. The reduced node of index i in chain c is
+    // chain_reduced_node_ids[start_of_each_chain_in_reduced_node_ids[c] + i].
+    std::span<const int32_t> start_of_each_chain_in_reduced_node_ids;
+    std::span<const int32_t> chain_reduced_node_ids;
+    std::span<const int32_t> start_of_each_chain_in_inbound_node_ids;
+    std::span<const int32_t> chain_inbound_node_ids;
 
     // This function returns false when the rows of the reduced nodes are empty. The reduction
     // then has no routes to the boundary.
-    bool has_routes_to_boundary() const { return chain_first_member_ids.empty(); }
+    bool has_routes_to_boundary() const { return start_of_each_chain_in_reduced_node_ids.empty(); }
 };
 
 // The edges of a graph by origin, with one array of weights for each metric, by edge id
