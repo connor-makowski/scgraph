@@ -153,8 +153,8 @@ _MAX_DESTINATION_NODES_WITH_HEURISTIC = 4
 
 # The bucket number of a distance is the distance divided by the bucket width.
 # The C++ build stores it in 64 bits. The width is never below the largest
-# finite weight / 65536 (`_get_bucket_width`), so an edge adds at most
-# 2^16 + 1 to a bucket number. A shortest path visits a node once, and a graph
+# finite weight / 65534 (`_get_bucket_width`), so an edge adds at most
+# 2^16 to a bucket number. A shortest path visits a node once, and a graph
 # has fewer than 2^31 nodes, so a path adds less than 2^48 to the number of its
 # start distance. With start and exit numbers
 # below 2^61, each side of a bidirectional search stays below 2^62, and the sum
@@ -618,9 +618,9 @@ class GraphAlgorithms:
         max_edge_weight: int,
     ) -> float:
         """Width of the buckets of the bucket algorithms: the given width, else 4 times the
-        median finite edge weight of the graph (1 if that median is 0), never so small that a
-        bucket ring would exceed 2^16 + 1 buckets. Same rule as Graph::resolve_bucket_width
-        (C++).
+        median finite edge weight of the graph (1 if that median is 0), never below the
+        largest weight / 65534. With this limit a ring holds at most 2^16 buckets, even when
+        a division rounds its result up. Same rule as Graph::resolve_bucket_width (C++).
         """
         if bucket_width is not None:
             if not (isfinite(bucket_width) and bucket_width > 0):
@@ -634,7 +634,7 @@ class GraphAlgorithms:
             # nodes twice. A much narrower one leaves many empty buckets to
             # step over.
             width = 4.0 * median if median > 0 else 1.0
-        return max(width, max_edge_weight / 65536)
+        return max(width, max_edge_weight / 65534)
 
     @algorithm
     def dijkstra_buckets(
@@ -672,7 +672,7 @@ class GraphAlgorithms:
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start distance must be below 2^61 times the width, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,536 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
@@ -812,7 +812,7 @@ class GraphAlgorithms:
             - Default: None
         - `bucket_width`
             - Type: int | float | None
-            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,537 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^61 times the width, else a ValueError is raised.
+            - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,536 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
         """
         # Input Validation
