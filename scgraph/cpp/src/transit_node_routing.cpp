@@ -85,10 +85,12 @@ TNRGraph::TNRGraph(int nodes_count,
     transit_nodes_vec_.assign(this->transit_nodes.begin(), this->transit_nodes.end());
     num_transit = static_cast<int>(transit_nodes_vec_.size());
     transit_node_to_local_idx.assign(this->nodes_count, -1);
+    int_transit_to_local_.assign(this->nodes_count, -1);
     for (int i = 0; i < num_transit; ++i) {
         const int tn = transit_nodes_vec_[i];
         if (tn >= 0 && tn < this->nodes_count) {
             transit_node_to_local_idx[tn] = i;
+            int_transit_to_local_[node_to_int_[tn]] = i;
         }
     }
 
@@ -131,8 +133,11 @@ void TNRGraph::init_tnr(int num_transit_nodes) {
     transit_nodes_vec_.assign(transit_nodes.begin(), transit_nodes.end());
     num_transit = static_cast<int>(transit_nodes_vec_.size());
     transit_node_to_local_idx.assign(nodes_count, -1);
+    int_transit_to_local_.assign(nodes_count, -1);
     for (int i = 0; i < num_transit; ++i) {
-        transit_node_to_local_idx[transit_nodes_vec_[i]] = i;
+        const int tn = transit_nodes_vec_[i];
+        transit_node_to_local_idx[tn] = i;
+        int_transit_to_local_[node_to_int_[tn]] = i;
     }
 
     build_transit_tables();
@@ -146,7 +151,9 @@ void TNRGraph::build_transit_tables() {
     transit_ch_dist_.assign(kk, kInf);
     transit_meeting_local_.assign(kk, -1);
     up_fwd_parent_.assign(kk, -1);
+    up_fwd_arc_.assign(kk, -1);
     up_bwd_parent_.assign(kk, -1);
+    up_bwd_arc_.assign(kk, -1);
     if (num_transit == 0) {
         return;
     }
@@ -157,9 +164,12 @@ void TNRGraph::build_transit_tables() {
     const std::greater<HeapEntry> compare;
 
     const int* fwd_off = fwd_offsets_.data();
-    const CHEdge* fwd_e = fwd_edges_.data();
+    const int* fwd_tgt = fwd_targets_.data();
+    const double* fwd_w = fwd_weights_.data();
     const int* bwd_off = bwd_offsets_.data();
-    const CHEdge* bwd_e = bwd_edges_.data();
+    const int* bwd_tgt = bwd_targets_.data();
+    const double* bwd_w = bwd_weights_.data();
+    const int* tn_int_idx = int_transit_to_local_.data();
 
     // All transit nodes hold the highest ranks in the CH, so every upward CH path between
     // transit nodes stays entirely within the small `num_transit`-node transit subgraph.
@@ -177,16 +187,17 @@ void TNRGraph::build_transit_tables() {
             if (d > up_fwd_dist[base + u_loc]) {
                 continue;
             }
-            const int u = transit_nodes_vec_[u_loc];
-            for (int ei = fwd_off[u], end = fwd_off[u + 1]; ei < end; ++ei) {
-                const int v_loc = transit_node_to_local_idx[fwd_e[ei].target];
+            const int iu = node_to_int_[transit_nodes_vec_[u_loc]];
+            for (int ei = fwd_off[iu], end = fwd_off[iu + 1]; ei < end; ++ei) {
+                const int v_loc = tn_int_idx[fwd_tgt[ei]];
                 if (v_loc == -1) {
                     continue;
                 }
-                const double nd = d + fwd_e[ei].weight;
+                const double nd = d + fwd_w[ei];
                 if (nd < up_fwd_dist[base + v_loc]) {
                     up_fwd_dist[base + v_loc] = nd;
                     up_fwd_parent_[base + v_loc] = u_loc;
+                    up_fwd_arc_[base + v_loc] = ei;
                     heap.push_back({nd, v_loc});
                     std::push_heap(heap.begin(), heap.end(), compare);
                 }
@@ -204,16 +215,17 @@ void TNRGraph::build_transit_tables() {
             if (d > up_bwd_dist[base + v_loc]) {
                 continue;
             }
-            const int v = transit_nodes_vec_[v_loc];
-            for (int ei = bwd_off[v], end = bwd_off[v + 1]; ei < end; ++ei) {
-                const int u_loc = transit_node_to_local_idx[bwd_e[ei].target];
+            const int iv = node_to_int_[transit_nodes_vec_[v_loc]];
+            for (int ei = bwd_off[iv], end = bwd_off[iv + 1]; ei < end; ++ei) {
+                const int u_loc = tn_int_idx[bwd_tgt[ei]];
                 if (u_loc == -1) {
                     continue;
                 }
-                const double nd = d + bwd_e[ei].weight;
+                const double nd = d + bwd_w[ei];
                 if (nd < up_bwd_dist[base + u_loc]) {
                     up_bwd_dist[base + u_loc] = nd;
                     up_bwd_parent_[base + u_loc] = v_loc;
+                    up_bwd_arc_[base + u_loc] = ei;
                     heap.push_back({nd, u_loc});
                     std::push_heap(heap.begin(), heap.end(), compare);
                 }
@@ -256,10 +268,12 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
     }
 
     const int* fwd_off = fwd_offsets_.data();
-    const CHEdge* fwd_e = fwd_edges_.data();
+    const int* fwd_tgt = fwd_targets_.data();
+    const double* fwd_w = fwd_weights_.data();
     const int* bwd_off = bwd_offsets_.data();
-    const CHEdge* bwd_e = bwd_edges_.data();
-    const int* tn_idx = transit_node_to_local_idx.data();
+    const int* bwd_tgt = bwd_targets_.data();
+    const double* bwd_w = bwd_weights_.data();
+    const int* tn_int_idx = int_transit_to_local_.data();
     const double* dt = distance_table_flat.data();
 
     auto worker = [&](int begin_node, int end_node) {
@@ -271,10 +285,11 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
         std::vector<std::pair<int, double>> pruned;
         const std::greater<HeapEntry> compare;
 
-        auto run_cone = [&](int start_node, bool forward, SpaceMask& mask,
+        auto run_cone = [&](int ext_start, bool forward, SpaceMask& mask,
                             std::vector<int>& out_cone,
                             std::vector<std::pair<int, double>>* out_list) {
-            const int start_tn = tn_idx[start_node];
+            const int start_int = node_to_int_[ext_start];
+            const int start_tn = tn_int_idx[start_int];
             if (start_tn != -1) {
                 mask = {0, 0};
                 out_cone.clear();
@@ -290,12 +305,16 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
                 stamp = 1;
             }
             const int* off = forward ? fwd_off : bwd_off;
-            const CHEdge* edges = forward ? fwd_e : bwd_e;
+            const int* tgt = forward ? fwd_tgt : bwd_tgt;
+            const double* wts = forward ? fwd_w : bwd_w;
+            const int* opp_off = forward ? bwd_off : fwd_off;
+            const int* opp_tgt = forward ? bwd_tgt : fwd_tgt;
+            const double* opp_w = forward ? bwd_w : fwd_w;
 
-            dist[start_node] = 0.0;
-            seen[start_node] = stamp;
+            dist[start_int] = 0.0;
+            seen[start_int] = stamp;
             heap.clear();
-            heap.push_back({0.0, start_node});
+            heap.push_back({0.0, start_int});
             raw_access.clear();
             out_cone.clear();
             uint64_t lo = 0;
@@ -308,22 +327,17 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
                 if (d > dist[u]) {
                     continue;
                 }
-                const int u_tn = tn_idx[u];
+                const int u_tn = tn_int_idx[u];
                 if (u_tn != -1) {
                     if (out_list != nullptr) {
                         raw_access.emplace_back(u_tn, d);
                     }
                     continue;
                 }
-                // Stall-on-Demand: if a higher-rank neighbor already reaches u strictly
-                // shorter, u cannot lie on any optimal upward path to a transit node or
-                // local meeting node.
-                const int* opp_off = forward ? bwd_off : fwd_off;
-                const CHEdge* opp_edges = forward ? bwd_e : fwd_e;
                 bool stalled = false;
                 for (int ei = opp_off[u], end = opp_off[u + 1]; ei < end; ++ei) {
-                    const auto& oe = opp_edges[ei];
-                    if (seen[oe.target] == stamp && dist[oe.target] + oe.weight < d - 1e-12) {
+                    const int x = opp_tgt[ei];
+                    if (seen[x] == stamp && dist[x] + opp_w[ei] <= d && dist[x] < d) {
                         stalled = true;
                         break;
                     }
@@ -334,12 +348,12 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
                 set_mask_bit(lo, hi, u);
                 out_cone.push_back(u);
                 for (int ei = off[u], end = off[u + 1]; ei < end; ++ei) {
-                    const auto& e = edges[ei];
-                    const double nd = d + e.weight;
-                    if (seen[e.target] != stamp || nd < dist[e.target]) {
-                        seen[e.target] = stamp;
-                        dist[e.target] = nd;
-                        heap.push_back({nd, e.target});
+                    const int v = tgt[ei];
+                    const double nd = d + wts[ei];
+                    if (seen[v] != stamp || nd < dist[v]) {
+                        seen[v] = stamp;
+                        dist[v] = nd;
+                        heap.push_back({nd, v});
                         std::push_heap(heap.begin(), heap.end(), compare);
                     }
                 }
@@ -505,249 +519,322 @@ std::optional<GraphResult> TNRGraph::local_search(const std::vector<std::pair<in
                                                   const std::vector<std::pair<int, double>>& dest_entries,
                                                   double upper_bound,
                                                   bool length_only) const {
-    const uint32_t stamp = next_query_stamp(total_nodes_count_);
-    QueryNodeState* fwd = query_fwd_state_.data();
-    QueryNodeState* bwd = query_bwd_state_.data();
-    auto& fwd_open = query_fwd_open_;
-    auto& bwd_open = query_bwd_open_;
-    fwd_open.clear();
-    bwd_open.clear();
-    const std::greater<QueryQueueItem> compare;
+    const uint16_t st = next_query_stamp(total_nodes_count_);
+    auto& fq = query_fwd_queue_;
+    auto& bq = query_bwd_queue_;
+    fq.clear();
+    bq.clear();
+
+    double* fd = query_fwd_dist_.data();
+    double* bd = query_bwd_dist_.data();
+    uint16_t* fst = query_fwd_stamp_.data();
+    uint16_t* bst = query_bwd_stamp_.data();
+    QueryPred* fp = query_fwd_pred_.data();
+    QueryPred* bp = query_bwd_pred_.data();
 
     double best_dist = upper_bound;
-    int meeting_node = -1;
+    int meeting_int = -1;
 
     for (const auto& [oid, odist] : origin_entries) {
-        if (fwd[oid].stamp != stamp || odist < fwd[oid].dist) {
-            fwd[oid] = {odist, -1, stamp};
+        const int s = ext_to_int(oid);
+        if (fst[s] != st) {
+            fst[s] = st;
+            fd[s] = odist;
+            fp[s] = {-1, -1};
             if (odist <= best_dist) {
-                fwd_open.push_back({odist, oid});
-                std::push_heap(fwd_open.begin(), fwd_open.end(), compare);
+                fq.push(s, odist);
+            }
+        } else if (odist < fd[s]) {
+            fd[s] = odist;
+            if (odist <= best_dist) {
+                if (fq.contains(s)) {
+                    fq.decrease_key(s, odist);
+                } else {
+                    fq.push(s, odist);
+                }
             }
         }
     }
+
     for (const auto& [did, ddist] : dest_entries) {
-        if (bwd[did].stamp != stamp || ddist < bwd[did].dist) {
-            bwd[did] = {ddist, -1, stamp};
+        const int t = ext_to_int(did);
+        if (bst[t] != st) {
+            bst[t] = st;
+            bd[t] = ddist;
+            bp[t] = {-1, -1};
             if (ddist <= best_dist) {
-                bwd_open.push_back({ddist, did});
-                std::push_heap(bwd_open.begin(), bwd_open.end(), compare);
+                bq.push(t, ddist);
+            }
+        } else if (ddist < bd[t]) {
+            bd[t] = ddist;
+            if (ddist <= best_dist) {
+                if (bq.contains(t)) {
+                    bq.decrease_key(t, ddist);
+                } else {
+                    bq.push(t, ddist);
+                }
             }
         }
-        if (fwd[did].stamp == stamp) {
-            const double cand = fwd[did].dist + ddist;
-            if (cand < best_dist) {
-                best_dist = cand;
-                meeting_node = did;
+        if (fst[t] == st) {
+            const double tot = fd[t] + ddist;
+            if (tot < best_dist) {
+                best_dist = tot;
+                meeting_int = t;
             }
         }
     }
 
-    const int* fwd_off = fwd_offsets_.data();
-    const CHEdge* fwd_e = fwd_edges_.data();
-    const int* bwd_off = bwd_offsets_.data();
-    const CHEdge* bwd_e = bwd_edges_.data();
-    const int* tn_idx = transit_node_to_local_idx.data();
+    const int* fo = fwd_offsets_.data();
+    const int* fh = fwd_targets_.data();
+    const double* fw = fwd_weights_.data();
+    const int* bo = bwd_offsets_.data();
+    const int* bh = bwd_targets_.data();
+    const double* bw = bwd_weights_.data();
+    const int* tn_int_idx = int_transit_to_local_.data();
 
-    while (!fwd_open.empty() || !bwd_open.empty()) {
-        if (!fwd_open.empty()) {
-            std::pop_heap(fwd_open.begin(), fwd_open.end(), compare);
-            const auto [cur_d, u] = fwd_open.back();
-            fwd_open.pop_back();
-
-            if (cur_d > best_dist) {
-                fwd_open.clear();
-            } else if (cur_d <= fwd[u].dist && (u >= nodes_count || tn_idx[u] == -1)) {
-                if (u < nodes_count) {
-                    bool stalled = false;
-                    for (int ei = bwd_off[u], end = bwd_off[u + 1]; ei < end; ++ei) {
-                        const auto& e = bwd_e[ei];
-                        if (fwd[e.target].stamp == stamp && fwd[e.target].dist + e.weight < cur_d - 1e-12) {
-                            stalled = true;
-                            break;
-                        }
-                    }
-                    if (!stalled) {
-                        for (int ei = fwd_off[u], end = fwd_off[u + 1]; ei < end; ++ei) {
-                            const auto& e = fwd_e[ei];
-                            const double nd = cur_d + e.weight;
-                            if (fwd[e.target].stamp != stamp || nd < fwd[e.target].dist) {
-                                fwd[e.target] = {nd, u, stamp};
-                                if (bwd[e.target].stamp == stamp) {
-                                    const double tot = nd + bwd[e.target].dist;
-                                    if (tot < best_dist) {
-                                        best_dist = tot;
-                                        meeting_node = e.target;
-                                    }
-                                }
-                                if (nd <= best_dist) {
-                                    fwd_open.push_back({nd, e.target});
-                                    std::push_heap(fwd_open.begin(), fwd_open.end(), compare);
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    for (const auto& [v, w] : added_out_[u - nodes_count]) {
-                        const double nd = cur_d + w;
-                        if (fwd[v].stamp != stamp || nd < fwd[v].dist) {
-                            fwd[v] = {nd, u, stamp};
-                            if (bwd[v].stamp == stamp) {
-                                const double tot = nd + bwd[v].dist;
-                                if (tot < best_dist) {
-                                    best_dist = tot;
-                                    meeting_node = v;
-                                }
-                            }
-                            if (nd <= best_dist) {
-                                fwd_open.push_back({nd, v});
-                                std::push_heap(fwd_open.begin(), fwd_open.end(), compare);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (!bwd_open.empty()) {
-            std::pop_heap(bwd_open.begin(), bwd_open.end(), compare);
-            const auto [cur_d, v] = bwd_open.back();
-            bwd_open.pop_back();
-
-            if (cur_d > best_dist) {
-                bwd_open.clear();
-            } else if (cur_d <= bwd[v].dist && (v >= nodes_count || tn_idx[v] == -1)) {
-                if (v < nodes_count) {
-                    bool stalled = false;
-                    for (int ei = fwd_off[v], end = fwd_off[v + 1]; ei < end; ++ei) {
-                        const auto& e = fwd_e[ei];
-                        if (bwd[e.target].stamp == stamp && bwd[e.target].dist + e.weight < cur_d - 1e-12) {
-                            stalled = true;
-                            break;
-                        }
-                    }
-                    if (!stalled) {
-                        for (int ei = bwd_off[v], end = bwd_off[v + 1]; ei < end; ++ei) {
-                            const auto& e = bwd_e[ei];
-                            const double nd = cur_d + e.weight;
-                            if (bwd[e.target].stamp != stamp || nd < bwd[e.target].dist) {
-                                bwd[e.target] = {nd, v, stamp};
-                                if (fwd[e.target].stamp == stamp) {
-                                    const double tot = fwd[e.target].dist + nd;
-                                    if (tot < best_dist) {
-                                        best_dist = tot;
-                                        meeting_node = e.target;
-                                    }
-                                }
-                                if (nd <= best_dist) {
-                                    bwd_open.push_back({nd, e.target});
-                                    std::push_heap(bwd_open.begin(), bwd_open.end(), compare);
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    for (const auto& [u, w] : added_out_[v - nodes_count]) {
-                        const double nd = cur_d + w;
-                        if (bwd[u].stamp != stamp || nd < bwd[u].dist) {
-                            bwd[u] = {nd, v, stamp};
-                            if (fwd[u].stamp == stamp) {
-                                const double tot = fwd[u].dist + nd;
-                                if (tot < best_dist) {
-                                    best_dist = tot;
-                                    meeting_node = u;
-                                }
-                            }
-                            if (nd <= best_dist) {
-                                bwd_open.push_back({nd, u});
-                                std::push_heap(bwd_open.begin(), bwd_open.end(), compare);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        const double fwd_min = fwd_open.empty() ? kInf : fwd_open.front().dist;
-        const double bwd_min = bwd_open.empty() ? kInf : bwd_open.front().dist;
-        if (fwd_min > best_dist && bwd_min > best_dist) {
+    bool fwd_next = true;
+    for (;;) {
+        const bool ff = fq.empty() || fq.peek().key > best_dist;
+        const bool bf = bq.empty() || bq.peek().key > best_dist;
+        if (ff && bf) {
             break;
         }
+        if (ff) {
+            fwd_next = false;
+        }
+        if (bf) {
+            fwd_next = true;
+        }
+
+        if (fwd_next) {
+            const auto [u, cd] = fq.pop();
+            if (bst[u] == st) {
+                const double tot = cd + bd[u];
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    meeting_int = u;
+                }
+            }
+            if (u >= nodes_count || tn_int_idx[u] == -1) {
+                if (u < nodes_count) {
+                    bool stalled = false;
+                    for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
+                        const int x = bh[a];
+                        if (fst[x] == st && fd[x] + bw[a] <= cd && fd[x] < cd) {
+                            stalled = true;
+                            break;
+                        }
+                    }
+                    if (!stalled) {
+                        for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
+                            const double nd = cd + fw[a];
+                            if (nd > best_dist) {
+                                continue;
+                            }
+                            const int v = fh[a];
+                            if (fst[v] == st) {
+                                if (nd < fd[v]) {
+                                    fd[v] = nd;
+                                    fp[v] = {u, a};
+                                    if (fq.contains(v)) {
+                                        fq.decrease_key(v, nd);
+                                    } else {
+                                        fq.push(v, nd);
+                                    }
+                                }
+                            } else {
+                                fst[v] = st;
+                                fd[v] = nd;
+                                fp[v] = {u, a};
+                                fq.push(v, nd);
+                            }
+                        }
+                    }
+                } else {
+                    for (const auto& [ext_v, w] : added_out_[u - nodes_count]) {
+                        const double nd = cd + w;
+                        if (nd > best_dist) {
+                            continue;
+                        }
+                        const int v = ext_to_int(ext_v);
+                        if (fst[v] == st) {
+                            if (nd < fd[v]) {
+                                fd[v] = nd;
+                                fp[v] = {u, -1};
+                                if (fq.contains(v)) {
+                                    fq.decrease_key(v, nd);
+                                } else {
+                                    fq.push(v, nd);
+                                }
+                            }
+                        } else {
+                            fst[v] = st;
+                            fd[v] = nd;
+                            fp[v] = {u, -1};
+                            fq.push(v, nd);
+                        }
+                    }
+                }
+            }
+            fwd_next = false;
+        } else {
+            const auto [u, cd] = bq.pop();
+            if (fst[u] == st) {
+                const double tot = fd[u] + cd;
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    meeting_int = u;
+                }
+            }
+            if (u >= nodes_count || tn_int_idx[u] == -1) {
+                if (u < nodes_count) {
+                    bool stalled = false;
+                    for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
+                        const int x = fh[a];
+                        if (bst[x] == st && bd[x] + fw[a] <= cd && bd[x] < cd) {
+                            stalled = true;
+                            break;
+                        }
+                    }
+                    if (!stalled) {
+                        for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
+                            const double nd = cd + bw[a];
+                            if (nd > best_dist) {
+                                continue;
+                            }
+                            const int v = bh[a];
+                            if (bst[v] == st) {
+                                if (nd < bd[v]) {
+                                    bd[v] = nd;
+                                    bp[v] = {u, a};
+                                    if (bq.contains(v)) {
+                                        bq.decrease_key(v, nd);
+                                    } else {
+                                        bq.push(v, nd);
+                                    }
+                                }
+                            } else {
+                                bst[v] = st;
+                                bd[v] = nd;
+                                bp[v] = {u, a};
+                                bq.push(v, nd);
+                            }
+                        }
+                    }
+                } else {
+                    for (const auto& [ext_v, w] : added_out_[u - nodes_count]) {
+                        const double nd = cd + w;
+                        if (nd > best_dist) {
+                            continue;
+                        }
+                        const int v = ext_to_int(ext_v);
+                        if (bst[v] == st) {
+                            if (nd < bd[v]) {
+                                bd[v] = nd;
+                                bp[v] = {u, -1};
+                                if (bq.contains(v)) {
+                                    bq.decrease_key(v, nd);
+                                } else {
+                                    bq.push(v, nd);
+                                }
+                            }
+                        } else {
+                            bst[v] = st;
+                            bd[v] = nd;
+                            bp[v] = {u, -1};
+                            bq.push(v, nd);
+                        }
+                    }
+                }
+            }
+            fwd_next = true;
+        }
     }
 
-    if (meeting_node == -1) {
+    if (meeting_int == -1) {
         return std::nullopt;
     }
     if (length_only) {
         return GraphResult{{}, best_dist};
     }
-    return GraphResult{reconstruct_ch_path_from_state(meeting_node), best_dist};
+    return GraphResult{reconstruct_ch_path_from_state(meeting_int), best_dist};
 }
 
 bool TNRGraph::reconstruct_access_leg(int start_node,
                                       int target_transit,
                                       double target_dist,
                                       bool forward,
-                                      std::vector<int>& out_contracted) const {
-    out_contracted.clear();
+                                      std::vector<int>& out_arcs) const {
+    out_arcs.clear();
     if (start_node == target_transit) {
-        out_contracted.push_back(start_node);
         return true;
     }
     if (start_node < 0 || start_node >= nodes_count) {
         return false;
     }
 
-    const uint32_t stamp = next_query_stamp(nodes_count);
-    QueryNodeState* st = query_fwd_state_.data();
-    auto& open = query_fwd_open_;
-    open.clear();
-    const std::greater<QueryQueueItem> compare;
+    const int start_int = node_to_int_[start_node];
+    const int target_int = node_to_int_[target_transit];
+
+    const uint16_t st = next_query_stamp(nodes_count);
+    double* d_arr = query_fwd_dist_.data();
+    uint16_t* st_arr = query_fwd_stamp_.data();
+    QueryPred* p_arr = query_fwd_pred_.data();
+    auto& q = query_fwd_queue_;
+    q.clear();
 
     const int* off = forward ? fwd_offsets_.data() : bwd_offsets_.data();
-    const CHEdge* edges = forward ? fwd_edges_.data() : bwd_edges_.data();
-    const int* tn_idx = transit_node_to_local_idx.data();
+    const int* tgt = forward ? fwd_targets_.data() : bwd_targets_.data();
+    const double* wts = forward ? fwd_weights_.data() : bwd_weights_.data();
+    const int* tn_int_idx = int_transit_to_local_.data();
     const double limit = target_dist + 1e-9;
 
-    st[start_node] = {0.0, -1, stamp};
-    open.push_back({0.0, start_node});
+    st_arr[start_int] = st;
+    d_arr[start_int] = 0.0;
+    p_arr[start_int] = {-1, -1};
+    q.push(start_int, 0.0);
 
     bool found = false;
-    while (!open.empty()) {
-        std::pop_heap(open.begin(), open.end(), compare);
-        const auto [cur_d, u] = open.back();
-        open.pop_back();
-        if (cur_d > limit) {
+    while (!q.empty()) {
+        const auto [u, cd] = q.pop();
+        if (cd > limit) {
             break;
         }
-        if (cur_d > st[u].dist) {
-            continue;
-        }
-        if (u == target_transit) {
+        if (u == target_int) {
             found = true;
             break;
         }
-        if (tn_idx[u] != -1) {
+        if (tn_int_idx[u] != -1) {
             continue;
         }
-        for (int ei = off[u], end = off[u + 1]; ei < end; ++ei) {
-            const auto& e = edges[ei];
-            const double nd = cur_d + e.weight;
-            if (nd <= limit && (st[e.target].stamp != stamp || nd < st[e.target].dist)) {
-                st[e.target] = {nd, u, stamp};
-                open.push_back({nd, e.target});
-                std::push_heap(open.begin(), open.end(), compare);
+        for (int a = off[u], end = off[u + 1]; a < end; ++a) {
+            const double nd = cd + wts[a];
+            if (nd > limit) {
+                continue;
+            }
+            const int v = tgt[a];
+            if (st_arr[v] == st) {
+                if (nd < d_arr[v]) {
+                    d_arr[v] = nd;
+                    p_arr[v] = {u, a};
+                    q.decrease_key(v, nd);
+                }
+            } else {
+                st_arr[v] = st;
+                d_arr[v] = nd;
+                p_arr[v] = {u, a};
+                q.push(v, nd);
             }
         }
     }
     if (!found) {
         return false;
     }
-    for (int cur = target_transit; cur != -1; cur = st[cur].parent) {
-        out_contracted.push_back(cur);
+    for (int cur = target_int; p_arr[cur].node != -1; cur = p_arr[cur].node) {
+        out_arcs.push_back(p_arr[cur].arc);
     }
     if (forward) {
-        std::reverse(out_contracted.begin(), out_contracted.end());
+        std::reverse(out_arcs.begin(), out_arcs.end());
     }
     return true;
 }
@@ -770,42 +857,45 @@ std::optional<std::vector<int>> TNRGraph::reconstruct_transit_path(int origin_no
     const int tf = transit_nodes_vec_[tf_local];
     const int tb = transit_nodes_vec_[tb_local];
 
-    std::vector<int> leg_fwd;
-    if (!reconstruct_access_leg(origin_node, tf, df, true, leg_fwd)) {
+    std::vector<int> leg_fwd_arcs;
+    if (!reconstruct_access_leg(origin_node, tf, df, true, leg_fwd_arcs)) {
         return std::nullopt;
     }
-    std::vector<int> leg_bwd;
-    if (!reconstruct_access_leg(dest_node, tb, db, false, leg_bwd)) {
+    std::vector<int> leg_bwd_arcs;
+    if (!reconstruct_access_leg(dest_node, tb, db, false, leg_bwd_arcs)) {
         return std::nullopt;
-    }
-
-    // Build the transit-to-transit contracted CH path directly from precomputed parents
-    std::vector<int> contracted_path = std::move(leg_fwd);
-    if (tf_local != tb_local) {
-        std::vector<int> mid_fwd;
-        const size_t f_base = static_cast<size_t>(tf_local) * num_transit;
-        for (int cur = meeting_local; cur != tf_local && cur != -1; cur = up_fwd_parent_[f_base + cur]) {
-            mid_fwd.push_back(transit_nodes_vec_[cur]);
-        }
-        std::reverse(mid_fwd.begin(), mid_fwd.end());
-        contracted_path.insert(contracted_path.end(), mid_fwd.begin(), mid_fwd.end());
-
-        const size_t b_base = static_cast<size_t>(tb_local) * num_transit;
-        for (int cur = up_bwd_parent_[b_base + meeting_local]; cur != -1; cur = up_bwd_parent_[b_base + cur]) {
-            contracted_path.push_back(transit_nodes_vec_[cur]);
-        }
-    }
-    // `leg_bwd` starts with `tb`, which is already `contracted_path.back()`
-    if (leg_bwd.size() > 1) {
-        contracted_path.insert(contracted_path.end(), leg_bwd.begin() + 1, leg_bwd.end());
     }
 
     std::vector<int> path;
-    path.reserve(contracted_path.size() * 2);
-    for (size_t i = 0; i + 1 < contracted_path.size(); ++i) {
-        unpack_edge_into(contracted_path[i], contracted_path[i + 1], path);
+    path.reserve(std::max<size_t>(64, (leg_fwd_arcs.size() + leg_bwd_arcs.size() + 8) * 4));
+    path.push_back(origin_node);
+
+    // 1. Origin -> tf (forward upward arcs)
+    for (const int arc : leg_fwd_arcs) {
+        unpack_fwd_arc(arc, path);
     }
-    path.push_back(contracted_path.back());
+
+    // 2. tf -> meeting -> tb inside transit subgraph (precomputed arc ids)
+    if (tf_local != tb_local) {
+        std::vector<int> mid_fwd_arcs;
+        const size_t f_base = static_cast<size_t>(tf_local) * num_transit;
+        for (int cur = meeting_local; cur != tf_local && cur != -1; cur = up_fwd_parent_[f_base + cur]) {
+            mid_fwd_arcs.push_back(up_fwd_arc_[f_base + cur]);
+        }
+        for (int i = static_cast<int>(mid_fwd_arcs.size()) - 1; i >= 0; --i) {
+            unpack_fwd_arc(mid_fwd_arcs[i], path);
+        }
+
+        const size_t b_base = static_cast<size_t>(tb_local) * num_transit;
+        for (int cur = meeting_local; cur != tb_local && cur != -1; cur = up_bwd_parent_[b_base + cur]) {
+            unpack_bwd_arc(up_bwd_arc_[b_base + cur], path);
+        }
+    }
+
+    // 3. tb -> dest (backward upward arcs, already ordered tb -> ... -> dest)
+    for (const int arc : leg_bwd_arcs) {
+        unpack_bwd_arc(arc, path);
+    }
     return path;
 }
 
@@ -827,8 +917,12 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
     if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id)) {
         const int s = std::get<int>(origin_id);
         const int t = std::get<int>(destination_id);
-        check_node_id(s, total_nodes_count_, "Origin node");
-        check_node_id(t, total_nodes_count_, "Destination node");
+        if (s < 0 || s >= total_nodes_count_) {
+            check_node_id(s, total_nodes_count_, "Origin node");
+        }
+        if (t < 0 || t >= total_nodes_count_) {
+            check_node_id(t, total_nodes_count_, "Destination node");
+        }
         if (s < nodes_count && t < nodes_count) {
             if (s == t) {
                 return length_only ? GraphResult{{}, 0.0} : GraphResult{{s}, 0.0};
@@ -930,26 +1024,24 @@ GraphResult TNRGraph::search_entries(const std::vector<std::pair<int, double>>& 
 
     auto collect_added_access = [&](int start_node, double offset, bool forward,
                                     AccessBest* best_arr, std::vector<int>& active_list) {
-        const uint32_t stamp = next_query_stamp(total_nodes_count_);
-        QueryNodeState* st = query_fwd_state_.data();
-        auto& open = query_fwd_open_;
-        open.clear();
-        const std::greater<QueryQueueItem> compare;
+        const uint16_t st = next_query_stamp(total_nodes_count_);
+        double* d_arr = query_fwd_dist_.data();
+        uint16_t* st_arr = query_fwd_stamp_.data();
+        auto& q = query_fwd_queue_;
+        q.clear();
         const int* off = forward ? fwd_offsets_.data() : bwd_offsets_.data();
-        const CHEdge* edges = forward ? fwd_edges_.data() : bwd_edges_.data();
-        const int* tn_idx = transit_node_to_local_idx.data();
+        const int* tgt = forward ? fwd_targets_.data() : bwd_targets_.data();
+        const double* wts = forward ? fwd_weights_.data() : bwd_weights_.data();
+        const int* tn_int_idx = int_transit_to_local_.data();
 
-        st[start_node] = {0.0, -1, stamp};
-        open.push_back({0.0, start_node});
-        while (!open.empty()) {
-            std::pop_heap(open.begin(), open.end(), compare);
-            const auto [d, u] = open.back();
-            open.pop_back();
-            if (d > st[u].dist) {
-                continue;
-            }
-            if (u < nodes_count && tn_idx[u] != -1) {
-                const int loc = tn_idx[u];
+        const int start_int = ext_to_int(start_node);
+        st_arr[start_int] = st;
+        d_arr[start_int] = 0.0;
+        q.push(start_int, 0.0);
+        while (!q.empty()) {
+            const auto [u, d] = q.pop();
+            if (u < nodes_count && tn_int_idx[u] != -1) {
+                const int loc = tn_int_idx[u];
                 const double tot = offset + d;
                 if (best_arr[loc].stamp != acc_stamp) {
                     active_list.push_back(loc);
@@ -960,22 +1052,41 @@ GraphResult TNRGraph::search_entries(const std::vector<std::pair<int, double>>& 
                 continue;
             }
             if (u < nodes_count) {
-                for (int ei = off[u], end = off[u + 1]; ei < end; ++ei) {
-                    const auto& e = edges[ei];
-                    const double nd = d + e.weight;
-                    if (st[e.target].stamp != stamp || nd < st[e.target].dist) {
-                        st[e.target] = {nd, u, stamp};
-                        open.push_back({nd, e.target});
-                        std::push_heap(open.begin(), open.end(), compare);
+                for (int a = off[u], end = off[u + 1]; a < end; ++a) {
+                    const int v = tgt[a];
+                    const double nd = d + wts[a];
+                    if (st_arr[v] == st) {
+                        if (nd < d_arr[v]) {
+                            d_arr[v] = nd;
+                            if (q.contains(v)) {
+                                q.decrease_key(v, nd);
+                            } else {
+                                q.push(v, nd);
+                            }
+                        }
+                    } else {
+                        st_arr[v] = st;
+                        d_arr[v] = nd;
+                        q.push(v, nd);
                     }
                 }
             } else {
-                for (const auto& [v, w] : added_out_[u - nodes_count]) {
+                for (const auto& [ext_v, w] : added_out_[u - nodes_count]) {
+                    const int v = ext_to_int(ext_v);
                     const double nd = d + w;
-                    if (st[v].stamp != stamp || nd < st[v].dist) {
-                        st[v] = {nd, u, stamp};
-                        open.push_back({nd, v});
-                        std::push_heap(open.begin(), open.end(), compare);
+                    if (st_arr[v] == st) {
+                        if (nd < d_arr[v]) {
+                            d_arr[v] = nd;
+                            if (q.contains(v)) {
+                                q.decrease_key(v, nd);
+                            } else {
+                                q.push(v, nd);
+                            }
+                        }
+                    } else {
+                        st_arr[v] = st;
+                        d_arr[v] = nd;
+                        q.push(v, nd);
                     }
                 }
             }

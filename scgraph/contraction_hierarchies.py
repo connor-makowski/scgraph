@@ -42,7 +42,7 @@ Witness search. For a node v and a route u, v, w, a witness is another route fro
 that is not longer. An edge from u to w that is not longer is a witness. Otherwise a
 Dijkstra search from u, which avoids v and the contracted nodes, looks for one. It goes
 no further than the longest route through v that it checks. It also stops after it has
-scanned `settled_limit` nodes (default 50). A shortcut is added when this search finds
+scanned `settled_limit` nodes (default 100). A shortcut is added when this search finds
 no witness.
 
 Query. `search` runs two Dijkstra searches that only go up in rank. The forward search
@@ -947,7 +947,7 @@ class CHGraph(
         shortcuts: dict[str | tuple[int, int], int] | None = None,
         nodes_count: int | None = None,
         original_graph: list[dict[int, int | float]] | None = None,
-        settled_limit: int = 50,
+        settled_limit: int = 100,
         inverse_graph: list[dict[int, int | float]] | None = None,
     ):
         """

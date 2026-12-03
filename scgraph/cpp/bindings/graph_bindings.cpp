@@ -710,7 +710,7 @@ NB_MODULE(cpp, m) {
             warn_deprecated_kwargs("ch_graph_kwargs", ch_graph_kwargs);
             return self.create_contraction_hierarchy(heuristic_fn, settled_limit);
         }, nb::kw_only(), nb::arg("heuristic_fn") = nullptr,
-           nb::arg("ch_graph_kwargs") = nb::none(), nb::arg("settled_limit") = 50,
+           nb::arg("ch_graph_kwargs") = nb::none(), nb::arg("settled_limit") = 100,
            "Create a Contraction Hierarchies (CH) graph")
         .def("contraction_hierarchy", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.contraction_hierarchy(origin_id, destination_id, length_only));
@@ -726,7 +726,7 @@ NB_MODULE(cpp, m) {
             warn_deprecated_kwargs("tnr_graph_kwargs", tnr_graph_kwargs);
             return self.create_tnr_hierarchy(num_transit_nodes, heuristic_fn, settled_limit);
         }, nb::kw_only(), nb::arg("num_transit_nodes") = 100,
-           nb::arg("tnr_graph_kwargs") = nb::none(), nb::arg("settled_limit") = 50,
+           nb::arg("tnr_graph_kwargs") = nb::none(), nb::arg("settled_limit") = 100,
            nb::arg("heuristic_fn") = nullptr,
            "Create a Transit Node Routing (TNR) graph")
         .def("set_tnr_graph", &Graph::set_tnr_graph, nb::arg("tnr_graph"),
@@ -757,7 +757,7 @@ NB_MODULE(cpp, m) {
     nb::class_<CHGraph>(m, "CHGraph")
         .def(nb::init<const std::vector<std::unordered_map<int, double>>&, int, std::function<double(CHGraph*, int)>,
                       const std::optional<std::vector<std::unordered_map<int, double>>>&>(),
-             nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit") = 50,
+             nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit") = 100,
              nb::arg("heuristic_fn") = nullptr, nb::arg("inverse_graph") = nb::none(),
              "Initialize and preprocess a CHGraph")
         .def(nb::init<int, const std::vector<int>&, 
@@ -768,7 +768,7 @@ NB_MODULE(cpp, m) {
                       int>(),
              nb::arg("nodes_count"), nb::arg("ranks"), nb::arg("forward_graph"),
              nb::arg("backward_graph"), nb::arg("shortcuts"), nb::arg("original_graph"),
-             nb::arg("settled_limit") = 50,
+             nb::arg("settled_limit") = 100,
              "Initialize a CHGraph from pre-calculated data")
         .def("add_node", &CHGraph::add_node,
              nb::arg("node_dict") = std::unordered_map<int, double>{},
@@ -880,7 +880,7 @@ NB_MODULE(cpp, m) {
             nb::class_<TNRGraph, CHGraph>(m, "TNRGraph")
                 .def(nb::init<const std::vector<std::unordered_map<int, double>>&, int, int, std::function<double(CHGraph*, int)>,
                               const std::optional<std::vector<std::unordered_map<int, double>>>&>(),
-                     nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit") = 50,
+                     nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit") = 100,
                      nb::arg("num_transit_nodes") = 100, nb::arg("heuristic_fn") = nullptr,
                      nb::arg("inverse_graph") = nb::none(),
                      "Initialize and preprocess a TNRGraph")
@@ -898,7 +898,7 @@ NB_MODULE(cpp, m) {
               nb::arg("backward_graph"), nb::arg("shortcuts"), nb::arg("original_graph"),
               nb::arg("transit_nodes"), nb::arg("distance_table"),
               nb::arg("forward_access_nodes"), nb::arg("backward_access_nodes"),
-              nb::arg("settled_limit") = 50,
+              nb::arg("settled_limit") = 100,
               "Initialize a TNRGraph from pre-calculated data")
             .def("search", [](TNRGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.search(origin_id, destination_id, length_only));

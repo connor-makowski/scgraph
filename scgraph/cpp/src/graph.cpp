@@ -1791,6 +1791,117 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
         create_contraction_hierarchy();
     }
     if (ch_uses_compact_core_) {
+        if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id)) {
+            ensure_compact_core();
+            if (!length_only) {
+                ensure_compact_core_hidden();
+            }
+            const int s = std::get<int>(origin_id);
+            const int t = std::get<int>(destination_id);
+            const int n = static_cast<int>(is_reduced.size());
+            if (s >= 0 && s < n && t >= 0 && t < n) {
+                thread_local std::vector<std::pair<int, double>> tl_orig_entries;
+                thread_local std::vector<int32_t> tl_orig_core_ids;
+                thread_local std::vector<int32_t> tl_orig_edge_ids;
+                thread_local std::vector<std::pair<int, double>> tl_dest_entries;
+                thread_local std::vector<int32_t> tl_dest_edge_ids;
+                tl_orig_entries.clear();
+                tl_orig_core_ids.clear();
+                tl_orig_edge_ids.clear();
+                tl_dest_entries.clear();
+                tl_dest_edge_ids.clear();
+
+                if (!is_reduced[s]) {
+                    tl_orig_entries.emplace_back(node_to_core_id_[s], 0.0);
+                } else {
+                    const auto f_off = reduced_graph.all_node_first_edge_ids();
+                    const auto f_dst = reduced_graph.all_edge_destination_node_ids();
+                    const auto f_w = reduced_graph.all_weights();
+                    for (int32_t e = f_off[s]; e < f_off[s + 1]; ++e) {
+                        const double w = f_w[e];
+                        if (!std::isfinite(w)) {
+                            continue;
+                        }
+                        const int cu = node_to_core_id_[f_dst[e]];
+                        if (!tl_orig_entries.empty() && tl_orig_entries.back().first == cu) {
+                            if (w < tl_orig_entries.back().second) {
+                                tl_orig_entries.back().second = w;
+                                tl_orig_edge_ids.back() = e;
+                            }
+                        } else {
+                            tl_orig_entries.emplace_back(cu, w);
+                            tl_orig_core_ids.push_back(cu);
+                            tl_orig_edge_ids.push_back(e);
+                        }
+                    }
+                }
+                if (tl_orig_entries.empty()) {
+                    throw PathNotFoundException("The origin and destination nodes are not connected.");
+                }
+
+                if (!is_reduced[t]) {
+                    tl_dest_entries.emplace_back(node_to_core_id_[t], 0.0);
+                    tl_dest_edge_ids.push_back(-1);
+                } else {
+                    const auto r_off = reduced_inverse_graph.all_node_first_edge_ids();
+                    const auto r_dst = reduced_inverse_graph.all_edge_destination_node_ids();
+                    const auto r_w = reduced_inverse_graph.all_weights();
+                    for (int32_t e = r_off[t]; e < r_off[t + 1]; ++e) {
+                        const double w = r_w[e];
+                        if (!std::isfinite(w)) {
+                            continue;
+                        }
+                        const int cu = node_to_core_id_[r_dst[e]];
+                        if (!tl_dest_entries.empty() && tl_dest_entries.back().first == cu) {
+                            if (w < tl_dest_entries.back().second) {
+                                tl_dest_entries.back().second = w;
+                                tl_dest_edge_ids.back() = e;
+                            }
+                        } else {
+                            tl_dest_entries.emplace_back(cu, w);
+                            tl_dest_edge_ids.push_back(e);
+                        }
+                    }
+                }
+                if (tl_dest_entries.empty()) {
+                    throw PathNotFoundException("The origin and destination nodes are not connected.");
+                }
+
+                CHGraph::CoreExpansionContext ctx;
+                if (!length_only) {
+                    ctx.core_to_orig = kept_node_ids_.data();
+                    ctx.core_hidden_offsets = core_hidden_offsets_.data();
+                    ctx.core_hidden_nodes = core_hidden_nodes_.data();
+                    if (is_reduced[s]) {
+                        ctx.orig_source_node = s;
+                        ctx.orig_reduced_graph = &reduction_->reduced_graph;
+                        ctx.orig_entry_core_ids = tl_orig_core_ids.data();
+                        ctx.orig_entry_edge_ids = tl_orig_edge_ids.data();
+                        ctx.orig_entry_count = static_cast<int>(tl_orig_core_ids.size());
+                    }
+                }
+                int first_core = -1;
+                int last_core = -1;
+                GraphResult res = ch_graph_->search_entries_core_expanded(
+                    tl_orig_entries, tl_dest_entries, length_only, ctx, first_core, last_core);
+                if (!length_only && is_reduced[t] && last_core != -1) {
+                    int32_t win_edge = -1;
+                    for (size_t i = 0; i < tl_dest_entries.size(); ++i) {
+                        if (tl_dest_entries[i].first == last_core) {
+                            win_edge = tl_dest_edge_ids[i];
+                            break;
+                        }
+                    }
+                    if (win_edge != -1) {
+                        const size_t before = res.path.size();
+                        append_hidden_nodes(reduction_->reduced_inverse_graph, win_edge, res.path);
+                        std::reverse(res.path.begin() + static_cast<std::ptrdiff_t>(before), res.path.end());
+                    }
+                    res.path.push_back(t);
+                }
+                return res;
+            }
+        }
         return run_compact_core_entries(
             origin_id,
             destination_id,

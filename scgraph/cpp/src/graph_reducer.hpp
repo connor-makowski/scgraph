@@ -46,7 +46,11 @@ protected:
     mutable std::vector<int32_t> node_to_core_id_;
     mutable CsrGraph compact_reduced_graph_;
     mutable CsrGraph compact_reduced_inverse_graph_;
+    mutable bool compact_core_hidden_built_ = false;
+    mutable std::vector<int32_t> core_hidden_offsets_;
+    mutable std::vector<int> core_hidden_nodes_;
     void ensure_compact_core() const;
+    void ensure_compact_core_hidden() const;
 
 public:
     virtual ~GraphReducer() = default;
@@ -84,8 +88,8 @@ public:
 
     // CH / TNR reduction helpers
     std::function<double(CHGraph*, int)> wrap_heuristic(std::function<double(CHGraph*, int)> heuristic_fn = nullptr) const;
-    std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
-    std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
+    std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 100) const;
+    std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 100) const;
 
     // The marks of the reduction rule `reduction_rule` ("star_triangle", "star_mesh" or
     // "pass_through"), one byte for each node: 1 for a node to reduce. The graph builds no

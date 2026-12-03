@@ -8,7 +8,7 @@
 namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
-constexpr int kWitnessHopLimit = 5;
+constexpr int kWitnessHopLimit = 6;
 
 template <typename EdgeVec>
 void remove_edge_to(EdgeVec& edges, int target) {
@@ -22,17 +22,70 @@ void remove_edge_to(EdgeVec& edges, int target) {
 }
 
 template <typename EdgeVec>
-void upsert_edge(EdgeVec& edges, int target, int via, double weight) {
+void upsert_edge(EdgeVec& edges, int target, int via, int hops, double weight) {
     for (auto& e : edges) {
         if (e.target == target) {
             if (weight < e.weight) {
                 e.weight = weight;
                 e.via = via;
+                e.hops = hops;
+                e.orig_eid = -1;
             }
             return;
         }
     }
-    edges.push_back({target, via, weight});
+    edges.push_back({target, via, hops, -1, weight});
+}
+
+// L1-friendly 4-ary heap operations for witness search (no O(N) position table).
+template <typename Item>
+inline void heap4_push(std::vector<Item>& h, double dist, int node) {
+    int i = static_cast<int>(h.size());
+    h.push_back({dist, node});
+    while (i > 0) {
+        const int p = (i - 1) >> 2;
+        if (h[p].dist <= dist) {
+            break;
+        }
+        h[i] = h[p];
+        i = p;
+    }
+    h[i] = {dist, node};
+}
+
+template <typename Item>
+inline Item heap4_pop(std::vector<Item>& h) {
+    const Item top = h[0];
+    if (h.size() == 1) {
+        h.pop_back();
+        return top;
+    }
+    const Item cur = h.back();
+    h.pop_back();
+    const int sz = static_cast<int>(h.size());
+    int i = 0;
+    for (;;) {
+        const int first = (i << 2) + 1;
+        if (first >= sz) {
+            break;
+        }
+        const int last = std::min(first + 4, sz);
+        int best = first;
+        double best_d = h[first].dist;
+        for (int c = first + 1; c < last; ++c) {
+            if (h[c].dist < best_d) {
+                best_d = h[c].dist;
+                best = c;
+            }
+        }
+        if (cur.dist <= best_d) {
+            break;
+        }
+        h[i] = h[best];
+        i = best;
+    }
+    h[i] = cur;
+    return top;
 }
 
 }  // namespace
@@ -40,7 +93,7 @@ void upsert_edge(EdgeVec& edges, int target, int via, double weight) {
 CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
                  int settled_limit,
                  std::function<double(CHGraph*, int)> heuristic_fn,
-                 const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
+                 const std::optional<std::vector<std::unordered_map<int, double>>>& /*inverse_graph*/)
     : nodes_count(static_cast<int>(graph.size())),
       total_nodes_count_(static_cast<int>(graph.size())),
       settled_limit(settled_limit),
@@ -54,25 +107,12 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
             if (u == v || !std::isfinite(w)) {
                 continue;
             }
-            active_out_[u].push_back({v, -1, w});
+            active_out_[u].push_back({v, -1, 1, -1, w});
         }
     }
-    if (inverse_graph.has_value()) {
-        const auto& inv = inverse_graph.value();
-        for (int v = 0; v < nodes_count; ++v) {
-            active_in_[v].reserve(inv[v].size());
-            for (const auto& [u, w] : inv[v]) {
-                if (u == v || !std::isfinite(w)) {
-                    continue;
-                }
-                active_in_[v].push_back({u, -1, w});
-            }
-        }
-    } else {
-        for (int u = 0; u < nodes_count; ++u) {
-            for (const auto& e : active_out_[u]) {
-                active_in_[e.target].push_back({u, -1, e.weight});
-            }
+    for (int u = 0; u < nodes_count; ++u) {
+        for (const auto& e : active_out_[u]) {
+            active_in_[e.target].push_back({u, -1, 1, -1, e.weight});
         }
     }
 
@@ -82,7 +122,7 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
 CHGraph::CHGraph(const CsrGraph& graph,
                  int settled_limit,
                  std::function<double(CHGraph*, int)> heuristic_fn,
-                 const CsrGraph* inverse_graph,
+                 const CsrGraph* /*inverse_graph*/,
                  std::span<const uint8_t> precontracted_mask)
     : nodes_count(graph.size()),
       total_nodes_count_(graph.size()),
@@ -91,32 +131,38 @@ CHGraph::CHGraph(const CsrGraph& graph,
       has_orig_csr_(true) {
     active_out_.assign(nodes_count, {});
     active_in_.assign(nodes_count, {});
+    const auto g_off = graph.all_node_first_edge_ids();
+    const auto g_dst = graph.all_edge_destination_node_ids();
+    const auto g_w = graph.all_weights();
     for (int u = 0; u < nodes_count; ++u) {
-        const Row row = graph[u];
-        active_out_[u].reserve(row.size());
-        for (const auto& [v, w] : row) {
+        const int32_t begin = g_off[u];
+        const int32_t end = g_off[u + 1];
+        active_out_[u].reserve(static_cast<size_t>(end - begin));
+        for (int32_t e = begin; e < end; ++e) {
+            const int v = g_dst[e];
+            const double w = g_w[e];
             if (u == v || !std::isfinite(w)) {
                 continue;
             }
-            active_out_[u].push_back({v, -1, w});
+            bool dup = false;
+            for (auto& ae : active_out_[u]) {
+                if (ae.target == v) {
+                    if (w < ae.weight) {
+                        ae.weight = w;
+                        ae.orig_eid = e;
+                    }
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                active_out_[u].push_back({v, -1, 1, e, w});
+            }
         }
     }
-    if (inverse_graph != nullptr) {
-        for (int v = 0; v < nodes_count; ++v) {
-            const Row row = (*inverse_graph)[v];
-            active_in_[v].reserve(row.size());
-            for (const auto& [u, w] : row) {
-                if (u == v || !std::isfinite(w)) {
-                    continue;
-                }
-                active_in_[v].push_back({u, -1, w});
-            }
-        }
-    } else {
-        for (int u = 0; u < nodes_count; ++u) {
-            for (const auto& e : active_out_[u]) {
-                active_in_[e.target].push_back({u, -1, e.weight});
-            }
+    for (int u = 0; u < nodes_count; ++u) {
+        for (const auto& e : active_out_[u]) {
+            active_in_[e.target].push_back({u, -1, 1, e.orig_eid, e.weight});
         }
     }
 
@@ -156,47 +202,45 @@ CHGraph::CHGraph(int nodes_count,
     build_csr_from_maps(this->forward_graph, this->backward_graph, this->shortcuts);
 }
 
+int CHGraph::find_sorted_arc(const std::vector<int>& offsets, const std::vector<int>& targets, int u, int v) {
+    int lo = offsets[u];
+    int hi = offsets[u + 1];
+    while (lo < hi) {
+        const int mid = (lo + hi) >> 1;
+        if (targets[mid] < v) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return (lo < offsets[u + 1] && targets[lo] == v) ? lo : -1;
+}
+
 void CHGraph::build_csr_from_maps(const std::vector<std::unordered_map<int, double>>& fwd_map,
                                   const std::vector<std::unordered_map<int, double>>& bwd_map,
                                   const std::unordered_map<std::pair<int, int>, int, pair_hash>& sc_map) {
-    fwd_offsets_.assign(static_cast<size_t>(nodes_count + 1), 0);
-    bwd_offsets_.assign(static_cast<size_t>(nodes_count + 1), 0);
-    size_t total_fwd = 0;
-    size_t total_bwd = 0;
+    std::vector<std::vector<UpwardBuildEdge>> upward_fwd(nodes_count);
+    std::vector<std::vector<UpwardBuildEdge>> upward_bwd(nodes_count);
     for (int u = 0; u < nodes_count; ++u) {
         if (u < static_cast<int>(fwd_map.size())) {
-            total_fwd += fwd_map[u].size();
-        }
-        if (u < static_cast<int>(bwd_map.size())) {
-            total_bwd += bwd_map[u].size();
-        }
-    }
-    fwd_edges_.clear();
-    bwd_edges_.clear();
-    fwd_edges_.reserve(total_fwd);
-    bwd_edges_.reserve(total_bwd);
-
-    for (int u = 0; u < nodes_count; ++u) {
-        fwd_offsets_[u] = static_cast<int>(fwd_edges_.size());
-        if (u < static_cast<int>(fwd_map.size())) {
+            upward_fwd[u].reserve(fwd_map[u].size());
             for (const auto& [v, w] : fwd_map[u]) {
                 auto it = sc_map.find({u, v});
                 const int via = (it != sc_map.end()) ? it->second : -1;
-                fwd_edges_.push_back({v, via, w});
+                upward_fwd[u].push_back({v, via, -1, w});
             }
         }
-        bwd_offsets_[u] = static_cast<int>(bwd_edges_.size());
         if (u < static_cast<int>(bwd_map.size())) {
+            upward_bwd[u].reserve(bwd_map[u].size());
             for (const auto& [v, w] : bwd_map[u]) {
                 // backward_graph[u] holds incoming edges v -> u
                 auto it = sc_map.find({v, u});
                 const int via = (it != sc_map.end()) ? it->second : -1;
-                bwd_edges_.push_back({v, via, w});
+                upward_bwd[u].push_back({v, via, -1, w});
             }
         }
     }
-    fwd_offsets_[nodes_count] = static_cast<int>(fwd_edges_.size());
-    bwd_offsets_[nodes_count] = static_cast<int>(bwd_edges_.size());
+    finalize_hierarchy(upward_fwd, upward_bwd, /*optimize_cache=*/false, /*prune_triangles=*/false);
 }
 
 void CHGraph::ensure_maps_built() const {
@@ -206,19 +250,26 @@ void CHGraph::ensure_maps_built() const {
     forward_graph.assign(nodes_count, {});
     backward_graph.assign(nodes_count, {});
     shortcuts.clear();
-    for (int u = 0; u < nodes_count; ++u) {
-        for (int ei = fwd_offsets_[u]; ei < fwd_offsets_[u + 1]; ++ei) {
-            const auto& e = fwd_edges_[ei];
-            forward_graph[u][e.target] = e.weight;
-            if (e.via != -1) {
-                shortcuts[{u, e.target}] = e.via;
+    for (int iu = 0; iu < nodes_count; ++iu) {
+        const int u = int_to_node_[iu];
+        for (int a = fwd_offsets_[iu]; a < fwd_offsets_[iu + 1]; ++a) {
+            const int v = int_to_node_[fwd_targets_[a]];
+            forward_graph[u][v] = fwd_weights_[a];
+            if (fwd_unpack_[a].first >= 0) {
+                const int bwd_arc = fwd_unpack_[a].first;
+                const int int_mid = static_cast<int>(
+                    std::upper_bound(bwd_offsets_.begin(), bwd_offsets_.end(), bwd_arc) - bwd_offsets_.begin() - 1);
+                shortcuts[{u, v}] = int_to_node_[int_mid];
             }
         }
-        for (int ei = bwd_offsets_[u]; ei < bwd_offsets_[u + 1]; ++ei) {
-            const auto& e = bwd_edges_[ei];
-            backward_graph[u][e.target] = e.weight;
-            if (e.via != -1) {
-                shortcuts[{e.target, u}] = e.via;
+        for (int a = bwd_offsets_[iu]; a < bwd_offsets_[iu + 1]; ++a) {
+            const int v = int_to_node_[bwd_targets_[a]];
+            backward_graph[u][v] = bwd_weights_[a];
+            if (bwd_unpack_[a].first >= 0) {
+                const int bwd_arc = bwd_unpack_[a].first;
+                const int int_mid = static_cast<int>(
+                    std::upper_bound(bwd_offsets_.begin(), bwd_offsets_.end(), bwd_arc) - bwd_offsets_.begin() - 1);
+                shortcuts[{v, u}] = int_to_node_[int_mid];
             }
         }
     }
@@ -250,14 +301,20 @@ void CHGraph::ensure_original_graph_built() const {
     orig_map_built_ = true;
 }
 
-uint32_t CHGraph::next_query_stamp(int min_size) const {
-    if (static_cast<int>(query_fwd_state_.size()) < min_size) {
-        query_fwd_state_.resize(static_cast<size_t>(min_size));
-        query_bwd_state_.resize(static_cast<size_t>(min_size));
+uint16_t CHGraph::next_query_stamp(int min_size) const {
+    if (static_cast<int>(query_fwd_stamp_.size()) < min_size) {
+        query_fwd_dist_.resize(static_cast<size_t>(min_size), 0.0);
+        query_bwd_dist_.resize(static_cast<size_t>(min_size), 0.0);
+        query_fwd_stamp_.resize(static_cast<size_t>(min_size), 0);
+        query_bwd_stamp_.resize(static_cast<size_t>(min_size), 0);
+        query_fwd_pred_.resize(static_cast<size_t>(min_size));
+        query_bwd_pred_.resize(static_cast<size_t>(min_size));
+        query_fwd_queue_.ensure_size(min_size);
+        query_bwd_queue_.ensure_size(min_size);
     }
     if (++query_stamp_ == 0) {
-        std::fill(query_fwd_state_.begin(), query_fwd_state_.end(), QueryNodeState{});
-        std::fill(query_bwd_state_.begin(), query_bwd_state_.end(), QueryNodeState{});
+        std::fill(query_fwd_stamp_.begin(), query_fwd_stamp_.end(), 0);
+        std::fill(query_bwd_stamp_.begin(), query_bwd_stamp_.end(), 0);
         query_stamp_ = 1;
     }
     return query_stamp_;
@@ -283,143 +340,160 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
 
     auto& heap = witness_heap_;
     heap.clear();
-    const std::greater<WitnessQueueItem> compare;
-    heap.push_back({0.0, start_node});
 
-    int settled_count = 0;
+    // Expand start_node (hop 1) inline so 1-hop direct witnesses resolve without touching the heap.
     size_t resolved_count = 0;
-    const double search_limit = max_dist + 1e-9;
+    for (const auto& edge : active_out_[start_node]) {
+        const int neighbor_id = edge.target;
+        if (neighbor_id == avoid_node) {
+            continue;
+        }
+        const double nd = edge.weight;
+        if (nd > max_dist) {
+            continue;
+        }
+        witness_seen_stamp_[neighbor_id] = stamp;
+        witness_distances_[neighbor_id] = nd;
+        witness_hops_[neighbor_id] = 1;
+        if (witness_target_stamp_[neighbor_id] == tgen &&
+            !witness_resolved_[neighbor_id] &&
+            nd <= witness_targets_[neighbor_id]) {
+            witness_resolved_[neighbor_id] = 1;
+            if (++resolved_count >= num_targets) {
+                return;
+            }
+        }
+        if (kWitnessHopLimit > 1) {
+            heap4_push(heap, nd, neighbor_id);
+        }
+    }
 
-    while (!heap.empty()) {
-        std::pop_heap(heap.begin(), heap.end(), compare);
-        const auto [current_distance, current_id] = heap.back();
-        heap.pop_back();
-
-        if (current_distance > search_limit) {
+    int settled_count = 1;
+    while (!heap.empty() && settled_count < settled_limit) {
+        const auto [current_distance, current_id] = heap4_pop(heap);
+        if (current_distance > max_dist) {
             break;
         }
         if (current_distance > witness_distances_[current_id]) {
             continue;
         }
-
-        if (++settled_count > settled_limit) {
-            break;
+        ++settled_count;
+        if (witness_target_stamp_[current_id] == tgen && !witness_resolved_[current_id]) {
+            witness_resolved_[current_id] = 1;
+            if (++resolved_count >= num_targets) {
+                break;
+            }
         }
 
         const int next_hops = witness_hops_[current_id] + 1;
+        if (next_hops > kWitnessHopLimit) {
+            continue;
+        }
         for (const auto& edge : active_out_[current_id]) {
             const int neighbor_id = edge.target;
             if (neighbor_id == avoid_node) {
                 continue;
             }
-            const double possible_distance = current_distance + edge.weight;
-            if (possible_distance > search_limit) {
+            const double nd = current_distance + edge.weight;
+            if (nd > max_dist) {
                 continue;
             }
-            if (witness_seen_stamp_[neighbor_id] != stamp || possible_distance < witness_distances_[neighbor_id]) {
+            if (witness_seen_stamp_[neighbor_id] != stamp || nd < witness_distances_[neighbor_id]) {
                 witness_seen_stamp_[neighbor_id] = stamp;
-                witness_distances_[neighbor_id] = possible_distance;
+                witness_distances_[neighbor_id] = nd;
                 witness_hops_[neighbor_id] = next_hops;
-
                 if (witness_target_stamp_[neighbor_id] == tgen &&
                     !witness_resolved_[neighbor_id] &&
-                    possible_distance <= witness_targets_[neighbor_id] + 1e-9) {
+                    nd <= witness_targets_[neighbor_id]) {
                     witness_resolved_[neighbor_id] = 1;
-                    if (++resolved_count == num_targets) {
+                    if (++resolved_count >= num_targets) {
                         return;
                     }
                 }
                 if (next_hops < kWitnessHopLimit) {
-                    heap.push_back({possible_distance, neighbor_id});
-                    std::push_heap(heap.begin(), heap.end(), compare);
+                    heap4_push(heap, nd, neighbor_id);
                 }
             }
         }
     }
 }
 
-std::pair<int, std::vector<std::tuple<int, int, double, int>>> CHGraph::count_shortcuts(int node_id) const {
-    std::vector<std::tuple<int, int, double, int>> found_shortcuts;
+int CHGraph::evaluate_shortcuts(int node_id) const {
+    eval_shortcuts_.clear();
+    eval_added_hops_ = 0;
+    eval_cached_node_ = node_id;
+
     const auto& in_neighbors = active_in_[node_id];
     const auto& out_neighbors = active_out_[node_id];
     if (in_neighbors.empty() || out_neighbors.empty()) {
-        return {0, found_shortcuts};
+        return 0;
     }
 
     for (const auto& in_edge : in_neighbors) {
-        const int in_neighbor_id = in_edge.target;
-        const double in_weight = in_edge.weight;
+        const int src = in_edge.target;
+        const double in_w = in_edge.weight;
 
         if (++witness_target_gen_ == 0) {
             std::fill(witness_target_stamp_.begin(), witness_target_stamp_.end(), 0);
             witness_target_gen_ = 1;
         }
         const uint32_t tgen = witness_target_gen_;
-        witness_target_ids_.clear();
-
+        size_t num_targets = 0;
         double max_dist = 0.0;
-        const auto& u_out = active_out_[in_neighbor_id];
+
         for (const auto& out_edge : out_neighbors) {
-            const int out_neighbor_id = out_edge.target;
-            if (in_neighbor_id == out_neighbor_id) {
+            const int dst = out_edge.target;
+            if (dst == src) {
                 continue;
             }
-            const double shortcut_distance = in_weight + out_edge.weight;
-
-            // Fast 1-hop direct-edge witness check over active_out_[in_neighbor_id]
-            bool has_direct_witness = false;
-            for (const auto& ue : u_out) {
-                if (ue.target == out_neighbor_id) {
-                    if (ue.weight <= shortcut_distance + 1e-9) {
-                        has_direct_witness = true;
-                    }
-                    break;
+            const double sc_dist = in_w + out_edge.weight;
+            if (witness_target_stamp_[dst] != tgen) {
+                witness_target_stamp_[dst] = tgen;
+                witness_targets_[dst] = sc_dist;
+                witness_resolved_[dst] = 0;
+                ++num_targets;
+                if (sc_dist > max_dist) {
+                    max_dist = sc_dist;
                 }
-            }
-            if (has_direct_witness) {
-                continue;
-            }
-
-            witness_targets_[out_neighbor_id] = shortcut_distance;
-            witness_target_stamp_[out_neighbor_id] = tgen;
-            witness_resolved_[out_neighbor_id] = 0;
-            witness_target_ids_.push_back(out_neighbor_id);
-            if (shortcut_distance > max_dist) {
-                max_dist = shortcut_distance;
+            } else if (sc_dist < witness_targets_[dst]) {
+                witness_targets_[dst] = sc_dist;
             }
         }
-
-        if (witness_target_ids_.empty()) {
+        if (num_targets == 0) {
             continue;
         }
 
-        witness_search(in_neighbor_id, node_id, max_dist, witness_target_ids_.size());
+        witness_search(src, node_id, max_dist, num_targets);
 
-        for (const int out_neighbor_id : witness_target_ids_) {
-            if (!witness_resolved_[out_neighbor_id]) {
-                found_shortcuts.emplace_back(in_neighbor_id, out_neighbor_id, witness_targets_[out_neighbor_id], node_id);
+        for (const auto& out_edge : out_neighbors) {
+            const int dst = out_edge.target;
+            if (dst == src) {
+                continue;
+            }
+            const double sc_dist = in_w + out_edge.weight;
+            if (witness_seen_stamp_[dst] != witness_stamp_ || witness_distances_[dst] > sc_dist) {
+                const int hops = in_edge.hops + out_edge.hops;
+                eval_added_hops_ += hops;
+                eval_shortcuts_.push_back({src, dst, node_id, hops, sc_dist});
             }
         }
     }
-    return {static_cast<int>(found_shortcuts.size()), found_shortcuts};
+    return static_cast<int>(eval_shortcuts_.size());
 }
 
 double CHGraph::default_heuristic(int node_id) const {
-    auto [shortcuts_needed, found_shortcuts] = count_shortcuts(node_id);
-    if (node_id >= 0 && node_id < static_cast<int>(shortcuts_cache_table_.size())) {
-        shortcuts_cache_table_[node_id] = std::move(found_shortcuts);
+    const int shortcuts_needed = evaluate_shortcuts(node_id);
+    const int removed_arcs = 1 + static_cast<int>(active_in_[node_id].size() + active_out_[node_id].size());
+    int removed_hops = 1;
+    for (const auto& e : active_in_[node_id]) {
+        removed_hops += e.hops;
     }
-    const int in_edges = static_cast<int>(active_in_[node_id].size());
-    const int out_edges = static_cast<int>(active_out_[node_id].size());
-    if (shortcuts_needed == 0) {
-        // Eliminating a node that needs zero shortcuts always shrinks the graph for free.
-        return -static_cast<double>(in_edges + out_edges);
+    for (const auto& e : active_out_[node_id]) {
+        removed_hops += e.hops;
     }
-    // Weight added shortcuts above removed edges and include neighbor/level balance terms
-    // so the contraction hierarchy stays shallow.
-    return static_cast<double>(2 * shortcuts_needed - in_edges - out_edges) +
-           0.5 * static_cast<double>(contracted_neighbors_[node_id]) +
-           0.5 * static_cast<double>(level_[node_id]);
+    return static_cast<double>(level_[node_id]) +
+           static_cast<double>(shortcuts_needed) / static_cast<double>(removed_arcs) +
+           static_cast<double>(eval_added_hops_) / static_cast<double>(removed_hops);
 }
 
 void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn,
@@ -438,15 +512,17 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn,
     witness_target_stamp_.assign(nodes_count, 0);
     witness_resolved_.assign(nodes_count, 0);
     witness_target_gen_ = 0;
-    shortcuts_cache_table_.assign(nodes_count, std::nullopt);
+    eval_shortcuts_.clear();
+    eval_shortcuts_.reserve(64);
+    eval_cached_node_ = -1;
 
-    std::vector<std::vector<CHEdge>> upward_fwd(nodes_count);
-    std::vector<std::vector<CHEdge>> upward_bwd(nodes_count);
+    std::vector<std::vector<UpwardBuildEdge>> upward_fwd(nodes_count);
+    std::vector<std::vector<UpwardBuildEdge>> upward_bwd(nodes_count);
 
     int rank = 0;
-    // Fast path for reduced graphs: every reduced node only connects to kept boundary
-    // nodes whose boundary-to-boundary shortcuts are already present in the reduced graph,
-    // so contracting them first needs zero shortcuts and zero witness searches.
+    // Fast path for reduced graphs when invoked with a precontracted mask: every reduced
+    // node connects only to kept boundary nodes whose boundary-to-boundary shortcuts are
+    // already present, so contracting them first needs zero shortcuts and zero witness searches.
     if (!precontracted_mask.empty() && !heuristic_fn) {
         for (int u = 0; u < nodes_count; ++u) {
             if (!precontracted_mask[u]) {
@@ -458,12 +534,12 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn,
 
             upward_fwd[u].reserve(active_out_[u].size());
             for (const auto& e : active_out_[u]) {
-                upward_fwd[u].push_back({e.target, e.via, e.weight});
+                upward_fwd[u].push_back({e.target, e.via, e.orig_eid, e.weight});
                 remove_edge_to(active_in_[e.target], u);
             }
             upward_bwd[u].reserve(active_in_[u].size());
             for (const auto& e : active_in_[u]) {
-                upward_bwd[u].push_back({e.target, e.via, e.weight});
+                upward_bwd[u].push_back({e.target, e.via, e.orig_eid, e.weight});
                 remove_edge_to(active_out_[e.target], u);
             }
             std::vector<ActiveEdge>().swap(active_out_[u]);
@@ -478,7 +554,8 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn,
         if (contracted[node_id]) {
             continue;
         }
-        const double initial_val = static_cast<double>(active_out_[node_id].size() + active_in_[node_id].size());
+        const double initial_val =
+            static_cast<double>(active_out_[node_id].size() + active_in_[node_id].size()) * 0.05;
         open_leaves.push({initial_val, node_id});
     }
 
@@ -493,7 +570,7 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn,
         double current_heuristic = heuristic_value;
         bool evaluated_now = false;
         if (!up_to_date[node_id]) {
-            shortcuts_cache_table_[node_id].reset();
+            eval_cached_node_ = -1;
             current_heuristic = heuristic_fn ? heuristic_fn(this, node_id) : default_heuristic(node_id);
             up_to_date[node_id] = 1;
             evaluated_now = true;
@@ -503,25 +580,23 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn,
             }
         }
 
+        // Only reuse eval_shortcuts_ when node_id was evaluated on this exact pop;
+        // recomputing otherwise guarantees non-adjacent mutual witnesses never drop a shortcut.
+        if (!(evaluated_now && eval_cached_node_ == node_id)) {
+            evaluate_shortcuts(node_id);
+        }
+
         // Contract node_id
         ranks[node_id] = rank++;
         contracted[node_id] = 1;
         ++contracted_count;
-
-        std::vector<std::tuple<int, int, double, int>> found_shortcuts;
-        if (evaluated_now && shortcuts_cache_table_[node_id].has_value()) {
-            found_shortcuts = std::move(*shortcuts_cache_table_[node_id]);
-            shortcuts_cache_table_[node_id].reset();
-        } else {
-            found_shortcuts = count_shortcuts(node_id).second;
-        }
 
         const int next_level = level_[node_id] + 1;
 
         upward_fwd[node_id].reserve(active_out_[node_id].size());
         for (const auto& e : active_out_[node_id]) {
             const int v = e.target;
-            upward_fwd[node_id].push_back({v, e.via, e.weight});
+            upward_fwd[node_id].push_back({v, e.via, e.orig_eid, e.weight});
             remove_edge_to(active_in_[v], node_id);
             ++contracted_neighbors_[v];
             if (next_level > level_[v]) {
@@ -533,7 +608,7 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn,
         upward_bwd[node_id].reserve(active_in_[node_id].size());
         for (const auto& e : active_in_[node_id]) {
             const int u = e.target;
-            upward_bwd[node_id].push_back({u, e.via, e.weight});
+            upward_bwd[node_id].push_back({u, e.via, e.orig_eid, e.weight});
             remove_edge_to(active_out_[u], node_id);
             ++contracted_neighbors_[u];
             if (next_level > level_[u]) {
@@ -545,37 +620,15 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn,
         std::vector<ActiveEdge>().swap(active_out_[node_id]);
         std::vector<ActiveEdge>().swap(active_in_[node_id]);
 
-        for (const auto& [src, dst, distance, via_node_id] : found_shortcuts) {
-            upsert_edge(active_out_[src], dst, via_node_id, distance);
-            upsert_edge(active_in_[dst], src, via_node_id, distance);
-            up_to_date[src] = 0;
-            up_to_date[dst] = 0;
+        for (const auto& sc : eval_shortcuts_) {
+            upsert_edge(active_out_[sc.src], sc.dst, sc.via, sc.hops, sc.weight);
+            upsert_edge(active_in_[sc.dst], sc.src, sc.via, sc.hops, sc.weight);
+            up_to_date[sc.src] = 0;
+            up_to_date[sc.dst] = 0;
         }
     }
 
-    // Pack upward graphs into contiguous CSR arrays
-    fwd_offsets_.assign(static_cast<size_t>(nodes_count + 1), 0);
-    bwd_offsets_.assign(static_cast<size_t>(nodes_count + 1), 0);
-    size_t total_fwd = 0;
-    size_t total_bwd = 0;
-    for (int u = 0; u < nodes_count; ++u) {
-        total_fwd += upward_fwd[u].size();
-        total_bwd += upward_bwd[u].size();
-    }
-    fwd_edges_.clear();
-    bwd_edges_.clear();
-    fwd_edges_.reserve(total_fwd);
-    bwd_edges_.reserve(total_bwd);
-    for (int u = 0; u < nodes_count; ++u) {
-        fwd_offsets_[u] = static_cast<int>(fwd_edges_.size());
-        fwd_edges_.insert(fwd_edges_.end(), upward_fwd[u].begin(), upward_fwd[u].end());
-        bwd_offsets_[u] = static_cast<int>(bwd_edges_.size());
-        bwd_edges_.insert(bwd_edges_.end(), upward_bwd[u].begin(), upward_bwd[u].end());
-    }
-    fwd_offsets_[nodes_count] = static_cast<int>(fwd_edges_.size());
-    bwd_offsets_[nodes_count] = static_cast<int>(bwd_edges_.size());
-
-    // Release preprocessing-only scratch memory
+    // Release preprocessing-only scratch memory before building final CSR tables
     std::vector<std::vector<ActiveEdge>>().swap(active_out_);
     std::vector<std::vector<ActiveEdge>>().swap(active_in_);
     std::vector<uint8_t>().swap(contracted);
@@ -589,7 +642,370 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn,
     std::vector<uint8_t>().swap(witness_resolved_);
     std::vector<int>().swap(witness_target_ids_);
     std::vector<WitnessQueueItem>().swap(witness_heap_);
-    std::vector<std::optional<std::vector<std::tuple<int, int, double, int>>>>().swap(shortcuts_cache_table_);
+    std::vector<PendingShortcut>().swap(eval_shortcuts_);
+
+    finalize_hierarchy(upward_fwd, upward_bwd, /*optimize_cache=*/true, /*prune_triangles=*/settled_limit >= 5);
+}
+
+void CHGraph::finalize_hierarchy(std::vector<std::vector<UpwardBuildEdge>>& upward_fwd,
+                                 std::vector<std::vector<UpwardBuildEdge>>& upward_bwd,
+                                 bool optimize_cache,
+                                 bool prune_triangles) {
+    const int n = nodes_count;
+    int_to_node_.assign(static_cast<size_t>(n), 0);
+    node_to_int_.assign(static_cast<size_t>(n), 0);
+
+    if (n == 0) {
+        fwd_offsets_.assign(1, 0);
+        bwd_offsets_.assign(1, 0);
+        fwd_targets_.clear();
+        fwd_weights_.clear();
+        bwd_targets_.clear();
+        bwd_weights_.clear();
+        fwd_unpack_.clear();
+        bwd_unpack_.clear();
+        return;
+    }
+
+    if (optimize_cache) {
+        // Group upward search cones contiguously in memory while preserving the strict
+        // topological upward-arc invariant node_to_int_[u] < node_to_int_[v].
+        std::vector<uint8_t> is_bottom(static_cast<size_t>(n), 1);
+        for (int u = 0; u < n; ++u) {
+            for (const auto& e : upward_fwd[u]) {
+                is_bottom[e.target] = 0;
+            }
+            for (const auto& e : upward_bwd[u]) {
+                is_bottom[e.target] = 0;
+            }
+        }
+        int end_pos = n;
+        std::vector<uint8_t> seen(static_cast<size_t>(n), 0);
+        CHMinIDQueue cq(n);
+        for (int r = 0; r < n; ++r) {
+            if (!is_bottom[r]) {
+                continue;
+            }
+            const int seg_end = end_pos;
+            cq.push(r, static_cast<double>(ranks[r]));
+            seen[r] = 1;
+            while (!cq.empty()) {
+                const int x = cq.pop().id;
+                int_to_node_[--end_pos] = x;
+                for (const auto& e : upward_fwd[x]) {
+                    if (!seen[e.target]) {
+                        seen[e.target] = 1;
+                        cq.push(e.target, static_cast<double>(ranks[e.target]));
+                    }
+                }
+                for (const auto& e : upward_bwd[x]) {
+                    if (!seen[e.target]) {
+                        seen[e.target] = 1;
+                        cq.push(e.target, static_cast<double>(ranks[e.target]));
+                    }
+                }
+            }
+            std::reverse(int_to_node_.begin() + end_pos, int_to_node_.begin() + seg_end);
+        }
+        // Fallback for any disconnected/cyclic loaded graph nodes if any remained unseen
+        for (int r = 0; r < n; ++r) {
+            if (!seen[r]) {
+                int_to_node_[--end_pos] = r;
+            }
+        }
+    } else {
+        for (int i = 0; i < n; ++i) {
+            int_to_node_[i] = i;
+        }
+        if (static_cast<int>(ranks.size()) == n) {
+            std::sort(int_to_node_.begin(), int_to_node_.end(), [this](int a, int b) {
+                return ranks[a] != ranks[b] ? ranks[a] < ranks[b] : a < b;
+            });
+        }
+    }
+
+    for (int i = 0; i < n; ++i) {
+        node_to_int_[int_to_node_[i]] = i;
+    }
+
+    // Pack rank-ordered SoA CSR with sorted targets per row
+    fwd_offsets_.assign(static_cast<size_t>(n + 1), 0);
+    bwd_offsets_.assign(static_cast<size_t>(n + 1), 0);
+    size_t total_fwd = 0;
+    size_t total_bwd = 0;
+    for (int i = 0; i < n; ++i) {
+        total_fwd += upward_fwd[int_to_node_[i]].size();
+        total_bwd += upward_bwd[int_to_node_[i]].size();
+    }
+    fwd_targets_.clear();
+    fwd_weights_.clear();
+    bwd_targets_.clear();
+    bwd_weights_.clear();
+    fwd_targets_.reserve(total_fwd);
+    fwd_weights_.reserve(total_fwd);
+    bwd_targets_.reserve(total_bwd);
+    bwd_weights_.reserve(total_bwd);
+
+    std::vector<int> fwd_mid_int;
+    std::vector<int> fwd_oeid;
+    std::vector<int> bwd_mid_int;
+    std::vector<int> bwd_oeid;
+    fwd_mid_int.reserve(total_fwd);
+    fwd_oeid.reserve(total_fwd);
+    bwd_mid_int.reserve(total_bwd);
+    bwd_oeid.reserve(total_bwd);
+
+    struct TmpArc {
+        int head;
+        int mid;
+        int oeid;
+        double weight;
+    };
+    std::vector<TmpArc> tmp_arcs;
+
+    for (int iu = 0; iu < n; ++iu) {
+        const int orig_u = int_to_node_[iu];
+
+        fwd_offsets_[iu] = static_cast<int>(fwd_targets_.size());
+        tmp_arcs.clear();
+        for (const auto& e : upward_fwd[orig_u]) {
+            if (e.target < 0 || e.target >= n) {
+                continue;
+            }
+            const int mid = (e.via >= 0 && e.via < n) ? node_to_int_[e.via] : -1;
+            tmp_arcs.push_back({node_to_int_[e.target], mid, e.orig_eid, e.weight});
+        }
+        std::sort(tmp_arcs.begin(), tmp_arcs.end(), [](const TmpArc& a, const TmpArc& b) {
+            return a.head < b.head;
+        });
+        for (const auto& a : tmp_arcs) {
+            fwd_targets_.push_back(a.head);
+            fwd_weights_.push_back(a.weight);
+            fwd_mid_int.push_back(a.mid);
+            fwd_oeid.push_back(a.oeid);
+        }
+
+        bwd_offsets_[iu] = static_cast<int>(bwd_targets_.size());
+        tmp_arcs.clear();
+        for (const auto& e : upward_bwd[orig_u]) {
+            if (e.target < 0 || e.target >= n) {
+                continue;
+            }
+            const int mid = (e.via >= 0 && e.via < n) ? node_to_int_[e.via] : -1;
+            tmp_arcs.push_back({node_to_int_[e.target], mid, e.orig_eid, e.weight});
+        }
+        std::sort(tmp_arcs.begin(), tmp_arcs.end(), [](const TmpArc& a, const TmpArc& b) {
+            return a.head < b.head;
+        });
+        for (const auto& a : tmp_arcs) {
+            bwd_targets_.push_back(a.head);
+            bwd_weights_.push_back(a.weight);
+            bwd_mid_int.push_back(a.mid);
+            bwd_oeid.push_back(a.oeid);
+        }
+    }
+    fwd_offsets_[n] = static_cast<int>(fwd_targets_.size());
+    bwd_offsets_[n] = static_cast<int>(bwd_targets_.size());
+
+    // Prune strictly dominated upward arcs missed by hop-limited contraction witness searches.
+    // An upward arc (u -> v) is strictly redundant if a 2-hop CH path u -> x -> v (either
+    // upward-upward or upward-downward) is strictly shorter. Any arc referenced by a kept
+    // shortcut is protected top-down so the compact search graph stays self-contained.
+    if (prune_triangles && !fwd_targets_.empty()) {
+        std::vector<uint8_t> keep_f(fwd_targets_.size(), 1);
+        std::vector<uint8_t> keep_b(bwd_targets_.size(), 1);
+        std::vector<int> f_arc_of(static_cast<size_t>(n), -1);
+        std::vector<int> b_arc_of(static_cast<size_t>(n), -1);
+        std::vector<uint32_t> f_st(static_cast<size_t>(n), 0);
+        std::vector<uint32_t> b_st(static_cast<size_t>(n), 0);
+        uint32_t tst = 0;
+
+        for (int u = 0; u < n; ++u) {
+            if (++tst == 0) {
+                std::fill(f_st.begin(), f_st.end(), 0);
+                std::fill(b_st.begin(), b_st.end(), 0);
+                tst = 1;
+            }
+            const int f0 = fwd_offsets_[u];
+            const int f1 = fwd_offsets_[u + 1];
+            const int b0 = bwd_offsets_[u];
+            const int b1 = bwd_offsets_[u + 1];
+            for (int a = f0; a < f1; ++a) {
+                f_st[fwd_targets_[a]] = tst;
+                f_arc_of[fwd_targets_[a]] = a;
+            }
+            for (int a = b0; a < b1; ++a) {
+                b_st[bwd_targets_[a]] = tst;
+                b_arc_of[bwd_targets_[a]] = a;
+            }
+
+            for (int a = f0; a < f1; ++a) {
+                const int x = fwd_targets_[a];
+                const double ux = fwd_weights_[a];
+                for (int c = fwd_offsets_[x], ce = fwd_offsets_[x + 1]; c < ce; ++c) {
+                    const int v = fwd_targets_[c];
+                    if (f_st[v] == tst) {
+                        const int uv = f_arc_of[v];
+                        if (ux + fwd_weights_[c] < fwd_weights_[uv] - 1e-12) {
+                            keep_f[uv] = 0;
+                        }
+                    }
+                }
+                for (int c = bwd_offsets_[x], ce = bwd_offsets_[x + 1]; c < ce; ++c) {
+                    const int y = bwd_targets_[c];
+                    if (f_st[y] == tst && fwd_weights_[f_arc_of[y]] + bwd_weights_[c] < ux - 1e-12) {
+                        keep_f[a] = 0;
+                        break;
+                    }
+                }
+            }
+
+            for (int a = b0; a < b1; ++a) {
+                const int x = bwd_targets_[a];
+                const double xu = bwd_weights_[a];
+                for (int c = bwd_offsets_[x], ce = bwd_offsets_[x + 1]; c < ce; ++c) {
+                    const int v = bwd_targets_[c];
+                    if (b_st[v] == tst) {
+                        const int vu = b_arc_of[v];
+                        if (xu + bwd_weights_[c] < bwd_weights_[vu] - 1e-12) {
+                            keep_b[vu] = 0;
+                        }
+                    }
+                }
+                for (int c = fwd_offsets_[x], ce = fwd_offsets_[x + 1]; c < ce; ++c) {
+                    const int y = fwd_targets_[c];
+                    if (b_st[y] == tst && bwd_weights_[b_arc_of[y]] + fwd_weights_[c] < xu - 1e-12) {
+                        keep_b[a] = 0;
+                        break;
+                    }
+                }
+            }
+        }
+
+        std::vector<int> f_a1(fwd_targets_.size(), -1);
+        std::vector<int> f_a2(fwd_targets_.size(), -1);
+        std::vector<int> b_a1(bwd_targets_.size(), -1);
+        std::vector<int> b_a2(bwd_targets_.size(), -1);
+        for (int u = 0; u < n; ++u) {
+            for (int a = fwd_offsets_[u]; a < fwd_offsets_[u + 1]; ++a) {
+                if (fwd_mid_int[a] >= 0) {
+                    f_a1[a] = find_sorted_arc(bwd_offsets_, bwd_targets_, fwd_mid_int[a], u);
+                    f_a2[a] = find_sorted_arc(fwd_offsets_, fwd_targets_, fwd_mid_int[a], fwd_targets_[a]);
+                }
+            }
+            for (int a = bwd_offsets_[u]; a < bwd_offsets_[u + 1]; ++a) {
+                if (bwd_mid_int[a] >= 0) {
+                    b_a1[a] = find_sorted_arc(bwd_offsets_, bwd_targets_, bwd_mid_int[a], bwd_targets_[a]);
+                    b_a2[a] = find_sorted_arc(fwd_offsets_, fwd_targets_, bwd_mid_int[a], u);
+                }
+            }
+        }
+        for (int u = n - 1; u >= 0; --u) {
+            for (int a = fwd_offsets_[u]; a < fwd_offsets_[u + 1]; ++a) {
+                if (keep_f[a] && f_a1[a] >= 0 && f_a2[a] >= 0) {
+                    keep_b[f_a1[a]] = 1;
+                    keep_f[f_a2[a]] = 1;
+                }
+            }
+            for (int a = bwd_offsets_[u]; a < bwd_offsets_[u + 1]; ++a) {
+                if (keep_b[a] && b_a1[a] >= 0 && b_a2[a] >= 0) {
+                    keep_b[b_a1[a]] = 1;
+                    keep_f[b_a2[a]] = 1;
+                }
+            }
+        }
+
+        std::vector<int> nf_off(static_cast<size_t>(n + 1), 0);
+        std::vector<int> nf_head;
+        std::vector<double> nf_w;
+        std::vector<int> nf_mid;
+        std::vector<int> nf_oeid;
+        std::vector<int> nb_off(static_cast<size_t>(n + 1), 0);
+        std::vector<int> nb_head;
+        std::vector<double> nb_w;
+        std::vector<int> nb_mid;
+        std::vector<int> nb_oeid;
+        nf_head.reserve(fwd_targets_.size());
+        nf_w.reserve(fwd_weights_.size());
+        nf_mid.reserve(fwd_mid_int.size());
+        nf_oeid.reserve(fwd_oeid.size());
+        nb_head.reserve(bwd_targets_.size());
+        nb_w.reserve(bwd_weights_.size());
+        nb_mid.reserve(bwd_mid_int.size());
+        nb_oeid.reserve(bwd_oeid.size());
+
+        for (int u = 0; u < n; ++u) {
+            nf_off[u] = static_cast<int>(nf_head.size());
+            for (int a = fwd_offsets_[u]; a < fwd_offsets_[u + 1]; ++a) {
+                if (keep_f[a]) {
+                    nf_head.push_back(fwd_targets_[a]);
+                    nf_w.push_back(fwd_weights_[a]);
+                    nf_mid.push_back(fwd_mid_int[a]);
+                    nf_oeid.push_back(fwd_oeid[a]);
+                }
+            }
+            nb_off[u] = static_cast<int>(nb_head.size());
+            for (int a = bwd_offsets_[u]; a < bwd_offsets_[u + 1]; ++a) {
+                if (keep_b[a]) {
+                    nb_head.push_back(bwd_targets_[a]);
+                    nb_w.push_back(bwd_weights_[a]);
+                    nb_mid.push_back(bwd_mid_int[a]);
+                    nb_oeid.push_back(bwd_oeid[a]);
+                }
+            }
+        }
+        nf_off[n] = static_cast<int>(nf_head.size());
+        nb_off[n] = static_cast<int>(nb_head.size());
+        fwd_offsets_.swap(nf_off);
+        fwd_targets_.swap(nf_head);
+        fwd_weights_.swap(nf_w);
+        fwd_mid_int.swap(nf_mid);
+        fwd_oeid.swap(nf_oeid);
+        bwd_offsets_.swap(nb_off);
+        bwd_targets_.swap(nb_head);
+        bwd_weights_.swap(nb_w);
+        bwd_mid_int.swap(nb_mid);
+        bwd_oeid.swap(nb_oeid);
+    }
+
+    // Build packed 8-byte O(1) arc-ID unpacking tables
+    fwd_unpack_.resize(fwd_targets_.size());
+    for (int u = 0; u < n; ++u) {
+        for (int a = fwd_offsets_[u]; a < fwd_offsets_[u + 1]; ++a) {
+            const int mid = fwd_mid_int[a];
+            int a1 = -1;
+            int a2 = -1;
+            if (mid >= 0) {
+                a1 = find_sorted_arc(bwd_offsets_, bwd_targets_, mid, u);
+                a2 = find_sorted_arc(fwd_offsets_, fwd_targets_, mid, fwd_targets_[a]);
+            }
+            if (a1 >= 0 && a2 >= 0) {
+                fwd_unpack_[a] = {a1, a2};
+            } else {
+                const int oe = fwd_oeid[a] >= 0 ? (-1 - fwd_oeid[a]) : -1;
+                fwd_unpack_[a] = {oe, int_to_node_[fwd_targets_[a]]};
+            }
+        }
+    }
+
+    bwd_unpack_.resize(bwd_targets_.size());
+    for (int u = 0; u < n; ++u) {
+        for (int a = bwd_offsets_[u]; a < bwd_offsets_[u + 1]; ++a) {
+            const int mid = bwd_mid_int[a];
+            int a1 = -1;
+            int a2 = -1;
+            if (mid >= 0) {
+                a1 = find_sorted_arc(bwd_offsets_, bwd_targets_, mid, bwd_targets_[a]);
+                a2 = find_sorted_arc(fwd_offsets_, fwd_targets_, mid, u);
+            }
+            if (a1 >= 0 && a2 >= 0) {
+                bwd_unpack_[a] = {a1, a2};
+            } else {
+                const int oe = bwd_oeid[a] >= 0 ? (-1 - bwd_oeid[a]) : -1;
+                bwd_unpack_[a] = {oe, int_to_node_[u]};
+            }
+        }
+    }
 }
 
 int CHGraph::add_node(const std::unordered_map<int, double>& node_dict, bool symmetric) {
@@ -624,7 +1040,549 @@ int CHGraph::add_node(const std::unordered_map<int, double>& node_dict, bool sym
     return new_node_id;
 }
 
+template <bool TrackPath>
+std::pair<double, int> CHGraph::run_single_pair_search(int ext_s, int ext_t) const {
+    const int s = node_to_int_[ext_s];
+    const int t = node_to_int_[ext_t];
+    if (s == t) {
+        if constexpr (TrackPath) {
+            const uint16_t st = next_query_stamp(nodes_count);
+            query_fwd_stamp_[s] = st;
+            query_bwd_stamp_[s] = st;
+            query_fwd_pred_[s] = {-1, -1};
+            query_bwd_pred_[s] = {-1, -1};
+        }
+        return {0.0, s};
+    }
+
+    const uint16_t st = next_query_stamp(nodes_count);
+    auto& fq = query_fwd_queue_;
+    auto& bq = query_bwd_queue_;
+    fq.clear();
+    bq.clear();
+
+    double* fd = query_fwd_dist_.data();
+    double* bd = query_bwd_dist_.data();
+    uint16_t* fst = query_fwd_stamp_.data();
+    uint16_t* bst = query_bwd_stamp_.data();
+    QueryPred* fp = query_fwd_pred_.data();
+    QueryPred* bp = query_bwd_pred_.data();
+
+    fst[s] = st;
+    fd[s] = 0.0;
+    if constexpr (TrackPath) {
+        fp[s] = {-1, -1};
+    }
+    fq.push(s, 0.0);
+
+    bst[t] = st;
+    bd[t] = 0.0;
+    if constexpr (TrackPath) {
+        bp[t] = {-1, -1};
+    }
+    bq.push(t, 0.0);
+
+    double best_dist = kInf;
+    int meeting_int = -1;
+
+    const int* fo = fwd_offsets_.data();
+    const int* fh = fwd_targets_.data();
+    const double* fw = fwd_weights_.data();
+    const int* bo = bwd_offsets_.data();
+    const int* bh = bwd_targets_.data();
+    const double* bw = bwd_weights_.data();
+
+    bool fwd_next = true;
+    for (;;) {
+        const bool ff = fq.empty() || fq.peek().key >= best_dist;
+        const bool bf = bq.empty() || bq.peek().key >= best_dist;
+        if (ff && bf) {
+            break;
+        }
+        if (ff) {
+            fwd_next = false;
+        }
+        if (bf) {
+            fwd_next = true;
+        }
+
+        if (fwd_next) {
+            const auto [u, cd] = fq.pop();
+            if (bst[u] == st) {
+                const double tot = cd + bd[u];
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    meeting_int = u;
+                }
+            }
+            bool stalled = false;
+            for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
+                const int x = bh[a];
+                if (fst[x] == st && fd[x] + bw[a] <= cd && fd[x] < cd) {
+                    stalled = true;
+                    break;
+                }
+            }
+            if (!stalled) {
+                for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
+                    const double nd = cd + fw[a];
+                    if (nd >= best_dist) {
+                        continue;
+                    }
+                    const int v = fh[a];
+                    if (fst[v] == st) {
+                        if (nd < fd[v]) {
+                            fd[v] = nd;
+                            fq.decrease_key(v, nd);
+                            if constexpr (TrackPath) {
+                                fp[v] = {u, a};
+                            }
+                        }
+                    } else {
+                        fst[v] = st;
+                        fd[v] = nd;
+                        fq.push(v, nd);
+                        if constexpr (TrackPath) {
+                            fp[v] = {u, a};
+                        }
+                    }
+                }
+            }
+            fwd_next = false;
+        } else {
+            const auto [u, cd] = bq.pop();
+            if (fst[u] == st) {
+                const double tot = fd[u] + cd;
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    meeting_int = u;
+                }
+            }
+            bool stalled = false;
+            for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
+                const int x = fh[a];
+                if (bst[x] == st && bd[x] + fw[a] <= cd && bd[x] < cd) {
+                    stalled = true;
+                    break;
+                }
+            }
+            if (!stalled) {
+                for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
+                    const double nd = cd + bw[a];
+                    if (nd >= best_dist) {
+                        continue;
+                    }
+                    const int v = bh[a];
+                    if (bst[v] == st) {
+                        if (nd < bd[v]) {
+                            bd[v] = nd;
+                            bq.decrease_key(v, nd);
+                            if constexpr (TrackPath) {
+                                bp[v] = {u, a};
+                            }
+                        }
+                    } else {
+                        bst[v] = st;
+                        bd[v] = nd;
+                        bq.push(v, nd);
+                        if constexpr (TrackPath) {
+                            bp[v] = {u, a};
+                        }
+                    }
+                }
+            }
+            fwd_next = true;
+        }
+    }
+
+    return {best_dist, meeting_int};
+}
+
+template <bool TrackPath, bool HasAddedNodes>
+std::pair<double, int> CHGraph::run_bidirectional_search(
+    const std::vector<std::pair<int, double>>& origin_entries,
+    const std::vector<std::pair<int, double>>& dest_entries) const {
+    const uint16_t st = next_query_stamp(total_nodes_count_);
+    auto& fq = query_fwd_queue_;
+    auto& bq = query_bwd_queue_;
+    fq.clear();
+    bq.clear();
+
+    double* fd = query_fwd_dist_.data();
+    double* bd = query_bwd_dist_.data();
+    uint16_t* fst = query_fwd_stamp_.data();
+    uint16_t* bst = query_bwd_stamp_.data();
+    QueryPred* fp = query_fwd_pred_.data();
+    QueryPred* bp = query_bwd_pred_.data();
+
+    double best_dist = kInf;
+    int meeting_int = -1;
+
+    for (const auto& [oid, odist] : origin_entries) {
+        const int s = HasAddedNodes ? ext_to_int(oid) : node_to_int_[oid];
+        if (fst[s] != st) {
+            fst[s] = st;
+            fd[s] = odist;
+            if constexpr (TrackPath) {
+                fp[s] = {-1, -1};
+            }
+            fq.push(s, odist);
+        } else if (odist < fd[s]) {
+            fd[s] = odist;
+            fq.decrease_key(s, odist);
+        }
+    }
+
+    for (const auto& [did, ddist] : dest_entries) {
+        const int t = HasAddedNodes ? ext_to_int(did) : node_to_int_[did];
+        if (bst[t] != st) {
+            bst[t] = st;
+            bd[t] = ddist;
+            if constexpr (TrackPath) {
+                bp[t] = {-1, -1};
+            }
+            bq.push(t, ddist);
+        } else if (ddist < bd[t]) {
+            bd[t] = ddist;
+            bq.decrease_key(t, ddist);
+        }
+        if (fst[t] == st) {
+            const double tot = fd[t] + ddist;
+            if (tot < best_dist) {
+                best_dist = tot;
+                meeting_int = t;
+            }
+        }
+    }
+
+    const int* fo = fwd_offsets_.data();
+    const int* fh = fwd_targets_.data();
+    const double* fw = fwd_weights_.data();
+    const int* bo = bwd_offsets_.data();
+    const int* bh = bwd_targets_.data();
+    const double* bw = bwd_weights_.data();
+
+    bool fwd_next = true;
+    for (;;) {
+        const bool ff = fq.empty() || fq.peek().key >= best_dist;
+        const bool bf = bq.empty() || bq.peek().key >= best_dist;
+        if (ff && bf) {
+            break;
+        }
+        if (ff) {
+            fwd_next = false;
+        }
+        if (bf) {
+            fwd_next = true;
+        }
+
+        if (fwd_next) {
+            const auto [u, cd] = fq.pop();
+            if (bst[u] == st) {
+                const double tot = cd + bd[u];
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    meeting_int = u;
+                }
+            }
+            if (!HasAddedNodes || u < nodes_count) {
+                bool stalled = false;
+                for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
+                    const int x = bh[a];
+                    if (fst[x] == st && fd[x] + bw[a] <= cd && fd[x] < cd) {
+                        stalled = true;
+                        break;
+                    }
+                }
+                if (!stalled) {
+                    for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
+                        const double nd = cd + fw[a];
+                        if (nd >= best_dist) {
+                            continue;
+                        }
+                        const int v = fh[a];
+                        if (fst[v] == st) {
+                            if (nd < fd[v]) {
+                                fd[v] = nd;
+                                fq.decrease_key(v, nd);
+                                if constexpr (TrackPath) {
+                                    fp[v] = {u, a};
+                                }
+                            }
+                        } else {
+                            fst[v] = st;
+                            fd[v] = nd;
+                            fq.push(v, nd);
+                            if constexpr (TrackPath) {
+                                fp[v] = {u, a};
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (const auto& [ext_v, w] : added_out_[u - nodes_count]) {
+                    const double nd = cd + w;
+                    if (nd >= best_dist) {
+                        continue;
+                    }
+                    const int v = ext_to_int(ext_v);
+                    if (fst[v] == st) {
+                        if (nd < fd[v]) {
+                            fd[v] = nd;
+                            if (fq.contains(v)) {
+                                fq.decrease_key(v, nd);
+                            } else {
+                                fq.push(v, nd);
+                            }
+                            if constexpr (TrackPath) {
+                                fp[v] = {u, -1};
+                            }
+                        }
+                    } else {
+                        fst[v] = st;
+                        fd[v] = nd;
+                        fq.push(v, nd);
+                        if constexpr (TrackPath) {
+                            fp[v] = {u, -1};
+                        }
+                    }
+                }
+            }
+            fwd_next = false;
+        } else {
+            const auto [u, cd] = bq.pop();
+            if (fst[u] == st) {
+                const double tot = fd[u] + cd;
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    meeting_int = u;
+                }
+            }
+            if (!HasAddedNodes || u < nodes_count) {
+                bool stalled = false;
+                for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
+                    const int x = fh[a];
+                    if (bst[x] == st && bd[x] + fw[a] <= cd && bd[x] < cd) {
+                        stalled = true;
+                        break;
+                    }
+                }
+                if (!stalled) {
+                    for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
+                        const double nd = cd + bw[a];
+                        if (nd >= best_dist) {
+                            continue;
+                        }
+                        const int v = bh[a];
+                        if (bst[v] == st) {
+                            if (nd < bd[v]) {
+                                bd[v] = nd;
+                                bq.decrease_key(v, nd);
+                                if constexpr (TrackPath) {
+                                    bp[v] = {u, a};
+                                }
+                            }
+                        } else {
+                            bst[v] = st;
+                            bd[v] = nd;
+                            bq.push(v, nd);
+                            if constexpr (TrackPath) {
+                                bp[v] = {u, a};
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (const auto& [ext_v, w] : added_out_[u - nodes_count]) {
+                    const double nd = cd + w;
+                    if (nd >= best_dist) {
+                        continue;
+                    }
+                    const int v = ext_to_int(ext_v);
+                    if (bst[v] == st) {
+                        if (nd < bd[v]) {
+                            bd[v] = nd;
+                            if (bq.contains(v)) {
+                                bq.decrease_key(v, nd);
+                            } else {
+                                bq.push(v, nd);
+                            }
+                            if constexpr (TrackPath) {
+                                bp[v] = {u, -1};
+                            }
+                        }
+                    } else {
+                        bst[v] = st;
+                        bd[v] = nd;
+                        bq.push(v, nd);
+                        if constexpr (TrackPath) {
+                            bp[v] = {u, -1};
+                        }
+                    }
+                }
+            }
+            fwd_next = true;
+        }
+    }
+
+    return {best_dist, meeting_int};
+}
+
+void CHGraph::unpack_fwd_arc(int arc_id, std::vector<int>& out) const {
+    const UnpackArc u = fwd_unpack_[arc_id];
+    if (u.first < 0) {
+        out.push_back(u.second);
+    } else {
+        unpack_bwd_arc(u.first, out);
+        unpack_fwd_arc(u.second, out);
+    }
+}
+
+void CHGraph::unpack_bwd_arc(int arc_id, std::vector<int>& out) const {
+    const UnpackArc u = bwd_unpack_[arc_id];
+    if (u.first < 0) {
+        out.push_back(u.second);
+    } else {
+        unpack_bwd_arc(u.first, out);
+        unpack_fwd_arc(u.second, out);
+    }
+}
+
+void CHGraph::unpack_fwd_arc_expanded(int arc_id, const CoreExpansionContext& ctx, std::vector<int>& out) const {
+    const UnpackArc u = fwd_unpack_[arc_id];
+    if (u.first < 0) {
+        const int core_eid = -1 - u.first;
+        const int32_t hb = ctx.core_hidden_offsets[core_eid];
+        const int32_t he = ctx.core_hidden_offsets[core_eid + 1];
+        if (hb < he) {
+            out.insert(out.end(), ctx.core_hidden_nodes + hb, ctx.core_hidden_nodes + he);
+        }
+        out.push_back(ctx.core_to_orig[u.second]);
+    } else {
+        unpack_bwd_arc_expanded(u.first, ctx, out);
+        unpack_fwd_arc_expanded(u.second, ctx, out);
+    }
+}
+
+void CHGraph::unpack_bwd_arc_expanded(int arc_id, const CoreExpansionContext& ctx, std::vector<int>& out) const {
+    const UnpackArc u = bwd_unpack_[arc_id];
+    if (u.first < 0) {
+        const int core_eid = -1 - u.first;
+        const int32_t hb = ctx.core_hidden_offsets[core_eid];
+        const int32_t he = ctx.core_hidden_offsets[core_eid + 1];
+        if (hb < he) {
+            out.insert(out.end(), ctx.core_hidden_nodes + hb, ctx.core_hidden_nodes + he);
+        }
+        out.push_back(ctx.core_to_orig[u.second]);
+    } else {
+        unpack_bwd_arc_expanded(u.first, ctx, out);
+        unpack_fwd_arc_expanded(u.second, ctx, out);
+    }
+}
+
+std::vector<int> CHGraph::reconstruct_ch_path_from_state(int meeting_int) const {
+    query_up_arcs_.clear();
+    int x = meeting_int;
+    while (query_fwd_pred_[x].node != -1) {
+        // Store arc id (>= 0) for CH base/shortcut arcs, or encoded target (-1 - ext_id) for added-node hops.
+        const int arc = query_fwd_pred_[x].arc;
+        query_up_arcs_.push_back(arc >= 0 ? arc : (-1 - int_to_ext(x)));
+        x = query_fwd_pred_[x].node;
+    }
+
+    std::vector<int> path;
+    path.reserve(std::max<size_t>(64, query_up_arcs_.size() * 4));
+    path.push_back(int_to_ext(x));
+    for (int i = static_cast<int>(query_up_arcs_.size()) - 1; i >= 0; --i) {
+        const int entry = query_up_arcs_[i];
+        if (entry >= 0) {
+            unpack_fwd_arc(entry, path);
+        } else {
+            path.push_back(-1 - entry);
+        }
+    }
+
+    x = meeting_int;
+    while (query_bwd_pred_[x].node != -1) {
+        const int arc = query_bwd_pred_[x].arc;
+        const int next_x = query_bwd_pred_[x].node;
+        if (arc >= 0) {
+            unpack_bwd_arc(arc, path);
+        } else {
+            path.push_back(int_to_ext(next_x));
+        }
+        x = next_x;
+    }
+    return path;
+}
+
+std::vector<int> CHGraph::reconstruct_core_expanded_path(int meeting_int,
+                                                         const CoreExpansionContext& ctx,
+                                                         int& out_first_core,
+                                                         int& out_last_core) const {
+    query_up_arcs_.clear();
+    int x = meeting_int;
+    while (query_fwd_pred_[x].node != -1) {
+        query_up_arcs_.push_back(query_fwd_pred_[x].arc);
+        x = query_fwd_pred_[x].node;
+    }
+    out_first_core = int_to_node_[x];
+
+    std::vector<int> path;
+    path.reserve(std::max<size_t>(128, query_up_arcs_.size() * 8));
+
+    if (ctx.orig_source_node >= 0) {
+        path.push_back(ctx.orig_source_node);
+        int32_t win_orig_edge = -1;
+        for (int i = 0; i < ctx.orig_entry_count; ++i) {
+            if (ctx.orig_entry_core_ids[i] == out_first_core) {
+                win_orig_edge = ctx.orig_entry_edge_ids[i];
+                break;
+            }
+        }
+        if (win_orig_edge != -1 && ctx.orig_reduced_graph != nullptr) {
+            append_hidden_nodes(*ctx.orig_reduced_graph, win_orig_edge, path);
+        }
+    }
+    path.push_back(ctx.core_to_orig[out_first_core]);
+
+    for (int i = static_cast<int>(query_up_arcs_.size()) - 1; i >= 0; --i) {
+        unpack_fwd_arc_expanded(query_up_arcs_[i], ctx, path);
+    }
+
+    x = meeting_int;
+    while (query_bwd_pred_[x].node != -1) {
+        unpack_bwd_arc_expanded(query_bwd_pred_[x].arc, ctx, path);
+        x = query_bwd_pred_[x].node;
+    }
+    out_last_core = int_to_node_[x];
+    return path;
+}
+
 GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
+    if (total_nodes_count_ == nodes_count &&
+        std::holds_alternative<int>(origin_id) &&
+        std::holds_alternative<int>(destination_id)) {
+        const int s = std::get<int>(origin_id);
+        const int t = std::get<int>(destination_id);
+        if (s < 0 || s >= total_nodes_count_) {
+            check_node_id(s, total_nodes_count_, "Origin node");
+        }
+        if (t < 0 || t >= total_nodes_count_) {
+            check_node_id(t, total_nodes_count_, "Destination node");
+        }
+        const auto [best_dist, meeting_int] = length_only
+            ? run_single_pair_search<false>(s, t)
+            : run_single_pair_search<true>(s, t);
+        if (meeting_int == -1 || !std::isfinite(best_dist)) {
+            throw PathNotFoundException("No path found between origin and destination");
+        }
+        if (length_only) {
+            return {{}, best_dist};
+        }
+        return {reconstruct_ch_path_from_state(meeting_int), best_dist};
+    }
+
     auto origin_entries = check_node_input(origin_id, total_nodes_count_, "Origin");
     auto dest_entries = check_node_input(destination_id, total_nodes_count_, "Destination");
     return search_entries(origin_entries, dest_entries, length_only);
@@ -633,235 +1591,43 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
 GraphResult CHGraph::search_entries(const std::vector<std::pair<int, double>>& origin_entries,
                                     const std::vector<std::pair<int, double>>& dest_entries,
                                     bool length_only) const {
-    const uint32_t stamp = next_query_stamp(total_nodes_count_);
-    QueryNodeState* fwd = query_fwd_state_.data();
-    QueryNodeState* bwd = query_bwd_state_.data();
-    auto& fwd_open = query_fwd_open_;
-    auto& bwd_open = query_bwd_open_;
-    fwd_open.clear();
-    bwd_open.clear();
-    const std::greater<QueryQueueItem> compare;
-
-    double best_dist = kInf;
-    int meeting_node = -1;
-
-    for (const auto& [oid, odist] : origin_entries) {
-        if (fwd[oid].stamp != stamp || odist < fwd[oid].dist) {
-            fwd[oid] = {odist, -1, stamp};
-            fwd_open.push_back({odist, oid});
-            std::push_heap(fwd_open.begin(), fwd_open.end(), compare);
-        }
-    }
-    for (const auto& [did, ddist] : dest_entries) {
-        if (bwd[did].stamp != stamp || ddist < bwd[did].dist) {
-            bwd[did] = {ddist, -1, stamp};
-            bwd_open.push_back({ddist, did});
-            std::push_heap(bwd_open.begin(), bwd_open.end(), compare);
-        }
-        if (fwd[did].stamp == stamp) {
-            const double cand = fwd[did].dist + ddist;
-            if (cand < best_dist) {
-                best_dist = cand;
-                meeting_node = did;
-            }
-        }
+    std::pair<double, int> res;
+    if (total_nodes_count_ == nodes_count) {
+        res = length_only
+            ? run_bidirectional_search<false, false>(origin_entries, dest_entries)
+            : run_bidirectional_search<true, false>(origin_entries, dest_entries);
+    } else {
+        res = length_only
+            ? run_bidirectional_search<false, true>(origin_entries, dest_entries)
+            : run_bidirectional_search<true, true>(origin_entries, dest_entries);
     }
 
-    const int* fwd_off = fwd_offsets_.data();
-    const CHEdge* fwd_e = fwd_edges_.data();
-    const int* bwd_off = bwd_offsets_.data();
-    const CHEdge* bwd_e = bwd_edges_.data();
-
-    while (!fwd_open.empty() || !bwd_open.empty()) {
-        if (!fwd_open.empty()) {
-            std::pop_heap(fwd_open.begin(), fwd_open.end(), compare);
-            const auto [cur_d, u] = fwd_open.back();
-            fwd_open.pop_back();
-
-            if (cur_d > best_dist) {
-                fwd_open.clear();
-            } else if (cur_d <= fwd[u].dist) {
-                if (u < nodes_count) {
-                    // Stall-on-Demand: check incoming downward edges (w -> u) stored in bwd_edges_[u]
-                    bool stalled = false;
-                    for (int ei = bwd_off[u], end = bwd_off[u + 1]; ei < end; ++ei) {
-                        const auto& e = bwd_e[ei];
-                        if (fwd[e.target].stamp == stamp && fwd[e.target].dist + e.weight < cur_d - 1e-12) {
-                            stalled = true;
-                            break;
-                        }
-                    }
-                    if (!stalled) {
-                        for (int ei = fwd_off[u], end = fwd_off[u + 1]; ei < end; ++ei) {
-                            const auto& e = fwd_e[ei];
-                            const double nd = cur_d + e.weight;
-                            if (fwd[e.target].stamp != stamp || nd < fwd[e.target].dist) {
-                                fwd[e.target] = {nd, u, stamp};
-                                if (bwd[e.target].stamp == stamp) {
-                                    const double tot = nd + bwd[e.target].dist;
-                                    if (tot < best_dist) {
-                                        best_dist = tot;
-                                        meeting_node = e.target;
-                                    }
-                                }
-                                if (nd <= best_dist) {
-                                    fwd_open.push_back({nd, e.target});
-                                    std::push_heap(fwd_open.begin(), fwd_open.end(), compare);
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    for (const auto& [v, w] : added_out_[u - nodes_count]) {
-                        const double nd = cur_d + w;
-                        if (fwd[v].stamp != stamp || nd < fwd[v].dist) {
-                            fwd[v] = {nd, u, stamp};
-                            if (bwd[v].stamp == stamp) {
-                                const double tot = nd + bwd[v].dist;
-                                if (tot < best_dist) {
-                                    best_dist = tot;
-                                    meeting_node = v;
-                                }
-                            }
-                            if (nd <= best_dist) {
-                                fwd_open.push_back({nd, v});
-                                std::push_heap(fwd_open.begin(), fwd_open.end(), compare);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (!bwd_open.empty()) {
-            std::pop_heap(bwd_open.begin(), bwd_open.end(), compare);
-            const auto [cur_d, v] = bwd_open.back();
-            bwd_open.pop_back();
-
-            if (cur_d > best_dist) {
-                bwd_open.clear();
-            } else if (cur_d <= bwd[v].dist) {
-                if (v < nodes_count) {
-                    // Stall-on-Demand: check outgoing downward edges (v -> w) stored in fwd_edges_[v]
-                    bool stalled = false;
-                    for (int ei = fwd_off[v], end = fwd_off[v + 1]; ei < end; ++ei) {
-                        const auto& e = fwd_e[ei];
-                        if (bwd[e.target].stamp == stamp && bwd[e.target].dist + e.weight < cur_d - 1e-12) {
-                            stalled = true;
-                            break;
-                        }
-                    }
-                    if (!stalled) {
-                        for (int ei = bwd_off[v], end = bwd_off[v + 1]; ei < end; ++ei) {
-                            const auto& e = bwd_e[ei];
-                            const double nd = cur_d + e.weight;
-                            if (bwd[e.target].stamp != stamp || nd < bwd[e.target].dist) {
-                                bwd[e.target] = {nd, v, stamp};
-                                if (fwd[e.target].stamp == stamp) {
-                                    const double tot = fwd[e.target].dist + nd;
-                                    if (tot < best_dist) {
-                                        best_dist = tot;
-                                        meeting_node = e.target;
-                                    }
-                                }
-                                if (nd <= best_dist) {
-                                    bwd_open.push_back({nd, e.target});
-                                    std::push_heap(bwd_open.begin(), bwd_open.end(), compare);
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    for (const auto& [u, w] : added_out_[v - nodes_count]) {
-                        const double nd = cur_d + w;
-                        if (bwd[u].stamp != stamp || nd < bwd[u].dist) {
-                            bwd[u] = {nd, v, stamp};
-                            if (fwd[u].stamp == stamp) {
-                                const double tot = fwd[u].dist + nd;
-                                if (tot < best_dist) {
-                                    best_dist = tot;
-                                    meeting_node = u;
-                                }
-                            }
-                            if (nd <= best_dist) {
-                                bwd_open.push_back({nd, u});
-                                std::push_heap(bwd_open.begin(), bwd_open.end(), compare);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        const double fwd_min = fwd_open.empty() ? kInf : fwd_open.front().dist;
-        const double bwd_min = bwd_open.empty() ? kInf : bwd_open.front().dist;
-        if (fwd_min > best_dist && bwd_min > best_dist) {
-            break;
-        }
-    }
-
-    if (meeting_node == -1 || !std::isfinite(best_dist)) {
+    if (res.second == -1 || !std::isfinite(res.first)) {
         throw PathNotFoundException("No path found between origin and destination");
     }
-
-    std::vector<int> path;
-    if (!length_only) {
-        path = reconstruct_ch_path_from_state(meeting_node);
+    if (length_only) {
+        return {{}, res.first};
     }
-    return {std::move(path), best_dist};
+    return {reconstruct_ch_path_from_state(res.second), res.first};
 }
 
-int CHGraph::find_shortcut_via(int u, int v) const {
-    if (u < 0 || u >= nodes_count || v < 0 || v >= nodes_count || u == v) {
-        return -1;
-    }
-    if (ranks[u] < ranks[v]) {
-        for (int ei = fwd_offsets_[u], end = fwd_offsets_[u + 1]; ei < end; ++ei) {
-            if (fwd_edges_[ei].target == v) {
-                return fwd_edges_[ei].via;
-            }
-        }
-    } else if (ranks[u] > ranks[v]) {
-        for (int ei = bwd_offsets_[v], end = bwd_offsets_[v + 1]; ei < end; ++ei) {
-            if (bwd_edges_[ei].target == u) {
-                return bwd_edges_[ei].via;
-            }
-        }
-    }
-    return -1;
-}
+GraphResult CHGraph::search_entries_core_expanded(const std::vector<std::pair<int, double>>& origin_entries,
+                                                  const std::vector<std::pair<int, double>>& dest_entries,
+                                                  bool length_only,
+                                                  const CoreExpansionContext& ctx,
+                                                  int& out_first_core,
+                                                  int& out_last_core) const {
+    const auto res = length_only
+        ? run_bidirectional_search<false, false>(origin_entries, dest_entries)
+        : run_bidirectional_search<true, false>(origin_entries, dest_entries);
 
-void CHGraph::unpack_edge_into(int u, int v, std::vector<int>& out) const {
-    std::vector<std::pair<int, int>> stack;
-    stack.emplace_back(u, v);
-    while (!stack.empty()) {
-        const auto [a, b] = stack.back();
-        stack.pop_back();
-        const int via = find_shortcut_via(a, b);
-        if (via != -1) {
-            stack.emplace_back(via, b);
-            stack.emplace_back(a, via);
-        } else {
-            out.push_back(a);
-        }
+    if (res.second == -1 || !std::isfinite(res.first)) {
+        throw PathNotFoundException("No path found between origin and destination");
     }
-}
-
-std::vector<int> CHGraph::reconstruct_ch_path_from_state(int meeting_node) const {
-    std::vector<int> contracted_path;
-    for (int cur = meeting_node; cur != -1; cur = query_fwd_state_[cur].parent) {
-        contracted_path.push_back(cur);
+    if (length_only) {
+        out_first_core = -1;
+        out_last_core = -1;
+        return {{}, res.first};
     }
-    std::reverse(contracted_path.begin(), contracted_path.end());
-    for (int cur = query_bwd_state_[meeting_node].parent; cur != -1; cur = query_bwd_state_[cur].parent) {
-        contracted_path.push_back(cur);
-    }
-
-    std::vector<int> path;
-    path.reserve(contracted_path.size() * 2);
-    for (size_t i = 0; i + 1 < contracted_path.size(); ++i) {
-        unpack_edge_into(contracted_path[i], contracted_path[i + 1], path);
-    }
-    path.push_back(contracted_path.back());
-    return path;
+    return {reconstruct_core_expanded_path(res.second, ctx, out_first_core, out_last_core), res.first};
 }

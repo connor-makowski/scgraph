@@ -77,6 +77,9 @@ void GraphReducer::reset_cache() {
     node_to_core_id_.clear();
     compact_reduced_graph_.clear();
     compact_reduced_inverse_graph_.clear();
+    compact_core_hidden_built_ = false;
+    core_hidden_offsets_.clear();
+    core_hidden_nodes_.clear();
 }
 
 void GraphReducer::ensure_compact_core() const {
@@ -121,6 +124,25 @@ void GraphReducer::ensure_compact_core() const {
     compact_reduced_graph_ = build_compact(reduced_graph);
     compact_reduced_inverse_graph_ = build_compact(reduced_inverse_graph);
     compact_core_built_ = true;
+}
+
+void GraphReducer::ensure_compact_core_hidden() const {
+    if (compact_core_hidden_built_ || !reduction_) {
+        return;
+    }
+    ensure_compact_core();
+    const auto f_off = reduced_graph.all_node_first_edge_ids();
+    core_hidden_offsets_.clear();
+    core_hidden_nodes_.clear();
+    core_hidden_offsets_.reserve(static_cast<size_t>(compact_reduced_graph_.edges()) + 1);
+    core_hidden_offsets_.push_back(0);
+    for (const int32_t u : kept_node_ids_) {
+        for (int32_t e = f_off[u]; e < f_off[u + 1]; ++e) {
+            append_hidden_nodes(reduction_->reduced_graph, e, core_hidden_nodes_);
+            core_hidden_offsets_.push_back(static_cast<int32_t>(core_hidden_nodes_.size()));
+        }
+    }
+    compact_core_hidden_built_ = true;
 }
 
 void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id) {
@@ -252,6 +274,16 @@ bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::opti
     if (!destination_id.has_value() || reduced_node_chain_ids.empty()) {
         return false;
     }
+    if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id.value())) {
+        const int s = std::get<int>(origin_id);
+        const int t = std::get<int>(destination_id.value());
+        const int n = static_cast<int>(reduced_node_chain_ids.size());
+        if (s >= 0 && s < n && t >= 0 && t < n) {
+            const int sc = reduced_node_chain_ids[s];
+            return sc != -1 && sc == reduced_node_chain_ids[t];
+        }
+        return false;
+    }
     auto orig_entries = get_node_entries(origin_id);
     auto dest_entries = get_node_entries(destination_id.value());
 
@@ -286,6 +318,7 @@ std::shared_ptr<CHGraph> GraphReducer::create_ch_graph(std::function<double(CHGr
     if (reduction_) {
         ensure_compact_core();
         if (!kept_node_ids_.empty()) {
+            ensure_compact_core_hidden();
             std::function<double(CHGraph*, int)> core_heuristic = nullptr;
             if (heuristic_fn) {
                 core_heuristic = [this, heuristic_fn](CHGraph* ch, int core_id) {

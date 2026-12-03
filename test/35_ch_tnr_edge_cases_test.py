@@ -8,16 +8,15 @@ from helpers import CppGraph, CppTNRGraph, needs_the_cpp_extension
 # Adversarial contraction graph:
 # 1 -> 2 -> 3 (weight 1.5 + 1.5 = 3.0)
 # 1 -> 0 -> 4 -> 3 (weight 1.0 + 1.0 + 1.0 = 3.0)
-# Node 4 has high degree, so it is contracted after 1 and 3.
-# Node 0 and 1 also have higher degrees so they are contracted after 2.
-# When 2 is contracted, 0, 1, 4 are all uncontracted.
+# Nodes 0, 1, 3, and 4 have attached leaf chains so they reach higher levels and
+# degrees than node 2, ensuring node 2 is contracted while 0, 1, 3, 4 are active.
 # - High settled_limit finds witness path 1 -> 0 -> 4 -> 3 and skips shortcut (1, 3).
 # - Low settled_limit aborts and adds shortcut (1, 3) via 2.
 _ADVERSARIAL_GRAPH = [
     {4: 1.0, 12: 1.0, 13: 1.0},  # 0
     {2: 1.5, 0: 1.0, 11: 1.0},  # 1
     {3: 1.5},  # 2
-    {},  # 3
+    {16: 1.0},  # 3
     {3: 1.0, 5: 1.0, 6: 1.0, 7: 1.0, 8: 1.0, 9: 1.0, 10: 1.0},  # 4
     {},  # 5
     {},  # 6
@@ -28,6 +27,10 @@ _ADVERSARIAL_GRAPH = [
     {},  # 11
     {},  # 12
     {},  # 13
+    {15: 1.0},  # 14 -> 15 -> 1 raises level[1] to 2
+    {1: 1.0},  # 15
+    {17: 1.0},  # 16 -> 17 raises level[3] to 2
+    {},  # 17
 ]
 
 

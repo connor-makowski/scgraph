@@ -691,7 +691,7 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
         graph: list[dict[int, int | float]] | None = None,
         *,
         num_transit_nodes: int = 100,
-        settled_limit: int = 50,
+        settled_limit: int = 100,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         inverse_graph: list[dict[int, int | float]] | None = None,
         **kwargs,

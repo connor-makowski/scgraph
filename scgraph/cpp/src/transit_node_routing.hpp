@@ -29,6 +29,7 @@ private:
     std::set<int> transit_nodes;
     std::vector<int> transit_nodes_vec_;
     std::vector<int> transit_node_to_local_idx;
+    std::vector<int> int_transit_to_local_;
     std::vector<double> distance_table_flat;
     int num_transit = 0;
 
@@ -50,10 +51,14 @@ private:
 
     // Precomputed CH transit-subgraph paths for O(hops) global path reconstruction
     // up_fwd_parent_[i * num_transit + m] = local parent of transit m in upward CH from transit i
+    // up_fwd_arc_[i * num_transit + m] = CH forward arc id from parent to m
     // up_bwd_parent_[j * num_transit + m] = local parent of transit m in downward CH to transit j
+    // up_bwd_arc_[j * num_transit + m] = CH backward arc id from parent to m
     // transit_meeting_local_[i * num_transit + j] = local index of meeting transit node (-1 if none)
     std::vector<int> up_fwd_parent_;
+    std::vector<int> up_fwd_arc_;
     std::vector<int> up_bwd_parent_;
+    std::vector<int> up_bwd_arc_;
     std::vector<int> transit_meeting_local_;
     std::vector<double> transit_ch_dist_;
 
@@ -91,7 +96,7 @@ private:
                                 int target_transit,
                                 double target_dist,
                                 bool forward,
-                                std::vector<int>& out_contracted) const;
+                                std::vector<int>& out_arcs) const;
     std::optional<std::vector<int>> reconstruct_transit_path(int origin_node,
                                                              int tf_local,
                                                              double df,
@@ -102,7 +107,7 @@ private:
 public:
     // Constructor for preprocessing from unordered_map adjacency lists
     TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
-             int settled_limit = 50,
+             int settled_limit = 100,
              int num_transit_nodes = 100,
              std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
              const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
@@ -126,7 +131,7 @@ public:
              const std::unordered_map<std::pair<int, int>, double, pair_hash>& distance_table,
              const std::vector<std::unordered_map<int, double>>& forward_access_nodes,
              const std::vector<std::unordered_map<int, double>>& backward_access_nodes,
-             int settled_limit = 50);
+             int settled_limit = 100);
 
     // Search
     GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;
