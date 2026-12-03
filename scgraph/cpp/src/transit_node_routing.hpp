@@ -63,6 +63,20 @@ private:
     mutable std::vector<std::unordered_map<int, double>> forward_access_nodes;
     mutable std::vector<std::unordered_map<int, double>> backward_access_nodes;
 
+    // Reusable stamp-reset scratch buffers for multi-boundary TNR queries
+    struct AccessBest {
+        double total = 0.0;
+        int endpoint = -1;
+        double leg_dist = 0.0;
+        uint32_t stamp = 0;
+    };
+    mutable std::vector<AccessBest> query_f_best_;
+    mutable std::vector<AccessBest> query_b_best_;
+    mutable std::vector<int> query_f_active_;
+    mutable std::vector<int> query_b_active_;
+    mutable uint32_t access_stamp_ = 0;
+    uint32_t next_access_stamp() const;
+
     void build_transit_tables();
     void build_access_nodes_and_masks(bool compute_access_nodes);
     void build_access_csr_from_maps();
@@ -116,6 +130,9 @@ public:
 
     // Search
     GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;
+    GraphResult search_entries(const std::vector<std::pair<int, double>>& origin_entries,
+                               const std::vector<std::pair<int, double>>& dest_entries,
+                               bool length_only = false) const;
     GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const {
         return search(origin_id, destination_id, length_only);
     }

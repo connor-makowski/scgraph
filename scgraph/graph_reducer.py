@@ -192,6 +192,7 @@ def algorithm(
     *,
     bidirectional: bool = False,
     name: str | None = None,
+    _use_compact: bool = False,
 ) -> Callable:
     """
     Function:
@@ -207,10 +208,18 @@ def algorithm(
     def decorator(fn):
         @wraps(fn)
         def wrapper(self, *args, **kwargs):
-            if getattr(self, "reduced_graph", None) is None:
+            if (
+                getattr(self, "reduced_graph", None) is None
+                or getattr(self, "_active_search_graph", None) is not None
+            ):
                 return fn(self, *args, **kwargs)
             return GraphReducer.run_with_reduced(
-                self, fn, *args, is_bidirectional=bidirectional, **kwargs
+                self,
+                fn,
+                *args,
+                is_bidirectional=bidirectional,
+                use_compact=_use_compact,
+                **kwargs,
             )
 
         wrapper._is_graph_algorithm = True
@@ -317,6 +326,10 @@ class GraphReducer:
         self._node_to_core_id: list[int] | None = None
         self._compact_reduced_graph: list[dict[int, int | float]] | None = None
         self._compact_reduced_inverse_graph: (
+            list[dict[int, int | float]] | None
+        ) = None
+        self._active_search_graph: list[dict[int, int | float]] | None = None
+        self._active_search_inverse_graph: (
             list[dict[int, int | float]] | None
         ) = None
 
@@ -679,7 +692,12 @@ class GraphReducer:
         return min(num_transit_nodes, max(1, is_reduced.count(False)))
 
     def run_with_reduced(
-        self, func: Callable, *args, is_bidirectional: bool = False, **kwargs
+        self,
+        func: Callable,
+        *args,
+        is_bidirectional: bool = False,
+        use_compact: bool = False,
+        **kwargs,
     ) -> object:
         """
         Function:
@@ -730,6 +748,38 @@ class GraphReducer:
             # method from its class.
             return GraphReducer._dijkstra_on_same_chain(
                 self, origin_id, destination_id, length_only
+            )
+
+        if (
+            use_compact
+            and origin_id is not None
+            and destination_id is not None
+            and self._ensure_compact_core()
+        ):
+
+            def _call_on_compact_core(compact_orig, compact_dest):
+                call_args = list(args)
+                call_kwargs = dict(kwargs)
+                if "origin_id" in call_kwargs or not call_args:
+                    call_kwargs["origin_id"] = compact_orig
+                else:
+                    call_args[0] = compact_orig
+                if "destination_id" in call_kwargs or len(call_args) < 2:
+                    call_kwargs["destination_id"] = compact_dest
+                else:
+                    call_args[1] = compact_dest
+                self._active_search_graph = self._compact_reduced_graph
+                self._active_search_inverse_graph = (
+                    self._compact_reduced_inverse_graph
+                )
+                try:
+                    return func(self, *call_args, **call_kwargs)
+                finally:
+                    self._active_search_graph = None
+                    self._active_search_inverse_graph = None
+
+            return self._run_on_compact_core(
+                origin_id, destination_id, _call_on_compact_core
             )
 
         dest_dict = (

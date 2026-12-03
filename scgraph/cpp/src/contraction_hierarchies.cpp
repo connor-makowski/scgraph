@@ -627,7 +627,12 @@ int CHGraph::add_node(const std::unordered_map<int, double>& node_dict, bool sym
 GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
     auto origin_entries = check_node_input(origin_id, total_nodes_count_, "Origin");
     auto dest_entries = check_node_input(destination_id, total_nodes_count_, "Destination");
+    return search_entries(origin_entries, dest_entries, length_only);
+}
 
+GraphResult CHGraph::search_entries(const std::vector<std::pair<int, double>>& origin_entries,
+                                    const std::vector<std::pair<int, double>>& dest_entries,
+                                    bool length_only) const {
     const uint32_t stamp = next_query_stamp(total_nodes_count_);
     QueryNodeState* fwd = query_fwd_state_.data();
     QueryNodeState* bwd = query_bwd_state_.data();

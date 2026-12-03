@@ -809,6 +809,19 @@ std::optional<std::vector<int>> TNRGraph::reconstruct_transit_path(int origin_no
     return path;
 }
 
+uint32_t TNRGraph::next_access_stamp() const {
+    if (static_cast<int>(query_f_best_.size()) < num_transit) {
+        query_f_best_.resize(num_transit);
+        query_b_best_.resize(num_transit);
+    }
+    if (++access_stamp_ == 0) {
+        std::fill(query_f_best_.begin(), query_f_best_.end(), AccessBest{});
+        std::fill(query_b_best_.begin(), query_b_best_.end(), AccessBest{});
+        access_stamp_ = 1;
+    }
+    return access_stamp_;
+}
+
 GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
     // Fast zero-allocation path for plain single-node queries on base nodes (< nodes_count)
     if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id)) {
@@ -889,27 +902,34 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
         }
     }
 
-    // General path: multi-origin/destination dicts/sets or dynamically added nodes (>= nodes_count)
     auto origin_entries = check_node_input(origin_id, total_nodes_count_, "Origin");
     auto dest_entries = check_node_input(destination_id, total_nodes_count_, "Destination");
+    return search_entries(origin_entries, dest_entries, length_only);
+}
 
-    // Track best (total_df, origin_node, raw_df) per transit local index
-    struct AccessBest {
-        double total = kInf;
-        int endpoint = -1;
-        double leg_dist = 0.0;
-    };
-    std::vector<AccessBest> f_best(num_transit);
-    std::vector<AccessBest> b_best(num_transit);
-    std::vector<int> f_active;
-    std::vector<int> b_active;
+GraphResult TNRGraph::search_entries(const std::vector<std::pair<int, double>>& origin_entries,
+                                     const std::vector<std::pair<int, double>>& dest_entries,
+                                     bool length_only) const {
+    if (origin_entries.size() == 1 && dest_entries.size() == 1 &&
+        origin_entries[0].second == 0.0 && dest_entries[0].second == 0.0 &&
+        origin_entries[0].first < nodes_count && dest_entries[0].first < nodes_count) {
+        return search(NodeIdVariant(origin_entries[0].first), NodeIdVariant(dest_entries[0].first), length_only);
+    }
+
+    const uint32_t acc_stamp = next_access_stamp();
+    AccessBest* f_best = query_f_best_.data();
+    AccessBest* b_best = query_b_best_.data();
+    auto& f_active = query_f_active_;
+    auto& b_active = query_b_active_;
+    f_active.clear();
+    b_active.clear();
 
     SpaceMask f_mask{0, 0};
     SpaceMask b_mask{0, 0};
     bool has_added_node = false;
 
     auto collect_added_access = [&](int start_node, double offset, bool forward,
-                                    std::vector<AccessBest>& best_arr, std::vector<int>& active_list) {
+                                    AccessBest* best_arr, std::vector<int>& active_list) {
         const uint32_t stamp = next_query_stamp(total_nodes_count_);
         QueryNodeState* st = query_fwd_state_.data();
         auto& open = query_fwd_open_;
@@ -931,11 +951,11 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
             if (u < nodes_count && tn_idx[u] != -1) {
                 const int loc = tn_idx[u];
                 const double tot = offset + d;
-                if (tot < best_arr[loc].total) {
-                    if (best_arr[loc].endpoint == -1) {
-                        active_list.push_back(loc);
-                    }
-                    best_arr[loc] = {tot, start_node, d};
+                if (best_arr[loc].stamp != acc_stamp) {
+                    active_list.push_back(loc);
+                    best_arr[loc] = {tot, start_node, d, acc_stamp};
+                } else if (tot < best_arr[loc].total) {
+                    best_arr[loc] = {tot, start_node, d, acc_stamp};
                 }
                 continue;
             }
@@ -969,11 +989,11 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
             for (int fi = fwd_access_offsets_[s], end = fwd_access_offsets_[s + 1]; fi < end; ++fi) {
                 const auto [loc, df] = fwd_access_entries_[fi];
                 const double tot = d_s + df;
-                if (tot < f_best[loc].total) {
-                    if (f_best[loc].endpoint == -1) {
-                        f_active.push_back(loc);
-                    }
-                    f_best[loc] = {tot, s, df};
+                if (f_best[loc].stamp != acc_stamp) {
+                    f_active.push_back(loc);
+                    f_best[loc] = {tot, s, df, acc_stamp};
+                } else if (tot < f_best[loc].total) {
+                    f_best[loc] = {tot, s, df, acc_stamp};
                 }
             }
         } else {
@@ -989,11 +1009,11 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
             for (int bi = bwd_access_offsets_[t], end = bwd_access_offsets_[t + 1]; bi < end; ++bi) {
                 const auto [loc, db] = bwd_access_entries_[bi];
                 const double tot = d_t + db;
-                if (tot < b_best[loc].total) {
-                    if (b_best[loc].endpoint == -1) {
-                        b_active.push_back(loc);
-                    }
-                    b_best[loc] = {tot, t, db};
+                if (b_best[loc].stamp != acc_stamp) {
+                    b_active.push_back(loc);
+                    b_best[loc] = {tot, t, db, acc_stamp};
+                } else if (tot < b_best[loc].total) {
+                    b_best[loc] = {tot, t, db, acc_stamp};
                 }
             }
         } else {
@@ -1030,7 +1050,37 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
         }
     }
 
-    const bool local_overlap = has_added_node || (((f_mask.lo & b_mask.lo) | (f_mask.hi & b_mask.hi)) != 0);
+    // Exact multi-terminal locality filter: fast union 128-bit mask check, then per-pair
+    // 128-bit mask + sorted-cone merge so bloom-filter collisions never trigger local CH.
+    bool local_overlap = has_added_node;
+    if (!local_overlap && (((f_mask.lo & b_mask.lo) | (f_mask.hi & b_mask.hi)) != 0)) {
+        for (const auto& [s, _ds] : origin_entries) {
+            const SpaceMask sm = fwd_space_mask_[s];
+            if (((sm.lo & b_mask.lo) | (sm.hi & b_mask.hi)) == 0) {
+                continue;
+            }
+            const int fc_start = fwd_cone_offsets_[s];
+            const int fc_len = fwd_cone_offsets_[s + 1] - fc_start;
+            for (const auto& [t, _dt] : dest_entries) {
+                const SpaceMask tm = bwd_space_mask_[t];
+                if (((sm.lo & tm.lo) | (sm.hi & tm.hi)) == 0) {
+                    continue;
+                }
+                const int bc_start = bwd_cone_offsets_[t];
+                const int bc_len = bwd_cone_offsets_[t + 1] - bc_start;
+                if (sorted_ranges_intersect(
+                        fwd_cone_nodes_.data() + fc_start, fc_len,
+                        bwd_cone_nodes_.data() + bc_start, bc_len)) {
+                    local_overlap = true;
+                    break;
+                }
+            }
+            if (local_overlap) {
+                break;
+            }
+        }
+    }
+
     if (local_overlap) {
         auto local_res = local_search(origin_entries, dest_entries, best_dist, length_only);
         if (local_res.has_value()) {
@@ -1055,5 +1105,5 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
             return {std::move(path.value()), best_dist};
         }
     }
-    return CHGraph::search(origin_id, destination_id, false);
+    return CHGraph::search_entries(origin_entries, dest_entries, false);
 }

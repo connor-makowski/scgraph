@@ -295,7 +295,7 @@ class GraphAlgorithms:
             "length": best_dist,
         }
 
-    @algorithm
+    @algorithm(_use_compact=True)
     def dijkstra(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -325,6 +325,14 @@ class GraphAlgorithms:
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
+        origin_dict = {
+            oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
+        }
+        dest_dict = {
+            did: ddist for did, ddist in dest_dict.items() if isfinite(ddist)
+        }
+        if not origin_dict or not dest_dict:
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
 
         # Variable Initialization
         graph = self.search_graph
@@ -377,7 +385,7 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         return self._get_search_result(best_dest_node, best_dist, predecessor)
 
-    @algorithm(bidirectional=True)
+    @algorithm(bidirectional=True, _use_compact=True)
     def bidirectional_dijkstra(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -551,7 +559,7 @@ class GraphAlgorithms:
             width = 8.0 * median if median > 0 else 1.0
         return max(width, max_edge_weight / 65536)
 
-    @algorithm
+    @algorithm(_use_compact=True)
     def dijkstra_buckets(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -592,6 +600,14 @@ class GraphAlgorithms:
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
+        origin_dict = {
+            oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
+        }
+        dest_dict = {
+            did: ddist for did, ddist in dest_dict.items() if isfinite(ddist)
+        }
+        if not origin_dict or not dest_dict:
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
         graph = self.search_graph
 
         max_edge_weight = self._get_max_edge_weight(max_edge_weight)
@@ -678,7 +694,7 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         return self._get_search_result(best_dest_node, best_dist, predecessor)
 
-    @algorithm(bidirectional=True)
+    @algorithm(bidirectional=True, _use_compact=True)
     def bidirectional_buckets(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -874,7 +890,7 @@ class GraphAlgorithms:
             "length": best_dist,
         }
 
-    @algorithm
+    @algorithm(_use_compact=True)
     def dijkstra_negative(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -913,6 +929,14 @@ class GraphAlgorithms:
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
+        origin_dict = {
+            oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
+        }
+        dest_dict = {
+            did: ddist for did, ddist in dest_dict.items() if isfinite(ddist)
+        }
+        if not origin_dict or not dest_dict:
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
         graph = self.search_graph
 
         # Variable Initialization
@@ -953,7 +977,7 @@ class GraphAlgorithms:
         )
         return self._get_search_result(best_dest_node, best_dist, predecessor)
 
-    @algorithm
+    @algorithm(_use_compact=True)
     def a_star(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -995,6 +1019,23 @@ class GraphAlgorithms:
             )
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
+        if getattr(self, "_active_search_graph", None) is not None:
+            kept_ids = self._kept_node_ids
+            assert kept_ids is not None
+            orig_heuristic = heuristic_fn
+
+            def _mapped_heuristic(u: int, v: int) -> int | float:
+                return orig_heuristic(kept_ids[u], kept_ids[v])
+
+            heuristic_fn = _mapped_heuristic
+        origin_dict = {
+            oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
+        }
+        dest_dict = {
+            did: ddist for did, ddist in dest_dict.items() if isfinite(ddist)
+        }
+        if not origin_dict or not dest_dict:
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
 
         # Variable Initialization
         graph = self.search_graph
@@ -1126,7 +1167,7 @@ class GraphAlgorithms:
             heuristic_fn=heuristic_fn,
         )
 
-    @algorithm
+    @algorithm(_use_compact=True)
     def bellman_ford(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1155,6 +1196,14 @@ class GraphAlgorithms:
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
+        origin_dict = {
+            oid: odist for oid, odist in origin_dict.items() if isfinite(odist)
+        }
+        dest_dict = {
+            did: ddist for did, ddist in dest_dict.items() if isfinite(ddist)
+        }
+        if not origin_dict or not dest_dict:
+            raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
         graph = self.search_graph
 
         # Variable Initialization

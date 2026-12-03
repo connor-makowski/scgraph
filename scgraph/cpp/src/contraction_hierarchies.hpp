@@ -149,6 +149,9 @@ public:
 
     // Search
     GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;
+    GraphResult search_entries(const std::vector<std::pair<int, double>>& origin_entries,
+                               const std::vector<std::pair<int, double>>& dest_entries,
+                               bool length_only = false) const;
     GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const {
         return search(origin_id, destination_id, length_only);
     }

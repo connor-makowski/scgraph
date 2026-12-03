@@ -168,9 +168,10 @@ GraphResult Graph::run_query_with_reducer(
                 search_origin = std::move(compact_origins);
             }
 
-            // Map destination entries onto compact core boundary nodes (0..K-1)
+            // Map destination entries onto compact core boundary nodes (0..K-1), storing only
+            // (orig_did, inverse_edge_id) and expanding strictly the single winning leg later.
             NodeIdVariant search_dest;
-            std::unordered_map<int, std::pair<int, std::vector<int>>> boundary_reconstruct;
+            std::unordered_map<int, std::pair<int, int32_t>> boundary_reconstruct;
             auto dest_entries = get_node_entries(destination_id);
             if (dest_entries.size() == 1 &&
                 dest_entries[0].first >= 0 &&
@@ -192,7 +193,7 @@ GraphResult Graph::run_query_with_reducer(
                             if (it == compact_dests.end() || total_exit < it->second) {
                                 compact_dests[core_u] = total_exit;
                                 if (!length_only) {
-                                    boundary_reconstruct[core_u] = {did, hidden_nodes_of_edge(edge_id, true)};
+                                    boundary_reconstruct[core_u] = {did, edge_id};
                                 }
                             }
                         }
@@ -202,7 +203,7 @@ GraphResult Graph::run_query_with_reducer(
                         if (it == compact_dests.end() || d_exit < it->second) {
                             compact_dests[core_u] = d_exit;
                             if (!length_only) {
-                                boundary_reconstruct[core_u] = {did, {}};
+                                boundary_reconstruct[core_u] = {did, -1};
                             }
                         }
                     }
@@ -228,9 +229,11 @@ GraphResult Graph::run_query_with_reducer(
                 auto d_it = boundary_reconstruct.find(last_core);
                 if (d_it != boundary_reconstruct.end()) {
                     const int orig_did = d_it->second.first;
-                    const auto& conn = d_it->second.second;
-                    if (!conn.empty()) {
-                        expanded.insert(expanded.end(), conn.begin(), conn.end());
+                    const int32_t win_edge_id = d_it->second.second;
+                    if (win_edge_id != -1) {
+                        const size_t before = expanded.size();
+                        append_hidden_nodes(reduction_->reduced_inverse_graph, win_edge_id, expanded);
+                        std::reverse(expanded.begin() + static_cast<std::ptrdiff_t>(before), expanded.end());
                     }
                     if (orig_did != kept_node_ids_[last_core]) {
                         expanded.push_back(orig_did);
@@ -353,6 +356,216 @@ GraphResult Graph::run_query_with_reducer(
         }
     }
     res.path = expanded;
+    return res;
+}
+
+template <typename EntriesQueryFn>
+GraphResult Graph::run_compact_core_entries(
+    const NodeIdVariant& origin_id,
+    const NodeIdVariant& destination_id,
+    EntriesQueryFn&& query_fn,
+    bool length_only
+) {
+    ensure_compact_core();
+
+    // Fast path for plain single-node origin and destination (zero unordered_map allocations)
+    if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id)) {
+        const int s = std::get<int>(origin_id);
+        const int t = std::get<int>(destination_id);
+        const int n = static_cast<int>(is_reduced.size());
+        if (s >= 0 && s < n && t >= 0 && t < n) {
+            thread_local std::vector<std::pair<int, double>> tl_orig_entries;
+            thread_local std::vector<std::pair<int, double>> tl_dest_entries;
+            thread_local std::vector<int32_t> tl_dest_edge_ids;
+            tl_orig_entries.clear();
+            tl_dest_entries.clear();
+            tl_dest_edge_ids.clear();
+
+            if (!is_reduced[s]) {
+                tl_orig_entries.emplace_back(node_to_core_id_[s], 0.0);
+            } else {
+                const auto f_off = reduced_graph.all_node_first_edge_ids();
+                const auto f_dst = reduced_graph.all_edge_destination_node_ids();
+                const auto f_w = reduced_graph.all_weights();
+                for (int32_t e = f_off[s]; e < f_off[s + 1]; ++e) {
+                    const double w = f_w[e];
+                    if (!std::isfinite(w)) {
+                        continue;
+                    }
+                    const int cu = node_to_core_id_[f_dst[e]];
+                    if (!tl_orig_entries.empty() && tl_orig_entries.back().first == cu) {
+                        if (w < tl_orig_entries.back().second) {
+                            tl_orig_entries.back().second = w;
+                        }
+                    } else {
+                        tl_orig_entries.emplace_back(cu, w);
+                    }
+                }
+            }
+            if (tl_orig_entries.empty()) {
+                throw PathNotFoundException("The origin and destination nodes are not connected.");
+            }
+
+            if (!is_reduced[t]) {
+                tl_dest_entries.emplace_back(node_to_core_id_[t], 0.0);
+                tl_dest_edge_ids.push_back(-1);
+            } else {
+                const auto r_off = reduced_inverse_graph.all_node_first_edge_ids();
+                const auto r_dst = reduced_inverse_graph.all_edge_destination_node_ids();
+                const auto r_w = reduced_inverse_graph.all_weights();
+                for (int32_t e = r_off[t]; e < r_off[t + 1]; ++e) {
+                    const double w = r_w[e];
+                    if (!std::isfinite(w)) {
+                        continue;
+                    }
+                    const int cu = node_to_core_id_[r_dst[e]];
+                    if (!tl_dest_entries.empty() && tl_dest_entries.back().first == cu) {
+                        if (w < tl_dest_entries.back().second) {
+                            tl_dest_entries.back().second = w;
+                            tl_dest_edge_ids.back() = e;
+                        }
+                    } else {
+                        tl_dest_entries.emplace_back(cu, w);
+                        tl_dest_edge_ids.push_back(e);
+                    }
+                }
+            }
+            if (tl_dest_entries.empty()) {
+                throw PathNotFoundException("The origin and destination nodes are not connected.");
+            }
+
+            GraphResult res = query_fn(tl_orig_entries, tl_dest_entries);
+            if (!length_only && !res.path.empty()) {
+                const int last_core = res.path.back();
+                for (int& cid : res.path) {
+                    cid = kept_node_ids_[cid];
+                }
+                if (is_reduced[s]) {
+                    res.path.insert(res.path.begin(), s);
+                }
+                std::vector<int> expanded = expand_path(res.path);
+                if (is_reduced[t]) {
+                    // Find winning boundary edge in the tiny sorted tl_dest_entries vector
+                    int32_t win_edge = -1;
+                    for (size_t i = 0; i < tl_dest_entries.size(); ++i) {
+                        if (tl_dest_entries[i].first == last_core) {
+                            win_edge = tl_dest_edge_ids[i];
+                            break;
+                        }
+                    }
+                    if (win_edge != -1) {
+                        const size_t before = expanded.size();
+                        append_hidden_nodes(reduction_->reduced_inverse_graph, win_edge, expanded);
+                        std::reverse(expanded.begin() + static_cast<std::ptrdiff_t>(before), expanded.end());
+                    }
+                    expanded.push_back(t);
+                }
+                res.path = std::move(expanded);
+            }
+            return res;
+        }
+    }
+
+    // General multi-entry path (dicts / sets)
+    auto origin_entries = get_node_entries(origin_id);
+    auto dest_entries = get_node_entries(destination_id);
+    std::unordered_map<int, double> compact_origins;
+    std::unordered_map<int, int> origin_map;
+    const auto f_off = reduced_graph.all_node_first_edge_ids();
+    const auto f_dst = reduced_graph.all_edge_destination_node_ids();
+    const auto f_w = reduced_graph.all_weights();
+    for (const auto& [oid, o_start] : origin_entries) {
+        if (oid >= 0 && oid < static_cast<int>(is_reduced.size()) && is_reduced[oid]) {
+            for (int32_t e = f_off[oid]; e < f_off[oid + 1]; ++e) {
+                const double total = o_start + f_w[e];
+                if (!std::isfinite(total)) {
+                    continue;
+                }
+                const int cu = node_to_core_id_[f_dst[e]];
+                auto it = compact_origins.find(cu);
+                if (it == compact_origins.end() || total < it->second) {
+                    compact_origins[cu] = total;
+                    origin_map[cu] = oid;
+                }
+            }
+        } else if (oid >= 0 && oid < static_cast<int>(node_to_core_id_.size())) {
+            const int cu = node_to_core_id_[oid];
+            auto it = compact_origins.find(cu);
+            if (it == compact_origins.end() || o_start < it->second) {
+                compact_origins[cu] = o_start;
+                origin_map[cu] = oid;
+            }
+        }
+    }
+    if (compact_origins.empty()) {
+        throw PathNotFoundException("The origin and destination nodes are not connected.");
+    }
+
+    std::unordered_map<int, double> compact_dests;
+    std::unordered_map<int, std::pair<int, int32_t>> dest_reconstruct;
+    const auto r_off = reduced_inverse_graph.all_node_first_edge_ids();
+    const auto r_dst = reduced_inverse_graph.all_edge_destination_node_ids();
+    const auto r_w = reduced_inverse_graph.all_weights();
+    for (const auto& [did, d_exit] : dest_entries) {
+        if (did >= 0 && did < static_cast<int>(is_reduced.size()) && is_reduced[did]) {
+            for (int32_t e = r_off[did]; e < r_off[did + 1]; ++e) {
+                const double total = d_exit + r_w[e];
+                if (!std::isfinite(total)) {
+                    continue;
+                }
+                const int cu = node_to_core_id_[r_dst[e]];
+                auto it = compact_dests.find(cu);
+                if (it == compact_dests.end() || total < it->second) {
+                    compact_dests[cu] = total;
+                    if (!length_only) {
+                        dest_reconstruct[cu] = {did, e};
+                    }
+                }
+            }
+        } else if (did >= 0 && did < static_cast<int>(node_to_core_id_.size())) {
+            const int cu = node_to_core_id_[did];
+            auto it = compact_dests.find(cu);
+            if (it == compact_dests.end() || d_exit < it->second) {
+                compact_dests[cu] = d_exit;
+                if (!length_only) {
+                    dest_reconstruct[cu] = {did, -1};
+                }
+            }
+        }
+    }
+    if (compact_dests.empty()) {
+        throw PathNotFoundException("The origin and destination nodes are not connected.");
+    }
+
+    std::vector<std::pair<int, double>> orig_vec(compact_origins.begin(), compact_origins.end());
+    std::vector<std::pair<int, double>> dest_vec(compact_dests.begin(), compact_dests.end());
+    GraphResult res = query_fn(orig_vec, dest_vec);
+    if (!length_only && !res.path.empty()) {
+        const int first_core = res.path.front();
+        const int last_core = res.path.back();
+        for (int& cid : res.path) {
+            cid = kept_node_ids_[cid];
+        }
+        auto o_it = origin_map.find(first_core);
+        if (o_it != origin_map.end() && o_it->second != res.path.front()) {
+            res.path.insert(res.path.begin(), o_it->second);
+        }
+        std::vector<int> expanded = expand_path(res.path);
+        auto d_it = dest_reconstruct.find(last_core);
+        if (d_it != dest_reconstruct.end()) {
+            const int orig_did = d_it->second.first;
+            const int32_t win_edge = d_it->second.second;
+            if (win_edge != -1) {
+                const size_t before = expanded.size();
+                append_hidden_nodes(reduction_->reduced_inverse_graph, win_edge, expanded);
+                std::reverse(expanded.begin() + static_cast<std::ptrdiff_t>(before), expanded.end());
+            }
+            if (orig_did != kept_node_ids_[last_core]) {
+                expanded.push_back(orig_did);
+            }
+        }
+        res.path = std::move(expanded);
+    }
     return res;
 }
 
@@ -1578,12 +1791,14 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
         create_contraction_hierarchy();
     }
     if (ch_uses_compact_core_) {
-        auto run_ch = [this, length_only](const CsrGraph&,
-                                          const NodeIdVariant& orig,
-                                          const NodeIdVariant& dest) -> GraphResult {
-            return ch_graph_->search(orig, dest, length_only);
-        };
-        return run_query_with_reducer(origin_id, destination_id, run_ch, true, true, length_only);
+        return run_compact_core_entries(
+            origin_id,
+            destination_id,
+            [this, length_only](const std::vector<std::pair<int, double>>& orig_entries,
+                                const std::vector<std::pair<int, double>>& dest_entries) {
+                return ch_graph_->search_entries(orig_entries, dest_entries, length_only);
+            },
+            length_only);
     }
     auto res = ch_graph_->search(origin_id, destination_id, length_only);
     if (reduction_ && !length_only) {
@@ -1618,12 +1833,14 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
         create_tnr_hierarchy();
     }
     if (tnr_uses_compact_core_) {
-        auto run_tnr = [this, length_only](const CsrGraph&,
-                                           const NodeIdVariant& orig,
-                                           const NodeIdVariant& dest) -> GraphResult {
-            return tnr_graph_->search(orig, dest, length_only);
-        };
-        return run_query_with_reducer(origin_id, destination_id, run_tnr, true, true, length_only);
+        return run_compact_core_entries(
+            origin_id,
+            destination_id,
+            [this, length_only](const std::vector<std::pair<int, double>>& orig_entries,
+                                const std::vector<std::pair<int, double>>& dest_entries) {
+                return tnr_graph_->search_entries(orig_entries, dest_entries, length_only);
+            },
+            length_only);
     }
     auto res = tnr_graph_->search(origin_id, destination_id, length_only);
     if (reduction_ && !length_only) {
@@ -1664,6 +1881,23 @@ GraphResult Graph::alt(const NodeIdVariant& origin_id, const NodeIdVariant& dest
     if (alt_landmarks_ == nullptr) {
         create_alt_landmarks();
     }
+    if (reduction_) {
+        ensure_compact_core();
+        if (!kept_node_ids_.empty()) {
+            return run_compact_core_entries(
+                origin_id,
+                destination_id,
+                [this](const std::vector<std::pair<int, double>>& orig_entries,
+                       const std::vector<std::pair<int, double>>& dest_entries) {
+                    size_t node_scans = 0;
+                    GraphResult res = alt_landmarks_->search(
+                        compact_reduced_graph_, orig_entries, dest_entries, node_scans);
+                    tl_node_scans = node_scans;
+                    return res;
+                },
+                false);
+        }
+    }
     auto run_alt = [this](const CsrGraph& g,
                           const NodeIdVariant& orig,
                           const NodeIdVariant& dest) -> GraphResult {
@@ -1682,6 +1916,23 @@ GraphResult Graph::bidirectional_alt(const NodeIdVariant& origin_id, const NodeI
     }
     if (alt_landmarks_ == nullptr) {
         create_alt_landmarks();
+    }
+    if (reduction_) {
+        ensure_compact_core();
+        if (!kept_node_ids_.empty()) {
+            return run_compact_core_entries(
+                origin_id,
+                destination_id,
+                [this](const std::vector<std::pair<int, double>>& orig_entries,
+                       const std::vector<std::pair<int, double>>& dest_entries) {
+                    size_t node_scans = 0;
+                    GraphResult res = alt_landmarks_->bidirectional_search(
+                        compact_reduced_graph_, compact_reduced_inverse_graph_, orig_entries, dest_entries, node_scans);
+                    tl_node_scans = node_scans;
+                    return res;
+                },
+                false);
+        }
     }
     if (!reduction_) {
         this->ensure_inverse_graph();

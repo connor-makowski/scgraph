@@ -176,23 +176,28 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::sp
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {
-    if (!reduction_) {
+    if (!reduction_ || path.size() < 2) {
         return path;
     }
     std::vector<int> new_path;
+    new_path.reserve(path.size() * 2);
     for (size_t i = 0; i + 1 < path.size(); ++i) {
-        int u = path[i];
-        int v = path[i + 1];
+        const int u = path[i];
+        const int v = path[i + 1];
         new_path.push_back(u);
-        std::vector<int> hidden = hidden_nodes(u, v, false);
-        if (hidden.empty()) {
-            hidden = hidden_nodes(v, u, true);
+        const int32_t fwd_edge_id = find_reduced_edge(u, v, false);
+        if (fwd_edge_id != -1) {
+            append_hidden_nodes(reduction_->reduced_graph, fwd_edge_id, new_path);
+        } else {
+            const int32_t inv_edge_id = find_reduced_edge(v, u, true);
+            if (inv_edge_id != -1) {
+                const size_t before = new_path.size();
+                append_hidden_nodes(reduction_->reduced_inverse_graph, inv_edge_id, new_path);
+                std::reverse(new_path.begin() + static_cast<std::ptrdiff_t>(before), new_path.end());
+            }
         }
-        new_path.insert(new_path.end(), hidden.begin(), hidden.end());
     }
-    if (!path.empty()) {
-        new_path.push_back(path.back());
-    }
+    new_path.push_back(path.back());
     return new_path;
 }
 

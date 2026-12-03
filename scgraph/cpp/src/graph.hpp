@@ -42,6 +42,15 @@ private:
         bool use_compact = true,
         bool length_only = false
     );
+    // Zero-map compact-core boundary handoff for algorithms taking flat (core_id, offset)
+    // entry vectors directly (CH, TNR, ALT, BiALT).
+    template <typename EntriesQueryFn>
+    GraphResult run_compact_core_entries(
+        const NodeIdVariant& origin_id,
+        const NodeIdVariant& destination_id,
+        EntriesQueryFn&& query_fn,
+        bool length_only = false
+    );
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,
                                 const NodeIdVariant& origin_id) const;

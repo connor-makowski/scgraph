@@ -187,6 +187,9 @@ class GraphUtils:
     def search_graph(self) -> list[dict[int, int | float]]:
         """The graph searched by the algorithms: `reduced_graph` after `reduce()`, else
         `graph`."""
+        active = getattr(self, "_active_search_graph", None)
+        if active is not None:
+            return active
         if getattr(self, "reduced_graph", None) is not None:
             return self.reduced_graph
         return self.graph
@@ -195,6 +198,9 @@ class GraphUtils:
     def search_inverse_graph(self) -> list[dict[int, int | float]]:
         """The inverse searched by the bidirectional algorithms: `reduced_inverse_graph`
         after `reduce()`, else `inverse_graph`."""
+        active = getattr(self, "_active_search_inverse_graph", None)
+        if active is not None:
+            return active
         if getattr(self, "reduced_inverse_graph", None) is not None:
             return self.reduced_inverse_graph
         return self.inverse_graph
