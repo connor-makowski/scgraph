@@ -224,9 +224,14 @@ std::function<double(CHGraph*, int)> GraphReducer::wrap_heuristic(std::function<
 
 std::shared_ptr<CHGraph> GraphReducer::create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {
     if (reduction_) {
-        return std::make_shared<CHGraph>(get_reduced_graph(), settled_limit, wrap_heuristic(heuristic_fn), get_reduced_inverse_graph());
+        if (!heuristic_fn) {
+            return std::make_shared<CHGraph>(
+                reduced_graph, settled_limit, nullptr, &reduced_inverse_graph, std::span<const uint8_t>(is_reduced));
+        }
+        return std::make_shared<CHGraph>(
+            reduced_graph, settled_limit, wrap_heuristic(heuristic_fn), &reduced_inverse_graph);
     }
-    return std::make_shared<CHGraph>(get_graph(), settled_limit, heuristic_fn);
+    return std::make_shared<CHGraph>(graph(), settled_limit, heuristic_fn, nullptr);
 }
 
 std::shared_ptr<TNRGraph> GraphReducer::create_tnr_graph(int num_transit_nodes, std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {
@@ -234,7 +239,12 @@ std::shared_ptr<TNRGraph> GraphReducer::create_tnr_graph(int num_transit_nodes, 
         // Transit nodes are the last contracted, and reduced nodes are contracted
         // first: no more transit nodes than nodes left
         int n_transit = std::min(num_transit_nodes, std::max(1, reduction_->kept_node_count));
-        return std::make_shared<TNRGraph>(get_reduced_graph(), settled_limit, n_transit, wrap_heuristic(heuristic_fn), get_reduced_inverse_graph());
+        if (!heuristic_fn) {
+            return std::make_shared<TNRGraph>(
+                reduced_graph, settled_limit, n_transit, nullptr, &reduced_inverse_graph, std::span<const uint8_t>(is_reduced));
+        }
+        return std::make_shared<TNRGraph>(
+            reduced_graph, settled_limit, n_transit, wrap_heuristic(heuristic_fn), &reduced_inverse_graph);
     }
-    return std::make_shared<TNRGraph>(get_graph(), settled_limit, num_transit_nodes, heuristic_fn);
+    return std::make_shared<TNRGraph>(graph(), settled_limit, num_transit_nodes, heuristic_fn, nullptr);
 }

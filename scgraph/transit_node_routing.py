@@ -157,19 +157,23 @@ class TNRGraphPreprocessing:
         forward: bool,
         distances: list[float],
         visited: list[int],
+        cone_out: set[int] | None = None,
     ) -> dict[int, float]:
         """
         Function:
-        - Perform a restricted upward CH search to find the first transit nodes encountered
+        - Perform a restricted upward CH search (with Stall-on-Demand) to find the first transit nodes encountered
         """
-        access_nodes = {}
+        access_nodes: dict[int, float] = {}
+        transit_nodes_bool = self.transit_nodes_bool
+        if node_id < self.nodes_count and transit_nodes_bool[node_id]:
+            return {node_id: 0.0}
         if node_id >= len(distances):
             distances.extend([float("inf")] * (node_id - len(distances) + 1))
         distances[node_id] = 0.0
         visited.append(node_id)
-        open_leaves = [(0, node_id)]
-        transit_nodes_bool = self.transit_nodes_bool
+        open_leaves = [(0.0, node_id)]
         graph = self.forward_graph if forward else self.backward_graph
+        opp_graph = self.backward_graph if forward else self.forward_graph
         _inf = float("inf")
 
         while open_leaves:
@@ -182,6 +186,17 @@ class TNRGraphPreprocessing:
                 if dist < access_nodes.get(current_id, _inf):
                     access_nodes[current_id] = dist
                 continue
+
+            if current_id < self.nodes_count:
+                stalled = False
+                for nb_id, w in opp_graph[current_id].items():
+                    if distances[nb_id] + w < dist - 1e-12:
+                        stalled = True
+                        break
+                if stalled:
+                    continue
+                if cone_out is not None:
+                    cone_out.add(current_id)
 
             # Check neighbors in the upward graph
             neighbors = (
@@ -202,6 +217,92 @@ class TNRGraphPreprocessing:
                     heappush(open_leaves, (new_dist, neighbor_id))
         return access_nodes
 
+    def _build_transit_ch_tables(self) -> dict[tuple[int, int], float]:
+        """Compute all-pairs transit distances and meeting nodes within the transit subgraph."""
+        transit_nodes = self.transit_nodes
+        t_list = list(transit_nodes)
+        _inf = float("inf")
+        up_fwd: dict[int, dict[int, float]] = {}
+        up_bwd: dict[int, dict[int, float]] = {}
+        self._up_fwd_parent: dict[int, dict[int, int]] = {}
+        self._up_bwd_parent: dict[int, dict[int, int]] = {}
+        self._transit_meeting: dict[tuple[int, int], int] = {}
+        self._transit_ch_dist: dict[tuple[int, int], float] = {}
+
+        for tn in t_list:
+            f_dist = {tn: 0.0}
+            f_par = {tn: -1}
+            pq = [(0.0, tn)]
+            while pq:
+                d, u = heappop(pq)
+                if d > f_dist[u]:
+                    continue
+                for v, w in self.forward_graph[u].items():
+                    if v not in transit_nodes:
+                        continue
+                    nd = d + w
+                    if nd < f_dist.get(v, _inf):
+                        f_dist[v] = nd
+                        f_par[v] = u
+                        heappush(pq, (nd, v))
+            up_fwd[tn] = f_dist
+            self._up_fwd_parent[tn] = f_par
+
+            b_dist = {tn: 0.0}
+            b_par = {tn: -1}
+            pq = [(0.0, tn)]
+            while pq:
+                d, v = heappop(pq)
+                if d > b_dist[v]:
+                    continue
+                for u, w in self.backward_graph[v].items():
+                    if u not in transit_nodes:
+                        continue
+                    nd = d + w
+                    if nd < b_dist.get(u, _inf):
+                        b_dist[u] = nd
+                        b_par[u] = v
+                        heappush(pq, (nd, u))
+            up_bwd[tn] = b_dist
+            self._up_bwd_parent[tn] = b_par
+
+        for ti in t_list:
+            f_row = up_fwd[ti]
+            for tj in t_list:
+                b_row = up_bwd[tj]
+                best = _inf
+                best_m = -1
+                for m, df in f_row.items():
+                    db = b_row.get(m)
+                    if db is not None:
+                        tot = df + db
+                        if tot < best:
+                            best = tot
+                            best_m = m
+                self._transit_ch_dist[(ti, tj)] = best
+                self._transit_meeting[(ti, tj)] = best_m
+        return dict(self._transit_ch_dist)
+
+    def _build_locality_cones(self) -> None:
+        distances = [float("inf")] * self.nodes_count
+        visited: list[int] = []
+        self._fwd_cone_sets: list[set[int]] = []
+        self._bwd_cone_sets: list[set[int]] = []
+        for i in range(self.nodes_count):
+            cone_f: set[int] = set()
+            self._compute_access_nodes(i, True, distances, visited, cone_f)
+            self._fwd_cone_sets.append(cone_f)
+            for v in visited:
+                distances[v] = float("inf")
+            visited.clear()
+
+            cone_b: set[int] = set()
+            self._compute_access_nodes(i, False, distances, visited, cone_b)
+            self._bwd_cone_sets.append(cone_b)
+            for v in visited:
+                distances[v] = float("inf")
+            visited.clear()
+
     def _preprocess_tnr(self, num_transit_nodes: int):
         """
         Function:
@@ -217,57 +318,54 @@ class TNRGraphPreprocessing:
         for tn in self.transit_nodes:
             self.transit_nodes_bool[tn] = True
 
-        # 2. Compute Access Nodes for all nodes
-        distances = [float("inf")] * self.nodes_count
-        visited = []
+        # 2. Compute Distance Table within the small transit subgraph
+        self.distance_table = self._build_transit_ch_tables()
+        dist_table = self.distance_table
+        _inf = float("inf")
+
+        # 3. Compute pruned Access Nodes and exact search-space locality cones
+        distances = [_inf] * self.nodes_count
+        visited: list[int] = []
 
         self.forward_access_nodes = []
+        self._fwd_cone_sets = []
         for i in range(self.nodes_count):
-            self.forward_access_nodes.append(
-                self._compute_access_nodes(i, True, distances, visited)
+            cone_f: set[int] = set()
+            raw = self._compute_access_nodes(
+                i, True, distances, visited, cone_f
             )
+            self._fwd_cone_sets.append(cone_f)
             for v in visited:
-                distances[v] = float("inf")
+                distances[v] = _inf
             visited.clear()
+            pruned: dict[int, float] = {}
+            for tj, dj in sorted(raw.items(), key=lambda kv: kv[1]):
+                if not any(
+                    di + dist_table.get((ti, tj), _inf) <= dj
+                    for ti, di in pruned.items()
+                ):
+                    pruned[tj] = dj
+            self.forward_access_nodes.append(pruned)
 
         self.backward_access_nodes = []
+        self._bwd_cone_sets = []
         for i in range(self.nodes_count):
-            self.backward_access_nodes.append(
-                self._compute_access_nodes(i, False, distances, visited)
+            cone_b: set[int] = set()
+            raw = self._compute_access_nodes(
+                i, False, distances, visited, cone_b
             )
+            self._bwd_cone_sets.append(cone_b)
             for v in visited:
-                distances[v] = float("inf")
+                distances[v] = _inf
             visited.clear()
-
-        # 3. Compute Distance Table using full Dijkstra on original_graph (one tree per transit origin)
-        self.distance_table = {}
-        t_nodes_list = list(self.transit_nodes)
-        n = len(self.original_graph)
-
-        # Optimization: Allocate dist once outside the loop and use a visited list to reset
-        # only the modified entries, bypassing the overhead of full list allocation on every run.
-        dist = [float("inf")] * n
-        visited = []
-        for origin in t_nodes_list:
-            dist[origin] = 0
-            visited.append(origin)
-            open_leaves = [(0, origin)]
-            while open_leaves:
-                d, u = heappop(open_leaves)
-                if d > dist[u]:
-                    continue
-                for v, w in self.original_graph[u].items():
-                    nd = d + w
-                    if nd < dist[v]:
-                        if dist[v] == float("inf"):
-                            visited.append(v)
-                        dist[v] = nd
-                        heappush(open_leaves, (nd, v))
-            for target in t_nodes_list:
-                self.distance_table[(origin, target)] = dist[target]
-            for v in visited:
-                dist[v] = float("inf")
-            visited.clear()
+            pruned = {}
+            for tj, dj in sorted(raw.items(), key=lambda kv: kv[1]):
+                if not any(
+                    dist_table.get((tj, ti), _inf) + di <= dj
+                    for ti, di in pruned.items()
+                ):
+                    pruned[tj] = dj
+            self.backward_access_nodes.append(pruned)
 
 
 class TNRGraphAlgorithms:
@@ -312,34 +410,47 @@ class TNRGraphAlgorithms:
                 current_distance, current_id = heappop(forward_open_leaves)
                 if current_distance > best_dist:
                     forward_open_leaves = []
-                elif current_id not in self.transit_nodes:
-                    # Optimization: Split edge relaxation loops based on node status.
-                    # Since forward_graph only contains upward rank edges, we bypass rank checks completely.
+                elif (
+                    current_distance <= forward_distances[current_id]
+                    and current_id not in self.transit_nodes
+                ):
                     if current_id < self.nodes_count:
-                        for neighbor_id, weight in self.forward_graph[
-                            current_id
-                        ].items():
-                            new_dist = current_distance + weight
-                            if new_dist < forward_distances.get(
-                                neighbor_id, float("inf")
+                        stalled = False
+                        for nb_id, w in self.backward_graph[current_id].items():
+                            nb_d = forward_distances.get(nb_id)
+                            if (
+                                nb_d is not None
+                                and nb_d + w < current_distance - 1e-12
                             ):
-                                forward_distances[neighbor_id] = new_dist
-                                if not length_only:
-                                    forward_parent[neighbor_id] = current_id
-                                heappush(
-                                    forward_open_leaves, (new_dist, neighbor_id)
-                                )
-                                if (
-                                    neighbor_id in backward_distances
-                                    and new_dist
-                                    + backward_distances[neighbor_id]
-                                    < best_dist
+                                stalled = True
+                                break
+                        if not stalled:
+                            for neighbor_id, weight in self.forward_graph[
+                                current_id
+                            ].items():
+                                new_dist = current_distance + weight
+                                if new_dist < forward_distances.get(
+                                    neighbor_id, float("inf")
                                 ):
-                                    best_dist = (
-                                        new_dist
+                                    forward_distances[neighbor_id] = new_dist
+                                    if not length_only:
+                                        forward_parent[neighbor_id] = current_id
+                                    if (
+                                        neighbor_id in backward_distances
+                                        and new_dist
                                         + backward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
+                                        < best_dist
+                                    ):
+                                        best_dist = (
+                                            new_dist
+                                            + backward_distances[neighbor_id]
+                                        )
+                                        meeting_node = neighbor_id
+                                    if new_dist <= best_dist:
+                                        heappush(
+                                            forward_open_leaves,
+                                            (new_dist, neighbor_id),
+                                        )
                     else:
                         current_rank = self._get_rank(current_id)
                         for neighbor_id, weight in self.original_graph[
@@ -357,9 +468,6 @@ class TNRGraphAlgorithms:
                                 forward_distances[neighbor_id] = new_dist
                                 if not length_only:
                                     forward_parent[neighbor_id] = current_id
-                                heappush(
-                                    forward_open_leaves, (new_dist, neighbor_id)
-                                )
                                 if (
                                     neighbor_id in backward_distances
                                     and new_dist
@@ -371,40 +479,59 @@ class TNRGraphAlgorithms:
                                         + backward_distances[neighbor_id]
                                     )
                                     meeting_node = neighbor_id
+                                if new_dist <= best_dist:
+                                    heappush(
+                                        forward_open_leaves,
+                                        (new_dist, neighbor_id),
+                                    )
 
             if backward_open_leaves:
                 current_distance, current_id = heappop(backward_open_leaves)
                 if current_distance > best_dist:
                     backward_open_leaves = []
-                elif current_id not in self.transit_nodes:
-                    # Optimization: Split edge relaxation loops based on node status.
-                    # Since backward_graph only contains upward rank edges, we bypass rank checks completely.
+                elif (
+                    current_distance <= backward_distances[current_id]
+                    and current_id not in self.transit_nodes
+                ):
                     if current_id < self.nodes_count:
-                        for neighbor_id, weight in self.backward_graph[
-                            current_id
-                        ].items():
-                            new_dist = current_distance + weight
-                            if new_dist < backward_distances.get(
-                                neighbor_id, float("inf")
+                        stalled = False
+                        for nb_id, w in self.forward_graph[current_id].items():
+                            nb_d = backward_distances.get(nb_id)
+                            if (
+                                nb_d is not None
+                                and nb_d + w < current_distance - 1e-12
                             ):
-                                backward_distances[neighbor_id] = new_dist
-                                if not length_only:
-                                    backward_parent[neighbor_id] = current_id
-                                heappush(
-                                    backward_open_leaves,
-                                    (new_dist, neighbor_id),
-                                )
-                                if (
-                                    neighbor_id in forward_distances
-                                    and new_dist
-                                    + forward_distances[neighbor_id]
-                                    < best_dist
+                                stalled = True
+                                break
+                        if not stalled:
+                            for neighbor_id, weight in self.backward_graph[
+                                current_id
+                            ].items():
+                                new_dist = current_distance + weight
+                                if new_dist < backward_distances.get(
+                                    neighbor_id, float("inf")
                                 ):
-                                    best_dist = (
-                                        new_dist
+                                    backward_distances[neighbor_id] = new_dist
+                                    if not length_only:
+                                        backward_parent[neighbor_id] = (
+                                            current_id
+                                        )
+                                    if (
+                                        neighbor_id in forward_distances
+                                        and new_dist
                                         + forward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
+                                        < best_dist
+                                    ):
+                                        best_dist = (
+                                            new_dist
+                                            + forward_distances[neighbor_id]
+                                        )
+                                        meeting_node = neighbor_id
+                                    if new_dist <= best_dist:
+                                        heappush(
+                                            backward_open_leaves,
+                                            (new_dist, neighbor_id),
+                                        )
                     else:
                         current_rank = self._get_rank(current_id)
                         for neighbor_id, weight in self.original_graph[
@@ -422,10 +549,6 @@ class TNRGraphAlgorithms:
                                 backward_distances[neighbor_id] = new_dist
                                 if not length_only:
                                     backward_parent[neighbor_id] = current_id
-                                heappush(
-                                    backward_open_leaves,
-                                    (new_dist, neighbor_id),
-                                )
                                 if (
                                     neighbor_id in forward_distances
                                     and new_dist
@@ -437,6 +560,11 @@ class TNRGraphAlgorithms:
                                         + forward_distances[neighbor_id]
                                     )
                                     meeting_node = neighbor_id
+                                if new_dist <= best_dist:
+                                    heappush(
+                                        backward_open_leaves,
+                                        (new_dist, neighbor_id),
+                                    )
 
             forward_min = (
                 forward_open_leaves[0][0]
@@ -527,20 +655,33 @@ class TNRGraphAlgorithms:
                 if total < best_dist:
                     best_dist = total
 
-        # Locality Filter / Correctness Check
-        if length_only:
-            return self._local_search(
-                origin_dict, destination_dict, best_dist, True
-            ) or {"path": [], "length": best_dist}
-
-        local_res = self._local_search(
-            origin_dict, destination_dict, best_dist, False
+        # Exact search-space locality filter: skip _local_search when cones are disjoint
+        has_added = any(s >= self.nodes_count for s in origin_dict) or any(
+            t >= self.nodes_count for t in destination_dict
         )
-        if local_res is not None:
-            return local_res
+        local_overlap = has_added
+        if not local_overlap:
+            for s in origin_dict:
+                cone_s = self._fwd_cone_sets[s]
+                if not cone_s:
+                    continue
+                for t in destination_dict:
+                    if not cone_s.isdisjoint(self._bwd_cone_sets[t]):
+                        local_overlap = True
+                        break
+                if local_overlap:
+                    break
 
-        # Reconstructing path from transit pairs is complex without unpacking tables.
-        # Fall back to a standard CH search if global TNR path is needed.
+        if local_overlap:
+            local_res = self._local_search(
+                origin_dict, destination_dict, best_dist, length_only
+            )
+            if local_res is not None:
+                return local_res
+
+        if length_only:
+            return {"path": [], "length": best_dist}
+
         return CHGraph.search(self, origin_dict, destination_dict)
 
 
@@ -600,6 +741,8 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
                 node_id in self.transit_nodes
                 for node_id in range(self.nodes_count)
             ]
+            self._build_transit_ch_tables()
+            self._build_locality_cones()
         else:
             # Preprocess from original graph
             super().__init__(

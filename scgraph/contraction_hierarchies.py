@@ -666,33 +666,44 @@ class CHGraphAlgorithms:
                 current_distance, current_id = heappop(forward_open_leaves)
                 if current_distance > best_dist:
                     forward_open_leaves = []  # Done with forward search
-                else:
-                    # Optimization: Split edge relaxation loops based on node status.
-                    # Since forward_graph only contains upward rank edges, we bypass rank checks completely.
+                elif current_distance <= forward_distances[current_id]:
                     if current_id < self.nodes_count:
-                        for neighbor_id, weight in self.forward_graph[
-                            current_id
-                        ].items():
-                            new_dist = current_distance + weight
-                            if new_dist < forward_distances.get(
-                                neighbor_id, float("inf")
+                        # Stall-on-Demand: check incoming downward edges in backward_graph
+                        stalled = False
+                        for nb_id, w in self.backward_graph[current_id].items():
+                            nb_d = forward_distances.get(nb_id)
+                            if (
+                                nb_d is not None
+                                and nb_d + w < current_distance - 1e-12
                             ):
-                                forward_distances[neighbor_id] = new_dist
-                                forward_parent[neighbor_id] = current_id
-                                heappush(
-                                    forward_open_leaves, (new_dist, neighbor_id)
-                                )
-                                if (
-                                    neighbor_id in backward_distances
-                                    and new_dist
-                                    + backward_distances[neighbor_id]
-                                    < best_dist
+                                stalled = True
+                                break
+                        if not stalled:
+                            for neighbor_id, weight in self.forward_graph[
+                                current_id
+                            ].items():
+                                new_dist = current_distance + weight
+                                if new_dist < forward_distances.get(
+                                    neighbor_id, float("inf")
                                 ):
-                                    best_dist = (
-                                        new_dist
+                                    forward_distances[neighbor_id] = new_dist
+                                    forward_parent[neighbor_id] = current_id
+                                    if (
+                                        neighbor_id in backward_distances
+                                        and new_dist
                                         + backward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
+                                        < best_dist
+                                    ):
+                                        best_dist = (
+                                            new_dist
+                                            + backward_distances[neighbor_id]
+                                        )
+                                        meeting_node = neighbor_id
+                                    if new_dist <= best_dist:
+                                        heappush(
+                                            forward_open_leaves,
+                                            (new_dist, neighbor_id),
+                                        )
                     else:
                         for neighbor_id, weight in self.original_graph[
                             current_id
@@ -703,9 +714,6 @@ class CHGraphAlgorithms:
                             ):
                                 forward_distances[neighbor_id] = new_dist
                                 forward_parent[neighbor_id] = current_id
-                                heappush(
-                                    forward_open_leaves, (new_dist, neighbor_id)
-                                )
                                 if (
                                     neighbor_id in backward_distances
                                     and new_dist
@@ -717,40 +725,55 @@ class CHGraphAlgorithms:
                                         + backward_distances[neighbor_id]
                                     )
                                     meeting_node = neighbor_id
+                                if new_dist <= best_dist:
+                                    heappush(
+                                        forward_open_leaves,
+                                        (new_dist, neighbor_id),
+                                    )
 
             # Backward step
             if backward_open_leaves:
                 current_distance, current_id = heappop(backward_open_leaves)
                 if current_distance > best_dist:
                     backward_open_leaves = []  # Done with backward search
-                else:
-                    # Optimization: Split edge relaxation loops based on node status.
-                    # Since backward_graph only contains upward rank edges, we bypass rank checks completely.
+                elif current_distance <= backward_distances[current_id]:
                     if current_id < self.nodes_count:
-                        for neighbor_id, weight in self.backward_graph[
-                            current_id
-                        ].items():
-                            new_dist = current_distance + weight
-                            if new_dist < backward_distances.get(
-                                neighbor_id, float("inf")
+                        # Stall-on-Demand: check outgoing downward edges in forward_graph
+                        stalled = False
+                        for nb_id, w in self.forward_graph[current_id].items():
+                            nb_d = backward_distances.get(nb_id)
+                            if (
+                                nb_d is not None
+                                and nb_d + w < current_distance - 1e-12
                             ):
-                                backward_distances[neighbor_id] = new_dist
-                                backward_parent[neighbor_id] = current_id
-                                heappush(
-                                    backward_open_leaves,
-                                    (new_dist, neighbor_id),
-                                )
-                                if (
-                                    neighbor_id in forward_distances
-                                    and new_dist
-                                    + forward_distances[neighbor_id]
-                                    < best_dist
+                                stalled = True
+                                break
+                        if not stalled:
+                            for neighbor_id, weight in self.backward_graph[
+                                current_id
+                            ].items():
+                                new_dist = current_distance + weight
+                                if new_dist < backward_distances.get(
+                                    neighbor_id, float("inf")
                                 ):
-                                    best_dist = (
-                                        new_dist
+                                    backward_distances[neighbor_id] = new_dist
+                                    backward_parent[neighbor_id] = current_id
+                                    if (
+                                        neighbor_id in forward_distances
+                                        and new_dist
                                         + forward_distances[neighbor_id]
-                                    )
-                                    meeting_node = neighbor_id
+                                        < best_dist
+                                    ):
+                                        best_dist = (
+                                            new_dist
+                                            + forward_distances[neighbor_id]
+                                        )
+                                        meeting_node = neighbor_id
+                                    if new_dist <= best_dist:
+                                        heappush(
+                                            backward_open_leaves,
+                                            (new_dist, neighbor_id),
+                                        )
                     else:
                         for neighbor_id, weight in self.original_graph[
                             current_id
@@ -761,10 +784,6 @@ class CHGraphAlgorithms:
                             ):
                                 backward_distances[neighbor_id] = new_dist
                                 backward_parent[neighbor_id] = current_id
-                                heappush(
-                                    backward_open_leaves,
-                                    (new_dist, neighbor_id),
-                                )
                                 if (
                                     neighbor_id in forward_distances
                                     and new_dist
@@ -776,6 +795,11 @@ class CHGraphAlgorithms:
                                         + forward_distances[neighbor_id]
                                     )
                                     meeting_node = neighbor_id
+                                if new_dist <= best_dist:
+                                    heappush(
+                                        backward_open_leaves,
+                                        (new_dist, neighbor_id),
+                                    )
 
             forward_min = (
                 forward_open_leaves[0][0]
@@ -891,13 +915,18 @@ class CHGraphAlgorithms:
 
         - A list of node ids representing the unpacked path from origin_id (exclusive of destination_id)
         """
-        if (origin_id, destination_id) in self.shortcuts:
-            via_node_id = self.shortcuts[(origin_id, destination_id)]
-            return self._unpack_shortcut(
-                origin_id, via_node_id
-            ) + self._unpack_shortcut(via_node_id, destination_id)
-        else:
-            return [origin_id]
+        shortcuts = self.shortcuts
+        out: list[int] = []
+        stack = [(origin_id, destination_id)]
+        while stack:
+            a, b = stack.pop()
+            via = shortcuts.get((a, b))
+            if via is not None:
+                stack.append((via, b))
+                stack.append((a, via))
+            else:
+                out.append(a)
+        return out
 
 
 class CHGraph(
