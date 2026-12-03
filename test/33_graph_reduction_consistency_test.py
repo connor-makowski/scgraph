@@ -682,7 +682,9 @@ def test_a_cycle_of_negative_length_through_two_kept_nodes_stays_after_reduce(
     graph_class,
 ):
     g = graph_class(deepcopy(CYCLE_THROUGH_TWO_KEPT_NODES))
-    g.reduce()
+    # `star_triangle` keeps the nodes 0 and 1 of the cycle. `star_mesh`, the
+    # default, reduces both, and reduce() then finds the cycle.
+    g.reduce(reduction_rule="star_triangle")
 
     with pytest.raises(NegativeCycleError):
         g.bellman_ford(2, 3)

@@ -126,7 +126,7 @@ public:
     // This method marks the nodes with the reduction rule `reduction_rule` ("star_triangle",
     // "star_mesh" or "pass_through"), builds a reduction for the weights of the graph as its one
     // metric, and reads it.
-    void reduce(int iterations = -1, const std::string& reduction_rule = "star_triangle");
+    void reduce(int iterations = -1, const std::string& reduction_rule = "star_mesh");
 
     // Override reset_cache to clear reduction data
     void reset_cache() override;

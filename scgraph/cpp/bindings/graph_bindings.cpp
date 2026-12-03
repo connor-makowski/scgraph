@@ -503,8 +503,8 @@ NB_MODULE(cpp, m) {
         }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else "
            "inverse_graph. On a reduction without routes to the boundary, the searches read the rows of the "
            "kept nodes, and this attribute gives reduced_inverse_graph with routes to the boundary")
-        .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_triangle",
-             "Reduce the graph: hide the nodes that the reduction rule marks (\"star_triangle\", \"star_mesh\" or "
+        .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_mesh",
+             "Reduce the graph: hide the nodes that the reduction rule marks (\"star_mesh\", \"star_triangle\" or "
              "\"pass_through\")")
         .def("_mark_reduced_nodes", [](Graph& self, int iterations, const std::string& reduction_rule) {
             const std::vector<uint8_t> node_is_reduced = self.mark_reduced_nodes(iterations, reduction_rule);

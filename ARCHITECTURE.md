@@ -346,14 +346,14 @@ The code, the tests and the documents use these words for a reduction, each with
 | Hidden nodes of an edge | The reduced nodes of the route that the edge stands for |
 | Route to the boundary | A route that joins a reduced node to a boundary node of its chain, through reduced nodes only |
 
-`graph.reduce(iterations=-1, *, reduction_rule="star_triangle")` reduces a `Graph` in memory:
+`graph.reduce(iterations=-1, *, reduction_rule="star_mesh")` reduces a `Graph` in memory:
 
 1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. The module of each reduction rule gives it, with examples.
 
    | `reduction_rule` | The nodes that it hides | Module |
    |---|---|---|
-   | `"star_triangle"`, the default | A node whose neighbors can be joined by no more edges than the node has. A node with edges both ways to three other nodes is reduced: its star of edges becomes a triangle between its neighbors. A node with four is kept | `scgraph/star_triangle_graph_reducer.py` |
-   | `"star_mesh"` | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge. The rule limits the node count of a chain | `scgraph/star_mesh_graph_reducer.py` |
+   | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge. The rule limits the node count of a chain | `scgraph/star_mesh_graph_reducer.py` |
+   | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. A node with edges both ways to three other nodes is reduced: its star of edges becomes a triangle between its neighbors. A node with four is kept | `scgraph/star_triangle_graph_reducer.py` |
    | `"pass_through"`, the reduction rule of release 3.6 | A pass-through node | `scgraph/pass_through_graph_reducer.py` |
 
    A pass-through node passes the star-triangle test, and a node that passes the star-triangle test passes the star-mesh test. So `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest.

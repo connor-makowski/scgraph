@@ -7,8 +7,8 @@ marks the nodes to hide. Each reduction rule has its module, which explains it:
 
 | `reduction_rule` | Module | The nodes that it marks |
 |---|---|---|
-| `"star_triangle"`, the default | `scgraph/star_triangle_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
-| `"star_mesh"` | `scgraph/star_mesh_graph_reducer.py` | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge. The rule limits the node count of a chain |
+| `"star_mesh"`, the default | `scgraph/star_mesh_graph_reducer.py` | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge. The rule limits the node count of a chain |
+| `"star_triangle"` | `scgraph/star_triangle_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
 | `"pass_through"` | `scgraph/pass_through_graph_reducer.py` | A node that offers no choice: a shortest route that enters it has one way to leave it |
 
 This module holds what comes after the marks: the reduction that a graph reads, and
@@ -428,7 +428,7 @@ class GraphReducer:
         self,
         iterations: int = -1,
         *,
-        reduction_rule: str = "star_triangle",
+        reduction_rule: str = "star_mesh",
     ) -> None:
         """
         Function:
@@ -456,10 +456,10 @@ class GraphReducer:
         - `reduction_rule`:
             - Type: str
             - What: The reduction rule that marks the nodes to hide. Route lengths are the same with every reduction rule, up to rounding in their last digits.
-              - `"star_triangle"`: Hide a node when the edges that join its neighbors are not more than its own edges. On a two-way network, it hides a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. It hides more nodes than `"pass_through"`.
-              - `"star_mesh"`: Hide a node when the new edges that it needs are not more than its own edges. An edge that already joins two neighbors is not counted, so this rule usually hides more nodes than `"star_triangle"`. It limits the size of every chain of hidden nodes. `iterations` counts the passes of each of its two stages. Its `reduce()` takes longer than with `"star_triangle"` on a small network and in pure Python. With the C++ extension, it runs on one thread for each processor, and the environment variable `SCGRAPH_MAX_THREADS` limits their count.
+              - `"star_mesh"`: Hide a node when the new edges that it needs are not more than its own edges. An edge that already joins two neighbors is not counted, so this rule usually hides more nodes than `"star_triangle"`. It limits the size of every chain of hidden nodes. `iterations` counts the passes of each of its two stages. With the C++ extension, it runs on one thread for each processor, and the environment variable `SCGRAPH_MAX_THREADS` limits their count.
+              - `"star_triangle"`: Hide a node when the edges that join its neighbors are not more than its own edges. On a two-way network, it hides a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. It hides more nodes than `"pass_through"`. On a small network, on one or two processors and in pure Python, its `reduce()` takes less time than with `"star_mesh"`. Each search then visits more nodes.
               - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It is the reduction rule of release 3.6.
-            - Default: "star_triangle"
+            - Default: "star_mesh"
 
         Returns:
 

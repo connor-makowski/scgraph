@@ -80,7 +80,7 @@ How a run goes.
    geograph forgets its reduction rule, and the error gets a note that says so. The next query
    runs on the graph that is not reduced.
 
-Example. `load_geograph("europe")` calls `reduce(lazy=True)`, which records "star_triangle" and -1.
+Example. `load_geograph("europe")` calls `reduce(lazy=True)`, which records "star_mesh" and -1.
 The user creates `hours`, `euros`, and `score`, a plain sum of the two. The first query by
 `hours` runs the reduction rule, then the kernel once with `length`, `hours` and `euros`. The
 log gives one line, `reduce the graph`, with 3 metrics. A query by `score` then reads the same
@@ -140,7 +140,7 @@ class GeoGraphReduction:
         self,
         iterations: int = -1,
         *,
-        reduction_rule: str = "star_triangle",
+        reduction_rule: str = "star_mesh",
         lazy: bool = False,
     ) -> None:
         """
@@ -165,8 +165,8 @@ class GeoGraphReduction:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide: `"star_triangle"`, `"star_mesh"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes them. Route lengths are the same with each of them, up to rounding in their last digits.
-            - Default: "star_triangle"
+            - What: The reduction rule that marks the nodes to hide: `"star_mesh"`, `"star_triangle"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes them. Route lengths are the same with each of them, up to rounding in their last digits.
+            - Default: "star_mesh"
         - `lazy`:
             - Type: bool
             - What: If True, the first query that needs the reduction builds it, as the loaders do. If False, the call builds it now.

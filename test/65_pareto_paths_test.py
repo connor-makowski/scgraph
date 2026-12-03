@@ -181,7 +181,9 @@ def _example_search():
 
 def _reduced_grid_search():
     geograph, points = _grid_geograph()
-    geograph.reduce()
+    # `star_mesh`, the default, puts every node of this small grid but one in
+    # one chain, and the search then runs on the network
+    geograph.reduce(reduction_rule="star_triangle")
     return geograph, points["origin"], points["middle"]
 
 
@@ -448,8 +450,8 @@ def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
         array("d", (km * generator.uniform(0.5, 1.5) for km in lengths))
         for _ in range(2)
     ]
-    # The marks of the star-triangle rule, from a graph of its own: the shared
-    # geograph stays as it is
+    # The marks of the default reduction rule, from a graph of its own: the
+    # shared geograph stays as it is
     graph = Graph(graph=[dict(row) for row in us_freeway.graph])
     graph.reduce()
     marks = bytes(graph.is_reduced)
