@@ -231,8 +231,57 @@ def test_star_mesh_keeps_clique_above_degree_16(graph_class):
     assert not any(graph.is_reduced)
 
 
+# A degree-4 node whose neighbors share one undirected edge (2 directed edges)
+# needs 10 new directed edges for 8 removed (fill = +2): star_mesh keeps it,
+# while star_mesh_fill reduces it.
+def test_star_mesh_fill_reduces_degree_four_node_within_fill_budget(
+    graph_class,
+):
+    adj = [{} for _ in range(9)]
+    for neighbor in (1, 2, 3, 4):
+        adj[0][neighbor] = 1
+        adj[neighbor][0] = 1
+        for hub in (5, 6, 7, 8):
+            adj[neighbor][hub] = 1
+            adj[hub][neighbor] = 1
+    adj[1][2] = adj[2][1] = 1
+
+    strict_graph = graph_class([dict(row) for row in adj])
+    strict_graph.reduce(1, reduction_rule="star_mesh")
+    assert strict_graph.is_reduced[0] is False
+
+    fill_graph = graph_class([dict(row) for row in adj])
+    fill_graph.reduce(1, reduction_rule="star_mesh_fill")
+    assert fill_graph.is_reduced[0] is True
+
+
+# A degree-4 node with no edges between its neighbors needs 12 new edges for 8
+# removed (fill = +4 > +2), so star_mesh_fill keeps it.
+def test_star_mesh_fill_keeps_node_exceeding_fill_budget(graph_class):
+    adj = [{} for _ in range(9)]
+    for neighbor in (1, 2, 3, 4):
+        adj[0][neighbor] = 1
+        adj[neighbor][0] = 1
+        for hub in (5, 6, 7, 8):
+            adj[neighbor][hub] = 1
+            adj[hub][neighbor] = 1
+    graph = graph_class(adj)
+    graph.reduce(1, reduction_rule="star_mesh_fill")
+    assert graph.is_reduced[0] is False
+
+
+# The fill pair check stops at degree 12: a complete graph of 14 nodes (each
+# node has 13 in-neighbors and 13 out-neighbors) keeps every node.
+def test_star_mesh_fill_keeps_clique_above_degree_12(graph_class):
+    clique = [{v: 1 for v in range(14) if v != u} for u in range(14)]
+    graph = graph_class(clique)
+    graph.reduce(-1, reduction_rule="star_mesh_fill")
+    assert not any(graph.is_reduced)
+
+
 @pytest.mark.parametrize(
-    "reduction_rule", ["star_triangle", "star_mesh", "pass_through"]
+    "reduction_rule",
+    ["star_triangle", "star_mesh", "star_mesh_fill", "pass_through"],
 )
 def test_max_chain_size_caps_every_chain(graph_class, reduction_rule):
     # A line of 12 nodes (0-1-...-11) joined at both ends to a 5-node core
@@ -256,3 +305,16 @@ def test_max_chain_size_caps_every_chain(graph_class, reduction_rule):
     assert max(chain_sizes.values()) <= 3
     # Node 9 sits five hops from node 0 along 0-5-6-7-8-9 (and six hops via 0-1-14-..-9)
     assert graph.bidirectional_dijkstra(0, 9)["length"] == 5.0
+
+
+@needs_the_cpp_extension
+def test_star_mesh_fill_marks_match_between_cpp_and_python(marnet):
+    py_graph = PyGraph([dict(row) for row in marnet.graph])
+    cpp_graph = CppGraph([dict(row) for row in marnet.graph])
+    py_graph.reduce(-1, reduction_rule="star_mesh_fill")
+    cpp_graph.reduce(-1, reduction_rule="star_mesh_fill")
+    assert py_graph.is_reduced == cpp_graph.is_reduced
+    # Controlled fill hides strictly more nodes than strict star_mesh on marnet
+    strict_graph = CppGraph([dict(row) for row in marnet.graph])
+    strict_graph.reduce(-1, reduction_rule="star_mesh")
+    assert sum(cpp_graph.is_reduced) > sum(strict_graph.is_reduced)

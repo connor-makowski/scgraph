@@ -5,13 +5,22 @@
 #include "reduction_sets.hpp"
 #include "star_mesh_graph_reducer.hpp"
 
+namespace {
+// Largest in-degree or out-degree checked when fill_budget > 0. Tighter than
+// SHORT_SET_MAX_SLOT_COUNT (16) so controlled fill cannot snowball on dense cliques.
+constexpr int64_t FILL_PAIR_CHECK_MAX_DEGREE = 12;
+constexpr int STAR_MESH_FILL_BUDGET = 2;
+}  // namespace
+
 std::vector<uint8_t> mark_star_mesh_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
-                                          int max_chain_size) {
+                                          int max_chain_size, int fill_budget) {
     const int node_count = graph.size();
     std::vector<uint8_t> is_reduced(node_count, false);
     NeighborSets sets(graph, inverse_graph);
     ChainSizeTracker chain_tracker(node_count, max_chain_size);
     std::vector<char> is_dirty(node_count, 1);
+    const int64_t max_pair_check_degree =
+        fill_budget > 0 ? FILL_PAIR_CHECK_MAX_DEGREE : static_cast<int64_t>(NeighborSets::SHORT_SET_MAX_SLOT_COUNT);
 
     int pass_count = 0;
     while (true) {
@@ -37,11 +46,10 @@ std::vector<uint8_t> mark_star_mesh_nodes(const CsrGraph& graph, const CsrGraph&
             bool passes = pair_count <= removed + std::min(in_count, out_count) &&
                           pair_count - sets.count_common_ids(node_id) <= removed;
             if (!passes) {
-                if (in_count > NeighborSets::SHORT_SET_MAX_SLOT_COUNT ||
-                    out_count > NeighborSets::SHORT_SET_MAX_SLOT_COUNT) {
+                if (in_count > max_pair_check_degree || out_count > max_pair_check_degree) {
                     continue;
                 }
-                if (!sets.has_at_most_missing_edges(node_id, removed)) {
+                if (!sets.has_at_most_missing_edges(node_id, removed + fill_budget)) {
                     continue;
                 }
             }
@@ -58,4 +66,9 @@ std::vector<uint8_t> mark_star_mesh_nodes(const CsrGraph& graph, const CsrGraph&
         }
     }
     return is_reduced;
+}
+
+std::vector<uint8_t> mark_star_mesh_fill_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
+                                               int max_chain_size) {
+    return mark_star_mesh_nodes(graph, inverse_graph, iterations, max_chain_size, STAR_MESH_FILL_BUDGET);
 }

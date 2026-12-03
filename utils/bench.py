@@ -81,6 +81,7 @@ compare runs of the same --only and --networks. Reduction states are explicit:
     Pass-Through (Full)     the reduction rule of the pass-through nodes
     Star-Triangle (Full)    the star-triangle reduction rule
     Star-Mesh (Full)        the star-mesh reduction rule
+    Star-Mesh Fill (Full)   the star-mesh reduction rule with fill budget +2
 
 "Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
 A state of n passes would be named "Pass-Through (n Pass)". A version without the
@@ -174,6 +175,24 @@ HIERARCHY_PAIRS = {
         ((34.156, -118.243), (34.266, -118.472)),
         ((42.153, -87.874), (44.041, -106.638)),
     ],
+    "world_highways_and_marnet": [
+        ((43.371, -5.828), (52.262, 6.209)),
+        ((28.633, 121.324), (17.538, 106.555)),
+        ((51.445, -0.528), (23.592, 58.466)),
+        ((40.693, 120.842), (31.858, 118.851)),
+        ((29.62, 106.533), (35.25, 58.476)),
+        ((-29.91, -71.248), (45.01, -74.739)),
+        ((41.613, -0.928), (43.442, 5.233)),
+        ((52.25, -3.387), (23.024, 103.326)),
+        ((-23.177, -46.9), (32.16, 119.75)),
+        ((52.009, 4.656), (18.206, 74.914)),
+    ],
+}
+# Transit node count per network in section 5 (scales roughly with sqrt(n))
+HIERARCHY_TRANSIT_NODES = {
+    "marnet": 50,
+    "us_freeway": 50,
+    "world_highways_and_marnet": 500,
 }
 ALGORITHMS = [
     ("dijkstra", "Dijkstra"),
@@ -192,6 +211,7 @@ REDUCTION_STATES = [
     ("Pass-Through (Full)", -1, "pass_through"),
     ("Star-Triangle (Full)", -1, "star_triangle"),
     ("Star-Mesh (Full)", -1, "star_mesh"),
+    ("Star-Mesh Fill (Full)", -1, "star_mesh_fill"),
 ]
 # The frozen scenario of the Pareto paths (see the docstring): the network, the
 # metric "hours" (also created by the misc section), the width in degrees of the
@@ -438,6 +458,7 @@ def bench_networks(results, networks):
                         memory_read() - before if before is not None else None
                     )
                     nodes, red_edges = reduced_counts(geo.graph_object)
+                    gc.collect()
                     row = [net, state]
                     results.cell("reduce", row, "Reduce", ms)
                     results.cell("reduce", row, "Added", added, unit="MiB")
@@ -604,7 +625,7 @@ def bench_gridgraphs(results):
 def bench_hierarchy(results):
     from scgraph import GeoGraph, Graph
 
-    for net in ["marnet", "us_freeway"]:
+    for net in ["marnet", "us_freeway", "world_highways_and_marnet"]:
         geo = GeoGraph.load_geograph(
             net, cache_dir=CACHE_DIR, reduce_iterations=0
         )
@@ -644,7 +665,10 @@ def bench_hierarchy(results):
                 ],
                 f"{key}|ch",
             )
-            ms, _ = timed(g.create_tnr_hierarchy, num_transit_nodes=50)
+            ms, _ = timed(
+                g.create_tnr_hierarchy,
+                num_transit_nodes=HIERARCHY_TRANSIT_NODES[net],
+            )
             results.cell("hierarchy", row, "TNR Prep", ms)
             mean_time(
                 results,
@@ -693,6 +717,8 @@ def bench_hierarchy(results):
                 )
                 # Relative to the unreduced Dijkstra of the same network
                 results.cell("hierarchy", row, f"{query} Speedup", speedup, "x")
+            del g
+            gc.collect()
 
     # A grid has many paths of equal length: the costly case for a hierarchy
     from scgraph import GridGraph
@@ -1480,8 +1506,9 @@ def main():
     )
     parser.add_argument(
         "--networks",
-        help="comma-separated networks for load, reduce and query (hierarchy and"
-        " misc use marnet and us_freeway): " + ",".join(NETWORKS),
+        help="comma-separated networks for load, reduce and query (hierarchy"
+        " uses marnet, us_freeway and world_highways_and_marnet; misc uses"
+        " us_freeway): " + ",".join(NETWORKS),
     )
     parser.add_argument("--json", help="write the measurements to this file")
     parser.add_argument(

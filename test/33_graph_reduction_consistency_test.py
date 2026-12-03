@@ -354,7 +354,12 @@ CYCLE_THROUGH_TWO_KEPT_NODES = [
 _ITERATIONS = [1, -1]
 
 # The reduction rules that mark the nodes that reduce() hides.
-_REDUCTION_RULES = ["star_triangle", "star_mesh", "pass_through"]
+_REDUCTION_RULES = [
+    "star_triangle",
+    "star_mesh",
+    "star_mesh_fill",
+    "pass_through",
+]
 
 
 # reduce() stores, for the searches, links that stand for paths through reduced

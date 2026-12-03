@@ -430,7 +430,7 @@ NB_MODULE(cpp, m) {
             self.reduce(iterations, reduction_rule, chain_limit);
         }, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_triangle",
              nb::arg("max_chain_size") = nb::none(),
-             "Reduce the graph: hide the nodes that the reduction rule marks (\"star_triangle\", \"star_mesh\" or \"pass_through\")")
+             "Reduce the graph: hide the nodes that the reduction rule marks (\"star_triangle\", \"star_mesh\", \"star_mesh_fill\" or \"pass_through\")")
         .def("_mark_reduced_nodes", [](Graph& self, int iterations, const std::string& reduction_rule,
                                        const nb::object& max_chain_size) {
             std::optional<int> chain_limit;

@@ -24,6 +24,8 @@ private:
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
     std::shared_ptr<AltLandmarks> alt_landmarks_ = nullptr;
+    bool ch_uses_compact_core_ = false;
+    bool tnr_uses_compact_core_ = false;
     // The largest and the median finite weight of the graph that is not reduced, empty until
     // a bucket search computes them
     std::optional<std::pair<double, double>> finite_weights_cache_;
@@ -36,7 +38,9 @@ private:
         const NodeIdVariant& origin_id,
         const NodeIdVariant& destination_id,
         QueryFn&& query_fn,
-        bool bidirectional = false
+        bool bidirectional = false,
+        bool use_compact = true,
+        bool length_only = false
     );
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,

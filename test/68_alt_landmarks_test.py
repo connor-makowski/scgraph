@@ -98,7 +98,9 @@ def test_alt_allocates_landmarks_across_disconnected_components(
 
 
 @pytest.mark.parametrize("algorithm", ["alt", "bidirectional_alt"])
-@pytest.mark.parametrize("reduction_rule", [None, "star_triangle", "star_mesh"])
+@pytest.mark.parametrize(
+    "reduction_rule", [None, "star_triangle", "star_mesh", "star_mesh_fill"]
+)
 def test_alt_matches_dijkstra_on_marnet(marnet, algorithm, reduction_rule):
     g = type(marnet.graph_object)([dict(row) for row in marnet.graph])
     ref = type(marnet.graph_object)([dict(row) for row in marnet.graph])
@@ -115,7 +117,9 @@ def test_alt_matches_dijkstra_on_marnet(marnet, algorithm, reduction_rule):
 
 
 @needs_the_cpp_extension
-@pytest.mark.parametrize("reduction_rule", [None, "star_triangle", "star_mesh"])
+@pytest.mark.parametrize(
+    "reduction_rule", [None, "star_triangle", "star_mesh", "star_mesh_fill"]
+)
 def test_alt_landmark_selection_parity_between_cpp_and_python(
     marnet, reduction_rule
 ):

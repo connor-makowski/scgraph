@@ -71,11 +71,27 @@
 //   checks the nodes in the same order with the same tests, so both versions return the
 //   same marks.
 //
+//   When `fill_budget` is greater than 0 (used by `reduction_rule = "star_mesh_fill"` with
+//   `fill_budget = 2`), a node with at most 12 in-neighbors and at most 12 out-neighbors may
+//   also be marked when its missing edges are at most `removed + fill_budget`. This allows a
+//   small, controlled topological fill (at most one undirected edge per contracted node) that
+//   unlocks cascading reductions while staying completely weight-agnostic.
+//
 // Returns one mark for each node, as a byte: 1 for a node that the reduction rule marks.
 // `inverse_graph` holds the edges of `graph` reversed. `iterations` is the largest count
 // of passes, 1 or more, or -1 to run passes until one marks no node. `max_chain_size` is
-// the largest node count of one chain, 1 or more, or -1 for no limit.
+// the largest node count of one chain, 1 or more, or -1 for no limit. `fill_budget` is the
+// maximum extra directed edges allowed per marked node (0 for strict star-mesh).
 std::vector<uint8_t> mark_star_mesh_nodes(
+    const CsrGraph& graph,
+    const CsrGraph& inverse_graph,
+    int iterations,
+    int max_chain_size = -1,
+    int fill_budget = 0);
+
+// Star-mesh reduction rule with a controlled fill budget of 2 directed edges (1 undirected
+// edge) per contracted node, capped at degree 12. Called for reduction_rule = "star_mesh_fill".
+std::vector<uint8_t> mark_star_mesh_fill_nodes(
     const CsrGraph& graph,
     const CsrGraph& inverse_graph,
     int iterations,

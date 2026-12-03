@@ -166,7 +166,7 @@ class GeoGraphReduction:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide: `"star_triangle"`, `"star_mesh"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes all three. Route lengths are the same with every rule, up to rounding in their last digits.
+            - What: The reduction rule that marks the nodes to hide: `"star_triangle"`, `"star_mesh"`, `"star_mesh_fill"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes all four. Route lengths are the same with every rule, up to rounding in their last digits.
             - Default: "star_triangle"
         - `max_chain_size`:
             - Type: int | None

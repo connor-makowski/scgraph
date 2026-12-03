@@ -43,9 +43,16 @@ REDUCTIONS = pytest.mark.parametrize(
         (0, "star_triangle"),
         (-1, "star_triangle"),
         (-1, "star_mesh"),
+        (-1, "star_mesh_fill"),
         (-1, "pass_through"),
     ],
-    ids=["not reduced", "star triangle", "star mesh", "pass through"],
+    ids=[
+        "not reduced",
+        "star triangle",
+        "star mesh",
+        "star mesh fill",
+        "pass through",
+    ],
 )
 
 

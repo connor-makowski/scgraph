@@ -407,7 +407,7 @@ class GeoGraphNetworks:
             - Default: True
         - `reduction_rule`
             - Type: str
-            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, `"star_mesh_fill"`, or `"pass_through"`
             - Default: "star_triangle"
         - `max_chain_size`
             - Type: int | None
@@ -825,7 +825,7 @@ class GeoGraphNetworks:
             - Default: False
         - `reduction_rule`
             - Type: str
-            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, `"star_mesh_fill"`, or `"pass_through"`
             - Default: "star_triangle"
         - `max_chain_size`
             - Type: int | None

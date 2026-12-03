@@ -493,7 +493,7 @@ class GeoGraphIO:
             - Note: Useful for sources with many points per line, such as rail or road networks, to keep the graph small
         - `reduction_rule`
             - Type: str
-            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, `"star_mesh_fill"`, or `"pass_through"`
             - Default: "star_triangle"
         - `max_chain_size`
             - Type: int | None
@@ -674,7 +674,7 @@ class GeoGraphIO:
             - Note: The turn restrictions are read in one more pass over the file
         - `reduction_rule`
             - Type: str
-            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, `"star_mesh_fill"`, or `"pass_through"`
             - Default: "star_triangle"
         - `max_chain_size`
             - Type: int | None
@@ -875,7 +875,7 @@ class GeoGraphIO:
             - Default: False
         - `reduction_rule`
             - Type: str
-            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, `"star_mesh_fill"`, or `"pass_through"`
             - Default: "star_triangle"
         - `max_chain_size`
             - Type: int | None
@@ -1003,7 +1003,7 @@ class GeoGraphIO:
             - Default: None (every node mode)
         - `reduction_rule`
             - Type: str
-            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, `"star_mesh_fill"`, or `"pass_through"`
             - Default: "star_triangle"
         - `max_chain_size`
             - Type: int | None
@@ -1217,7 +1217,7 @@ class GeoGraphIO:
             - Default: False
         - `reduction_rule`
             - Type: str
-            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, or `"pass_through"`
+            - What: The reduction rule passed to `reduce`: `"star_triangle"`, `"star_mesh"`, `"star_mesh_fill"`, or `"pass_through"`
             - Default: "star_triangle"
         - `max_chain_size`
             - Type: int | None

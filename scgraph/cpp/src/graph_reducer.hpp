@@ -38,6 +38,15 @@ protected:
     std::span<const int32_t> reduced_node_chain_ids;
     CsrGraph reduced_graph;
     CsrGraph reduced_inverse_graph;
+    // Compact kept-only CSR (nodes 0..K-1 in ascending original-id order), built
+    // lazily on first core query or hierarchy build. Kept rows mirror reduced_graph
+    // and reduced_inverse_graph with destination ids remapped through node_to_core_id_.
+    mutable bool compact_core_built_ = false;
+    mutable std::vector<int32_t> kept_node_ids_;
+    mutable std::vector<int32_t> node_to_core_id_;
+    mutable CsrGraph compact_reduced_graph_;
+    mutable CsrGraph compact_reduced_inverse_graph_;
+    void ensure_compact_core() const;
 
 public:
     virtual ~GraphReducer() = default;

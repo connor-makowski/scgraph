@@ -20,8 +20,11 @@ allocates a node's neighbor sets only when a neighbor is reduced, reading
 from scgraph.helpers.chain_sizes import ChainSizeTracker
 
 # Largest in-degree or out-degree checked for missing edges between neighbors.
-# Matches NeighborSets::SHORT_SET_MAX_SLOT_COUNT in C++.
+# Matches NeighborSets::SHORT_SET_MAX_SLOT_COUNT and FILL_PAIR_CHECK_MAX_DEGREE
+# in C++.
 _MAX_PAIR_CHECK_DEGREE = 16
+_FILL_PAIR_CHECK_MAX_DEGREE = 12
+_STAR_MESH_FILL_BUDGET = 2
 
 
 def mark_star_mesh_nodes(
@@ -29,6 +32,7 @@ def mark_star_mesh_nodes(
     inverse_graph: list[dict[int, int | float]],
     iterations: int,
     max_chain_size: int | None = None,
+    fill_budget: int = 0,
 ) -> list[bool]:
     """
     Mark the nodes that the star-mesh reduction rule reduces.
@@ -41,6 +45,8 @@ def mark_star_mesh_nodes(
             until one marks no node.
         max_chain_size: Largest node count of one chain of reduced nodes, 1 or
             more, or None for no limit.
+        fill_budget: Largest extra directed edges allowed per marked node (0 for
+            strict star-mesh, 2 for star_mesh_fill).
 
     Returns:
         One mark for each node: True for a reduced node.
@@ -52,6 +58,11 @@ def mark_star_mesh_nodes(
     out_sets: list[set[int] | None] = [None] * node_count
     chain_tracker = ChainSizeTracker(node_count, max_chain_size)
     is_dirty = bytearray(b"\x01") * node_count
+    max_pair_check_degree = (
+        _FILL_PAIR_CHECK_MAX_DEGREE
+        if fill_budget > 0
+        else _MAX_PAIR_CHECK_DEGREE
+    )
 
     pass_count = 0
     while True:
@@ -84,14 +95,15 @@ def mark_star_mesh_nodes(
                 if pair_count - len(in_ids & out_ids) <= removed:
                     passes = True
             if not passes and (
-                in_count <= _MAX_PAIR_CHECK_DEGREE
-                and out_count <= _MAX_PAIR_CHECK_DEGREE
+                in_count <= max_pair_check_degree
+                and out_count <= max_pair_check_degree
             ):
                 if in_ids is None:
                     in_ids = set(in_row)
                     in_ids.discard(node_id)
                     out_ids = set(out_row)
                     out_ids.discard(node_id)
+                limit = removed + fill_budget
                 missing = 0
                 for in_id in in_ids:
                     out_of_in = out_sets[in_id]
@@ -100,11 +112,11 @@ def mark_star_mesh_nodes(
                     for out_id in out_ids:
                         if out_id != in_id and out_id not in out_of_in:
                             missing += 1
-                            if missing > removed:
+                            if missing > limit:
                                 break
-                    if missing > removed:
+                    if missing > limit:
                         break
-                passes = missing <= removed
+                passes = missing <= limit
             if passes and chain_tracker.try_reduce(
                 node_id, graph, inverse_graph, is_reduced
             ):
@@ -138,3 +150,22 @@ def mark_star_mesh_nodes(
         if marked_count == 0 or pass_count == iterations:
             break
     return is_reduced
+
+
+def mark_star_mesh_fill_nodes(
+    graph: list[dict[int, int | float]],
+    inverse_graph: list[dict[int, int | float]],
+    iterations: int,
+    max_chain_size: int | None = None,
+) -> list[bool]:
+    """
+    Mark the nodes that the star-mesh reduction rule with a controlled fill
+    budget of 2 directed edges reduces (capped at degree 12).
+    """
+    return mark_star_mesh_nodes(
+        graph,
+        inverse_graph,
+        iterations,
+        max_chain_size,
+        fill_budget=_STAR_MESH_FILL_BUDGET,
+    )

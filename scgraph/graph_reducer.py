@@ -9,6 +9,7 @@ marks the nodes to hide. Each reduction rule has its module, which explains it:
 |---|---|---|
 | `"star_triangle"`, the default | `scgraph/star_triangle_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
 | `"star_mesh"` | `scgraph/star_mesh_graph_reducer.py` | A node whose missing edges between neighbors are not more than the edges of the node |
+| `"star_mesh_fill"` | `scgraph/star_mesh_graph_reducer.py` | A node whose missing edges between neighbors are at most 2 more than its own edges (capped at degree 12) |
 | `"pass_through"` | `scgraph/pass_through_graph_reducer.py` | A node that offers no choice: a shortest route that enters it has one way to leave it |
 
 This module holds what comes after the marks: the reduction that a graph reads, and
@@ -135,7 +136,10 @@ from scgraph.helpers.graph_reduction import (
     list_hidden_nodes,
 )
 from scgraph.pass_through_graph_reducer import mark_pass_through_nodes
-from scgraph.star_mesh_graph_reducer import mark_star_mesh_nodes
+from scgraph.star_mesh_graph_reducer import (
+    mark_star_mesh_fill_nodes,
+    mark_star_mesh_nodes,
+)
 
 if TYPE_CHECKING:  # annotations only
     from scgraph.contraction_hierarchies import CHGraph
@@ -145,6 +149,7 @@ if TYPE_CHECKING:  # annotations only
 _MARK_NODES_OF_REDUCTION_RULE = {
     "star_triangle": mark_star_triangle_nodes,
     "star_mesh": mark_star_mesh_nodes,
+    "star_mesh_fill": mark_star_mesh_fill_nodes,
     "pass_through": mark_pass_through_nodes,
 }
 
@@ -164,8 +169,8 @@ def _find_mark_nodes_function(
         raise TypeError(f"reduction_rule must be a str, not {reduction_rule!r}")
     if reduction_rule not in _MARK_NODES_OF_REDUCTION_RULE:
         raise ValueError(
-            "reduction_rule must be 'star_triangle', 'star_mesh' or"
-            f" 'pass_through', not '{reduction_rule}'"
+            "reduction_rule must be 'star_triangle', 'star_mesh',"
+            f" 'star_mesh_fill' or 'pass_through', not '{reduction_rule}'"
         )
     if max_chain_size is not None:
         if isinstance(max_chain_size, bool) or not isinstance(
@@ -307,6 +312,118 @@ class GraphReducer:
         self._reduced_inverse_graph_connections = None
         self.is_reduced = None
         self.reduced_node_chain_ids = None
+        self._compact_core_built = False
+        self._kept_node_ids: list[int] | None = None
+        self._node_to_core_id: list[int] | None = None
+        self._compact_reduced_graph: list[dict[int, int | float]] | None = None
+        self._compact_reduced_inverse_graph: (
+            list[dict[int, int | float]] | None
+        ) = None
+
+    def _ensure_compact_core(self) -> bool:
+        """Build the dense 0..K-1 kept-node subgraph lazily from the active
+        reduction. Return True when a non-empty compact core is available."""
+        if self.reduced_graph is None or self.is_reduced is None:
+            return False
+        if not self._compact_core_built:
+            is_reduced = self.is_reduced
+            kept_node_ids: list[int] = []
+            node_to_core_id = [-1] * len(is_reduced)
+            for node_id, reduced in enumerate(is_reduced):
+                if not reduced:
+                    node_to_core_id[node_id] = len(kept_node_ids)
+                    kept_node_ids.append(node_id)
+            reduced_graph = self.reduced_graph
+            reduced_inverse_graph = self.reduced_inverse_graph
+            assert reduced_inverse_graph is not None
+            self._compact_reduced_graph = [
+                {
+                    node_to_core_id[dst]: weight
+                    for dst, weight in reduced_graph[u].items()
+                }
+                for u in kept_node_ids
+            ]
+            self._compact_reduced_inverse_graph = [
+                {
+                    node_to_core_id[dst]: weight
+                    for dst, weight in reduced_inverse_graph[u].items()
+                }
+                for u in kept_node_ids
+            ]
+            self._kept_node_ids = kept_node_ids
+            self._node_to_core_id = node_to_core_id
+            self._compact_core_built = True
+        return bool(self._kept_node_ids)
+
+    def _run_on_compact_core(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+        search_fn: Callable,
+        *,
+        length_only: bool = False,
+    ) -> dict:
+        """Map origin and destination onto compact kept-core ids (0..K-1), run
+        `search_fn`, map the path back to original node ids, and expand hidden
+        nodes."""
+        assert self._kept_node_ids is not None
+        assert self._node_to_core_id is not None
+        assert self.is_reduced is not None
+        assert self.reduced_graph is not None
+        assert self.reduced_inverse_graph is not None
+        kept_ids = self._kept_node_ids
+        to_core = self._node_to_core_id
+        is_reduced = self.is_reduced
+
+        origin_dict = normalize_node_input(origin_id)
+        dest_dict = normalize_node_input(destination_id)
+
+        if any(is_reduced[oid] for oid in origin_dict):
+            eff_orig, origin_map = _replace_reduced_nodes(
+                origin_dict, is_reduced, self.reduced_graph
+            )
+        else:
+            eff_orig, origin_map = origin_dict, {}
+
+        if any(is_reduced[did] for did in dest_dict):
+            eff_dest, dest_map = _replace_reduced_nodes(
+                dest_dict, is_reduced, self.reduced_inverse_graph
+            )
+        else:
+            eff_dest, dest_map = dest_dict, {}
+
+        compact_orig: int | dict[int, int | float]
+        if len(eff_orig) == 1:
+            only_o, only_od = next(iter(eff_orig.items()))
+            compact_orig = (
+                to_core[only_o] if only_od == 0 else {to_core[only_o]: only_od}
+            )
+        else:
+            compact_orig = {to_core[u]: d for u, d in eff_orig.items()}
+
+        compact_dest: int | dict[int, int | float]
+        if len(eff_dest) == 1:
+            only_d, only_dd = next(iter(eff_dest.items()))
+            compact_dest = (
+                to_core[only_d] if only_dd == 0 else {to_core[only_d]: only_dd}
+            )
+        else:
+            compact_dest = {to_core[u]: d for u, d in eff_dest.items()}
+
+        res = search_fn(compact_orig, compact_dest)
+        if not length_only and res.get("path"):
+            path = [kept_ids[cid] for cid in res["path"]]
+            if path[0] in origin_map and origin_map[path[0]] != path[0]:
+                path = [origin_map[path[0]]] + path
+            expanded = self.expand_path(path)
+            reached_boundary = expanded[-1]
+            destination = dest_map.get(reached_boundary, reached_boundary)
+            if destination != reached_boundary:
+                expanded += self.expand_path([reached_boundary, destination])[
+                    1:
+                ]
+            res["path"] = expanded
+        return res
 
     def _find_hidden_nodes(
         self, node_id: int, kept_node_id: int, inverse: bool
@@ -459,6 +576,7 @@ class GraphReducer:
             - What: The reduction rule that marks the nodes to hide. Route lengths are the same with every reduction rule, up to rounding in their last digits.
               - `"star_triangle"`: Hide a node when the edges that join its neighbors are not more than its own edges. On a two-way network, it hides a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors.
               - `"star_mesh"`: Hide a node when the missing edges between its neighbors (those not already in the graph) are not more than its own edges, checking missing edges up to degree 16. Usually hides more nodes than `"star_triangle"` without increasing the kept edge count.
+              - `"star_mesh_fill"`: Hide a node when the missing edges between its neighbors are at most 2 more than its own edges (capped at degree 12). Purely topological and weight-agnostic; hides more nodes than `"star_mesh"` while keeping core edge counts low.
               - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It is the reduction rule of release 3.6.
             - Default: "star_triangle"
         - `max_chain_size`:

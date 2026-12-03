@@ -12,3 +12,5 @@ ignore
 .pytest_cache
 dist/
 bench-results/
+
+todo.txt

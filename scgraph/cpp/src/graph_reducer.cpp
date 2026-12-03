@@ -43,11 +43,17 @@ MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& re
         return mark_star_triangle_nodes;
     }
     if (reduction_rule == "star_mesh") {
-        return mark_star_mesh_nodes;
+        return [](const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations, int max_chain_size) {
+            return mark_star_mesh_nodes(graph, inverse_graph, iterations, max_chain_size, 0);
+        };
+    }
+    if (reduction_rule == "star_mesh_fill") {
+        return mark_star_mesh_fill_nodes;
     }
     if (reduction_rule != "pass_through") {
-        throw std::invalid_argument("reduction_rule must be 'star_triangle', 'star_mesh' or 'pass_through', not '" +
-                                    reduction_rule + "'");
+        throw std::invalid_argument(
+            "reduction_rule must be 'star_triangle', 'star_mesh', 'star_mesh_fill' or 'pass_through', not '" +
+            reduction_rule + "'");
     }
     return mark_pass_through_nodes;
 }
@@ -66,6 +72,55 @@ void GraphReducer::reset_cache() {
     reduced_node_chain_ids = {};
     reduced_graph.clear();
     reduced_inverse_graph.clear();
+    compact_core_built_ = false;
+    kept_node_ids_.clear();
+    node_to_core_id_.clear();
+    compact_reduced_graph_.clear();
+    compact_reduced_inverse_graph_.clear();
+}
+
+void GraphReducer::ensure_compact_core() const {
+    if (compact_core_built_ || !reduction_) {
+        return;
+    }
+    const int n = reduction_->node_count;
+    kept_node_ids_.clear();
+    kept_node_ids_.reserve(static_cast<size_t>(reduction_->kept_node_count));
+    node_to_core_id_.assign(static_cast<size_t>(n), -1);
+    for (int u = 0; u < n; ++u) {
+        if (!is_reduced[u]) {
+            node_to_core_id_[u] = static_cast<int32_t>(kept_node_ids_.size());
+            kept_node_ids_.push_back(u);
+        }
+    }
+    const auto build_compact = [&](const CsrGraph& src) -> CsrGraph {
+        const int k = static_cast<int>(kept_node_ids_.size());
+        const auto src_off = src.all_node_first_edge_ids();
+        const auto src_dst = src.all_edge_destination_node_ids();
+        const auto src_w = src.all_weights();
+        size_t edge_count = 0;
+        for (const int32_t u : kept_node_ids_) {
+            edge_count += static_cast<size_t>(src_off[u + 1] - src_off[u]);
+        }
+        std::vector<int32_t> off(static_cast<size_t>(k) + 1, 0);
+        std::vector<int32_t> dst;
+        std::vector<double> weights;
+        dst.reserve(edge_count);
+        weights.reserve(edge_count);
+        for (int ci = 0; ci < k; ++ci) {
+            const int32_t u = kept_node_ids_[ci];
+            off[ci] = static_cast<int32_t>(dst.size());
+            for (int32_t e = src_off[u]; e < src_off[u + 1]; ++e) {
+                dst.push_back(node_to_core_id_[src_dst[e]]);
+                weights.push_back(src_w[e]);
+            }
+        }
+        off[k] = static_cast<int32_t>(dst.size());
+        return CsrGraph(std::move(off), std::move(dst), std::move(weights));
+    };
+    compact_reduced_graph_ = build_compact(reduced_graph);
+    compact_reduced_inverse_graph_ = build_compact(reduced_inverse_graph);
+    compact_core_built_ = true;
 }
 
 void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id) {
@@ -224,27 +279,35 @@ std::function<double(CHGraph*, int)> GraphReducer::wrap_heuristic(std::function<
 
 std::shared_ptr<CHGraph> GraphReducer::create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {
     if (reduction_) {
-        if (!heuristic_fn) {
+        ensure_compact_core();
+        if (!kept_node_ids_.empty()) {
+            std::function<double(CHGraph*, int)> core_heuristic = nullptr;
+            if (heuristic_fn) {
+                core_heuristic = [this, heuristic_fn](CHGraph* ch, int core_id) {
+                    return heuristic_fn(ch, kept_node_ids_[core_id]);
+                };
+            }
             return std::make_shared<CHGraph>(
-                reduced_graph, settled_limit, nullptr, &reduced_inverse_graph, std::span<const uint8_t>(is_reduced));
+                compact_reduced_graph_, settled_limit, core_heuristic, &compact_reduced_inverse_graph_);
         }
-        return std::make_shared<CHGraph>(
-            reduced_graph, settled_limit, wrap_heuristic(heuristic_fn), &reduced_inverse_graph);
     }
     return std::make_shared<CHGraph>(graph(), settled_limit, heuristic_fn, nullptr);
 }
 
 std::shared_ptr<TNRGraph> GraphReducer::create_tnr_graph(int num_transit_nodes, std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {
     if (reduction_) {
-        // Transit nodes are the last contracted, and reduced nodes are contracted
-        // first: no more transit nodes than nodes left
-        int n_transit = std::min(num_transit_nodes, std::max(1, reduction_->kept_node_count));
-        if (!heuristic_fn) {
+        ensure_compact_core();
+        if (!kept_node_ids_.empty()) {
+            const int n_transit = std::min(num_transit_nodes, std::max(1, static_cast<int>(kept_node_ids_.size())));
+            std::function<double(CHGraph*, int)> core_heuristic = nullptr;
+            if (heuristic_fn) {
+                core_heuristic = [this, heuristic_fn](CHGraph* ch, int core_id) {
+                    return heuristic_fn(ch, kept_node_ids_[core_id]);
+                };
+            }
             return std::make_shared<TNRGraph>(
-                reduced_graph, settled_limit, n_transit, nullptr, &reduced_inverse_graph, std::span<const uint8_t>(is_reduced));
+                compact_reduced_graph_, settled_limit, n_transit, core_heuristic, &compact_reduced_inverse_graph_);
         }
-        return std::make_shared<TNRGraph>(
-            reduced_graph, settled_limit, n_transit, wrap_heuristic(heuristic_fn), &reduced_inverse_graph);
     }
     return std::make_shared<TNRGraph>(graph(), settled_limit, num_transit_nodes, heuristic_fn, nullptr);
 }

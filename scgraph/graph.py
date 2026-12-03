@@ -1372,12 +1372,31 @@ class GraphAlgorithms:
                 "`heuristic_fn`.",
             )
         if self._ch_graph is None:
-            self._ch_graph = CHGraph(
-                graph=self.search_graph,
-                inverse_graph=self.search_inverse_graph,
-                settled_limit=settled_limit,
-                heuristic_fn=self.wrap_heuristic(heuristic_fn),
-            )
+            if self._ensure_compact_core():
+                assert self._compact_reduced_graph is not None
+                assert self._compact_reduced_inverse_graph is not None
+                assert self._kept_node_ids is not None
+                kept_ids = self._kept_node_ids
+                core_heuristic = (
+                    None
+                    if heuristic_fn is None
+                    else lambda ch, cid: heuristic_fn(ch, kept_ids[cid])
+                )
+                self._ch_graph = CHGraph(
+                    graph=self._compact_reduced_graph,
+                    inverse_graph=self._compact_reduced_inverse_graph,
+                    settled_limit=settled_limit,
+                    heuristic_fn=core_heuristic,
+                )
+                self._ch_uses_compact_core = True
+            else:
+                self._ch_graph = CHGraph(
+                    graph=self.search_graph,
+                    inverse_graph=self.search_inverse_graph,
+                    settled_limit=settled_limit,
+                    heuristic_fn=self.wrap_heuristic(heuristic_fn),
+                )
+                self._ch_uses_compact_core = False
         return self._ch_graph
 
     def create_tnr_hierarchy(
@@ -1423,13 +1442,37 @@ class GraphAlgorithms:
                 "`heuristic_fn`.",
             )
         if self._tnr_graph is None:
-            self._tnr_graph = TNRGraph(
-                graph=self.search_graph,
-                inverse_graph=self.search_inverse_graph,
-                settled_limit=settled_limit,
-                num_transit_nodes=self._limit_transit_nodes(num_transit_nodes),
-                heuristic_fn=self.wrap_heuristic(heuristic_fn),
-            )
+            if self._ensure_compact_core():
+                assert self._compact_reduced_graph is not None
+                assert self._compact_reduced_inverse_graph is not None
+                assert self._kept_node_ids is not None
+                kept_ids = self._kept_node_ids
+                core_heuristic = (
+                    None
+                    if heuristic_fn is None
+                    else lambda ch, cid: heuristic_fn(ch, kept_ids[cid])
+                )
+                self._tnr_graph = TNRGraph(
+                    graph=self._compact_reduced_graph,
+                    inverse_graph=self._compact_reduced_inverse_graph,
+                    settled_limit=settled_limit,
+                    num_transit_nodes=self._limit_transit_nodes(
+                        num_transit_nodes
+                    ),
+                    heuristic_fn=core_heuristic,
+                )
+                self._tnr_uses_compact_core = True
+            else:
+                self._tnr_graph = TNRGraph(
+                    graph=self.search_graph,
+                    inverse_graph=self.search_inverse_graph,
+                    settled_limit=settled_limit,
+                    num_transit_nodes=self._limit_transit_nodes(
+                        num_transit_nodes
+                    ),
+                    heuristic_fn=self.wrap_heuristic(heuristic_fn),
+                )
+                self._tnr_uses_compact_core = False
         return self._tnr_graph
 
     def tnr(
@@ -1466,6 +1509,15 @@ class GraphAlgorithms:
                 origin_id, destination_id, length_only
             )
         self.create_tnr_hierarchy()
+        assert self._tnr_graph is not None
+        if self._tnr_uses_compact_core:
+            tnr_graph = self._tnr_graph
+            return self._run_on_compact_core(
+                origin_id,
+                destination_id,
+                lambda o, d: tnr_graph.search(o, d, length_only=length_only),
+                length_only=length_only,
+            )
         res = self._tnr_graph.search(
             origin_id, destination_id, length_only=length_only
         )
@@ -1503,6 +1555,15 @@ class GraphAlgorithms:
                 origin_id, destination_id, length_only
             )
         self.create_contraction_hierarchy()
+        assert self._ch_graph is not None
+        if self._ch_uses_compact_core:
+            ch_graph = self._ch_graph
+            return self._run_on_compact_core(
+                origin_id,
+                destination_id,
+                lambda o, d: ch_graph.search(o, d, length_only=length_only),
+                length_only=length_only,
+            )
         res = self._ch_graph.search(
             origin_id, destination_id, length_only=length_only
         )
@@ -1533,15 +1594,30 @@ class GraphAlgorithms:
         - `TypeError`: `num_landmarks` is not an integer
         - `ValueError`: `num_landmarks` is below 1, or `search_graph` has a negative edge weight
         """
+        if self._ensure_compact_core():
+            assert self._compact_reduced_graph is not None
+            assert self._compact_reduced_inverse_graph is not None
+            assert self._kept_node_ids is not None
+            self._alt_landmarks = AltLandmarks.build(
+                self._compact_reduced_graph,
+                self._compact_reduced_inverse_graph,
+                None,
+                num_landmarks,
+            )
+            self._alt_uses_compact_core = True
+            return [
+                self._kept_node_ids[cid]
+                for cid in self._alt_landmarks.landmark_ids
+            ]
         self._alt_landmarks = AltLandmarks.build(
             self.search_graph,
             self.search_inverse_graph,
             self.is_reduced,
             num_landmarks,
         )
+        self._alt_uses_compact_core = False
         return list(self._alt_landmarks.landmark_ids)
 
-    @algorithm
     def alt(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1568,14 +1644,30 @@ class GraphAlgorithms:
         - A dictionary with `path` (list of node ids) and `length` (total path weight)
         """
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
+        if self.is_same_chain(origin_id, destination_id):
+            return self._dijkstra_on_same_chain(
+                origin_id, destination_id, False
+            )
         if self._alt_landmarks is None:
             self.create_alt_landmarks()
         assert self._alt_landmarks is not None
+        if self._alt_uses_compact_core:
+            alt_landmarks = self._alt_landmarks
+            compact_graph = self._compact_reduced_graph
+            assert compact_graph is not None
+            return self._run_on_compact_core(
+                origin_id,
+                destination_id,
+                lambda o, d: alt_landmarks.search(
+                    compact_graph,
+                    normalize_node_input(o),
+                    normalize_node_input(d),
+                ),
+            )
         return self._alt_landmarks.search(
             self.search_graph, origin_dict, dest_dict
         )
 
-    @algorithm(bidirectional=True)
     def bidirectional_alt(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1602,9 +1694,29 @@ class GraphAlgorithms:
         - A dictionary with `path` (list of node ids) and `length` (total path weight)
         """
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
+        if self.is_same_chain(origin_id, destination_id):
+            return self._dijkstra_on_same_chain(
+                origin_id, destination_id, False
+            )
         if self._alt_landmarks is None:
             self.create_alt_landmarks()
         assert self._alt_landmarks is not None
+        if self._alt_uses_compact_core:
+            alt_landmarks = self._alt_landmarks
+            compact_graph = self._compact_reduced_graph
+            compact_inv = self._compact_reduced_inverse_graph
+            assert compact_graph is not None
+            assert compact_inv is not None
+            return self._run_on_compact_core(
+                origin_id,
+                destination_id,
+                lambda o, d: alt_landmarks.bidirectional_search(
+                    compact_graph,
+                    compact_inv,
+                    normalize_node_input(o),
+                    normalize_node_input(d),
+                ),
+            )
         return self._alt_landmarks.bidirectional_search(
             self.search_graph, self.search_inverse_graph, origin_dict, dest_dict
         )
@@ -1770,6 +1882,9 @@ class Graph(
         self._ch_graph = self._tnr_graph = self._alt_landmarks = (
             self._bmssp_graph
         ) = None
+        self._ch_uses_compact_core = False
+        self._tnr_uses_compact_core = False
+        self._alt_uses_compact_core = False
         self._finite_weights = None
         # A search on a reduced graph does not read the inverse graph, and a
         # search that needs it builds it again, as in the C++ build. Its
