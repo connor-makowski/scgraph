@@ -27,8 +27,8 @@
 //   edges are missing, which is not more than 8. So the star-mesh rule marks node 0. The
 //   star-triangle rule counts 12 edges for 8, and keeps it.
 //
-//   A chain is a group of marked nodes that edges of the graph join. The rule keeps every
-//   chain at STAR_MESH_MAX_NODE_COUNT_OF_CHAIN nodes or fewer. A node whose mark would make a
+//   A chain is a group of marked nodes that edges of the graph join. The rule limits every
+//   chain to STAR_MESH_MAX_NODE_COUNT_OF_CHAIN nodes or fewer. A node whose mark would make a
 //   longer chain stays. A reduction can then omit the routes to the boundary of the reduced
 //   nodes, because a query searches a chain of this size quickly (searches_in_chain.hpp).
 //

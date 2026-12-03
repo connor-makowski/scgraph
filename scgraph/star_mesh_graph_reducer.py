@@ -8,11 +8,11 @@ rule, its data, its two stages and its values, with examples. Read it first.
 This reduction rule marks a node when the missing edges between its neighbors
 are not more than its own edges. A missing edge is a pair of an in-neighbor and
 an out-neighbor of the node, two different nodes, with no edge yet. The rule
-keeps every chain of marked nodes at `STAR_MESH_MAX_NODE_COUNT_OF_CHAIN` nodes
-or fewer. Example: a node has edges both ways with four other nodes, and two
-pairs of these nodes are joined both ways. Its neighbors make 12 pairs, and 4 of
-them have an edge, so 8 edges are missing for the 8 edges of the node. The rule
-marks the node.
+limits every chain of marked nodes to `STAR_MESH_MAX_NODE_COUNT_OF_CHAIN`
+nodes or fewer. Example: a node has edges both ways with four other nodes, and
+two pairs of these nodes are joined both ways. Its neighbors make 12 pairs, and
+4 of them have an edge, so 8 edges are missing for the 8 edges of the node. The
+rule marks the node.
 
 Both versions run the same two stages with the same tests in the same order, so
 they give the same marks. This version differs in two ways. It runs the windows
@@ -50,10 +50,14 @@ def mark_star_mesh_nodes(
     node_count = len(graph)
     is_reduced = [False] * node_count
     # Each entry is None until a neighbor of the node is reduced.
-    in_neighbor_ids_of_each_node: list[set[int] | None] = [None] * node_count
-    out_neighbor_ids_of_each_node: list[set[int] | None] = [None] * node_count
+    in_neighbor_ids_in_the_reduced_graph: list[set[int] | None] = [
+        None
+    ] * node_count
+    out_neighbor_ids_in_the_reduced_graph: list[set[int] | None] = [
+        None
+    ] * node_count
     has_changed_neighbors = bytearray(b"\x01") * node_count
-    has_neighbor_outside_window = bytearray(node_count)
+    has_neighbor_outside_its_window = bytearray(node_count)
     chain_parent_ids = list(range(node_count))
     chain_node_counts = [1] * node_count
 
@@ -81,7 +85,9 @@ def mark_star_mesh_nodes(
             return False
         missing = 0
         for in_id in in_neighbor_ids:
-            out_neighbor_ids_of_in_id = out_neighbor_ids_of_each_node[in_id]
+            out_neighbor_ids_of_in_id = out_neighbor_ids_in_the_reduced_graph[
+                in_id
+            ]
             if out_neighbor_ids_of_in_id is None:
                 out_neighbor_ids_of_in_id = graph[in_id]
             for out_id in out_neighbor_ids:
@@ -108,8 +114,8 @@ def mark_star_mesh_nodes(
         # and change nothing, when it does not.
         root_ids = set()
         chain_node_count = 1
-        for row in (graph[node_id], inverse_graph[node_id]):
-            for neighbor_id in row:
+        for neighbors_in_graph in (graph[node_id], inverse_graph[node_id]):
+            for neighbor_id in neighbors_in_graph:
                 if neighbor_id == node_id or not is_reduced[neighbor_id]:
                     continue
                 root_id = find_chain_root_id(neighbor_id)
@@ -124,14 +130,14 @@ def mark_star_mesh_nodes(
         chain_node_counts[node_id] = chain_node_count
         return True
 
-    def ensure_neighbors_in_reduced_graph(node_id: int) -> None:
-        if out_neighbor_ids_of_each_node[node_id] is None:
-            in_neighbor_ids_of_each_node[node_id] = inverse_graph[
+    def ensure_neighbors_in_the_reduced_graph(node_id: int) -> None:
+        if out_neighbor_ids_in_the_reduced_graph[node_id] is None:
+            in_neighbor_ids_in_the_reduced_graph[node_id] = inverse_graph[
                 node_id
             ].keys() - {node_id}
-            out_neighbor_ids_of_each_node[node_id] = graph[node_id].keys() - {
+            out_neighbor_ids_in_the_reduced_graph[node_id] = graph[
                 node_id
-            }
+            ].keys() - {node_id}
 
     def mark(
         node_id: int, in_neighbor_ids: set[int], out_neighbor_ids: set[int]
@@ -140,19 +146,23 @@ def mark_star_mesh_nodes(
         # out-neighbor loses it and gets its in-neighbors. They get
         # has_changed_neighbors set.
         is_reduced[node_id] = True
-        in_neighbor_ids_of_each_node[node_id] = out_neighbor_ids_of_each_node[
-            node_id
-        ] = None
+        in_neighbor_ids_in_the_reduced_graph[node_id] = (
+            out_neighbor_ids_in_the_reduced_graph[node_id]
+        ) = None
         for in_id in in_neighbor_ids:
-            ensure_neighbors_in_reduced_graph(in_id)
-            out_neighbor_ids_of_in_id = out_neighbor_ids_of_each_node[in_id]
+            ensure_neighbors_in_the_reduced_graph(in_id)
+            out_neighbor_ids_of_in_id = out_neighbor_ids_in_the_reduced_graph[
+                in_id
+            ]
             out_neighbor_ids_of_in_id.discard(node_id)
             out_neighbor_ids_of_in_id |= out_neighbor_ids
             out_neighbor_ids_of_in_id.discard(in_id)
             has_changed_neighbors[in_id] = 1
         for out_id in out_neighbor_ids:
-            ensure_neighbors_in_reduced_graph(out_id)
-            in_neighbor_ids_of_out_id = in_neighbor_ids_of_each_node[out_id]
+            ensure_neighbors_in_the_reduced_graph(out_id)
+            in_neighbor_ids_of_out_id = in_neighbor_ids_in_the_reduced_graph[
+                out_id
+            ]
             in_neighbor_ids_of_out_id.discard(node_id)
             in_neighbor_ids_of_out_id |= in_neighbor_ids
             in_neighbor_ids_of_out_id.discard(out_id)
@@ -168,9 +178,13 @@ def mark_star_mesh_nodes(
             node_id = has_changed_neighbors.find(1, first_node_id, end_node_id)
             while node_id != -1:
                 has_changed_neighbors[node_id] = 0
-                if not has_neighbor_outside_window[node_id]:
-                    in_neighbor_ids = in_neighbor_ids_of_each_node[node_id]
-                    out_neighbor_ids = out_neighbor_ids_of_each_node[node_id]
+                if not has_neighbor_outside_its_window[node_id]:
+                    in_neighbor_ids = in_neighbor_ids_in_the_reduced_graph[
+                        node_id
+                    ]
+                    out_neighbor_ids = out_neighbor_ids_in_the_reduced_graph[
+                        node_id
+                    ]
                     if out_neighbor_ids is None:
                         in_neighbor_ids = inverse_graph[node_id].keys() - {
                             node_id
@@ -196,17 +210,20 @@ def mark_star_mesh_nodes(
             node_count, first_node_id + STAR_MESH_NODE_COUNT_OF_WINDOW
         )
         for node_id in range(first_node_id, end_node_id):
-            has_neighbor_outside_window[node_id] = any(
+            has_neighbor_outside_its_window[node_id] = any(
                 not first_node_id <= neighbor_id < end_node_id
-                for row in (graph[node_id], inverse_graph[node_id])
-                for neighbor_id in row
+                for neighbors_in_graph in (
+                    graph[node_id],
+                    inverse_graph[node_id],
+                )
+                for neighbor_id in neighbors_in_graph
             )
         run_passes(first_node_id, end_node_id)
     # In stage 2, the nodes with a neighbor outside their window get
     # has_changed_neighbors set, and the passes run over all the nodes.
     for node_id in range(node_count):
-        if has_neighbor_outside_window[node_id]:
-            has_neighbor_outside_window[node_id] = 0
+        if has_neighbor_outside_its_window[node_id]:
+            has_neighbor_outside_its_window[node_id] = 0
             has_changed_neighbors[node_id] = 1
     run_passes(0, node_count)
     return is_reduced

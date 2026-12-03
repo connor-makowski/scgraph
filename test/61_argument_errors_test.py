@@ -397,7 +397,7 @@ def test_reduce_refuses_an_unknown_reduction_rule(graph_class):
 # SCGRAPH_MAX_THREADS limits the threads of the C++ kernels. A wrong value
 # leaves the graph with the reduction that it read before.
 @needs_the_cpp_extension
-def test_reduce_refuses_a_count_of_threads_below_one(monkeypatch):
+def test_reduce_refuses_scgraph_max_threads_below_one(monkeypatch):
     graph = CppGraph(_GRAPH)
     graph.reduce()
     reduction = graph._reduction

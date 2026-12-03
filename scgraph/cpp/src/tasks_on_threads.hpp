@@ -56,7 +56,7 @@
 
 // This function returns the count of processors of the process, or 0 when the system does not
 // know their count.
-inline int64_t count_processors_of_process() {
+inline int64_t count_processors_of_the_process() {
 #ifdef __linux__
     // The call fails on a machine with more processors than a cpu_set_t holds
     cpu_set_t processors;
@@ -70,13 +70,14 @@ inline int64_t count_processors_of_process() {
 // This function returns the count of threads for `task_count` tasks. It throws
 // std::invalid_argument when SCGRAPH_MAX_THREADS is not a whole number of 1 or more.
 inline int count_threads_for_tasks(int64_t task_count) {
-    int64_t thread_count = count_processors_of_process();
-    if (const char* max_threads = std::getenv("SCGRAPH_MAX_THREADS")) {
+    int64_t thread_count = count_processors_of_the_process();
+    // `value` is the text of the variable, and `limit` is the number that it holds.
+    if (const char* value = std::getenv("SCGRAPH_MAX_THREADS")) {
         char* end = nullptr;
-        const long long limit = std::strtoll(max_threads, &end, 10);
-        if (end == max_threads || *end != '\0' || limit < 1) {
+        const long long limit = std::strtoll(value, &end, 10);
+        if (end == value || *end != '\0' || limit < 1) {
             throw std::invalid_argument("SCGRAPH_MAX_THREADS must be a whole number of 1 or more, not '" +
-                                        std::string(max_threads) + "'");
+                                        std::string(value) + "'");
         }
         thread_count = std::min<int64_t>(thread_count, limit);
     }

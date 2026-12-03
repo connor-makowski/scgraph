@@ -149,12 +149,12 @@
 //   edges of a reduction are routes to the boundary, and a query reads the routes of two
 //   nodes at most: its origin and its destination. When the chains are short, a query finds
 //   these routes with one search inside the chain. With
-//   `may_omit_routes_to_boundary` true, the kernel builds the rows of the kept nodes only. The
-//   reduction then holds less memory, and its build takes less time. The star-mesh reduction
-//   rule keeps its chains short for this purpose (star_mesh_graph_reducer.hpp). The kernel
+//   `may_omit_routes_to_the_boundary` true, the kernel builds the rows of the kept nodes only.
+//   The reduction then holds less memory, and its build takes less time. The star-mesh reduction
+//   rule limits the size of its chains for this purpose (star_mesh_graph_reducer.hpp). The kernel
 //   builds this form for one metric with no negative weight. For another reduction it builds
-//   the routes to the boundary of every reduced node. has_routes_to_boundary() says which form
-//   a reduction has.
+//   the routes to the boundary of every reduced node. has_routes_to_the_boundary() says which
+//   form a reduction has.
 //
 //   How the data is stored.
 //   - The row of a kept node holds one edge to each kept node that it reaches by an edge of
@@ -167,20 +167,20 @@
 //     outbound nodes and indexes in a chain are defined in searches_in_chain.hpp.
 //   Example: the graph above, with its hours as the one metric. Nodes 2, 3 and 4 are three
 //   chains of one reduced node, each with the inbound node 0 and the outbound node 1. The row
-//   of node 0 holds one edge to node 1, of 1 hour, with the nearest hidden node 2. The rows of nodes
-//   2, 3 and 4 are empty.
+//   of node 0 holds one edge to node 1, of 1 hour, with the nearest hidden node 2. The rows of
+//   nodes 2, 3 and 4 are empty.
 //
 //   How a run goes.
 //   1. Number the chains, and list the reduced nodes and the inbound nodes of each chain.
 //   2. For each chain, find one shortest route from each inbound node to each outbound node
-//      (find_contracted_edges_of_chain, searches_in_chain.hpp). The chains are the tasks of
+//      (find_contracted_edges_of_the_chain, searches_in_chain.hpp). The chains are the tasks of
 //      the threads (tasks_on_threads.hpp).
 //   3. Write the rows of the kept nodes, from these routes and from the edges of the graph
 //      between two kept nodes. Then write reduced_inverse_graph from these rows.
 //   A query reads this reduction in GraphReducer (graph_reducer.hpp). searches_in_chain.hpp
 //   explains the searches of a query inside a chain.
 //   Example: the three chains give the routes from node 0 to node 1 of 1 hour (through
-//   node 2), 2 hours (node 3) and 3 hours (node 4). Step 3 keeps the route of 1 hour.
+//   node 2), 2 hours (node 3) and 3 hours (node 4). In step 3, the route of 1 hour stays.
 //
 //   Why the result is right.
 //   - An edge of the graph never joins two chains. So a route between two kept nodes whose
@@ -222,20 +222,20 @@ struct GraphReduction {
     std::vector<double> median_finite_weights;
     // The four arrays below list the reduced nodes and the inbound nodes of each chain when the
     // reduction has no routes to the boundary, and they are empty otherwise.
-    // The reduced nodes of chain c are chain_reduced_node_ids from
-    // start_of_each_chain_in_reduced_node_ids[c] up to, but not including,
-    // start_of_each_chain_in_reduced_node_ids[c + 1]. Its inbound nodes are read from
-    // start_of_each_chain_in_inbound_node_ids and chain_inbound_node_ids in the same way.
-    // Both are in ascending node id. The reduced node of index i in chain c is
-    // chain_reduced_node_ids[start_of_each_chain_in_reduced_node_ids[c] + i].
-    std::span<const int32_t> start_of_each_chain_in_reduced_node_ids;
-    std::span<const int32_t> chain_reduced_node_ids;
-    std::span<const int32_t> start_of_each_chain_in_inbound_node_ids;
-    std::span<const int32_t> chain_inbound_node_ids;
+    // The reduced nodes of chain c are reduced_node_ids_of_all_chains from
+    // index_of_the_first_reduced_node_of_each_chain[c] up to, but not including,
+    // index_of_the_first_reduced_node_of_each_chain[c + 1]. Its inbound nodes are read from
+    // index_of_the_first_inbound_node_of_each_chain and inbound_node_ids_of_all_chains in the
+    // same way. Both are in ascending node id. The reduced node of index i in chain c is
+    // reduced_node_ids_of_all_chains[index_of_the_first_reduced_node_of_each_chain[c] + i].
+    std::span<const int32_t> index_of_the_first_reduced_node_of_each_chain;
+    std::span<const int32_t> reduced_node_ids_of_all_chains;
+    std::span<const int32_t> index_of_the_first_inbound_node_of_each_chain;
+    std::span<const int32_t> inbound_node_ids_of_all_chains;
 
     // This function returns false when the rows of the reduced nodes are empty. The reduction
     // then has no routes to the boundary.
-    bool has_routes_to_boundary() const { return start_of_each_chain_in_reduced_node_ids.empty(); }
+    bool has_routes_to_the_boundary() const { return index_of_the_first_reduced_node_of_each_chain.empty(); }
 };
 
 // The edges of a graph by origin, with one array of weights for each metric, by edge id
@@ -266,17 +266,17 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
 // nodes of such a cycle are all reduced, or all reduced but one.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       std::span<const uint8_t> node_is_reduced,
-                                                      bool may_omit_routes_to_boundary = false);
+                                                      bool may_omit_routes_to_the_boundary = false);
 
 // The same for a caller that already holds the inverse edges: the edges of `edges` reversed,
 // by destination, in the order of their edge ids. The arrays are not checked.
 // `free_inverse_edges` is called when the kernel has read the inverse edges for the last
 // time, so that the caller can free them before the kernel allocates the second reduced graph.
-// With `may_omit_routes_to_boundary` true, the kernel omits the routes to the boundary when
+// With `may_omit_routes_to_the_boundary` true, the kernel omits the routes to the boundary when
 // the reduction has one metric and no weight is negative. The rows of the reduced nodes then
-// stay empty. The caller reads has_routes_to_boundary() to know.
+// stay empty. The caller reads has_routes_to_the_boundary() to know.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       const GraphEdgeArrays& inverse_edges,
                                                       std::span<const uint8_t> node_is_reduced,
                                                       const std::function<void()>& free_inverse_edges,
-                                                      bool may_omit_routes_to_boundary = false);
+                                                      bool may_omit_routes_to_the_boundary = false);

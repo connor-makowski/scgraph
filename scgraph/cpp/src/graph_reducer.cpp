@@ -47,47 +47,47 @@ MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& re
     return mark_pass_through_nodes;
 }
 
-// STAR_MESH_MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_BOUNDARY is the smallest node count of a graph
-// whose star-mesh reduction omits its routes to the boundary (graph_reduction.hpp). A query on
-// such a reduction does a search in the chain of its origin and of its destination. On a large
+// STAR_MESH_MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY is the smallest node count of a
+// graph whose star-mesh reduction omits its routes to the boundary (graph_reduction.hpp). A query
+// on such a reduction does a search in the chain of its origin and of its destination. On a large
 // graph, this search is fast in relation to the search of the query, and the omitted routes
 // are most of the memory of the reduction. On a small graph, a query reads stored routes
 // faster than it does a search in a chain.
-constexpr int STAR_MESH_MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_BOUNDARY = 1 << 18;
+constexpr int STAR_MESH_MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY = 1 << 18;
 
 // This function tells whether a reduction from the marks of `reduction_rule`, on a graph of
 // `node_count` nodes, can omit its routes to the boundary. Only a reduction of "star_mesh" on a
 // large graph can. The chains of this rule are short, so a query can search them.
-bool can_omit_routes_to_boundary(const std::string& reduction_rule, int node_count) {
+bool can_omit_routes_to_the_boundary(const std::string& reduction_rule, int node_count) {
     return reduction_rule == "star_mesh" &&
-           node_count >= STAR_MESH_MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_BOUNDARY;
+           node_count >= STAR_MESH_MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY;
 }
 
 }  // namespace
 
-const GraphReduction& GraphReducer::get_or_build_reduction_with_routes_to_boundary() const {
-    if (reduction_->has_routes_to_boundary()) {
+const GraphReduction& GraphReducer::get_or_build_reduction_with_routes_to_the_boundary() const {
+    if (reduction_->has_routes_to_the_boundary()) {
         return *reduction_;
     }
-    if (!reduction_with_routes_to_boundary_) {
+    if (!reduction_with_routes_to_the_boundary_) {
         const CsrGraph& rows = this->graph();
-        reduction_with_routes_to_boundary_ = build_graph_reduction(
+        reduction_with_routes_to_the_boundary_ = build_graph_reduction(
             GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}},
             is_reduced);
     }
-    return *reduction_with_routes_to_boundary_;
+    return *reduction_with_routes_to_the_boundary_;
 }
 
-CsrGraph GraphReducer::get_or_build_reduced_graph_with_routes_to_boundary(bool inverse) const {
-    if (reduction_->has_routes_to_boundary()) {
+CsrGraph GraphReducer::get_or_build_reduced_graph_with_routes_to_the_boundary(bool inverse) const {
+    if (reduction_->has_routes_to_the_boundary()) {
         return inverse ? reduced_inverse_graph : reduced_graph;
     }
-    get_or_build_reduction_with_routes_to_boundary();
-    const GraphReduction& full = *reduction_with_routes_to_boundary_;
-    const ReducedGraphArrays& arrays = inverse ? full.reduced_inverse_graph : full.reduced_graph;
-    return CsrGraph(reduction_with_routes_to_boundary_, arrays.node_first_edge_ids.data(),
+    get_or_build_reduction_with_routes_to_the_boundary();
+    const GraphReduction& reduction = *reduction_with_routes_to_the_boundary_;
+    const ReducedGraphArrays& arrays = inverse ? reduction.reduced_inverse_graph : reduction.reduced_graph;
+    return CsrGraph(reduction_with_routes_to_the_boundary_, arrays.node_first_edge_ids.data(),
                     arrays.edge_destination_node_ids.data(), arrays.weights_of_metrics[0].data(),
-                    reduction_with_routes_to_boundary_->node_count,
+                    reduction_with_routes_to_the_boundary_->node_count,
                     static_cast<int64_t>(arrays.edge_destination_node_ids.size()));
 }
 
@@ -98,7 +98,7 @@ void GraphReducer::reset_cache() {
     inverse_graph.clear();
     inverse_graph_computed = false;
     reduction_.reset();
-    reduction_with_routes_to_boundary_.reset();
+    reduction_with_routes_to_the_boundary_.reset();
     reduction_metric_id_ = 0;
     is_reduced = {};
     reduced_node_chain_ids = {};
@@ -161,7 +161,7 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::sp
             inverse_graph.clear();
             inverse_graph_computed = false;
         },
-        can_omit_routes_to_boundary(reduction_rule, this->graph().size()));
+        can_omit_routes_to_the_boundary(reduction_rule, this->graph().size()));
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {
@@ -220,7 +220,7 @@ std::vector<int> GraphReducer::hidden_nodes_of_edge(int32_t edge_id, bool invers
 }
 
 std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool inverse) const {
-    if (reduction_->has_routes_to_boundary()) {
+    if (reduction_->has_routes_to_the_boundary()) {
         const int32_t edge_id = find_reduced_edge(node_id, kept_node_id, inverse);
         return edge_id == -1 ? std::vector<int>() : hidden_nodes_of_edge(edge_id, inverse);
     }
@@ -251,11 +251,11 @@ std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool 
 }
 
 std::vector<std::unordered_map<int, double>> GraphReducer::get_reduced_graph() const {
-    return rows_to_dictionaries(get_or_build_reduced_graph_with_routes_to_boundary(false));
+    return rows_to_dictionaries(get_or_build_reduced_graph_with_routes_to_the_boundary(false));
 }
 
 std::vector<std::unordered_map<int, double>> GraphReducer::get_reduced_inverse_graph() const {
-    return rows_to_dictionaries(get_or_build_reduced_graph_with_routes_to_boundary(true));
+    return rows_to_dictionaries(get_or_build_reduced_graph_with_routes_to_the_boundary(true));
 }
 
 bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::optional<NodeIdVariant>& destination_id) const {

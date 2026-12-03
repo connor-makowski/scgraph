@@ -205,7 +205,7 @@ def test_star_mesh_counts_only_the_missing_edges_between_the_neighbors(
 def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
     graph_class,
 ):
-    graph_with_a_repeat = graph_class._from_edge_arrays(
+    graph_listing_node_1_twice = graph_class._from_edge_arrays(
         array("i", [0, 5, 7, 9, 11, 13]),
         array("i", [1, 1, 2, 3, 4, 0, 2, 0, 1, 0, 4, 0, 3]),
         array("d", [1.0] * 13),
@@ -220,10 +220,10 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
         ]
     )
 
-    graph_with_a_repeat.reduce(reduction_rule="star_mesh")
+    graph_listing_node_1_twice.reduce(reduction_rule="star_mesh")
     graph.reduce(reduction_rule="star_mesh")
 
-    assert graph_with_a_repeat.is_reduced == graph.is_reduced
+    assert graph_listing_node_1_twice.is_reduced == graph.is_reduced
 
 
 # A chain is a group of reduced nodes joined by edges. The star-mesh rule keeps
@@ -231,7 +231,7 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
 # nodes in a row, then keeps one node. The line has 9,000 nodes, so it crosses
 # windows of 4,096 node ids. The chains of two windows meet in stage 2, and the
 # limit holds there too.
-def test_star_mesh_keeps_a_chain_at_256_nodes(graph_class):
+def test_star_mesh_limits_a_chain_to_256_nodes(graph_class):
     graph = graph_class(
         [{v: 1 for v in (u - 1, u + 1) if 0 <= v < 9000} for u in range(9000)]
     )
@@ -250,7 +250,7 @@ def test_star_mesh_keeps_a_chain_at_256_nodes(graph_class):
 # backwards for a destination. A line of 262,144 nodes with edges both ways is
 # such a graph, and nodes 100 and 262,044 are reduced.
 @needs_the_cpp_extension
-def test_star_mesh_on_a_large_graph_searches_the_chains_of_the_reduced_nodes():
+def test_star_mesh_on_a_large_graph_gives_the_shortest_path_between_two_reduced_nodes():
     node_count = 1 << 18
     graph = CppGraph(
         [
@@ -264,6 +264,6 @@ def test_star_mesh_on_a_large_graph_searches_the_chains_of_the_reduced_nodes():
 
     # The private attribute shows that the test reaches a reduction without
     # routes to the boundary
-    assert not graph._reduction.has_routes_to_boundary
+    assert not graph._reduction.has_routes_to_the_boundary
     assert result["length"] == node_count - 200
     assert result["path"] == list(range(100, node_count - 99))

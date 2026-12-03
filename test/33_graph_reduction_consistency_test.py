@@ -353,7 +353,7 @@ GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
 # reduced nodes only. A search follows it from the reduced node: forwards for an
 # origin, backwards for a destination
 # (scgraph/cpp/src/graph_reduction.hpp).
-GRAPHS_CHECKED_WITHOUT_ROUTES_TO_BOUNDARY = {"cpp": CHECKED_GRAPHS}
+GRAPHS_CHECKED_WITHOUT_ROUTES_TO_THE_BOUNDARY = {"cpp": CHECKED_GRAPHS}
 
 # In this graph, five nodes are joined to each other, both ways. `star_triangle`
 # and `pass_through` keep them all.
@@ -503,7 +503,7 @@ def _list_reduced_graphs(
         yield graph, g, "dijkstra", f"metric {metric_id} of two"
     # These cases use a reduction without routes to the boundary. A search then
     # finds the routes to the boundary of a reduced node inside its chain.
-    for graph in GRAPHS_CHECKED_WITHOUT_ROUTES_TO_BOUNDARY.get(build, []):
+    for graph in GRAPHS_CHECKED_WITHOUT_ROUTES_TO_THE_BOUNDARY.get(build, []):
         g = graph_class(deepcopy(graph))
         g._reduce_with(
             graph_reduction.build_graph_reduction(
@@ -511,7 +511,7 @@ def _list_reduced_graphs(
                 array("i", itertools.chain.from_iterable(graph)),
                 [array("d", [w for row in graph for w in row.values()])],
                 bytes(g._mark_reduced_nodes(iterations, "star_mesh")),
-                may_omit_routes_to_boundary=True,
+                may_omit_routes_to_the_boundary=True,
             ),
             0,
         )
@@ -621,7 +621,7 @@ def test_reduced_graph_matches_unreduced_graph(
 # weight. A search inside the chain ignores it, and a reduction with routes to
 # the boundary holds it.
 @needs_the_cpp_extension
-def test_attributes_are_the_same_without_routes_to_boundary():
+def test_reduced_graphs_and_their_connections_are_the_same_without_routes_to_the_boundary():
     graph = [{0: 3, 1: 3}, {2: float("inf")}, {2: 3, 1: 2, 0: 1}]
     edge_arrays = (
         array("i", [0, 2, 3, 6]),
@@ -635,25 +635,30 @@ def test_attributes_are_the_same_without_routes_to_boundary():
         "reduced_graph_connections",
         "reduced_inverse_graph_connections",
     ]
-    without_routes_to_boundary = CppGraph(deepcopy(graph))
-    without_routes_to_boundary._reduce_with(
+    graph_without_routes_to_the_boundary = CppGraph(deepcopy(graph))
+    graph_without_routes_to_the_boundary._reduce_with(
         cpp_graph_reduction.build_graph_reduction(
-            *edge_arrays, node_is_reduced, may_omit_routes_to_boundary=True
+            *edge_arrays, node_is_reduced, may_omit_routes_to_the_boundary=True
         ),
         0,
     )
-    with_routes_to_boundary = CppGraph(deepcopy(graph))
-    with_routes_to_boundary._reduce_with(
+    graph_with_routes_to_the_boundary = CppGraph(deepcopy(graph))
+    graph_with_routes_to_the_boundary._reduce_with(
         cpp_graph_reduction.build_graph_reduction(
             *edge_arrays, node_is_reduced
         ),
         0,
     )
 
-    assert not without_routes_to_boundary._reduction.has_routes_to_boundary
+    assert (
+        not graph_without_routes_to_the_boundary._reduction.has_routes_to_the_boundary
+    )
     assert [
-        getattr(without_routes_to_boundary, name) for name in attributes
-    ] == [getattr(with_routes_to_boundary, name) for name in attributes]
+        getattr(graph_without_routes_to_the_boundary, name)
+        for name in attributes
+    ] == [
+        getattr(graph_with_routes_to_the_boundary, name) for name in attributes
+    ]
 
 
 # A search of reduce() on such a cycle would lower its distances without end.

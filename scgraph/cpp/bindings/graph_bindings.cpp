@@ -290,8 +290,8 @@ static nb::list reduced_rows_to_list(const CsrGraph& rows) {
 // describe the same routes.
 // The keys of a dictionary are in ascending order, as in the pure-Python build.
 static nb::list reduced_connections(const Graph& graph, bool inverse) {
-    const CsrGraph rows = graph.get_or_build_reduced_graph_with_routes_to_boundary(inverse);
-    const GraphReduction& reduction = graph.get_or_build_reduction_with_routes_to_boundary();
+    const CsrGraph rows = graph.get_or_build_reduced_graph_with_routes_to_the_boundary(inverse);
+    const GraphReduction& reduction = graph.get_or_build_reduction_with_routes_to_the_boundary();
     const ReducedGraphArrays& arrays = inverse ? reduction.reduced_inverse_graph : reduction.reduced_graph;
     const auto node_first_edge_ids = rows.all_node_first_edge_ids();
     const auto edge_destination_node_ids = rows.all_edge_destination_node_ids();
@@ -384,7 +384,7 @@ NB_MODULE(cpp, m) {
         .def_ro("kept_node_count", &GraphReduction::kept_node_count)
         .def_ro("largest_finite_weights", &GraphReduction::largest_finite_weights)
         .def_ro("median_finite_weights", &GraphReduction::median_finite_weights)
-        .def_prop_ro("has_routes_to_boundary", &GraphReduction::has_routes_to_boundary,
+        .def_prop_ro("has_routes_to_the_boundary", &GraphReduction::has_routes_to_the_boundary,
              "False when the reduction has no routes to the boundary. A query then searches the chain of a "
              "reduced origin or destination (scgraph/cpp/src/graph_reduction.hpp)")
 #define SCGRAPH_REDUCTION_ARRAY(name, member) \
@@ -409,19 +409,19 @@ NB_MODULE(cpp, m) {
 
     m.def("build_graph_reduction", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                       std::vector<DoubleArray> weights_of_metrics, Uint8Array node_is_reduced,
-                                      bool may_omit_routes_to_boundary) {
+                                      bool may_omit_routes_to_the_boundary) {
         GraphEdgeArrays edges{as_span(node_first_edge_ids), as_span(edge_destination_node_ids), {}};
         for (const auto& weights : weights_of_metrics) edges.weights_of_metrics.push_back(as_span(weights));
         // The kernel reads the arrays only: other Python threads may run
         nb::gil_scoped_release release;
-        return build_graph_reduction(edges, as_span(node_is_reduced), may_omit_routes_to_boundary);
+        return build_graph_reduction(edges, as_span(node_is_reduced), may_omit_routes_to_the_boundary);
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
-       nb::arg("node_is_reduced"), nb::arg("may_omit_routes_to_boundary") = false,
+       nb::arg("node_is_reduced"), nb::arg("may_omit_routes_to_the_boundary") = false,
        "The reduction of a graph for one metric or more, from its edges by origin, the weights of each metric by edge "
        "id and one mark per node; explained in scgraph/cpp/src/graph_reduction.hpp, same search results as "
-       "scgraph.helpers.graph_reduction.build_graph_reduction. With may_omit_routes_to_boundary true, the reduction "
-       "has no routes to the boundary when it has one metric and no negative weight. The rows of the reduced nodes "
-       "then stay empty. The pure-Python kernel has no such parameter. It builds the routes to the boundary of every "
+       "scgraph.helpers.graph_reduction.build_graph_reduction. With may_omit_routes_to_the_boundary true, the "
+       "reduction has no routes to the boundary when it has one metric and no negative weight. The rows of the "
+       "reduced nodes then stay empty. The pure-Python kernel has no such parameter. It builds the routes to the boundary of every "
        "reduced node");
 
     nb::exception<PathNotFoundException>(m, "PathNotFoundError", PyExc_RuntimeError);
@@ -489,14 +489,15 @@ NB_MODULE(cpp, m) {
         .def_prop_ro("inverse_graph", &Graph::get_inverse_graph,
              "Get the inverse of the graph: every edge reversed")
         .def_prop_ro("search_graph", [](const Graph& self) {
-            return self.get_has_reduced_graph() ? reduced_rows_to_list(self.get_or_build_reduced_graph_with_routes_to_boundary(false))
-                                                : rows_to_list(self.edges());
+            return self.get_has_reduced_graph()
+                       ? reduced_rows_to_list(self.get_or_build_reduced_graph_with_routes_to_the_boundary(false))
+                       : rows_to_list(self.edges());
         }, "The graph searched by the algorithms: reduced_graph after reduce(), else graph. On a reduction without "
            "routes to the boundary, the searches read the rows of the kept nodes, and this attribute gives "
            "reduced_graph with routes to the boundary")
         .def_prop_ro("search_inverse_graph", [](Graph& self) -> nb::object {
             if (self.get_has_reduced_graph()) {
-                return reduced_rows_to_list(self.get_or_build_reduced_graph_with_routes_to_boundary(true));
+                return reduced_rows_to_list(self.get_or_build_reduced_graph_with_routes_to_the_boundary(true));
             }
             return nb::cast(self.get_inverse_graph());
         }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else "
@@ -529,7 +530,7 @@ NB_MODULE(cpp, m) {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
             }
-            return reduced_rows_to_list(self.get_or_build_reduced_graph_with_routes_to_boundary(false));
+            return reduced_rows_to_list(self.get_or_build_reduced_graph_with_routes_to_the_boundary(false));
         })
         .def_prop_ro("is_reduced", [](const Graph& self) -> std::optional<std::vector<bool>> {
             if (!self.get_has_reduced_graph()) {
@@ -569,7 +570,7 @@ NB_MODULE(cpp, m) {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
             }
-            return reduced_rows_to_list(self.get_or_build_reduced_graph_with_routes_to_boundary(true));
+            return reduced_rows_to_list(self.get_or_build_reduced_graph_with_routes_to_the_boundary(true));
         })
         .def_prop_ro("reduced_inverse_graph_connections", [](const Graph& self) -> std::optional<nb::list> {
             if (!self.get_has_reduced_graph()) {
