@@ -47,7 +47,7 @@
 //   - A union-find stores the chains. Each marked node points to a marked node of its chain,
 //     its parent. The pointers end at the root of the chain: a node that points to itself,
 //     and that holds the node count of the chain.
-//   - Each thread has a scratchpad: the arrays that it reuses from one node to the next. It holds
+//   - Each thread has a context: the arrays that it reuses from one node to the next. It holds
 //     the roots of the chains that a node would join, and the neighbor ids that one update merges.
 //
 // HOW A RUN GOES
@@ -77,7 +77,7 @@
 //      Stage 1 does not look at such a node. The passes run inside each window, and the windows
 //      are the tasks of the threads (thread_tasks.hpp).
 //   Stage 2. The nodes with a neighbor outside their window get has_changed_neighbors set, and
-//      the passes run over all the nodes, on the calling thread, with its scratchpad.
+//      the passes run over all the nodes, on the calling thread, with its context.
 //   Example: five nodes in a line, 0-1-2-3-4, with edges both ways, and windows of 3 nodes
 //   in place of STAR_MESH_WINDOW_NODE_COUNT: {0, 1, 2} and {3, 4}. Nodes 2 and 3 have a
 //   neighbor outside their window.
@@ -98,7 +98,7 @@
 //     whose edges all stay inside its window. The neighbors of such a node, at any time,
 //     are nodes of the window: neighbors in the graph, or neighbors of marked nodes of the
 //     window. So a thread reads and writes the neighbor ids, the marks and the chains of the
-//     nodes of its window only, and its own scratchpad. The result of a window is the same
+//     nodes of its window only, and its own context. The result of a window is the same
 //     in any order.
 //   - The pure-Python version (star_mesh_graph_reducer.py) runs the same two stages, one
 //     window after the other, with the same tests in the same order. So both versions give

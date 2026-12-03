@@ -42,7 +42,7 @@
 //   The tasks have the ids 0 to task_count - 1. Each thread takes the next id that no
 //   thread took, runs its task, and goes on until no id is left. So a thread that gets a
 //   long task does not hold back the others. A task gets its id, and the id of its thread,
-//   0 to thread count - 1. A kernel keeps one scratchpad for each thread: the arrays that the
+//   0 to thread count - 1. A kernel keeps one context for each thread: the arrays that the
 //   thread reuses from one task to the next. No other thread reads it.
 //   A task that throws stops the run. The other threads end their current task and take no
 //   new one, and run_tasks throws the first exception again on the calling thread. When the
@@ -51,7 +51,7 @@
 //
 // WHAT A TASK MAY DO
 //   Two tasks may run at the same time, in any order. A task must write only to memory
-//   that no other task reads or writes: its own part of an array, or the scratchpad of its
+//   that no other task reads or writes: its own part of an array, or the context of its
 //   thread. The result of a kernel must not depend on the count of threads.
 
 // This function returns the count of processors of the process, or 0 when the system does not

@@ -372,7 +372,7 @@ The code, the tests and the documents use these words for a reduction, each with
 | Pass | One look at the nodes of a range, in ascending id. `iterations` counts the passes |
 | Window, stage | The star-mesh rule cuts the node ids into windows of consecutive ids. It runs its passes in two stages: inside each window, then over all the nodes |
 | Original neighbors, reduced neighbors | The neighbors of a node in the graph, and its neighbors once edges between its neighbors replace each marked node |
-| Scratchpad of a thread | The arrays that one thread reuses from one task to the next. No other thread reads them |
+| Context of a thread | The arrays that one thread reuses from one task to the next. No other thread reads them |
 
 The kernel builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric, and two nodes keep every route that no other route dominates: a route dominates another one when its weight is not above the other's in any metric. `Graph.reduce` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed: an edit of a graph drops the reduction that the graph reads.
 

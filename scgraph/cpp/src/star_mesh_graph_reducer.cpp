@@ -24,11 +24,11 @@ struct OriginalNeighbors {
     }
 };
 
-// StarMeshScratchpad holds the arrays that the passes of one thread reuse from one node to the
-// next. Each thread has its own. The threads write their scratchpads at the same time, so each
-// scratchpad starts on its own cache line of 64 bytes. A write of one thread then does not slow
+// StarMeshContext holds the arrays that the passes of one thread reuse from one node to the
+// next. Each thread has its own. The threads write their contexts at the same time, so each
+// context starts on its own cache line of 64 bytes. A write of one thread then does not slow
 // the threads next to it.
-struct alignas(64) StarMeshScratchpad {
+struct alignas(64) StarMeshContext {
     // These are the roots of the chains that the node at hand would join.
     std::vector<int32_t> chain_root_ids;
     // These are the neighbor ids that one update of a node merges before it keeps them.
@@ -95,7 +95,7 @@ OriginalNeighbors build_original_neighbors(const CsrGraph& rows, const Windows& 
 
 // StarMeshRule holds the marks of the star-mesh rule during its passes. The header explains the
 // rule. `thread_count` is the count of threads that run the passes inside windows: the rule keeps
-// one scratchpad for each of them.
+// one context for each of them.
 class StarMeshRule {
 public:
     StarMeshRule(const OriginalNeighbors& original_out_neighbors, const OriginalNeighbors& original_in_neighbors,
@@ -108,7 +108,7 @@ public:
           has_neighbor_outside_window_(is_reduced.size(), 0),
           chain_parent_ids_(is_reduced.size()),
           chain_node_counts_(is_reduced.size(), 1),
-          scratchpad_of_each_thread_(thread_count) {
+          context_of_each_thread_(thread_count) {
         for (size_t node_id = 0; node_id < is_reduced.size(); ++node_id) {
             chain_parent_ids_[node_id] = static_cast<int32_t>(node_id);
         }
@@ -119,7 +119,7 @@ public:
     // This function runs stage 1 of one window. The nodes with a neighbor outside the window
     // stay, and the passes run on its other nodes. `end_node_id` is the first node id after the
     // window. `thread_id` is the id of the thread that runs the window: the passes use its
-    // scratchpad.
+    // context.
     void run_passes_inside_window(int32_t first_node_id, int32_t end_node_id, int iterations, int thread_id) {
         const auto is_outside = [=](int32_t node_id) { return node_id < first_node_id || node_id >= end_node_id; };
         for (int32_t node_id = first_node_id; node_id < end_node_id; ++node_id) {
@@ -133,12 +133,12 @@ public:
                 (!out_neighbor_ids.empty() &&
                  (is_outside(out_neighbor_ids.front()) || is_outside(out_neighbor_ids.back())));
         }
-        run_passes(first_node_id, end_node_id, iterations, scratchpad_of_each_thread_[thread_id]);
+        run_passes(first_node_id, end_node_id, iterations, context_of_each_thread_[thread_id]);
     }
 
     // This function runs stage 2. The nodes with a neighbor outside their window get
     // has_changed_neighbors set, and the passes run over all the nodes. They run on the calling
-    // thread, which uses scratchpad 0: run_tasks gives the calling thread the id 0, and stage 2
+    // thread, which uses context 0: run_tasks gives the calling thread the id 0, and stage 2
     // runs after the other threads ended.
     void run_passes_over_all_nodes(int iterations) {
         for (size_t node_id = 0; node_id < is_reduced.size(); ++node_id) {
@@ -147,7 +147,7 @@ public:
                 has_changed_neighbors_[node_id] = 1;
             }
         }
-        run_passes(0, static_cast<int32_t>(is_reduced.size()), iterations, scratchpad_of_each_thread_[0]);
+        run_passes(0, static_cast<int32_t>(is_reduced.size()), iterations, context_of_each_thread_[0]);
     }
 
 private:
@@ -180,8 +180,8 @@ private:
 
     // This function runs the passes over the nodes with has_changed_neighbors set, from
     // `first_node_id` to `end_node_id`. `end_node_id` is the first node id after the range.
-    // `scratchpad` is the scratchpad of the thread that runs the passes.
-    void run_passes(int32_t first_node_id, int32_t end_node_id, int iterations, StarMeshScratchpad& scratchpad) {
+    // `context` is the context of the thread that runs the passes.
+    void run_passes(int32_t first_node_id, int32_t end_node_id, int iterations, StarMeshContext& context) {
         for (int pass_count = 0; pass_count != iterations; ++pass_count) {
             bool has_marked = false;
             for (int32_t node_id = first_node_id; node_id < end_node_id; ++node_id) {
@@ -190,8 +190,8 @@ private:
                 }
                 has_changed_neighbors_[node_id] = 0;
                 if (!has_neighbor_outside_window_[node_id] && has_no_more_missing_edges_than_edges(node_id) &&
-                    join_chain(node_id, scratchpad)) {
-                    mark(node_id, scratchpad);
+                    join_chain(node_id, context)) {
+                    mark(node_id, context);
                     has_marked = true;
                 }
             }
@@ -263,9 +263,9 @@ private:
 
     // This function joins the node to the chains of its marked neighbors in the graph, when the
     // chain that they make stays within the limit. It returns false, and changes nothing, when
-    // it does not. The scratchpad holds the chain roots during the call.
-    bool join_chain(int32_t node_id, StarMeshScratchpad& scratchpad) {
-        std::vector<int32_t>& root_ids = scratchpad.chain_root_ids;
+    // it does not. The context holds the chain roots during the call.
+    bool join_chain(int32_t node_id, StarMeshContext& context) {
+        std::vector<int32_t>& root_ids = context.chain_root_ids;
         root_ids.clear();
         int32_t node_count = 1;
         for (const OriginalNeighbors* original_neighbors : {&original_out_neighbors_, &original_in_neighbors_}) {
@@ -292,11 +292,11 @@ private:
     }
 
     // This function removes `marked_id` from a list of neighbor ids, adds the nodes of
-    // `added_ids`, and leaves out `own_id`, the node that owns the list. The scratchpad holds the
+    // `added_ids`, and leaves out `own_id`, the node that owns the list. The context holds the
     // merged ids during the call.
     static void replace_marked_node(std::vector<int32_t>& ids, int32_t marked_id, std::span<const int32_t> added_ids,
-                                    int32_t own_id, StarMeshScratchpad& scratchpad) {
-        std::vector<int32_t>& merged_ids = scratchpad.merged_neighbor_ids;
+                                    int32_t own_id, StarMeshContext& context) {
+        std::vector<int32_t>& merged_ids = context.merged_neighbor_ids;
         merged_ids.clear();
         std::set_union(ids.begin(), ids.end(), added_ids.begin(), added_ids.end(), std::back_inserter(merged_ids));
         ids.clear();
@@ -308,18 +308,18 @@ private:
     }
 
     // This function does step 4 of the header.
-    void mark(int32_t node_id, StarMeshScratchpad& scratchpad) {
+    void mark(int32_t node_id, StarMeshContext& context) {
         is_reduced[node_id] = 1;
         // A neighbor is never the node itself, so the neighbor ids of the node stay as they are
         // while the neighbor ids of its neighbors change
         const auto in_neighbor_ids = get_in_neighbor_ids(node_id);
         const auto out_neighbor_ids = get_out_neighbor_ids(node_id);
         for (const int32_t in_id : in_neighbor_ids) {
-            replace_marked_node(get_own_neighbors(in_id).out_neighbor_ids, node_id, out_neighbor_ids, in_id, scratchpad);
+            replace_marked_node(get_own_neighbors(in_id).out_neighbor_ids, node_id, out_neighbor_ids, in_id, context);
             has_changed_neighbors_[in_id] = 1;
         }
         for (const int32_t out_id : out_neighbor_ids) {
-            replace_marked_node(get_own_neighbors(out_id).in_neighbor_ids, node_id, in_neighbor_ids, out_id, scratchpad);
+            replace_marked_node(get_own_neighbors(out_id).in_neighbor_ids, node_id, in_neighbor_ids, out_id, context);
             has_changed_neighbors_[out_id] = 1;
         }
         reduced_neighbors_[node_id].reset();
@@ -332,7 +332,7 @@ private:
     std::vector<uint8_t> has_neighbor_outside_window_;
     std::vector<int32_t> chain_parent_ids_;
     std::vector<int32_t> chain_node_counts_;
-    std::vector<StarMeshScratchpad> scratchpad_of_each_thread_;
+    std::vector<StarMeshContext> context_of_each_thread_;
 };
 
 }  // namespace

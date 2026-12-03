@@ -17,7 +17,7 @@ int32_t find_member_id(std::span<const int32_t> member_node_ids, int32_t node_id
 
 void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
                                     const GraphReduction& reduction, std::span<const int32_t> node_member_ids,
-                                    int32_t chain_id, ChainSearchScratchpad& scratchpad,
+                                    int32_t chain_id, ChainSearchContext& context,
                                     std::vector<ContractedEdge>& contracted_edges) {
     const std::span<const uint8_t> node_is_reduced = reduction.node_is_reduced;
     const std::span<const int32_t> member_node_ids =
@@ -25,38 +25,38 @@ void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdg
     const std::span<const int32_t> entry_node_ids =
         get_nodes_of_chain(reduction.chain_first_entry_ids, reduction.entry_node_ids, chain_id);
     const std::span<const double> inverse_weights = inverse_edges.weights_of_metrics[0];
-    scratchpad.exit_node_ids.clear();
+    context.exit_node_ids.clear();
     for (const int32_t member_node_id : member_node_ids) {
         for (int32_t edge_id = edges.node_first_edge_ids[member_node_id];
              edge_id < edges.node_first_edge_ids[member_node_id + 1]; ++edge_id) {
             if (!node_is_reduced[edges.edge_destination_node_ids[edge_id]]) {
-                scratchpad.exit_node_ids.push_back(edges.edge_destination_node_ids[edge_id]);
+                context.exit_node_ids.push_back(edges.edge_destination_node_ids[edge_id]);
             }
         }
     }
-    std::sort(scratchpad.exit_node_ids.begin(), scratchpad.exit_node_ids.end());
-    scratchpad.exit_node_ids.erase(std::unique(scratchpad.exit_node_ids.begin(), scratchpad.exit_node_ids.end()),
-                             scratchpad.exit_node_ids.end());
+    std::sort(context.exit_node_ids.begin(), context.exit_node_ids.end());
+    context.exit_node_ids.erase(std::unique(context.exit_node_ids.begin(), context.exit_node_ids.end()),
+                             context.exit_node_ids.end());
 
     const auto is_farther = [](const std::pair<double, int32_t>& a, const std::pair<double, int32_t>& b) {
         return a > b;
     };
-    for (const int32_t exit_node_id : scratchpad.exit_node_ids) {
-        scratchpad.member_distances.assign(member_node_ids.size(), std::numeric_limits<double>::infinity());
-        scratchpad.member_last_hidden_node_ids.assign(member_node_ids.size(), -1);
-        scratchpad.entry_weights.assign(entry_node_ids.size(), std::numeric_limits<double>::infinity());
-        scratchpad.entry_first_hidden_node_ids.assign(entry_node_ids.size(), -1);
-        scratchpad.entry_last_hidden_node_ids.assign(entry_node_ids.size(), -1);
-        scratchpad.members_to_visit.clear();
+    for (const int32_t exit_node_id : context.exit_node_ids) {
+        context.member_distances.assign(member_node_ids.size(), std::numeric_limits<double>::infinity());
+        context.member_last_hidden_node_ids.assign(member_node_ids.size(), -1);
+        context.entry_weights.assign(entry_node_ids.size(), std::numeric_limits<double>::infinity());
+        context.entry_first_hidden_node_ids.assign(entry_node_ids.size(), -1);
+        context.entry_last_hidden_node_ids.assign(entry_node_ids.size(), -1);
+        context.members_to_visit.clear();
         // This function takes a shorter route to a member. It stores the distance and the last
         // hidden node of the route.
         const auto reach_member = [&](int32_t member_node_id, double distance, int32_t last_hidden_node_id) {
             const int32_t member_id = node_member_ids[member_node_id];
-            if (distance < scratchpad.member_distances[member_id]) {
-                scratchpad.member_distances[member_id] = distance;
-                scratchpad.member_last_hidden_node_ids[member_id] = last_hidden_node_id;
-                scratchpad.members_to_visit.emplace_back(distance, member_id);
-                std::push_heap(scratchpad.members_to_visit.begin(), scratchpad.members_to_visit.end(), is_farther);
+            if (distance < context.member_distances[member_id]) {
+                context.member_distances[member_id] = distance;
+                context.member_last_hidden_node_ids[member_id] = last_hidden_node_id;
+                context.members_to_visit.emplace_back(distance, member_id);
+                std::push_heap(context.members_to_visit.begin(), context.members_to_visit.end(), is_farther);
             }
         };
         for (int32_t edge_id = inverse_edges.node_first_edge_ids[exit_node_id];
@@ -67,15 +67,15 @@ void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdg
                 reach_member(member_node_id, inverse_weights[edge_id], member_node_id);
             }
         }
-        while (!scratchpad.members_to_visit.empty()) {
-            std::pop_heap(scratchpad.members_to_visit.begin(), scratchpad.members_to_visit.end(), is_farther);
-            const auto [distance, member_id] = scratchpad.members_to_visit.back();
-            scratchpad.members_to_visit.pop_back();
-            if (distance > scratchpad.member_distances[member_id]) {
+        while (!context.members_to_visit.empty()) {
+            std::pop_heap(context.members_to_visit.begin(), context.members_to_visit.end(), is_farther);
+            const auto [distance, member_id] = context.members_to_visit.back();
+            context.members_to_visit.pop_back();
+            if (distance > context.member_distances[member_id]) {
                 continue;
             }
             const int32_t member_node_id = member_node_ids[member_id];
-            const int32_t last_hidden_node_id = scratchpad.member_last_hidden_node_ids[member_id];
+            const int32_t last_hidden_node_id = context.member_last_hidden_node_ids[member_id];
             for (int32_t edge_id = inverse_edges.node_first_edge_ids[member_node_id];
                  edge_id < inverse_edges.node_first_edge_ids[member_node_id + 1]; ++edge_id) {
                 const int32_t origin_node_id = inverse_edges.edge_destination_node_ids[edge_id];
@@ -86,19 +86,19 @@ void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdg
                     const size_t entry_id =
                         std::lower_bound(entry_node_ids.begin(), entry_node_ids.end(), origin_node_id) -
                         entry_node_ids.begin();
-                    if (candidate < scratchpad.entry_weights[entry_id]) {
-                        scratchpad.entry_weights[entry_id] = candidate;
-                        scratchpad.entry_first_hidden_node_ids[entry_id] = member_node_id;
-                        scratchpad.entry_last_hidden_node_ids[entry_id] = last_hidden_node_id;
+                    if (candidate < context.entry_weights[entry_id]) {
+                        context.entry_weights[entry_id] = candidate;
+                        context.entry_first_hidden_node_ids[entry_id] = member_node_id;
+                        context.entry_last_hidden_node_ids[entry_id] = last_hidden_node_id;
                     }
                 }
             }
         }
         for (size_t entry_id = 0; entry_id < entry_node_ids.size(); ++entry_id) {
-            if (scratchpad.entry_weights[entry_id] != std::numeric_limits<double>::infinity()) {
+            if (context.entry_weights[entry_id] != std::numeric_limits<double>::infinity()) {
                 contracted_edges.push_back(
-                    {entry_node_ids[entry_id], exit_node_id, scratchpad.entry_first_hidden_node_ids[entry_id],
-                     scratchpad.entry_last_hidden_node_ids[entry_id], scratchpad.entry_weights[entry_id]});
+                    {entry_node_ids[entry_id], exit_node_id, context.entry_first_hidden_node_ids[entry_id],
+                     context.entry_last_hidden_node_ids[entry_id], context.entry_weights[entry_id]});
             }
         }
     }

@@ -766,11 +766,11 @@ void build_reduction_without_boundary_routes(const GraphEdgeArrays& edges, const
     reduction.chain_first_entry_ids = arrays.chain_first_entry_ids;
     reduction.entry_node_ids = arrays.entry_node_ids;
     const int thread_count = count_threads(chain_count);
-    std::vector<ChainSearchScratchpad> scratchpad_of_each_thread(thread_count);
+    std::vector<ChainSearchContext> context_of_each_thread(thread_count);
     std::vector<std::vector<ContractedEdge>> contracted_edges_of_threads(thread_count);
     run_tasks(chain_count, thread_count, [&](int64_t chain_id, int thread_id) {
         find_contracted_edges_of_chain(edges, inverse_edges, reduction, node_member_ids,
-                                       static_cast<int32_t>(chain_id), scratchpad_of_each_thread[thread_id],
+                                       static_cast<int32_t>(chain_id), context_of_each_thread[thread_id],
                                        contracted_edges_of_threads[thread_id]);
     });
     free_inverse_edges();
