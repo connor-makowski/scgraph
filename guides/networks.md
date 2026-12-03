@@ -123,7 +123,7 @@ GeoGraph.list_geograph_cache()
 - **The place.** The cache is in the cache directory of the platform, for example `~/.cache/scgraph/` on Linux.
   - `cache_dir="/path/to/cache"` gives another directory to one call.
   - The environment variable `SCGRAPH_CACHE_DIR` gives another directory to every call. A call with `cache_dir` uses the directory of its argument.
-- **Offline.** `SCGRAPH_OFFLINE=1` makes `local_files_only=True` the default of `load_geograph` and `build_geograph`. A call with `local_files_only` uses the value of its argument.
+- **Offline.** `SCGRAPH_OFFLINE=1` makes `local_files_only=True` the default of `load_geograph` and `build_geograph`. With `0`, an empty value or no variable, the default stays `False`. Another value, such as `true`, raises a `ValueError`. A call with `local_files_only` uses the value of its argument.
 - **Clearing.** The cache keeps the files of each network release until `GeoGraph.clear_geograph_cache()` removes them. This call keeps the other files of the directory. With `name`, and with `region` for a built network, it removes one network only.
 - **Windows.** The files of a network that is still loaded in the process cannot be deleted. `clear_geograph_cache` does not delete them, and a logging warning names them. A later clear removes them.
 
