@@ -8,7 +8,7 @@ marks the nodes to hide. Each reduction rule has its module, which explains it:
 | `reduction_rule` | Module | The nodes that it marks |
 |---|---|---|
 | `"star_triangle"`, the default | `scgraph/star_triangle_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
-| `"star_mesh"` | `scgraph/star_mesh_graph_reducer.py` | A node that needs no more new edges than it has: an edge that already joins two neighbors is not counted. Its chain stays short |
+| `"star_mesh"` | `scgraph/star_mesh_graph_reducer.py` | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge. The rule limits the node count of a chain |
 | `"pass_through"` | `scgraph/pass_through_graph_reducer.py` | A node that offers no choice: a shortest route that enters it has one way to leave it |
 
 This module holds what comes after the marks: the reduction that a graph reads, and
@@ -64,13 +64,43 @@ its nearest hidden node is 4, the edge from 4 to 1 has the nearest hidden node 5
 the edge from 5 to 1 has none. `reduced_graph[4]` is `{0: 2, 1: 7}`.
 `reduced_inverse_graph[5]` is `{0: 5, 1: 4}`.
 
-With the C++ extension, the reduction of a large graph by the star-mesh rule holds no
-boundary routes. A boundary route joins a reduced node to a boundary node of its chain,
-through reduced nodes only. A boundary node of a chain is a kept node with an edge to
-or from the chain. A search then finds the boundary routes of a reduced node inside its
-chain. The attributes above build the missing boundary routes at their first read
-(`scgraph/cpp/src/graph_reduction.hpp`). The pure-Python version stores the boundary
-routes of every reduced node.
+A reduction can leave out its boundary routes. It then holds much less memory, and three
+attributes cost more to read. The next paragraphs explain why.
+
+What is a boundary route? It joins a reduced node to a boundary node of its chain,
+through reduced nodes only. The row of a reduced node in `reduced_graph` holds its
+boundary routes. Example: `reduced_graph[4]` is `{0: 2, 1: 7}`. Node 4 reaches the
+boundary node 0 at a distance of 2. It reaches the boundary node 1 at a distance of 7,
+through node 5.
+
+Why does a reduction leave them out? A query reads the boundary routes of two nodes at
+most: its origin and its destination, when they are reduced. But a reduction that stores
+boundary routes stores them for every reduced node, and they are most of its edges. On a
+large graph, they are most of the memory of the reduction.
+
+How does a query work without them? It finds the boundary routes of its origin, and of
+its destination, with one search inside the chain of each. Example: a query from node 4
+searches chain 0 from node 4. The search reaches node 0 at a distance of 2, then node 5
+at 3, then node 1 at 7. These are the two routes of `reduced_graph[4]`.
+
+When does a reduction leave them out? The search inside a chain must stay short beside
+the search of the query. So the C++ extension leaves out the boundary routes only for
+the star-mesh rule, which keeps every chain small, and only on a large graph. The
+pure-Python version stores the boundary routes of every reduced node, because its
+searches read the rows as dictionaries.
+
+What does it change for the code that reads a graph?
+- The results of a query do not change.
+- `reduced_graph`, `reduced_inverse_graph` and their connections still show the boundary
+  routes of every reduced node, as in release 3.6. On a reduction without boundary
+  routes, their first read builds a second reduction that has them. The graph keeps this
+  second reduction until `reset_cache()`. A `CHGraph` or a `TNRGraph` built from the
+  graph does the same.
+- So a program that reads these attributes, or builds a hierarchy, loses the memory that
+  the reduction saved.
+
+`scgraph/cpp/src/graph_reduction.hpp` explains a reduction without boundary routes, and
+`scgraph/cpp/src/chain_searches.hpp` explains the searches inside a chain.
 
 HOW A RUN GOES
 

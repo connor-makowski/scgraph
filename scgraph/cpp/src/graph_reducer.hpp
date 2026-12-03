@@ -40,15 +40,19 @@ protected:
     CsrGraph reduced_graph;
     CsrGraph reduced_inverse_graph;
 
-    // A reduction can leave out its boundary routes (graph_reduction.hpp). A search then finds
-    // the routes of a reduced node inside its chain, when a query needs them
-    // (chain_searches.hpp):
+    // A reduction can leave out its boundary routes (graph_reduction.hpp). The boundary routes
+    // are most of the edges of a reduction, and a query reads the boundary routes of two nodes
+    // at most: its origin and its destination. So a reduction without them holds much less
+    // memory. A query then finds the boundary routes that it needs with a search inside a
+    // chain (chain_searches.hpp):
     // - search_boundary_routes gives the boundary routes of a reduced origin or destination;
     // - hidden_nodes gives the hidden nodes of an edge, with search_hidden_nodes.
-    // The readers that need the boundary routes of every reduced node get a reduction with them
-    // from get_or_build_reduction_with_boundary_routes: the reduced graphs in the form of
-    // release 3.6, their connections, and the hierarchies. The kernel then builds the boundary
-    // routes, and the graph keeps them in reduction_with_boundary_routes_ until reset_cache().
+    // Three readers need the boundary routes of every reduced node: the reduced graphs in the
+    // form of release 3.6, their connections, and the hierarchies. They call
+    // get_or_build_reduction_with_boundary_routes. Its first call makes the kernel build a
+    // second reduction, which has boundary routes. The graph keeps it in
+    // reduction_with_boundary_routes_ until reset_cache(). The graph then holds two
+    // reductions, so these readers lose the memory that the first reduction saved.
     // Example: edges 0->2 (1), 2->3 (2), 3->1 (4), with nodes 2 and 3 reduced. The reduction
     // holds the edge 0->1 of weight 7, whose nearest hidden node is 2. The search from node 2
     // to node 1 inside the chain returns the nodes between its two ends, here node 3.
