@@ -186,7 +186,7 @@
 //   - The search of a query finds the boundary routes that the missing rows would hold. So a
 //     query gives the same lengths with both forms.
 //   - The rows do not depend on the count of threads. A thread writes the routes of its
-//     chains to its own workspace. Step 3 orders the edges of a row by their kept node,
+//     chains to its own list of edges. Step 3 orders the edges of a row by their kept node,
 //     then by their weight, then by their nearest hidden node. An edge of the graph has no
 //     hidden node, so it comes first among equal weights. So the edge that stays between
 //     two nodes is always the same.

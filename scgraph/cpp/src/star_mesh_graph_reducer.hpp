@@ -35,18 +35,20 @@
 // HOW THE DATA IS STORED
 //   The rule reads the edges and not their weights. An edge from a node to itself does not
 //   count.
-//   - The neighbor lists hold the in-neighbors and the out-neighbors of every node in the
-//     graph, each once, in ascending id.
+//   - The original neighbors hold the in-neighbors and the out-neighbors of every node in the
+//     graph, before any mark, in ascending id. They hold each neighbor once.
 //   - A node gets its own in_neighbor_ids and out_neighbor_ids when one of its neighbors is
 //     marked. They hold its in-neighbors and its out-neighbors in the reduced graph: the graph
-//     where edges between its neighbors replace each marked node. Before that, the neighbor
-//     lists of the node give them. They hold kept nodes only, in ascending id.
+//     where edges between its neighbors replace each marked node. They hold kept nodes only, in
+//     ascending id. Before that, its original neighbors give them.
 //   - has_changed_neighbors is 1 for a node whose neighbors changed since the rule last looked
 //     at it. It is 1 for every node at the start, because the rule has not looked at any node
 //     yet.
 //   - A union-find stores the chains. Each marked node points to a marked node of its chain,
 //     its parent. The pointers end at the root of the chain: a node that points to itself,
 //     and that holds the node count of the chain.
+//   - Each thread has a scratchpad: the arrays that it reuses from one node to the next. It holds
+//     the roots of the chains that a node would join, and the neighbor ids that one update merges.
 //
 // HOW A RUN GOES
 //   A pass over a range of node ids looks at the nodes with has_changed_neighbors set, in
@@ -56,10 +58,10 @@
 //      node stays.
 //   3. missing = the count of the pairs (u, w), u in in_neighbor_ids, w in out_neighbor_ids,
 //      u != w, where w is not in the out_neighbor_ids of u. The count stops as soon as it is
-//      above `removed`. When a list has more than
+//      above `removed`. When in_neighbor_ids or out_neighbor_ids has more than
 //      STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES nodes, the rule does not read the
-//      lists of the neighbors: missing is then the count of all the pairs with u != w, as in
-//      the star-triangle rule.
+//      out_neighbor_ids of the in-neighbors: missing is then the count of all the pairs with
+//      u != w, as in the star-triangle rule.
 //   4. If missing <= removed, and the chain that the node would join stays within the
 //      limit, the node is marked. Each in-neighbor loses the node from its out_neighbor_ids
 //      and gets the out_neighbor_ids of the node. Each out-neighbor loses it from its
@@ -75,7 +77,7 @@
 //      Stage 1 does not look at such a node. The passes run inside each window, and the windows
 //      are the tasks of the threads (thread_tasks.hpp).
 //   Stage 2. The nodes with a neighbor outside their window get has_changed_neighbors set, and
-//      the passes run over all the nodes, on one thread.
+//      the passes run over all the nodes, on the calling thread, with its scratchpad.
 //   Example: five nodes in a line, 0-1-2-3-4, with edges both ways, and windows of 3 nodes
 //   in place of STAR_MESH_WINDOW_NODE_COUNT: {0, 1, 2} and {3, 4}. Nodes 2 and 3 have a
 //   neighbor outside their window.
@@ -96,7 +98,8 @@
 //     whose edges all stay inside its window. The neighbors of such a node, at any time,
 //     are nodes of the window: neighbors in the graph, or neighbors of marked nodes of the
 //     window. So a thread reads and writes the neighbor ids, the marks and the chains of the
-//     nodes of its window only, and the result of a window is the same in any order.
+//     nodes of its window only, and its own scratchpad. The result of a window is the same
+//     in any order.
 //   - The pure-Python version (star_mesh_graph_reducer.py) runs the same two stages, one
 //     window after the other, with the same tests in the same order. So both versions give
 //     the same marks.
@@ -113,9 +116,9 @@
 //     must stay much smaller than the reduced graph. On the networks of the benchmark, no
 //     search was slower with chains of 256 nodes than with no limit, and smaller chains
 //     slowed the searches of the smallest networks.
-//   - The counted neighbors. The count of the missing edges of a node reads the lists of its
-//     in-neighbors once for each out-neighbor, and a node with many neighbors rarely passes
-//     the test.
+//   - The counted neighbors. The count of the missing edges of a node reads the out_neighbor_ids
+//     of its in-neighbors once for each out-neighbor, and a node with many neighbors rarely
+//     passes the test.
 
 // STAR_MESH_MAX_CHAIN_NODE_COUNT is the largest node count of a chain.
 inline constexpr int32_t STAR_MESH_MAX_CHAIN_NODE_COUNT = 256;

@@ -87,9 +87,9 @@ struct ContractedEdge {
     double weight;
 };
 
-// ChainSearchBuffers holds the arrays that the searches of one chain reuse. Each thread has its
+// ChainSearchScratchpad holds the arrays that the searches of one chain reuse. Each thread has its
 // own.
-struct ChainSearchBuffers {
+struct ChainSearchScratchpad {
     std::vector<int32_t> exit_node_ids;
     // These two arrays have one value for each member of the chain at hand, by member id. They
     // hold its best distance to the exit node of the current search, and the last hidden node
@@ -130,10 +130,10 @@ int32_t find_member_id(std::span<const int32_t> member_node_ids, int32_t node_id
 // This function adds to `contracted_edges` the contracted edges of the chain `chain_id`: one
 // shortest route from each entry node to each exit node. `node_member_ids` gives the member id
 // of each reduced node. The reduction holds node_is_reduced, node_chain_ids and the four lists.
-// `buffers` holds the arrays that the searches reuse.
+// `scratchpad` holds the arrays that the searches reuse.
 void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
                                     const GraphReduction& reduction, std::span<const int32_t> node_member_ids,
-                                    int32_t chain_id, ChainSearchBuffers& buffers,
+                                    int32_t chain_id, ChainSearchScratchpad& scratchpad,
                                     std::vector<ContractedEdge>& contracted_edges);
 
 // This function returns the boundary routes of the reduced node `node_id`. It gives one shortest
