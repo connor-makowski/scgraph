@@ -298,7 +298,9 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     }
 
     // The searches read only the upward edges and original_graph. The preprocessing tables
-    // are freed, so that the hierarchy holds one copy of its edges.
+    // stay until the hierarchy is dropped, as in contraction_hierarchies.py. Freeing them
+    // here would leave pieces of free memory between the arrays of this hierarchy. The next
+    // hierarchy of the process would reuse these pieces, and its build would be slower.
     auto build_upward_graph = [this](const std::vector<std::unordered_map<int, double>>& source) {
         std::vector<int32_t> node_first_edge_ids;
         node_first_edge_ids.reserve(static_cast<size_t>(nodes_count) + 1);
@@ -319,16 +321,6 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     };
     forward_graph_ = build_upward_graph(contracting_graph);
     backward_graph_ = build_upward_graph(contracting_inverse_graph);
-
-    contracting_graph = {};
-    contracting_inverse_graph = {};
-    contracted = {};
-    witness_distances = {};
-    witness_visited = {};
-    witness_targets = {};
-    witness_target_ids = {};
-    witness_resolved = {};
-    shortcuts_cache_table = {};
 }
 
 int CHGraph::add_node(const std::unordered_map<int, double>& node_dict, bool symmetric) {
