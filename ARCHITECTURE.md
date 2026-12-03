@@ -347,7 +347,15 @@ flowchart TD
 
    A pass-through node passes the star-triangle test, and a node that passes the star-triangle test passes the star-mesh test. So `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest.
 2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node.
-3. **Build the reduction**: A boundary node is a kept node with an edge to or from a chain. The kernel `build_graph_reduction` adds one contracted edge for each pair of boundary nodes that a route through the chain joins. It also adds an edge from each node of the chain to the boundary nodes that it leads to. The result is a reduction: one object of flat arrays, which the graph then reads. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them. With the C++ extension, the reduction of a large graph by the star-mesh rule holds no boundary routes, the edges from a node of a chain to the boundary nodes that it leads to, so it holds less memory. A query then finds the boundary routes of a reduced origin or destination with a search inside its chain (`scgraph/cpp/src/chain_searches.hpp`).
+3. **Build the reduction**: The kernel `build_graph_reduction` computes two kinds of edges for each chain.
+   * **Contracted edges**: A boundary node of a chain is a kept node with an edge to or from the chain. The kernel adds one contracted edge between two boundary nodes when a route joins them through the chain. The weight of the edge is the length of the shortest such route.
+   * **Boundary routes**: A boundary route joins a reduced node of the chain to one of its boundary nodes, through reduced nodes only. A query that starts or ends at a reduced node needs them.
+
+   Example: the edges 0-4, 4-5 and 5-1 go both ways, with the weights 2, 3 and 4. Nodes 4 and 5 are reduced. They form one chain, and its boundary nodes are 0 and 1. The contracted edge from node 0 to node 1 has the weight 2 + 3 + 4 = 9. Node 4 has two boundary routes: one to node 0, of weight 2, and one to node 1, of weight 7.
+
+   The result is a reduction: one object that holds these edges in arrays. The graph then reads it. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them.
+
+   A reduction can leave out its boundary routes. They are most of its edges, so the reduction then holds less memory. A query finds the boundary routes that it needs with a search inside the chain (`scgraph/cpp/src/chain_searches.hpp`). With the C++ extension, `reduce()` builds a reduction without boundary routes for the star-mesh rule on a large graph.
 4. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph.
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.
