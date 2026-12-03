@@ -61,7 +61,7 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 | Class | File | Role |
 |---|---|---|
 | `Graph` | `graph.py` | A graph of node ids: the algorithms, `reduce()`, the decorator `@Graph.algorithm`, the shortest path trees |
-| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`star_triangle_graph_reducer.py`, `pass_through_graph_reducer.py`), reads the reduction that the kernel builds (`helpers/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
+| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`star_triangle_graph_reducer.py`, `star_mesh_graph_reducer.py`, `pass_through_graph_reducer.py`), reads the reduction that the kernel builds (`helpers/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
 | `GeoGraph`, `LazyGeoGraph` | `geograph.py`, `geograph_*.py`, `node_snapping.py` | A `Graph` (attribute `graph_object`) with a point for each node: snapping, loaders and savers, cache, network builds. It also holds the class of each edge (`edge_classes.py`) and the metrics (`metrics.py`), with one `Graph` for each metric (`get_graph_object`) |
 | `CHGraph`, `TNRGraph` | `contraction_hierarchies.py`, `transit_node_routing.py` | Hierarchies built once for fast queries (ARCHITECTURE.md §2, *Trees and Hierarchies*) |
 | `GridGraph` | `grid.py` | A 2D grid with obstacles, with 4 or 8 directions |
@@ -74,6 +74,7 @@ Each class has a C++ version in `scgraph/cpp/src/` when the extension is built, 
 Located in `scgraph/cpp/`, compiled via scikit-build-core + nanobind:
 - The pure Python implementations in the `.py` files serve as the fallback. `utils/compare_versions.py --backends cpp,python` measures both builds
 - Skip C++ build: `SCGRAPH_NO_BUILD=1`. Fail if it cannot be compiled: `SCGRAPH_REQUIRE_CPP=1`. Check the installed build: `scgraph.utils.has_cpp()`. A test run with `SCGRAPH_REQUIRE_PYTHON=1` fails if the extension is installed
+- A kernel shares its independent tasks between threads with `run_tasks` (`cpp/src/thread_tasks.hpp`). Its result must not depend on the count of threads
 - C++20 standard, compiled with `-O3 -DNDEBUG -fno-math-errno -fomit-frame-pointer` (`/O2 /DNDEBUG` with MSVC)
 - The C++ build is installed as a copy: after a change, run `uv sync --extra dev --reinstall-package scgraph` before a test run
 

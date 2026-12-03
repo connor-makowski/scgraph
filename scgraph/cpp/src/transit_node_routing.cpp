@@ -1,4 +1,5 @@
 #include "transit_node_routing.hpp"
+#include "thread_tasks.hpp"
 #include <queue>
 #include <algorithm>
 #include <limits>
@@ -35,8 +36,7 @@ TNRGraph::TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
         is_transit[tn] = true;
     }
 
-    unsigned int num_threads = std::thread::hardware_concurrency();
-    if (num_threads == 0) num_threads = 4;
+    const unsigned int num_threads = count_threads(nodes_count);
 
     std::vector<std::thread> threads;
     threads.reserve(num_threads);

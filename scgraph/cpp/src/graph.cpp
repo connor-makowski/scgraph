@@ -114,11 +114,15 @@ GraphResult Graph::run_query_with_reducer(
     // origins are replaced by the boundary nodes they reach (rows of
     // reduced_graph); reduced destinations are replaced below for every search.
     // One-sided searches keep a reduced origin: they only read reduced_graph.
+    // A reduction without the rows of the reduced nodes has no row to read: every
+    // search then starts from the boundary nodes, and a search inside the chain
+    // gives the row of a reduced origin or destination.
+    const bool has_rows_of_reduced_nodes = reduction_->has_rows_of_reduced_nodes();
     NodeIdVariant search_origin = origin_id;
     std::unordered_map<int, int> origin_map;
     auto origin_entries = get_node_entries(origin_id);
     bool any_reduced_origin = false;
-    if (bidirectional) {
+    if (bidirectional || !has_rows_of_reduced_nodes) {
         for (const auto& [oid, _] : origin_entries) {
             if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
                 any_reduced_origin = true;
@@ -131,7 +135,13 @@ GraphResult Graph::run_query_with_reducer(
         for (const auto& [oid, o_start] : origin_entries) {
             std::vector<std::pair<int, double>> exits;
             if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
-                exits = reduced_graph[oid].to_vector();
+                if (has_rows_of_reduced_nodes) {
+                    exits = reduced_graph[oid].to_vector();
+                } else {
+                    for (const ChainRoute& route : search_row_of_reduced_node(this->graph(), *reduction_, oid, false)) {
+                        exits.emplace_back(route.kept_node_id, route.weight);
+                    }
+                }
             } else {
                 exits.emplace_back(oid, 0.0);
             }
@@ -181,6 +191,15 @@ GraphResult Graph::run_query_with_reducer(
             if (boundary_dests.find(did) == boundary_dests.end() || d_exit < boundary_dests[did]) {
                 boundary_dests[did] = d_exit;
                 boundary_reconstruct[did] = {did, {}};
+            }
+        } else if (!has_rows_of_reduced_nodes) {
+            for (ChainRoute& route : search_row_of_reduced_node(this->graph(), *reduction_, did, true)) {
+                const double total_exit = d_exit + route.weight;
+                if (boundary_dests.find(route.kept_node_id) == boundary_dests.end() ||
+                    total_exit < boundary_dests[route.kept_node_id]) {
+                    boundary_dests[route.kept_node_id] = total_exit;
+                    boundary_reconstruct[route.kept_node_id] = {did, std::move(route.hidden_node_ids)};
+                }
             }
         } else {
             // Each edge of the row is a route from a boundary node. Of several edges from one
@@ -1506,6 +1525,22 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
                 if (length_only) {
                     res.path = {};
                 }
+                return res;
+            }
+            if (reduction_ && !reduction_->has_rows_of_reduced_nodes() && is_reduced[orig]) {
+                // The reduced graph has no row for this origin: its tree starts at the
+                // boundary nodes of its row, with the weights of its routes. The cache keeps
+                // this tree, so a later query from the same origin does not search the chain
+                // again. The start distance of the query is added to the length of each path.
+                if (cache[orig].predecessors.empty()) {
+                    std::unordered_map<int, double> tree_origin;
+                    for (const ChainRoute& route : search_row_of_reduced_node(this->graph(), *reduction_, orig, false)) {
+                        tree_origin[route.kept_node_id] = route.weight;
+                    }
+                    cache[orig] = shortest_path_tree(g, tree_origin);
+                }
+                GraphResult res = get_tree_path(cache[orig].origin_id, dest, cache[orig], length_only);
+                res.length += get_node_entries(origin_id).front().second;
                 return res;
             }
             if (cache[orig].predecessors.empty()) {

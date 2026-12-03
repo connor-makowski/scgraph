@@ -36,7 +36,7 @@ Subsets (--only) and the changes that need them:
                and the time to a reduced geograph (Load with Reduction)
                (loaders, file formats, graph construction, snapping index)
     reduce     reduce() to each reduced state: time and results (graph_reducer and
-               its two reduction rules)
+               its reduction rules)
     query      get_shortest_path per algorithm, and get_pareto_paths on us_freeway,
                in each state (graph.py, geograph.py queries, cpp/src/graph*,
                cpp/src/pareto_paths.hpp)
@@ -79,12 +79,13 @@ compare runs of the same --only and --networks. Reduction states are explicit:
 
     Not Reduced             no reduction (the loads pass reduce_iterations=0)
     Pass-Through (Full)     the reduction rule of the pass-through nodes
-    Star-Triangle (Full)  the star-triangle reduction rule
+    Star-Triangle (Full)    the star-triangle reduction rule
+    Star-Mesh (Full)        the star-mesh reduction rule
 
 "Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
 A state of n passes would be named "Pass-Through (n Pass)". A version without the
-parameter `reduction_rule` of reduce() has the first two states only, and gets no row
-for the third. No row depends on the version's reduction default:
+parameter `reduction_rule` of reduce() has the first two states only. A version gets no
+row for a reduction rule that it does not have. No row depends on the version's reduction default:
 "Load with Reduction" is the time of load_geograph with reduce_iterations=-1, then of
 reduce(lazy=False), which builds the reduction that the load asked for. A version without
 the parameter `lazy` builds it in the load. Both reduce with the default reduction rule of
@@ -187,6 +188,7 @@ REDUCTION_STATES = [
     ("Not Reduced", 0, None),
     ("Pass-Through (Full)", -1, "pass_through"),
     ("Star-Triangle (Full)", -1, "star_triangle"),
+    ("Star-Mesh (Full)", -1, "star_mesh"),
 ]
 # The frozen scenario of the Pareto paths (see the docstring): the network, the
 # metric "hours" (also created by the misc section), the width in degrees of the
@@ -322,6 +324,9 @@ def time_reduce(graph_object, iterations, reduction_rule):
             iterations=iterations,
             reduction_rule=reduction_rule,
         )[0]
+    except ValueError:
+        # The version has the parameter, and not this reduction rule
+        return None
     except TypeError:
         # A version without the parameter `reduction_rule` has the reduction rule of
         # the pass-through nodes only

@@ -8,6 +8,7 @@
 #include <memory>
 #include <functional>
 #include <span>
+#include "chain_searches.hpp"
 #include "graph_reduction.hpp"
 #include "graph_utils.hpp"
 
@@ -39,6 +40,21 @@ protected:
     CsrGraph reduced_graph;
     CsrGraph reduced_inverse_graph;
 
+    // A reduction can leave the rows of its reduced nodes empty (graph_reduction.hpp). A search
+    // then finds the routes of a reduced node inside its chain, when a query needs them
+    // (chain_searches.hpp):
+    // - search_row_of_reduced_node gives the row of a reduced origin or destination;
+    // - hidden_nodes gives the hidden nodes of an edge, with search_hidden_nodes.
+    // The readers of a row for every node get one from get_reduction_with_every_row: the
+    // reduced graphs in the form of release 3.6, their connections, and the hierarchies. The
+    // kernel then builds the rows of the reduced nodes, and the graph keeps them in
+    // reduction_with_every_row_ until reset_cache().
+    // Example: edges 0->2 (1), 2->3 (2), 3->1 (4), with nodes 2 and 3 reduced. The reduction
+    // holds the edge 0->1 of weight 7, whose nearest hidden node is 2. The search from node 2
+    // to node 1 inside the chain returns the nodes between its two ends, here node 3.
+    // hidden_nodes puts node 2 before them: the hidden nodes of the edge are 2, then 3.
+    mutable std::shared_ptr<GraphReduction> reduction_with_every_row_;
+
 public:
     virtual ~GraphReducer() = default;
 
@@ -57,13 +73,18 @@ public:
     // The hidden nodes of an edge of reduced_graph (of reduced_inverse_graph if `inverse`), in
     // the order of the route
     std::vector<int> hidden_nodes_of_edge(int32_t edge_id, bool inverse) const;
-    // The hidden nodes of the edge that find_reduced_edge() gives, or no node without this edge
+    // The hidden nodes of the edge that find_reduced_edge() gives, or no node without this edge.
+    // On a reduction without the rows of its reduced nodes, a search inside a chain gives them.
     std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse) const;
 
     // Getters for python bindings
     bool get_has_reduced_graph() const { return reduction_ != nullptr; }
-    const CsrGraph& get_reduced_graph_internal() const { return reduced_graph; }
-    const CsrGraph& get_reduced_inverse_graph_internal() const { return reduced_inverse_graph; }
+    // The reduction that the graph reads when it has a row for every node. Else a reduction
+    // with every row, which the kernel builds from the same marks at the first call, and
+    // which the graph keeps in reduction_with_every_row_.
+    const GraphReduction& get_reduction_with_every_row() const;
+    // reduced_graph (reduced_inverse_graph if `inverse`) with a row for every node
+    CsrGraph get_rows_of_every_node(bool inverse) const;
     std::span<const uint8_t> get_is_reduced_internal() const { return is_reduced; }
     std::span<const int32_t> get_reduced_node_chain_ids_internal() const { return reduced_node_chain_ids; }
     // The two reduced graphs as dictionaries, with the smallest weight for each kept node
@@ -78,20 +99,24 @@ public:
     std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
     std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
 
-    // The marks of the reduction rule `reduction_rule` ("star_triangle" or "pass_through"), one
-    // byte for each node: 1 for a node to reduce. The graph builds no reduction: GeoGraph builds
+    // The marks of the reduction rule `reduction_rule` ("star_triangle", "star_mesh" or
+    // "pass_through"), one byte for each node: 1 for a node to reduce. The graph builds no reduction: GeoGraph builds
     // one from the marks. The graph keeps its inverse graph, which build_reduction_from_marks
     // reads, until reset_cache().
     std::vector<uint8_t> mark_reduced_nodes(int iterations, const std::string& reduction_rule);
 
-    // The reduction of the weights of the graph, as its one metric, from the marks of a reduction
-    // rule: one byte for each node, 1 for a reduced node. The kernel reads the edges and the
-    // inverse edges that the graph holds, and frees the inverse edges when it has read them. The
-    // graph does not read the reduction: GeoGraph calls this method.
-    std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced);
+    // The reduction of the weights of the graph, as its one metric, from the marks of the
+    // reduction rule `reduction_rule`: one byte for each node, 1 for a reduced node. The kernel
+    // reads the edges and the inverse edges that the graph holds, and frees the inverse edges
+    // when it has read them. The reduction has no row for its reduced nodes for "star_mesh" on
+    // a large graph (graph_reduction.hpp; graph_reducer.cpp gives the size). The graph does not
+    // read the reduction: GeoGraph calls this method.
+    std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
+                                                               const std::string& reduction_rule = "star_triangle");
 
-    // Marks the nodes with the reduction rule `reduction_rule` ("star_triangle" or "pass_through"),
-    // builds a reduction for the weights of the graph as its one metric, and reads it
+    // Marks the nodes with the reduction rule `reduction_rule` ("star_triangle", "star_mesh" or
+    // "pass_through"), builds a reduction for the weights of the graph as its one metric, and
+    // reads it
     void reduce(int iterations = -1, const std::string& reduction_rule = "star_triangle");
 
     // Override reset_cache to clear reduction data

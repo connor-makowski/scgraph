@@ -165,7 +165,7 @@ class GeoGraphReduction:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide: `"star_triangle"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes both. Route lengths are the same with both, up to rounding in their last digits.
+            - What: The reduction rule that marks the nodes to hide: `"star_triangle"`, `"star_mesh"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes them. Route lengths are the same with each of them, up to rounding in their last digits.
             - Default: "star_triangle"
         - `lazy`:
             - Type: bool
@@ -302,8 +302,16 @@ class GeoGraphReduction:
                 # With one metric, the graph already holds the edges and their
                 # weights in the form that the kernel reads, so no copy is made
                 if not metric_records:
+                    # The reduction rule of the geograph decides whether the
+                    # reduction has a row for each reduced node (`Graph.reduce`),
+                    # so the same geograph always gets the same reduction
+                    reduction_rule_arguments = (
+                        ()
+                        if self._reduce_arguments is None
+                        else (self._reduce_arguments[1],)
+                    )
                     reduction = self.graph_object._build_reduction_from_marks(
-                        node_is_reduced
+                        node_is_reduced, *reduction_rule_arguments
                     )
                 else:
                     node_first_edge_ids, edge_destination_node_ids, lengths = (

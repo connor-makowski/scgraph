@@ -8,6 +8,8 @@ import pytest
 from scgraph import NegativeCycleError, PathNotFoundError
 from scgraph.graph import Graph as PyGraph
 
+from helpers import CppGraph, cpp_graph_reduction, needs_the_cpp_extension
+
 
 def run_network_test(geograph_name, geograph):
     g_large = geograph.graph_object
@@ -344,7 +346,13 @@ GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
     ("cpp", "dijkstra_negative"): [NEGATIVE_WEIGHT_GRAPH],
 }
 
-# Five nodes joined to each other, both ways: both reduction rules keep them all.
+# The graphs that the general test also checks with a reduction without the
+# rows of its reduced nodes, for each build. reduce() builds this form for the
+# star-mesh rule on a large graph, with the C++ extension only.
+GRAPHS_WITHOUT_ROWS_OF_REDUCED_NODES = {"cpp": CHECKED_GRAPHS}
+
+# Five nodes joined to each other, both ways: `star_triangle` and `pass_through`
+# keep them all.
 _FIVE_KEPT_NODES = [{v: 1 for v in range(5) if v != u} for u in range(5)]
 
 # Nodes 0 and 1 are reduced, and the cycle 0, 1, 0 has the length -2.
@@ -368,7 +376,7 @@ CYCLE_THROUGH_TWO_KEPT_NODES = [
 _ITERATIONS = [1, -1]
 
 # The reduction rules that mark the nodes that reduce() hides.
-_REDUCTION_RULES = ["star_triangle", "pass_through"]
+_REDUCTION_RULES = ["star_triangle", "star_mesh", "pass_through"]
 
 
 # reduce() stores, for the searches, links that stand for paths through reduced
@@ -376,11 +384,11 @@ _REDUCTION_RULES = ["star_triangle", "pass_through"]
 @pytest.mark.parametrize("iterations", _ITERATIONS)
 @_fail_instead_of_looping(seconds=20)
 def test_reduce_stores_only_paths_of_the_original_graph(
-    graph_class, iterations
+    build, graph_class, graph_reduction, iterations
 ):
-    for graph in CHECKED_GRAPHS:
-        g = graph_class(deepcopy(graph))
-        g.reduce(iterations)
+    for graph, g, _, _ in _list_reduced_graphs(
+        build, graph_class, graph_reduction, iterations, "dijkstra"
+    ):
         _assert_stored_paths_are_valid(graph, g)
 
 
@@ -489,6 +497,21 @@ def _list_reduced_graphs(
         g = graph_class(deepcopy(graph))
         g._reduce_with(reduction, metric_id)
         yield graph, g, "dijkstra", f"metric {metric_id} of two"
+    # A reduction without the rows of its reduced nodes: a search then finds
+    # the routes of a reduced node inside its chain
+    for graph in GRAPHS_WITHOUT_ROWS_OF_REDUCED_NODES.get(build, []):
+        g = graph_class(deepcopy(graph))
+        g._reduce_with(
+            graph_reduction.build_graph_reduction(
+                array("i", itertools.accumulate(map(len, graph), initial=0)),
+                array("i", itertools.chain.from_iterable(graph)),
+                [array("d", [w for row in graph for w in row.values()])],
+                bytes(g._mark_reduced_nodes(iterations, "star_mesh")),
+                with_rows_of_reduced_nodes=False,
+            ),
+            0,
+        )
+        yield graph, g, "dijkstra", "no row for the reduced nodes"
     # Dijkstra's algorithm does not accept a negative weight, so the shortest
     # lengths of these graphs come from bellman_ford
     for graph, reduction_rule in itertools.product(
@@ -541,6 +564,7 @@ def test_reduced_graph_matches_unreduced_graph(
                     (o, d),
                     ({o: 0.5}, {d: 0.25}),
                     (o, {d, (d + 1) % n}),
+                    ({o: 0.5, (o + 1) % n: 1.5}, d),
                 ):
                     case = (reduction_rule, graph, origin, destination)
                     if algorithm == "bmssp" and (
@@ -583,6 +607,48 @@ def test_reduced_graph_matches_unreduced_graph(
                     assert weight + offsets == pytest.approx(
                         expected["length"]
                     ), case
+
+
+# With the C++ extension, reduce() by the star-mesh rule leaves out the rows of
+# the reduced nodes on a large graph. The reduced graphs and their connections,
+# in the form of release 3.6, are then the ones of a reduction with every row
+# built from the same marks. In this graph, nodes 0 and 1 are reduced, and the
+# route from node 0 through node 1 to node 2 has an infinite weight: a search
+# inside the chain ignores it, and a reduction with every row holds it.
+@needs_the_cpp_extension
+def test_a_reduction_without_rows_shows_the_rows_of_a_reduction_with_every_row():
+    graph = [{0: 3, 1: 3}, {2: float("inf")}, {2: 3, 1: 2, 0: 1}]
+    edge_arrays = (
+        array("i", [0, 2, 3, 6]),
+        array("i", [0, 1, 2, 2, 1, 0]),
+        [array("d", [3, 3, float("inf"), 3, 2, 1])],
+    )
+    node_is_reduced = bytes([1, 1, 0])
+    attributes = [
+        "reduced_graph",
+        "reduced_inverse_graph",
+        "reduced_graph_connections",
+        "reduced_inverse_graph_connections",
+    ]
+    without_rows = CppGraph(deepcopy(graph))
+    without_rows._reduce_with(
+        cpp_graph_reduction.build_graph_reduction(
+            *edge_arrays, node_is_reduced, with_rows_of_reduced_nodes=False
+        ),
+        0,
+    )
+    with_every_row = CppGraph(deepcopy(graph))
+    with_every_row._reduce_with(
+        cpp_graph_reduction.build_graph_reduction(
+            *edge_arrays, node_is_reduced
+        ),
+        0,
+    )
+
+    assert not without_rows._reduction.has_rows_of_reduced_nodes
+    assert [getattr(without_rows, name) for name in attributes] == [
+        getattr(with_every_row, name) for name in attributes
+    ]
 
 
 # A search of reduce() on such a cycle would lower its distances without end.

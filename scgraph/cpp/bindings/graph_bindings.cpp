@@ -284,24 +284,35 @@ static nb::list reduced_rows_to_list(const CsrGraph& rows) {
 
 // reduced_graph_connections or reduced_inverse_graph_connections as a list: None or
 // {kept node: [hidden nodes]} per node. The edge to a kept node is the one with the smallest
-// weight (GraphReducer::find_reduced_edge), and it has an entry when it has a hidden node.
+// weight, the first one of two equal weights, and it has an entry when it has a hidden node.
+// The edges and their hidden nodes are read from the reduction with every row, so the
+// connections and the rows of reduced_graph always describe the same routes.
 // The keys of a dictionary are in ascending order, as in the pure-Python build.
 static nb::list reduced_connections(const Graph& graph, bool inverse) {
-    const CsrGraph& rows = inverse ? graph.get_reduced_inverse_graph_internal() : graph.get_reduced_graph_internal();
+    const CsrGraph rows = graph.get_rows_of_every_node(inverse);
+    const GraphReduction& reduction = graph.get_reduction_with_every_row();
+    const ReducedGraphArrays& arrays = inverse ? reduction.reduced_inverse_graph : reduction.reduced_graph;
     const auto node_first_edge_ids = rows.all_node_first_edge_ids();
     const auto edge_destination_node_ids = rows.all_edge_destination_node_ids();
+    const auto weights = rows.all_weights();
     nb::list res;
     for (int node_id = 0; node_id < rows.size(); ++node_id) {
         nb::dict d;
-        int previous_kept_node_id = -1;
-        for (int32_t edge_id = node_first_edge_ids[node_id]; edge_id < node_first_edge_ids[node_id + 1]; ++edge_id) {
+        const int32_t end_edge_id = node_first_edge_ids[node_id + 1];
+        for (int32_t edge_id = node_first_edge_ids[node_id]; edge_id < end_edge_id;) {
+            // The edges to one kept node follow each other in a row
             const int kept_node_id = edge_destination_node_ids[edge_id];
-            if (kept_node_id == previous_kept_node_id) {
-                continue;
+            int32_t best_edge_id = edge_id;
+            for (++edge_id; edge_id < end_edge_id && edge_destination_node_ids[edge_id] == kept_node_id; ++edge_id) {
+                if (weights[edge_id] < weights[best_edge_id]) {
+                    best_edge_id = edge_id;
+                }
             }
-            previous_kept_node_id = kept_node_id;
-            std::vector<int> hidden_node_ids =
-                graph.hidden_nodes_of_edge(graph.find_reduced_edge(node_id, kept_node_id, inverse), inverse);
+            std::vector<int> hidden_node_ids;
+            append_hidden_nodes(arrays, best_edge_id, hidden_node_ids);
+            if (inverse) {
+                std::reverse(hidden_node_ids.begin(), hidden_node_ids.end());
+            }
             if (!hidden_node_ids.empty()) {
                 d[nb::cast(kept_node_id)] = std::move(hidden_node_ids);
             }
@@ -372,6 +383,9 @@ NB_MODULE(cpp, m) {
         .def_ro("kept_node_count", &GraphReduction::kept_node_count)
         .def_ro("largest_finite_weights", &GraphReduction::largest_finite_weights)
         .def_ro("median_finite_weights", &GraphReduction::median_finite_weights)
+        .def_prop_ro("has_rows_of_reduced_nodes", &GraphReduction::has_rows_of_reduced_nodes,
+             "False when the rows of the reduced nodes are empty: a query then searches the chain of a reduced "
+             "origin or destination")
 #define SCGRAPH_REDUCTION_ARRAY(name, member) \
         .def_prop_ro(name, [](nb::handle self) { return view_reduction_array(nb::cast<const GraphReduction&>(self).member, self); })
         SCGRAPH_REDUCTION_ARRAY("node_is_reduced", node_is_reduced)
@@ -393,17 +407,20 @@ NB_MODULE(cpp, m) {
         });
 
     m.def("build_graph_reduction", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
-                                      std::vector<DoubleArray> weights_of_metrics, Uint8Array node_is_reduced) {
+                                      std::vector<DoubleArray> weights_of_metrics, Uint8Array node_is_reduced,
+                                      bool with_rows_of_reduced_nodes) {
         GraphEdgeArrays edges{as_span(node_first_edge_ids), as_span(edge_destination_node_ids), {}};
         for (const auto& weights : weights_of_metrics) edges.weights_of_metrics.push_back(as_span(weights));
         // The kernel reads the arrays only: other Python threads may run
         nb::gil_scoped_release release;
-        return build_graph_reduction(edges, as_span(node_is_reduced));
+        return build_graph_reduction(edges, as_span(node_is_reduced), with_rows_of_reduced_nodes);
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
-       nb::arg("node_is_reduced"),
+       nb::arg("node_is_reduced"), nb::arg("with_rows_of_reduced_nodes") = true,
        "The reduction of a graph for one metric or more, from its edges by origin, the weights of each metric by edge "
-       "id and one mark per node; explained in scgraph/cpp/src/graph_reduction.hpp, same result as "
-       "scgraph.helpers.graph_reduction.build_graph_reduction");
+       "id and one mark per node; explained in scgraph/cpp/src/graph_reduction.hpp, same search results as "
+       "scgraph.helpers.graph_reduction.build_graph_reduction. With with_rows_of_reduced_nodes false, the rows of the "
+       "reduced nodes stay empty when the reduction has one metric and no negative weight. The pure-Python kernel "
+       "has no such parameter: it builds every row");
 
     nb::exception<PathNotFoundException>(m, "PathNotFoundError", PyExc_RuntimeError);
     nb::exception<NegativeCycleException>(m, "NegativeCycleError", PyExc_RuntimeError);
@@ -470,31 +487,37 @@ NB_MODULE(cpp, m) {
         .def_prop_ro("inverse_graph", &Graph::get_inverse_graph,
              "Get the inverse of the graph: every edge reversed")
         .def_prop_ro("search_graph", [](const Graph& self) {
-            return self.get_has_reduced_graph() ? reduced_rows_to_list(self.get_reduced_graph_internal())
+            return self.get_has_reduced_graph() ? reduced_rows_to_list(self.get_rows_of_every_node(false))
                                                 : rows_to_list(self.edges());
-        }, "The graph searched by the algorithms: reduced_graph after reduce(), else graph")
+        }, "The graph searched by the algorithms: reduced_graph after reduce(), else graph. On a reduction without "
+           "the rows of its reduced nodes, the searches read the rows of the kept nodes, and this attribute gives "
+           "reduced_graph with every row")
         .def_prop_ro("search_inverse_graph", [](Graph& self) -> nb::object {
             if (self.get_has_reduced_graph()) {
-                return reduced_rows_to_list(self.get_reduced_inverse_graph_internal());
+                return reduced_rows_to_list(self.get_rows_of_every_node(true));
             }
             return nb::cast(self.get_inverse_graph());
-        }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else inverse_graph")
+        }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else "
+           "inverse_graph. On a reduction without the rows of its reduced nodes, the searches read the rows of the "
+           "kept nodes, and this attribute gives reduced_inverse_graph with every row")
         .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_triangle",
-             "Reduce the graph: hide the nodes that the reduction rule marks (\"star_triangle\" or \"pass_through\")")
+             "Reduce the graph: hide the nodes that the reduction rule marks (\"star_triangle\", \"star_mesh\" or "
+             "\"pass_through\")")
         .def("_mark_reduced_nodes", [](Graph& self, int iterations, const std::string& reduction_rule) {
             const std::vector<uint8_t> node_is_reduced = self.mark_reduced_nodes(iterations, reduction_rule);
             return nb::bytes(node_is_reduced.data(), node_is_reduced.size());
         }, nb::arg("iterations"), nb::arg("reduction_rule"),
              "The marks of the reduction rule, one byte for each node: 1 for a node to reduce. The graph builds no "
              "reduction. GeoGraph calls this method")
-        .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced) {
+        .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced, const std::string& reduction_rule) {
             if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("expected one mark per node");
             }
-            return self.build_reduction_from_marks(as_span(node_is_reduced));
-        }, nb::arg("node_is_reduced"),
-             "The reduction of the weights of the graph, as its one metric, from the marks of a reduction rule (one "
-             "byte for each node, 1 for a reduced node). The graph does not read it. GeoGraph calls this method")
+            return self.build_reduction_from_marks(as_span(node_is_reduced), reduction_rule);
+        }, nb::arg("node_is_reduced"), nb::arg("reduction_rule") = "star_triangle",
+             "The reduction of the weights of the graph, as its one metric, from the marks of the reduction rule "
+             "reduction_rule (one byte for each node, 1 for a reduced node). For \"star_mesh\" on a large graph, the "
+             "reduction has no row for its reduced nodes. The graph does not read it. GeoGraph calls this method")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
              "reduction that reduce() builds. The graph keeps the reduction alive. GeoGraph calls this method")
@@ -504,7 +527,7 @@ NB_MODULE(cpp, m) {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
             }
-            return reduced_rows_to_list(self.get_reduced_graph_internal());
+            return reduced_rows_to_list(self.get_rows_of_every_node(false));
         })
         .def_prop_ro("is_reduced", [](const Graph& self) -> std::optional<std::vector<bool>> {
             if (!self.get_has_reduced_graph()) {
@@ -544,7 +567,7 @@ NB_MODULE(cpp, m) {
             if (!self.get_has_reduced_graph()) {
                 return std::nullopt;
             }
-            return reduced_rows_to_list(self.get_reduced_inverse_graph_internal());
+            return reduced_rows_to_list(self.get_rows_of_every_node(true));
         })
         .def_prop_ro("reduced_inverse_graph_connections", [](const Graph& self) -> std::optional<nb::list> {
             if (!self.get_has_reduced_graph()) {

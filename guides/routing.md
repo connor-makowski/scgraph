@@ -185,9 +185,12 @@ A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` cho
 | `reduction_rule` | The nodes that it hides |
 |---|---|
 | `"star_triangle"`, the default | A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference |
+| `"star_mesh"` | A node that needs no more new edges than it has. An edge that already joins two neighbors is not counted |
 | `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. This is the reduction rule of release 3.6 |
 
-The default reduction rule usually hides more nodes. Route lengths are the same with both reduction rules, and without a reduction, up to rounding in their last digits. A reduced graph adds the weights of a route in another order. So compare two lengths with a tolerance, for example with `math.isclose`, and not with `==` or `>`.
+`"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. Use `"star_mesh"` on a large network that answers many queries: each search visits fewer nodes. After a load, call `geograph.reduce(reduction_rule="star_mesh")`. This call takes longer than with `"star_triangle"` on a small network and in pure Python. With the C++ extension, it runs on several threads ([Threads](#threads)).
+
+Route lengths are the same with every reduction rule, and without a reduction, up to rounding in their last digits. A reduced graph adds the weights of a route in another order. So compare two lengths with a tolerance, for example with `math.isclose`, and not with `==` or `>`.
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#4-graph-reduction) explains the reduction.
 
@@ -220,6 +223,8 @@ route = oceania_roads.get_shortest_path(
 
 A hierarchy belongs to one metric. `oceania_roads.graph_object` is the graph of the lengths. For another metric, build the hierarchy on `oceania_roads.get_graph_object(metric)`, and pass `metric` to `get_shortest_path`. When you create the same metric a second time, it gets a new graph: build its hierarchy again.
 
+With the C++ extension, the build of a `TNRGraph` runs on several threads ([Threads](#threads)).
+
 A hierarchy can be saved, and loaded again in place of a new preprocessing. A hierarchy with transit nodes (`algorithm_fn='tnr'`) is built and saved the same way:
 
 ```py
@@ -237,6 +242,12 @@ tnr = TNRGraph.load_from_tnrjson("oceania_roads.tnrjson")
 ```
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#trees-and-hierarchies) explains how a tree and a hierarchy answer a query.
+
+### Threads
+
+With the C++ extension, two calls use one thread for each processor that the process may use: `reduce(reduction_rule="star_mesh")` and the build of a `TNRGraph`. The result does not depend on the count of threads.
+
+Set the environment variable `SCGRAPH_MAX_THREADS` to a smaller count on a machine that you share, or in a container that limits the processor time. A value that is not a whole number of 1 or more raises a `ValueError`. The pure-Python build runs on one thread and does not read this variable.
 
 ## A* Heuristics
 

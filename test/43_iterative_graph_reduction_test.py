@@ -1,4 +1,6 @@
 import random
+from array import array
+from collections import Counter
 from copy import deepcopy
 
 import pytest
@@ -170,3 +172,96 @@ def test_star_triangle_reduces_a_node_that_adds_no_more_edges_than_it_removes(
     assert [
         node_id for node_id in range(7) if graph.is_reduced[node_id]
     ] == reduced_ids
+
+
+# The star-mesh reduction rule reduces a node when the missing edges between
+# its neighbors are not more than its own edges. Node 0 has edges both ways
+# with nodes 1, 2, 3 and 4, and the graph also has the edges 1-2 and 3-4, both
+# ways. Without node 0, 8 edges leave the graph. Its neighbors make 12 pairs,
+# and 4 of them have an edge, so 8 edges are missing: the star-mesh rule
+# reduces node 0. The star-triangle rule counts the 12 pairs, and keeps it.
+def test_star_mesh_counts_only_the_missing_edges_between_the_neighbors(
+    graph_class,
+):
+    graph = graph_class(
+        [
+            {1: 1, 2: 1, 3: 1, 4: 1},
+            {0: 1, 2: 1},
+            {0: 1, 1: 1},
+            {0: 1, 4: 1},
+            {0: 1, 3: 1},
+        ]
+    )
+
+    graph.reduce(1, reduction_rule="star_mesh")
+
+    assert graph.is_reduced[0] is True
+
+
+# A row of a graph can list one destination twice: the graph then has two
+# parallel edges. The star-mesh rule counts the neighbors of a node, so it
+# counts such a destination once. In the graph of the test above, the row of
+# node 0 lists node 1 twice.
+def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
+    graph_class,
+):
+    graph_with_a_repeat = graph_class._from_edge_arrays(
+        array("i", [0, 5, 7, 9, 11, 13]),
+        array("i", [1, 1, 2, 3, 4, 0, 2, 0, 1, 0, 4, 0, 3]),
+        array("d", [1.0] * 13),
+    )
+    graph = graph_class(
+        [
+            {1: 1, 2: 1, 3: 1, 4: 1},
+            {0: 1, 2: 1},
+            {0: 1, 1: 1},
+            {0: 1, 4: 1},
+            {0: 1, 3: 1},
+        ]
+    )
+
+    graph_with_a_repeat.reduce(reduction_rule="star_mesh")
+    graph.reduce(reduction_rule="star_mesh")
+
+    assert graph_with_a_repeat.is_reduced == graph.is_reduced
+
+
+# A chain is a group of reduced nodes joined by edges. The star-mesh rule keeps
+# a chain at 256 nodes: on a line of nodes with edges both ways, it reduces 256
+# nodes in a row, then keeps one node. The line has 9,000 nodes, so it crosses
+# windows of 4,096 node ids: the chains of two windows meet in stage 2, and the
+# limit holds there too.
+def test_star_mesh_keeps_a_chain_at_256_nodes(graph_class):
+    graph = graph_class(
+        [{v: 1 for v in (u - 1, u + 1) if 0 <= v < 9000} for u in range(9000)]
+    )
+
+    graph.reduce(reduction_rule="star_mesh")
+
+    chain_node_counts = Counter(graph.reduced_node_chain_ids)
+    del chain_node_counts[None]
+    assert max(chain_node_counts.values()) == 256
+
+
+# The reduction of a large graph by the star-mesh rule holds no row for the
+# reduced nodes: a query searches the chain of a reduced node. A line of
+# 262,144 nodes with edges both ways is such a graph, and nodes 100 and
+# 262,044 are reduced.
+@needs_the_cpp_extension
+def test_star_mesh_on_a_large_graph_searches_the_chains_of_the_reduced_nodes():
+    node_count = 1 << 18
+    graph = CppGraph(
+        [
+            {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
+            for u in range(node_count)
+        ]
+    )
+
+    graph.reduce(reduction_rule="star_mesh")
+    result = graph.dijkstra(100, node_count - 100)
+
+    # The private attribute shows that the test reaches a reduction without
+    # these rows
+    assert not graph._reduction.has_rows_of_reduced_nodes
+    assert result["length"] == node_count - 200
+    assert result["path"] == list(range(100, node_count - 99))
