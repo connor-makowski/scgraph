@@ -33,7 +33,7 @@
 //   may use. A container can also limit the processor time of a process without a processor
 //   set. The system does not report that limit, so such a container needs the variable too.
 //   With SCGRAPH_MAX_THREADS=1, run_tasks starts no thread.
-//   count_threads throws for a value that is not a whole number of 1 or more: a wrong
+//   count_threads throws for a value that is not a whole number of 1 or more. A wrong
 //   setting is an error, and no kernel guesses a count.
 //   Example: with 8 processors, 140 tasks run on 8 threads, 3 tasks on 3 threads, and 140
 //   tasks with SCGRAPH_MAX_THREADS=2 on 2 threads.
@@ -42,8 +42,8 @@
 //   The tasks have the ids 0 to task_count - 1. Each thread takes the next id that no
 //   thread took, runs its task, and goes on until no id is left. So a thread that gets a
 //   long task does not hold back the others. A task gets its id, and the id of its thread,
-//   0 to thread count - 1: a kernel keeps one workspace for each thread.
-//   A task that throws stops the run: the other threads end their current task and take no
+//   0 to thread count - 1. A kernel keeps one workspace for each thread.
+//   A task that throws stops the run. The other threads end their current task and take no
 //   new one, and run_tasks throws the first exception again on the calling thread. When the
 //   system cannot start a thread, the started threads take no new task, run_tasks joins
 //   them, and it throws the error of the system.
@@ -53,8 +53,9 @@
 //   that no other task reads or writes: its own part of an array, or the workspace of its
 //   thread. The result of a kernel must not depend on the count of threads.
 
-// The processors of the process, or 0 when the system does not know their count
-inline int64_t count_processors() {
+// This function returns the count of processors of the process, or 0 when the system does not
+// know their count.
+inline int64_t count_processors_of_process() {
 #ifdef __linux__
     // The call fails on a machine with more processors than a cpu_set_t holds
     cpu_set_t processors;
@@ -65,10 +66,10 @@ inline int64_t count_processors() {
     return std::thread::hardware_concurrency();
 }
 
-// The count of threads for `task_count` tasks. Throws std::invalid_argument when
-// SCGRAPH_MAX_THREADS is not a whole number of 1 or more.
+// This function returns the count of threads for `task_count` tasks. It throws
+// std::invalid_argument when SCGRAPH_MAX_THREADS is not a whole number of 1 or more.
 inline int count_threads(int64_t task_count) {
-    int64_t thread_count = count_processors();
+    int64_t thread_count = count_processors_of_process();
     if (const char* max_threads = std::getenv("SCGRAPH_MAX_THREADS")) {
         char* end = nullptr;
         const long long limit = std::strtoll(max_threads, &end, 10);
@@ -82,8 +83,8 @@ inline int count_threads(int64_t task_count) {
     return static_cast<int>(std::max<int64_t>(1, std::min(thread_count, task_count)));
 }
 
-// Runs task(task_id, thread_id) once for each task id from 0 to task_count - 1, on
-// `thread_count` threads: the count that count_threads gave for these tasks.
+// This function runs task(task_id, thread_id) once for each task id from 0 to task_count - 1, on
+// `thread_count` threads. `thread_count` is the count that count_threads gave for these tasks.
 template <typename Task>
 void run_tasks(int64_t task_count, int thread_count, Task&& task) {
     std::atomic<int64_t> next_task_id{0};
@@ -116,8 +117,8 @@ void run_tasks(int64_t task_count, int thread_count, Task&& task) {
             threads.emplace_back(run_thread, thread_id);
         }
     } catch (...) {
-        // The started threads are joined before the exception leaves: the destruction of a
-        // thread that still runs ends the process
+        // The function joins the started threads before the exception leaves. The destruction of
+        // a thread that still runs ends the process.
         next_task_id.store(task_count);
         join_threads();
         throw;

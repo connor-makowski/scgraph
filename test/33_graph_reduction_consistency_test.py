@@ -346,13 +346,15 @@ GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
     ("cpp", "dijkstra_negative"): [NEGATIVE_WEIGHT_GRAPH],
 }
 
-# The graphs that the general test also checks with a reduction without the
-# rows of its reduced nodes, for each build. reduce() builds this form for the
-# star-mesh rule on a large graph, with the C++ extension only.
-GRAPHS_WITHOUT_ROWS_OF_REDUCED_NODES = {"cpp": CHECKED_GRAPHS}
+# This table lists the graphs that the general test also checks with a reduction
+# without boundary routes, for each build. reduce() builds this form for the
+# star-mesh rule on a large graph, with the C++ extension only. A boundary route
+# joins a reduced node to a boundary node of its chain, through reduced nodes
+# only (scgraph/cpp/src/graph_reduction.hpp).
+GRAPHS_CHECKED_WITHOUT_BOUNDARY_ROUTES = {"cpp": CHECKED_GRAPHS}
 
-# Five nodes joined to each other, both ways: `star_triangle` and `pass_through`
-# keep them all.
+# In this graph, five nodes are joined to each other, both ways. `star_triangle`
+# and `pass_through` keep them all.
 _FIVE_KEPT_NODES = [{v: 1 for v in range(5) if v != u} for u in range(5)]
 
 # Nodes 0 and 1 are reduced, and the cycle 0, 1, 0 has the length -2.
@@ -497,9 +499,9 @@ def _list_reduced_graphs(
         g = graph_class(deepcopy(graph))
         g._reduce_with(reduction, metric_id)
         yield graph, g, "dijkstra", f"metric {metric_id} of two"
-    # A reduction without the rows of its reduced nodes: a search then finds
-    # the routes of a reduced node inside its chain
-    for graph in GRAPHS_WITHOUT_ROWS_OF_REDUCED_NODES.get(build, []):
+    # These cases use a reduction without boundary routes. A search then finds
+    # the boundary routes of a reduced node inside its chain.
+    for graph in GRAPHS_CHECKED_WITHOUT_BOUNDARY_ROUTES.get(build, []):
         g = graph_class(deepcopy(graph))
         g._reduce_with(
             graph_reduction.build_graph_reduction(
@@ -507,11 +509,11 @@ def _list_reduced_graphs(
                 array("i", itertools.chain.from_iterable(graph)),
                 [array("d", [w for row in graph for w in row.values()])],
                 bytes(g._mark_reduced_nodes(iterations, "star_mesh")),
-                with_rows_of_reduced_nodes=False,
+                may_leave_out_boundary_routes=True,
             ),
             0,
         )
-        yield graph, g, "dijkstra", "no row for the reduced nodes"
+        yield graph, g, "dijkstra", "no boundary routes"
     # Dijkstra's algorithm does not accept a negative weight, so the shortest
     # lengths of these graphs come from bellman_ford
     for graph, reduction_rule in itertools.product(
@@ -609,14 +611,15 @@ def test_reduced_graph_matches_unreduced_graph(
                     ), case
 
 
-# With the C++ extension, reduce() by the star-mesh rule leaves out the rows of
-# the reduced nodes on a large graph. The reduced graphs and their connections,
-# in the form of release 3.6, are then the ones of a reduction with every row
-# built from the same marks. In this graph, nodes 0 and 1 are reduced, and the
-# route from node 0 through node 1 to node 2 has an infinite weight: a search
-# inside the chain ignores it, and a reduction with every row holds it.
+# With the C++ extension, reduce() by the star-mesh rule leaves out the boundary
+# routes on a large graph. Then the reduced graphs and their connections, in the
+# form of release 3.6, come from a reduction with boundary routes. This
+# reduction is built from the same marks. In this graph, nodes 0 and 1 are
+# reduced, and the route from node 0 through node 1 to node 2 has an infinite
+# weight. A search inside the chain ignores it, and a reduction with boundary
+# routes holds it.
 @needs_the_cpp_extension
-def test_a_reduction_without_rows_shows_the_rows_of_a_reduction_with_every_row():
+def test_attributes_are_the_same_without_boundary_routes():
     graph = [{0: 3, 1: 3}, {2: float("inf")}, {2: 3, 1: 2, 0: 1}]
     edge_arrays = (
         array("i", [0, 2, 3, 6]),
@@ -630,24 +633,24 @@ def test_a_reduction_without_rows_shows_the_rows_of_a_reduction_with_every_row()
         "reduced_graph_connections",
         "reduced_inverse_graph_connections",
     ]
-    without_rows = CppGraph(deepcopy(graph))
-    without_rows._reduce_with(
+    without_boundary_routes = CppGraph(deepcopy(graph))
+    without_boundary_routes._reduce_with(
         cpp_graph_reduction.build_graph_reduction(
-            *edge_arrays, node_is_reduced, with_rows_of_reduced_nodes=False
+            *edge_arrays, node_is_reduced, may_leave_out_boundary_routes=True
         ),
         0,
     )
-    with_every_row = CppGraph(deepcopy(graph))
-    with_every_row._reduce_with(
+    with_boundary_routes = CppGraph(deepcopy(graph))
+    with_boundary_routes._reduce_with(
         cpp_graph_reduction.build_graph_reduction(
             *edge_arrays, node_is_reduced
         ),
         0,
     )
 
-    assert not without_rows._reduction.has_rows_of_reduced_nodes
-    assert [getattr(without_rows, name) for name in attributes] == [
-        getattr(with_every_row, name) for name in attributes
+    assert not without_boundary_routes._reduction.has_boundary_routes
+    assert [getattr(without_boundary_routes, name) for name in attributes] == [
+        getattr(with_boundary_routes, name) for name in attributes
     ]
 
 

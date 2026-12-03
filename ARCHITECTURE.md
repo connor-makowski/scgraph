@@ -347,7 +347,7 @@ flowchart TD
 
    A pass-through node passes the star-triangle test, and a node that passes the star-triangle test passes the star-mesh test. So `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest.
 2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node.
-3. **Build the reduction**: A boundary node is a kept node with an edge to or from a chain. The kernel `build_graph_reduction` adds one contracted edge for each pair of boundary nodes that a route through the chain joins. It also adds an edge from each node of the chain to the boundary nodes that it leads to. The result is a reduction: one object of flat arrays, which the graph then reads. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them. With the C++ extension, the reduction of a large graph by the star-mesh rule holds no row for its reduced nodes, so it holds less memory. A query then finds the edges of a reduced origin or destination with a search inside its chain (`scgraph/cpp/src/chain_searches.hpp`).
+3. **Build the reduction**: A boundary node is a kept node with an edge to or from a chain. The kernel `build_graph_reduction` adds one contracted edge for each pair of boundary nodes that a route through the chain joins. It also adds an edge from each node of the chain to the boundary nodes that it leads to. The result is a reduction: one object of flat arrays, which the graph then reads. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them. With the C++ extension, the reduction of a large graph by the star-mesh rule holds no boundary routes, the edges from a node of a chain to the boundary nodes that it leads to, so it holds less memory. A query then finds the boundary routes of a reduced origin or destination with a search inside its chain (`scgraph/cpp/src/chain_searches.hpp`).
 4. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph.
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.
@@ -356,6 +356,21 @@ flowchart TD
    * **Path expansion**: `@Graph.algorithm` replaces each contracted edge of the result by the nodes of its chain.
 
 `iterations=-1`, the default, repeats the passes until a pass marks no new node. `iterations=1` runs one pass.
+
+The code, the tests and the documents use these words for a reduction, each with one meaning:
+
+| Word | Meaning |
+|---|---|
+| Reduced node, kept node | A node that the reduction rule marked, and a node that it did not mark |
+| Chain | A group of reduced nodes joined by edges |
+| Member of a chain | One of the reduced nodes of the chain |
+| Boundary node of a chain | A kept node with an edge to or from the chain. An entry node has an edge into a member. An exit node has an edge from a member |
+| Contracted edge | An edge between two boundary nodes that stands for the shortest route between them through the chain |
+| Hidden nodes of an edge | The reduced nodes of the route that the edge stands for |
+| Boundary route | A route between a reduced node and a boundary node of its chain, through reduced nodes only. A reduction stores the boundary routes of every reduced node, or leaves them out |
+| Missing edge of a node | A pair of an in-neighbor and an out-neighbor of the node, two different nodes, with no edge between them yet |
+| Pass | One look at the nodes of a range, in ascending id. `iterations` counts the passes |
+| Window, stage | The star-mesh rule cuts the node ids into windows of consecutive ids. It runs its passes in two stages: inside each window, then over all the nodes |
 
 The kernel builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric, and two nodes keep every route that no other route dominates: a route dominates another one when its weight is not above the other's in any metric. `Graph.reduce` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed: an edit of a graph drops the reduction that the graph reads.
 

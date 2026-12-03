@@ -5,8 +5,10 @@
 #include "csr_graph.hpp"
 #include "graph_reduction.hpp"
 
-// The searches inside one chain of a reduction without the rows of its reduced nodes
-// (graph_reduction.hpp, A REDUCTION WITHOUT THE ROWS OF THE REDUCED NODES).
+// This unit holds the searches inside one chain of a reduction without boundary routes
+// (graph_reduction.hpp, A REDUCTION WITHOUT BOUNDARY ROUTES). A boundary route joins a reduced
+// node to a boundary node of its chain, through reduced nodes only. A boundary node is an entry
+// node or an exit node, defined below.
 //
 // WHAT IT ANSWERS
 //   A chain is a group of reduced nodes joined by edges. A member of a chain is one of its
@@ -15,8 +17,8 @@
 //   one chain only, and stops at kept nodes. The unit has three searches:
 //   - find_contracted_edges_of_chain, in the build: one shortest route from each entry node
 //     to each exit node of the chain.
-//   - search_row_of_reduced_node, in a query: the row of a reduced origin or destination,
-//     which the reduction does not hold.
+//   - search_boundary_routes, in a query: the boundary routes of a reduced origin or
+//     destination, which the reduction does not hold.
 //   - search_hidden_nodes, in a query: the hidden nodes of a route, to expand a path.
 //   Example, used in every part: the graph of graph_reduction.hpp, with the hours as its
 //   one metric. Nodes 0 and 1 are kept. Nodes 2, 3 and 4 are reduced.
@@ -48,12 +50,12 @@
 //   member 0 of chain 1.
 //
 // HOW EACH SEARCH GOES
-//   Each search is Dijkstra's algorithm on the members of the chain: it takes the open
-//   member with the smallest distance first.
+//   Each search is Dijkstra's algorithm on the members of the chain. It takes the member
+//   to visit with the smallest distance first.
 //   - find_contracted_edges_of_chain runs one search from each exit node, on the inverse
 //     edges. A search gives one contracted edge for each entry node that it reaches: the
 //     weight of the route, its first hidden node and its last hidden node.
-//   - search_row_of_reduced_node starts at the reduced node. For a row of reduced_graph, it
+//   - search_boundary_routes starts at the reduced node. For a row of reduced_graph, it
 //     follows the edges and gives one route to each kept node that it reaches. For a row of
 //     reduced_inverse_graph, it follows the edges backwards and gives one route from each
 //     entry node that it reaches, with its hidden nodes. It first collects the edges of the
@@ -63,78 +65,88 @@
 //   Example: the search of the build for chain 1 starts at the exit node 1. It reaches
 //   member 3 at 1 hour, then the entry node 0 at 2 hours: the contracted edge from node 0 to
 //   node 1 has 2 hours, and node 3 is its first and its last hidden node.
-//   search_row_of_reduced_node(3, inverse = false) gives one route, to node 1, of 1 hour.
-//   With inverse = true it gives one route, from node 0, of 1 hour, and no hidden node: the
-//   route is the edge from node 0 to node 3.
+//   search_boundary_routes(3, inverse = false) gives one route, to node 1, of 1 hour.
+//   With inverse = true it gives one route, from node 0, of 1 hour, and no hidden node,
+//   because the route is the edge from node 0 to node 3.
 //
 // WHY THE RESULT IS RIGHT
 //   - An edge of the graph never joins two chains. So a route whose inner nodes are all
 //     reduced stays in one chain, and a search inside the chain finds the shortest one.
-//   - The weights are not negative: the kernel builds a reduction without these rows only
-//     then. So a member that a search takes has its shortest distance.
-//   - An edge of infinite weight is closed, and no search follows it: a distance of
+//   - The weights are not negative, because the kernel builds a reduction without boundary
+//     routes only then. So a member that a search takes has its shortest distance.
+//   - An edge of infinite weight is closed, and no search follows it, because a distance of
 //     infinity never improves the distance of a member.
 
-// One contracted edge, as the searches of a chain find it: its two kept nodes, its weight, and
-// the first and the last hidden node of its route
+// Every function below needs a reduction for which has_boundary_routes() is false. Only such a
+// reduction holds the lists of its chains.
+
+// ContractedEdge holds one contracted edge, as the searches of a chain find it. It holds the two
+// kept nodes of the edge, its weight, and the first and the last hidden node of its route.
 struct ContractedEdge {
     int32_t origin_node_id, destination_node_id, first_hidden_node_id, last_hidden_node_id;
     double weight;
 };
 
-// What one thread needs to search a chain, and the contracted edges that it found
-struct ChainWorkspace {
+// ChainSearchBuffers holds the arrays that the searches of one chain reuse. Each thread has its
+// own.
+struct ChainSearchBuffers {
     std::vector<int32_t> exit_node_ids;
-    // For each member of the chain at hand, by member id: its best distance to the exit node
-    // of the current search, and the last hidden node of its route
+    // These two arrays have one value for each member of the chain at hand, by member id. They
+    // hold its best distance to the exit node of the current search, and the last hidden node
+    // of its route.
     std::vector<double> member_distances;
     std::vector<int32_t> member_last_hidden_node_ids;
-    // For each entry node of the chain at hand, by entry id: the weight of its contracted edge
-    // to the exit node of the current search, infinity before the search reaches it, with the
-    // first and the last hidden node of this edge. The entry id of an entry node is its place
-    // in the list of the entry nodes of the chain.
+    // These three arrays have one value for each entry node of the chain at hand, by entry id.
+    // They hold the weight of its contracted edge to the exit node of the current search
+    // (infinity before the search reaches it), and the first and the last hidden node of this
+    // edge. The entry id of an entry node is its place in the list of the entry nodes of the
+    // chain.
     std::vector<double> entry_weights;
     std::vector<int32_t> entry_first_hidden_node_ids, entry_last_hidden_node_ids;
-    std::vector<std::pair<double, int32_t>> open_members;
-    std::vector<ContractedEdge> contracted_edges;
+    std::vector<std::pair<double, int32_t>> members_to_visit;
 };
 
-// One route between a reduced node and a kept node, inside the chain of the reduced node: the
-// kept node, the weight of the route, and its hidden nodes in the order of the route
-struct ChainRoute {
+// BoundaryRoute holds one route between a reduced node and a kept node, inside the chain of the
+// reduced node. It has the kept node, the weight of the route, and its hidden nodes in the
+// order of the route.
+struct BoundaryRoute {
     int kept_node_id;
     double weight;
     std::vector<int> hidden_node_ids;
 };
 
-// The nodes of the chain `chain_id` in one list of a reduction: its members, with
-// chain_first_member_ids and member_node_ids, or its entry nodes, with chain_first_entry_ids
-// and entry_node_ids
+// This function returns the nodes of the chain `chain_id` in one list of a reduction. The list
+// holds the members, with chain_first_member_ids and member_node_ids, or the entry nodes, with
+// chain_first_entry_ids and entry_node_ids.
 inline std::span<const int32_t> get_nodes_of_chain(std::span<const int32_t> chain_first_ids,
                                                    std::span<const int32_t> node_ids, int32_t chain_id) {
     return node_ids.subspan(chain_first_ids[chain_id], chain_first_ids[chain_id + 1] - chain_first_ids[chain_id]);
 }
 
-// The member id of the member `node_id` of a chain, from the members of the chain
+// This function returns the member id of the member `node_id`. `member_node_ids` lists the
+// members of its chain.
 int32_t find_member_id(std::span<const int32_t> member_node_ids, int32_t node_id);
 
-// Adds to work.contracted_edges the contracted edges of the chain `chain_id`: one shortest
-// route from each entry node to each exit node. `node_member_ids` gives the member id of each
-// reduced node. The reduction holds node_is_reduced, node_chain_ids and the four lists.
+// This function adds to `contracted_edges` the contracted edges of the chain `chain_id`: one
+// shortest route from each entry node to each exit node. `node_member_ids` gives the member id
+// of each reduced node. The reduction holds node_is_reduced, node_chain_ids and the four lists.
+// `buffers` holds the arrays that the searches reuse.
 void find_contracted_edges_of_chain(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
                                     const GraphReduction& reduction, std::span<const int32_t> node_member_ids,
-                                    int32_t chain_id, ChainWorkspace& work);
+                                    int32_t chain_id, ChainSearchBuffers& buffers,
+                                    std::vector<ContractedEdge>& contracted_edges);
 
-// The row of the reduced node `node_id`: one shortest route to each kept node that the node
-// reaches through its chain, in ascending id of the kept nodes. If `inverse`, the row of
-// reduced_inverse_graph: one shortest route from each entry node that reaches the node, with
-// its hidden nodes. The routes of a row of reduced_graph hold no hidden node: no caller reads
-// them.
-std::vector<ChainRoute> search_row_of_reduced_node(const CsrGraph& edges, const GraphReduction& reduction,
+// This function returns the boundary routes of the reduced node `node_id`. It gives one shortest
+// route to each kept node that the node reaches through its chain, in ascending id of the kept
+// nodes. If `inverse` is true, it gives the boundary routes of reduced_inverse_graph: one
+// shortest route from each entry node that reaches the node, with its hidden nodes. The routes
+// of reduced_graph hold no hidden node, because no caller reads them.
+std::vector<BoundaryRoute> search_boundary_routes(const CsrGraph& edges, const GraphReduction& reduction,
                                                    int node_id, bool inverse);
 
-// The nodes between the two ends of a shortest route from `origin_node_id` to
-// `destination_node_id` whose inner nodes are all members of the chain `chain_id`. One end at
-// least is a member of the chain. It returns no node when no such route exists.
+// This function returns the nodes between the two ends of a shortest route from
+// `origin_node_id` to `destination_node_id`. The inner nodes of this route are all members of
+// the chain `chain_id`. One end at least is a member of the chain. The function returns no node
+// when no such route exists.
 std::vector<int> search_hidden_nodes(const CsrGraph& edges, const GraphReduction& reduction, int origin_node_id,
                                      int destination_node_id, int32_t chain_id);

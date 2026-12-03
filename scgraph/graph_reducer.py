@@ -65,9 +65,12 @@ the edge from 5 to 1 has none. `reduced_graph[4]` is `{0: 2, 1: 7}`.
 `reduced_inverse_graph[5]` is `{0: 5, 1: 4}`.
 
 With the C++ extension, the reduction of a large graph by the star-mesh rule holds no
-row for its reduced nodes. A search then finds the row of a reduced node inside its
-chain, and the attributes above build the missing rows at their first read
-(`scgraph/cpp/src/graph_reduction.hpp`). The pure-Python version stores every row.
+boundary routes. A boundary route joins a reduced node to a boundary node of its chain,
+through reduced nodes only. A boundary node of a chain is a kept node with an edge to
+or from the chain. A search then finds the boundary routes of a reduced node inside its
+chain. The attributes above build the missing boundary routes at their first read
+(`scgraph/cpp/src/graph_reduction.hpp`). The pure-Python version stores the boundary
+routes of every reduced node.
 
 HOW A RUN GOES
 
@@ -432,7 +435,7 @@ class GraphReducer:
         - `reduce()` raises `NegativeCycleError` when one of its searches meets a cycle of negative length, in both builds. The nodes of such a cycle are all hidden, or all hidden but one.
         - `reduce()` does not look for every cycle of negative length. A cycle through two kept nodes or more stays in the reduced graph, and `bellman_ford` raises `NegativeCycleError` on it, as before `reduce()`.
         - The other searches need weights that are not negative, with or without `reduce()`.
-        - With the C++ extension, the reduction of a large graph by `"star_mesh"` holds no row for its reduced nodes. The first read of `reduced_graph`, `reduced_inverse_graph` or of their connections then builds a second reduction with every row, and the graph keeps it until `reset_cache()`.
+        - With the C++ extension, the reduction of a large graph by `"star_mesh"` holds no boundary routes. The explanation at the top of this module describes this form. The first read of `reduced_graph`, `reduced_inverse_graph` or of their connections then builds a second reduction with boundary routes, and the graph keeps it until `reset_cache()`.
 
         Optional Arguments:
 
@@ -485,10 +488,10 @@ class GraphReducer:
         place. The graph does not read the reduction. `GeoGraph` calls this
         method.
 
-        Only the C++ build reads `reduction_rule`, the rule of the marks: its
-        reduction of a large graph by `"star_mesh"` holds no row for the
-        reduced nodes. The pure-Python version builds a row for every node,
-        because its searches read them.
+        Only the C++ build reads `reduction_rule`, the rule of the marks. Its
+        reduction of a large graph by `"star_mesh"` holds no boundary routes.
+        The pure-Python version builds the boundary routes of every reduced
+        node, because its searches read them.
         """
         self._ensure_inverse_graph()
         return build_graph_reduction_from_rows(

@@ -47,45 +47,47 @@ MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& re
     return mark_pass_through_nodes;
 }
 
-// The smallest node count of a graph whose star-mesh reduction leaves out the rows of its
-// reduced nodes. A query on such a reduction searches the chains of its two ends. On a large
-// graph, this search is short beside the search of the query, and the rows that the reduction
-// leaves out are most of its memory. On a small graph, a query reads a stored row faster than
-// it searches a chain.
-constexpr int MIN_NODE_COUNT_WITHOUT_ROWS_OF_REDUCED_NODES = 1 << 18;
+// STAR_MESH_MIN_NODE_COUNT_WITHOUT_BOUNDARY_ROUTES is the smallest node count of a graph whose
+// star-mesh reduction leaves out its boundary routes (graph_reduction.hpp). A query on such a
+// reduction searches the chains of its two ends. On a large graph, this search is short beside
+// the search of the query. The boundary routes that the reduction leaves out are most of its
+// memory. On a small graph, a query reads stored boundary routes faster than it searches a
+// chain.
+constexpr int STAR_MESH_MIN_NODE_COUNT_WITHOUT_BOUNDARY_ROUTES = 1 << 18;
 
-// Whether a reduction from the marks of `reduction_rule` gets a row for each reduced node, on a
-// graph of `node_count` nodes. It gets none for "star_mesh" on a large graph: the chains of
-// this rule are short, so a query can search them.
-bool should_build_rows_of_reduced_nodes(const std::string& reduction_rule, int node_count) {
-    return reduction_rule != "star_mesh" || node_count < MIN_NODE_COUNT_WITHOUT_ROWS_OF_REDUCED_NODES;
+// This function tells whether a reduction from the marks of `reduction_rule`, on a graph of
+// `node_count` nodes, can leave out its boundary routes. Only a reduction of "star_mesh" on a
+// large graph can. The chains of this rule are short, so a query can search them.
+bool can_leave_out_boundary_routes(const std::string& reduction_rule, int node_count) {
+    return reduction_rule == "star_mesh" &&
+           node_count >= STAR_MESH_MIN_NODE_COUNT_WITHOUT_BOUNDARY_ROUTES;
 }
 
 }  // namespace
 
-const GraphReduction& GraphReducer::get_reduction_with_every_row() const {
-    if (reduction_->has_rows_of_reduced_nodes()) {
+const GraphReduction& GraphReducer::get_or_build_reduction_with_boundary_routes() const {
+    if (reduction_->has_boundary_routes()) {
         return *reduction_;
     }
-    if (!reduction_with_every_row_) {
+    if (!reduction_with_boundary_routes_) {
         const CsrGraph& rows = this->graph();
-        reduction_with_every_row_ = build_graph_reduction(
+        reduction_with_boundary_routes_ = build_graph_reduction(
             GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}},
             is_reduced);
     }
-    return *reduction_with_every_row_;
+    return *reduction_with_boundary_routes_;
 }
 
-CsrGraph GraphReducer::get_rows_of_every_node(bool inverse) const {
-    if (reduction_->has_rows_of_reduced_nodes()) {
+CsrGraph GraphReducer::get_or_build_reduced_graph_with_boundary_routes(bool inverse) const {
+    if (reduction_->has_boundary_routes()) {
         return inverse ? reduced_inverse_graph : reduced_graph;
     }
-    get_reduction_with_every_row();
+    get_or_build_reduction_with_boundary_routes();
     const ReducedGraphArrays& arrays =
-        inverse ? reduction_with_every_row_->reduced_inverse_graph : reduction_with_every_row_->reduced_graph;
-    return CsrGraph(reduction_with_every_row_, arrays.node_first_edge_ids.data(),
+        inverse ? reduction_with_boundary_routes_->reduced_inverse_graph : reduction_with_boundary_routes_->reduced_graph;
+    return CsrGraph(reduction_with_boundary_routes_, arrays.node_first_edge_ids.data(),
                     arrays.edge_destination_node_ids.data(), arrays.weights_of_metrics[0].data(),
-                    reduction_with_every_row_->node_count,
+                    reduction_with_boundary_routes_->node_count,
                     static_cast<int64_t>(arrays.edge_destination_node_ids.size()));
 }
 
@@ -96,7 +98,7 @@ void GraphReducer::reset_cache() {
     inverse_graph.clear();
     inverse_graph_computed = false;
     reduction_.reset();
-    reduction_with_every_row_.reset();
+    reduction_with_boundary_routes_.reset();
     reduction_metric_id_ = 0;
     is_reduced = {};
     reduced_node_chain_ids = {};
@@ -159,7 +161,7 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::sp
             inverse_graph.clear();
             inverse_graph_computed = false;
         },
-        should_build_rows_of_reduced_nodes(reduction_rule, this->graph().size()));
+        can_leave_out_boundary_routes(reduction_rule, this->graph().size()));
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {
@@ -218,11 +220,11 @@ std::vector<int> GraphReducer::hidden_nodes_of_edge(int32_t edge_id, bool invers
 }
 
 std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool inverse) const {
-    if (reduction_->has_rows_of_reduced_nodes()) {
+    if (reduction_->has_boundary_routes()) {
         const int32_t edge_id = find_reduced_edge(node_id, kept_node_id, inverse);
         return edge_id == -1 ? std::vector<int>() : hidden_nodes_of_edge(edge_id, inverse);
     }
-    // Without the rows of the reduced nodes, a search inside the chain finds the route again
+    // Without boundary routes, a search inside the chain finds the route again
     const CsrGraph& edges = this->graph();
     if (is_reduced[node_id]) {
         const int32_t chain_id = reduced_node_chain_ids[node_id];
@@ -238,7 +240,8 @@ std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool 
     if (nearest_hidden_node_id == -1) {
         return {};
     }
-    // The nearest hidden node of the edge, and the rest of the route on its other side
+    // The hidden nodes are the nearest hidden node of the edge, and the rest of the route on its
+    // other side.
     const int32_t chain_id = reduced_node_chain_ids[nearest_hidden_node_id];
     std::vector<int> hidden_node_ids =
         inverse ? search_hidden_nodes(edges, *reduction_, kept_node_id, nearest_hidden_node_id, chain_id)
@@ -248,11 +251,11 @@ std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool 
 }
 
 std::vector<std::unordered_map<int, double>> GraphReducer::get_reduced_graph() const {
-    return rows_to_dictionaries(get_rows_of_every_node(false));
+    return rows_to_dictionaries(get_or_build_reduced_graph_with_boundary_routes(false));
 }
 
 std::vector<std::unordered_map<int, double>> GraphReducer::get_reduced_inverse_graph() const {
-    return rows_to_dictionaries(get_rows_of_every_node(true));
+    return rows_to_dictionaries(get_or_build_reduced_graph_with_boundary_routes(true));
 }
 
 bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::optional<NodeIdVariant>& destination_id) const {

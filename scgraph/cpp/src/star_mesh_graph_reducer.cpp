@@ -10,8 +10,9 @@
 
 namespace {
 
-// The neighbors of every node along one graph, each once, in ascending id, without the node itself:
-// the neighbors of node v are node_ids[first_ids[v]] to node_ids[first_ids[v + 1] - 1].
+// NeighborLists holds the neighbors of every node along one graph, each once, in ascending id,
+// without the node itself. The neighbors of node v are node_ids[first_ids[v]] to
+// node_ids[first_ids[v + 1] - 1].
 struct NeighborLists {
     std::vector<int32_t> first_ids;
     std::vector<int32_t> node_ids;
@@ -22,28 +23,32 @@ struct NeighborLists {
     }
 };
 
-// The windows of consecutive node ids
+// Windows gives the windows of consecutive node ids.
 struct Windows {
     int32_t node_count;
 
-    int64_t count() const { return (static_cast<int64_t>(node_count) + WINDOW_NODE_COUNT - 1) / WINDOW_NODE_COUNT; }
-    int32_t first_node_id(int64_t window_id) const { return static_cast<int32_t>(window_id * WINDOW_NODE_COUNT); }
-    // The first node id after the window
+    int64_t count() const {
+        return (static_cast<int64_t>(node_count) + STAR_MESH_WINDOW_NODE_COUNT - 1) / STAR_MESH_WINDOW_NODE_COUNT;
+    }
+    int32_t first_node_id(int64_t window_id) const {
+        return static_cast<int32_t>(window_id * STAR_MESH_WINDOW_NODE_COUNT);
+    }
+    // This function returns the first node id after the window.
     int32_t end_node_id(int64_t window_id) const {
-        return static_cast<int32_t>(std::min<int64_t>(node_count, (window_id + 1) * WINDOW_NODE_COUNT));
+        return static_cast<int32_t>(std::min<int64_t>(node_count, (window_id + 1) * STAR_MESH_WINDOW_NODE_COUNT));
     }
 };
 
-// The neighbor lists of a graph. The rows of a graph are in any order, and a row can hold the
-// node itself or one destination twice. So the threads copy each row, sort it and remove its
-// repeats, one window for each task. The lists are then shorter than the rows, and one thread
-// moves them next to each other.
+// This function builds the neighbor lists of a graph. The rows of a graph are in any order, and a
+// row can hold the node itself or one destination twice. So the threads copy each row, sort it
+// and remove its repeats, one window for each task. The lists are then shorter than the rows,
+// and one thread moves them next to each other.
 NeighborLists build_neighbor_lists(const CsrGraph& rows, const Windows& windows, int thread_count) {
     const int32_t node_count = rows.size();
     const auto node_first_edge_ids = rows.all_node_first_edge_ids();
     const auto edge_destination_node_ids = rows.all_edge_destination_node_ids();
     NeighborLists lists{std::vector<int32_t>(node_count + 1, 0), std::vector<int32_t>(edge_destination_node_ids.size())};
-    // The count of the neighbors of each node, which the threads write
+    // This array holds the count of the neighbors of each node. The threads write it.
     std::vector<int32_t> neighbor_counts(node_count);
     run_tasks(windows.count(), thread_count, [&](int64_t window_id, int) {
         for (int32_t node_id = windows.first_node_id(window_id); node_id < windows.end_node_id(window_id); ++node_id) {
@@ -73,16 +78,17 @@ NeighborLists build_neighbor_lists(const CsrGraph& rows, const Windows& windows,
     return lists;
 }
 
-// The marks of the star-mesh rule while its passes run (see the header)
+// StarMeshRule holds the marks of the star-mesh rule during its passes. The header explains the
+// rule.
 class StarMeshRule {
 public:
     StarMeshRule(const NeighborLists& out_lists, const NeighborLists& in_lists)
         : is_reduced(out_lists.first_ids.size() - 1, 0),
           out_lists_(out_lists),
           in_lists_(in_lists),
-          sets_(is_reduced.size()),
-          is_dirty_(is_reduced.size(), 1),
-          is_border_(is_reduced.size(), 0),
+          reduced_neighbors_(is_reduced.size()),
+          has_changed_neighbors_(is_reduced.size(), 1),
+          has_neighbor_outside_window_(is_reduced.size(), 0),
           chain_parent_ids_(is_reduced.size()),
           chain_node_counts_(is_reduced.size(), 1) {
         for (size_t node_id = 0; node_id < is_reduced.size(); ++node_id) {
@@ -92,66 +98,76 @@ public:
 
     std::vector<uint8_t> is_reduced;
 
-    // Stage 1 of one window: its border nodes stay, and the passes run on its other nodes.
-    // `end_node_id` is the first node id after the window.
+    // This function runs stage 1 of one window. The nodes with a neighbor outside the window
+    // stay, and the passes run on its other nodes. `end_node_id` is the first node id after the
+    // window.
     void run_passes_inside_window(int32_t first_node_id, int32_t end_node_id, int iterations) {
         const auto is_outside = [=](int32_t node_id) { return node_id < first_node_id || node_id >= end_node_id; };
         for (int32_t node_id = first_node_id; node_id < end_node_id; ++node_id) {
-            const auto ins = in_lists_.of(node_id);
-            const auto outs = out_lists_.of(node_id);
+            const auto in_neighbor_ids = in_lists_.of(node_id);
+            const auto out_neighbor_ids = out_lists_.of(node_id);
             // The lists are sorted, so a neighbor outside the window is at one of their ends
-            is_border_[node_id] = (!ins.empty() && (is_outside(ins.front()) || is_outside(ins.back()))) ||
-                                  (!outs.empty() && (is_outside(outs.front()) || is_outside(outs.back())));
+            has_neighbor_outside_window_[node_id] =
+                (!in_neighbor_ids.empty() &&
+                 (is_outside(in_neighbor_ids.front()) || is_outside(in_neighbor_ids.back()))) ||
+                (!out_neighbor_ids.empty() &&
+                 (is_outside(out_neighbor_ids.front()) || is_outside(out_neighbor_ids.back())));
         }
         run_passes(first_node_id, end_node_id, iterations);
     }
 
-    // Stage 2: the border nodes become dirty, and the passes run over all the nodes
+    // This function runs stage 2. The nodes with a neighbor outside their window get
+    // has_changed_neighbors set, and the passes run over all the nodes.
     void run_passes_over_all_nodes(int iterations) {
         for (size_t node_id = 0; node_id < is_reduced.size(); ++node_id) {
-            if (is_border_[node_id]) {
-                is_border_[node_id] = 0;
-                is_dirty_[node_id] = 1;
+            if (has_neighbor_outside_window_[node_id]) {
+                has_neighbor_outside_window_[node_id] = 0;
+                has_changed_neighbors_[node_id] = 1;
             }
         }
         run_passes(0, static_cast<int32_t>(is_reduced.size()), iterations);
     }
 
 private:
-    // The in_ids and the out_ids of a node, once a neighbor of the node was marked
-    struct NodeSets {
-        std::vector<int32_t> in_ids, out_ids;
+    // ReducedNeighbors holds the in-neighbors and the out-neighbors of a node in the reduced
+    // graph. A node gets it once a neighbor of the node was marked.
+    struct ReducedNeighbors {
+        std::vector<int32_t> in_neighbor_ids, out_neighbor_ids;
     };
 
-    std::span<const int32_t> in_ids(int32_t node_id) const {
-        return sets_[node_id] ? std::span<const int32_t>(sets_[node_id]->in_ids) : in_lists_.of(node_id);
+    std::span<const int32_t> get_in_neighbor_ids(int32_t node_id) const {
+        return reduced_neighbors_[node_id] ? std::span<const int32_t>(reduced_neighbors_[node_id]->in_neighbor_ids)
+                                           : in_lists_.of(node_id);
     }
 
-    std::span<const int32_t> out_ids(int32_t node_id) const {
-        return sets_[node_id] ? std::span<const int32_t>(sets_[node_id]->out_ids) : out_lists_.of(node_id);
+    std::span<const int32_t> get_out_neighbor_ids(int32_t node_id) const {
+        return reduced_neighbors_[node_id] ? std::span<const int32_t>(reduced_neighbors_[node_id]->out_neighbor_ids)
+                                           : out_lists_.of(node_id);
     }
 
-    NodeSets& get_own_sets(int32_t node_id) {
-        if (!sets_[node_id]) {
-            const auto ins = in_lists_.of(node_id);
-            const auto outs = out_lists_.of(node_id);
-            sets_[node_id] = std::make_unique<NodeSets>(
-                NodeSets{std::vector<int32_t>(ins.begin(), ins.end()), std::vector<int32_t>(outs.begin(), outs.end())});
+    ReducedNeighbors& get_own_neighbors(int32_t node_id) {
+        if (!reduced_neighbors_[node_id]) {
+            const auto in_neighbor_ids = in_lists_.of(node_id);
+            const auto out_neighbor_ids = out_lists_.of(node_id);
+            reduced_neighbors_[node_id] = std::make_unique<ReducedNeighbors>(
+                ReducedNeighbors{std::vector<int32_t>(in_neighbor_ids.begin(), in_neighbor_ids.end()),
+                                 std::vector<int32_t>(out_neighbor_ids.begin(), out_neighbor_ids.end())});
         }
-        return *sets_[node_id];
+        return *reduced_neighbors_[node_id];
     }
 
-    // The passes over the dirty nodes from `first_node_id` to `end_node_id`, the first node id
-    // after the range
+    // This function runs the passes over the nodes with has_changed_neighbors set, from
+    // `first_node_id` to `end_node_id`. `end_node_id` is the first node id after the range.
     void run_passes(int32_t first_node_id, int32_t end_node_id, int iterations) {
         for (int pass_count = 0; pass_count != iterations; ++pass_count) {
             bool has_marked = false;
             for (int32_t node_id = first_node_id; node_id < end_node_id; ++node_id) {
-                if (!is_dirty_[node_id]) {
+                if (!has_changed_neighbors_[node_id]) {
                     continue;
                 }
-                is_dirty_[node_id] = 0;
-                if (!is_border_[node_id] && has_few_missing_edges(node_id) && join_chain(node_id)) {
+                has_changed_neighbors_[node_id] = 0;
+                if (!has_neighbor_outside_window_[node_id] && has_no_more_missing_edges_than_edges(node_id) &&
+                    join_chain(node_id)) {
                     mark(node_id);
                     has_marked = true;
                 }
@@ -162,24 +178,24 @@ private:
         }
     }
 
-    // Steps 2 and 3 of the header: whether the missing edges between the neighbors of the
-    // node are not more than its edges
-    bool has_few_missing_edges(int32_t node_id) const {
-        const auto ins = in_ids(node_id);
-        const auto outs = out_ids(node_id);
-        const int64_t in_count = static_cast<int64_t>(ins.size());
-        const int64_t out_count = static_cast<int64_t>(outs.size());
+    // This function does steps 2 and 3 of the header. It returns true when the missing edges
+    // between the neighbors of the node are not more than its edges.
+    bool has_no_more_missing_edges_than_edges(int32_t node_id) const {
+        const auto in_neighbor_ids = get_in_neighbor_ids(node_id);
+        const auto out_neighbor_ids = get_out_neighbor_ids(node_id);
+        const int64_t in_count = static_cast<int64_t>(in_neighbor_ids.size());
+        const int64_t out_count = static_cast<int64_t>(out_neighbor_ids.size());
         const int64_t removed = in_count + out_count;
         if (removed == 0) {
             return false;
         }
-        // The pairs of a node with itself are not edges: the nodes in both sets
+        // The pairs of a node with itself are not edges. They come from the nodes in both lists.
         if (in_count * out_count <= removed + std::min(in_count, out_count)) {
             int64_t both_count = 0;
-            for (size_t i = 0, j = 0; i < ins.size() && j < outs.size();) {
-                if (ins[i] < outs[j]) {
+            for (size_t i = 0, j = 0; i < in_neighbor_ids.size() && j < out_neighbor_ids.size();) {
+                if (in_neighbor_ids[i] < out_neighbor_ids[j]) {
                     ++i;
-                } else if (outs[j] < ins[i]) {
+                } else if (out_neighbor_ids[j] < in_neighbor_ids[i]) {
                     ++j;
                 } else {
                     ++both_count, ++i, ++j;
@@ -189,15 +205,17 @@ private:
                 return true;
             }
         }
-        if (in_count > MAX_COUNTED_NEIGHBOR_COUNT || out_count > MAX_COUNTED_NEIGHBOR_COUNT) {
+        if (in_count > STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES ||
+            out_count > STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES) {
             return false;
         }
         int64_t missing = 0;
-        for (const int32_t in_id : ins) {
-            const auto out_ids_of_in_id = out_ids(in_id);
-            for (const int32_t out_id : outs) {
+        for (const int32_t in_id : in_neighbor_ids) {
+            const auto out_neighbor_ids_of_in_id = get_out_neighbor_ids(in_id);
+            for (const int32_t out_id : out_neighbor_ids) {
                 if (out_id != in_id &&
-                    !std::binary_search(out_ids_of_in_id.begin(), out_ids_of_in_id.end(), out_id) &&
+                    !std::binary_search(out_neighbor_ids_of_in_id.begin(), out_neighbor_ids_of_in_id.end(),
+                                        out_id) &&
                     ++missing > removed) {
                     return false;
                 }
@@ -219,8 +237,9 @@ private:
         return root_id;
     }
 
-    // Joins the node to the chains of its marked neighbors in the graph, when the chain that
-    // they make stays within the limit. Returns false, and changes nothing, when it does not.
+    // This function joins the node to the chains of its marked neighbors in the graph, when the
+    // chain that they make stays within the limit. It returns false, and changes nothing, when
+    // it does not.
     bool join_chain(int32_t node_id) {
         thread_local std::vector<int32_t> root_ids;
         root_ids.clear();
@@ -235,7 +254,7 @@ private:
                     continue;
                 }
                 node_count += chain_node_counts_[root_id];
-                if (node_count > MAX_CHAIN_NODE_COUNT) {
+                if (node_count > STAR_MESH_MAX_CHAIN_NODE_COUNT) {
                     return false;
                 }
                 root_ids.push_back(root_id);
@@ -248,8 +267,8 @@ private:
         return true;
     }
 
-    // Removes `marked_id` from a set, adds the nodes of `added_ids`, and leaves out `own_id`,
-    // the node of the set
+    // This function removes `marked_id` from a list of neighbor ids, adds the nodes of
+    // `added_ids`, and leaves out `own_id`, the node that owns the list.
     static void replace_marked_node(std::vector<int32_t>& ids, int32_t marked_id, std::span<const int32_t> added_ids,
                                int32_t own_id) {
         thread_local std::vector<int32_t> merged_ids;
@@ -263,29 +282,29 @@ private:
         }
     }
 
-    // Step 4 of the header
+    // This function does step 4 of the header.
     void mark(int32_t node_id) {
         is_reduced[node_id] = 1;
-        // A neighbor is never the node itself, so the sets of the node stay as they are
-        // while the sets of its neighbors change
-        const auto ins = in_ids(node_id);
-        const auto outs = out_ids(node_id);
-        for (const int32_t in_id : ins) {
-            replace_marked_node(get_own_sets(in_id).out_ids, node_id, outs, in_id);
-            is_dirty_[in_id] = 1;
+        // A neighbor is never the node itself, so the neighbor ids of the node stay as they are
+        // while the neighbor ids of its neighbors change
+        const auto in_neighbor_ids = get_in_neighbor_ids(node_id);
+        const auto out_neighbor_ids = get_out_neighbor_ids(node_id);
+        for (const int32_t in_id : in_neighbor_ids) {
+            replace_marked_node(get_own_neighbors(in_id).out_neighbor_ids, node_id, out_neighbor_ids, in_id);
+            has_changed_neighbors_[in_id] = 1;
         }
-        for (const int32_t out_id : outs) {
-            replace_marked_node(get_own_sets(out_id).in_ids, node_id, ins, out_id);
-            is_dirty_[out_id] = 1;
+        for (const int32_t out_id : out_neighbor_ids) {
+            replace_marked_node(get_own_neighbors(out_id).in_neighbor_ids, node_id, in_neighbor_ids, out_id);
+            has_changed_neighbors_[out_id] = 1;
         }
-        sets_[node_id].reset();
+        reduced_neighbors_[node_id].reset();
     }
 
     const NeighborLists& out_lists_;
     const NeighborLists& in_lists_;
-    std::vector<std::unique_ptr<NodeSets>> sets_;
-    std::vector<uint8_t> is_dirty_;
-    std::vector<uint8_t> is_border_;
+    std::vector<std::unique_ptr<ReducedNeighbors>> reduced_neighbors_;
+    std::vector<uint8_t> has_changed_neighbors_;
+    std::vector<uint8_t> has_neighbor_outside_window_;
     std::vector<int32_t> chain_parent_ids_;
     std::vector<int32_t> chain_node_counts_;
 };
