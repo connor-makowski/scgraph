@@ -11,7 +11,7 @@
 // weights of the graph as its one metric.
 //
 // WHAT IT ANSWERS
-//   A reduction rule marks some nodes of a graph (passes_of_reduction_rule.hpp). A marked node
+//   A reduction rule marks some nodes of a graph (node_marking.hpp). A marked node
 //   is a "reduced" node, and the other nodes are "kept" nodes. A "route" joins a node to a kept
 //   node, and every node between its two ends is reduced. A route has one weight for each
 //   metric: the sum of the weights of its edges. A route "dominates" another route between the same two
@@ -150,7 +150,7 @@
 //   these routes with one search inside the chain. With
 //   `may_omit_routes_to_the_boundary` true, the kernel builds the rows of the kept nodes only.
 //   The reduction then holds less memory, and its build takes less time. The passes of the
-//   reduction rules limit the size of the chains for this purpose (passes_of_reduction_rule.hpp).
+//   reduction rules limit the size of the chains for this purpose (node_marking.hpp).
 //   The kernel builds this form for one metric with no negative weight. For another reduction it
 //   builds the routes to the boundary of every reduced node. has_routes_to_the_boundary() says
 //   which form a reduction has.

@@ -20,6 +20,8 @@ The [README](README.md), the guides of [`guides/`](guides/) and the [API Documen
 
 **Words of a route.**
 
+* **route**: a way through the network between two nodes or two query points, with its weights. A query answers with one route, and `get_pareto_paths` with several.
+* **path**: the list of the node ids of a route, in the order of travel. `coordinate_path` is the list of its points. The names of release 3.6 also say "path" for the route (`get_shortest_path`, `get_pareto_paths`), because "shortest path" is the usual name of the problem.
 * **query point**: the origin or the destination of a query.
 * **off-graph leg**: the straight line between a query point and the node that it snaps to.
 * **total**: the total of a metric along a route is the sum of the weights of its edges and of its two off-graph legs.
@@ -348,13 +350,13 @@ The code, the tests and the documents use these words for a reduction, each with
 
 `graph.reduce(iterations=-1, *, reduction_rule="star_mesh", max_node_count_of_chain=256)` reduces a `Graph` in memory:
 
-1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. Each reduction rule gives a test of one node, in its module, with examples. The passes run this test on the nodes and mark the nodes that pass it, in two stages (`scgraph/passes_of_reduction_rule.py`).
+1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. Each reduction rule gives a test of one node, with examples. `scgraph/helpers/reduction_rules.py` holds the three tests. The passes run this test on the nodes and mark the nodes that pass it, in two stages (`scgraph/helpers/node_marking.py`).
 
-   | `reduction_rule` | The nodes that it hides | Module of its test |
+   | `reduction_rule` | The nodes that it hides | Its test |
    |---|---|---|
-   | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge | `scgraph/star_mesh_graph_reducer.py` |
-   | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. A node with edges both ways to three other nodes is reduced: its star of edges becomes a triangle between its neighbors. A node with four is kept | `scgraph/star_triangle_graph_reducer.py` |
-   | `"pass_through"` | A pass-through node. Release 3.6 hid these nodes, in another order | `scgraph/pass_through_graph_reducer.py` |
+   | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge | `has_no_more_missing_edges_than_edges` |
+   | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. A node with edges both ways to three other nodes is reduced: its star of edges becomes a triangle between its neighbors. A node with four is kept | `has_no_more_new_edges_than_edges` |
+   | `"pass_through"` | A pass-through node. Release 3.6 hid these nodes, in another order | `is_pass_through_node` |
 
    A pass-through node passes the star-triangle test, and a node that passes the star-triangle test passes the star-mesh test. So `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest.
 2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node. Each reduction rule keeps a node whose mark would make a chain of more than `max_node_count_of_chain` nodes. A union-find counts the nodes of each chain while the reduction rule marks the nodes (`scgraph/cpp/src/node_counts_of_chains.hpp`).

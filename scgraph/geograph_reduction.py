@@ -102,7 +102,7 @@ from array import array
 from collections.abc import Sequence
 from operator import is_
 
-from scgraph.graph_reducer import _find_can_reduce_node_function
+from scgraph.graph_reducer import _check_reduce_arguments
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
@@ -190,8 +190,7 @@ class GeoGraphReduction:
         - `ValueError`: An argument is wrong (see `Graph.reduce`). A length is negative and the geograph has other metrics, unless `lazy=True`
         """
         # This call raises the errors of `Graph.reduce` for a wrong argument.
-        # Its result is not used here.
-        _find_can_reduce_node_function(
+        _check_reduce_arguments(
             iterations, reduction_rule, max_node_count_of_chain
         )
         reduce_arguments = (

@@ -3,16 +3,17 @@
 WHAT IT ANSWERS
 
 `reduce()` builds a smaller graph that gives the same shortest lengths. A reduction rule
-marks the nodes to hide. Each reduction rule has its module, which explains it:
+marks the nodes to hide. Each reduction rule gives a test of one node.
+`scgraph/helpers/reduction_rules.py` holds the three tests:
 
-| `reduction_rule` | Module of its test | The nodes that it marks |
+| `reduction_rule` | Its test | The nodes that it marks |
 |---|---|---|
-| `"star_mesh"`, the default | `scgraph/star_mesh_graph_reducer.py` | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge |
-| `"star_triangle"` | `scgraph/star_triangle_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
-| `"pass_through"` | `scgraph/pass_through_graph_reducer.py` | A node that offers no choice: a shortest route that enters it has one way to leave it |
+| `"star_mesh"`, the default | `has_no_more_missing_edges_than_edges` | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge |
+| `"star_triangle"` | `has_no_more_new_edges_than_edges` | A node whose neighbors can be joined by no more edges than the node has |
+| `"pass_through"` | `is_pass_through_node` | A node that offers no choice: a shortest route that enters it has one way to leave it |
 
-Each rule gives a test of one node, and `scgraph/passes_of_reduction_rule.py`
-runs the passes that mark the nodes with this test.
+`scgraph/helpers/node_marking.py` runs the passes that mark the
+nodes with the test of the rule.
 
 This module holds what comes after the marks: the reduction that a graph reads, and
 the queries. After `reduce()`, the decorator `algorithm` answers each query on the
@@ -87,7 +88,7 @@ HOW A RUN GOES
 1. The reduction rule marks the nodes, in passes. With `iterations=-1`, the default,
    the passes go on until one marks no new node. The passes run in two stages, and
    `iterations=1` runs one pass of each stage
-   (`scgraph/cpp/src/passes_of_reduction_rule.hpp`). The
+   (`scgraph/cpp/src/node_marking.hpp`). The
    reduction rule keeps a node whose mark would make a chain of more than
    `max_node_count_of_chain` nodes (`scgraph/helpers/node_counts_of_chains.py`).
 2. The kernel builds the reduction: it numbers the chains, then runs one search from
@@ -143,12 +144,6 @@ from itertools import islice
 from operator import sub
 from typing import TYPE_CHECKING
 
-from scgraph.star_mesh_graph_reducer import (
-    has_no_more_missing_edges_than_edges,
-)
-from scgraph.star_triangle_graph_reducer import (
-    has_no_more_new_edges_than_edges,
-)
 from scgraph.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
 from scgraph.graph_utils import (
     check_node_input,
@@ -164,8 +159,12 @@ from scgraph.helpers.graph_reduction import (
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
-from scgraph.pass_through_graph_reducer import is_pass_through_node
-from scgraph.passes_of_reduction_rule import mark_nodes_to_reduce
+from scgraph.helpers.node_marking import mark_reduced_nodes
+from scgraph.helpers.reduction_rules import (
+    has_no_more_missing_edges_than_edges,
+    has_no_more_new_edges_than_edges,
+    is_pass_through_node,
+)
 
 if TYPE_CHECKING:  # annotations only
     from scgraph.contraction_hierarchies import CHGraph
@@ -179,12 +178,10 @@ _CAN_REDUCE_NODE_OF_REDUCTION_RULE = {
 }
 
 
-def _find_can_reduce_node_function(
+def _check_reduce_arguments(
     iterations: int, reduction_rule: str, max_node_count_of_chain: int | None
-) -> Callable:
-    # Return the test of the reduction rule `reduction_rule`, which tells
-    # whether a node can be reduced. Raise the errors of the arguments of
-    # `reduce()`.
+) -> None:
+    # Raise the errors of the arguments of `reduce()`.
     # The C++ binding raises the same errors for `max_node_count_of_chain`
     # (read_max_node_count_of_chain in graph_bindings.cpp).
     if not isinstance(iterations, int):
@@ -212,7 +209,6 @@ def _find_can_reduce_node_function(
                 "max_node_count_of_chain must be 1 or more, not"
                 f" {max_node_count_of_chain!r}"
             )
-    return _CAN_REDUCE_NODE_OF_REDUCTION_RULE[reduction_rule]
 
 
 def algorithm(
@@ -512,7 +508,7 @@ class GraphReducer:
         - `NegativeCycleError`: A search of `reduce()` met a cycle of negative length
         """
         # The arguments are checked before the graph drops its reduction
-        _find_can_reduce_node_function(
+        _check_reduce_arguments(
             iterations, reduction_rule, max_node_count_of_chain
         )
         self.reset_cache()
@@ -566,17 +562,17 @@ class GraphReducer:
         `GeoGraph` builds one from the marks. The arguments are those of
         `reduce()`, and raise the same errors.
         """
-        can_reduce_node = _find_can_reduce_node_function(
+        _check_reduce_arguments(
             iterations, reduction_rule, max_node_count_of_chain
         )
         self._ensure_inverse_graph()
         return bytes(
-            mark_nodes_to_reduce(
+            mark_reduced_nodes(
                 self._graph,
                 self._inverse_graph,
                 iterations,
                 max_node_count_of_chain,
-                can_reduce_node,
+                _CAN_REDUCE_NODE_OF_REDUCTION_RULE[reduction_rule],
             )
         )
 
