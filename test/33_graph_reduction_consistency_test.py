@@ -753,5 +753,35 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
             assert cache[o]["distance_matrix"] == pytest.approx(expected), graph
 
 
+# The cached tree of a reduced origin holds the distance 0 for this origin, in
+# the two forms of a reduction: with and without the routes to the boundary.
+# The four nodes are in a line, 0-1-2-3, with edges of length 1 both ways, and
+# node 1 is reduced.
+@needs_the_cpp_extension
+@pytest.mark.parametrize(
+    "may_omit_routes_to_the_boundary",
+    [False, True],
+    ids=["with routes to the boundary", "without routes to the boundary"],
+)
+def test_cached_tree_of_a_reduced_origin_holds_the_distance_of_the_origin(
+    may_omit_routes_to_the_boundary,
+):
+    g = CppGraph([{1: 1}, {0: 1, 2: 1}, {1: 1, 3: 1}, {2: 1}])
+    g._reduce_with(
+        cpp_graph_reduction.build_graph_reduction(
+            array("i", [0, 1, 3, 5, 6]),
+            array("i", [1, 0, 2, 1, 3, 2]),
+            [array("d", [1, 1, 1, 1, 1, 1])],
+            bytes([0, 1, 0, 0]),
+            may_omit_routes_to_the_boundary=may_omit_routes_to_the_boundary,
+        ),
+        0,
+    )
+
+    g.cached_shortest_path(1, 3)
+
+    assert g.get_cache()[1]["distance_matrix"] == [1, 0, 1, 2]
+
+
 if __name__ == "__main__":
     test_reduction_consistency()

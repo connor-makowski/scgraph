@@ -1540,6 +1540,9 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
                         tree_origin[route.kept_node_id] = route.weight;
                     }
                     cache[orig] = shortest_path_tree(g, tree_origin);
+                    // The tree holds the distance of the origin to itself, as the tree of a
+                    // reduction with routes to the boundary does.
+                    cache[orig].distance_matrix[orig] = 0.0;
                 }
                 GraphResult res = get_tree_path(cache[orig].origin_id, dest, cache[orig], length_only);
                 res.length += get_node_entries(origin_id).front().second;
