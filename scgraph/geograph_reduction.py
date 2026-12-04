@@ -60,7 +60,7 @@ How a run goes.
    id 0.
 3. A metric that is created, created again or removed changes the list of the metrics of the
    reduction. The next query then builds the reduction again, with the marks of
-   `_reduction`: no reduction rule runs. The paths of a query then depend on the
+   `_reduction`: no reduction rule runs. The routes of a query then depend on the
    metrics that the geograph has, not on the order of the calls that made them.
 4. A build drops the graph of each metric, so that no graph keeps the replaced reduction
    alive. `get_graph_object` builds the graph of a metric again at its next query, and this

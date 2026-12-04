@@ -106,8 +106,8 @@ When the destination is reduced, the nodes from the last boundary node to the
 destination are added.
 
 Example: `dijkstra(origin_id=4, destination_id=1)` reads `reduced_graph[4]` and finds
-the path `[4, 1]` of length 7. The nearest hidden node of the edge from 4 to 1 is 5, so
-the result is `[4, 5, 1]`. From node 2 to node 5, the destination becomes
+the path `[4, 1]`, a route of length 7. The nearest hidden node of the edge from 4 to 1
+is 5, so the result is `[4, 5, 1]`. From node 2 to node 5, the destination becomes
 `{0: 5, 1: 4}`. The search reaches node 1 at 6, for a total of 10, and the result is
 `[2, 1, 5]`.
 
@@ -117,9 +117,9 @@ A route between two kept nodes splits at its kept nodes into pieces whose inner 
 are reduced. The reduced graph holds a shortest such piece between each pair of nodes,
 for the metric of the graph, so a search on it finds the shortest length. One search of
 the kernel gives an edge its weight and its hidden nodes together, so the expanded path
-has this length. A start or an end inside a chain adds the exact length of a piece to a
-boundary node. Two nodes of one chain may be joined by a route that never leaves the
-chain, so this case searches the original graph. Example: the edge from 0 to 1 has the
+describes a route of this length. A start or an end inside a chain adds the exact length
+of a piece to a boundary node. Two nodes of one chain may be joined by a route that
+never leaves the chain, so this case searches the original graph. Example: the edge from 0 to 1 has the
 length 9 = 4 + 3 + 2 of the route 0, 4, 5, 1, added from node 1.
 
 A search by one metric can read a reduction of several metrics, because the shortest
