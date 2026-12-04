@@ -5,9 +5,13 @@ reads the arrays of the edges, and lists the edges of the network or of a path.
 """
 
 import operator
-from scgraph.edge_classes import find_edge_id
 from array import array
 from collections.abc import Iterable, Iterator
+
+try:
+    from scgraph.cpp import find_edge_ids_of_path
+except ImportError:
+    from scgraph.helpers.edge_ids_of_path import find_edge_ids_of_path
 
 
 class GeoGraphEdges:
@@ -188,26 +192,14 @@ class GeoGraphEdges:
                 },
             }
 
-    def _find_path_edge_ids(self, path: list[int]) -> list[int]:
+    def _find_edge_ids_of_path(self, path: list[int]) -> list[int]:
         # The id of each edge of a path
         node_first_edge_ids, edge_destination_node_ids, _ = (
             self._read_edge_arrays()
         )
-        edge_ids = []
-        for origin_id, destination_id in zip(path, path[1:]):
-            edge_id = find_edge_id(
-                node_first_edge_ids,
-                edge_destination_node_ids,
-                origin_id,
-                destination_id,
-            )
-            if edge_id is None:
-                raise ValueError(
-                    f"The geograph has no edge from node {origin_id} to node "
-                    f"{destination_id}"
-                )
-            edge_ids.append(edge_id)
-        return edge_ids
+        return find_edge_ids_of_path(
+            node_first_edge_ids, edge_destination_node_ids, path
+        )
 
     def get_path_edges(self, path: list[int]) -> list[dict]:
         """
@@ -238,5 +230,5 @@ class GeoGraphEdges:
                 f"path must be a sequence of integer node ids, not {path!r}"
             ) from None
         return list(
-            self._iter_edge_dicts(zip(path, self._find_path_edge_ids(path)))
+            self._iter_edge_dicts(zip(path, self._find_edge_ids_of_path(path)))
         )
