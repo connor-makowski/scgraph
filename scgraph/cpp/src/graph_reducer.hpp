@@ -91,12 +91,16 @@ public:
         bool has_negative_edge = false;
         GraphResult result;
     };
-    // Shortest path strictly inside reduced nodes (never stepping onto any kept node).
-    // Returns has_negative_edge = true if any scanned reduced edge has negative weight.
+    // Shortest path strictly inside shared reduced chains (never stepping onto any kept node).
+    // When allow_negative is false, stops early on non-negative weights and sets
+    // has_negative_edge = true if any scanned reduced edge has negative weight.
+    // When allow_negative is true, runs label-correcting Dijkstra with negative-cycle detection
+    // (throwing NegativeCycleException on a cycle) strictly inside the shared chains.
     InChainSearchResult search_inside_reduced_chains(
         const NodeIdVariant& origin_id,
         const NodeIdVariant& destination_id,
-        bool length_only = false) const;
+        bool length_only = false,
+        bool allow_negative = false) const;
     // Lower bound (min entry to kept + min exit from kept) on any path visiting a kept node,
     // assuming non-negative weights. Returns +inf if no path can touch a kept node, or -inf
     // if a negative boundary weight is seen.

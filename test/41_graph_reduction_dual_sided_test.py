@@ -1,5 +1,6 @@
 import pytest
 
+from scgraph import NegativeCycleError
 from scgraph.graph import Graph as PyGraph
 
 from helpers import CppGraph, needs_the_cpp_extension
@@ -325,3 +326,120 @@ def test_same_chain_local_wins_over_core(graph_class, algo):
     res = getattr(g, algo)(0, 2)
     assert res["length"] == pytest.approx(3.0)
     assert res["path"] == [0, 1, 2]
+
+
+@pytest.mark.parametrize(
+    "algo",
+    [
+        "dijkstra",
+        "bidirectional_dijkstra",
+        "dijkstra_buckets",
+        "bidirectional_buckets",
+        "a_star",
+        "contraction_hierarchy",
+        "tnr",
+        "alt",
+        "bidirectional_alt",
+    ],
+)
+def test_multi_seed_mixed_shared_chain_and_core(graph_class, algo):
+    g = _build_complex_chain_graph(graph_class)
+    g.reduce()
+    # Origins span Chain A (node 1), Chain B (node 5), and a kept hub (node 0).
+    # Destinations span Chain A (node 2) and Chain B (node 4).
+    # Local shared-chain route 1 -> 2 costs 0.5 + 3.0 + 0.25 = 3.75 (wins over
+    # Chain B local 5 -> 4 = 10.0 + 2.5 + 0.2 = 12.7 and core routes).
+    res_local = getattr(g, algo)({1: 0.5, 5: 10.0, 0: 20.0}, {2: 0.25, 4: 0.2})
+    assert res_local["length"] == pytest.approx(3.75)
+    assert res_local["path"] == [1, 2]
+
+    # When the kept hub origin (node 0, offset 0.0) beats the weighted
+    # same-chain origin (node 1, offset 50.0), the core route 0 -> 1 -> 2
+    # (length 2.0 + 3.0 = 5.0) must win cleanly.
+    res_core = getattr(g, algo)({1: 50.0, 0: 0.0}, {2: 0.0, 4: 50.0})
+    assert res_core["length"] == pytest.approx(5.0)
+    assert res_core["path"] == [0, 1, 2]
+
+
+@pytest.mark.parametrize("algo", ["dijkstra_negative", "bellman_ford"])
+def test_same_chain_negative_core_bypass_not_skipped(graph_class, algo):
+    # Kept 5-hub clique {0, 3, 4, 5, 6} (all stay kept under star_triangle
+    # since degree >= 4) with a negative one-way core link 0 -> 3 (-2.0) and no
+    # negative cycles. On reduced chain 0 - 1 - 2 - 3:
+    #   local 1 -> 2 = 5.0 <= naive core_lb (3.0 + 3.0 = 6.0)
+    #   core route 1 -> 0 -> 3 -> 2 = 3.0 - 2.0 + 3.0 = 4.0 (must win!).
+    hubs = [0, 3, 4, 5, 6]
+    adj = [{} for _ in range(7)]
+    for u in hubs:
+        for v in hubs:
+            if u != v:
+                adj[u][v] = 10.0
+    adj[0][3] = -2.0
+    adj[0][1] = 3.0
+    adj[1][0] = 3.0
+    adj[1][2] = 5.0
+    adj[2][1] = 5.0
+    adj[2][3] = 3.0
+    adj[3][2] = 3.0
+
+    g = graph_class(adj)
+    g.reduce(reduction_rule="star_triangle")
+    assert not g.is_reduced[0] and not g.is_reduced[3]
+    assert g.is_same_chain(1, 2)
+    res = getattr(g, algo)(1, 2)
+    assert res["length"] == pytest.approx(4.0)
+    assert res["path"] == [1, 0, 3, 2]
+
+
+@pytest.mark.parametrize("algo", ["dijkstra_negative", "bellman_ford"])
+def test_same_chain_negative_local_edge_wins(graph_class, algo):
+    # One-way negative edge 1 -> 2 (-2.0) inside reduced chain, no negative
+    # cycles anywhere; local in-chain search must find [1, 2] (-2.0).
+    hubs = [0, 3, 4, 5, 6]
+    adj = [{} for _ in range(7)]
+    for u in hubs:
+        for v in hubs:
+            if u != v:
+                adj[u][v] = 10.0
+    adj[0][1] = 1.0
+    adj[1][0] = 1.0
+    adj[1][2] = -2.0
+    adj[2][1] = 10.0
+    adj[2][3] = 1.0
+    adj[3][2] = 1.0
+
+    g = graph_class(adj)
+    g.reduce(reduction_rule="star_triangle")
+    assert not g.is_reduced[0] and not g.is_reduced[3]
+    assert g.is_same_chain(1, 2)
+    res = getattr(g, algo)(1, 2)
+    assert res["length"] == pytest.approx(-2.0)
+    assert res["path"] == [1, 2]
+
+
+@pytest.mark.parametrize("algo", ["dijkstra_negative", "bellman_ford"])
+def test_same_chain_negative_cycle_on_core_raises(graph_class, algo):
+    # Kept clique with a negative cycle 3 -> 4 -> 3 (-5.0 + 1.0 = -4.0)
+    # strictly on kept core nodes, reachable from same-chain query 1 -> 2,
+    # must raise NegativeCycleError.
+    hubs = [0, 3, 4, 5, 6]
+    adj = [{} for _ in range(7)]
+    for u in hubs:
+        for v in hubs:
+            if u != v:
+                adj[u][v] = 10.0
+    adj[3][4] = -5.0
+    adj[4][3] = 1.0
+    adj[0][1] = 1.0
+    adj[1][0] = 1.0
+    adj[1][2] = 1.0
+    adj[2][1] = 1.0
+    adj[2][3] = 1.0
+    adj[3][2] = 1.0
+
+    g = graph_class(adj)
+    g.reduce(reduction_rule="star_triangle")
+    assert not g.is_reduced[3] and not g.is_reduced[4]
+    assert g.is_same_chain(1, 2)
+    with pytest.raises(NegativeCycleError):
+        getattr(g, algo)(1, 2)

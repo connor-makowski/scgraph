@@ -39,7 +39,8 @@ private:
         const NodeIdVariant& destination_id,
         CoreFn&& core_fn,
         FallbackFn&& fallback_fn,
-        bool length_only = false
+        bool length_only = false,
+        bool allow_negative = false
     );
 
     template <typename QueryFn>

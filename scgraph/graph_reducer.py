@@ -115,6 +115,7 @@ with the same weight in this metric.
 
 import gc
 import inspect
+import threading
 from collections.abc import Callable
 from functools import wraps
 from heapq import heappop, heappush
@@ -123,7 +124,11 @@ from operator import sub
 from typing import TYPE_CHECKING
 
 from scgraph.star_triangle_graph_reducer import mark_star_triangle_nodes
-from scgraph.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
+from scgraph.errors import (
+    NOT_CONNECTED_MESSAGE,
+    NegativeCycleError,
+    PathNotFoundError,
+)
 from scgraph.graph_utils import (
     check_node_input,
     normalize_node_input,
@@ -330,10 +335,37 @@ class GraphReducer:
         self._compact_reduced_inverse_graph: (
             list[dict[int, int | float]] | None
         ) = None
-        self._active_search_graph: list[dict[int, int | float]] | None = None
-        self._active_search_inverse_graph: (
-            list[dict[int, int | float]] | None
-        ) = None
+        self._search_tls = threading.local()
+
+    @property
+    def _active_search_graph(
+        self,
+    ) -> list[dict[int, int | float]] | None:
+        tls = getattr(self, "_search_tls", None)
+        return None if tls is None else getattr(tls, "graph", None)
+
+    @_active_search_graph.setter
+    def _active_search_graph(
+        self, value: list[dict[int, int | float]] | None
+    ) -> None:
+        if not hasattr(self, "_search_tls"):
+            self._search_tls = threading.local()
+        self._search_tls.graph = value
+
+    @property
+    def _active_search_inverse_graph(
+        self,
+    ) -> list[dict[int, int | float]] | None:
+        tls = getattr(self, "_search_tls", None)
+        return None if tls is None else getattr(tls, "inverse_graph", None)
+
+    @_active_search_inverse_graph.setter
+    def _active_search_inverse_graph(
+        self, value: list[dict[int, int | float]] | None
+    ) -> None:
+        if not hasattr(self, "_search_tls"):
+            self._search_tls = threading.local()
+        self._search_tls.inverse_graph = value
 
     def _ensure_compact_core(self) -> bool:
         """Build the dense 0..K-1 kept-node subgraph lazily from the active
@@ -884,8 +916,6 @@ class GraphReducer:
                     self, origin_id, destination_id, length_only
                 )
 
-            if allow_negative:
-                return _fallback_unreduced()
             # A decorated algorithm may get a C++ Graph as `self`: call this
             # method from its class.
             return GraphReducer._resolve_same_chain(
@@ -895,6 +925,7 @@ class GraphReducer:
                 _run_on_reduced,
                 _fallback_unreduced,
                 length_only=length_only,
+                allow_negative=allow_negative,
             )
 
         return _run_on_reduced()
@@ -904,68 +935,142 @@ class GraphReducer:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         length_only: bool = False,
+        allow_negative: bool = False,
     ) -> tuple[bool, bool, dict]:
-        """Search strictly inside reduced nodes (never stepping onto any kept
-        node). Returns `(found, has_negative_edge, result)`."""
+        """Search strictly inside shared reduced chains (never stepping onto any
+        kept node). When `allow_negative` is True, runs label-correcting
+        Dijkstra with negative-cycle detection. Returns
+        `(found, has_negative_edge, result)`."""
         graph = self.graph
         is_reduced = self.is_reduced
-        if not is_reduced:
+        chain_ids = self.reduced_node_chain_ids
+        if not is_reduced or chain_ids is None:
             return False, False, {"path": [], "length": float("inf")}
 
+        inf = float("inf")
+        origin_dict = normalize_node_input(origin_id)
         dest_dict = normalize_node_input(destination_id)
+
+        # Explore only chains that hold at least one reduced origin AND at least
+        # one reduced destination.
+        orig_chains = {
+            chain_ids[oid]
+            for oid, odist in origin_dict.items()
+            if is_reduced[oid] and odist < inf and chain_ids[oid] is not None
+        }
+        dest_chains = {
+            chain_ids[did]
+            for did, d_exit in dest_dict.items()
+            if is_reduced[did] and d_exit < inf and chain_ids[did] is not None
+        }
+        shared_chains = orig_chains & dest_chains
+        if not shared_chains:
+            return False, False, {"path": [], "length": inf}
+
         reduced_dests: dict[int, float] = {}
-        min_dest_exit = float("inf")
+        min_dest_exit = inf
         for did, d_exit in dest_dict.items():
-            if is_reduced[did] and d_exit < float("inf"):
+            if (
+                is_reduced[did]
+                and d_exit < inf
+                and chain_ids[did] in shared_chains
+            ):
                 reduced_dests[did] = d_exit
                 if d_exit < min_dest_exit:
                     min_dest_exit = d_exit
         if not reduced_dests:
-            return False, False, {"path": [], "length": float("inf")}
+            return False, False, {"path": [], "length": inf}
 
-        origin_dict = normalize_node_input(origin_id)
         dist: dict[int, float] = {}
         pred: dict[int, int] = {}
         open_leaves: list[tuple[float, int]] = []
         for oid, odist in origin_dict.items():
-            if is_reduced[oid] and odist < float("inf"):
+            if (
+                is_reduced[oid]
+                and odist < inf
+                and chain_ids[oid] in shared_chains
+            ):
                 if oid not in dist or odist < dist[oid]:
                     dist[oid] = odist
                     pred[oid] = -1
                     heappush(open_leaves, (odist, oid))
         if not open_leaves:
-            return False, False, {"path": [], "length": float("inf")}
+            return False, False, {"path": [], "length": inf}
 
-        best_dist = float("inf")
+        best_dist = inf
         best_target = -1
-        while open_leaves:
-            d, u = heappop(open_leaves)
-            if d + min_dest_exit >= best_dist:
-                break
-            if d > dist[u]:
-                continue
-            if u in reduced_dests:
-                tot = d + reduced_dests[u]
-                if tot < best_dist:
-                    best_dist = tot
-                    best_target = u
-            for v, w in graph[u].items():
-                if w == float("inf"):
+
+        if allow_negative:
+
+            def _has_pred_cycle(start: int) -> bool:
+                slow = start
+                fast = start
+                while fast != -1 and pred.get(fast, -1) != -1:
+                    slow = pred.get(slow, -1)
+                    fast = pred.get(pred.get(fast, -1), -1)
+                    if slow == fast:
+                        return True
+                return False
+
+            pops = 0
+            check_threshold = 32
+            while open_leaves:
+                d, u = heappop(open_leaves)
+                if d > dist[u]:
                     continue
-                if w < 0:
-                    return False, True, {"path": [], "length": float("inf")}
-                if not is_reduced[v]:
+                pops += 1
+                if pops >= check_threshold:
+                    pops = 0
+                    if _has_pred_cycle(u):
+                        raise NegativeCycleError(
+                            "Graph contains a negative weight cycle."
+                        )
+                    if check_threshold < 4096:
+                        check_threshold *= 2
+                for v, w in graph[u].items():
+                    if w == inf or not is_reduced[v]:
+                        continue
+                    nd = d + w
+                    if v not in dist or nd < dist[v]:
+                        dist[v] = nd
+                        pred[v] = u
+                        heappush(open_leaves, (nd, v))
+
+            for did, d_exit in reduced_dests.items():
+                if did in dist:
+                    tot = dist[did] + d_exit
+                    if tot < best_dist:
+                        best_dist = tot
+                        best_target = did
+        else:
+            while open_leaves:
+                d, u = heappop(open_leaves)
+                if d + min_dest_exit >= best_dist:
+                    break
+                if d > dist[u]:
                     continue
-                nd = d + w
-                if nd + min_dest_exit >= best_dist:
-                    continue
-                if v not in dist or nd < dist[v]:
-                    dist[v] = nd
-                    pred[v] = u
-                    heappush(open_leaves, (nd, v))
+                if u in reduced_dests:
+                    tot = d + reduced_dests[u]
+                    if tot < best_dist:
+                        best_dist = tot
+                        best_target = u
+                for v, w in graph[u].items():
+                    if w == inf:
+                        continue
+                    if w < 0:
+                        return False, True, {"path": [], "length": inf}
+                    if not is_reduced[v]:
+                        continue
+                    nd = d + w
+                    if nd + min_dest_exit >= best_dist:
+                        continue
+                    if v not in dist or nd < dist[v]:
+                        dist[v] = nd
+                        pred[v] = u
+                        heappush(open_leaves, (nd, v))
 
         if best_target == -1:
-            return False, False, {"path": [], "length": float("inf")}
+            return False, False, {"path": [], "length": inf}
         if length_only:
             return True, False, {"path": [], "length": best_dist}
         path = []
@@ -1039,27 +1144,40 @@ class GraphReducer:
         core_fn: Callable[[], object],
         fallback_fn: Callable[[], object],
         length_only: bool = False,
+        allow_negative: bool = False,
     ) -> object:
-        """Solve a same-chain query via a bounded local search inside reduced
-        nodes plus the core search when a path through kept nodes can win."""
+        """Solve a same-chain query via a bounded local search inside shared
+        reduced chains plus the core search when a path through kept nodes can
+        win (or always when negative weights are allowed)."""
         found, has_negative_edge, local_res = (
             GraphReducer._search_inside_reduced_chains(
-                self, origin_id, destination_id, length_only
+                self,
+                origin_id,
+                destination_id,
+                length_only,
+                allow_negative=allow_negative,
             )
         )
         if has_negative_edge:
             return fallback_fn()
-        core_lb = GraphReducer._min_core_route_lower_bound(
-            self, origin_id, destination_id
-        )
-        if core_lb == float("inf"):
+        if not allow_negative:
+            core_lb = GraphReducer._min_core_route_lower_bound(
+                self, origin_id, destination_id
+            )
+            if core_lb == float("inf"):
+                if found:
+                    return local_res
+                raise PathNotFoundError(
+                    "The origin and destination nodes are not connected."
+                )
+            if found and local_res["length"] <= core_lb:
+                return local_res
+        elif not self.is_reduced or all(self.is_reduced):
             if found:
                 return local_res
             raise PathNotFoundError(
                 "The origin and destination nodes are not connected."
             )
-        if found and local_res["length"] <= core_lb:
-            return local_res
         try:
             core_res = core_fn()
         except PathNotFoundError:

@@ -94,9 +94,10 @@ GraphResult Graph::resolve_same_chain_query(
     const NodeIdVariant& destination_id,
     CoreFn&& core_fn,
     FallbackFn&& fallback_fn,
-    bool length_only
+    bool length_only,
+    bool allow_negative
 ) {
-    const auto local = search_inside_reduced_chains(origin_id, destination_id, length_only);
+    const auto local = search_inside_reduced_chains(origin_id, destination_id, length_only, allow_negative);
     if (local.has_negative_edge) {
         GraphResult res = fallback_fn();
         if (length_only) {
@@ -104,15 +105,22 @@ GraphResult Graph::resolve_same_chain_query(
         }
         return res;
     }
-    const double core_lb = min_core_route_lower_bound(origin_id, destination_id);
-    if (core_lb == std::numeric_limits<double>::infinity()) {
+    if (!allow_negative) {
+        const double core_lb = min_core_route_lower_bound(origin_id, destination_id);
+        if (core_lb == std::numeric_limits<double>::infinity()) {
+            if (local.found) {
+                return local.result;
+            }
+            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        }
+        if (local.found && local.result.length <= core_lb) {
+            return local.result;
+        }
+    } else if (!reduction_ || reduction_->kept_node_count == 0) {
         if (local.found) {
             return local.result;
         }
         throw PathNotFoundException("The origin and destination nodes are not connected.");
-    }
-    if (local.found && local.result.length <= core_lb) {
-        return local.result;
     }
     try {
         GraphResult core_res = core_fn();
@@ -398,15 +406,13 @@ GraphResult Graph::run_query_with_reducer(
     };
 
     if (is_same_chain(origin_id, destination_id)) {
-        if (allow_negative) {
-            return query_fn(this->graph(), origin_id, destination_id);
-        }
         return resolve_same_chain_query(
             origin_id,
             destination_id,
             run_on_reduced,
             [&]() { return query_fn(this->graph(), origin_id, destination_id); },
-            length_only);
+            length_only,
+            allow_negative);
     }
     return run_on_reduced();
 }

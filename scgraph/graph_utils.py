@@ -229,6 +229,11 @@ class GraphUtils:
 
         - The origin and the destination, each as a dict of node ids and distances
         """
+        if getattr(self, "_active_search_graph", None) is not None:
+            return (
+                normalize_node_input(origin_id),
+                normalize_node_input(destination_id),
+            )
         return (
             check_node_input(origin_id, len(self.graph), "Origin"),
             check_node_input(destination_id, len(self.graph), "Destination"),

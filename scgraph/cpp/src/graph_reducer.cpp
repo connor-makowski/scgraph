@@ -310,7 +310,8 @@ bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::opti
 GraphReducer::InChainSearchResult GraphReducer::search_inside_reduced_chains(
     const NodeIdVariant& origin_id,
     const NodeIdVariant& destination_id,
-    bool length_only) const {
+    bool length_only,
+    bool allow_negative) const {
     const CsrGraph& g = this->graph();
     const int n = g.size();
     const double inf = std::numeric_limits<double>::infinity();
@@ -345,13 +346,52 @@ GraphReducer::InChainSearchResult GraphReducer::search_inside_reduced_chains(
     const uint32_t dst_st = tl_cur_dest_stamp;
 
     double min_dest_exit = inf;
+    const auto orig_entries = get_node_entries(origin_id);
     const auto dest_entries = get_node_entries(destination_id);
-    for (const auto& [did, d_exit] : dest_entries) {
-        if (did < 0 || did >= n || !is_reduced[did] || !std::isfinite(d_exit)) {
+
+    // Filter to chains that contain at least one reduced origin AND at least
+    // one reduced destination so non-shared chains are never explored.
+    std::vector<int32_t> shared_chains;
+    for (const auto& [oid, odist] : orig_entries) {
+        if (oid < 0 || oid >= n || !is_reduced[oid] || !std::isfinite(odist)) {
             continue;
         }
-        if (tl_dest_stamp[did] != dst_st || d_exit < tl_dest_exit[did]) {
+        const int32_t oc = reduced_node_chain_ids[oid];
+        if (oc == -1) {
+            continue;
+        }
+        if (std::find(shared_chains.begin(), shared_chains.end(), oc) != shared_chains.end()) {
+            continue;
+        }
+        for (const auto& [did, d_exit] : dest_entries) {
+            if (did >= 0 && did < n && is_reduced[did] && std::isfinite(d_exit) &&
+                reduced_node_chain_ids[did] == oc) {
+                shared_chains.push_back(oc);
+                break;
+            }
+        }
+    }
+    if (shared_chains.empty()) {
+        return {false, false, {{}, inf}};
+    }
+    auto in_shared_chain = [&shared_chains, this](int node_id) {
+        const int32_t c = reduced_node_chain_ids[node_id];
+        return c != -1 && std::find(shared_chains.begin(), shared_chains.end(), c) != shared_chains.end();
+    };
+
+    std::vector<int> shared_dest_nodes;
+    for (const auto& [did, d_exit] : dest_entries) {
+        if (did < 0 || did >= n || !is_reduced[did] || !std::isfinite(d_exit) || !in_shared_chain(did)) {
+            continue;
+        }
+        if (tl_dest_stamp[did] != dst_st) {
             tl_dest_stamp[did] = dst_st;
+            tl_dest_exit[did] = d_exit;
+            shared_dest_nodes.push_back(did);
+            if (d_exit < min_dest_exit) {
+                min_dest_exit = d_exit;
+            }
+        } else if (d_exit < tl_dest_exit[did]) {
             tl_dest_exit[did] = d_exit;
             if (d_exit < min_dest_exit) {
                 min_dest_exit = d_exit;
@@ -364,9 +404,8 @@ GraphReducer::InChainSearchResult GraphReducer::search_inside_reduced_chains(
 
     using PQE = std::pair<double, int>;
     std::priority_queue<PQE, std::vector<PQE>, std::greater<PQE>> pq;
-    const auto orig_entries = get_node_entries(origin_id);
     for (const auto& [oid, odist] : orig_entries) {
-        if (oid < 0 || oid >= n || !is_reduced[oid] || !std::isfinite(odist)) {
+        if (oid < 0 || oid >= n || !is_reduced[oid] || !std::isfinite(odist) || !in_shared_chain(oid)) {
             continue;
         }
         if (tl_stamp[oid] != st || odist < tl_dist[oid]) {
@@ -382,41 +421,99 @@ GraphReducer::InChainSearchResult GraphReducer::search_inside_reduced_chains(
 
     double best_dist = inf;
     int best_target = -1;
-    while (!pq.empty()) {
-        const auto [d, u] = pq.top();
-        pq.pop();
-        if (d + min_dest_exit >= best_dist) {
-            break;
-        }
-        if (d > tl_dist[u]) {
-            continue;
-        }
-        if (tl_dest_stamp[u] == dst_st) {
-            const double tot = d + tl_dest_exit[u];
-            if (tot < best_dist) {
-                best_dist = tot;
-                best_target = u;
+
+    if (allow_negative) {
+        // Label-correcting Dijkstra strictly inside shared reduced chains with
+        // periodic Floyd cycle detection on tl_pred.
+        auto has_pred_cycle = [&](int start) {
+            int slow = start;
+            int fast = start;
+            while (fast != -1 && tl_pred[fast] != -1) {
+                slow = tl_pred[slow];
+                fast = tl_pred[tl_pred[fast]];
+                if (slow == fast) {
+                    return true;
+                }
             }
-        }
-        for (const auto [v, w] : g[u]) {
-            if (!std::isfinite(w)) {
+            return false;
+        };
+
+        int pops = 0;
+        int check_threshold = 32;
+        while (!pq.empty()) {
+            const auto [d, u] = pq.top();
+            pq.pop();
+            if (d > tl_dist[u]) {
                 continue;
             }
-            if (w < 0.0) {
-                return {false, true, {{}, inf}};
+            if (++pops >= check_threshold) {
+                pops = 0;
+                if (has_pred_cycle(u)) {
+                    throw NegativeCycleException("Graph contains a negative weight cycle.");
+                }
+                if (check_threshold < 4096) {
+                    check_threshold *= 2;
+                }
             }
-            if (!is_reduced[v]) {
+            for (const auto [v, w] : g[u]) {
+                if (!std::isfinite(w) || !is_reduced[v]) {
+                    continue;
+                }
+                const double nd = d + w;
+                if (tl_stamp[v] != st || nd < tl_dist[v]) {
+                    tl_stamp[v] = st;
+                    tl_dist[v] = nd;
+                    tl_pred[v] = u;
+                    pq.emplace(nd, v);
+                }
+            }
+        }
+        for (const int did : shared_dest_nodes) {
+            if (tl_stamp[did] == st) {
+                const double tot = tl_dist[did] + tl_dest_exit[did];
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    best_target = did;
+                }
+            }
+        }
+    } else {
+        while (!pq.empty()) {
+            const auto [d, u] = pq.top();
+            pq.pop();
+            if (d + min_dest_exit >= best_dist) {
+                break;
+            }
+            if (d > tl_dist[u]) {
                 continue;
             }
-            const double nd = d + w;
-            if (nd + min_dest_exit >= best_dist) {
-                continue;
+            if (tl_dest_stamp[u] == dst_st) {
+                const double tot = d + tl_dest_exit[u];
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    best_target = u;
+                }
             }
-            if (tl_stamp[v] != st || nd < tl_dist[v]) {
-                tl_stamp[v] = st;
-                tl_dist[v] = nd;
-                tl_pred[v] = u;
-                pq.emplace(nd, v);
+            for (const auto [v, w] : g[u]) {
+                if (!std::isfinite(w)) {
+                    continue;
+                }
+                if (w < 0.0) {
+                    return {false, true, {{}, inf}};
+                }
+                if (!is_reduced[v]) {
+                    continue;
+                }
+                const double nd = d + w;
+                if (nd + min_dest_exit >= best_dist) {
+                    continue;
+                }
+                if (tl_stamp[v] != st || nd < tl_dist[v]) {
+                    tl_stamp[v] = st;
+                    tl_dist[v] = nd;
+                    tl_pred[v] = u;
+                    pq.emplace(nd, v);
+                }
             }
         }
     }
