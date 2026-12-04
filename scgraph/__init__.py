@@ -19,6 +19,18 @@ try:
     # Assign python methods to the cpp graph class
     Graph.algorithm = staticmethod(algorithm)
 except ImportError:
+    # The message goes through logging, not through warnings.warn. A warning is
+    # for what the caller can avoid, and a user of PyPy cannot avoid the
+    # pure-Python build.
+    # This line runs before the NullHandler of the end of this module is added.
+    # So with no logging setup, Python prints the message on the standard error.
+    logging.getLogger(__name__).warning(
+        "scgraph runs without its C++ extension. Searches and reduce() take "
+        "more time. The section Installation of the README tells how to get "
+        "the extension. To hide this message, call "
+        'logging.getLogger("scgraph").setLevel(logging.ERROR) before the '
+        "import of scgraph."
+    )
     from scgraph.graph import Graph
     from scgraph.contraction_hierarchies import CHGraph
     from scgraph.transit_node_routing import TNRGraph
