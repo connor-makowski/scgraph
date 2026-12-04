@@ -33,6 +33,15 @@ private:
     double resolve_max_edge_weight(const CsrGraph& g, std::optional<double> max_edge_weight);
     double resolve_bucket_width(const CsrGraph& g, std::optional<double> bucket_width, double max_weight);
 
+    template <typename CoreFn, typename FallbackFn>
+    GraphResult resolve_same_chain_query(
+        const NodeIdVariant& origin_id,
+        const NodeIdVariant& destination_id,
+        CoreFn&& core_fn,
+        FallbackFn&& fallback_fn,
+        bool length_only = false
+    );
+
     template <typename QueryFn>
     GraphResult run_query_with_reducer(
         const NodeIdVariant& origin_id,
@@ -40,7 +49,8 @@ private:
         QueryFn&& query_fn,
         bool bidirectional = false,
         bool use_compact = true,
-        bool length_only = false
+        bool length_only = false,
+        bool allow_negative = false
     );
     // Zero-map compact-core boundary handoff for algorithms taking flat (core_id, offset)
     // entry vectors directly (CH, TNR, ALT, BiALT).

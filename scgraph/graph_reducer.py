@@ -193,6 +193,7 @@ def algorithm(
     bidirectional: bool = False,
     name: str | None = None,
     _use_compact: bool = False,
+    _allow_negative: bool = False,
 ) -> Callable:
     """
     Function:
@@ -219,6 +220,7 @@ def algorithm(
                 *args,
                 is_bidirectional=bidirectional,
                 use_compact=_use_compact,
+                allow_negative=_allow_negative,
                 **kwargs,
             )
 
@@ -697,13 +699,14 @@ class GraphReducer:
         *args,
         is_bidirectional: bool = False,
         use_compact: bool = False,
+        allow_negative: bool = False,
         **kwargs,
     ) -> object:
         """
         Function:
 
         - Run a graph routing function on the reduced graph.
-        - Same-chain queries route directly on the unreduced graph.
+        - Same-chain queries search strictly inside reduced nodes first, skip the core when the local path is provably optimal, and otherwise compare against the core search.
         - Other algorithms: reduced destinations are replaced by their boundary entry nodes (reduced_inverse_graph); for bidirectional algorithms, reduced origins are also replaced by the boundary nodes they reach (reduced_graph).
 
         Required Arguments:
@@ -733,7 +736,126 @@ class GraphReducer:
         if destination_id is not None:
             check_node_input(destination_id, len(is_reduced), "Destination")
 
-        # 1. Same-chain check: solve on unreduced graph with dijkstra
+        def _run_on_reduced() -> object:
+            if (
+                use_compact
+                and origin_id is not None
+                and destination_id is not None
+                and self._ensure_compact_core()
+            ):
+
+                def _call_on_compact_core(compact_orig, compact_dest):
+                    call_args = list(args)
+                    call_kwargs = dict(kwargs)
+                    if "origin_id" in call_kwargs or not call_args:
+                        call_kwargs["origin_id"] = compact_orig
+                    else:
+                        call_args[0] = compact_orig
+                    if "destination_id" in call_kwargs or len(call_args) < 2:
+                        call_kwargs["destination_id"] = compact_dest
+                    else:
+                        call_args[1] = compact_dest
+                    self._active_search_graph = self._compact_reduced_graph
+                    self._active_search_inverse_graph = (
+                        self._compact_reduced_inverse_graph
+                    )
+                    try:
+                        return func(self, *call_args, **call_kwargs)
+                    finally:
+                        self._active_search_graph = None
+                        self._active_search_inverse_graph = None
+
+                return self._run_on_compact_core(
+                    origin_id, destination_id, _call_on_compact_core
+                )
+
+            dest_dict = (
+                None
+                if destination_id is None
+                else normalize_node_input(destination_id)
+            )
+
+            # Bidirectional searches must start and end on non-reduced nodes:
+            # only there is reduced_inverse_graph exactly the reverse of
+            # reduced_graph. Their reduced origins are replaced by the boundary
+            # nodes they reach (rows of reduced_graph); reduced destinations are
+            # replaced by their boundary entry nodes for every search (step 3).
+            # One-sided searches keep a reduced origin: they only read
+            # reduced_graph.
+            origin_dict = (
+                None if origin_id is None else normalize_node_input(origin_id)
+            )
+            origin_map = {}
+            run_args = args
+            run_kwargs = kwargs
+            if (
+                is_bidirectional
+                and origin_dict is not None
+                and any(is_reduced[oid] for oid in origin_dict)
+            ):
+                effective_origin_dict, origin_map = _replace_reduced_nodes(
+                    origin_dict, is_reduced, self.reduced_graph
+                )
+                run_args = list(args)
+                if "origin_id" in kwargs or not run_args:
+                    run_kwargs = dict(kwargs)
+                    run_kwargs["origin_id"] = effective_origin_dict
+                else:
+                    run_args[0] = effective_origin_dict
+
+            def restore_origin(path):
+                if (
+                    path
+                    and path[0] in origin_map
+                    and origin_map[path[0]] != path[0]
+                ):
+                    return [origin_map[path[0]]] + path
+                return path
+
+            # 2. Unreduced destinations (or None)
+            if dest_dict is None or all(
+                not is_reduced[did] for did in dest_dict.keys()
+            ):
+                res = func(self, *run_args, **run_kwargs)
+                if isinstance(res, dict) and "path" in res:
+                    res["path"] = self.expand_path(restore_origin(res["path"]))
+                return res
+
+            # 3. Reduced destination(s), replaced by their boundary entry nodes
+            effective_dest_dict, destination_map = _replace_reduced_nodes(
+                dest_dict, is_reduced, self.reduced_inverse_graph
+            )
+
+            call_kwargs = dict(run_kwargs)
+            call_args = list(run_args)
+            if "destination_id" in call_kwargs:
+                call_kwargs["destination_id"] = effective_dest_dict
+            elif len(call_args) > 1:
+                call_args[1] = effective_dest_dict
+            else:
+                call_kwargs["destination_id"] = effective_dest_dict
+
+            res = func(self, *call_args, **call_kwargs)
+            if not isinstance(res, dict):
+                return res
+
+            if "path" in res and res["path"]:
+                expanded_path = self.expand_path(restore_origin(res["path"]))
+                reached_boundary = expanded_path[-1]
+                destination = destination_map.get(
+                    reached_boundary, reached_boundary
+                )
+                if destination != reached_boundary:
+                    # The hidden nodes of the reduced edge from the reached
+                    # boundary node to the reduced destination
+                    expanded_path += self.expand_path(
+                        [reached_boundary, destination]
+                    )[1:]
+                res["path"] = expanded_path
+
+            return res
+
+        # 1. Same-chain check
         if destination_id is not None and self.is_same_chain(
             origin_id, destination_id
         ):
@@ -744,126 +866,214 @@ class GraphReducer:
                     .bind(self, *args, **kwargs)
                     .arguments.get("length_only", length_only)
                 )
+
+            def _fallback_unreduced() -> object:
+                if hasattr(self, "_active_search_graph"):
+                    self._active_search_graph = self.graph
+                    if is_bidirectional:
+                        self._active_search_inverse_graph = self.inverse_graph
+                    try:
+                        res = func(self, *args, **kwargs)
+                    finally:
+                        self._active_search_graph = None
+                        self._active_search_inverse_graph = None
+                    if length_only and isinstance(res, dict) and "path" in res:
+                        res["path"] = []
+                    return res
+                return GraphReducer._dijkstra_on_same_chain(
+                    self, origin_id, destination_id, length_only
+                )
+
+            if allow_negative:
+                return _fallback_unreduced()
             # A decorated algorithm may get a C++ Graph as `self`: call this
             # method from its class.
-            return GraphReducer._dijkstra_on_same_chain(
+            return GraphReducer._resolve_same_chain(
+                self,
+                origin_id,
+                destination_id,
+                _run_on_reduced,
+                _fallback_unreduced,
+                length_only=length_only,
+            )
+
+        return _run_on_reduced()
+
+    def _search_inside_reduced_chains(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+        length_only: bool = False,
+    ) -> tuple[bool, bool, dict]:
+        """Search strictly inside reduced nodes (never stepping onto any kept
+        node). Returns `(found, has_negative_edge, result)`."""
+        graph = self.graph
+        is_reduced = self.is_reduced
+        if not is_reduced:
+            return False, False, {"path": [], "length": float("inf")}
+
+        dest_dict = normalize_node_input(destination_id)
+        reduced_dests: dict[int, float] = {}
+        min_dest_exit = float("inf")
+        for did, d_exit in dest_dict.items():
+            if is_reduced[did] and d_exit < float("inf"):
+                reduced_dests[did] = d_exit
+                if d_exit < min_dest_exit:
+                    min_dest_exit = d_exit
+        if not reduced_dests:
+            return False, False, {"path": [], "length": float("inf")}
+
+        origin_dict = normalize_node_input(origin_id)
+        dist: dict[int, float] = {}
+        pred: dict[int, int] = {}
+        open_leaves: list[tuple[float, int]] = []
+        for oid, odist in origin_dict.items():
+            if is_reduced[oid] and odist < float("inf"):
+                if oid not in dist or odist < dist[oid]:
+                    dist[oid] = odist
+                    pred[oid] = -1
+                    heappush(open_leaves, (odist, oid))
+        if not open_leaves:
+            return False, False, {"path": [], "length": float("inf")}
+
+        best_dist = float("inf")
+        best_target = -1
+        while open_leaves:
+            d, u = heappop(open_leaves)
+            if d + min_dest_exit >= best_dist:
+                break
+            if d > dist[u]:
+                continue
+            if u in reduced_dests:
+                tot = d + reduced_dests[u]
+                if tot < best_dist:
+                    best_dist = tot
+                    best_target = u
+            for v, w in graph[u].items():
+                if w == float("inf"):
+                    continue
+                if w < 0:
+                    return False, True, {"path": [], "length": float("inf")}
+                if not is_reduced[v]:
+                    continue
+                nd = d + w
+                if nd + min_dest_exit >= best_dist:
+                    continue
+                if v not in dist or nd < dist[v]:
+                    dist[v] = nd
+                    pred[v] = u
+                    heappush(open_leaves, (nd, v))
+
+        if best_target == -1:
+            return False, False, {"path": [], "length": float("inf")}
+        if length_only:
+            return True, False, {"path": [], "length": best_dist}
+        path = []
+        cur = best_target
+        while cur != -1:
+            path.append(cur)
+            cur = pred[cur]
+        path.reverse()
+        return True, False, {"path": path, "length": best_dist}
+
+    def _min_core_route_lower_bound(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+    ) -> float:
+        """Lower bound on any path visiting at least one kept node, assuming
+        non-negative edge weights. Returns `+inf` when no path can touch a kept
+        node, or `-inf` if a negative boundary weight is present."""
+        is_reduced = self.is_reduced
+        if not is_reduced or all(is_reduced):
+            return float("inf")
+        reduced_graph = self.reduced_graph
+        reduced_inverse_graph = self.reduced_inverse_graph
+        if reduced_graph is None or reduced_inverse_graph is None:
+            return float("inf")
+
+        inf = float("inf")
+        min_orig_to_kept = inf
+        for oid, odist in normalize_node_input(origin_id).items():
+            if odist == inf:
+                continue
+            if not is_reduced[oid]:
+                if odist < min_orig_to_kept:
+                    min_orig_to_kept = odist
+            else:
+                for w in reduced_graph[oid].values():
+                    if w == inf:
+                        continue
+                    if w < 0:
+                        return -inf
+                    cand = odist + w
+                    if cand < min_orig_to_kept:
+                        min_orig_to_kept = cand
+        if min_orig_to_kept == inf:
+            return inf
+
+        min_kept_to_dest = inf
+        for did, d_exit in normalize_node_input(destination_id).items():
+            if d_exit == inf:
+                continue
+            if not is_reduced[did]:
+                if d_exit < min_kept_to_dest:
+                    min_kept_to_dest = d_exit
+            else:
+                for w in reduced_inverse_graph[did].values():
+                    if w == inf:
+                        continue
+                    if w < 0:
+                        return -inf
+                    cand = d_exit + w
+                    if cand < min_kept_to_dest:
+                        min_kept_to_dest = cand
+        if min_kept_to_dest == inf:
+            return inf
+        return min_orig_to_kept + min_kept_to_dest
+
+    def _resolve_same_chain(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+        core_fn: Callable[[], object],
+        fallback_fn: Callable[[], object],
+        length_only: bool = False,
+    ) -> object:
+        """Solve a same-chain query via a bounded local search inside reduced
+        nodes plus the core search when a path through kept nodes can win."""
+        found, has_negative_edge, local_res = (
+            GraphReducer._search_inside_reduced_chains(
                 self, origin_id, destination_id, length_only
             )
-
+        )
+        if has_negative_edge:
+            return fallback_fn()
+        core_lb = GraphReducer._min_core_route_lower_bound(
+            self, origin_id, destination_id
+        )
+        if core_lb == float("inf"):
+            if found:
+                return local_res
+            raise PathNotFoundError(
+                "The origin and destination nodes are not connected."
+            )
+        if found and local_res["length"] <= core_lb:
+            return local_res
+        try:
+            core_res = core_fn()
+        except PathNotFoundError:
+            if found:
+                return local_res
+            raise
         if (
-            use_compact
-            and origin_id is not None
-            and destination_id is not None
-            and self._ensure_compact_core()
+            found
+            and isinstance(core_res, dict)
+            and "length" in core_res
+            and local_res["length"] <= core_res["length"]
         ):
-
-            def _call_on_compact_core(compact_orig, compact_dest):
-                call_args = list(args)
-                call_kwargs = dict(kwargs)
-                if "origin_id" in call_kwargs or not call_args:
-                    call_kwargs["origin_id"] = compact_orig
-                else:
-                    call_args[0] = compact_orig
-                if "destination_id" in call_kwargs or len(call_args) < 2:
-                    call_kwargs["destination_id"] = compact_dest
-                else:
-                    call_args[1] = compact_dest
-                self._active_search_graph = self._compact_reduced_graph
-                self._active_search_inverse_graph = (
-                    self._compact_reduced_inverse_graph
-                )
-                try:
-                    return func(self, *call_args, **call_kwargs)
-                finally:
-                    self._active_search_graph = None
-                    self._active_search_inverse_graph = None
-
-            return self._run_on_compact_core(
-                origin_id, destination_id, _call_on_compact_core
-            )
-
-        dest_dict = (
-            None
-            if destination_id is None
-            else normalize_node_input(destination_id)
-        )
-
-        # Bidirectional searches must start and end on non-reduced nodes: only
-        # there is reduced_inverse_graph exactly the reverse of reduced_graph.
-        # Their reduced origins are replaced by the boundary nodes they reach
-        # (rows of reduced_graph); reduced destinations are replaced by their
-        # boundary entry nodes for every search (step 3). One-sided searches
-        # keep a reduced origin: they only read reduced_graph.
-        origin_dict = (
-            None if origin_id is None else normalize_node_input(origin_id)
-        )
-        origin_map = {}
-        if (
-            is_bidirectional
-            and origin_dict is not None
-            and any(is_reduced[oid] for oid in origin_dict)
-        ):
-            effective_origin_dict, origin_map = _replace_reduced_nodes(
-                origin_dict, is_reduced, self.reduced_graph
-            )
-            args = list(args)
-            if "origin_id" in kwargs or not args:
-                kwargs = dict(kwargs)
-                kwargs["origin_id"] = effective_origin_dict
-            else:
-                args[0] = effective_origin_dict
-
-        def restore_origin(path):
-            if (
-                path
-                and path[0] in origin_map
-                and origin_map[path[0]] != path[0]
-            ):
-                return [origin_map[path[0]]] + path
-            return path
-
-        # 2. Unreduced destinations (or None)
-        if dest_dict is None or all(
-            not is_reduced[did] for did in dest_dict.keys()
-        ):
-            res = func(self, *args, **kwargs)
-            if isinstance(res, dict) and "path" in res:
-                res["path"] = self.expand_path(restore_origin(res["path"]))
-            return res
-
-        # 3. Reduced destination(s), replaced by their boundary entry nodes
-        effective_dest_dict, destination_map = _replace_reduced_nodes(
-            dest_dict, is_reduced, self.reduced_inverse_graph
-        )
-
-        call_kwargs = dict(kwargs)
-        call_args = list(args)
-        if "destination_id" in call_kwargs:
-            call_kwargs["destination_id"] = effective_dest_dict
-        elif len(call_args) > 1:
-            call_args[1] = effective_dest_dict
-        else:
-            call_kwargs["destination_id"] = effective_dest_dict
-
-        res = func(self, *call_args, **call_kwargs)
-        if not isinstance(res, dict):
-            return res
-
-        if "path" in res and res["path"]:
-            expanded_path = self.expand_path(restore_origin(res["path"]))
-            reached_boundary = expanded_path[-1]
-            destination = destination_map.get(
-                reached_boundary, reached_boundary
-            )
-            if destination != reached_boundary:
-                # The hidden nodes of the reduced edge from the reached
-                # boundary node to the reduced destination
-                expanded_path += self.expand_path(
-                    [reached_boundary, destination]
-                )[1:]
-            res["path"] = expanded_path
-
-        return res
+            return local_res
+        return core_res
 
     def _dijkstra_on_same_chain(
         self,

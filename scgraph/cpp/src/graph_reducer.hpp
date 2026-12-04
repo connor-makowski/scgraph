@@ -86,6 +86,24 @@ public:
     // is_same_chain helper
     bool is_same_chain(const NodeIdVariant& origin_id, const std::optional<NodeIdVariant>& destination_id = std::nullopt) const;
 
+    struct InChainSearchResult {
+        bool found = false;
+        bool has_negative_edge = false;
+        GraphResult result;
+    };
+    // Shortest path strictly inside reduced nodes (never stepping onto any kept node).
+    // Returns has_negative_edge = true if any scanned reduced edge has negative weight.
+    InChainSearchResult search_inside_reduced_chains(
+        const NodeIdVariant& origin_id,
+        const NodeIdVariant& destination_id,
+        bool length_only = false) const;
+    // Lower bound (min entry to kept + min exit from kept) on any path visiting a kept node,
+    // assuming non-negative weights. Returns +inf if no path can touch a kept node, or -inf
+    // if a negative boundary weight is seen.
+    double min_core_route_lower_bound(
+        const NodeIdVariant& origin_id,
+        const NodeIdVariant& destination_id) const;
+
     // CH / TNR reduction helpers
     std::function<double(CHGraph*, int)> wrap_heuristic(std::function<double(CHGraph*, int)> heuristic_fn = nullptr) const;
     std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 100) const;

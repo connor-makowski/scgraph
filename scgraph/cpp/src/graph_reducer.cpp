@@ -1,5 +1,8 @@
-#include <functional>
 #include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <queue>
 #include <stdexcept>
 #include "graph_reducer.hpp"
 #include "star_triangle_graph_reducer.hpp"
@@ -302,6 +305,200 @@ bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::opti
         }
     }
     return false;
+}
+
+GraphReducer::InChainSearchResult GraphReducer::search_inside_reduced_chains(
+    const NodeIdVariant& origin_id,
+    const NodeIdVariant& destination_id,
+    bool length_only) const {
+    const CsrGraph& g = this->graph();
+    const int n = g.size();
+    const double inf = std::numeric_limits<double>::infinity();
+    if (n == 0 || is_reduced.empty()) {
+        return {false, false, {{}, inf}};
+    }
+
+    thread_local std::vector<double> tl_dist;
+    thread_local std::vector<double> tl_dest_exit;
+    thread_local std::vector<int> tl_pred;
+    thread_local std::vector<uint32_t> tl_stamp;
+    thread_local std::vector<uint32_t> tl_dest_stamp;
+    thread_local uint32_t tl_cur_stamp = 0;
+    thread_local uint32_t tl_cur_dest_stamp = 0;
+
+    if (static_cast<int>(tl_stamp.size()) < n) {
+        tl_dist.resize(n, inf);
+        tl_dest_exit.resize(n, inf);
+        tl_pred.resize(n, -1);
+        tl_stamp.resize(n, 0);
+        tl_dest_stamp.resize(n, 0);
+    }
+    if (++tl_cur_stamp == 0) {
+        std::fill(tl_stamp.begin(), tl_stamp.end(), 0);
+        tl_cur_stamp = 1;
+    }
+    if (++tl_cur_dest_stamp == 0) {
+        std::fill(tl_dest_stamp.begin(), tl_dest_stamp.end(), 0);
+        tl_cur_dest_stamp = 1;
+    }
+    const uint32_t st = tl_cur_stamp;
+    const uint32_t dst_st = tl_cur_dest_stamp;
+
+    double min_dest_exit = inf;
+    const auto dest_entries = get_node_entries(destination_id);
+    for (const auto& [did, d_exit] : dest_entries) {
+        if (did < 0 || did >= n || !is_reduced[did] || !std::isfinite(d_exit)) {
+            continue;
+        }
+        if (tl_dest_stamp[did] != dst_st || d_exit < tl_dest_exit[did]) {
+            tl_dest_stamp[did] = dst_st;
+            tl_dest_exit[did] = d_exit;
+            if (d_exit < min_dest_exit) {
+                min_dest_exit = d_exit;
+            }
+        }
+    }
+    if (!std::isfinite(min_dest_exit)) {
+        return {false, false, {{}, inf}};
+    }
+
+    using PQE = std::pair<double, int>;
+    std::priority_queue<PQE, std::vector<PQE>, std::greater<PQE>> pq;
+    const auto orig_entries = get_node_entries(origin_id);
+    for (const auto& [oid, odist] : orig_entries) {
+        if (oid < 0 || oid >= n || !is_reduced[oid] || !std::isfinite(odist)) {
+            continue;
+        }
+        if (tl_stamp[oid] != st || odist < tl_dist[oid]) {
+            tl_stamp[oid] = st;
+            tl_dist[oid] = odist;
+            tl_pred[oid] = -1;
+            pq.emplace(odist, oid);
+        }
+    }
+    if (pq.empty()) {
+        return {false, false, {{}, inf}};
+    }
+
+    double best_dist = inf;
+    int best_target = -1;
+    while (!pq.empty()) {
+        const auto [d, u] = pq.top();
+        pq.pop();
+        if (d + min_dest_exit >= best_dist) {
+            break;
+        }
+        if (d > tl_dist[u]) {
+            continue;
+        }
+        if (tl_dest_stamp[u] == dst_st) {
+            const double tot = d + tl_dest_exit[u];
+            if (tot < best_dist) {
+                best_dist = tot;
+                best_target = u;
+            }
+        }
+        for (const auto [v, w] : g[u]) {
+            if (!std::isfinite(w)) {
+                continue;
+            }
+            if (w < 0.0) {
+                return {false, true, {{}, inf}};
+            }
+            if (!is_reduced[v]) {
+                continue;
+            }
+            const double nd = d + w;
+            if (nd + min_dest_exit >= best_dist) {
+                continue;
+            }
+            if (tl_stamp[v] != st || nd < tl_dist[v]) {
+                tl_stamp[v] = st;
+                tl_dist[v] = nd;
+                tl_pred[v] = u;
+                pq.emplace(nd, v);
+            }
+        }
+    }
+
+    if (best_target == -1) {
+        return {false, false, {{}, inf}};
+    }
+    std::vector<int> path;
+    if (!length_only) {
+        for (int cur = best_target; cur != -1; cur = tl_pred[cur]) {
+            path.push_back(cur);
+        }
+        std::reverse(path.begin(), path.end());
+    }
+    return {true, false, {std::move(path), best_dist}};
+}
+
+double GraphReducer::min_core_route_lower_bound(
+    const NodeIdVariant& origin_id,
+    const NodeIdVariant& destination_id) const {
+    const double inf = std::numeric_limits<double>::infinity();
+    if (!reduction_ || reduction_->kept_node_count == 0) {
+        return inf;
+    }
+    const int n = static_cast<int>(is_reduced.size());
+
+    double min_orig_to_kept = inf;
+    const auto orig_entries = get_node_entries(origin_id);
+    for (const auto& [oid, odist] : orig_entries) {
+        if (oid < 0 || oid >= n || !std::isfinite(odist)) {
+            continue;
+        }
+        if (!is_reduced[oid]) {
+            if (odist < min_orig_to_kept) {
+                min_orig_to_kept = odist;
+            }
+        } else {
+            for (const auto [_, w] : reduced_graph[oid]) {
+                if (!std::isfinite(w)) {
+                    continue;
+                }
+                if (w < 0.0) {
+                    return -inf;
+                }
+                if (odist + w < min_orig_to_kept) {
+                    min_orig_to_kept = odist + w;
+                }
+            }
+        }
+    }
+    if (!std::isfinite(min_orig_to_kept)) {
+        return inf;
+    }
+
+    double min_kept_to_dest = inf;
+    const auto dest_entries = get_node_entries(destination_id);
+    for (const auto& [did, d_exit] : dest_entries) {
+        if (did < 0 || did >= n || !std::isfinite(d_exit)) {
+            continue;
+        }
+        if (!is_reduced[did]) {
+            if (d_exit < min_kept_to_dest) {
+                min_kept_to_dest = d_exit;
+            }
+        } else {
+            for (const auto [_, w] : reduced_inverse_graph[did]) {
+                if (!std::isfinite(w)) {
+                    continue;
+                }
+                if (w < 0.0) {
+                    return -inf;
+                }
+                if (d_exit + w < min_kept_to_dest) {
+                    min_kept_to_dest = d_exit + w;
+                }
+            }
+        }
+    }
+    if (!std::isfinite(min_kept_to_dest)) {
+        return inf;
+    }
+    return min_orig_to_kept + min_kept_to_dest;
 }
 
 std::function<double(CHGraph*, int)> GraphReducer::wrap_heuristic(std::function<double(CHGraph*, int)> heuristic_fn) const {

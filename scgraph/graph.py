@@ -890,7 +890,7 @@ class GraphAlgorithms:
             "length": best_dist,
         }
 
-    @algorithm(_use_compact=True)
+    @algorithm(_use_compact=True, _allow_negative=True)
     def dijkstra_negative(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1167,7 +1167,7 @@ class GraphAlgorithms:
             heuristic_fn=heuristic_fn,
         )
 
-    @algorithm(_use_compact=True)
+    @algorithm(_use_compact=True, _allow_negative=True)
     def bellman_ford(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1553,25 +1553,37 @@ class GraphAlgorithms:
             - Default: False
         """
         self._input_check(origin_id=origin_id, destination_id=destination_id)
-        if self.is_same_chain(origin_id, destination_id):
-            return self._dijkstra_on_same_chain(
-                origin_id, destination_id, length_only
+
+        def _run_tnr_core() -> dict:
+            self.create_tnr_hierarchy()
+            assert self._tnr_graph is not None
+            if self._tnr_uses_compact_core:
+                tnr_graph = self._tnr_graph
+                return self._run_on_compact_core(
+                    origin_id,
+                    destination_id,
+                    lambda o, d: tnr_graph.search(
+                        o, d, length_only=length_only
+                    ),
+                    length_only=length_only,
+                )
+            res = self._tnr_graph.search(
+                origin_id, destination_id, length_only=length_only
             )
-        self.create_tnr_hierarchy()
-        assert self._tnr_graph is not None
-        if self._tnr_uses_compact_core:
-            tnr_graph = self._tnr_graph
-            return self._run_on_compact_core(
+            res["path"] = self.expand_path(res["path"])
+            return res
+
+        if self.is_same_chain(origin_id, destination_id):
+            return self._resolve_same_chain(
                 origin_id,
                 destination_id,
-                lambda o, d: tnr_graph.search(o, d, length_only=length_only),
+                _run_tnr_core,
+                lambda: self._dijkstra_on_same_chain(
+                    origin_id, destination_id, length_only
+                ),
                 length_only=length_only,
             )
-        res = self._tnr_graph.search(
-            origin_id, destination_id, length_only=length_only
-        )
-        res["path"] = self.expand_path(res["path"])
-        return res
+        return _run_tnr_core()
 
     def contraction_hierarchy(
         self,
@@ -1599,25 +1611,35 @@ class GraphAlgorithms:
         - A dictionary with 'path' and 'length' keys containing the shortest path and its length
         """
         self._input_check(origin_id=origin_id, destination_id=destination_id)
-        if self.is_same_chain(origin_id, destination_id):
-            return self._dijkstra_on_same_chain(
-                origin_id, destination_id, length_only
+
+        def _run_ch_core() -> dict:
+            self.create_contraction_hierarchy()
+            assert self._ch_graph is not None
+            if self._ch_uses_compact_core:
+                ch_graph = self._ch_graph
+                return self._run_on_compact_core(
+                    origin_id,
+                    destination_id,
+                    lambda o, d: ch_graph.search(o, d, length_only=length_only),
+                    length_only=length_only,
+                )
+            res = self._ch_graph.search(
+                origin_id, destination_id, length_only=length_only
             )
-        self.create_contraction_hierarchy()
-        assert self._ch_graph is not None
-        if self._ch_uses_compact_core:
-            ch_graph = self._ch_graph
-            return self._run_on_compact_core(
+            res["path"] = self.expand_path(res["path"])
+            return res
+
+        if self.is_same_chain(origin_id, destination_id):
+            return self._resolve_same_chain(
                 origin_id,
                 destination_id,
-                lambda o, d: ch_graph.search(o, d, length_only=length_only),
+                _run_ch_core,
+                lambda: self._dijkstra_on_same_chain(
+                    origin_id, destination_id, length_only
+                ),
                 length_only=length_only,
             )
-        res = self._ch_graph.search(
-            origin_id, destination_id, length_only=length_only
-        )
-        res["path"] = self.expand_path(res["path"])
-        return res
+        return _run_ch_core()
 
     def create_alt_landmarks(self, num_landmarks: int = 16) -> list[int]:
         """
@@ -1693,29 +1715,39 @@ class GraphAlgorithms:
         - A dictionary with `path` (list of node ids) and `length` (total path weight)
         """
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
-        if self.is_same_chain(origin_id, destination_id):
-            return self._dijkstra_on_same_chain(
-                origin_id, destination_id, False
+
+        def _run_alt_core() -> dict:
+            if self._alt_landmarks is None:
+                self.create_alt_landmarks()
+            assert self._alt_landmarks is not None
+            if self._alt_uses_compact_core:
+                alt_landmarks = self._alt_landmarks
+                compact_graph = self._compact_reduced_graph
+                assert compact_graph is not None
+                return self._run_on_compact_core(
+                    origin_id,
+                    destination_id,
+                    lambda o, d: alt_landmarks.search(
+                        compact_graph,
+                        normalize_node_input(o),
+                        normalize_node_input(d),
+                    ),
+                )
+            return self._alt_landmarks.search(
+                self.search_graph, origin_dict, dest_dict
             )
-        if self._alt_landmarks is None:
-            self.create_alt_landmarks()
-        assert self._alt_landmarks is not None
-        if self._alt_uses_compact_core:
-            alt_landmarks = self._alt_landmarks
-            compact_graph = self._compact_reduced_graph
-            assert compact_graph is not None
-            return self._run_on_compact_core(
+
+        if self.is_same_chain(origin_id, destination_id):
+            return self._resolve_same_chain(
                 origin_id,
                 destination_id,
-                lambda o, d: alt_landmarks.search(
-                    compact_graph,
-                    normalize_node_input(o),
-                    normalize_node_input(d),
+                _run_alt_core,
+                lambda: self._dijkstra_on_same_chain(
+                    origin_id, destination_id, False
                 ),
+                length_only=False,
             )
-        return self._alt_landmarks.search(
-            self.search_graph, origin_dict, dest_dict
-        )
+        return _run_alt_core()
 
     def bidirectional_alt(
         self,
@@ -1743,32 +1775,45 @@ class GraphAlgorithms:
         - A dictionary with `path` (list of node ids) and `length` (total path weight)
         """
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
-        if self.is_same_chain(origin_id, destination_id):
-            return self._dijkstra_on_same_chain(
-                origin_id, destination_id, False
+
+        def _run_bidir_alt_core() -> dict:
+            if self._alt_landmarks is None:
+                self.create_alt_landmarks()
+            assert self._alt_landmarks is not None
+            if self._alt_uses_compact_core:
+                alt_landmarks = self._alt_landmarks
+                compact_graph = self._compact_reduced_graph
+                compact_inv = self._compact_reduced_inverse_graph
+                assert compact_graph is not None
+                assert compact_inv is not None
+                return self._run_on_compact_core(
+                    origin_id,
+                    destination_id,
+                    lambda o, d: alt_landmarks.bidirectional_search(
+                        compact_graph,
+                        compact_inv,
+                        normalize_node_input(o),
+                        normalize_node_input(d),
+                    ),
+                )
+            return self._alt_landmarks.bidirectional_search(
+                self.search_graph,
+                self.search_inverse_graph,
+                origin_dict,
+                dest_dict,
             )
-        if self._alt_landmarks is None:
-            self.create_alt_landmarks()
-        assert self._alt_landmarks is not None
-        if self._alt_uses_compact_core:
-            alt_landmarks = self._alt_landmarks
-            compact_graph = self._compact_reduced_graph
-            compact_inv = self._compact_reduced_inverse_graph
-            assert compact_graph is not None
-            assert compact_inv is not None
-            return self._run_on_compact_core(
+
+        if self.is_same_chain(origin_id, destination_id):
+            return self._resolve_same_chain(
                 origin_id,
                 destination_id,
-                lambda o, d: alt_landmarks.bidirectional_search(
-                    compact_graph,
-                    compact_inv,
-                    normalize_node_input(o),
-                    normalize_node_input(d),
+                _run_bidir_alt_core,
+                lambda: self._dijkstra_on_same_chain(
+                    origin_id, destination_id, False
                 ),
+                length_only=False,
             )
-        return self._alt_landmarks.bidirectional_search(
-            self.search_graph, self.search_inverse_graph, origin_dict, dest_dict
-        )
+        return _run_bidir_alt_core()
 
 
 class Graph(

@@ -222,3 +222,106 @@ def test_dual_sided_reduction_thread_safety(marnet):
             ]
             results = [f.result() for f in futures]
             assert results == expected
+
+
+def _build_same_chain_bypass_graph(graph_class, *, one_way_chain: bool = False):
+    # Kept clique of 5 hubs {0, 3, 4, 5, 6} so hubs stay unreduced under
+    # star_mesh, plus reduced chain 0 - 1 - 2 - 3.
+    hubs = [0, 3, 4, 5, 6]
+    adj = [{} for _ in range(7)]
+    for u in hubs:
+        for v in hubs:
+            if u != v:
+                adj[u][v] = 1.0
+    if one_way_chain:
+        adj[0][1] = 1.0
+        adj[1][2] = 1.0
+        adj[2][3] = 1.0
+    else:
+        adj[0][1] = 1.0
+        adj[1][0] = 1.0
+        adj[1][2] = 100.0
+        adj[2][1] = 100.0
+        adj[2][3] = 1.0
+        adj[3][2] = 1.0
+    return graph_class(adj)
+
+
+@pytest.mark.parametrize(
+    "algo",
+    [
+        "dijkstra",
+        "bidirectional_dijkstra",
+        "dijkstra_buckets",
+        "bidirectional_buckets",
+        "a_star",
+        "cached_shortest_path",
+        "contraction_hierarchy",
+        "tnr",
+        "alt",
+        "bidirectional_alt",
+    ],
+)
+def test_same_chain_core_bypass_beats_local_chain(graph_class, algo):
+    g = _build_same_chain_bypass_graph(graph_class)
+    g.reduce(reduction_rule="star_mesh")
+    assert g.is_same_chain(1, 2)
+    res = getattr(g, algo)(1, 2)
+    assert res["length"] == pytest.approx(3.0)
+    assert res["path"] == [1, 0, 3, 2]
+
+
+@pytest.mark.parametrize(
+    "algo",
+    [
+        "dijkstra",
+        "bidirectional_dijkstra",
+        "dijkstra_buckets",
+        "bidirectional_buckets",
+        "a_star",
+        "cached_shortest_path",
+        "contraction_hierarchy",
+        "tnr",
+        "alt",
+        "bidirectional_alt",
+    ],
+)
+def test_same_chain_one_way_requires_core_detour(graph_class, algo):
+    g = _build_same_chain_bypass_graph(graph_class, one_way_chain=True)
+    g.reduce(reduction_rule="star_mesh")
+    assert g.is_same_chain(2, 1)
+    res = getattr(g, algo)(2, 1)
+    assert res["length"] == pytest.approx(3.0)
+    assert res["path"] == [2, 3, 0, 1]
+
+
+@pytest.mark.parametrize(
+    "algo",
+    [
+        "dijkstra",
+        "bidirectional_dijkstra",
+        "dijkstra_buckets",
+        "bidirectional_buckets",
+        "a_star",
+        "cached_shortest_path",
+        "contraction_hierarchy",
+        "tnr",
+        "alt",
+        "bidirectional_alt",
+    ],
+)
+def test_same_chain_local_wins_over_core(graph_class, algo):
+    g = graph_class(
+        [
+            {1: 1.0, 3: 5.0},
+            {0: 1.0, 2: 2.0},
+            {1: 2.0, 3: 3.0},
+            {2: 3.0, 0: 5.0},
+        ]
+    )
+    g.reduce(reduction_rule="star_mesh")
+    assert g.is_reduced == [True, True, True, False]
+    assert g.is_same_chain(0, 2)
+    res = getattr(g, algo)(0, 2)
+    assert res["length"] == pytest.approx(3.0)
+    assert res["path"] == [0, 1, 2]
