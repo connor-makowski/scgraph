@@ -1,4 +1,6 @@
 #pragma once
+#include <cstdint>
+#include <optional>
 #include <vector>
 #include "csr_graph.hpp"
 
@@ -53,9 +55,10 @@
 //      removed = size of in_ids + size of out_ids.
 //   3. The pass counts the new edges. A node of both sets gets no edge to itself:
 //      added = size of in_ids * size of out_ids - count of the nodes in both sets.
-//   4. If removed is 0, or added is above removed, the node stays. If not, the node is
-//      marked. Each in-neighbor loses the node from its out_ids, and gets every
-//      out-neighbor of the node but itself. Each out-neighbor loses the node from its
+//   4. If removed is 0, or added is above removed, the node stays. It stays too when the
+//      chain that it would make has more than max_node_count_of_chain nodes
+//      (node_counts_of_chains.hpp). If not, the node is marked. Each in-neighbor loses the
+//      node from its out_ids, and gets every out-neighbor of the node but itself. Each out-neighbor loses the node from its
 //      in_ids, and gets every in-neighbor of the node but itself. These neighbors become
 //      dirty.
 //   A node marked in a pass changes the sets at once. A dirty node with a higher id is
@@ -83,9 +86,13 @@
 //   than the graph has.
 //   The pure-Python version (star_triangle_graph_reducer.py) looks at the nodes in the
 //   same order, and the test of a node reads only the sizes of its sets and the count of
-//   the nodes in both. So both versions give the same marks.
+//   the nodes in both. Both versions then join the node to the chains of its neighbors in
+//   the same way. So both versions give the same marks.
 //
 // Returns one mark for each node, as a byte: 1 for a node that the reduction rule marks.
 // `inverse_graph` holds the edges of `graph` reversed. `iterations` is the largest count
 // of passes, 1 or more, or -1 to run passes until one marks no node.
-std::vector<uint8_t> mark_star_triangle_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);
+// `max_node_count_of_chain` is the largest node count of a chain, 1 or more, or no value for no
+// limit.
+std::vector<uint8_t> mark_star_triangle_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
+                                              std::optional<int32_t> max_node_count_of_chain);

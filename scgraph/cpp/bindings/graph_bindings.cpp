@@ -348,6 +348,26 @@ static auto as_span(const Array& values) {
     return std::span<const typename Array::Scalar>(values.data(), values.shape(0));
 }
 
+// This function reads the argument max_node_count_of_chain of reduce(): an int of 1 or more, or
+// None for no limit. It raises the errors of the pure-Python check (graph_reducer.py), with the
+// same messages. A bool is not an integer here. A limit above the largest int32 limits no chain,
+// so it becomes the largest int32.
+static std::optional<int32_t> read_max_node_count_of_chain(nb::handle max_node_count_of_chain) {
+    if (max_node_count_of_chain.is_none()) {
+        return std::nullopt;
+    }
+    const std::string value_text = nb::repr(max_node_count_of_chain).c_str();
+    if (!PyLong_Check(max_node_count_of_chain.ptr()) || PyBool_Check(max_node_count_of_chain.ptr())) {
+        throw nb::type_error(("max_node_count_of_chain must be an int or None, not " + value_text).c_str());
+    }
+    int overflow = 0;
+    const long long value = PyLong_AsLongLongAndOverflow(max_node_count_of_chain.ptr(), &overflow);
+    if (overflow < 0 || (overflow == 0 && value < 1)) {
+        throw nb::value_error(("max_node_count_of_chain must be 1 or more, not " + value_text).c_str());
+    }
+    return overflow > 0 ? INT32_MAX : static_cast<int32_t>(std::min<long long>(value, INT32_MAX));
+}
+
 // The pipelines' kernels, in their own translation unit (pipelines_bindings.cpp)
 void bind_pipelines(nb::module_& m);
 // The kernels of the arrays of a GeoGraph, in their own translation unit (geograph_bindings.cpp)
@@ -503,24 +523,33 @@ NB_MODULE(cpp, m) {
         }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else "
            "inverse_graph. On a reduction without routes to the boundary, the searches read the rows of the "
            "kept nodes, and this attribute gives reduced_inverse_graph with routes to the boundary")
-        .def("reduce", &Graph::reduce, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_mesh",
+        .def("reduce", [](Graph& self, int iterations, const std::string& reduction_rule,
+                          nb::handle max_node_count_of_chain) {
+            self.reduce(iterations, reduction_rule, read_max_node_count_of_chain(max_node_count_of_chain));
+        }, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_mesh",
+             nb::arg("max_node_count_of_chain").none() = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
              "Reduce the graph: hide the nodes that the reduction rule marks (\"star_mesh\", \"star_triangle\" or "
-             "\"pass_through\")")
-        .def("_mark_reduced_nodes", [](Graph& self, int iterations, const std::string& reduction_rule) {
-            const std::vector<uint8_t> node_is_reduced = self.mark_reduced_nodes(iterations, reduction_rule);
+             "\"pass_through\"), with chains of max_node_count_of_chain nodes or fewer (None for no limit)")
+        .def("_mark_reduced_nodes", [](Graph& self, int iterations, const std::string& reduction_rule,
+                                       nb::handle max_node_count_of_chain) {
+            const std::vector<uint8_t> node_is_reduced = self.mark_reduced_nodes(
+                iterations, reduction_rule, read_max_node_count_of_chain(max_node_count_of_chain));
             return nb::bytes(node_is_reduced.data(), node_is_reduced.size());
         }, nb::arg("iterations"), nb::arg("reduction_rule"),
+             nb::arg("max_node_count_of_chain").none() = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
              "The marks of the reduction rule, one byte for each node: 1 for a node to reduce. The graph builds no "
              "reduction. GeoGraph calls this method")
-        .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced, const std::string& reduction_rule) {
+        .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced,
+                                               std::optional<int32_t> max_node_count_of_chain) {
             if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("expected one mark per node");
             }
-            return self.build_reduction_from_marks(as_span(node_is_reduced), reduction_rule);
-        }, nb::arg("node_is_reduced"), nb::arg("reduction_rule") = "star_triangle",
-             "The reduction of the weights of the graph, as its one metric, from the marks of the reduction rule "
-             "reduction_rule (one byte for each node, 1 for a reduced node). For \"star_mesh\" on a large graph, the "
-             "reduction has no routes to the boundary. The graph does not read it. GeoGraph calls this method")
+            return self.build_reduction_from_marks(as_span(node_is_reduced), max_node_count_of_chain);
+        }, nb::arg("node_is_reduced"), nb::arg("max_node_count_of_chain").none() = nb::none(),
+             "The reduction of the weights of the graph, as its one metric, from the marks of a reduction rule (one "
+             "byte for each node, 1 for a reduced node). max_node_count_of_chain is the limit of the chains of the "
+             "marks, or None when the chains have no known limit. On a large graph whose chains have a small limit, "
+             "the reduction has no routes to the boundary. The graph does not read it. GeoGraph calls this method")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
              "reduction that reduce() builds. The graph keeps the reduction alive. GeoGraph calls this method")

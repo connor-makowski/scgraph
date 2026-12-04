@@ -1,9 +1,23 @@
 #include <set>
+#include "node_counts_of_chains.hpp"
 #include "pass_through_graph_reducer.hpp"
 
-std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations) {
+std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
+                                             std::optional<int32_t> max_node_count_of_chain) {
     size_t n = graph.size();
     std::vector<uint8_t> is_reduced(n, false);
+    std::optional<NodeCountsOfChains> node_counts_of_chains;
+    if (max_node_count_of_chain) {
+        node_counts_of_chains.emplace(static_cast<int32_t>(n), *max_node_count_of_chain);
+    }
+    // The roots of the chains that the node at hand would join
+    std::vector<int32_t> chain_root_ids;
+    // This function tells whether the chain that node u would make stays within the limit. When
+    // it does, the function joins the node to the chains of its neighbors.
+    const auto can_join_chains = [&](size_t u) {
+        return !node_counts_of_chains || node_counts_of_chains->join_node_to_chains_of_its_neighbors(
+                                             static_cast<int32_t>(u), graph, inverse_graph, is_reduced, chain_root_ids);
+    };
 
     int current_iter = 0;
     // Nodes to examine in later passes (never read with one pass)
@@ -28,7 +42,7 @@ std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGra
                 }
 
                 if (outflows_len == 1) {
-                    if (inflows_len >= 1) {
+                    if (inflows_len >= 1 && can_join_chains(u)) {
                         is_reduced[u] = true;
                         newly_reduced_count++;
                     }
@@ -50,7 +64,7 @@ std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGra
                                 }
                             }
                         }
-                        if (subset) {
+                        if (subset && can_join_chains(u)) {
                             is_reduced[u] = true;
                             newly_reduced_count++;
                         }
@@ -138,7 +152,7 @@ std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGra
                 size_t inflows_len = inflows.size();
 
                 if (outflows_len == 1) {
-                    if (inflows_len >= 1) {
+                    if (inflows_len >= 1 && can_join_chains(u)) {
                         is_reduced[u] = true;
                         newly_reduced_count++;
                     }
@@ -151,7 +165,7 @@ std::vector<uint8_t> mark_pass_through_nodes(const CsrGraph& graph, const CsrGra
                                 break;
                             }
                         }
-                        if (subset) {
+                        if (subset && can_join_chains(u)) {
                             is_reduced[u] = true;
                             newly_reduced_count++;
                         }

@@ -30,6 +30,9 @@ HOW A RUN GOES
    neighbors the kept nodes that a node reaches through reduced nodes. With
    `iterations=-1` the passes go on until one marks no new node. `iterations=1` runs
    one pass.
+A chain is a group of reduced nodes joined by edges. In every pass, a pass-through
+node stays kept when its mark would make a chain of more than
+`max_node_count_of_chain` nodes (`scgraph/helpers/node_counts_of_chains.py`).
 
 Example of step 2: take the graph 0-1: 2, 1-2: 3, 2-3: 4, 0-3: 10, 0-4: 6, 4-3: 5,
 with edges both ways. The first pass reduces nodes 1, 2 and 4. Every route from node 0
@@ -43,11 +46,14 @@ how many nodes a search skips. A pass-through node is a sure choice: a route tha
 it goes on to one node, so the reduced graph has no more edges than the graph.
 """
 
+from scgraph.helpers.node_counts_of_chains import NodeCountsOfChains
+
 
 def mark_pass_through_nodes(
     graph: list[dict[int, int | float]],
     inverse_graph: list[dict[int, int | float]],
     iterations: int,
+    max_node_count_of_chain: int | None,
 ) -> list[bool]:
     """
     Mark the pass-through nodes of a graph.
@@ -58,12 +64,29 @@ def mark_pass_through_nodes(
             their weights.
         iterations: The largest count of passes, 1 or more, or -1 to run passes
             until one marks no new node.
+        max_node_count_of_chain: The largest node count of a chain, 1 or more,
+            or None for no limit.
 
     Returns:
         One mark for each node: True for a node that the reducer hides.
     """
     n = len(graph)
     is_reduced = [False] * n
+    node_counts_of_chains = (
+        None
+        if max_node_count_of_chain is None
+        else NodeCountsOfChains(n, max_node_count_of_chain)
+    )
+
+    def can_join_chains(u: int) -> bool:
+        # Tell whether the chain that node u would make stays within the
+        # limit. When it does, join the node to the chains of its neighbors.
+        return (
+            node_counts_of_chains is None
+            or node_counts_of_chains.join_node_to_chains_of_its_neighbors(
+                u, graph[u], inverse_graph[u], is_reduced
+            )
+        )
 
     current_iter = 0
     # Nodes to examine in later passes (never read with one pass)
@@ -78,7 +101,7 @@ def mark_pass_through_nodes(
                 out_len = len(out_dict) - (1 if u in out_dict else 0)
                 if out_len == 1:
                     in_len = len(in_dict) - (1 if u in in_dict else 0)
-                    if in_len >= 1:
+                    if in_len >= 1 and can_join_chains(u):
                         is_reduced[u] = True
                         newly_reduced_count += 1
                 elif out_len == 2:
@@ -86,7 +109,7 @@ def mark_pass_through_nodes(
                     if in_len > 0:
                         outflows = {v for v in out_dict if v != u}
                         inflows = {v for v in in_dict if v != u}
-                        if inflows.issubset(outflows):
+                        if inflows.issubset(outflows) and can_join_chains(u):
                             is_reduced[u] = True
                             newly_reduced_count += 1
             # Later passes can only change nodes next to a reduced node
@@ -145,12 +168,12 @@ def mark_pass_through_nodes(
                 out_len = len(outflows)
                 in_len = len(inflows)
                 if out_len == 1:
-                    if in_len >= 1:
+                    if in_len >= 1 and can_join_chains(u):
                         is_reduced[u] = True
                         newly_reduced_count += 1
                 elif out_len == 2:
                     if in_len > 0:
-                        if inflows.issubset(outflows):
+                        if inflows.issubset(outflows) and can_join_chains(u):
                             is_reduced[u] = True
                             newly_reduced_count += 1
                 if is_reduced[u]:

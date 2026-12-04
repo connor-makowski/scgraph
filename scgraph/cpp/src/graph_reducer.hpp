@@ -11,6 +11,7 @@
 #include "searches_in_chain.hpp"
 #include "graph_reduction.hpp"
 #include "graph_utils.hpp"
+#include "node_counts_of_chains.hpp"
 
 class CHGraph;
 class TNRGraph;
@@ -109,24 +110,30 @@ public:
     std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
 
     // This method returns the marks of the reduction rule `reduction_rule` ("star_triangle",
-    // "star_mesh" or "pass_through"), one byte for each node: 1 for a node to reduce. The graph
+    // "star_mesh" or "pass_through"), one byte for each node: 1 for a node to reduce. No chain of
+    // the marks has more than `max_node_count_of_chain` nodes, when it has a value. The graph
     // builds no reduction: GeoGraph builds one from the marks. The graph keeps its inverse
     // graph, which build_reduction_from_marks reads, until reset_cache().
-    std::vector<uint8_t> mark_reduced_nodes(int iterations, const std::string& reduction_rule);
+    std::vector<uint8_t> mark_reduced_nodes(int iterations, const std::string& reduction_rule,
+                                            std::optional<int32_t> max_node_count_of_chain);
 
     // This method builds the reduction of the weights of the graph, as its one metric, from the
-    // marks of the reduction rule `reduction_rule`: one byte for each node, 1 for a reduced node.
-    // The kernel reads the edges and the inverse edges that the graph holds, and frees the
-    // inverse edges when it has read them. The reduction has no routes to the boundary for
-    // "star_mesh" on a large graph. graph_reduction.hpp explains this form, and graph_reducer.cpp gives the
-    // size of a large graph. The graph does not read the reduction: GeoGraph calls this method.
+    // marks of a reduction rule: one byte for each node, 1 for a reduced node.
+    // `max_node_count_of_chain` is the limit of the chains of the marks, or no value when the
+    // chains have no known limit. The kernel reads the edges and the inverse edges that the graph
+    // holds, and frees the inverse edges when it has read them. The reduction has no routes to
+    // the boundary on a large graph whose chains have a small limit. graph_reduction.hpp explains
+    // this form, and graph_reducer.cpp gives the two sizes. The graph does not read the reduction:
+    // GeoGraph calls this method.
     std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
-                                                               const std::string& reduction_rule = "star_triangle");
+                                                               std::optional<int32_t> max_node_count_of_chain);
 
     // This method marks the nodes with the reduction rule `reduction_rule` ("star_triangle",
-    // "star_mesh" or "pass_through"), builds a reduction for the weights of the graph as its one
-    // metric, and reads it.
-    void reduce(int iterations = -1, const std::string& reduction_rule = "star_mesh");
+    // "star_mesh" or "pass_through"), with chains of `max_node_count_of_chain` nodes or fewer when
+    // it has a value. It then builds a reduction for the weights of the graph as its one metric,
+    // and reads it.
+    void reduce(int iterations = -1, const std::string& reduction_rule = "star_mesh",
+                std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN);
 
     // Override reset_cache to clear reduction data
     void reset_cache() override;

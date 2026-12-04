@@ -187,6 +187,7 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         # The south of this bounding box is above its north
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
+        lambda geograph: geograph.reduce(max_node_count_of_chain=0),
     ],
 )
 def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
@@ -198,6 +199,8 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
     "call",
     [
         lambda geograph: geograph.get_path_edges([0, 1.0]),
+        # A bool is not a count of nodes
+        lambda geograph: geograph.reduce(max_node_count_of_chain=True),
         # A point is a dict, and a coordinate is a number
         lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
         lambda geograph: geograph.add_coord_node(
@@ -392,6 +395,30 @@ def test_reduce_refuses_an_unknown_reduction_rule(graph_class):
 
     with pytest.raises(ValueError, match="not 'contraction'"):
         graph.reduce(reduction_rule="contraction")
+
+
+# Both builds give the same message. A bool is not a count of nodes.
+@pytest.mark.parametrize("max_node_count_of_chain", [True, 1.5])
+def test_reduce_refuses_a_chain_limit_that_is_not_an_integer(
+    graph_class, max_node_count_of_chain
+):
+    graph = graph_class(_GRAPH)
+
+    with pytest.raises(
+        TypeError,
+        match="max_node_count_of_chain must be an int or None, not"
+        f" {max_node_count_of_chain!r}",
+    ):
+        graph.reduce(max_node_count_of_chain=max_node_count_of_chain)
+
+
+def test_reduce_refuses_a_chain_limit_below_one(graph_class):
+    graph = graph_class(_GRAPH)
+
+    with pytest.raises(
+        ValueError, match="max_node_count_of_chain must be 1 or more, not 0"
+    ):
+        graph.reduce(max_node_count_of_chain=0)
 
 
 # SCGRAPH_MAX_THREADS limits the threads of the C++ kernels. A wrong value

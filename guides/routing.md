@@ -178,7 +178,16 @@ Pass `reduce_iterations=0` to a loader to load the network with no reduction. Us
 
 Call `reduce()` yourself on a geograph that you create with `GeoGraph(...)`: it is not reduced. An edit of a geograph, such as `add_edge`, drops its reduction, and the next query builds it again. Before a loop that alternates edits and queries on a large network, call `reduce(iterations=0)`, and call `reduce()` after the loop.
 
-`reduce()` repeats its passes until a pass reduces nothing. Pass `iterations=1` for a single pass. One reduction serves every metric of the geograph, and the first query that needs it builds it. `reduce()` builds the reduction at the call, for example at the start of a server. Pass `lazy=True` to build it at the first query instead, as the loaders do. For a loaded network, create your metrics before the first query. After `reduce()`, a metric that you create makes the next query build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
+Each option of `reduce()` exchanges time in `reduce()` for time in the searches:
+
+| Option | Default | Time of `reduce()` | Time of a search |
+|---|---|---|---|
+| `iterations` | `-1`: passes until a pass hides no node | `iterations=1` runs one pass, so `reduce()` takes less time | Fewer nodes are hidden, so each search visits more nodes |
+| `reduction_rule` | `"star_mesh"` | `"star_triangle"` and `"pass_through"` take less time on a small network, on one or two processors and in pure Python | `"star_triangle"` and `"pass_through"` hide fewer nodes, so each search visits more nodes |
+| `max_node_count_of_chain` | `256` nodes in a chain of hidden nodes | A larger limit, or `None` for no limit, makes `reduce()` take more time, because a chain then holds more routes. With the C++ extension, a limit above 256 also makes the reduction of a large graph use more memory | A smaller limit hides fewer nodes, so each search visits more nodes |
+| `lazy` (`GeoGraph` only) | `False`: `reduce()` builds the reduction, for example at the start of a server | `lazy=True` builds nothing, as the loaders do | The first query that needs the reduction builds it |
+
+One reduction serves every metric of the geograph. For a loaded network, create your metrics before the first query. After `reduce()`, a metric that you create makes the next query build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
 
 A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` chooses it:
 
@@ -188,9 +197,9 @@ A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` cho
 | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference |
 | `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. This is the reduction rule of release 3.6 |
 
-`"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. A search visits fewer nodes when more nodes are hidden. With the C++ extension, `"star_mesh"` runs on several threads ([Threads](#threads)).
+`"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. With the C++ extension, `"star_mesh"` runs on several threads ([Threads](#threads)).
 
-On a small network, on one or two processors and in pure Python, `reduce()` takes longer with `"star_mesh"` than with `"star_triangle"`. In these three cases, a script that loads a network and answers ten queries takes less time with `"star_triangle"`. After a load, call `geograph.reduce(reduction_rule="star_triangle")`.
+On a small network, on one or two processors and in pure Python, a script that loads a network and answers ten queries takes less time with `"star_triangle"`. After a load, call `geograph.reduce(reduction_rule="star_triangle")`.
 
 Route lengths are the same with every reduction rule, and without a reduction, up to rounding in their last digits. A reduced graph adds the weights of a route in another order. So compare two lengths with a tolerance, for example with `math.isclose`, and not with `==` or `>`.
 
@@ -300,7 +309,7 @@ logging.basicConfig()  # send log messages to the console
 logging.getLogger("scgraph").setLevel(logging.INFO)
 world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
-# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'max_node_count_of_chain': 256, 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
 ```
 
 Show the DEBUG messages to see how much work a load or a query did. Each step then logs one line:
@@ -311,7 +320,7 @@ world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
 # DEBUG:scgraph.geograph:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}
 # DEBUG:scgraph.geograph:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}
-# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'metrics': 1, ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'max_node_count_of_chain': 256, 'metrics': 1, ...}
 # DEBUG:scgraph.geograph:find the shortest path: {'algorithm': 'bidirectional_buckets', 'node_scans': ..., ...}
 ```
 
@@ -326,7 +335,7 @@ world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude
 | `read the network file` | `file`, `mapped`, `nodes`, `edges`, `duration_ms` |
 | `convert the built-in network` | `name`, `duration_ms` |
 | `build the snapping index` | `nodes`, `node_mode` (the name of the node mode, only for the index of one node mode), `sorted_for_the_index`, `duration_ms` |
-| `reduce the graph` (at INFO, at `reduce()`, or at the first query after a load, after `reduce(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
+| `reduce the graph` (at INFO, at `reduce()`, or at the first query after a load, after `reduce(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `max_node_count_of_chain`, `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
 | `build the reduction again` (at INFO, at the first query after a change of the metrics) | `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
 | `build the graph of the kept nodes` (at the first `get_pareto_paths` after a build of the reduction) | `nodes`, `kept_nodes`, `kept_node_graph_edges`, `duration_ms` |
 | `find the shortest path` | `algorithm`, `distance_units`, `origin_snap_distance`, `destination_snap_distance`, `node_scans` |
