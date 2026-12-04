@@ -37,6 +37,7 @@ LAYERS = {
     "edge_classes": 1,
     "network_assembly": 1,
     "graph_utils": 2,
+    "passes_of_reduction_rule": 2,
     "star_triangle_graph_reducer": 2,
     "star_mesh_graph_reducer": 2,
     "pass_through_graph_reducer": 2,

@@ -11,11 +11,10 @@
 // weights of the graph as its one metric.
 //
 // WHAT IT ANSWERS
-//   A reduction rule marks some nodes of a graph (star_triangle_graph_reducer.hpp,
-//   star_mesh_graph_reducer.hpp, pass_through_graph_reducer.hpp). A marked node is a "reduced"
-//   node, and the other nodes are "kept" nodes. A "route" joins a node to a kept node, and
-//   every node between its two ends is reduced. A route has one weight for each metric: the
-//   sum of the weights of its edges. A route "dominates" another route between the same two
+//   A reduction rule marks some nodes of a graph (passes_of_reduction_rule.hpp). A marked node
+//   is a "reduced" node, and the other nodes are "kept" nodes. A "route" joins a node to a kept
+//   node, and every node between its two ends is reduced. A route has one weight for each
+//   metric: the sum of the weights of its edges. A route "dominates" another route between the same two
 //   nodes when its weight is not above the other's in any metric.
 //   build_graph_reduction returns, for each node and each kept node, every route that no
 //   other route dominates. Of several routes with the same weights, it returns one. With one
@@ -150,11 +149,11 @@
 //   nodes at most: its origin and its destination. When the chains are short, a query finds
 //   these routes with one search inside the chain. With
 //   `may_omit_routes_to_the_boundary` true, the kernel builds the rows of the kept nodes only.
-//   The reduction then holds less memory, and its build takes less time. The star-mesh reduction
-//   rule limits the size of its chains for this purpose (star_mesh_graph_reducer.hpp). The kernel
-//   builds this form for one metric with no negative weight. For another reduction it builds
-//   the routes to the boundary of every reduced node. has_routes_to_the_boundary() says which
-//   form a reduction has.
+//   The reduction then holds less memory, and its build takes less time. The passes of the
+//   reduction rules limit the size of the chains for this purpose (passes_of_reduction_rule.hpp).
+//   The kernel builds this form for one metric with no negative weight. For another reduction it
+//   builds the routes to the boundary of every reduced node. has_routes_to_the_boundary() says
+//   which form a reduction has.
 //
 //   How the data is stored.
 //   - The row of a kept node holds one edge to each kept node that it reaches by an edge of

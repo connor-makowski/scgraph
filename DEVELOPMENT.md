@@ -61,7 +61,7 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 | Class | File | Role |
 |---|---|---|
 | `Graph` | `graph.py` | A graph of node ids: the algorithms, `reduce()`, the decorator `@Graph.algorithm`, the shortest path trees |
-| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`star_triangle_graph_reducer.py`, `star_mesh_graph_reducer.py`, `pass_through_graph_reducer.py`), reads the reduction that the kernel builds (`helpers/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
+| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`passes_of_reduction_rule.py` runs the test of `star_triangle_graph_reducer.py`, `star_mesh_graph_reducer.py` or `pass_through_graph_reducer.py`), reads the reduction that the kernel builds (`helpers/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
 | `GeoGraph`, `LazyGeoGraph` | `geograph.py`, `geograph_*.py`, `node_snapping.py` | A `Graph` (attribute `graph_object`) with a point for each node: snapping, loaders and savers, cache, network builds. It also holds the class of each edge (`edge_classes.py`) and the metrics (`metrics.py`), with one `Graph` for each metric (`get_graph_object`) |
 | `CHGraph`, `TNRGraph` | `contraction_hierarchies.py`, `transit_node_routing.py` | Hierarchies built once for fast queries (ARCHITECTURE.md §2, *Trees and Hierarchies*) |
 | `GridGraph` | `grid.py` | A 2D grid with obstacles, with 4 or 8 directions |

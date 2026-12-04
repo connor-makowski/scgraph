@@ -6,9 +6,8 @@
 #include "csr_graph.hpp"
 
 // NodeCountsOfChains limits the node count of each chain while a reduction rule marks nodes.
-// The three reduction rules use it: star_mesh_graph_reducer.cpp, star_triangle_graph_reducer.cpp
-// and pass_through_graph_reducer.cpp. scgraph/helpers/node_counts_of_chains.py is its pure-Python
-// version.
+// The passes of the reduction rules use it (passes_of_reduction_rule.hpp).
+// scgraph/helpers/node_counts_of_chains.py is its pure-Python version.
 //
 // WHAT IT ANSWERS
 //   A chain is a group of marked nodes that edges of the graph join, in either direction. A
@@ -34,7 +33,7 @@
 //   - The answer of a call does not depend on the order of the neighbors. The sum only grows, so
 //     it passes the limit for one order exactly when it passes it for every order.
 //   - A call reads and writes the union-find entries of the node and of the chains of its
-//     neighbors only. In stage 1 of the star-mesh rule, a thread marks only nodes whose neighbors
+//     neighbors only. In stage 1 of the passes, a thread marks only nodes whose neighbors
 //     are all in its window. So two threads never write the same entry, and the marks do not
 //     depend on the count of threads.
 //

@@ -102,7 +102,7 @@ from array import array
 from collections.abc import Sequence
 from operator import is_
 
-from scgraph.graph_reducer import _find_mark_nodes_function
+from scgraph.graph_reducer import _find_can_reduce_node_function
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
@@ -169,7 +169,7 @@ class GeoGraphReduction:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide: `"star_mesh"`, `"star_triangle"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes them. Route lengths are the same with each of them, up to rounding in their last digits.
+            - What: The reduction rule that marks the nodes to hide: `"star_mesh"`, `"star_triangle"`, or `"pass_through"`. `Graph.reduce` describes them. Route lengths are the same with each of them, up to rounding in their last digits.
             - Default: "star_mesh"
         - `max_node_count_of_chain`:
             - Type: int | None
@@ -189,9 +189,9 @@ class GeoGraphReduction:
         - `TypeError`: `iterations` is not an integer, `reduction_rule` is not a string, or `max_node_count_of_chain` is not an integer or None
         - `ValueError`: An argument is wrong (see `Graph.reduce`). A length is negative and the geograph has other metrics, unless `lazy=True`
         """
-        # The function of the reduction rule raises the errors of
-        # `Graph.reduce` for a wrong argument
-        _find_mark_nodes_function(
+        # This call raises the errors of `Graph.reduce` for a wrong argument.
+        # Its result is not used here.
+        _find_can_reduce_node_function(
             iterations, reduction_rule, max_node_count_of_chain
         )
         reduce_arguments = (
