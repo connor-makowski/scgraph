@@ -29,39 +29,44 @@ def _build_iterative_reducible_graph():
     return graph
 
 
+# `iterations` counts the passes of each of the two stages of reduce(). Nodes 0
+# to 3 have edges both ways: 0-1, 0-2, 0-3, 1-2 and 1-3. Node 4 has edges both
+# ways with node 3 only, and node 5 with node 2 only. With one pass of each
+# stage, stage 1 hides nodes 4 and 5. Nodes 2 and 3 then have two neighbors, 0
+# and 1, and stage 2 hides them. Node 0 then has one neighbor, node 1, but its
+# id is lower: only a second pass hides it. Node 1 then has no neighbor left.
 def test_reduce_iterations_python():
-    g = PyGraph(_build_iterative_reducible_graph())
+    g = PyGraph(
+        [
+            {1: 1.0, 2: 1.0, 3: 1.0},  # 0
+            {0: 1.0, 2: 1.0, 3: 1.0},  # 1
+            {0: 1.0, 1: 1.0, 5: 1.0},  # 2
+            {0: 1.0, 1: 1.0, 4: 1.0},  # 3
+            {3: 1.0},  # 4
+            {2: 1.0},  # 5
+        ]
+    )
 
     # iterations = 0 -> no reduction
     g.reduce(0)
     assert g.reduced_graph is None
 
-    # iterations = 1 -> pass 1 only
+    # iterations = 1 -> one pass of each stage
     g.reduce(1, reduction_rule="pass_through")
-    assert g.reduced_graph is not None
-    assert g.is_reduced[1] is True
-    assert g.is_reduced[2] is True
-    assert g.is_reduced[4] is True
-    assert g.is_reduced[6] is True
-    assert g.is_reduced[7] is True
-    assert g.is_reduced[8] is True
-    assert g.is_reduced[0] is True
-    assert g.is_reduced[3] is False  # not reduced in pass 1
-    assert g.is_reduced[5] is False  # degree 3
-    assert g.is_reduced[9] is False  # degree 3
+    assert [u for u in range(6) if g.is_reduced[u]] == [2, 3, 4, 5]
 
-    # iterations = 2 -> pass 2 reduces node 3
+    # iterations = 2 -> the second pass reduces node 0
     g.reduce(2, reduction_rule="pass_through")
-    assert g.is_reduced[3] is True
+    assert [u for u in range(6) if g.is_reduced[u]] == [0, 2, 3, 4, 5]
 
     # iterations = -1 -> convergence (same as 2 here)
     g.reduce(-1, reduction_rule="pass_through")
-    assert g.is_reduced[3] is True
+    assert [u for u in range(6) if g.is_reduced[u]] == [0, 2, 3, 4, 5]
 
     # Query works across multi-iteration reduction
-    res = g.dijkstra(10, 12)
-    assert res["path"] == [10, 5, 4, 3, 8, 9, 12]
-    assert abs(res["length"] - 6.0) < 1e-6
+    res = g.dijkstra(5, 1)
+    assert res["path"] == [5, 2, 1]
+    assert abs(res["length"] - 2.0) < 1e-6
 
 
 @needs_the_cpp_extension
@@ -143,14 +148,16 @@ def test_reduce_by_default_leaves_no_pass_through_node(graph_class):
 
 
 # The star-triangle reduction rule reduces a node when the new edges
-# between its neighbors are not more than its own edges. The seven nodes have
-# edges both ways: 0-1, 0-2, 0-3, 0-4, and one edge between each pair of the
-# nodes 1, 2, 3, 5 and 6. The first pass reduces node 4: 1 * 1 - 1 = 0 new edges
-# for 2 edges. Node 0 then has three neighbors. The second pass reduces it:
-# 3 * 3 - 3 = 6 new edges for 6 edges. Each other node has four neighbors or
-# more, so it stays.
+# between its neighbors are not more than its own edges. The eight nodes have
+# edges both ways: 0-1, 0-2, 0-3, 0-4, 1-2, 1-3, 1-7, and one edge between each
+# pair of the nodes 2, 3, 4, 5 and 6. With one pass of each stage, stage 1
+# reduces node 7: 1 * 1 - 1 = 0 new edges for 2 edges. Node 1 then has three
+# neighbors, 0, 2 and 3, and stage 2 reduces it: 3 * 3 - 3 = 6 new edges for 6
+# edges. Node 0 then has three neighbors, 2, 3 and 4, but its id is lower: only
+# a second pass reduces it. Each other node has four neighbors or more, so it
+# stays.
 @pytest.mark.parametrize(
-    "iterations, reduced_ids", [(1, [4]), (-1, [0, 4])], ids=["1", "-1"]
+    "iterations, reduced_ids", [(1, [1, 7]), (-1, [0, 1, 7])], ids=["1", "-1"]
 )
 def test_star_triangle_reduces_a_node_that_adds_no_more_edges_than_it_removes(
     graph_class, iterations, reduced_ids
@@ -158,19 +165,20 @@ def test_star_triangle_reduces_a_node_that_adds_no_more_edges_than_it_removes(
     graph = graph_class(
         [
             {1: 1, 2: 1, 3: 1, 4: 1},
+            {0: 1, 2: 1, 3: 1, 7: 1},
+            {0: 1, 1: 1, 3: 1, 4: 1, 5: 1, 6: 1},
+            {0: 1, 1: 1, 2: 1, 4: 1, 5: 1, 6: 1},
             {0: 1, 2: 1, 3: 1, 5: 1, 6: 1},
-            {0: 1, 1: 1, 3: 1, 5: 1, 6: 1},
-            {0: 1, 1: 1, 2: 1, 5: 1, 6: 1},
-            {0: 1},
-            {1: 1, 2: 1, 3: 1, 6: 1},
-            {1: 1, 2: 1, 3: 1, 5: 1},
+            {2: 1, 3: 1, 4: 1, 6: 1},
+            {2: 1, 3: 1, 4: 1, 5: 1},
+            {1: 1},
         ]
     )
 
     graph.reduce(iterations, reduction_rule="star_triangle")
 
     assert [
-        node_id for node_id in range(7) if graph.is_reduced[node_id]
+        node_id for node_id in range(8) if graph.is_reduced[node_id]
     ] == reduced_ids
 
 
@@ -263,6 +271,42 @@ def test_reduce_with_no_limit_makes_a_chain_of_more_than_256_nodes(
     chain_node_counts = Counter(graph.reduced_node_chain_ids)
     del chain_node_counts[None]
     assert max(chain_node_counts.values()) > 256
+
+
+# A grid of 120 x 120 nodes, which has 4 windows of 4,096 node ids. Each edge
+# of the grid is kept with a probability of 0.7, and a kept edge is one-way
+# with a probability of 0.2. So the grid has nodes with one, two, three and
+# four neighbors, and each reduction rule hides nodes in each window.
+def _grid_with_random_one_way_edges():
+    rng = random.Random(0)
+    grid = [{} for _ in range(120 * 120)]
+    for u in range(120 * 120):
+        for v in (u + 1, u + 120):
+            if (v == u + 1 and v % 120 == 0) or v >= 120 * 120:
+                continue
+            if rng.random() < 0.7:
+                grid[u][v] = 1.0
+                if rng.random() >= 0.2:
+                    grid[v][u] = 1.0
+    return grid
+
+
+# The marks of each reduction rule do not depend on the count of threads. With
+# the C++ extension, reduce() marks the nodes of windows of 4,096 node ids on
+# several threads at the same time.
+@needs_the_cpp_extension
+@pytest.mark.parametrize(
+    "reduction_rule", ["star_mesh", "star_triangle", "pass_through"]
+)
+def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
+    graph_on_all_threads = CppGraph(_grid_with_random_one_way_edges())
+    graph_on_one_thread = CppGraph(_grid_with_random_one_way_edges())
+
+    graph_on_all_threads.reduce(reduction_rule=reduction_rule)
+    monkeypatch.setenv("SCGRAPH_MAX_THREADS", "1")
+    graph_on_one_thread.reduce(reduction_rule=reduction_rule)
+
+    assert graph_on_one_thread.is_reduced == graph_on_all_threads.is_reduced
 
 
 # The reduction of a large graph by the star-mesh rule holds no routes to the

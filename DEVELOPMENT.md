@@ -30,7 +30,7 @@ scgraph/
   utils.py             # Public: the distance functions (haversine, cheap_ruler, distance_converter) and has_cpp
   errors.py, files.py, geograph_cache.py, coordinates.py, node_modes.py, deprecations.py, step_logs.py  # Internal modules
   pipelines/           # Buildable networks, hub tables (data/), and build steps (steps/); runner: network_builder.py; guide: README.md
-  helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction, node counts of chains), plus GeoJSON, polyline, OSM, elevation and simplification helpers
+  helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction, reduction rules and their passes, node counts of chains), plus GeoJSON, polyline, OSM, elevation and simplification helpers
   cpp/
     src/               # C++20 graph classes and kernels (mirroring Python classes and helpers/); pipelines/ (land_mask)
     bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp
@@ -61,7 +61,7 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 | Class | File | Role |
 |---|---|---|
 | `Graph` | `graph.py` | A graph of node ids: the algorithms, `reduce()`, the decorator `@Graph.algorithm`, the shortest path trees |
-| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`star_triangle_graph_reducer.py`, `star_mesh_graph_reducer.py`, `pass_through_graph_reducer.py`), reads the reduction that the kernel builds (`helpers/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
+| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`helpers/node_marking.py` runs the test of the rule from `helpers/reduction_rules.py`), reads the reduction that the kernel builds (`helpers/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
 | `GeoGraph`, `LazyGeoGraph` | `geograph.py`, `geograph_*.py`, `node_snapping.py` | A `Graph` (attribute `graph_object`) with a point for each node: snapping, loaders and savers, cache, network builds. It also holds the class of each edge (`edge_classes.py`) and the metrics (`metrics.py`), with one `Graph` for each metric (`get_graph_object`) |
 | `CHGraph`, `TNRGraph` | `contraction_hierarchies.py`, `transit_node_routing.py` | Hierarchies built once for fast queries (ARCHITECTURE.md §2, *Trees and Hierarchies*) |
 | `GridGraph` | `grid.py` | A 2D grid with obstacles, with 4 or 8 directions |
@@ -104,9 +104,11 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 
 - **Line length**: 80 characters (black config in `pyproject.toml`). **Python version**: 3.11+ (use `X | Y` union syntax, `match`, etc.)
 - **Formatting and checks**: Always run `uv run utils/prettify.py` then `uv run nox -s lint` before committing. A finding of `ruff`, `pyrefly` or `utils/check_import_layers.py` blocks a PR. The rules and their reasons are in `pyproject.toml`.
-- **Names**: A function name starts with a verb (`build_`, `find_`, `select_`, `read_`, `get_`). A function that returns a boolean starts with `is_`, `has_`, `can_` or `should_`.
+- **Names**: A function name starts with a verb (`build_`, `find_`, `select_`, `read_`, `get_`). A function that returns a boolean starts with `is_`, `has_`, `can_` or `should_`. A function that acts and tells whether it could act starts with `try_to_` (`try_to_join_node_to_chains_of_its_neighbors`).
   - A parameter says what it holds, with its unit (`max_km_between_nodes`), and keeps that name in every function and in the C++ binding. A plural noun (`node_modes`, `classes`, `metrics`) is a list of names, as a parameter and as an attribute. The full description is a list of rows, each a dict that starts with `name`: the name of such a list ends with `_table` (`node_mode_table`), and the constructor and the attribute use the same name. An object is passed only for a thing without a name, such as a pipeline module.
   - Internal names: `_name` in Python, `name_` for C++ members. A test helper that only returns data may be named for that data (`_small_graph`).
+  - A name of several nouns says how they relate. `of` means that the second thing has the first: a chain has a node count, so `node_count_of_chain`. Another relation takes its own word: `in`, `to`, `from`, `for`, `by`, `with`, `between` (`routes_to_the_boundary`, `searches_in_chain`, `count_common_ids_with`). Two nouns side by side are enough when the first is the object or the kind of the second (`node_marking`, `chain_limit`). A call reads as a phrase: when an argument is the second thing of the relation, the name ends with the word (`in_neighbor_ids_of(node_id)`, `copy_ids_to(destination)`).
+  - A class that does a work is named for the work (`NodeMarking`). A plural noun names a class only when the class holds these things (`NodeCountsOfChains`).
 - **Ids and indexes**: An id names a thing of the network: a node, an edge, a chain. A name that holds an id ends with `_id`, and a collection of ids ends with `_ids` (`origin_id`, `node_mode_ids`).
   - The id of a thing is its position in the list of the geograph or of the graph that holds it: a node in `nodes`, a node mode in `node_mode_table`, a class in `class_table`, an edge in the arrays of the edges.
   - An id from outside the network is an external id (`external_node_ids`).
