@@ -346,18 +346,18 @@ The code, the tests and the documents use these words for a reduction, each with
 | Hidden nodes of an edge | The reduced nodes of the route that the edge stands for |
 | Route to the boundary | A route that joins a reduced node to a boundary node of its chain, through reduced nodes only |
 
-`graph.reduce(iterations=-1, *, reduction_rule="star_mesh")` reduces a `Graph` in memory:
+`graph.reduce(iterations=-1, *, reduction_rule="star_mesh", max_node_count_of_chain=256)` reduces a `Graph` in memory:
 
 1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. The module of each reduction rule gives it, with examples.
 
    | `reduction_rule` | The nodes that it hides | Module |
    |---|---|---|
-   | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge. The rule limits the node count of a chain | `scgraph/star_mesh_graph_reducer.py` |
+   | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge | `scgraph/star_mesh_graph_reducer.py` |
    | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. A node with edges both ways to three other nodes is reduced: its star of edges becomes a triangle between its neighbors. A node with four is kept | `scgraph/star_triangle_graph_reducer.py` |
    | `"pass_through"`, the reduction rule of release 3.6 | A pass-through node | `scgraph/pass_through_graph_reducer.py` |
 
    A pass-through node passes the star-triangle test, and a node that passes the star-triangle test passes the star-mesh test. So `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest.
-2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node.
+2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node. Each reduction rule keeps a node whose mark would make a chain of more than `max_node_count_of_chain` nodes. A union-find counts the nodes of each chain while the reduction rule marks the nodes (`scgraph/cpp/src/node_counts_of_chains.hpp`).
 3. **Build the reduction**: The function `build_graph_reduction` computes two kinds of edges for each chain.
    * **Contracted edges**: A boundary node of a chain is a kept node with an edge to or from the chain. The kernel adds one contracted edge between two boundary nodes when a route joins them through the chain. The weight of the edge is the length of the shortest such route.
    * **Routes to the boundary**: A search visits kept nodes only. So a query that starts or ends at a reduced node must first reach the kept nodes around its chain. A route to the boundary joins a reduced node of the chain to one of its boundary nodes, through reduced nodes only.
@@ -366,7 +366,7 @@ The code, the tests and the documents use these words for a reduction, each with
 
    The result is a reduction. A reduction is one object that holds these edges in arrays. The graph reads it for its searches. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them.
 
-   A reduction can omit its routes to the boundary. They are most of its edges, so the reduction then uses less memory. A query finds the routes that it needs with a search in the chain (`scgraph/cpp/src/searches_in_chain.hpp`). With the C++ extension, `reduce(reduction_rule="star_mesh")` builds such a reduction when the graph is large.
+   A reduction can omit its routes to the boundary. They are most of its edges, so the reduction then uses less memory. A query finds the routes that it needs with a search in the chain (`scgraph/cpp/src/searches_in_chain.hpp`). With the C++ extension, `reduce()` builds such a reduction when the graph is large and `max_node_count_of_chain` is 256 or less.
 4. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph.
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.

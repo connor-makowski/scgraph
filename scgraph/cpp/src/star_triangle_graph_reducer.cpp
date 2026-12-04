@@ -2,9 +2,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <unordered_set>
+#include "node_counts_of_chains.hpp"
 #include "star_triangle_graph_reducer.hpp"
 
 namespace {
@@ -258,11 +260,18 @@ public:
 
 }  // namespace
 
-std::vector<uint8_t> mark_star_triangle_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations) {
+std::vector<uint8_t> mark_star_triangle_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
+                                              std::optional<int32_t> max_node_count_of_chain) {
     const int node_count = graph.size();
     std::vector<uint8_t> is_reduced(node_count, false);
     NeighborSets sets(graph, inverse_graph);
     std::vector<char> is_dirty(node_count, 1);
+    std::optional<NodeCountsOfChains> node_counts_of_chains;
+    if (max_node_count_of_chain) {
+        node_counts_of_chains.emplace(node_count, *max_node_count_of_chain);
+    }
+    // The roots of the chains that the node at hand would join
+    std::vector<int32_t> chain_root_ids;
 
     int pass_count = 0;
     while (true) {
@@ -287,6 +296,10 @@ std::vector<uint8_t> mark_star_triangle_nodes(const CsrGraph& graph, const CsrGr
                 continue;
             }
             if (pair_count - sets.count_common_ids(node_id) > removed) {
+                continue;
+            }
+            if (node_counts_of_chains && !node_counts_of_chains->join_node_to_chains_of_its_neighbors(
+                                             node_id, graph, inverse_graph, is_reduced, chain_root_ids)) {
                 continue;
             }
             is_reduced[node_id] = true;

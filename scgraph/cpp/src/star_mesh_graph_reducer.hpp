@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <vector>
 #include "csr_graph.hpp"
 
@@ -19,7 +20,7 @@
 //   than the graph has.
 //   The star-triangle rule (star_triangle_graph_reducer.hpp) counts every pair, missing or
 //   not. A node that the star-triangle rule marks passes the star-mesh test too. So the
-//   star-mesh rule usually hides more nodes. Only its chain limit can make it keep a node
+//   star-mesh rule usually hides more nodes. Only the chain limit can make it keep a node
 //   that the star-triangle rule hides.
 //   Example: node 0 has edges both ways with nodes 1, 2, 3 and 4, and the graph also has
 //   the edges 1-2 and 3-4, both ways. Hiding node 0 takes 8 edges away. Its neighbors make
@@ -28,9 +29,8 @@
 //   star-triangle rule counts 12 edges for 8, and keeps it.
 //
 //   A chain is a group of marked nodes that edges of the graph join. The rule limits every
-//   chain to STAR_MESH_MAX_NODE_COUNT_OF_CHAIN nodes or fewer. A node whose mark would make a
-//   longer chain stays. A reduction can then omit the routes to the boundary of the reduced
-//   nodes, because a query searches a chain of this size quickly (searches_in_chain.hpp).
+//   chain to max_node_count_of_chain nodes or fewer, with NodeCountsOfChains
+//   (node_counts_of_chains.hpp). A node whose mark would make a longer chain stays.
 //
 // HOW THE DATA IS STORED
 //   The rule reads the edges and not their weights. An edge from a node to itself does not
@@ -44,9 +44,7 @@
 //   - has_changed_neighbors is 1 for a node whose neighbors changed since the rule last looked
 //     at it. It is 1 for every node at the start, because the rule has not looked at any node
 //     yet.
-//   - A union-find stores the chains. Each marked node points to a marked node of its chain,
-//     its parent. The pointers end at the root of the chain: a node that points to itself,
-//     and that holds the node count of the chain.
+//   - NodeCountsOfChains stores the chains, when the rule has a limit.
 //   - Each thread has a context: the arrays that it reuses from one node to the next. It holds
 //     the roots of the chains that a node would join, and the neighbor ids that one update merges.
 //
@@ -62,7 +60,7 @@
 //      STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES nodes, the rule does not read the
 //      out_neighbor_ids of the in-neighbors: missing is then the count of all the pairs with
 //      u != w, as in the star-triangle rule.
-//   4. If missing <= removed, and the chain that the node would join stays within the
+//   4. If missing <= removed, and the chain that the node would make stays within the
 //      limit, the node is marked. Each in-neighbor loses the node from its out_neighbor_ids
 //      and gets the out_neighbor_ids of the node. Each out-neighbor loses it from its
 //      in_neighbor_ids and gets the in_neighbor_ids of the node. These neighbors get
@@ -112,16 +110,10 @@
 //     about 120 windows, and a few nodes in a hundred have a neighbor outside their window. On
 //     a graph whose ids follow no order, most nodes have a neighbor outside their window. The
 //     marks are as good, and stage 2 does most of the work.
-//   - A chain. A query that starts or ends at a reduced node searches its chain, so a chain
-//     must stay much smaller than the reduced graph. On the networks of the benchmark, no
-//     search was slower with chains of 256 nodes than with no limit, and smaller chains
-//     slowed the searches of the smallest networks.
 //   - The counted neighbors. The count of the missing edges of a node reads the out_neighbor_ids
 //     of its in-neighbors once for each out-neighbor, and a node with many neighbors rarely
 //     passes the test.
 
-// STAR_MESH_MAX_NODE_COUNT_OF_CHAIN is the largest node count of a chain.
-inline constexpr int32_t STAR_MESH_MAX_NODE_COUNT_OF_CHAIN = 256;
 // STAR_MESH_NODE_COUNT_OF_WINDOW is the node count of a window of stage 1.
 inline constexpr int32_t STAR_MESH_NODE_COUNT_OF_WINDOW = 4096;
 // STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES is the largest size of in_neighbor_ids and
@@ -132,4 +124,7 @@ inline constexpr int64_t STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES = 1
 // marks.
 // `inverse_graph` holds the edges of `graph` reversed. `iterations` is the largest count
 // of passes of each stage, 1 or more, or -1 to run passes until one marks no node.
-std::vector<uint8_t> mark_star_mesh_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);
+// `max_node_count_of_chain` is the largest node count of a chain, 1 or more, or no value for no
+// limit.
+std::vector<uint8_t> mark_star_mesh_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
+                                          std::optional<int32_t> max_node_count_of_chain);

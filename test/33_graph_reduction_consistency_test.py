@@ -382,6 +382,12 @@ _ITERATIONS = [1, -1]
 # The reduction rules that mark the nodes that reduce() hides.
 _REDUCTION_RULES = ["star_triangle", "star_mesh", "pass_through"]
 
+# The graphs of the general test have fewer than 30 nodes, so the default limit
+# of 256 nodes of a chain cuts no chain. One graph in four is also reduced with
+# a limit of 2 nodes. A kept node can then have two chains as neighbors. The
+# other graphs would state the same requirement and double the time of the test.
+GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES = CHECKED_GRAPHS[::4]
+
 
 # reduce() stores, for the searches, links that stand for paths through reduced
 # nodes. Each stored link must be a real path of the original graph.
@@ -483,6 +489,16 @@ def _list_reduced_graphs(
         g = graph_class(deepcopy(graph))
         g.reduce(iterations, reduction_rule=reduction_rule)
         yield graph, g, "dijkstra", reduction_rule
+    for graph, reduction_rule in itertools.product(
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES, _REDUCTION_RULES
+    ):
+        g = graph_class(deepcopy(graph))
+        g.reduce(
+            iterations,
+            reduction_rule=reduction_rule,
+            max_node_count_of_chain=2,
+        )
+        yield graph, g, "dijkstra", (reduction_rule, "chains of 2 nodes")
     # One reduction for two metrics, read by a graph of each metric
     reduction = graph_reduction.build_graph_reduction(
         array("i", itertools.accumulate(map(len, TWO_METRIC_GRAPH), initial=0)),

@@ -3,8 +3,10 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
+#include "node_counts_of_chains.hpp"
 #include "star_mesh_graph_reducer.hpp"
 #include "tasks_on_threads.hpp"
 
@@ -98,22 +100,22 @@ NeighborsInGraph build_neighbors_in_graph(const CsrGraph& graph, const Windows& 
 
 // StarMeshRule holds the marks of the star-mesh rule during its passes. The header explains the
 // rule. `thread_count` is the count of threads that run the passes inside windows: the rule keeps
-// one context for each of them.
+// one context for each of them. `max_node_count_of_chain` is the limit of a chain, or no value
+// for no limit.
 class StarMeshRule {
 public:
     StarMeshRule(const NeighborsInGraph& out_neighbors_in_the_graph,
-                 const NeighborsInGraph& in_neighbors_in_the_graph, int thread_count)
+                 const NeighborsInGraph& in_neighbors_in_the_graph, int thread_count,
+                 std::optional<int32_t> max_node_count_of_chain)
         : is_reduced(out_neighbors_in_the_graph.index_of_the_first_neighbor_of_each_node.size() - 1, 0),
           out_neighbors_in_the_graph_(out_neighbors_in_the_graph),
           in_neighbors_in_the_graph_(in_neighbors_in_the_graph),
           neighbors_in_the_reduced_graph_(is_reduced.size()),
           has_changed_neighbors_(is_reduced.size(), 1),
           has_neighbor_outside_its_window_(is_reduced.size(), 0),
-          chain_parent_ids_(is_reduced.size()),
-          chain_node_counts_(is_reduced.size(), 1),
           context_of_each_thread_(thread_count) {
-        for (size_t node_id = 0; node_id < is_reduced.size(); ++node_id) {
-            chain_parent_ids_[node_id] = static_cast<int32_t>(node_id);
+        if (max_node_count_of_chain) {
+            node_counts_of_chains_.emplace(static_cast<int32_t>(is_reduced.size()), *max_node_count_of_chain);
         }
     }
 
@@ -195,7 +197,10 @@ private:
                 }
                 has_changed_neighbors_[node_id] = 0;
                 if (!has_neighbor_outside_its_window_[node_id] && has_no_more_missing_edges_than_edges(node_id) &&
-                    join_node_to_chains_of_its_neighbors(node_id, context)) {
+                    (!node_counts_of_chains_ || node_counts_of_chains_->join_node_to_chains_of_its_neighbors(
+                                                    node_id, out_neighbors_in_the_graph_.of(node_id),
+                                                    in_neighbors_in_the_graph_.of(node_id), is_reduced,
+                                                    context.chain_root_ids))) {
                     mark(node_id, context);
                     has_marked = true;
                 }
@@ -253,51 +258,6 @@ private:
         return true;
     }
 
-    int32_t find_chain_root_id(int32_t node_id) {
-        int32_t root_id = node_id;
-        while (chain_parent_ids_[root_id] != root_id) {
-            root_id = chain_parent_ids_[root_id];
-        }
-        while (chain_parent_ids_[node_id] != root_id) {
-            const int32_t parent_id = chain_parent_ids_[node_id];
-            chain_parent_ids_[node_id] = root_id;
-            node_id = parent_id;
-        }
-        return root_id;
-    }
-
-    // This function joins the node to the chains of its marked neighbors in the graph, when the
-    // chain that they make stays within the limit. It returns false, and changes nothing, when
-    // it does not. The context holds the chain roots during the call.
-    bool join_node_to_chains_of_its_neighbors(int32_t node_id, ThreadContextForPasses& context) {
-        std::vector<int32_t>& root_ids = context.chain_root_ids;
-        root_ids.clear();
-        // The node count of the chain that the node would make with the chains of its neighbors.
-        int32_t chain_node_count = 1;
-        for (const NeighborsInGraph* neighbors_in_graph :
-             {&out_neighbors_in_the_graph_, &in_neighbors_in_the_graph_}) {
-            for (const int32_t neighbor_id : neighbors_in_graph->of(node_id)) {
-                if (!is_reduced[neighbor_id]) {
-                    continue;
-                }
-                const int32_t root_id = find_chain_root_id(neighbor_id);
-                if (std::find(root_ids.begin(), root_ids.end(), root_id) != root_ids.end()) {
-                    continue;
-                }
-                chain_node_count += chain_node_counts_[root_id];
-                if (chain_node_count > STAR_MESH_MAX_NODE_COUNT_OF_CHAIN) {
-                    return false;
-                }
-                root_ids.push_back(root_id);
-            }
-        }
-        for (const int32_t root_id : root_ids) {
-            chain_parent_ids_[root_id] = node_id;
-        }
-        chain_node_counts_[node_id] = chain_node_count;
-        return true;
-    }
-
     // This function removes `marked_node_id` from a list of neighbor ids, adds the nodes of
     // `added_neighbor_ids`, and omits `node_id`, the node that owns the list. The context holds
     // the merged ids during the call.
@@ -342,20 +302,20 @@ private:
     std::vector<std::unique_ptr<NeighborsInTheReducedGraph>> neighbors_in_the_reduced_graph_;
     std::vector<uint8_t> has_changed_neighbors_;
     std::vector<uint8_t> has_neighbor_outside_its_window_;
-    std::vector<int32_t> chain_parent_ids_;
-    std::vector<int32_t> chain_node_counts_;
+    std::optional<NodeCountsOfChains> node_counts_of_chains_;
     std::vector<ThreadContextForPasses> context_of_each_thread_;
 };
 
 }  // namespace
 
-std::vector<uint8_t> mark_star_mesh_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations) {
+std::vector<uint8_t> mark_star_mesh_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
+                                          std::optional<int32_t> max_node_count_of_chain) {
     const Windows windows{graph.size()};
     const int thread_count = count_threads_for_tasks(windows.count());
     const NeighborsInGraph out_neighbors_in_the_graph = build_neighbors_in_graph(graph, windows, thread_count);
     const NeighborsInGraph in_neighbors_in_the_graph =
         build_neighbors_in_graph(inverse_graph, windows, thread_count);
-    StarMeshRule rule(out_neighbors_in_the_graph, in_neighbors_in_the_graph, thread_count);
+    StarMeshRule rule(out_neighbors_in_the_graph, in_neighbors_in_the_graph, thread_count, max_node_count_of_chain);
     run_tasks_on_threads(windows.count(), thread_count, [&](int64_t window_id, int thread_id) {
         rule.run_passes_inside_the_window(windows.first_node_id(window_id), windows.end_node_id(window_id),
                                           iterations, thread_id);

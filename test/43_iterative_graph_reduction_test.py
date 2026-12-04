@@ -226,21 +226,43 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
     assert graph_listing_node_1_twice.is_reduced == graph.is_reduced
 
 
-# A chain is a group of reduced nodes joined by edges. The star-mesh rule keeps
-# a chain at 256 nodes. On a line of nodes with edges both ways, it reduces 256
-# nodes in a row, then keeps one node. The line has 9,000 nodes, so it crosses
-# windows of 4,096 node ids. The chains of two windows meet in stage 2, and the
-# limit holds there too.
-def test_star_mesh_limits_a_chain_to_256_nodes(graph_class):
+# A chain is a group of reduced nodes joined by edges. By default, each
+# reduction rule keeps a chain at 256 nodes. On a line of nodes with edges both
+# ways, it reduces 256 nodes in a row, then keeps one node. The line has 9,000
+# nodes, so it crosses windows of 4,096 node ids of the star-mesh rule. The
+# chains of two windows meet in stage 2, and the limit holds there too.
+@pytest.mark.parametrize(
+    "reduction_rule", ["star_mesh", "star_triangle", "pass_through"]
+)
+def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
     graph = graph_class(
         [{v: 1 for v in (u - 1, u + 1) if 0 <= v < 9000} for u in range(9000)]
     )
 
-    graph.reduce(reduction_rule="star_mesh")
+    graph.reduce(reduction_rule=reduction_rule)
 
     chain_node_counts = Counter(graph.reduced_node_chain_ids)
     del chain_node_counts[None]
     assert max(chain_node_counts.values()) == 256
+
+
+# With max_node_count_of_chain=None, a chain has no limit. On the line of the
+# test above, each reduction rule then makes a chain of more than 256 nodes.
+@pytest.mark.parametrize(
+    "reduction_rule", ["star_mesh", "star_triangle", "pass_through"]
+)
+def test_reduce_with_no_limit_makes_a_chain_of_more_than_256_nodes(
+    graph_class, reduction_rule
+):
+    graph = graph_class(
+        [{v: 1 for v in (u - 1, u + 1) if 0 <= v < 9000} for u in range(9000)]
+    )
+
+    graph.reduce(reduction_rule=reduction_rule, max_node_count_of_chain=None)
+
+    chain_node_counts = Counter(graph.reduced_node_chain_ids)
+    del chain_node_counts[None]
+    assert max(chain_node_counts.values()) > 256
 
 
 # The reduction of a large graph by the star-mesh rule holds no routes to the

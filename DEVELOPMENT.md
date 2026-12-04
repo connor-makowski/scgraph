@@ -30,7 +30,7 @@ scgraph/
   utils.py             # Public: the distance functions (haversine, cheap_ruler, distance_converter) and has_cpp
   errors.py, files.py, geograph_cache.py, coordinates.py, node_modes.py, deprecations.py, step_logs.py  # Internal modules
   pipelines/           # Buildable networks, hub tables (data/), and build steps (steps/); runner: network_builder.py; guide: README.md
-  helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction), plus GeoJSON, polyline, OSM, elevation and simplification helpers
+  helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction, node counts of chains), plus GeoJSON, polyline, OSM, elevation and simplification helpers
   cpp/
     src/               # C++20 graph classes and kernels (mirroring Python classes and helpers/); pipelines/ (land_mask)
     bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp

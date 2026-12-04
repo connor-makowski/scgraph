@@ -8,11 +8,11 @@ rule, its data, its two stages and its values, with examples. Read it first.
 This reduction rule marks a node when the missing edges between its neighbors
 are not more than its own edges. A missing edge is a pair of an in-neighbor and
 an out-neighbor of the node, two different nodes, with no edge yet. The rule
-limits every chain of marked nodes to `STAR_MESH_MAX_NODE_COUNT_OF_CHAIN`
-nodes or fewer. Example: a node has edges both ways with four other nodes, and
-two pairs of these nodes are joined both ways. Its neighbors make 12 pairs, and
-4 of them have an edge, so 8 edges are missing for the 8 edges of the node. The
-rule marks the node.
+limits every chain of marked nodes to `max_node_count_of_chain` nodes or fewer
+(`scgraph/helpers/node_counts_of_chains.py`). Example: a node has edges both
+ways with four other nodes, and two pairs of these nodes are joined both ways.
+Its neighbors make 12 pairs, and 4 of them have an edge, so 8 edges are missing
+for the 8 edges of the node. The rule marks the node.
 
 Both versions run the same two stages with the same tests in the same order, so
 they give the same marks. This version differs in two ways. It runs the windows
@@ -22,9 +22,10 @@ its neighbors in the reduced graph. Before that, it reads its rows of `graph`
 and `inverse_graph`.
 """
 
+from scgraph.helpers.node_counts_of_chains import NodeCountsOfChains
+
 # These values are the same as in
 # scgraph/cpp/src/star_mesh_graph_reducer.hpp, which gives their reasons.
-STAR_MESH_MAX_NODE_COUNT_OF_CHAIN = 256
 STAR_MESH_NODE_COUNT_OF_WINDOW = 4096
 STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES = 16
 
@@ -33,6 +34,7 @@ def mark_star_mesh_nodes(
     graph: list[dict[int, int | float]],
     inverse_graph: list[dict[int, int | float]],
     iterations: int,
+    max_node_count_of_chain: int | None,
 ) -> list[bool]:
     """
     Mark the nodes that the star-mesh reduction rule reduces.
@@ -43,6 +45,8 @@ def mark_star_mesh_nodes(
             their weights.
         iterations: The largest count of passes of each stage, 1 or more, or -1
             to run passes until one marks no node.
+        max_node_count_of_chain: The largest node count of a chain, 1 or more,
+            or None for no limit.
 
     Returns:
         One mark for each node: True for a reduced node.
@@ -58,8 +62,11 @@ def mark_star_mesh_nodes(
     ] * node_count
     has_changed_neighbors = bytearray(b"\x01") * node_count
     has_neighbor_outside_its_window = bytearray(node_count)
-    chain_parent_ids = list(range(node_count))
-    chain_node_counts = [1] * node_count
+    node_counts_of_chains = (
+        None
+        if max_node_count_of_chain is None
+        else NodeCountsOfChains(node_count, max_node_count_of_chain)
+    )
 
     def has_no_more_missing_edges_than_edges(
         in_neighbor_ids: set[int], out_neighbor_ids: set[int]
@@ -95,39 +102,6 @@ def mark_star_mesh_nodes(
                     missing += 1
                     if missing > removed:
                         return False
-        return True
-
-    def find_chain_root_id(node_id: int) -> int:
-        root_id = node_id
-        while chain_parent_ids[root_id] != root_id:
-            root_id = chain_parent_ids[root_id]
-        while chain_parent_ids[node_id] != root_id:
-            chain_parent_ids[node_id], node_id = (
-                root_id,
-                chain_parent_ids[node_id],
-            )
-        return root_id
-
-    def join_node_to_chains_of_its_neighbors(node_id: int) -> bool:
-        # Join the node to the chains of its neighbors in the reduced graph,
-        # when the chain that they make stays within the limit. Return False,
-        # and change nothing, when it does not.
-        root_ids = set()
-        chain_node_count = 1
-        for neighbors_in_graph in (graph[node_id], inverse_graph[node_id]):
-            for neighbor_id in neighbors_in_graph:
-                if neighbor_id == node_id or not is_reduced[neighbor_id]:
-                    continue
-                root_id = find_chain_root_id(neighbor_id)
-                if root_id in root_ids:
-                    continue
-                chain_node_count += chain_node_counts[root_id]
-                if chain_node_count > STAR_MESH_MAX_NODE_COUNT_OF_CHAIN:
-                    return False
-                root_ids.add(root_id)
-        for root_id in root_ids:
-            chain_parent_ids[root_id] = node_id
-        chain_node_counts[node_id] = chain_node_count
         return True
 
     def ensure_neighbors_in_the_reduced_graph(node_id: int) -> None:
@@ -192,7 +166,15 @@ def mark_star_mesh_nodes(
                         out_neighbor_ids = graph[node_id].keys() - {node_id}
                     if has_no_more_missing_edges_than_edges(
                         in_neighbor_ids, out_neighbor_ids
-                    ) and join_node_to_chains_of_its_neighbors(node_id):
+                    ) and (
+                        node_counts_of_chains is None
+                        or node_counts_of_chains.join_node_to_chains_of_its_neighbors(
+                            node_id,
+                            graph[node_id],
+                            inverse_graph[node_id],
+                            is_reduced,
+                        )
+                    ):
                         mark(node_id, in_neighbor_ids, out_neighbor_ids)
                         has_marked = True
                 node_id = has_changed_neighbors.find(

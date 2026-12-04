@@ -17,9 +17,9 @@ sum was created. The record of a plain sum holds its coefficients in `plain_sum_
 other metrics are the "metrics of the reduction": the kernel gets their weights.
 
 How the data is stored. The geograph owns four attributes:
-- `_reduce_arguments`: the iterations and the reduction rule of the last `reduce()`. The next
-  build runs this reduction rule. It is None before the first `reduce()`, and after
-  `reduce(iterations=0)`.
+- `_reduce_arguments`: the iterations, the reduction rule and the limit of a chain of the last
+  `reduce()`. The next build runs this reduction rule with this limit. It is None before the
+  first `reduce()`, and after `reduce(iterations=0)`.
 - `_reduction`: the reduction that the kernel built, or None. Its metrics are `length` first,
   then the metrics of the reduction, in the order of `metrics`. The id of a metric in the
   reduction is its position in this list. Its array `node_is_reduced` holds the marks of the
@@ -46,9 +46,9 @@ third in the three metrics, and neither of the first two dominates the other. Th
 6 and 5, so a search by the score takes the second edge.
 
 How a run goes.
-1. `reduce()` checks its arguments and records the reduction rule and the iterations. With
-   `lazy=True`, as the loaders call it, it builds nothing: a user who loads a network and
-   then creates three metrics pays one build. With the default `lazy=False`, `reduce()` asks
+1. `reduce()` checks its arguments and records them. With `lazy=True`, as the loaders call
+   it, it builds nothing: a user who loads a network and then creates three metrics pays one
+   build. With the default `lazy=False`, `reduce()` asks
    for the graph of each metric at once, which runs the steps below.
 2. Every query gets its graph from `get_graph_object`, which first calls `_read_reduction`.
    The reduction fits while `graph_object` reads `_reduction` and the metrics of the
@@ -80,7 +80,7 @@ How a run goes.
    geograph forgets its reduction rule, and the error gets a note that says so. The next query
    runs on the graph that is not reduced.
 
-Example. `load_geograph("europe")` calls `reduce(lazy=True)`, which records "star_mesh" and -1.
+Example. `load_geograph("europe")` calls `reduce(lazy=True)`, which records -1, "star_mesh" and 256.
 The user creates `hours`, `euros`, and `score`, a plain sum of the two. The first query by
 `hours` runs the reduction rule, then the kernel once with `length`, `hours` and `euros`. The
 log gives one line, `reduce the graph`, with 3 metrics. A query by `score` then reads the same
@@ -103,6 +103,9 @@ from collections.abc import Sequence
 from operator import is_
 
 from scgraph.graph_reducer import _find_mark_nodes_function
+from scgraph.helpers.node_counts_of_chains import (
+    DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+)
 from scgraph.metrics import Metric
 from scgraph.step_logs import log_step
 
@@ -131,7 +134,7 @@ class GeoGraphReduction:
 
     # The four attributes that the module docstring describes, with their
     # values before the first `reduce()`
-    _reduce_arguments: tuple[int, str] | None = None
+    _reduce_arguments: tuple[int, str, int | None] | None = None
     _reduction: "GraphReduction | None" = None
     _reduction_metrics: Sequence[Metric] = ()
     _kept_node_graph: tuple | None = None
@@ -141,6 +144,7 @@ class GeoGraphReduction:
         iterations: int = -1,
         *,
         reduction_rule: str = "star_mesh",
+        max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
         lazy: bool = False,
     ) -> None:
         """
@@ -167,6 +171,10 @@ class GeoGraphReduction:
             - Type: str
             - What: The reduction rule that marks the nodes to hide: `"star_mesh"`, `"star_triangle"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes them. Route lengths are the same with each of them, up to rounding in their last digits.
             - Default: "star_mesh"
+        - `max_node_count_of_chain`:
+            - Type: int | None
+            - What: The largest node count of a chain, a group of hidden nodes joined by edges, or `None` for no limit. `Graph.reduce` describes it.
+            - Default: 256
         - `lazy`:
             - Type: bool
             - What: If True, the first query that needs the reduction builds it, as the loaders do. If False, the call builds it now.
@@ -178,13 +186,19 @@ class GeoGraphReduction:
 
         Raises:
 
-        - `TypeError`: `iterations` is not an integer, or `reduction_rule` is not a string
+        - `TypeError`: `iterations` is not an integer, `reduction_rule` is not a string, or `max_node_count_of_chain` is not an integer or None
         - `ValueError`: An argument is wrong (see `Graph.reduce`). A length is negative and the geograph has other metrics, unless `lazy=True`
         """
         # The function of the reduction rule raises the errors of
         # `Graph.reduce` for a wrong argument
-        _find_mark_nodes_function(iterations, reduction_rule)
-        reduce_arguments = (iterations, reduction_rule) if iterations else None
+        _find_mark_nodes_function(
+            iterations, reduction_rule, max_node_count_of_chain
+        )
+        reduce_arguments = (
+            (iterations, reduction_rule, max_node_count_of_chain)
+            if iterations
+            else None
+        )
         if (
             reduce_arguments != self._reduce_arguments
             or self.graph_object._reduction is not self._reduction
@@ -273,11 +287,14 @@ class GeoGraphReduction:
         # step is logged at INFO: every loader reduces its network by default,
         # so the first query after a load pays this build.
         if node_is_reduced is None:
-            iterations, reduction_rule = self._reduce_arguments
+            iterations, reduction_rule, max_node_count_of_chain = (
+                self._reduce_arguments
+            )
             step = "reduce the graph"
             values = {
                 "iterations": iterations,
                 "reduction_rule": reduction_rule,
+                "max_node_count_of_chain": max_node_count_of_chain,
             }
         else:
             step = "build the reduction again"
@@ -302,17 +319,20 @@ class GeoGraphReduction:
                 # With one metric, the graph already holds the edges and their
                 # weights in the form that the kernel reads, so no copy is made
                 if not metric_records:
-                    # The reduction rule of the geograph decides whether the
+                    # The limit of a chain of the geograph decides whether the
                     # reduction has routes to the boundary (`Graph.reduce`),
                     # so the same geograph always gets the same reduction. A
                     # geograph that took its marks from
-                    # `graph_object.reduce()` has no reduction rule of its own.
-                    build = self.graph_object._build_reduction_from_marks
-                    if self._reduce_arguments is None:
-                        reduction = build(node_is_reduced)
-                    else:
-                        _, reduction_rule = self._reduce_arguments
-                        reduction = build(node_is_reduced, reduction_rule)
+                    # `graph_object.reduce()` has no limit of its own, so its
+                    # reduction has these routes.
+                    max_node_count_of_chain = (
+                        None
+                        if self._reduce_arguments is None
+                        else self._reduce_arguments[2]
+                    )
+                    reduction = self.graph_object._build_reduction_from_marks(
+                        node_is_reduced, max_node_count_of_chain
+                    )
                 else:
                     node_first_edge_ids, edge_destination_node_ids, lengths = (
                         self._read_edge_arrays()
