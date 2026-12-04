@@ -9,6 +9,8 @@ import pytest
 from scgraph import GeoGraph
 from scgraph.helpers.geojson import simplify_geojson
 
+from helpers import CppGraph, needs_the_cpp_extension
+
 # Three nodes on a line, linked both ways.
 _GRAPH = [{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}]
 _NODES = [[0, 0], [0, 1], [0, 2]]
@@ -390,6 +392,20 @@ def test_reduce_refuses_an_unknown_reduction_rule(graph_class):
 
     with pytest.raises(ValueError, match="not 'contraction'"):
         graph.reduce(reduction_rule="contraction")
+
+
+# SCGRAPH_MAX_THREADS limits the threads of the C++ kernels. A wrong value
+# leaves the graph with the reduction that it read before.
+@needs_the_cpp_extension
+def test_reduce_refuses_scgraph_max_threads_below_one(monkeypatch):
+    graph = CppGraph(_GRAPH)
+    graph.reduce()
+    reduction = graph._reduction
+    monkeypatch.setenv("SCGRAPH_MAX_THREADS", "0")
+
+    with pytest.raises(ValueError, match="SCGRAPH_MAX_THREADS"):
+        graph.reduce(reduction_rule="star_mesh")
+    assert graph._reduction is reduction
 
 
 @pytest.mark.parametrize(

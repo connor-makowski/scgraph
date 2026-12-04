@@ -60,7 +60,7 @@ How a run goes.
    id 0.
 3. A metric that is created, created again or removed changes the list of the metrics of the
    reduction. The next query then builds the reduction again, with the marks of
-   `_reduction`: no reduction rule runs. The paths of a query then depend on the
+   `_reduction`: no reduction rule runs. The routes of a query then depend on the
    metrics that the geograph has, not on the order of the calls that made them.
 4. A build drops the graph of each metric, so that no graph keeps the replaced reduction
    alive. `get_graph_object` builds the graph of a metric again at its next query, and this
@@ -80,7 +80,7 @@ How a run goes.
    geograph forgets its reduction rule, and the error gets a note that says so. The next query
    runs on the graph that is not reduced.
 
-Example. `load_geograph("europe")` calls `reduce(lazy=True)`, which records "star_triangle" and -1.
+Example. `load_geograph("europe")` calls `reduce(lazy=True)`, which records "star_mesh" and -1.
 The user creates `hours`, `euros`, and `score`, a plain sum of the two. The first query by
 `hours` runs the reduction rule, then the kernel once with `length`, `hours` and `euros`. The
 log gives one line, `reduce the graph`, with 3 metrics. A query by `score` then reads the same
@@ -140,7 +140,7 @@ class GeoGraphReduction:
         self,
         iterations: int = -1,
         *,
-        reduction_rule: str = "star_triangle",
+        reduction_rule: str = "star_mesh",
         lazy: bool = False,
     ) -> None:
         """
@@ -165,8 +165,8 @@ class GeoGraphReduction:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide: `"star_triangle"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes both. Route lengths are the same with both, up to rounding in their last digits.
-            - Default: "star_triangle"
+            - What: The reduction rule that marks the nodes to hide: `"star_mesh"`, `"star_triangle"`, or `"pass_through"` as in release 3.6. `Graph.reduce` describes them. Route lengths are the same with each of them, up to rounding in their last digits.
+            - Default: "star_mesh"
         - `lazy`:
             - Type: bool
             - What: If True, the first query that needs the reduction builds it, as the loaders do. If False, the call builds it now.
@@ -302,9 +302,17 @@ class GeoGraphReduction:
                 # With one metric, the graph already holds the edges and their
                 # weights in the form that the kernel reads, so no copy is made
                 if not metric_records:
-                    reduction = self.graph_object._build_reduction_from_marks(
-                        node_is_reduced
-                    )
+                    # The reduction rule of the geograph decides whether the
+                    # reduction has routes to the boundary (`Graph.reduce`),
+                    # so the same geograph always gets the same reduction. A
+                    # geograph that took its marks from
+                    # `graph_object.reduce()` has no reduction rule of its own.
+                    build = self.graph_object._build_reduction_from_marks
+                    if self._reduce_arguments is None:
+                        reduction = build(node_is_reduced)
+                    else:
+                        _, reduction_rule = self._reduce_arguments
+                        reduction = build(node_is_reduced, reduction_rule)
                 else:
                     node_first_edge_ids, edge_destination_node_ids, lengths = (
                         self._read_edge_arrays()

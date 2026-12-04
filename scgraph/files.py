@@ -31,8 +31,17 @@ MAX_RETRIES = 10
 
 def is_offline() -> bool:
     """Return True if the environment variable `SCGRAPH_OFFLINE` is `1`: scgraph then
-    makes no download unless the caller asks for one."""
-    return os.environ.get("SCGRAPH_OFFLINE") == "1"
+    makes no download unless the caller asks for one. Return False if the variable
+    is `0`, empty or not set.
+
+    Raises:
+        ValueError: The variable has another value. scgraph does not guess whether
+            a value such as `true` means offline.
+    """
+    value = os.environ.get("SCGRAPH_OFFLINE", "")
+    if value not in ("", "0", "1"):
+        raise ValueError(f"SCGRAPH_OFFLINE must be 1 or 0, not '{value}'")
+    return value == "1"
 
 
 @contextmanager

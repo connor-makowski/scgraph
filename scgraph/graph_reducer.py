@@ -7,7 +7,8 @@ marks the nodes to hide. Each reduction rule has its module, which explains it:
 
 | `reduction_rule` | Module | The nodes that it marks |
 |---|---|---|
-| `"star_triangle"`, the default | `scgraph/star_triangle_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
+| `"star_mesh"`, the default | `scgraph/star_mesh_graph_reducer.py` | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge. The rule limits the node count of a chain |
+| `"star_triangle"` | `scgraph/star_triangle_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
 | `"pass_through"` | `scgraph/pass_through_graph_reducer.py` | A node that offers no choice: a shortest route that enters it has one way to leave it |
 
 This module holds what comes after the marks: the reduction that a graph reads, and
@@ -63,6 +64,21 @@ its nearest hidden node is 4, the edge from 4 to 1 has the nearest hidden node 5
 the edge from 5 to 1 has none. `reduced_graph[4]` is `{0: 2, 1: 7}`.
 `reduced_inverse_graph[5]` is `{0: 5, 1: 4}`.
 
+A search visits kept nodes only. So a query that starts or ends at a reduced node must
+first reach the kept nodes around its chain. A route to the boundary joins a reduced
+node to a boundary node of its chain, through reduced nodes only. The row of a reduced
+node in `reduced_graph` contains its routes to the boundary. Example: `reduced_graph[4]`
+is `{0: 2, 1: 7}`.
+
+A query uses the routes to the boundary of two nodes at most: its origin and its
+destination. But these routes are most of the edges of a reduction. For this reason, the
+C++ extension omits them for the star-mesh rule on a large graph. A query then finds
+them with a search in the chain, and its results are the same. The attributes above
+always give them. On a reduction without them, their first read makes a second
+reduction that contains them. The graph keeps the second reduction until
+`reset_cache()`, so it then uses more memory. The pure-Python version always stores
+them. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction without these routes.
+
 HOW A RUN GOES
 
 1. The reduction rule marks the nodes, in passes. With `iterations=-1`, the default,
@@ -90,8 +106,8 @@ When the destination is reduced, the nodes from the last boundary node to the
 destination are added.
 
 Example: `dijkstra(origin_id=4, destination_id=1)` reads `reduced_graph[4]` and finds
-the path `[4, 1]` of length 7. The nearest hidden node of the edge from 4 to 1 is 5, so
-the result is `[4, 5, 1]`. From node 2 to node 5, the destination becomes
+the path `[4, 1]`, a route of length 7. The nearest hidden node of the edge from 4 to 1
+is 5, so the result is `[4, 5, 1]`. From node 2 to node 5, the destination becomes
 `{0: 5, 1: 4}`. The search reaches node 1 at 6, for a total of 10, and the result is
 `[2, 1, 5]`.
 
@@ -101,9 +117,9 @@ A route between two kept nodes splits at its kept nodes into pieces whose inner 
 are reduced. The reduced graph holds a shortest such piece between each pair of nodes,
 for the metric of the graph, so a search on it finds the shortest length. One search of
 the kernel gives an edge its weight and its hidden nodes together, so the expanded path
-has this length. A start or an end inside a chain adds the exact length of a piece to a
-boundary node. Two nodes of one chain may be joined by a route that never leaves the
-chain, so this case searches the original graph. Example: the edge from 0 to 1 has the
+describes a route of this length. A start or an end inside a chain adds the exact length
+of a piece to a boundary node. Two nodes of one chain may be joined by a route that
+never leaves the chain, so this case searches the original graph. Example: the edge from 0 to 1 has the
 length 9 = 4 + 3 + 2 of the route 0, 4, 5, 1, added from node 1.
 
 A search by one metric can read a reduction of several metrics, because the shortest
@@ -120,6 +136,7 @@ from itertools import islice
 from operator import sub
 from typing import TYPE_CHECKING
 
+from scgraph.star_mesh_graph_reducer import mark_star_mesh_nodes
 from scgraph.star_triangle_graph_reducer import mark_star_triangle_nodes
 from scgraph.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
 from scgraph.graph_utils import (
@@ -142,6 +159,7 @@ if TYPE_CHECKING:  # annotations only
 # The function that marks the nodes to reduce, for each value of `reduction_rule`
 _MARK_NODES_OF_REDUCTION_RULE = {
     "star_triangle": mark_star_triangle_nodes,
+    "star_mesh": mark_star_mesh_nodes,
     "pass_through": mark_pass_through_nodes,
 }
 
@@ -157,8 +175,8 @@ def _find_mark_nodes_function(iterations: int, reduction_rule: str) -> Callable:
         raise TypeError(f"reduction_rule must be a str, not {reduction_rule!r}")
     if reduction_rule not in _MARK_NODES_OF_REDUCTION_RULE:
         raise ValueError(
-            "reduction_rule must be 'star_triangle' or 'pass_through',"
-            f" not '{reduction_rule}'"
+            "reduction_rule must be 'star_triangle', 'star_mesh' or"
+            f" 'pass_through', not '{reduction_rule}'"
         )
     return _MARK_NODES_OF_REDUCTION_RULE[reduction_rule]
 
@@ -410,7 +428,7 @@ class GraphReducer:
         self,
         iterations: int = -1,
         *,
-        reduction_rule: str = "star_triangle",
+        reduction_rule: str = "star_mesh",
     ) -> None:
         """
         Function:
@@ -424,6 +442,7 @@ class GraphReducer:
         - `reduce()` raises `NegativeCycleError` when one of its searches meets a cycle of negative length, in both builds. The nodes of such a cycle are all hidden, or all hidden but one.
         - `reduce()` does not look for every cycle of negative length. A cycle through two kept nodes or more stays in the reduced graph, and `bellman_ford` raises `NegativeCycleError` on it, as before `reduce()`.
         - The other searches need weights that are not negative, with or without `reduce()`.
+        - With the C++ extension, the reduction of a large graph by `"star_mesh"` holds no routes to the boundary. The explanation at the top of this module describes this form. The first read of `reduced_graph`, `reduced_inverse_graph` or of their connections then builds a second reduction with routes to the boundary, and the graph keeps it until `reset_cache()`.
 
         Optional Arguments:
 
@@ -436,10 +455,11 @@ class GraphReducer:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide. Route lengths are the same with both reduction rules, up to rounding in their last digits.
-              - `"star_triangle"`: Hide a node when the edges that join its neighbors are not more than its own edges. On a two-way network, it hides a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. It usually hides more nodes.
+            - What: The reduction rule that marks the nodes to hide. Route lengths are the same with every reduction rule, up to rounding in their last digits.
+              - `"star_mesh"`: Hide a node when the new edges that it needs are not more than its own edges. An edge that already joins two neighbors is not counted, so this rule usually hides more nodes than `"star_triangle"`. It limits the size of every chain of hidden nodes. `iterations` counts the passes of each of its two stages. With the C++ extension, it runs on one thread for each processor, and the environment variable `SCGRAPH_MAX_THREADS` limits their count.
+              - `"star_triangle"`: Hide a node when the edges that join its neighbors are not more than its own edges. On a two-way network, it hides a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. It hides more nodes than `"pass_through"`. On a small network, on one or two processors and in pure Python, its `reduce()` takes less time than with `"star_mesh"`. Each search then visits more nodes.
               - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It is the reduction rule of release 3.6.
-            - Default: "star_triangle"
+            - Default: "star_mesh"
 
         Returns:
 
@@ -448,7 +468,7 @@ class GraphReducer:
         Raises:
 
         - `TypeError`: `iterations` is not an integer, or `reduction_rule` is not a string
-        - `ValueError`: `iterations` is below -1, or `reduction_rule` is not one of the two reduction rules
+        - `ValueError`: `iterations` is below -1, or `reduction_rule` is not one of the reduction rules. With the C++ extension, `SCGRAPH_MAX_THREADS` is not a whole number of 1 or more
         - `NegativeCycleError`: A search of `reduce()` met a cycle of negative length
         """
         # The arguments are checked before the graph drops its reduction
@@ -464,7 +484,9 @@ class GraphReducer:
 
     @_without_gc
     def _build_reduction_from_marks(
-        self, node_is_reduced: bytes | list[bool]
+        self,
+        node_is_reduced: bytes | list[bool],
+        reduction_rule: str = "star_triangle",
     ) -> GraphReduction:
         """
         Return the reduction of the graph, with its weights as the one metric,
@@ -472,6 +494,11 @@ class GraphReducer:
         node to reduce. The kernel reads the dictionaries of the graph in
         place. The graph does not read the reduction. `GeoGraph` calls this
         method.
+
+        Only the C++ build reads `reduction_rule`, the rule of the marks. Its
+        reduction of a large graph by `"star_mesh"` holds no routes to the
+        boundary. The pure-Python version builds the routes to the boundary of
+        every reduced node, because its searches read them.
         """
         self._ensure_inverse_graph()
         return build_graph_reduction_from_rows(

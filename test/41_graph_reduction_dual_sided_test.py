@@ -135,7 +135,9 @@ def test_dual_sided_reduction(graph_class):
 
 
 @needs_the_cpp_extension
-@pytest.mark.parametrize("reduction_rule", ["star_triangle", "pass_through"])
+@pytest.mark.parametrize(
+    "reduction_rule", ["star_triangle", "star_mesh", "pass_through"]
+)
 def test_dual_sided_reduction_parity_marnet(marnet, reduction_rule):
     py_g = PyGraph(marnet.graph)
     cpp_g = CppGraph(marnet.graph)
