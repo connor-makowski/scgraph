@@ -142,7 +142,7 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
     return true;
 }
 
-// has_no_more_missing_edges_than_edges_plus and has_neighbor are the tests of the next level of
+// has_at_most_extra_edges and has_neighbor are the tests of the next level of
 // the star-cluster reduction rule, for reduction_rule = "star_cluster". The first level of this
 // reduction rule runs the star-mesh test. scgraph/graph_reducer.py explains the levels of a
 // reduction.
@@ -151,9 +151,10 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 //   The star-mesh test passes only when the reduced graph gets no more edges. The tests of the
 //   next level accept more edges for fewer nodes. A search then visits fewer nodes, and each
 //   node has more edges.
-//   has_no_more_missing_edges_than_edges_plus<N> passes when the missing edges of the node are
-//   not more than its edges plus N. The missing edges are those of the star-mesh test. This
-//   test has no limit on the count of the neighbors.
+//   The extra edges of a node are the edges that the graph gets when the node is hidden: its
+//   missing edges minus its own edges. The missing edges are those of the star-mesh test.
+//   has_at_most_extra_edges<N> passes when the node has at most N extra edges. This test has
+//   no limit on the count of the neighbors.
 //   has_neighbor passes for every node with a neighbor. After its passes, a node with a
 //   neighbor is kept only when the chain limit refuses its mark.
 //   Example: node 0 has edges both ways with nodes 1, 2, 3 and 4, and no edge joins two of
@@ -172,7 +173,7 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 //      in-neighbor that takes it above removed + N.
 //   4. The node passes when missing is not above removed + N.
 template <int64_t max_extra_edge_count>
-inline bool has_no_more_missing_edges_than_edges_plus(
+inline bool has_at_most_extra_edges(
     int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
     // 1. The edges of the node
     const NeighborIds& in_neighbor_ids = neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id);

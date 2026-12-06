@@ -145,8 +145,8 @@ the kept nodes of the first level, with the edges of `reduced_graph` between the
 levels keep.
 
 The tests of the next level accept more new edges than the star-mesh test. A node passes
-`has_no_more_missing_edges_than_edges_plus` when its missing edges are not more than its
-own edges plus a bound. The passes run this test with the bound 1, then 2, then 4, up to
+`has_at_most_extra_edges` when its missing edges are not more than its own edges plus a
+bound. The passes run this test with the bound 1, then 2, then 4, up to
 1,024. They then run `has_neighbor`, which every node with a neighbor passes. So the
 nodes that add the fewest edges are reduced first, and only the chain limit ends the
 marks.
@@ -226,7 +226,7 @@ from scgraph.helpers.node_marking import mark_reduced_nodes
 from scgraph.helpers.reduction_rules import (
     has_neighbor,
     has_no_more_missing_edges_than_edges,
-    has_no_more_missing_edges_than_edges_plus,
+    has_at_most_extra_edges,
     has_no_more_new_edges_than_edges,
     is_pass_through_node,
 )
@@ -248,7 +248,7 @@ _NEXT_LEVEL_TESTS_OF_REDUCTION_RULE = {
     "star_cluster": (
         *(
             partial(
-                has_no_more_missing_edges_than_edges_plus,
+                has_at_most_extra_edges,
                 max_extra_edge_count=max_extra_edge_count,
             )
             for max_extra_edge_count in (

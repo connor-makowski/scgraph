@@ -125,14 +125,14 @@ def has_no_more_missing_edges_than_edges(
     return True
 
 
-def has_no_more_missing_edges_than_edges_plus(
+def has_at_most_extra_edges(
     node_id: int,
     neighbors_in_the_reduced_graph: NeighborsInTheReducedGraph,
     max_extra_edge_count: int,
 ) -> bool:
     """
-    Tell whether the missing edges between the neighbors of a node are not
-    more than its own edges plus `max_extra_edge_count`. It is a test of the
+    Tell whether a node has at most `max_extra_edge_count` extra edges: the
+    missing edges between its neighbors minus its own edges. It is a test of the
     next level of the star-cluster reduction rule. This test has no limit on
     the count of neighbors. Example: a node has edges both ways with four other
     nodes, and no edge joins two of them. Its 8 edges leave 12 missing edges,

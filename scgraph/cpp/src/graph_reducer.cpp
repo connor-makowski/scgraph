@@ -57,12 +57,12 @@ constexpr ReductionRule REDUCTION_RULE_TABLE[] = {
     {"star_triangle", mark_reduced_nodes<has_no_more_new_edges_than_edges>, nullptr},
     {"star_mesh", mark_reduced_nodes<has_no_more_missing_edges_than_edges>, nullptr},
     {"star_cluster", mark_reduced_nodes<has_no_more_missing_edges_than_edges>,
-     mark_reduced_nodes<has_no_more_missing_edges_than_edges_plus<1>, has_no_more_missing_edges_than_edges_plus<2>,
-                        has_no_more_missing_edges_than_edges_plus<4>, has_no_more_missing_edges_than_edges_plus<8>,
-                        has_no_more_missing_edges_than_edges_plus<16>, has_no_more_missing_edges_than_edges_plus<32>,
-                        has_no_more_missing_edges_than_edges_plus<64>, has_no_more_missing_edges_than_edges_plus<128>,
-                        has_no_more_missing_edges_than_edges_plus<256>, has_no_more_missing_edges_than_edges_plus<512>,
-                        has_no_more_missing_edges_than_edges_plus<1024>, has_neighbor>},
+     mark_reduced_nodes<has_at_most_extra_edges<1>, has_at_most_extra_edges<2>,
+                        has_at_most_extra_edges<4>, has_at_most_extra_edges<8>,
+                        has_at_most_extra_edges<16>, has_at_most_extra_edges<32>,
+                        has_at_most_extra_edges<64>, has_at_most_extra_edges<128>,
+                        has_at_most_extra_edges<256>, has_at_most_extra_edges<512>,
+                        has_at_most_extra_edges<1024>, has_neighbor>},
     {"pass_through", mark_reduced_nodes<is_pass_through_node>, nullptr},
 };
 
