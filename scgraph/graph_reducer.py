@@ -672,7 +672,7 @@ class GraphReducer:
             or self._reduction.kept_node_count <= max_node_count_of_chain
         ):
             return
-        self._add_next_level_with(
+        self._add_next_level_marked_by(
             lambda next_level_graph: mark_reduced_nodes(
                 next_level_graph.graph,
                 next_level_graph.inverse_graph,
@@ -704,12 +704,12 @@ class GraphReducer:
             NegativeCycleError: A search of the reduction of the next level met
                 a cycle of negative length.
         """
-        self._add_next_level_with(
+        self._add_next_level_marked_by(
             lambda next_level_graph: node_is_reduced, max_node_count_of_chain
         )
 
     @_without_gc
-    def _add_next_level_with(
+    def _add_next_level_marked_by(
         self,
         mark_nodes: Callable,
         max_node_count_of_chain: int | None,

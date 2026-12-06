@@ -243,7 +243,7 @@ void GraphReducer::add_next_level(int iterations, const std::string& reduction_r
         !should_add_next_level(reduction_->kept_node_count, *max_node_count_of_chain)) {
         return;
     }
-    add_next_level_with(
+    add_next_level_marked_by(
         [&](Graph& next_level_graph) {
             next_level_graph.ensure_inverse_graph();
             return mark_nodes(next_level_graph.graph(), next_level_graph.inverse_graph, iterations,
@@ -257,12 +257,12 @@ void GraphReducer::add_next_level_from_marks(std::span<const uint8_t> node_is_re
     if (!reduction_) {
         return;
     }
-    add_next_level_with(
+    add_next_level_marked_by(
         [&](Graph&) { return std::vector<uint8_t>(node_is_reduced.begin(), node_is_reduced.end()); },
         max_node_count_of_chain);
 }
 
-void GraphReducer::add_next_level_with(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
+void GraphReducer::add_next_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
                                        std::optional<int32_t> max_node_count_of_chain) {
     try {
         auto next_level_graph = std::make_shared<Graph>();

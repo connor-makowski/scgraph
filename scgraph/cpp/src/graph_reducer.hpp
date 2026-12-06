@@ -77,7 +77,7 @@ protected:
     // mark_nodes(next_level_graph) returns the marks of the next level, and the graph of the
     // next level reads the reduction of these marks. An error leaves this graph not reduced,
     // as an error of the first level does.
-    void add_next_level_with(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
+    void add_next_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
                              std::optional<int32_t> max_node_count_of_chain);
 
 public:
