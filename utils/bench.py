@@ -84,6 +84,7 @@ compare runs of the same --only and --networks. Reduction states are explicit:
     Pass-Through (Full)     the reduction rule of the pass-through nodes
     Star-Triangle (Full)    the star-triangle reduction rule
     Star-Mesh (Full)        the star-mesh reduction rule
+    Star-Cluster (Full)     the star-cluster reduction rule
 
 "Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
 A state of n passes would be named "Pass-Through (n Pass)". A version without the
@@ -192,14 +193,18 @@ REDUCTION_STATES = [
     ("Pass-Through (Full)", -1, "pass_through"),
     ("Star-Triangle (Full)", -1, "star_triangle"),
     ("Star-Mesh (Full)", -1, "star_mesh"),
+    ("Star-Cluster (Full)", -1, "star_cluster"),
 ]
 
 # The state that a comparison reads in its first version, for a state that this
 # version does not have. Release 3.6.0 has the pass-through rule only, so a row of
-# another reduction rule is compared with its `Pass-Through (Full)` row.
+# another reduction rule is compared with its `Pass-Through (Full)` row. The
+# star-cluster rule adds a level to the star-mesh reduction, so its row is compared
+# with the `Star-Mesh (Full)` row.
 REFERENCE_STATE_OF_MISSING_STATE = {
     "Star-Triangle (Full)": "Pass-Through (Full)",
     "Star-Mesh (Full)": "Pass-Through (Full)",
+    "Star-Cluster (Full)": "Star-Mesh (Full)",
 }
 # The frozen scenario of the Pareto paths (see the docstring): the network, the
 # metric "hours" (also created by the misc section), the width in degrees of the
@@ -1170,7 +1175,7 @@ def side_by_side(base, head, labels):
                 if (c["column"], c["unit"]) not in columns:
                     columns.append((c["column"], c["unit"]))
     lines = []
-    has_reference_state = False
+    reference_states = set()
     for number, section in enumerate(SECTIONS, 1):
         keys = [k for k in rows if k[0] == section]
         if not keys:
@@ -1216,15 +1221,20 @@ def side_by_side(base, head, labels):
                 is_reference_state = False
                 if unit == "ms":
                     vb, vh = times_b.get(cell) or [], times_h.get(cell) or []
-                    if not vb:
-                        # The first version does not have the state of this row:
-                        # its time is the time of the reference state
-                        reference_row = tuple(
+                    # The first version does not have the state of this row:
+                    # its time is the time of the reference state. The first
+                    # version can lack this state too. The comparison then
+                    # reads the reference state of the reference state.
+                    reference_row = row
+                    while not vb:
+                        last_row, reference_row = reference_row, tuple(
                             REFERENCE_STATE_OF_MISSING_STATE.get(part, part)
-                            for part in row
+                            for part in reference_row
                         )
+                        if reference_row == last_row:
+                            break
                         vb = times_b.get((section, reference_row, column)) or []
-                        is_reference_state = bool(vb) and reference_row != row
+                    is_reference_state = bool(vb) and reference_row != row
                     b, h = min(vb, default=None), min(vh, default=None)
                     if b and h:
                         text = (
@@ -1255,7 +1265,7 @@ def side_by_side(base, head, labels):
                 )
                 if is_reference_state:
                     b_text = f"{fmt(b, unit)} ¹"
-                    has_reference_state = True
+                    reference_states.update(set(reference_row) - set(row))
                 lines.append(
                     "| "
                     + " | ".join(lead + measure + [b_text, h_text, text])
@@ -1263,11 +1273,11 @@ def side_by_side(base, head, labels):
                 )
                 lead = [""] * len(lead)
         lines.append("")
-    if has_reference_state:
+    if reference_states:
+        names = " or ".join(f"`{state}`" for state in sorted(reference_states))
         lines += [
             f"¹ {labels[0]} does not have this state. The cell gives the time of"
-            " its `Pass-Through (Full)` row, and the Change column compares with"
-            " this time.",
+            f" its {names} row, and the Change column compares with this time.",
             "",
         ]
     totals = [

@@ -234,6 +234,21 @@ def _family_graphs(rng):
     ]
 
 
+def _grid(width, height, one_way_probability, rng):
+    # A grid of width by height nodes, with an edge between each pair of
+    # neighbors. Each direction of an edge gets a random weight from 1 to 5. An
+    # edge has one direction only with the probability `one_way_probability`.
+    graph = [dict() for _ in range(width * height)]
+    for u in range(width * height):
+        right = [u + 1] if (u + 1) % width else []
+        below = [u + width] if u + width < width * height else []
+        for v in right + below:
+            graph[u][v] = rng.randint(1, 5)
+            if rng.random() >= one_way_probability:
+                graph[v][u] = rng.randint(1, 5)
+    return graph
+
+
 def _fail_instead_of_looping(seconds):
     # A fault that makes a search loop fails the test instead of hanging it.
     # The looping thread keeps running until the test session ends (later tests
@@ -387,7 +402,17 @@ _REDUCTION_RULES = ["star_triangle", "star_mesh", "pass_through"]
 # of 256 nodes of a chain cuts no chain. One graph in four is also reduced with
 # a limit of 2 nodes. A kept node can then have two chains as neighbors. The
 # other graphs would state the same requirement and double the time of the test.
-GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES = CHECKED_GRAPHS[::4]
+# With this limit, the star-mesh test keeps 8 nodes of the first grid and 11 of
+# the second. "star_cluster" then reduces the graph of these kept nodes
+# (`Graph.reduce`), and keeps 5 and 7 nodes. The other graphs keep 7 nodes or
+# fewer, and 3 or fewer after "star_cluster".
+GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES = CHECKED_GRAPHS[::4] + [
+    _grid(4, 4, 0.0, random.Random(0)),
+    _grid(5, 4, 0.3, random.Random(1)),
+]
+GRIDS_CHECKED_WITHOUT_ROUTES_TO_THE_BOUNDARY = {
+    "cpp": GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:]
+}
 
 
 # reduce() stores, for the searches, links that stand for paths through reduced
@@ -490,8 +515,12 @@ def _list_reduced_graphs(
         g = graph_class(deepcopy(graph))
         g.reduce(iterations, reduction_rule=reduction_rule)
         yield graph, g, "dijkstra", reduction_rule
+    # "star_cluster" reduces as "star_mesh" does, then reduces the graph of the
+    # kept nodes when one chain cannot contain them. With the default limit of
+    # 256 nodes, the graphs of the general test are too small for it.
     for graph, reduction_rule in itertools.product(
-        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES, _REDUCTION_RULES
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES,
+        [*_REDUCTION_RULES, "star_cluster"],
     ):
         g = graph_class(deepcopy(graph))
         g.reduce(
@@ -533,6 +562,45 @@ def _list_reduced_graphs(
             0,
         )
         yield graph, g, "dijkstra", "no routes to the boundary"
+    # A next level above a reduction without routes to the boundary, as the
+    # C++ extension builds for a large graph
+    for graph in GRIDS_CHECKED_WITHOUT_ROUTES_TO_THE_BOUNDARY.get(build, []):
+        g = graph_class(deepcopy(graph))
+        g._reduce_with(
+            graph_reduction.build_graph_reduction(
+                array("i", itertools.accumulate(map(len, graph), initial=0)),
+                array("i", itertools.chain.from_iterable(graph)),
+                [array("d", [w for row in graph for w in row.values()])],
+                bytes(g._mark_reduced_nodes(iterations, "star_mesh", 2)),
+                may_omit_routes_to_the_boundary=True,
+            ),
+            0,
+        )
+        g._add_next_level(iterations, "star_cluster", 2)
+        yield graph, g, "dijkstra", "next level, no routes to the boundary"
+    # A next level on one reduction for two metrics, as in a geograph. The
+    # graph of the first metric runs the tests of the next level, and the
+    # graph of the second metric takes its marks.
+    grid = GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-1]
+    grid_of_second_metric = [{v: 6 - w for v, w in row.items()} for row in grid]
+    g = graph_class(deepcopy(grid))
+    reduction = graph_reduction.build_graph_reduction(
+        array("i", itertools.accumulate(map(len, grid), initial=0)),
+        array("i", itertools.chain.from_iterable(grid)),
+        [
+            array("d", [w for row in graph for w in row.values()])
+            for graph in (grid, grid_of_second_metric)
+        ],
+        bytes(g._mark_reduced_nodes(iterations, "star_mesh", 2)),
+    )
+    g._reduce_with(reduction, 0)
+    g._add_next_level(iterations, "star_cluster", 2)
+    yield grid, g, "dijkstra", "next level, metric 0 of two"
+    next_level_marks = bytes(g._next_level_graph.is_reduced)
+    g = graph_class(deepcopy(grid_of_second_metric))
+    g._reduce_with(reduction, 1)
+    g._add_next_level_from_marks(next_level_marks, 2)
+    yield grid_of_second_metric, g, "dijkstra", "next level, metric 1 of two"
     # Dijkstra's algorithm does not accept a negative weight, so the shortest
     # lengths of these graphs come from bellman_ford
     for graph, reduction_rule in itertools.product(

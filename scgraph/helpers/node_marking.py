@@ -5,14 +5,16 @@ passes. `Graph.reduce` calls it. This module is internal.
 `scgraph/cpp/src/node_marking.hpp` explains the passes, their data, their two
 stages and their values, with examples. Read it first.
 
-A reduction rule gives one test. The test reads the in-neighbors and the
-out-neighbors of a node in the reduced graph, and tells whether the rule can
-reduce the node. The passes run the test on the nodes, mark the nodes that pass
-it, and update the reduced graph after each mark. They limit every chain of
-marked nodes to `max_node_count_of_chain` nodes or fewer
-(`scgraph/helpers/node_counts_of_chains.py`).
+A reduction rule gives one test or more. A test reads the in-neighbors and the
+out-neighbors of a node in the reduced graph, and tells whether the reduction
+rule can reduce the node. The passes run a test on the nodes, mark the nodes
+that pass it, and update the reduced graph after each mark. They limit every
+chain of marked nodes to `max_node_count_of_chain` nodes or fewer
+(`scgraph/helpers/node_counts_of_chains.py`). The first test runs in the two
+stages. Each later test then runs in passes over all the nodes, on the same
+reduced graph.
 
-Both versions run the same two stages with the same tests in the same order, so
+Both versions run the same stages with the same tests in the same order, so
 they give the same marks. This version differs in two ways. It runs the windows
 of stage 1 one after the other, on one thread. And a node gets its own
 `in_neighbor_ids` and `out_neighbor_ids` when a neighbor is reduced. Before
@@ -20,7 +22,7 @@ that, `NeighborsInTheReducedGraph` reads the keys of its rows of `graph` and
 `inverse_graph`.
 """
 
-from collections.abc import Callable, Set
+from collections.abc import Callable, Sequence, Set
 
 from scgraph.helpers.node_counts_of_chains import NodeCountsOfChains
 
@@ -112,10 +114,12 @@ def mark_reduced_nodes(
     inverse_graph: list[dict[int, int | float]],
     iterations: int,
     max_node_count_of_chain: int | None,
-    can_reduce_node: Callable[[int, NeighborsInTheReducedGraph], bool],
+    reduction_tests: Sequence[
+        Callable[[int, NeighborsInTheReducedGraph], bool]
+    ],
 ) -> list[bool]:
     """
-    Mark the nodes that pass the test of a reduction rule.
+    Mark the nodes that pass the tests of a reduction rule.
 
     Args:
         graph: For each node, the nodes that its edges go to, with their weights.
@@ -125,8 +129,9 @@ def mark_reduced_nodes(
             to run passes until one marks no node.
         max_node_count_of_chain: The largest node count of a chain, 1 or more,
             or None for no limit.
-        can_reduce_node: The test of the reduction rule. It gets the id of a
-            node and the neighbors of every node in the reduced graph.
+        reduction_tests: The tests of the reduction rule, one or more, in the
+            order in which they run. A test gets the id of a node and the
+            neighbors of every node in the reduced graph.
 
     Returns:
         One mark for each node: True for a reduced node.
@@ -147,7 +152,11 @@ def mark_reduced_nodes(
     def set_has_changed_neighbors(node_id: int) -> None:
         has_changed_neighbors[node_id] = 1
 
-    def run_passes(first_node_id: int, end_node_id: int) -> None:
+    def run_passes(
+        first_node_id: int,
+        end_node_id: int,
+        can_reduce_node: Callable[[int, NeighborsInTheReducedGraph], bool],
+    ) -> None:
         # Test the nodes of the range with has_changed_neighbors set, in
         # ascending id, pass after pass, until a pass marks no node.
         # `end_node_id` is the first node id after the range.
@@ -199,12 +208,21 @@ def mark_reduced_nodes(
                     or max(inverse_row) >= end_node_id
                 )
             )
-        run_passes(first_node_id, end_node_id)
+        run_passes(first_node_id, end_node_id, reduction_tests[0])
     # In stage 2, the nodes with a neighbor outside their window get
     # has_changed_neighbors set, and the passes run over all the nodes.
     for node_id in range(node_count):
         if has_neighbor_outside_its_window[node_id]:
             has_neighbor_outside_its_window[node_id] = 0
             has_changed_neighbors[node_id] = 1
-    run_passes(0, node_count)
+    run_passes(0, node_count, reduction_tests[0])
+    # Each later test runs passes over all the nodes. Stage 1 cannot run
+    # for it, because stage 1 finds the windows from the rows of `graph` and
+    # `inverse_graph`, and these rows no longer give the reduced graph. The
+    # test changed, so every node that is not marked must be tested again.
+    for can_reduce_node in reduction_tests[1:]:
+        for node_id in range(node_count):
+            if not is_reduced[node_id]:
+                has_changed_neighbors[node_id] = 1
+        run_passes(0, node_count, can_reduce_node)
     return is_reduced

@@ -1426,7 +1426,7 @@ class GraphAlgorithms:
             "length": output["length"],
         }
 
-    @algorithm
+    @algorithm(first_level_only=True)
     def cached_shortest_path(
         self,
         origin_id: int | set[int] | dict[int, int | float],

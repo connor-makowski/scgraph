@@ -1,5 +1,5 @@
 """
-This module gives the tests of the three reduction rules that `Graph.reduce`
+This module gives the tests of the reduction rules that `Graph.reduce`
 marks the nodes with. It is the pure-Python version of
 `scgraph/cpp/src/reduction_rules.hpp`, which explains each test with an
 example. This module is internal. `scgraph/helpers/node_marking.py`
@@ -123,3 +123,72 @@ def has_no_more_missing_edges_than_edges(
                 if missing > removed:
                     return False
     return True
+
+
+def has_no_more_missing_edges_than_edges_plus(
+    node_id: int,
+    neighbors_in_the_reduced_graph: NeighborsInTheReducedGraph,
+    max_extra_edge_count: int,
+) -> bool:
+    """
+    Tell whether the missing edges between the neighbors of a node are not
+    more than its own edges plus `max_extra_edge_count`. It is a test of the
+    next level of the star-cluster reduction rule. This test has no limit on
+    the count of neighbors. Example: a node has edges both ways with four other
+    nodes, and no edge joins two of them. Its 8 edges leave 12 missing edges,
+    so the node passes with `max_extra_edge_count` 4, and stays with 2.
+    `scgraph/cpp/src/reduction_rules.hpp` explains the test.
+
+    Args:
+        node_id: The id of the node.
+        neighbors_in_the_reduced_graph: The neighbors of every node in the
+            reduced graph.
+        max_extra_edge_count: The count of missing edges that the node may
+            have above the count of its own edges, 0 or more.
+
+    Returns:
+        True when the node passes the test.
+    """
+    in_neighbor_ids = neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id)
+    out_neighbor_ids = neighbors_in_the_reduced_graph.out_neighbor_ids_of(
+        node_id
+    )
+    removed = len(in_neighbor_ids) + len(out_neighbor_ids)
+    if removed == 0:
+        return False
+    max_missing = removed + max_extra_edge_count
+    if len(in_neighbor_ids) * len(out_neighbor_ids) <= max_missing:
+        return True
+    missing = 0
+    for in_id in in_neighbor_ids:
+        out_neighbor_ids_of_in_id = (
+            neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id)
+        )
+        for out_id in out_neighbor_ids:
+            if out_id != in_id and out_id not in out_neighbor_ids_of_in_id:
+                missing += 1
+                if missing > max_missing:
+                    return False
+    return True
+
+
+def has_neighbor(
+    node_id: int, neighbors_in_the_reduced_graph: NeighborsInTheReducedGraph
+) -> bool:
+    """
+    Tell whether a node has an in-neighbor or an out-neighbor in the reduced
+    graph. It is the last test of the next level of the star-cluster reduction
+    rule.
+
+    Args:
+        node_id: The id of the node.
+        neighbors_in_the_reduced_graph: The neighbors of every node in the
+            reduced graph.
+
+    Returns:
+        True when the node passes the test.
+    """
+    return bool(
+        neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id)
+        or neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id)
+    )

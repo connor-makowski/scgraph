@@ -350,15 +350,16 @@ The code, the tests and the documents use these words for a reduction, each with
 
 `graph.reduce(iterations=-1, *, reduction_rule="star_mesh", max_node_count_of_chain=256)` reduces a `Graph` in memory:
 
-1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. Each reduction rule gives a test of one node, with examples. `scgraph/helpers/reduction_rules.py` holds the three tests. The passes run this test on the nodes and mark the nodes that pass it, in two stages (`scgraph/helpers/node_marking.py`).
+1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. Each reduction rule gives one test of one node or more. `scgraph/helpers/reduction_rules.py` holds the tests, with examples. The passes run the first test on the nodes and mark the nodes that pass it, in two stages (`scgraph/helpers/node_marking.py`).
 
    | `reduction_rule` | The nodes that it hides | Its test |
    |---|---|---|
    | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge | `has_no_more_missing_edges_than_edges` |
    | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. A node with edges both ways to three other nodes is reduced: its star of edges becomes a triangle between its neighbors. A node with four is kept | `has_no_more_new_edges_than_edges` |
    | `"pass_through"` | A pass-through node. Release 3.6 hid these nodes, in another order | `is_pass_through_node` |
+   | `"star_cluster"` | The nodes of `"star_mesh"`, then most of the nodes that it keeps (step 5) | `has_no_more_missing_edges_than_edges`, then the tests of the next level |
 
-   A pass-through node passes the star-triangle test, and a node that passes the star-triangle test passes the star-mesh test. So `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest.
+   A pass-through node passes the star-triangle test, and a node that passes the star-triangle test passes the star-mesh test. So, of these three reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. `"star_cluster"` hides more nodes than `"star_mesh"` on a graph that gets a next level.
 2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node. Each reduction rule keeps a node whose mark would make a chain of more than `max_node_count_of_chain` nodes. A union-find counts the nodes of each chain while the reduction rule marks the nodes (`scgraph/cpp/src/node_counts_of_chains.hpp`).
 3. **Build the reduction**: The function `build_graph_reduction` computes two kinds of edges for each chain.
    * **Contracted edges**: A boundary node of a chain is a kept node with an edge to or from the chain. The kernel adds one contracted edge between two boundary nodes when a route joins them through the chain. The weight of the edge is the length of the shortest such route.
@@ -375,6 +376,7 @@ The code, the tests and the documents use these words for a reduction, each with
    * **Destination inside a chain**: the destination becomes a dictionary of distances from the boundary nodes of its chain.
    * **Both ends inside the same chain**: the query is answered on the original graph, without the reduced graph.
    * **Path expansion**: `@Graph.algorithm` replaces each contracted edge of the result by the nodes of its chain.
+5. **Add a next level (`"star_cluster"` only)**: Steps 1 to 3 are the first level. The graph of the next level holds the kept nodes of the first level, with the edges of the reduced graph between them. `reduce()` reduces this graph in the same way, with tests that accept more new edges. These tests are `has_no_more_missing_edges_than_edges_plus`, with a bound that doubles from 1 to 1,024, then `has_neighbor`. A query replaces a reduced origin and a reduced destination by the kept nodes around them. The graph of the next level then answers the query between these kept nodes, with the same algorithm. Each level then expands the path with its own hidden nodes. A graph gets a next level only when it has more kept nodes than one chain can contain. The docstring of `scgraph/graph_reducer.py` explains the next level, with an example (*THE NEXT LEVEL*).
 
 `iterations=-1`, the default, repeats the passes until a pass marks no new node. `iterations=1` runs one pass.
 
@@ -425,6 +427,8 @@ def my_search(graph, origin_id, destination_id, **kwargs):
 ### What the Decorator Does
 * **On a reduced graph**: It replaces an end inside a chain by a dictionary of distances to the boundary nodes. It runs the function on `search_graph`. It then expands the returned path to the original nodes.
 * **With `bidirectional=True`**: The function can also read `graph.search_inverse_graph`.
+* **On a graph with a next level** (section 4, step 5): It runs the function on the graph of the next level. The argument `graph` is then that graph, and `graph.search_graph` is its reduced graph.
+* **With `first_level_only=True`**: It runs the function on the reduced graph of the first level only, and `graph` is always the graph of the caller. A function needs this option when it reads data of the graph of the caller, such as an attribute that the caller set. `cached_shortest_path` uses it, because it reads the trees that the graph of the caller keeps.
 * **On a graph that is not reduced**: It calls the function directly.
 
 ---

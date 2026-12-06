@@ -183,7 +183,7 @@ Each option of `reduce()` exchanges time in `reduce()` for time in the searches:
 | Option | Default | Time of `reduce()` | Time of a search |
 |---|---|---|---|
 | `iterations` | `-1`: passes until a pass hides no node | `iterations=1` runs one pass of each of the two stages, so `reduce()` takes less time | Fewer nodes are hidden, so each search visits more nodes |
-| `reduction_rule` | `"star_mesh"` | `"star_triangle"` and `"pass_through"` take less time on a small network, on one or two processors and in pure Python | `"star_triangle"` and `"pass_through"` hide fewer nodes, so each search visits more nodes |
+| `reduction_rule` | `"star_mesh"` | `"star_triangle"` and `"pass_through"` take less time on a small network, on one or two processors and in pure Python. `"star_cluster"` takes more time | `"star_triangle"` and `"pass_through"` hide fewer nodes, so each search visits more nodes. `"star_cluster"` hides more nodes, so each search visits fewer nodes |
 | `max_node_count_of_chain` | `256` nodes in a chain of hidden nodes | A larger limit, or `None` for no limit, makes `reduce()` take more time, because a chain then holds more routes. With the C++ extension, a limit above 256 also makes the reduction of a large graph use more memory | A smaller limit hides fewer nodes, so each search visits more nodes |
 | `lazy` (`GeoGraph` only) | `False`: `reduce()` builds the reduction, for example at the start of a server | `lazy=True` builds nothing, as the loaders do | The first query that needs the reduction builds it |
 
@@ -196,8 +196,13 @@ A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` cho
 | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge |
 | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference |
 | `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. Release 3.6 hid these nodes, in another order |
+| `"star_cluster"` | The nodes of `"star_mesh"`, then most of the nodes that it keeps. A next level hides them with tests that accept more new edges |
 
-`"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. With the C++ extension, each reduction rule runs on several threads ([Threads](#threads)).
+Of the first three reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. With the C++ extension, each reduction rule runs on several threads ([Threads](#threads)).
+
+`"star_cluster"` reduces in two levels. The first level is the reduction of `"star_mesh"`. The next level reduces the kept nodes once more, when they are more than `max_node_count_of_chain`. With fewer kept nodes, `"star_cluster"` gives the reduction of `"star_mesh"`. It needs a limit, so `max_node_count_of_chain=None` raises a `ValueError`. The tests of the next level run on one thread, and `iterations` also counts the passes of each of them.
+
+Choose `"star_cluster"` for a large network that answers many queries. `reduce()` then takes more time, and each search visits fewer nodes. After a load, call `geograph.reduce(reduction_rule="star_cluster")`. `cached_shortest_path`, `distance_matrix`, `contraction_hierarchy` and `tnr` search the first level, so their times do not change.
 
 On a small network, on one or two processors and in pure Python, a script that loads a network and answers ten queries takes less time with `"star_triangle"`. After a load, call `geograph.reduce(reduction_rule="star_triangle")`.
 
@@ -335,8 +340,8 @@ world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude
 | `read the network file` | `file`, `mapped`, `nodes`, `edges`, `duration_ms` |
 | `convert the built-in network` | `name`, `duration_ms` |
 | `build the snapping index` | `nodes`, `node_mode` (the name of the node mode, only for the index of one node mode), `sorted_for_the_index`, `duration_ms` |
-| `reduce the graph` (at INFO, at `reduce()`, or at the first query after a load, after `reduce(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `max_node_count_of_chain`, `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
-| `build the reduction again` (at INFO, at the first query after a change of the metrics) | `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms` |
+| `reduce the graph` (at INFO, at `reduce()`, or at the first query after a load, after `reduce(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `max_node_count_of_chain`, `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms`. With a next level, also `kept_nodes_of_the_next_level`, the count of the nodes that both levels keep |
+| `build the reduction again` (at INFO, at the first query after a change of the metrics) | `metrics`, `nodes`, `kept_nodes`, `edges`, `duration_ms`, and `kept_nodes_of_the_next_level` with a next level |
 | `build the graph of the kept nodes` (at the first `get_pareto_paths` after a build of the reduction) | `nodes`, `kept_nodes`, `kept_node_graph_edges`, `duration_ms` |
 | `find the shortest path` | `algorithm`, `distance_units`, `origin_snap_distance`, `destination_snap_distance`, `node_scans` |
 

@@ -4,9 +4,10 @@
 #include <cstdint>
 #include "neighbors_in_the_reduced_graph.hpp"
 
-// This file holds the tests of the three reduction rules. GraphReducer::reduce runs the test of
-// the rule that `reduction_rule` names, with mark_reduced_nodes. node_marking.hpp explains
-// the marking, and scgraph/helpers/reduction_rules.py is the pure-Python version.
+// This file holds the tests of the reduction rules. GraphReducer::reduce runs the tests of the
+// reduction rule that `reduction_rule` names, with mark_reduced_nodes. graph_reducer.cpp lists
+// the tests of each reduction rule. node_marking.hpp explains the marking, and
+// scgraph/helpers/reduction_rules.py is the pure-Python version.
 
 // is_pass_through_node is the test of the pass-through reduction rule, for
 // reduction_rule = "pass_through".
@@ -139,4 +140,68 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
     }
     // 4. Not more missing edges than edges
     return true;
+}
+
+// has_no_more_missing_edges_than_edges_plus and has_neighbor are the tests of the next level of
+// the star-cluster reduction rule, for reduction_rule = "star_cluster". The first level of this
+// reduction rule runs the star-mesh test. scgraph/graph_reducer.py explains the levels of a
+// reduction.
+//
+// WHAT THEY ANSWER
+//   The star-mesh test passes only when the reduced graph gets no more edges. The tests of the
+//   next level accept more edges for fewer nodes. A search then visits fewer nodes, and each
+//   node has more edges.
+//   has_no_more_missing_edges_than_edges_plus<N> passes when the missing edges of the node are
+//   not more than its edges plus N. The missing edges are those of the star-mesh test. This
+//   test has no limit on the count of the neighbors.
+//   has_neighbor passes for every node with a neighbor. After its passes, a node with a
+//   neighbor is kept only when the chain limit refuses its mark.
+//   Example: node 0 has edges both ways with nodes 1, 2, 3 and 4, and no edge joins two of
+//   these four nodes. Hiding node 0 takes 8 edges away. Its neighbors make 4 * 3 = 12 pairs,
+//   and no pair has an edge, so 12 edges are missing. The star-mesh test keeps node 0, because
+//   12 is more than 8. With N = 2, the node stays: 12 is more than 8 + 2. With N = 4, the node
+//   passes: 12 is not more than 8 + 4.
+//
+// HOW THE TEST GOES
+//   1. removed = count of in_neighbor_ids + count of out_neighbor_ids. With no neighbor, the
+//      node stays.
+//   2. When count of in_neighbor_ids * count of out_neighbor_ids is not above removed + N, the
+//      node passes, because the missing edges are not more than the pairs.
+//   3. missing = the count of the pairs (u, w), u in in_neighbor_ids, w in out_neighbor_ids,
+//      u != w, where w is not in the out_neighbor_ids of u. The count stops after the first
+//      in-neighbor that takes it above removed + N.
+//   4. The node passes when missing is not above removed + N.
+template <int64_t max_extra_edge_count>
+inline bool has_no_more_missing_edges_than_edges_plus(
+    int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
+    // 1. The edges of the node
+    const NeighborIds& in_neighbor_ids = neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id);
+    const NeighborIds& out_neighbor_ids = neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id);
+    const int64_t removed = static_cast<int64_t>(in_neighbor_ids.count) + out_neighbor_ids.count;
+    if (removed == 0) {
+        return false;
+    }
+    // 2. The count of the pairs
+    const int64_t max_missing = removed + max_extra_edge_count;
+    if (static_cast<int64_t>(in_neighbor_ids.count) * out_neighbor_ids.count <= max_missing) {
+        return true;
+    }
+    // 3. The missing edges
+    int64_t missing = 0;
+    in_neighbor_ids.for_each_id([&](int32_t in_id) {
+        if (missing > max_missing) {
+            return;
+        }
+        const NeighborIds& out_neighbor_ids_of_in_id = neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id);
+        out_neighbor_ids.for_each_id([&](int32_t out_id) {
+            missing += out_id != in_id && !out_neighbor_ids_of_in_id.has_id(out_id);
+        });
+    });
+    // 4. Not more missing edges than edges plus max_extra_edge_count
+    return missing <= max_missing;
+}
+
+inline bool has_neighbor(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
+    return neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id).count != 0 ||
+           neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id).count != 0;
 }

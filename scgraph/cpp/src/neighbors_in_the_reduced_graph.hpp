@@ -103,6 +103,20 @@ struct NeighborIds {
         return common_count;
     }
 
+    // This function calls `read_id(id)` once for each id, in no fixed order.
+    template <typename ReadId>
+    void for_each_id(ReadId&& read_id) const {
+        if (is_hash_set()) {
+            for (const int32_t id : *hash_set) {
+                read_id(id);
+            }
+        } else {
+            for (int32_t k = 0; k < count; ++k) {
+                read_id(first_slot[k]);
+            }
+        }
+    }
+
     // This function writes the ids to `destination`, which has room for `count` ids.
     void copy_ids_to(int32_t* destination) const {
         if (is_hash_set()) {
