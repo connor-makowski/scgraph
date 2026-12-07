@@ -290,6 +290,7 @@ If the straight line from origin to destination is not longer than the shortest 
 The selected algorithm (default: `bidirectional_buckets`) runs from the origin candidates to the destination candidates:
 * The search runs on the graph of the metric of the query: `get_graph_object(metric)`. It reads the `search_graph` of this graph: the reduced graph if `reduce()` was called, the original graph otherwise.
 * No search takes a closed edge. When every route needs one, the search raises `PathNotFoundError`.
+* `dijkstra_buckets` and `bidirectional_buckets` group nodes into a ring of distance buckets instead of a priority queue (Dial's algorithm). [`scgraph/cpp/src/bucket_ring.hpp`](scgraph/cpp/src/bucket_ring.hpp) explains the bucket width, the ring size and the search steps; `scgraph/graph.py` is the pure-Python version.
 * `a_star` uses a distance to the destination as a lower bound. The argument `heuristic_fn` is the function that gives this distance:
   * With `heuristic_fn=geograph.haversine`, the bound is the great-circle distance. The search computes it from the coordinates in radians, which the `GeoGraph` keeps.
   * With `heuristic_fn=geograph.cheap_ruler`, the bound is the distance that `cheap_ruler` returns.
@@ -441,7 +442,7 @@ flowchart TD
 
 An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again.
 
-**Of a thread, in the C++ build.** Each thread keeps the rings of `dijkstra_buckets` and `bidirectional_buckets` after a query. A ring is the list of buckets that a search reuses in turn, with up to 65,536 buckets, so that the next bucket search does not allocate them again. They are freed when the thread ends.
+**Of a thread, in the C++ build.** Each thread keeps the rings of `dijkstra_buckets` and `bidirectional_buckets` after a query ([`scgraph/cpp/src/bucket_ring.hpp`](scgraph/cpp/src/bucket_ring.hpp)). A ring is the list of buckets that a search reuses in turn, with up to 65,536 buckets, so that the next bucket search does not allocate them again. They are freed when the thread ends.
 
 **Of a `GeoGraph`.** A `GeoGraph` keeps what it builds from its nodes and from its edges:
 

@@ -151,15 +151,52 @@ from scgraph.helpers.graph_reduction import (
 # distance, and the search scans the nodes in the order of Dijkstra.
 _MAX_DESTINATION_NODES_WITH_HEURISTIC = 4
 
-# The bucket number of a distance is the distance divided by the bucket width.
-# The C++ build stores it in 64 bits. The width is never below the largest
-# finite weight / 65534 (`_get_bucket_width`), so an edge adds at most
-# 2^16 to a bucket number. A shortest path visits a node once, and a graph
-# has fewer than 2^31 nodes, so a path adds less than 2^48 to the number of its
-# start distance. With start and exit numbers
-# below 2^61, each side of a bidirectional search stays below 2^62, and the sum
-# of the two sides stays below 2^63.
+# Bucket ring parameters for `dijkstra_buckets` and `bidirectional_buckets`.
+# `scgraph/cpp/src/bucket_ring.hpp` explains the algorithm, the ring size and
+# these limits. Here, the ring keeps its exact size `ceil(max_weight / width)
+# + 1` with `%` instead of rounding up to a power of two with a bit mask, and
+# each query allocates fresh bucket lists instead of reusing thread-local rings.
+_MAX_BUCKET_RING_SPAN = 65534
 _MAX_START_BUCKET_NUMBER = 2**61
+
+
+def _get_bucket_ring_parameters(
+    largest_finite_weight: float,
+    median_finite_weight: float,
+    max_edge_weight: float | None,
+    bucket_width: float | None,
+) -> tuple[float, int]:
+    """Return `(bucket_width, num_buckets)` for a bucket search.
+
+    Same validation and width rules as `get_bucket_ring_parameters` in
+    `scgraph/cpp/src/bucket_ring.hpp`.
+
+    Raises:
+        ValueError: `max_edge_weight` is not a finite number of 0 or more, or
+            `bucket_width` is not a finite number greater than 0.
+    """
+    if max_edge_weight is not None and not (
+        isfinite(max_edge_weight) and max_edge_weight >= 0
+    ):
+        raise ValueError(
+            "max_edge_weight must be a finite number of 0 or more."
+        )
+    resolved_max_weight = (
+        largest_finite_weight
+        if max_edge_weight is None
+        else max(max_edge_weight, largest_finite_weight)
+    )
+    if bucket_width is not None:
+        if not (isfinite(bucket_width) and bucket_width > 0):
+            raise ValueError(
+                "bucket_width must be a finite number greater than 0."
+            )
+        width = float(bucket_width)
+    else:
+        width = 4.0 * median_finite_weight if median_finite_weight > 0 else 1.0
+    width = max(width, ceil(resolved_max_weight) / _MAX_BUCKET_RING_SPAN)
+    num_buckets = ceil(resolved_max_weight / width) + 1
+    return width, num_buckets
 
 
 def _get_start_bucket_number(distance: float, width: float) -> int:
@@ -585,57 +622,8 @@ class GraphAlgorithms:
             self._finite_weights = finite_weights
         return finite_weights
 
-    def _get_max_edge_weight(
-        self,
-        max_edge_weight: float | None,
-    ) -> int:
-        """Round up the largest edge weight for bucket allocation: the larger
-        of the given weight and the largest finite weight of the searched graph.
-        Same rule as Graph::resolve_max_edge_weight (C++).
-
-        The search never uses a given weight below the largest finite weight.
-        On a reduced graph, the search reads edges that are longer than any
-        edge of the caller, so the caller cannot know the right value. A value
-        that is too small could give the C++ build bucket numbers above 2^63.
-
-        Raises:
-            ValueError: The given weight is not finite, or is negative.
-        """
-        if max_edge_weight is not None and not (
-            isfinite(max_edge_weight) and max_edge_weight >= 0
-        ):
-            raise ValueError(
-                "max_edge_weight must be a finite number of 0 or more."
-            )
-        largest_finite_weight = self._get_largest_and_median_finite_weight()[0]
-        if max_edge_weight is None:
-            return ceil(largest_finite_weight)
-        return ceil(max(max_edge_weight, largest_finite_weight))
-
-    def _get_bucket_width(
-        self,
-        bucket_width: float | None,
-        max_edge_weight: int,
-    ) -> float:
-        """Width of the buckets of the bucket algorithms: the given width, else 4 times the
-        median finite edge weight of the graph (1 if that median is 0), never below the
-        largest weight / 65534. With this limit a ring holds at most 2^16 buckets, even when
-        a division rounds its result up. Same rule as Graph::resolve_bucket_width (C++).
-        """
-        if bucket_width is not None:
-            if not (isfinite(bucket_width) and bucket_width > 0):
-                raise ValueError(
-                    "bucket_width must be a finite number greater than 0."
-                )
-            width = float(bucket_width)
-        else:
-            median = self._get_largest_and_median_finite_weight()[1]
-            # A narrower bucket holds fewer nodes, so the search scans fewer
-            # nodes twice. A much narrower one leaves many empty buckets to
-            # step over.
-            width = 4.0 * median if median > 0 else 1.0
-        return max(width, max_edge_weight / 65534)
-
+    # Pure-Python bucket searches (Dial's algorithm). See
+    # `scgraph/cpp/src/bucket_ring.hpp` for the full explanation.
     @algorithm
     def dijkstra_buckets(
         self,
@@ -689,13 +677,19 @@ class GraphAlgorithms:
         }
         graph = self.search_graph
 
-        max_edge_weight = self._get_max_edge_weight(max_edge_weight)
-        width = self._get_bucket_width(bucket_width, max_edge_weight)
+        largest_finite_weight, median_finite_weight = (
+            self._get_largest_and_median_finite_weight()
+        )
+        width, num_buckets = _get_bucket_ring_parameters(
+            largest_finite_weight,
+            median_finite_weight,
+            max_edge_weight,
+            bucket_width,
+        )
 
         # Variable Initialization
         distance_matrix = [float("inf")] * len(graph)
         predecessor = [-1] * len(graph)
-        num_buckets = ceil(max_edge_weight / width) + 1
         buckets = [[] for _ in range(num_buckets)]
 
         for oid, odist in origin_dict.items():
@@ -832,10 +826,16 @@ class GraphAlgorithms:
         inverse_graph = self.search_inverse_graph
         num_nodes = len(graph)
 
-        max_edge_weight = self._get_max_edge_weight(max_edge_weight)
-        width = self._get_bucket_width(bucket_width, max_edge_weight)
+        largest_finite_weight, median_finite_weight = (
+            self._get_largest_and_median_finite_weight()
+        )
+        width, num_buckets = _get_bucket_ring_parameters(
+            largest_finite_weight,
+            median_finite_weight,
+            max_edge_weight,
+            bucket_width,
+        )
 
-        num_buckets = ceil(max_edge_weight / width) + 1
         forward_dist = [float("inf")] * num_nodes
         forward_pred = [-1] * num_nodes
         forward_buckets = [[] for _ in range(num_buckets)]
