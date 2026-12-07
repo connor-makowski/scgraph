@@ -42,7 +42,9 @@ class ReductionSettings:
 
     iterations: int = -1
     reduction_rule: str = "star_mesh"
+    level_count: int = 1
     max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN
+    routes_to_the_boundary: str = "auto"
 
 
 @dataclass(frozen=True)

@@ -4,13 +4,16 @@ for one metric or for several. This module is internal.
 `scgraph/cpp/src/graph_reduction.hpp` explains the reduction, its arrays and the steps
 of a run, with an example. Read it first.
 
-This version differs in three ways. It reads the edges as rows, one list of pairs for
+This version differs in four ways. It reads the edges as rows, one list of pairs for
 each node, the form in which the pure-Python `Graph` holds them. A search writes the
 edges of a row to a list of this row, so no sort is needed: the searches run in the
-order of the kept nodes, which is the order of a row. And a label holds its weights in
-its entry of the queue.
+order of the kept nodes, which is the order of a row. A label holds its weights in
+its entry of the queue. And it always builds the routes to the boundary of every
+reduced node, because the pure-Python searches read them: it takes the argument
+`routes_to_the_boundary` of the C++ kernel, and only checks it.
 """
 
+import warnings
 from array import array
 from bisect import bisect_left
 from heapq import heappop, heappush
@@ -188,11 +191,48 @@ def find_largest_and_median_finite_weight(
     )
 
 
+def check_routes_to_the_boundary(routes_to_the_boundary: str) -> None:
+    """
+    Check a value of the setting `routes_to_the_boundary` of
+    `create_reduction()`. The C++ extension has the same function, with the
+    same errors and no warning.
+
+    Args:
+        routes_to_the_boundary: "auto", "stored" or "searched".
+
+    Raises:
+        TypeError: The value is not a string.
+        ValueError: The value is not one of the three.
+
+    Warns:
+        UserWarning: The value is "searched". The kernel of this module always
+            stores the routes to the boundary.
+    """
+    if not isinstance(routes_to_the_boundary, str):
+        raise TypeError(
+            "routes_to_the_boundary must be a str, not"
+            f" {routes_to_the_boundary!r}"
+        )
+    if routes_to_the_boundary not in ("auto", "stored", "searched"):
+        raise ValueError(
+            "routes_to_the_boundary must be 'auto', 'stored' or 'searched',"
+            f" not '{routes_to_the_boundary}'"
+        )
+    if routes_to_the_boundary == "searched":
+        warnings.warn(
+            "The pure-Python build always stores the routes to the boundary:"
+            " routes_to_the_boundary='searched' changes nothing. Pass 'auto'"
+            " or 'stored'.",
+            stacklevel=3,
+        )
+
+
 def build_graph_reduction(
     node_first_edge_ids: array | memoryview,
     edge_destination_node_ids: array | memoryview,
     weights_of_metrics: list[array | memoryview],
     node_is_reduced: bytes | bytearray | memoryview,
+    routes_to_the_boundary: str = "stored",
 ) -> GraphReduction:
     """
     Build the reduction of a graph, for one metric or more.
@@ -207,12 +247,15 @@ def build_graph_reduction(
             metric, a weight can be negative.
         node_is_reduced: One mark for each node: 1 for a node that a reduction
             rule marked, 0 for a kept node.
+        routes_to_the_boundary: The setting of `create_reduction()`. This
+            kernel stores the routes to the boundary with every value.
 
     Returns:
         The reduction. `scgraph/cpp/src/graph_reduction.hpp` explains it.
 
     Raises:
-        ValueError: A weight is negative with several metrics.
+        ValueError: A weight is negative with several metrics, or with one
+            metric and "searched", as in the C++ kernel.
         NegativeCycleError: A search met a cycle of negative length. The nodes
             of such a cycle are all reduced, or all reduced but one.
     """
@@ -248,7 +291,11 @@ def build_graph_reduction(
             inverse_rows[next_node_id].append((node_id, weight))
         first_edge_id = end
     return build_graph_reduction_from_rows(
-        rows, inverse_rows, node_is_reduced, metric_count
+        rows,
+        inverse_rows,
+        node_is_reduced,
+        metric_count,
+        routes_to_the_boundary,
     )
 
 
@@ -257,6 +304,7 @@ def build_graph_reduction_from_rows(
     inverse_rows: Rows,
     node_is_reduced: bytes | bytearray | memoryview | list[bool],
     metric_count: int,
+    routes_to_the_boundary: str = "stored",
 ) -> GraphReduction:
     """
     Build the reduction of a graph from its edges as rows, for a caller that
@@ -273,7 +321,19 @@ def build_graph_reduction_from_rows(
             order of the edge ids.
         node_is_reduced: One mark for each node, true for a reduced node.
         metric_count: The count of metrics.
+        routes_to_the_boundary: The setting of `create_reduction()`.
     """
+    # The C++ kernel cannot search the routes of a graph with a negative
+    # weight. This kernel never searches them, and refuses the same input.
+    if (
+        routes_to_the_boundary == "searched"
+        and metric_count == 1
+        and any(weight < 0 for row in rows for _, weight in row)
+    ):
+        raise ValueError(
+            "routes_to_the_boundary='searched' needs weights that are not"
+            " negative"
+        )
     node_is_reduced = bytes(node_is_reduced)
     node_chain_ids = _number_chains(rows, inverse_rows, node_is_reduced)
     # The searches on the inverse rows find the routes that end at a kept

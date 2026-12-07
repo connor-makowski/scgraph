@@ -1,10 +1,10 @@
 """
-This module defines every reduction rule that `Graph.reduce` accepts: the node
-tests, the registry `REDUCTION_RULES`, argument validation
-(`find_reduction_rule`), and the condition for adding a next level
-(`should_add_next_level`). It is the pure-Python version of
-`scgraph/cpp/src/reduction_rules.hpp`, which explains each test and rule with
-examples. Read it first. This module is internal.
+This module defines every reduction rule that `Graph.create_reduction` accepts:
+the node tests, the registry `REDUCTION_RULES`, the tests of a next level
+(`NEXT_LEVEL_TESTS`), argument validation (`find_reduction_rule`), and the
+condition for adding a next level (`should_add_next_level`). It is the
+pure-Python version of `scgraph/cpp/src/reduction_rules.hpp`, which explains
+each test and rule with examples. Read it first. This module is internal.
 `scgraph/helpers/node_marking.py` runs the tests.
 """
 
@@ -184,8 +184,7 @@ def has_neighbor(
 ) -> bool:
     """
     Tell whether a node has an in-neighbor or an out-neighbor in the reduced
-    graph. It is the last test of the next level of the star-cluster reduction
-    rule.
+    graph. It is the last test of the next level.
 
     Args:
         node_id: The id of the node.
@@ -205,75 +204,63 @@ ReductionTest = Callable[[int, NeighborsInTheReducedGraph], bool]
 
 
 class ReductionRule(NamedTuple):
-    """The node tests of one reduction rule, for its first level and its next
-    level. `next_level_tests` is empty for a reduction rule with one level."""
+    """The node tests of one reduction rule, for the first level."""
 
     name: str
     first_level_tests: tuple[ReductionTest, ...]
-    next_level_tests: tuple[ReductionTest, ...] = ()
 
 
-# Every reduction rule that `Graph.reduce` accepts.
-# `scgraph/cpp/src/reduction_rules.hpp` explains the progression of bounds
-# for `"star_cluster"`.
+# Every reduction rule that `Graph.create_reduction` accepts.
 REDUCTION_RULES: dict[str, ReductionRule] = {
     rule.name: rule
     for rule in (
-        ReductionRule(
-            "star_triangle",
-            (has_no_more_new_edges_than_edges,),
-        ),
-        ReductionRule(
-            "star_mesh",
-            (has_no_more_missing_edges_than_edges,),
-        ),
-        ReductionRule(
-            "star_cluster",
-            (has_no_more_missing_edges_than_edges,),
-            (
-                *(
-                    partial(
-                        has_no_more_extra_edges_than,
-                        max_extra_edge_count=max_extra_edge_count,
-                    )
-                    for max_extra_edge_count in (
-                        1,
-                        2,
-                        4,
-                        8,
-                        16,
-                        32,
-                        64,
-                        128,
-                        256,
-                        512,
-                        1024,
-                    )
-                ),
-                has_neighbor,
-            ),
-        ),
-        ReductionRule(
-            "pass_through",
-            (is_pass_through_node,),
-        ),
+        ReductionRule("star_triangle", (has_no_more_new_edges_than_edges,)),
+        ReductionRule("star_mesh", (has_no_more_missing_edges_than_edges,)),
+        ReductionRule("pass_through", (is_pass_through_node,)),
     )
 }
+
+# The tests of the next level, for `level_count=2`, in the order of their runs.
+# They do not depend on the reduction rule of the first level.
+# `scgraph/cpp/src/reduction_rules.hpp` explains the progression of bounds.
+NEXT_LEVEL_TESTS: tuple[ReductionTest, ...] = (
+    *(
+        partial(
+            has_no_more_extra_edges_than,
+            max_extra_edge_count=max_extra_edge_count,
+        )
+        for max_extra_edge_count in (
+            1,
+            2,
+            4,
+            8,
+            16,
+            32,
+            64,
+            128,
+            256,
+            512,
+            1024,
+        )
+    ),
+    has_neighbor,
+)
 
 
 def find_reduction_rule(
     iterations: int,
     reduction_rule: str,
     max_node_count_of_chain: int | None,
+    level_count: int = 1,
 ) -> ReductionRule:
     """
-    Validate the arguments of `reduce()` and return the matching
+    Validate the arguments of `create_reduction()` and return the matching
     `ReductionRule`.
 
     The C++ binding raises the same errors for `max_node_count_of_chain`
     (`read_max_node_count_of_chain` in `graph_bindings.cpp`), and
     `find_reduction_rule` in `reduction_rules.hpp` raises the same errors for
-    `iterations`, `reduction_rule` and a missing chain limit.
+    `iterations`, `reduction_rule`, `level_count` and a missing chain limit.
 
     Args:
         iterations: Largest count of passes of each stage and of each later
@@ -281,6 +268,7 @@ def find_reduction_rule(
         reduction_rule: Name of a reduction rule in `REDUCTION_RULES`.
         max_node_count_of_chain: Largest node count of a chain, 1 or more, or
             None for no limit.
+        level_count: Count of levels of the reduction, 1 or 2.
 
     Returns:
         The `ReductionRule` named by `reduction_rule`.
@@ -288,7 +276,7 @@ def find_reduction_rule(
     Raises:
         TypeError: An argument has the wrong type.
         ValueError: An argument is out of range, `reduction_rule` is unknown,
-            or `max_node_count_of_chain` is None for a two-level rule.
+            or `max_node_count_of_chain` is None for two levels.
     """
     if not isinstance(iterations, int):
         raise TypeError(f"iterations must be an int, not {iterations!r}")
@@ -296,19 +284,23 @@ def find_reduction_rule(
         raise ValueError(f"iterations must be -1 or more, not {iterations}")
     if not isinstance(reduction_rule, str):
         raise TypeError(f"reduction_rule must be a str, not {reduction_rule!r}")
-    rule = REDUCTION_RULES.get(reduction_rule)
-    if rule is None:
-        raise ValueError(
-            "reduction_rule must be 'star_triangle', 'star_mesh',"
-            f" 'star_cluster' or 'pass_through', not '{reduction_rule}'"
-        )
+    if not isinstance(level_count, int):
+        raise TypeError(f"level_count must be an int, not {level_count!r}")
+    if level_count not in (1, 2):
+        raise ValueError(f"level_count must be 1 or 2, not {level_count}")
     # Without a chain limit, one chain can contain all the kept nodes, and no
     # search would read the reduced graph of the next level
     # (`should_add_next_level`).
-    if max_node_count_of_chain is None and rule.next_level_tests:
+    if max_node_count_of_chain is None and level_count == 2:
         raise ValueError(
-            "max_node_count_of_chain must be an int with the reduction rule"
-            f" '{reduction_rule}', not None"
+            "max_node_count_of_chain must be an int with level_count=2, not"
+            " None"
+        )
+    rule = REDUCTION_RULES.get(reduction_rule)
+    if rule is None:
+        raise ValueError(
+            "reduction_rule must be 'star_triangle', 'star_mesh' or"
+            f" 'pass_through', not '{reduction_rule}'"
         )
     if max_node_count_of_chain is not None:
         # A bool is an int in Python, but not a count of nodes.

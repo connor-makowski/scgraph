@@ -135,28 +135,33 @@ def test_dual_sided_reduction(graph_class):
 
 
 # The default limit of a chain is 256 nodes. A limit of 4 nodes refuses the
-# marks of many more nodes.
+# marks of many more nodes. With two levels, the two builds also mark the same
+# nodes at the next level.
 @needs_the_cpp_extension
+@pytest.mark.parametrize("level_count", [1, 2])
 @pytest.mark.parametrize("max_node_count_of_chain", [256, 4])
 @pytest.mark.parametrize(
     "reduction_rule", ["star_triangle", "star_mesh", "pass_through"]
 )
 def test_dual_sided_reduction_parity_marnet(
-    marnet, reduction_rule, max_node_count_of_chain
+    marnet, reduction_rule, max_node_count_of_chain, level_count
 ):
     py_g = PyGraph(marnet.graph)
     cpp_g = CppGraph(marnet.graph)
 
-    py_g.reduce(
+    py_g.create_reduction(
         reduction_rule=reduction_rule,
+        level_count=level_count,
         max_node_count_of_chain=max_node_count_of_chain,
     )
-    cpp_g.reduce(
+    cpp_g.create_reduction(
         reduction_rule=reduction_rule,
+        level_count=level_count,
         max_node_count_of_chain=max_node_count_of_chain,
     )
 
     # Compare properties
+    assert py_g._get_next_level_marks() == cpp_g._get_next_level_marks()
     assert py_g.is_reduced == cpp_g.is_reduced
     assert py_g.reduced_node_chain_ids == cpp_g.reduced_node_chain_ids
     assert py_g.reduced_graph == cpp_g.reduced_graph

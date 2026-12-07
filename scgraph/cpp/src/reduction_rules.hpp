@@ -10,9 +10,10 @@
 #include "neighbors_in_the_reduced_graph.hpp"
 #include "node_marking.hpp"
 
-// This file defines every reduction rule of Graph::reduce: the node tests that choose which
-// nodes to hide, the list of reduction rules (REDUCTION_RULES), argument validation
-// (find_reduction_rule), and the condition for adding a next level (should_add_next_level).
+// This file defines every reduction rule of Graph::create_reduction: the node tests that choose
+// which nodes to hide, the list of reduction rules (REDUCTION_RULES), the marking of a next
+// level (mark_nodes_of_the_next_level), argument validation (find_reduction_rule), and the
+// condition for adding a next level (should_add_next_level).
 // node_marking.hpp explains how passes run these tests. scgraph/helpers/reduction_rules.py is
 // the pure-Python version.
 
@@ -149,10 +150,9 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
     return true;
 }
 
-// has_no_more_extra_edges_than and has_neighbor are the tests of the next level of the
-// star-cluster reduction rule, for reduction_rule = "star_cluster". The first level of this
-// reduction rule runs the star-mesh test. scgraph/graph_reducer.py explains the levels of a
-// reduction (THE NEXT LEVEL).
+// has_no_more_extra_edges_than and has_neighbor are the tests of the next level of a reduction,
+// for level_count = 2. They run on the graph of the kept nodes of the first level, after any
+// reduction rule. scgraph/graph_reducer.py explains the levels of a reduction (THE NEXT LEVEL).
 //
 // WHAT THEY ANSWER
 //   The star-mesh test passes only when the reduced graph gets no more edges. The tests of the
@@ -218,7 +218,7 @@ inline bool has_no_more_extra_edges_than(
 }
 
 // This test passes for every node with an in-neighbor or an out-neighbor in the reduced graph.
-// It is the last test of the next level of the star-cluster reduction rule.
+// It is the last test of the next level.
 inline bool has_neighbor(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
     return neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id).count != 0 ||
            neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id).count != 0;
@@ -227,53 +227,55 @@ inline bool has_neighbor(int32_t node_id, const NeighborsInTheReducedGraph& neig
 using MarkNodesFunction = std::vector<uint8_t> (*)(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
                                                    std::optional<int32_t> max_node_count_of_chain);
 
-// ReductionRule gives the marking functions for one value of `reduction_rule`. Each function is
-// mark_reduced_nodes with the tests of one level, in the order of their runs.
+// ReductionRule gives the marking function for one value of `reduction_rule`: mark_reduced_nodes
+// with the test of the rule. It marks the nodes of the graph, for the first level.
 struct ReductionRule {
     std::string_view name;
-    // This function marks the nodes of the graph, for the first level.
     MarkNodesFunction mark_nodes_of_the_first_level;
-    // This function marks the nodes of the graph of the next level. It is null for a reduction
-    // rule with one level.
-    MarkNodesFunction mark_nodes_of_the_next_level;
 };
 
-// REDUCTION_RULES lists every reduction rule that Graph::reduce accepts.
+// REDUCTION_RULES lists every reduction rule that Graph::create_reduction accepts.
 inline constexpr ReductionRule REDUCTION_RULES[] = {
-    {"star_triangle", mark_reduced_nodes<has_no_more_new_edges_than_edges>, nullptr},
-    {"star_mesh", mark_reduced_nodes<has_no_more_missing_edges_than_edges>, nullptr},
-    {"star_cluster", mark_reduced_nodes<has_no_more_missing_edges_than_edges>,
-     mark_reduced_nodes<has_no_more_extra_edges_than<1>, has_no_more_extra_edges_than<2>,
-                        has_no_more_extra_edges_than<4>, has_no_more_extra_edges_than<8>,
-                        has_no_more_extra_edges_than<16>, has_no_more_extra_edges_than<32>,
-                        has_no_more_extra_edges_than<64>, has_no_more_extra_edges_than<128>,
-                        has_no_more_extra_edges_than<256>, has_no_more_extra_edges_than<512>,
-                        has_no_more_extra_edges_than<1024>, has_neighbor>},
-    {"pass_through", mark_reduced_nodes<is_pass_through_node>, nullptr},
+    {"star_triangle", mark_reduced_nodes<has_no_more_new_edges_than_edges>},
+    {"star_mesh", mark_reduced_nodes<has_no_more_missing_edges_than_edges>},
+    {"pass_through", mark_reduced_nodes<is_pass_through_node>},
 };
+
+// mark_nodes_of_the_next_level marks the nodes of the graph of the next level, for
+// level_count = 2: mark_reduced_nodes with the tests of the next level, in the order of their
+// runs. These tests do not depend on the reduction rule of the first level.
+inline constexpr MarkNodesFunction mark_nodes_of_the_next_level =
+    mark_reduced_nodes<has_no_more_extra_edges_than<1>, has_no_more_extra_edges_than<2>,
+                       has_no_more_extra_edges_than<4>, has_no_more_extra_edges_than<8>,
+                       has_no_more_extra_edges_than<16>, has_no_more_extra_edges_than<32>,
+                       has_no_more_extra_edges_than<64>, has_no_more_extra_edges_than<128>,
+                       has_no_more_extra_edges_than<256>, has_no_more_extra_edges_than<512>,
+                       has_no_more_extra_edges_than<1024>, has_neighbor>;
 
 // This function returns the reduction rule that `reduction_rule` names. It throws
-// std::invalid_argument for an iterations count below -1 or an unknown reduction rule. It also
-// throws for a reduction rule with a next level when `max_node_count_of_chain` has no value
-// (should_add_next_level gives the reason). The binding checks the type and the range of
-// `max_node_count_of_chain` (graph_bindings.cpp).
+// std::invalid_argument for an iterations count below -1, an unknown reduction rule, or a
+// `level_count` that is not 1 or 2. It also throws for two levels when
+// `max_node_count_of_chain` has no value (should_add_next_level gives the reason). The binding
+// checks the type and the range of `max_node_count_of_chain` (graph_bindings.cpp).
 inline const ReductionRule& find_reduction_rule(int iterations, const std::string& reduction_rule,
-                                                std::optional<int32_t> max_node_count_of_chain) {
+                                                std::optional<int32_t> max_node_count_of_chain,
+                                                int level_count = 1) {
     if (iterations < -1) {
         throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
     }
+    if (level_count != 1 && level_count != 2) {
+        throw std::invalid_argument("level_count must be 1 or 2, not " + std::to_string(level_count));
+    }
+    if (level_count == 2 && !max_node_count_of_chain) {
+        throw std::invalid_argument("max_node_count_of_chain must be an int with level_count=2, not None");
+    }
     for (const ReductionRule& known_reduction_rule : REDUCTION_RULES) {
         if (known_reduction_rule.name == reduction_rule) {
-            if (known_reduction_rule.mark_nodes_of_the_next_level != nullptr && !max_node_count_of_chain) {
-                throw std::invalid_argument("max_node_count_of_chain must be an int with the reduction rule '" +
-                                            reduction_rule + "', not None");
-            }
             return known_reduction_rule;
         }
     }
-    throw std::invalid_argument(
-        "reduction_rule must be 'star_triangle', 'star_mesh', 'star_cluster' or 'pass_through', not '" +
-        reduction_rule + "'");
+    throw std::invalid_argument("reduction_rule must be 'star_triangle', 'star_mesh' or 'pass_through', not '" +
+                                reduction_rule + "'");
 }
 
 // This function tells whether a reduced graph gets a next level. `kept_node_count` is the count
@@ -285,7 +287,7 @@ inline const ReductionRule& find_reduction_rule(int iterations, const std::strin
 //   all. Every query then has its two ends in one chain of the next level, and no search reads
 //   the reduced graph of the next level. So a graph gets a next level only when it has more
 //   kept nodes than one chain can contain. Without a chain limit, one chain can always contain
-//   them all. So a reduction rule with a next level needs a chain limit (find_reduction_rule).
+//   them all. So a reduction of two levels needs a chain limit (find_reduction_rule).
 inline bool should_add_next_level(int kept_node_count, int32_t max_node_count_of_chain) {
     return kept_node_count > max_node_count_of_chain;
 }

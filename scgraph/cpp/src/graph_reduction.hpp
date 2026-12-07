@@ -3,6 +3,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -147,13 +148,14 @@
 //   The row of a reduced node holds its routes to the boundary: one edge for each route. Most
 //   edges of a reduction are routes to the boundary, and a query reads the routes of two
 //   nodes at most: its origin and its destination. When the chains are short, a query finds
-//   these routes with one search inside the chain. With
-//   `may_omit_routes_to_the_boundary` true, the kernel builds the rows of the kept nodes only.
-//   The reduction then holds less memory, and its build takes less time. The passes of the
-//   reduction rules limit the size of the chains for this purpose (node_marking.hpp).
-//   The kernel builds this form for one metric with no negative weight. For another reduction it
-//   builds the routes to the boundary of every reduced node. has_routes_to_the_boundary() says
-//   which form a reduction has.
+//   these routes with one search inside the chain. The kernel then builds the rows of the kept
+//   nodes only. The reduction uses less memory, and its build takes less time. The passes of
+//   the reduction rules limit the size of the chains for this purpose (node_marking.hpp).
+//   The argument `routes_to_the_boundary` chooses the form: "stored", "searched", or "auto",
+//   which follows the rule of should_store_routes_to_the_boundary. The kernel builds the form
+//   without routes for one metric with no negative weight, when the marks give one chain or
+//   more. For several metrics it builds the routes to the boundary of every reduced node.
+//   has_routes_to_the_boundary() says which form a reduction has.
 //
 //   How the data is stored.
 //   - The row of a kept node holds one edge to each kept node that it reaches by an edge of
@@ -257,6 +259,47 @@ void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_i
 // Example: the finite weights 1, 2, 0.5, 1, 2 have the median 1, the third of 0.5, 1, 1, 2, 2.
 std::pair<double, double> find_largest_and_median_finite_weight(std::span<const double> weights);
 
+// MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SEARCH_ROUTES is the constant of the rule
+// of routes_to_the_boundary = "auto". A level searches its routes to the boundary when it keeps
+// this count of nodes, or more, for each node of its largest chain. Example: a level keeps
+// 52,330 nodes and its largest chain has 256 nodes. 140 x 256 = 35,840, and 52,330 is not below
+// it, so the level searches its routes. The docstring of create_reduction
+// (scgraph/graph_reducer.py), guides/routing.md and ARCHITECTURE.md give this value: a change
+// of the constant changes them too.
+inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SEARCH_ROUTES = 140;
+
+// should_store_routes_to_the_boundary owns the rule of routes_to_the_boundary = "auto" for one
+// level of a reduction.
+//
+// WHAT IT ANSWERS
+//   A query on a level without stored routes runs one search in the chain of its origin and one
+//   in the chain of its destination. Each of them reads the nodes of one chain at most. The
+//   search of the query reads kept nodes. So these two searches add little time when the level
+//   keeps many nodes for each node of its largest chain. The function returns true when the
+//   level keeps fewer nodes than 140 times the node count of its largest chain.
+//   `kept_node_count` counts the kept nodes with an edge only, because a search never visits a
+//   node with no edge. In the graph of a next level, a reduced node of the first level has no
+//   edge, so it is not counted.
+//   Example: a level keeps 2,448 nodes and its largest chain has 228 nodes. 140 x 228 = 31,920,
+//   and 2,448 is below it, so the function returns true.
+//
+// WHY THIS VALUE
+//   `dijkstra` between two reduced nodes was measured with the two forms on 32 cases: five
+//   networks of 9,929 to 572,009 nodes, with chain limits from 4 to 448 nodes. The ratio of a
+//   case is its count of kept nodes over the node count of its largest chain. The largest
+//   ratio at which a search took more than 10 % more time without the stored routes is 136.2.
+//   The smallest measured ratio above it is 142.3, where a search took 7.3 % more time.
+//   The ratio does not predict the extra time exactly. Two networks with ratios of 128.1 and
+//   132.0 took 6.9 % and 25.7 % more time. So the value 140 keeps a margin on the stored side:
+//   every measured case that took more than 10 % more time stores its routes. On the network
+//   of 572,009 nodes, a search took less time without the stored routes at every ratio
+//   measured, from 115.8 up.
+bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_count_of_the_largest_chain);
+
+// Throws std::invalid_argument when `routes_to_the_boundary` is not "auto", "stored" or
+// "searched".
+void check_routes_to_the_boundary(const std::string& routes_to_the_boundary);
+
 // Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a
 // reduced node. Infinity closes an edge. With one metric, a weight can be negative. The caller
 // gives one metric or more, and arrays of a graph. Throws std::invalid_argument for a negative
@@ -265,17 +308,20 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
 // nodes of such a cycle are all reduced, or all reduced but one.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       std::span<const uint8_t> node_is_reduced,
-                                                      bool may_omit_routes_to_the_boundary = false);
+                                                      const std::string& routes_to_the_boundary = "stored");
 
 // The same for a caller that already holds the inverse edges: the edges of `edges` reversed,
 // by destination, in the order of their edge ids. The arrays are not checked.
 // `free_inverse_edges` is called when the kernel has read the inverse edges for the last
 // time, so that the caller can free them before the kernel allocates the second reduced graph.
-// With `may_omit_routes_to_the_boundary` true, the kernel omits the routes to the boundary when
-// the reduction has one metric and no weight is negative. The rows of the reduced nodes then
-// stay empty. The caller reads has_routes_to_the_boundary() to know.
+// `routes_to_the_boundary` is "stored", "searched" or "auto". The kernel can omit the routes to
+// the boundary when the reduction has one metric, no weight is negative, and a chain exists.
+// It then omits them for "searched", and for "auto" when should_store_routes_to_the_boundary
+// returns false. The rows of the reduced nodes then stay empty, and the caller reads
+// has_routes_to_the_boundary() to know. Throws std::invalid_argument for another value, and
+// for "searched" with one metric and a negative weight.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       const GraphEdgeArrays& inverse_edges,
                                                       std::span<const uint8_t> node_is_reduced,
                                                       const std::function<void()>& free_inverse_edges,
-                                                      bool may_omit_routes_to_the_boundary = false);
+                                                      const std::string& routes_to_the_boundary = "stored");

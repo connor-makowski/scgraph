@@ -309,15 +309,25 @@ def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
     assert graph_on_one_thread.is_reduced == graph_on_all_threads.is_reduced
 
 
-# The reduction of a large graph by the star-mesh rule holds no routes to the
-# boundary. A query searches the chain of a reduced node. A route to the
-# boundary joins a reduced node to a boundary node of its chain, through reduced
-# nodes only. A search follows it from the reduced node: forwards for an origin,
-# backwards for a destination. A line of 262,144 nodes with edges both ways is
-# such a graph, and nodes 100 and 262,044 are reduced.
+# The setting routes_to_the_boundary chooses the form of each level of a
+# reduction. With "auto", the default, a level stores its routes to the boundary
+# when it keeps fewer nodes than 140 times the node count of its largest chain.
+# With "searched", no level stores them. The graph is a line with edges both
+# ways. With chains of 1 node, each level keeps one node in two: 50 then 25
+# nodes of a line of 100 nodes, and 200 then 100 nodes of a line of 400 nodes.
+# The private attributes show the form of each level.
 @needs_the_cpp_extension
-def test_star_mesh_on_a_large_graph_gives_the_shortest_path_between_two_reduced_nodes():
-    node_count = 1 << 18
+@pytest.mark.parametrize(
+    "node_count, routes_to_the_boundary, first_level_stores, next_level_stores",
+    [
+        (100, "auto", True, True),
+        (400, "auto", False, True),
+        (400, "searched", False, False),
+    ],
+)
+def test_routes_to_the_boundary_chooses_the_form_of_each_level(
+    node_count, routes_to_the_boundary, first_level_stores, next_level_stores
+):
     graph = CppGraph(
         [
             {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
@@ -325,11 +335,15 @@ def test_star_mesh_on_a_large_graph_gives_the_shortest_path_between_two_reduced_
         ]
     )
 
-    graph.reduce(reduction_rule="star_mesh")
-    result = graph.dijkstra(100, node_count - 100)
+    graph.create_reduction(
+        level_count=2,
+        max_node_count_of_chain=1,
+        routes_to_the_boundary=routes_to_the_boundary,
+    )
 
-    # The private attribute shows that the test reaches a reduction without
-    # routes to the boundary
-    assert not graph._reduction.has_routes_to_the_boundary
-    assert result["length"] == node_count - 200
-    assert result["path"] == list(range(100, node_count - 99))
+    first_level, next_level = (
+        graph._reduction,
+        graph._next_level_graph._reduction,
+    )
+    assert first_level.has_routes_to_the_boundary is first_level_stores
+    assert next_level.has_routes_to_the_boundary is next_level_stores

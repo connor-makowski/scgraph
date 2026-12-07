@@ -84,7 +84,7 @@ compare runs of the same --only and --networks. Reduction states are explicit:
     Pass-Through (Full)     the reduction rule of the pass-through nodes
     Star-Triangle (Full)    the star-triangle reduction rule
     Star-Mesh (Full)        the star-mesh reduction rule
-    Star-Cluster (Full)     the star-cluster reduction rule
+    Star-Mesh, 2 Levels (Full)  the star-mesh reduction rule, with level_count=2
 
 "Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
 A state of n passes would be named "Pass-Through (n Pass)". A version without the
@@ -186,25 +186,24 @@ ALGORITHMS = [
     ("bidirectional_buckets", "BiBuckets"),
     ("bmssp", "BMSSP"),
 ]
-# A state of a network: its name, then the iterations and the reduction rule of its
-# reduce()
+# A state of a network: its name, then the iterations, the reduction rule and the
+# count of levels of its reduction
 REDUCTION_STATES = [
-    ("Not Reduced", 0, None),
-    ("Pass-Through (Full)", -1, "pass_through"),
-    ("Star-Triangle (Full)", -1, "star_triangle"),
-    ("Star-Mesh (Full)", -1, "star_mesh"),
-    ("Star-Cluster (Full)", -1, "star_cluster"),
+    ("Not Reduced", 0, None, 1),
+    ("Pass-Through (Full)", -1, "pass_through", 1),
+    ("Star-Triangle (Full)", -1, "star_triangle", 1),
+    ("Star-Mesh (Full)", -1, "star_mesh", 1),
+    ("Star-Mesh, 2 Levels (Full)", -1, "star_mesh", 2),
 ]
 
 # The state that a comparison reads in its first version, for a state that this
 # version does not have. Release 3.6.0 has the pass-through rule only, so a row of
-# another reduction rule is compared with its `Pass-Through (Full)` row. The
-# star-cluster rule adds a level to the star-mesh reduction, so its row is compared
-# with the `Star-Mesh (Full)` row.
+# another reduction rule is compared with its `Pass-Through (Full)` row. A row with
+# two levels is compared with the row of its reduction rule with one level.
 REFERENCE_STATE_OF_MISSING_STATE = {
     "Star-Triangle (Full)": "Pass-Through (Full)",
     "Star-Mesh (Full)": "Pass-Through (Full)",
-    "Star-Cluster (Full)": "Star-Mesh (Full)",
+    "Star-Mesh, 2 Levels (Full)": "Star-Mesh (Full)",
 }
 # The frozen scenario of the Pareto paths (see the docstring): the network, the
 # metric "hours" (also created by the misc section), the width in degrees of the
@@ -332,9 +331,21 @@ def point(coordinates):
     return {"latitude": coordinates[0], "longitude": coordinates[1]}
 
 
-def time_reduce(graph_object, iterations, reduction_rule):
-    """The time of reduce() in ms, or None for a reduction rule that the version does
-    not have."""
+def time_reduce(graph_object, iterations, reduction_rule, level_count):
+    """The time of the reduction in ms, or None for a reduction rule or a count of
+    levels that the version does not have. A reduction with one level calls reduce(),
+    which every version has."""
+    if level_count != 1:
+        try:
+            return timed(
+                graph_object.create_reduction,
+                iterations=iterations,
+                reduction_rule=reduction_rule,
+                level_count=level_count,
+            )[0]
+        except (AttributeError, TypeError):
+            # The version has no create_reduction(), or no parameter `level_count`
+            return None
     try:
         return timed(
             graph_object.reduce,
@@ -439,11 +450,11 @@ def bench_networks(results, networks):
         results.cell("load", [net], "Peak", peak, unit="MiB")
 
         if "reduce" in sections or ("query" in sections and net in QUERY_PAIRS):
-            for state, iterations, reduction_rule in REDUCTION_STATES:
+            for state, iterations, reduction_rule, level_count in REDUCTION_STATES:
                 if iterations:
                     before = memory_mark()
                     ms = time_reduce(
-                        geo.graph_object, iterations, reduction_rule
+                        geo.graph_object, iterations, reduction_rule, level_count
                     )
                     if ms is None:
                         continue
@@ -538,10 +549,12 @@ def bench_pareto_paths(results):
         )
     except TypeError:
         return
-    for state, iterations, reduction_rule in REDUCTION_STATES:
+    for state, iterations, reduction_rule, level_count in REDUCTION_STATES:
         if iterations:
             if (
-                time_reduce(geo.graph_object, iterations, reduction_rule)
+                time_reduce(
+                    geo.graph_object, iterations, reduction_rule, level_count
+                )
                 is None
             ):
                 continue
@@ -614,11 +627,12 @@ def bench_hierarchy(results):
         pairs = [(node_id[u], node_id[v]) for u, v in HIERARCHY_PAIRS[net]]
         del geo
         dijkstra_not_reduced = None
-        for state, iterations, reduction_rule in REDUCTION_STATES:
+        for state, iterations, reduction_rule, level_count in REDUCTION_STATES:
             g = Graph(adj)
             if (
                 iterations
-                and time_reduce(g, iterations, reduction_rule) is None
+                and time_reduce(g, iterations, reduction_rule, level_count)
+                is None
             ):
                 continue
             print(f"  - {net} ({state})")

@@ -7,6 +7,7 @@ from array import array
 import pytest
 
 from scgraph import GeoGraph
+from scgraph.graph import Graph as PyGraph
 from scgraph.helpers.geojson import simplify_geojson
 
 from helpers import CppGraph, needs_the_cpp_extension
@@ -188,6 +189,10 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
+        lambda geograph: geograph.create_reduction(level_count=3),
+        lambda geograph: geograph.create_reduction(
+            routes_to_the_boundary="omitted"
+        ),
     ],
 )
 def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
@@ -203,6 +208,8 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         lambda geograph: geograph.create_reduction(
             max_node_count_of_chain=True
         ),
+        lambda geograph: geograph.create_reduction(level_count="2"),
+        lambda geograph: geograph.create_reduction(routes_to_the_boundary=5),
         # A point is a dict, and a coordinate is a number
         lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
         lambda geograph: geograph.add_coord_node(
@@ -377,12 +384,24 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
         )
 
 
-@pytest.mark.parametrize("iterations", [1.5, "a", None])
-def test_reduce_refuses_iterations_of_the_wrong_type(graph_class, iterations):
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"iterations": 1.5},
+        {"iterations": "a"},
+        {"iterations": None},
+        {"level_count": 1.5},
+        {"level_count": "2"},
+        {"routes_to_the_boundary": None},
+    ],
+)
+def test_create_reduction_refuses_a_setting_of_the_wrong_type(
+    graph_class, settings
+):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(TypeError):
-        graph.create_reduction(iterations)
+        graph.create_reduction(**settings)
 
 
 def test_reduce_refuses_iterations_below_minus_one(graph_class):
@@ -392,24 +411,51 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
         graph.create_reduction(-5)
 
 
-def test_reduce_refuses_an_unknown_reduction_rule(graph_class):
-    graph = graph_class(_GRAPH)
-
-    with pytest.raises(ValueError, match="not 'contraction'"):
-        graph.create_reduction(reduction_rule="contraction")
-
-
-# Without a limit, the next level of "star_cluster" would reduce every node
-# that the first level keeps, and no search would read it.
-def test_reduce_refuses_a_two_level_reduction_rule_without_a_chain_limit(
-    graph_class,
+# Both builds give the same message. Without a limit, the next level of a
+# reduction of two levels would reduce every node that the first level keeps,
+# and no search would read it. A search inside a chain needs weights that are
+# not negative, so "searched" refuses the last graph when it builds the
+# reduction.
+@pytest.mark.parametrize(
+    "graph, settings, message",
+    [
+        (_GRAPH, {"reduction_rule": "contraction"}, "not 'contraction'"),
+        (_GRAPH, {"level_count": 0}, "level_count must be 1 or 2, not 0"),
+        (_GRAPH, {"level_count": 3}, "level_count must be 1 or 2, not 3"),
+        (
+            _GRAPH,
+            {"level_count": 2, "max_node_count_of_chain": None},
+            "max_node_count_of_chain must be an int with level_count=2",
+        ),
+        (
+            _GRAPH,
+            {"routes_to_the_boundary": "omitted"},
+            "must be 'auto', 'stored' or 'searched', not 'omitted'",
+        ),
+        (
+            [{1: -1.0}, {0: 2.0, 2: 1.0}, {1: 1.0}],
+            {"routes_to_the_boundary": "searched"},
+            "'searched' needs weights that are not negative",
+        ),
+    ],
+)
+@pytest.mark.filterwarnings("ignore:The pure-Python build always stores")
+def test_create_reduction_refuses_a_value_that_a_setting_does_not_accept(
+    graph_class, graph, settings, message
 ):
-    graph = graph_class(_GRAPH)
+    graph = graph_class(graph)
 
-    with pytest.raises(ValueError, match="must be an int with the reduction"):
-        graph.create_reduction(
-            reduction_rule="star_cluster", max_node_count_of_chain=None
-        )
+    with pytest.raises(ValueError, match=message):
+        graph.create_reduction(**settings)
+
+
+# The pure-Python build always stores the routes to the boundary. So
+# "searched" changes nothing there, and the caller gets a warning.
+def test_the_pure_python_graph_warns_that_searched_routes_change_nothing():
+    graph = PyGraph(_GRAPH)
+
+    with pytest.warns(UserWarning, match="always stores the routes"):
+        graph.create_reduction(routes_to_the_boundary="searched")
 
 
 # Both builds give the same message. A bool is not a count of nodes.
