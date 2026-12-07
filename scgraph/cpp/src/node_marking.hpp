@@ -9,7 +9,7 @@
 #include "tasks_on_threads.hpp"
 
 // mark_reduced_nodes marks the nodes of a graph that a reduction rule reduces.
-// GraphReducer::mark_reduced_nodes calls it with the test of the rule that `reduction_rule` names.
+// GraphReducer calls it with the tests of the reduction rule that `reduction_rule` names.
 // graph_reducer.py explains what the reducer stores for the marked nodes and how a query
 // reads it.
 //
@@ -18,10 +18,11 @@
 //   the nodes with an edge from it. To hide a node from a search, the reducer joins each of
 //   its in-neighbors to each of its out-neighbors with an edge. The "reduced graph" is the
 //   graph where these edges replace each marked node.
-//   A reduction rule gives one "test". The test reads the in-neighbors and the out-neighbors
-//   of a node in the reduced graph, and tells whether the rule can reduce the node. The
-//   three tests are in reduction_rules.hpp. mark_reduced_nodes runs the test on the nodes,
-//   marks the nodes that pass it, and updates the reduced graph after each mark.
+//   A reduction rule gives one "test" or more. A test reads the in-neighbors and the
+//   out-neighbors of a node in the reduced graph, and tells whether the rule can reduce the
+//   node. The tests are in reduction_rules.hpp. mark_reduced_nodes runs a test on the nodes,
+//   marks the nodes that pass it, and updates the reduced graph after each mark. With more
+//   than one test, the tests run one after the other on the same reduced graph.
 //   A chain is a group of marked nodes that edges of the graph join. mark_reduced_nodes
 //   limits every chain to max_node_count_of_chain nodes or fewer, with NodeCountsOfChains
 //   (node_counts_of_chains.hpp). A node whose mark would make a longer chain stays.
@@ -59,6 +60,11 @@
 //      The passes then run over all the nodes, on the calling thread, with its context.
 //   `iterations` counts the passes of each stage. A node whose neighbors changed in the
 //   last pass of stage 1 keeps has_changed_neighbors set, so stage 2 tests it.
+//   The two stages run the first test of the reduction rule. Each later test then runs its
+//   passes over all the nodes, on the calling thread. Before its first pass, every node
+//   that is not marked gets has_changed_neighbors set, because a node that the test before
+//   kept can pass the new test. `iterations` counts the passes of each later test too. Stage 1
+//   runs for the first test only, because it reads the neighbor ids of the start.
 //   Example: five nodes in a line, 0-1-2-3-4, with edges both ways, the pass-through test,
 //   and windows of 3 nodes in place of NODE_COUNT_OF_WINDOW: {0, 1, 2} and {3, 4}.
 //   Nodes 2 and 3 have a neighbor outside their window. In the first window, stage 1 marks
@@ -78,8 +84,8 @@
 //     thread. The result of a window is the same in any order of the windows.
 //   - A test reads the count of the ids and which ids a NeighborIds holds, never their order.
 //     The pure-Python version (helpers/node_marking.py) runs the same two stages,
-//     one window after the other, with the same tests in the same order. So both versions
-//     give the same marks.
+//     one window after the other, then the same later tests, in the same order. So both
+//     versions give the same marks.
 //
 // WHY THESE VALUES
 //   - A window. The node ids of a network file follow a space-filling curve, so a window of
@@ -148,7 +154,7 @@ using CanReduceNode = bool (*)(int32_t node_id, const NeighborsInTheReducedGraph
 // It holds the marks, the neighbors in the reduced graph and one context for each thread.
 // `thread_count` is the count of threads that run the passes inside windows.
 // `max_node_count_of_chain` is the limit of a chain, or no value for no limit.
-template <CanReduceNode can_reduce_node>
+// Each function that runs passes takes the test of these passes as `can_reduce_node`.
 class NodeMarking {
 public:
     NodeMarking(const CsrGraph& graph, const CsrGraph& inverse_graph, const NodeIdWindows& windows,
@@ -176,6 +182,7 @@ public:
     // stay, and the passes run on its other nodes. `end_node_id` is the first node id after the
     // window. `thread_id` is the id of the thread that runs the window. The passes use its
     // context.
+    template <CanReduceNode can_reduce_node>
     void run_passes_inside_the_window(int32_t first_node_id, int32_t end_node_id, int iterations, int thread_id) {
         // Only the thread of this window changes the neighbor ids of its nodes. This thread has
         // marked no node yet. So these neighbor ids are still the slots of the start, in
@@ -190,13 +197,14 @@ public:
                 has_id_outside(neighbors_in_the_reduced_graph_.in_neighbor_ids_of(node_id)) ||
                 has_id_outside(neighbors_in_the_reduced_graph_.out_neighbor_ids_of(node_id));
         }
-        run_passes(first_node_id, end_node_id, iterations, context_of_each_thread_[thread_id]);
+        run_passes<can_reduce_node>(first_node_id, end_node_id, iterations, context_of_each_thread_[thread_id]);
     }
 
     // This function runs stage 2. The nodes with a neighbor outside their window get
     // has_changed_neighbors set, and the passes run over all the nodes. Stage 2 runs on the
     // calling thread. run_tasks_on_threads gives the calling thread the id 0, so stage 2 uses
     // context 0. The other threads end before stage 2 starts, so no other thread uses context 0.
+    template <CanReduceNode can_reduce_node>
     void run_passes_over_all_nodes(int iterations) {
         for (size_t node_id = 0; node_id < is_reduced.size(); ++node_id) {
             if (has_neighbor_outside_its_window_[node_id]) {
@@ -204,13 +212,27 @@ public:
                 has_changed_neighbors_[node_id] = 1;
             }
         }
-        run_passes(0, static_cast<int32_t>(is_reduced.size()), iterations, context_of_each_thread_[0]);
+        run_passes<can_reduce_node>(0, static_cast<int32_t>(is_reduced.size()), iterations,
+                                    context_of_each_thread_[0]);
+    }
+
+    // This function runs the passes of a later test of the reduction rule, after stage 2. Every
+    // node that is not marked gets has_changed_neighbors set, because the test has changed. The
+    // passes then run over all the nodes, on the calling thread, with context 0.
+    template <CanReduceNode can_reduce_node>
+    void run_passes_with_later_test(int iterations) {
+        for (size_t node_id = 0; node_id < is_reduced.size(); ++node_id) {
+            has_changed_neighbors_[node_id] = !is_reduced[node_id];
+        }
+        run_passes<can_reduce_node>(0, static_cast<int32_t>(is_reduced.size()), iterations,
+                                    context_of_each_thread_[0]);
     }
 
 private:
     // This function runs the passes over the nodes with has_changed_neighbors set, from
     // `first_node_id` to `end_node_id`. `end_node_id` is the first node id after the range.
     // `context` is the context of the thread that runs the passes.
+    template <CanReduceNode can_reduce_node>
     void run_passes(int32_t first_node_id, int32_t end_node_id, int iterations, ThreadContextForNodeMarking& context) {
         for (int pass_count = 0; pass_count != iterations; ++pass_count) {
             bool has_marked = false;
@@ -254,22 +276,23 @@ private:
     std::vector<ThreadContextForNodeMarking> context_of_each_thread_;
 };
 
-// This function returns one mark for each node, as a byte: 1 for a node that passes the test
-// `can_reduce_node` of a reduction rule. `inverse_graph` holds the edges of `graph` reversed.
-// `iterations` is the largest count of passes of each stage, 1 or more, or -1 to run passes until
-// one marks no node. `max_node_count_of_chain` is the largest node count of a chain, 1 or more,
-// or no value for no limit.
-template <CanReduceNode can_reduce_node>
+// This function returns one mark for each node, as a byte: 1 for a node that passes a test of a
+// reduction rule. `first_test` runs in the two stages, then each test of `later_tests` runs its
+// passes, in their order. `inverse_graph` holds the edges of `graph` reversed. `iterations` is
+// the largest count of passes of each stage and of each later test, 1 or more, or -1 to run
+// passes until one marks no node. `max_node_count_of_chain` is the largest node count of a
+// chain, 1 or more, or no value for no limit.
+template <CanReduceNode first_test, CanReduceNode... later_tests>
 std::vector<uint8_t> mark_reduced_nodes(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
                                           std::optional<int32_t> max_node_count_of_chain) {
     const NodeIdWindows windows{graph.size()};
     const int thread_count = count_threads_for_tasks(windows.count());
-    NodeMarking<can_reduce_node> node_marking(graph, inverse_graph, windows, thread_count,
-                                              max_node_count_of_chain);
+    NodeMarking node_marking(graph, inverse_graph, windows, thread_count, max_node_count_of_chain);
     run_tasks_on_threads(windows.count(), thread_count, [&](int64_t window_id, int thread_id) {
-        node_marking.run_passes_inside_the_window(windows.first_node_id_of(window_id), windows.end_node_id_of(window_id),
-                                                  iterations, thread_id);
+        node_marking.run_passes_inside_the_window<first_test>(
+            windows.first_node_id_of(window_id), windows.end_node_id_of(window_id), iterations, thread_id);
     });
-    node_marking.run_passes_over_all_nodes(iterations);
+    node_marking.run_passes_over_all_nodes<first_test>(iterations);
+    (node_marking.run_passes_with_later_test<later_tests>(iterations), ...);
     return std::move(node_marking.is_reduced);
 }

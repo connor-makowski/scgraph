@@ -187,7 +187,7 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         # The south of this bounding box is above its north
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
-        lambda geograph: geograph.reduce(max_node_count_of_chain=0),
+        lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
     ],
 )
 def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
@@ -200,7 +200,9 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
     [
         lambda geograph: geograph.get_path_edges([0, 1.0]),
         # A bool is not a count of nodes
-        lambda geograph: geograph.reduce(max_node_count_of_chain=True),
+        lambda geograph: geograph.create_reduction(
+            max_node_count_of_chain=True
+        ),
         # A point is a dict, and a coordinate is a number
         lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
         lambda geograph: geograph.add_coord_node(
@@ -255,7 +257,7 @@ def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):
 
 def test_a_reduction_rule_is_passed_by_keyword(graph_class):
     with pytest.raises(TypeError):
-        graph_class(_GRAPH).reduce(-1, "pass_through")
+        graph_class(_GRAPH).create_reduction(-1, "pass_through")
 
 
 def test_add_coord_edge_names_the_wrong_point(geograph):
@@ -380,21 +382,34 @@ def test_reduce_refuses_iterations_of_the_wrong_type(graph_class, iterations):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(TypeError):
-        graph.reduce(iterations)
+        graph.create_reduction(iterations)
 
 
 def test_reduce_refuses_iterations_below_minus_one(graph_class):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(ValueError, match="-5"):
-        graph.reduce(-5)
+        graph.create_reduction(-5)
 
 
 def test_reduce_refuses_an_unknown_reduction_rule(graph_class):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(ValueError, match="not 'contraction'"):
-        graph.reduce(reduction_rule="contraction")
+        graph.create_reduction(reduction_rule="contraction")
+
+
+# Without a limit, the next level of "star_cluster" would reduce every node
+# that the first level keeps, and no search would read it.
+def test_reduce_refuses_a_two_level_reduction_rule_without_a_chain_limit(
+    graph_class,
+):
+    graph = graph_class(_GRAPH)
+
+    with pytest.raises(ValueError, match="must be an int with the reduction"):
+        graph.create_reduction(
+            reduction_rule="star_cluster", max_node_count_of_chain=None
+        )
 
 
 # Both builds give the same message. A bool is not a count of nodes.
@@ -409,7 +424,7 @@ def test_reduce_refuses_a_chain_limit_that_is_not_an_integer(
         match="max_node_count_of_chain must be an int or None, not"
         f" {max_node_count_of_chain!r}",
     ):
-        graph.reduce(max_node_count_of_chain=max_node_count_of_chain)
+        graph.create_reduction(max_node_count_of_chain=max_node_count_of_chain)
 
 
 def test_reduce_refuses_a_chain_limit_below_one(graph_class):
@@ -418,7 +433,7 @@ def test_reduce_refuses_a_chain_limit_below_one(graph_class):
     with pytest.raises(
         ValueError, match="max_node_count_of_chain must be 1 or more, not 0"
     ):
-        graph.reduce(max_node_count_of_chain=0)
+        graph.create_reduction(max_node_count_of_chain=0)
 
 
 # SCGRAPH_MAX_THREADS limits the threads of the C++ kernels. A wrong value
@@ -426,12 +441,12 @@ def test_reduce_refuses_a_chain_limit_below_one(graph_class):
 @needs_the_cpp_extension
 def test_reduce_refuses_scgraph_max_threads_below_one(monkeypatch):
     graph = CppGraph(_GRAPH)
-    graph.reduce()
+    graph.create_reduction()
     reduction = graph._reduction
     monkeypatch.setenv("SCGRAPH_MAX_THREADS", "0")
 
     with pytest.raises(ValueError, match="SCGRAPH_MAX_THREADS"):
-        graph.reduce(reduction_rule="star_mesh")
+        graph.create_reduction(reduction_rule="star_mesh")
     assert graph._reduction is reduction
 
 

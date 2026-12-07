@@ -476,7 +476,7 @@ class GeoGraphIO:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -531,7 +531,7 @@ class GeoGraphIO:
                 intermediate_nodes=shapes if load_intermediate_nodes else None,
                 coordinate_dtype=get_coordinate_dtype_for_precision(precision),
             )
-            geograph.reduce(reduce_iterations, lazy=True)
+            geograph.create_reduction(reduce_iterations, lazy=True)
             return geograph
         data = parse_geojson(
             filename_in=filename,
@@ -548,7 +548,7 @@ class GeoGraphIO:
                 coordinate_dtype=get_coordinate_dtype_for_precision(precision),
             )
         )
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.create_reduction(reduce_iterations, lazy=True)
         return geograph
 
     @staticmethod
@@ -631,7 +631,7 @@ class GeoGraphIO:
             - Default: True
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -789,7 +789,7 @@ class GeoGraphIO:
                 else None
             ),
         )
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.create_reduction(reduce_iterations, lazy=True)
         return geograph
 
     @staticmethod
@@ -817,7 +817,7 @@ class GeoGraphIO:
 
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -861,7 +861,7 @@ class GeoGraphIO:
             # Files saved by scgraph 3.0 to 3.6 repeat each edge's two nodes in its shape
             _keep_interior_points(data["intermediate_nodes"], data["nodes"])
         geograph = GeoGraph(**data)
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.create_reduction(reduce_iterations, lazy=True)
         return geograph
 
     @staticmethod
@@ -893,6 +893,7 @@ class GeoGraphIO:
         lazy: bool = False,
         *,
         node_modes: list[str] | None = None,
+        load_elevation_metrics: bool = False,
     ) -> "GeoGraph":
         """
         Function:
@@ -904,7 +905,7 @@ class GeoGraphIO:
         - `intermediate_nodes` reads the file's edge shapes when asked for, read-only: `intermediate_nodes[i]` is a new mapping {destination: shape} each time, so editing a shape changes nothing and assigning raises a TypeError
         - `external_node_ids` reads the file's node ids, if it has them (otherwise each node's id is its position); `node_mode_ids` and `node_modes` give the node mode of each node
         - `classes` holds the classes of the file, if it has them, and `get_edges` gives the class of each edge
-        - `metrics` holds the metrics of the file, with their weights. An edit of the network removes them, as every metric other than `length` (see `add_edge`). `default_metric` is 'length'
+        - `metrics` holds the metrics of the file, with their weights. These raw metrics have no definition, so an edit of the network removes them with a `UserWarning` (see `add_edge`). `default_metric` is 'length'
         - `metadata` holds what the file says about how the network was built (`sources`, `pipeline`, ...), which `save_as_scgraph` writes back by default
         - `scgraph_file` is the path of the file that was read: `GeoGraph.get_scgraph_info(geograph.scgraph_file)` gives its `content_sha256` and the credit line to cite (`attribution`). A later change of the geograph, such as a merge, does not change `scgraph_file`.
         - The snapping index (`snap_index`) is built while loading, so that the first query is as fast as the next ones. On a file with road nodes and other nodes, the first query also builds the index of the road nodes
@@ -920,7 +921,7 @@ class GeoGraphIO:
 
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -932,10 +933,16 @@ class GeoGraphIO:
             - What: The names of the node modes to load (see `node_modes`): only their nodes and the edges between them, in the order of the file; the file's metadata (sources, attribution, as `scgraph_info` gives it) stays the whole file's
             - Note: The attributes `node_modes` and `node_mode_table` of the loaded geograph describe every node mode of the file, whatever this parameter keeps, because `node_mode_ids` are positions in them
             - Default: None (every node mode)
+        - `load_elevation_metrics`
+            - Type: bool
+            - What: Whether to create `elevation_gain` and `elevation_loss` from the elevations stored in the file right after loading. Raises a `TypeError` for a non-bool value and a `ValueError` if the file holds no elevations
+            - Default: False
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         check_is_not_string(node_modes, "node_modes")
+        if not isinstance(load_elevation_metrics, bool):
+            raise TypeError("load_elevation_metrics must be a bool.")
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_scgraph(
@@ -943,6 +950,7 @@ class GeoGraphIO:
                     reduce_iterations=reduce_iterations,
                     lazy=False,
                     node_modes=node_modes,
+                    load_elevation_metrics=load_elevation_metrics,
                 )
             )
         filename = os.fspath(filename)
@@ -1037,7 +1045,14 @@ class GeoGraphIO:
         }
         geograph.scgraph_file = filename
         geograph._length_description = metadata["metrics"][0].get("description")
-        geograph.reduce(reduce_iterations, lazy=True)
+        if load_elevation_metrics:
+            if geograph._elevations is None:
+                raise ValueError(
+                    f"{filename}: this network file holds no elevations, so "
+                    "`load_elevation_metrics=True` cannot create the elevation metrics"
+                )
+            geograph.create_elevation_metrics()
+        geograph.create_reduction(reduce_iterations, lazy=True)
         # Every route snaps its points (node ids depend on how the file was sorted): the
         # index is built now, not at the first query (an empty network has none)
         if len(geograph.nodes):
@@ -1118,7 +1133,7 @@ class GeoGraphIO:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -1277,7 +1292,7 @@ class GeoGraphIO:
         # The list of dicts itself, as for a geograph built from a list
         geograph.graph = graph
         geograph.default_metric = weight_key
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.create_reduction(reduce_iterations, lazy=True)
         return geograph
 
     # Misc IO Methods

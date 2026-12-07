@@ -97,11 +97,40 @@ from heapq import heappush, heappop, heapify
 from collections.abc import Callable
 from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import (
-    GraphUtils,
-    GraphModifiers,
     check_node_id,
+    check_node_input,
     check_number,
 )
+
+
+def check_hierarchy_options(
+    *,
+    settled_limit: int = 50,
+    heuristic_fn: Callable | None = None,
+    num_transit_nodes: int | None = None,
+    lazy: bool = False,
+) -> None:
+    """Validate CH and TNR hierarchy options upfront in both builds.
+
+    Raises:
+        TypeError: An option has the wrong type.
+        ValueError: `settled_limit` or `num_transit_nodes` is negative.
+    """
+    if isinstance(settled_limit, bool) or not isinstance(settled_limit, int):
+        raise TypeError("settled_limit must be an integer.")
+    if settled_limit < 0:
+        raise ValueError("settled_limit must be 0 or more.")
+    if num_transit_nodes is not None:
+        if isinstance(num_transit_nodes, bool) or not isinstance(
+            num_transit_nodes, int
+        ):
+            raise TypeError("num_transit_nodes must be an integer.")
+        if num_transit_nodes < 0:
+            raise ValueError("num_transit_nodes must be 0 or more.")
+    if heuristic_fn is not None and not callable(heuristic_fn):
+        raise TypeError("heuristic_fn must be callable or None.")
+    if not isinstance(lazy, bool):
+        raise TypeError("lazy must be a bool.")
 
 
 def _check_hierarchy_weight(
@@ -508,7 +537,6 @@ class CHGraphPreprocessing:
             ranks[node_id] = rank
             rank += 1
             contracted[node_id] = True
-            self.contracted_count += 1
 
             # Reuse the shortcuts that `default_heuristic` counted for this node
             # during the heuristic call above. A list counted earlier can be out of
@@ -564,80 +592,6 @@ class CHGraphPreprocessing:
 
 
 class CHGraphAlgorithms:
-    def _get_rank(self, node_id: int) -> int | float:
-        """
-        Function:
-
-        - Get the contraction rank of a node
-        - Returns infinity for nodes added after preprocessing (e.g., temporary origin/destination nodes)
-
-        Required Arguments:
-
-        - `node_id`
-            - Type: int
-            - What: The id of the node to get the rank for
-
-        Returns:
-
-        - The rank of the node as an int, or float('inf') if the node was added after preprocessing
-        """
-        if node_id < len(self.ranks):
-            return self.ranks[node_id]
-        return float("inf")
-
-    def _get_neighbors(
-        self, node_id: int, forward: bool = True
-    ) -> dict[int, int | float]:
-        """
-        Function:
-
-        - Get the upward neighbors for a node in the bidirectional CH search
-        - Handles nodes added after preprocessing (e.g., temporary origin/destination nodes in GeoGraph)
-
-        Required Arguments:
-
-        - `node_id`
-            - Type: int
-            - What: The id of the node to get neighbors for
-
-        Optional Arguments:
-
-        - `forward`
-            - Type: bool
-            - What: Whether to get forward (True) or backward (False) neighbors
-            - Default: True
-
-        Returns:
-
-        - A dictionary mapping neighbor node ids to their edge weights
-        """
-        if node_id < self.nodes_count:
-            # Preprocessed node
-            return (
-                self.forward_graph[node_id]
-                if forward
-                else self.backward_graph[node_id]
-            )
-        else:
-            # Node added after preprocessing (always infinite rank)
-            # It can reach any of its neighbors that have a rank
-            neighbors = {}
-            node_rank = self._get_rank(node_id)
-            for neighbor_id, weight in self.original_graph[node_id].items():
-                if (
-                    self._get_rank(neighbor_id) > node_rank
-                ):  # This won't happen if node_rank is inf
-                    neighbors[neighbor_id] = weight
-                elif (
-                    not forward
-                ):  # If we are looking for backward neighbors, we need nodes that can reach us
-                    # This is slightly tricky for added nodes.
-                    # For GeoGraph, added nodes connect to existing nodes symmetrically.
-                    neighbors[neighbor_id] = weight
-                elif forward:  # For forward search, we can go to any neighbor
-                    neighbors[neighbor_id] = weight
-            return neighbors
-
     def search(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -676,8 +630,9 @@ class CHGraphAlgorithms:
         - `TypeError`: An origin or a destination, a node id or a distance has a wrong type
         - `ValueError`: A node id is not in the graph, a set or a dict is empty, or a distance is negative or NaN
         """
-        origin_dict, destination_dict = self._input_check(
-            origin_id, destination_id
+        origin_dict = check_node_input(origin_id, self.nodes_count, "Origin")
+        destination_dict = check_node_input(
+            destination_id, self.nodes_count, "Destination"
         )
 
         overlap = set(origin_dict.keys()) & set(destination_dict.keys())
@@ -725,12 +680,9 @@ class CHGraphAlgorithms:
                 current_distance, current_id = heappop(forward_open_leaves)
                 if current_distance > forward_distances[current_id]:
                     continue
-                edges = (
-                    self.forward_graph[current_id]
-                    if current_id < self.nodes_count
-                    else self.original_graph[current_id]
-                )
-                for neighbor_id, weight in edges.items():
+                for neighbor_id, weight in self.forward_graph[
+                    current_id
+                ].items():
                     new_dist = current_distance + weight
                     if new_dist < forward_distances.get(neighbor_id, inf):
                         forward_distances[neighbor_id] = new_dist
@@ -752,12 +704,9 @@ class CHGraphAlgorithms:
                 current_distance, current_id = heappop(backward_open_leaves)
                 if current_distance > backward_distances[current_id]:
                     continue
-                edges = (
-                    self.backward_graph[current_id]
-                    if current_id < self.nodes_count
-                    else self.original_graph[current_id]
-                )
-                for neighbor_id, weight in edges.items():
+                for neighbor_id, weight in self.backward_graph[
+                    current_id
+                ].items():
                     new_dist = current_distance + weight
                     if new_dist < backward_distances.get(neighbor_id, inf):
                         backward_distances[neighbor_id] = new_dist
@@ -887,8 +836,6 @@ class CHGraphAlgorithms:
 
 
 class CHGraph(
-    GraphUtils,
-    GraphModifiers,
     CHGraphIO,
     CHGraphPreprocessing,
     CHGraphAlgorithms,
@@ -910,7 +857,7 @@ class CHGraph(
         """
         Function:
 
-        - Create a Contraction Hierarchies Graph object
+        - Create a read-only Contraction Hierarchies Graph object. Edit a `Graph` or `GeoGraph` instead when the graph changes
         - If `ranks`, `forward_graph`, `backward_graph`, `shortcuts`, and `nodes_count` are all provided,
           the graph will be initialized from these pre-computed values instead of being preprocessed
 
@@ -952,12 +899,15 @@ class CHGraph(
 
         Raises:
 
-        - `ValueError`: A weight is negative or NaN, or a destination id is not a node. From a saved state, `ranks`, `forward_graph` or `backward_graph` does not have `nodes_count` entries, or `original_graph` has fewer
-        - `TypeError`: A destination id or a weight has a wrong type. From a saved state, `forward_graph` or `backward_graph` is not a list
+        - `ValueError`: A weight is negative or NaN, `settled_limit` is below 0, or a destination id is not a node. From a saved state, `ranks`, `forward_graph`, `backward_graph` or `original_graph` does not have `nodes_count` entries
+        - `TypeError`: An option, a destination id, or a weight has a wrong type. From a saved state, `forward_graph` or `backward_graph` is not a list
         """
+        check_hierarchy_options(
+            settled_limit=settled_limit,
+            heuristic_fn=heuristic_fn,
+        )
         # Set original_graph from either 'graph' or 'original_graph'
         self.original_graph = graph if graph is not None else original_graph
-        self._graph = self.original_graph
         self.settled_limit = settled_limit
 
         if all(
@@ -990,14 +940,11 @@ class CHGraph(
             if self.original_graph is None:
                 # A hierarchy saved without its graph has an empty row for each
                 # node, as in the C++ build
-                self.original_graph = self._graph = [
-                    {} for _ in range(nodes_count)
-                ]
-            elif len(self.original_graph) < nodes_count:
+                self.original_graph = [{} for _ in range(nodes_count)]
+            elif len(self.original_graph) != nodes_count:
                 raise ValueError(
-                    "original_graph must have at least nodes_count entries."
+                    "original_graph must have nodes_count entries."
                 )
-            original_node_count = len(self.original_graph)
             for name, rows in (
                 ("forward_graph", forward_graph),
                 ("backward_graph", backward_graph),
@@ -1007,7 +954,7 @@ class CHGraph(
                     for destination_id, weight in row.items():
                         check_node_id(
                             destination_id,
-                            original_node_count,
+                            nodes_count,
                             f"Destination node of {name}",
                         )
                         check_number(weight, f"Weight of {name}")
@@ -1066,7 +1013,6 @@ class CHGraph(
                         ] = weight
 
             self.contracted = [False] * self.nodes_count
-            self.contracted_count = 0
 
             self._preprocess(heuristic_fn=heuristic_fn)
 

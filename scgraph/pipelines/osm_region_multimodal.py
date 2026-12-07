@@ -9,10 +9,10 @@ THE OPTIONS
 
 - `elevation`: whether the network file keeps the elevation gain and loss of each
   edge. False by default. With true, the build reads the elevation tiles of the
-  area, and warns before it downloads more than 100 MB of them. After a load,
-  `GeoGraph.create_elevation_metrics()` makes the metrics `elevation_gain` and
-  `elevation_loss` from the file, and reads no tile. A value that is not true or
-  false raises a `ValueError` before any download.
+  area, and warns before it downloads more than 100 MB of them.
+  `GeoGraph.build_geograph` loads the metrics `elevation_gain` and
+  `elevation_loss` automatically (pass `load_elevation_metrics=False` to skip them).
+  A value that is not true or false raises a `ValueError` before any download.
 
 WHAT THE NETWORK HOLDS
 

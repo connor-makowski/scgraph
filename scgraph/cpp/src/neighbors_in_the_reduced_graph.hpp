@@ -103,6 +103,26 @@ struct NeighborIds {
         return common_count;
     }
 
+    // This function calls `should_continue(id)` for each id, in no fixed order. It stops and
+    // returns false at the first call that returns false, and returns true otherwise.
+    template <typename ShouldContinue>
+    bool for_each_id_while(ShouldContinue&& should_continue) const {
+        if (is_hash_set()) {
+            for (const int32_t id : *hash_set) {
+                if (!should_continue(id)) {
+                    return false;
+                }
+            }
+        } else {
+            for (int32_t k = 0; k < count; ++k) {
+                if (!should_continue(first_slot[k])) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     // This function writes the ids to `destination`, which has room for `count` ids.
     void copy_ids_to(int32_t* destination) const {
         if (is_hash_set()) {

@@ -398,7 +398,8 @@ def _load_on_node_modes(network, node_modes: tuple) -> GeoGraph:
     }
     restrict = bool(node_modes) and not file_modes <= set(node_modes)
     # No reduction: each kind of case other than coverage makes a few queries,
-    # and the coverage rule calls `reset_cache`, which drops a reduction.
+    # and the coverage rule calls `reset_cache`, which would force a reduction
+    # rebuild if one were configured.
     return GeoGraph.load_from_scgraph(
         str(network),
         reduce_iterations=0,

@@ -20,7 +20,7 @@ protected:
     // backward_graph_[w] holds the edges into w from the nodes of higher rank, as in
     // contraction_hierarchies.py. Each is a CsrGraph (csr_graph.hpp): the compressed sparse
     // rows (CSR) of a graph, which store the edges of all its rows one after the other in one
-    // array. add_node changes only original_graph, so these edges stay valid.
+    // array. A CHGraph is read-only after construction.
     CsrGraph forward_graph_;
     CsrGraph backward_graph_;
     std::unordered_map<std::pair<int, int>, int, pair_hash> shortcuts;
@@ -30,7 +30,6 @@ protected:
     std::vector<std::unordered_map<int, double>> contracting_graph;
     std::vector<std::unordered_map<int, double>> contracting_inverse_graph;
     std::vector<bool> contracted;
-    int contracted_count;
     int settled_limit;
     mutable std::vector<double> witness_distances;
     mutable std::vector<int> witness_visited;
@@ -57,7 +56,6 @@ protected:
     mutable ReusablePriorityQueue query_backward_open;
 
     // Helper methods
-    double get_rank(int node_id) const;
     const std::vector<double>& witness_search(int start_node, int avoid_node, double max_dist, size_t num_targets) const;
     std::pair<int, std::vector<std::tuple<int, int, double, int>>> count_shortcuts(int node_id) const;
     void preprocess(std::function<double(CHGraph*, int)> heuristic_fn = nullptr);
@@ -83,9 +81,6 @@ public:
             const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
             const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
             int settled_limit = 50);
-
-    // Graph modification
-    int add_node(const std::unordered_map<int, double>& node_dict = {}, bool symmetric = false);
 
     // Search
     GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;

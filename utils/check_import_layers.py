@@ -48,6 +48,7 @@ LAYERS = {
     "geograph_io": 4,
     "geograph_modifiers": 4,
     "geograph_edges": 4,
+    "geograph_hierarchies": 4,
     "geograph_metrics": 4,
     "geograph_reduction": 4,
     "geograph_routing": 4,

@@ -26,7 +26,10 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
                  int settled_limit,
                  std::function<double(CHGraph*, int)> heuristic_fn,
                  const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
-    : nodes_count(graph.size()), original_graph(graph), contracted_count(0), settled_limit(settled_limit) {
+    : nodes_count(graph.size()), original_graph(graph), settled_limit(settled_limit) {
+    if (settled_limit < 0) {
+        throw std::invalid_argument("settled_limit must be 0 or more.");
+    }
     const std::string destination_name = "Destination node";
     for (int origin_id = 0; origin_id < nodes_count; ++origin_id) {
         for (const auto& [destination_id, weight] : original_graph[origin_id]) {
@@ -66,43 +69,38 @@ CHGraph::CHGraph(int nodes_count,
                  int settled_limit)
     : nodes_count(nodes_count), ranks(ranks), forward_graph_(std::move(forward_graph)),
       backward_graph_(std::move(backward_graph)), shortcuts(shortcuts), settled_limit(settled_limit) {
+    if (settled_limit < 0) {
+        throw std::invalid_argument("settled_limit must be 0 or more.");
+    }
     if (static_cast<int64_t>(this->ranks.size()) != nodes_count || forward_graph_.size() != nodes_count ||
         backward_graph_.size() != nodes_count) {
         throw std::invalid_argument("ranks, forward_graph, and backward_graph must each have nodes_count entries.");
     }
     if (original_graph.has_value()) {
-        if (static_cast<int64_t>(original_graph->size()) < nodes_count) {
-            throw std::invalid_argument("original_graph must have at least nodes_count entries.");
+        if (static_cast<int64_t>(original_graph->size()) != nodes_count) {
+            throw std::invalid_argument("original_graph must have nodes_count entries.");
         }
         this->original_graph = original_graph.value();
     } else {
         this->original_graph.assign(nodes_count, {});
     }
-    const int original_node_count = static_cast<int>(this->original_graph.size());
-    auto check_upward_graph = [original_node_count](const CsrGraph& upward_graph, const std::string& name) {
+    auto check_upward_graph = [nodes_count](const CsrGraph& upward_graph, const std::string& name) {
         const std::string destination_name = "Destination node of " + name;
         for (int origin_id = 0; origin_id < upward_graph.size(); ++origin_id) {
             for (const auto& [destination_id, weight] : upward_graph[origin_id]) {
-                check_node_id(destination_id, original_node_count, destination_name);
+                check_node_id(destination_id, nodes_count, destination_name);
                 check_hierarchy_weight(origin_id, destination_id, weight);
             }
         }
     };
     check_upward_graph(forward_graph_, "forward_graph");
     check_upward_graph(backward_graph_, "backward_graph");
-    for (int origin_id = 0; origin_id < original_node_count; ++origin_id) {
+    for (int origin_id = 0; origin_id < nodes_count; ++origin_id) {
         for (const auto& [destination_id, weight] : this->original_graph[origin_id]) {
-            check_node_id(destination_id, original_node_count, "Destination node of original_graph");
+            check_node_id(destination_id, nodes_count, "Destination node of original_graph");
             check_hierarchy_weight(origin_id, destination_id, weight);
         }
     }
-}
-
-double CHGraph::get_rank(int node_id) const {
-    if (node_id >= 0 && node_id < static_cast<int>(ranks.size())) {
-        return ranks[node_id] == -1 ? std::numeric_limits<double>::infinity() : static_cast<double>(ranks[node_id]);
-    }
-    return std::numeric_limits<double>::infinity();
 }
 
 const std::vector<double>& CHGraph::witness_search(int start_node, int avoid_node, double max_dist, size_t num_targets) const {
@@ -264,7 +262,6 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
         // Contract node_id
         ranks[node_id] = rank++;
         contracted[node_id] = true;
-        contracted_count++;
 
         std::vector<std::tuple<int, int, double, int>> found_shortcuts;
         // Reuse the shortcuts that default_heuristic counted for this node during the
@@ -331,34 +328,17 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     shortcuts_cache_table = {};
 }
 
-int CHGraph::add_node(const std::unordered_map<int, double>& node_dict, bool symmetric) {
-    // Every key is checked before the graph changes, so a wrong key leaves it whole
-    for (const auto& [dest_id, distance] : node_dict) {
-        check_node_id(dest_id, static_cast<int>(original_graph.size()), "Destination node");
-    }
-    original_graph.push_back(node_dict);
-    int new_node_id = static_cast<int>(original_graph.size()) - 1;
-    if (symmetric) {
-        for (const auto& [dest_id, distance] : node_dict) {
-            original_graph[dest_id][new_node_id] = distance;
-        }
-    }
-    return new_node_id;
-}
-
 GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
-    const int original_node_count = static_cast<int>(original_graph.size());
-    auto origin_entries = check_node_input(origin_id, original_node_count, "Origin");
-    auto dest_entries = check_node_input(destination_id, original_node_count, "Destination");
+    auto origin_entries = check_node_input(origin_id, nodes_count, "Origin");
+    auto dest_entries = check_node_input(destination_id, nodes_count, "Destination");
 
-    // Every node id that the search reads is below the node count. The build and the load
-    // check the destination ids, add_node checks its keys, and no call of the class removes a
-    // node.
-    if (static_cast<int>(query_f_distances.size()) < original_node_count) {
-        query_f_distances.resize(original_node_count, std::numeric_limits<double>::infinity());
-        query_b_distances.resize(original_node_count, std::numeric_limits<double>::infinity());
-        query_f_parents.resize(original_node_count, -1);
-        query_b_parents.resize(original_node_count, -1);
+    // Every node id that the search reads is below nodes_count: the hierarchy is read-only
+    // after construction.
+    if (static_cast<int>(query_f_distances.size()) < nodes_count) {
+        query_f_distances.resize(nodes_count, std::numeric_limits<double>::infinity());
+        query_b_distances.resize(nodes_count, std::numeric_limits<double>::infinity());
+        query_f_parents.resize(nodes_count, -1);
+        query_b_parents.resize(nodes_count, -1);
     }
 
     auto& forward_open_leaves = query_forward_open;
@@ -414,7 +394,7 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
 
             if (current_distance > query_f_distances[current_id]) continue;
 
-            auto relax_forward_edge = [&](int neighbor_id, double weight) {
+            for (const auto& [neighbor_id, weight] : forward_graph_[current_id]) {
                 double new_dist = current_distance + weight;
                 if (new_dist < query_f_distances[neighbor_id]) {
                     if (query_f_distances[neighbor_id] == inf && query_b_distances[neighbor_id] == inf) {
@@ -430,15 +410,6 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
                         forward_open_leaves.push({new_dist, neighbor_id});
                     }
                 }
-            };
-            if (current_id < nodes_count) {
-                for (const auto& [neighbor_id, weight] : forward_graph_[current_id]) {
-                    relax_forward_edge(neighbor_id, weight);
-                }
-            } else {
-                for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
-                    relax_forward_edge(neighbor_id, weight);
-                }
             }
         } else {
             auto [current_distance, current_id] = backward_open_leaves.top();
@@ -446,7 +417,7 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
 
             if (current_distance > query_b_distances[current_id]) continue;
 
-            auto relax_backward_edge = [&](int neighbor_id, double weight) {
+            for (const auto& [neighbor_id, weight] : backward_graph_[current_id]) {
                 double new_dist = current_distance + weight;
                 if (new_dist < query_b_distances[neighbor_id]) {
                     if (query_b_distances[neighbor_id] == inf && query_f_distances[neighbor_id] == inf) {
@@ -461,15 +432,6 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
                     if (new_dist < best_dist) {
                         backward_open_leaves.push({new_dist, neighbor_id});
                     }
-                }
-            };
-            if (current_id < nodes_count) {
-                for (const auto& [neighbor_id, weight] : backward_graph_[current_id]) {
-                    relax_backward_edge(neighbor_id, weight);
-                }
-            } else {
-                for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
-                    relax_backward_edge(neighbor_id, weight);
                 }
             }
         }

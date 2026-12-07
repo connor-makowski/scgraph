@@ -116,6 +116,7 @@ filterwarnings = [
     "ignore:The node addition type .* is deprecated:DeprecationWarning",
     "ignore:`geograph_url` is deprecated:DeprecationWarning",
     "ignore:The parameter `length_only` is deprecated:DeprecationWarning",
+    "ignore:`(Graph|GeoGraph)\\.reduce` is deprecated:DeprecationWarning",
 ]
 
 [tool.uv]
