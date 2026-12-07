@@ -38,7 +38,6 @@ void Graph::load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_des
     this->reset_cache();
 }
 
-// Override reset_cache
 void Graph::reset_cache() {
     GraphReducer::reset_cache();
     ch_graph_ = nullptr;
@@ -103,6 +102,7 @@ GraphResult Graph::run_query_with_reducer(
     bool bidirectional,
     bool uses_caller_graph
 ) {
+    ensure_reduction();
     if (!reduction_) {
         return query_fn(*this, this->graph(), origin_id, destination_id);
     }
@@ -1589,15 +1589,79 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     return res;
 }
 
-std::shared_ptr<CHGraph> Graph::create_contraction_hierarchy(std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) {
-    if (ch_graph_ == nullptr) {
-        ch_graph_ = create_ch_graph(heuristic_fn, settled_limit);
+std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
+    ensure_reduction();
+    const CHHierarchySettings settings = *ch_settings_;
+    try {
+        ch_graph_ = create_ch_graph(settings.heuristic.call, settings.settled_limit);
+    } catch (...) {
+        auto old_settings = std::move(ch_settings_);
+        ch_settings_.reset();
+        ch_graph_ = nullptr;
+        throw;
     }
     return ch_graph_;
 }
 
+std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
+    ensure_reduction();
+    const TNRHierarchySettings settings = *tnr_settings_;
+    try {
+        tnr_graph_ = create_tnr_graph(settings.num_transit_nodes, settings.heuristic.call, settings.settled_limit);
+    } catch (...) {
+        auto old_settings = std::move(tnr_settings_);
+        tnr_settings_.reset();
+        tnr_graph_ = nullptr;
+        throw;
+    }
+    return tnr_graph_;
+}
+
+void Graph::prepare(bool prepare_reduction, bool prepare_hierarchy) {
+    if (prepare_reduction || prepare_hierarchy) {
+        ensure_reduction();
+    }
+    if (prepare_hierarchy) {
+        if (ch_settings_ && ch_graph_ == nullptr) {
+            build_ch_hierarchy();
+        }
+        if (tnr_settings_ && tnr_graph_ == nullptr) {
+            build_tnr_hierarchy();
+        }
+    }
+}
+
+std::shared_ptr<CHGraph> Graph::create_contraction_hierarchy(HeuristicCallback heuristic,
+                                                             int settled_limit,
+                                                             bool lazy) {
+    if (settled_limit < 0) {
+        throw std::invalid_argument("settled_limit must be 0 or more.");
+    }
+    CHHierarchySettings new_settings{std::move(heuristic), settled_limit};
+    if (!ch_settings_ || !ch_settings_->matches(new_settings)) {
+        ch_settings_ = std::move(new_settings);
+        ch_graph_ = nullptr;
+    }
+    if (lazy) {
+        return nullptr;
+    }
+    if (ch_graph_ == nullptr) {
+        return build_ch_hierarchy();
+    }
+    return ch_graph_;
+}
+
+void Graph::remove_contraction_hierarchy() {
+    // Move settings out before destruction so releasing a Python callable cannot
+    // observe a half-cleared Graph during cyclic GC tp_clear.
+    auto old_settings = std::move(ch_settings_);
+    ch_settings_.reset();
+    ch_graph_ = nullptr;
+}
+
 GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
     input_check(origin_id, destination_id);
+    ensure_reduction();
     if (is_same_chain(origin_id, destination_id)) {
         auto res = dijkstra(origin_id, destination_id);
         if (length_only) {
@@ -1606,7 +1670,10 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
         return res;
     }
     if (ch_graph_ == nullptr) {
-        create_contraction_hierarchy();
+        if (!ch_settings_) {
+            ch_settings_ = CHHierarchySettings{};
+        }
+        build_ch_hierarchy();
     }
     auto res = ch_graph_->search(origin_id, destination_id, length_only);
     if (reduction_ && !length_only) {
@@ -1615,19 +1682,45 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
     return res;
 }
 
-std::shared_ptr<TNRGraph> Graph::create_tnr_hierarchy(int num_transit_nodes, std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) {
+std::shared_ptr<TNRGraph> Graph::create_tnr_hierarchy(int num_transit_nodes,
+                                                      HeuristicCallback heuristic,
+                                                      int settled_limit,
+                                                      bool lazy) {
+    if (num_transit_nodes < 0) {
+        throw std::invalid_argument("num_transit_nodes must be 0 or more.");
+    }
+    if (settled_limit < 0) {
+        throw std::invalid_argument("settled_limit must be 0 or more.");
+    }
+    TNRHierarchySettings new_settings{num_transit_nodes, settled_limit, std::move(heuristic)};
+    if (!tnr_settings_ || !tnr_settings_->matches(new_settings)) {
+        tnr_settings_ = std::move(new_settings);
+        tnr_graph_ = nullptr;
+    }
+    if (lazy) {
+        return nullptr;
+    }
     if (tnr_graph_ == nullptr) {
-        tnr_graph_ = create_tnr_graph(num_transit_nodes, heuristic_fn, settled_limit);
+        return build_tnr_hierarchy();
     }
     return tnr_graph_;
 }
 
+void Graph::remove_tnr_hierarchy() {
+    auto old_settings = std::move(tnr_settings_);
+    tnr_settings_.reset();
+    tnr_graph_ = nullptr;
+}
+
 void Graph::set_tnr_graph(std::shared_ptr<TNRGraph> tnr_graph) {
+    auto old_settings = std::move(tnr_settings_);
+    tnr_settings_.reset();
     tnr_graph_ = tnr_graph;
 }
 
 GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
     input_check(origin_id, destination_id);
+    ensure_reduction();
     if (is_same_chain(origin_id, destination_id)) {
         auto res = dijkstra(origin_id, destination_id);
         if (length_only) {
@@ -1636,7 +1729,10 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
         return res;
     }
     if (tnr_graph_ == nullptr) {
-        create_tnr_hierarchy();
+        if (!tnr_settings_) {
+            tnr_settings_ = TNRHierarchySettings{};
+        }
+        build_tnr_hierarchy();
     }
     auto res = tnr_graph_->search(origin_id, destination_id, length_only);
     if (reduction_ && !length_only) {

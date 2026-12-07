@@ -58,7 +58,7 @@ flowchart LR
 * **`GeoGraph`**: A `GeoGraph` holds a `Graph` (attribute `graph_object`) and one point for each node (WGS84 latitude and longitude). It snaps a point to the network with a `OrderedSnapIndex`, computes distances, and handles networks with several node modes. It also holds the class of each edge and the metrics of the network, with one `Graph` for each metric.
 * **`LazyGeoGraph`**: A `LazyGeoGraph` downloads and loads its network at the first query.
 * **`GridGraph`**: A 2D grid with obstacles, with 4 or 8 directions of movement.
-* **`CHGraph` / `TNRGraph`**: Two hierarchies that a `Graph` builds on demand to answer queries faster: Contraction Hierarchies and Transit Node Routing.
+* **`CHGraph` / `TNRGraph`**: Two read-only hierarchies that a `Graph` builds on demand to answer queries faster: Contraction Hierarchies and Transit Node Routing.
 
 ### The C++ Extension and the Pure-Python Code
 
@@ -123,7 +123,7 @@ graph = [
 * **Reverse graph (`inverse_graph`)**: A bidirectional search also explores backward from the destination. It reads `inverse_graph[v] = {u: weight}`. scgraph builds this structure at the first query that needs it.
 * **`graph` and `search_graph`**:
   * `graph` is always the original graph.
-  * `search_graph` is the graph that the algorithms search. After `graph.reduce()`, `search_graph` is the reduced graph, and `graph` does not change.
+  * `search_graph` is the graph that the algorithms search. After `graph.create_reduction()`, `search_graph` is the reduced graph, and `graph` does not change.
   * `inverse_graph` and `search_inverse_graph` follow the same rule.
 
 #### 2. The C++ CSR Arrays
@@ -144,7 +144,7 @@ Weights:         [ 4.5, 7.2,   2.1,   7.2 ]      (length: m = total edges)
 
 * **Reading the edges of a node**: The edges of node `u` are at the positions `node_first_edge_ids_[u]` to `node_first_edge_ids_[u + 1] - 1` of `edge_destination_node_ids_` and `weights_`.
 * **Order of the edges**: Both builds keep the edges of a node in the order of its dictionary, and a search visits them in this order. `graph`, `search_graph` and `get` return them in this order. `GridGraph` writes the edges of a cell in the reverse order of `conn_data`. Of two paths with the same length, the builds can still return different ones in four cases:
-  * a search after `reduce()`, from or to a reduced node;
+  * a search after `create_reduction()`, from or to a reduced node;
   * an origin or a destination given as a dict of several nodes;
   * `contraction_hierarchy` and `tnr`;
   * `bmssp`.
@@ -172,7 +172,9 @@ A `GeoGraph` also holds the class of each edge and the metrics of the network. I
 * `scgraph/metrics.py` holds the record of a metric, and computes its weights.
 * `scgraph/geograph.py` holds the constructor, the properties, the list of the nodes and the validation of nodes.
 * `scgraph/geograph_edges.py` holds the code that reads the edges and their classes.
+* `scgraph/geograph_hierarchies.py` holds the per-metric CH and TNR hierarchy configuration and preparation.
 * `scgraph/geograph_metrics.py` holds the code that creates and reads the metrics.
+* `scgraph/geograph_reduction.py` holds `create_reduction()` and `remove_reduction()`, and manages the shared reduction across metrics.
 * `scgraph/geograph_routing.py` holds the queries, their totals and their legs.
 * `scgraph/geograph_modifiers.py` holds the edits of the network.
 * `scgraph/geograph_io.py` holds the loaders and savers.
@@ -192,7 +194,7 @@ Two docstrings explain this code with an example:
 * **The elevation metrics**: `create_elevation_metrics` creates the metrics `elevation_gain` and `elevation_loss` from elevation tiles. [`scgraph/helpers/elevation_tiles.py`](scgraph/helpers/elevation_tiles.py) reads the tiles and explains how it computes the two values, in pure Python in both builds.
 * **The kernels**: The kernels of the weights have a C++ version (`scgraph/cpp/src/metric_weights.hpp`) and a pure-Python version (`scgraph/helpers/metric_weights.py`).
 * **The default metric**: `default_metric` names the metric of a query that names no metric. It is `length`, until a loader or the caller sets it. For example, `load_from_osmnx_graph` sets it to `travel_time` with `weight_key="travel_time"`, and the `length` of this geograph is still in km.
-  * A query raises a `ValueError` while the geograph does not have its default metric, for example after an edit.
+  * A query raises a `ValueError` while the geograph does not have its default metric, for example after an edit removes a raw default metric.
 * **One `Graph` for each metric**: For `length`, `get_graph_object(metric)` returns `graph_object`. For another metric, it builds a `Graph` from `node_first_edge_ids`, `edge_destination_node_ids` and the weights of the metric, at the first query by this metric.
   * In the C++ build, the graphs of all the metrics share `node_first_edge_ids` and `edge_destination_node_ids`.
   * A search on the graph of a metric returns `{"path", "length"}`, and `length` holds the total of the metric.
@@ -206,9 +208,10 @@ Two docstrings explain this code with an example:
 | The class of an edge of a removed node | Is forgotten: a node added later with the same id has none of these classes | Not needed |
 | The edges (`node_first_edge_ids`, `edge_destination_node_ids`, lengths) | Are read again from `graph_object` at the next read of an edge or of a metric | At this next read |
 | The array of the class ids | Is dropped with the arrays of the edges | When `create_metric` or `save_as_scgraph` needs it |
-| The metrics other than `length` | Are removed, with one `UserWarning` that gives their names | Never: the caller creates them again with `create_metric` |
+| The metrics created by `create_metric()` | Keep their saved definition (`MetricRecipe`). Their weights and metric `Graph` are dropped in O(1) | Lazily at the next read, query, or `prepare()`, in dependency order. Raises `ValueError` if `edge_weights` names a deleted edge |
+| Raw metrics without a definition (loaded from a `.scgraph` file or OSMnx, or created by `create_elevation_metrics()`), plus `weighted_sum_of` and `edge_weight_fn` metrics depending on them | Removed, with one `UserWarning` that gives their names | Never: the caller creates them again with `create_metric` or `create_elevation_metrics` |
 
-An edit method of a `GeoGraph` removes the metrics at the call: `add_coord_node`, `remove_edge` or `merge_with_other_geograph`, for example. An edit made on `graph_object` directly is found later:
+An edit method of a `GeoGraph` invalidates cached weights and removes raw metrics at the call: `add_coord_node`, `remove_edge` (when the edge existed) or `merge_with_other_geograph`, for example. An edit made on `graph_object` directly is found later:
 
 | Change | How scgraph finds it |
 | :--- | :--- |
@@ -238,10 +241,10 @@ An algorithm returns a dictionary:
 Three algorithms of `Graph` prepare a structure once and then answer queries from it:
 
 * **`cached_shortest_path`**: `get_shortest_path_tree(origin_id)` runs Dijkstra from one origin to every node. `get_tree_path` reads one path from that tree. `cached_shortest_path` keeps the tree of each origin, so a second query from the same origin runs no search.
-* **`contraction_hierarchy`**: `create_contraction_hierarchy()` builds a `CHGraph` and stores it on the graph. The preprocessing contracts the nodes in order of importance and adds shortcut edges. A query is a bidirectional Dijkstra search that only goes up in that order.
-* **`tnr`**: `create_tnr_hierarchy()` builds a `TNRGraph`. A `TNRGraph` is a `CHGraph` with a set of transit nodes (the most important nodes) and a table of the distances between them. A long query reads the table instead of searching.
+* **`contraction_hierarchy`**: `create_contraction_hierarchy()` configures and optionally builds a read-only `CHGraph` and stores it on the graph. The preprocessing contracts the nodes in order of importance and adds shortcut edges. A query is a bidirectional Dijkstra search that only goes up in that order.
+* **`tnr`**: `create_tnr_hierarchy()` configures and optionally builds a read-only `TNRGraph`. A `TNRGraph` is a `CHGraph` with a set of transit nodes (the most important nodes) and a table of the distances between them. A long query reads the table instead of searching.
 
-`contraction_hierarchy` and `tnr` build their hierarchy at the first query if it does not exist. A hierarchy can be saved and loaded (`save_as_chjson` / `CHGraph.load_from_chjson`, `save_as_tnrjson` / `TNRGraph.load_from_tnrjson`).
+`CHGraph` and `TNRGraph` are read-only and expose no edit methods. Edits belong on `Graph` or `GeoGraph`, which drop built hierarchies in O(1) while keeping their declared settings (`CHHierarchySettings` / `TNRHierarchySettings`). Passing `lazy=True` records settings without building; `remove_contraction_hierarchy()` and `remove_tnr_hierarchy()` drop the hierarchy and forget its settings. `GeoGraph` exposes the same four methods with a `metric` keyword argument, keeping per-metric settings alive across edits, `reset_cache()`, and reduction rebuilds. `contraction_hierarchy` and `tnr` build their hierarchy at the first query if it does not exist. A hierarchy can be saved and loaded (`save_as_chjson` / `CHGraph.load_from_chjson`, `save_as_tnrjson` / `TNRGraph.load_from_tnrjson`).
 
 ---
 
@@ -290,7 +293,7 @@ Example: the metric `hours` gives 1 / 30 hour to 1 km of an off-graph leg. The w
 If the straight line from origin to destination is not longer than the shortest connection of either point to the network, `scgraph` returns the straight line and runs no search. Both lengths include `node_addition_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
 
 The selected algorithm (default: `bidirectional_buckets`) runs from the origin candidates to the destination candidates:
-* The search runs on the graph of the metric of the query: `get_graph_object(metric)`. It reads the `search_graph` of this graph: the reduced graph if `reduce()` was called, the original graph otherwise.
+* The search runs on the graph of the metric of the query: `get_graph_object(metric)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.
 * No search takes a closed edge. When every route needs one, the search raises `PathNotFoundError`.
 * `a_star` uses a distance to the destination as a lower bound. The argument `heuristic_fn` is the function that gives this distance:
   * With `heuristic_fn=geograph.haversine`, the bound is the great-circle distance. The search computes it from the coordinates in radians, which the `GeoGraph` keeps.
@@ -329,7 +332,7 @@ flowchart TD
         C --> D["Binary .scgraph Network File"]
     end
     subgraph QueryTime["Interactive Routing (Dynamic Reduction)"]
-        E["Loaded GeoGraph / Graph"] --> F["Graph.reduce() / GraphReducer"]
+        E["Loaded GeoGraph / Graph"] --> F["Graph.create_reduction() / GraphReducer"]
         F --> G["Dual-Sided Boundary Connections & O(1) Chain Lookups"]
         G --> H["@Graph.algorithm / run_with_reduced"]
     end
@@ -351,7 +354,7 @@ The code, the tests and the documents use these words for a reduction, each with
 | Reduction level, first level, next level | One full pass of marking and building a reduction. A two-level rule builds a first level on the graph, then a next level on the kept nodes of the first level |
 | Cluster (in `"star_cluster"`) | A chain of first-level kept nodes reduced at the next level |
 
-`graph.reduce(iterations=-1, *, reduction_rule="star_mesh", max_node_count_of_chain=256)` reduces a `Graph` in memory:
+`graph.create_reduction(iterations=-1, *, reduction_rule="star_mesh", max_node_count_of_chain=256, lazy=False)` reduces a `Graph` in memory (the older `reduce()` is a deprecated alias; `remove_reduction()` disables the reduction):
 
 1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. `scgraph/helpers/reduction_rules.py` (and `scgraph/cpp/src/reduction_rules.hpp`) defines every reduction rule and its node tests, with examples. Each reduction rule gives one test of one node or more. The passes run the first test in two stages (stage 1 in windows on several threads in C++, stage 2 over all nodes), then run each later test over all unmarked nodes on one thread (`scgraph/helpers/node_marking.py`).
 
@@ -372,8 +375,8 @@ The code, the tests and the documents use these words for a reduction, each with
 
    The result is a reduction. A reduction is one object that holds these edges in arrays. The graph reads it for its searches. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them.
 
-   A reduction can omit its routes to the boundary. They are most of its edges, so the reduction then uses less memory. A query finds the routes that it needs with a search in the chain (`scgraph/cpp/src/searches_in_chain.hpp`). With the C++ extension, `reduce()` builds such a reduction when the graph is large and `max_node_count_of_chain` is 256 or less.
-4. **Add a next level (`"star_cluster"` only)**: Steps 1 to 3 are the first level. The graph of the next level holds the kept nodes of the first level, with the edges of the reduced graph between them, and empty rows for first-level reduced nodes so node ids do not change. `reduce()` reduces this graph in the same way, with tests that accept extra edges: `has_no_more_extra_edges_than` with a bound that doubles from 1 to 1,024, then `has_neighbor`. A graph gets a next level only when it has more kept nodes than one chain can contain. The docstring of `scgraph/graph_reducer.py` explains the next level, with an example (*THE NEXT LEVEL*).
+   A reduction can omit its routes to the boundary. They are most of its edges, so the reduction then uses less memory. A query finds the routes that it needs with a search in the chain (`scgraph/cpp/src/searches_in_chain.hpp`). With the C++ extension, `create_reduction()` builds such a reduction when the graph is large and `max_node_count_of_chain` is 256 or less.
+4. **Add a next level (`"star_cluster"` only)**: Steps 1 to 3 are the first level. The graph of the next level holds the kept nodes of the first level, with the edges of the reduced graph between them, and empty rows for first-level reduced nodes so node ids do not change. `create_reduction()` reduces this graph in the same way, with tests that accept extra edges: `has_no_more_extra_edges_than` with a bound that doubles from 1 to 1,024, then `has_neighbor`. A graph gets a next level only when it has more kept nodes than one chain can contain. The docstring of `scgraph/graph_reducer.py` explains the next level, with an example (*THE NEXT LEVEL*).
 5. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph (or on the graph of the next level when the graph has one).
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.
@@ -384,9 +387,9 @@ The code, the tests and the documents use these words for a reduction, each with
 
 `iterations=-1`, the default, repeats the passes until a pass marks no new node. `iterations=1` runs one pass.
 
-The kernel builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric, and two nodes keep every route that no other route dominates: a route dominates another one when its weight is not above the other's in any metric. `Graph.reduce` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed: an edit of a graph drops the reduction that the graph reads.
+The kernel builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric, and two nodes keep every route that no other route dominates: a route dominates another one when its weight is not above the other's in any metric. `Graph.create_reduction` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed: an edit of a graph drops the built reduction while keeping its `ReductionSettings`, and the next search or `prepare()` rebuilds it lazily.
 
-Every loader of `GeoGraph` calls `GeoGraph.reduce` at the end of its load, unless it gets `reduce_iterations=0`. Every loader calls it with `lazy=True`: it records the reduction rule and the iterations, and builds nothing. The first query that needs the reduction builds one reduction for every metric of the geograph (section 2, *Classes and Metrics*). So a user who creates metrics after the load pays one build. The reduction rule runs once, because every reduction rule reads the edges and not the weights. The kernel then runs once, with the weights of `length` and of each metric that is not a plain sum. A plain sum is a metric that `create_metric` made with `weighted_sum_of` and without `edge_weights`, while each metric that it names keeps its weights. `graph_object` and the graph of each metric read this reduction with the weights of their metric. The graph of a plain sum reads the same arrays, with one array of weights for each reduced graph: the same sum of the weights of the metrics that it names. Called without `lazy=True`, `reduce()` builds the reduction at the call.
+Every loader of `GeoGraph` calls `GeoGraph.create_reduction` at the end of its load, unless it gets `reduce_iterations=0`. Every loader calls it with `lazy=True`: it records the reduction rule and the iterations, and builds nothing. The first query or `prepare()` that needs the reduction builds one reduction for every metric of the geograph (section 2, *Classes and Metrics*). So a user who creates metrics after the load pays one build. The reduction rule runs once, because every reduction rule reads the edges and not the weights. The kernel then runs once, with the weights of `length` and of each metric that is not a plain sum. A plain sum is a metric that `create_metric` made with `weighted_sum_of` and without `edge_weights`, while each metric that it names keeps its weights. `graph_object` and the graph of each metric read this reduction with the weights of their metric. The graph of a plain sum reads the same arrays, with one array of weights for each reduced graph: the same sum of the weights of the metrics that it names. Called without `lazy=True`, `create_reduction()` builds the reduction at the call.
 
 With the C++ extension, the star-mesh rule and the build of its reduction run on several threads. `scgraph/cpp/src/tasks_on_threads.hpp` explains how many threads a kernel uses, and why its result does not depend on their count.
 
@@ -443,53 +446,57 @@ def my_search(graph, origin_id, destination_id, **kwargs):
 
 ```mermaid
 flowchart TD
-    subgraph RAM["In-Memory Caches of a Graph"]
+    subgraph RAM["In-Memory Caches of a Graph (settings kept)"]
         T["Shortest Path Trees<br/>cached_shortest_path"]
-        R["Reduced Graph<br/>reduced_graph / reduced_inverse_graph"]
-        H["Hierarchical Indices<br/>CHGraph / TNRGraph"]
+        R["Built Reduction<br/>reduced_graph / reduced_inverse_graph"]
+        H["Built Hierarchies<br/>CHGraph / TNRGraph"]
     end
-    subgraph GEO["In-Memory Caches of a GeoGraph"]
-        S["OrderedSnapIndex of all nodes, one OrderedSnapIndex per node mode,<br/>Radian Coordinates"]
-        W["The class id of each edge,<br/>one Graph for each metric"]
+    subgraph GEO["In-Memory Caches of a GeoGraph (settings and raw data kept)"]
+        S["OrderedSnapIndex of all nodes and per node mode,<br/>Radian Coordinates"]
+        W["Edge arrays, class ids, recomputable metric weights,<br/>shared reduction, one Graph per metric"]
     end
     subgraph Triggers["Invalidation Triggers"]
-        M["Graph Modifications<br/>add_node, add_edge, remove_node, remove_edge"]
-        C["Manual Reset<br/>graph.reset_cache()"]
+        M["Graph Edits<br/>add_node, add_edge, remove_node, remove_edge"]
+        CG["graph.reset_cache()"]
+        CGEO["geograph.reset_cache()"]
     end
-    N["Node Modifications<br/>add_coord_node, remove_node, merge"]
-    M --> C
-    C --> RAM
+    N["Node Edits<br/>add_coord_node, remove_node, merge"]
+    M --> CG
+    CG --> RAM
+    CGEO --> CG
+    CGEO --> GEO
     M --> W
     N --> S
 ```
 
 ### Caches in Memory
 
-**Of a `Graph`.** `reset_cache()` empties the caches below. `add_node`, `remove_node`, `add_edge` and `remove_edge` call it:
+**Of a `Graph`.** `reset_cache()` clears the built caches below while keeping configured settings (`ReductionSettings`, `CHHierarchySettings`, `TNRHierarchySettings`). `add_node`, `remove_node`, `add_edge` and `remove_edge` call it:
 * the shortest path trees of `cached_shortest_path`;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 
-An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again.
+An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again. Call `graph.prepare(targets=None)` to build missing configured structures upfront (`targets` from `{"reduction", "hierarchy"}`). Preparing `"hierarchy"` prepares `"reduction"` first.
 
 **Of a thread, in the C++ build.** Each thread keeps the rings of `dijkstra_buckets` and `bidirectional_buckets` after a query. A ring is the list of buckets that a search reuses in turn, with up to 65,537 buckets, so that the next bucket search does not allocate them again. They are freed when the thread ends.
 
-**Of a `GeoGraph`.** A `GeoGraph` keeps what it builds from its nodes and from its edges:
+**Of a `GeoGraph`.** A `GeoGraph` caches what it builds from its nodes and edges, listed in the table below. `geograph.reset_cache()` clears `graph_object` caches and every built cache below. It keeps configured settings (reduction settings, metric definitions, and per-metric hierarchy settings) and raw input data (raw metrics and loaded elevation arrays). Call `geograph.prepare(targets=None)` to build missing configured structures upfront (`targets` from `{"metrics", "reduction", "hierarchy", "snap_index"}`, in order `metrics -> reduction -> hierarchy`):
 
 | Cache | Built | Dropped |
 | :--- | :--- | :--- |
-| The snapping index of every node (`snap_index`), and the coordinates in radians | At the load of a network file, or at the first snap | When the nodes change: `add_coord_node`, `remove_node`, `remove_coord_node`, `merge_with_other_geograph` |
+| The snapping index of every node (`snap_index`), and the coordinates in radians | At the load of a network file, at `prepare(["snap_index"])`, or at the first snap | When the nodes change (`add_coord_node`, `remove_node`, `remove_coord_node`, `merge_with_other_geograph`), or at `reset_cache()` |
 | One snapping index for each node mode | At the first query that snaps to this node mode | With `snap_index` |
-| The edges (`node_first_edge_ids`, `edge_destination_node_ids`, lengths) | At the first read of an edge or of a metric | At the first read after an edit of `graph_object` (section 2, *Classes and Metrics*) |
-| The id of the class of each edge, by edge id | At the load of a network file with classes. After an edit, at the first call that needs the array: `create_metric` from weights per km, or `save_as_scgraph` | With the edges |
-| The ratio `min_weight_per_length_unit` of a metric: the smallest weight of one unit of length | At the first A* search by this metric | With the record of the metric |
+| The edges (`node_first_edge_ids`, `edge_destination_node_ids`, lengths) | At the first read of an edge or of a metric | At an edit of the geograph, at the first read after an edit of `graph_object`, or at `reset_cache()` |
+| The id of the class of each edge, by edge id | At the load of a network file with classes, or at the first call that needs the array (`create_metric` from weights per km, `save_as_scgraph`) | With the edges |
+| The computed weights of a metric created by `create_metric()` | At `create_metric(..., lazy=False)`, at `prepare(["metrics"])`, or at the next read | At an edit of the network or at `reset_cache()`. Its saved definition (`MetricRecipe`) stays so it recomputes lazily |
+| The ratio `min_weight_per_length_unit` of a metric: the smallest weight of one unit of length | At the first A* search by this metric | At an edit, at `reset_cache()`, or with the record of the metric |
 | The record of `length` | At the first read of `length` | When `graph_object` or `geograph_units` changes |
-| `graph`, the original graph (`_graph`) | At the first read of `graph` | By an assignment to `graph`. An edit of `graph_object` does not drop it |
+| `graph`, the original graph (`_graph`) | At the first read of `graph` | By an edit of the geograph, at `reset_cache()`, or by an assignment to `graph`. A direct edit of `graph_object` does not drop it |
 | `geokdtree` (`_geokdtree`) | At the first read of `geokdtree` | With `snap_index`, when its setter gets `None` |
-| The `Graph` of each metric other than `length`, with its trees and its hierarchies | At the first query by this metric | With its metric: at an edit of the network, at `remove_metric`, and when `create_metric` makes this metric again. Also when the reduction of the geograph is dropped or built again |
+| The `Graph` of each metric other than `length`, with its trees and its hierarchies | At the first query by this metric, at `prepare(["reduction"])` when a reduction is active, or at `prepare(["hierarchy"])` when a hierarchy is configured for that metric | At an edit of the network, at `reset_cache()`, at `remove_metric`, when `create_metric` replaces the metric, or when the shared reduction changes. Per-metric hierarchy settings stay alive across rebuilds until `remove_*_hierarchy()` or `remove_metric()` |
 | The graph of the kept nodes of the reduction (`_kept_node_graph`), which `get_pareto_paths` reads | At the first `get_pareto_paths` on a reduced geograph | With the reduction of the geograph (`_drop_reduction`) |
-| The reduction of the geograph (`_reduction`), which `graph_object` and the graph of each metric read (section 4) | At `reduce()`, or at the first query after `reduce(lazy=True)`, which every loader calls by default. Again at the first query after a change of the metrics other than plain sums, after an edit, or after `graph_object.reduce()` | When `graph_object` reads no reduction: after an edit, or after `graph_object.reset_cache()`. Also at `reduce()` with other arguments. A new build replaces it. The graphs of the metrics that read it are dropped, and the caches of `graph_object` are emptied (`reset_cache()`), so that it leaves the memory |
+| The reduction of the geograph (`_reduction`), which `graph_object` and the graph of each metric read (section 4) | At `create_reduction()`, at `prepare(["reduction"])`, or at the first query after `create_reduction(lazy=True)`, which every loader calls by default. Again at the first query or `prepare()` after a change of the metrics other than plain sums, after an edit, or after `reset_cache()` | At an edit, at `reset_cache()`, at `graph_object.reset_cache()`, at `remove_reduction()`, or at `create_reduction()` with other settings. A new build replaces it and drops the metric graphs so it leaves memory |
 
 **Of the validation cases.** `_read_all_cases`, in `step4_validation_cases/validation.py`, reads the files `cases/*.csv` once in a process and keeps their cases.
 

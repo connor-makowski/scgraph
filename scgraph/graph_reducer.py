@@ -2,7 +2,7 @@
 
 WHAT IT ANSWERS
 
-`reduce()` builds a smaller graph that gives the same shortest lengths. A reduction rule
+`create_reduction()` builds a smaller graph that gives the same shortest lengths. A reduction rule
 marks the nodes to hide. Each reduction rule gives one or more tests of one node.
 `scgraph/helpers/reduction_rules.py` holds the tests:
 
@@ -17,11 +17,11 @@ marks the nodes to hide. Each reduction rule gives one or more tests of one node
 nodes with the tests of the reduction rule.
 
 This module holds what comes after the marks: the reduction that a graph reads, and
-the queries. After `reduce()`, the decorator `algorithm` answers each query on the
+the queries. After `create_reduction()`, the decorator `algorithm` answers each query on the
 reduced graph and returns the path in the original graph.
 
 Example, used in every part: this graph has six nodes, with edges both ways. It is
-reduced with `reduce(reduction_rule="pass_through")`.
+reduced with `create_reduction(reduction_rule="pass_through")`.
     0-4: 2, 4-5: 3, 5-1: 4, 0-2: 6, 0-3: 6, 1-2: 6, 1-3: 6, 2-3: 6
 The reduction rule marks nodes 4 and 5, which have two neighbors each. Nodes 0 to 3
 have three neighbors each, so they stay.
@@ -38,7 +38,7 @@ holds two reduced graphs with a row for each node, kept or reduced. An edge of t
 of node a in the first one stands for one route from a to a kept node b whose inner
 nodes are all reduced: its hidden nodes. An edge of the row of node b in the second one
 stands for such a route from a kept node a to b. An edge has one weight for each metric
-of the reduction. The reduction of `reduce()` has one metric: the weights of the graph.
+of the reduction. The reduction of `create_reduction()` has one metric: the weights of the graph.
 
 A reduction can serve several graphs, one for each metric: `_reduce_with(reduction,
 metric_id)` makes a graph read a reduction with the weights of one metric. A row can
@@ -157,7 +157,7 @@ How the data is stored. The graph of the next level is a `Graph`, kept in
 node, and the row of a reduced node of the first level is empty. Keeping the same node
 ids lets searches, A* heuristics and path expansion work across levels without
 renumbering nodes. This graph reads its own reduction, as any graph does after
-`reduce()`. The attributes of release 3.6, such as `reduced_graph` and `is_reduced`,
+`create_reduction()`. The attributes of release 3.6, such as `reduced_graph` and `is_reduced`,
 describe the first level.
 
 A graph gets a next level when it has more kept nodes than one chain can contain. With
@@ -170,7 +170,7 @@ next level gets no next level.
 
 Example: a grid has 4 rows of 4 nodes, with the ids 0 to 3 in the first row and 12 to 15
 in the last. An edge of weight 1 joins each node to each of its neighbors, both ways.
-`reduce(reduction_rule="star_cluster", max_node_count_of_chain=2)` keeps 8 nodes at the
+`create_reduction(reduction_rule="star_cluster", max_node_count_of_chain=2)` keeps 8 nodes at the
 first level: 2, 4, 5, 7, 9, 10, 13 and 15. One chain of 2 nodes cannot contain them, so
 the grid gets a next level. In the graph of the next level, the row of node 4 is
 `{2: 3, 5: 1, 9: 2, 13: 3}`, and the row of node 0 is empty. At the next level, node 2
@@ -212,8 +212,10 @@ from itertools import islice
 from operator import sub
 from typing import TYPE_CHECKING
 
+from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
 from scgraph.graph_utils import (
+    ReductionSettings,
     check_node_input,
     normalize_node_input,
     _last_search_in_thread,
@@ -249,16 +251,19 @@ def algorithm(
 
     - Decorator and registration helper for graph shortest path algorithms.
     - Transparently enables graph reduction support (same-chain handling, boundary entry solving, path expansion).
-    - A decorated algorithm reads `self.search_graph` (and `self.search_inverse_graph` if bidirectional): the reduced graph after `reduce()`, else the original graph.
+    - A decorated algorithm reads `self.search_graph` (and `self.search_inverse_graph` if bidirectional): the reduced graph after `create_reduction()`, else the original graph.
     - Can be used as a method decorator `@Graph.algorithm` or `@Graph.algorithm(bidirectional=True)`.
     - Can register external algorithms onto Graph via `@Graph.algorithm(name="custom_algo")`.
     - Reads the origin and the destination from the parameters `origin_id` and `destination_id`, or from the first two positions. Other names skip the handling of the reduced graph.
-    - After `reduce(reduction_rule="star_cluster")`, a decorated algorithm can get another `Graph` as `self`: the graph of the next level of the reduction. An algorithm that reads data owned by the caller's graph, such as cached trees or a custom attribute, sets `uses_caller_graph=True`. It then always receives the caller's graph as `self` and searches the first reduction level.
+    - After `create_reduction(reduction_rule="star_cluster")`, a decorated algorithm can get another `Graph` as `self`: the graph of the next level of the reduction. An algorithm that reads data owned by the caller's graph, such as cached trees or a custom attribute, sets `uses_caller_graph=True`. It then always receives the caller's graph as `self` and searches the first reduction level.
     """
 
     def decorator(fn):
         @wraps(fn)
         def wrapper(self, *args, **kwargs):
+            ensure_reduction = getattr(self, "_ensure_reduction", None)
+            if ensure_reduction is not None:
+                ensure_reduction()
             if getattr(self, "reduced_graph", None) is None:
                 return fn(self, *args, **kwargs)
             return GraphReducer.run_with_reduced(
@@ -357,9 +362,23 @@ def _without_gc(fn):
 
 
 class GraphReducer:
+    # Saved settings of `create_reduction`, kept across edits and `reset_cache()`.
+    # None when no reduction is configured, or after `remove_reduction()`.
+    _reduction_settings: ReductionSettings | None = None
+
+    @property
+    def _has_reduction_settings(self) -> bool:
+        """Whether `create_reduction()` configured a reduction on this graph."""
+        return self._reduction_settings is not None
+
+    def _clear_reduction_settings(self) -> None:
+        """Forget saved reduction settings without touching the built reduction.
+        `GeoGraph` calls this when it owns the reduction of `graph_object`."""
+        self._reduction_settings = None
+
     def _drop_reduction(self) -> None:
-        """Forget the reduction that the graph reads, and what the graph built
-        from it. `reset_cache` calls this method."""
+        """Forget the built reduction and what the graph built from it.
+        `reset_cache` calls this method and keeps `_reduction_settings`."""
         self._reduction = None
         self._reduced_edge_arrays = None
         self._reduced_inverse_edge_arrays = None
@@ -488,25 +507,56 @@ class GraphReducer:
         )
 
     @_without_gc
-    def reduce(
+    def _ensure_reduction(self) -> None:
+        """Build the configured reduction if it is missing.
+
+        A search or `prepare()` calls this method. If the build fails, the
+        graph forgets its reduction settings and stays unreduced.
+        """
+        if self._reduction is not None or self._reduction_settings is None:
+            return
+        settings = self._reduction_settings
+        try:
+            node_is_reduced = self._mark_reduced_nodes(
+                settings.iterations,
+                settings.reduction_rule,
+                settings.max_node_count_of_chain,
+            )
+            self._reduce_with(
+                self._build_reduction_from_marks(node_is_reduced), 0
+            )
+            self._add_next_level_if_needed(
+                settings.iterations,
+                settings.reduction_rule,
+                settings.max_node_count_of_chain,
+            )
+        except Exception:
+            self._reduction_settings = None
+            self.reset_cache()
+            raise
+
+    @_without_gc
+    def create_reduction(
         self,
         iterations: int = -1,
         *,
         reduction_rule: str = "star_mesh",
         max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+        lazy: bool = False,
     ) -> None:
         """
         Function:
 
-        - Reduce the graph: hide the nodes that `reduction_rule` marks, and join the nodes left by the shortest routes through the reduced nodes.
+        - Configure and optionally build a reduction of this graph: hide the nodes that `reduction_rule` marks, and join the nodes left by the shortest routes through the reduced nodes.
         - Supports iterative reduction passes.
-        - Sets self.reduced_graph, self.reduced_graph_connections, self.reduced_inverse_graph,
-          self.reduced_inverse_graph_connections, self.reduced_node_chain_ids, and self.is_reduced.
-        - With the C++ extension, a weight can be negative. `bellman_ford` and `dijkstra_negative` then return a shortest path, as before `reduce()`.
-        - In pure Python, the weights must not be negative. With a negative weight, a search after `reduce()` can raise an error or return a wrong length.
-        - `reduce()` raises `NegativeCycleError` when one of its searches meets a cycle of negative length, in both builds. The nodes of such a cycle are all hidden, or all hidden but one.
-        - `reduce()` does not look for every cycle of negative length. A cycle through two kept nodes or more stays in the reduced graph, and `bellman_ford` raises `NegativeCycleError` on it, as before `reduce()`.
-        - The other searches need weights that are not negative, with or without `reduce()`.
+        - Keeps these reduction settings across edits and `reset_cache()`. After an edit, the next search or `prepare()` builds the reduction again. Call `remove_reduction()` to disable the reduction.
+        - Calling `create_reduction()` again with the same settings keeps an existing reduction.
+        - Sets `self.reduced_graph`, `self.reduced_graph_connections`, `self.reduced_inverse_graph`, `self.reduced_inverse_graph_connections`, `self.reduced_node_chain_ids`, and `self.is_reduced` once built.
+        - With the C++ extension, a weight can be negative. `bellman_ford` and `dijkstra_negative` then return a shortest path, as before `create_reduction()`.
+        - In pure Python, the weights must not be negative. With a negative weight, a search after `create_reduction()` can raise an error or return a wrong length.
+        - `create_reduction()` raises `NegativeCycleError` when one of its searches meets a cycle of negative length, in both builds. The nodes of such a cycle are all hidden, or all hidden but one. A failed build leaves the graph unreduced and clears its reduction settings.
+        - `create_reduction()` does not look for every cycle of negative length. A cycle through two kept nodes or more stays in the reduced graph, and `bellman_ford` raises `NegativeCycleError` on it, as before `create_reduction()`.
+        - The other searches need weights that are not negative, with or without `create_reduction()`.
         - With the C++ extension, the reduction of a large graph holds no routes to the boundary when `max_node_count_of_chain` is 256 or less. The explanation at the top of this module describes this form. The first read of `reduced_graph`, `reduced_inverse_graph` or of their connections then builds a second reduction with routes to the boundary, and the graph keeps it until `reset_cache()`.
 
         Optional Arguments:
@@ -514,7 +564,7 @@ class GraphReducer:
         - `iterations`:
             - Type: int
             - What: Number of reduction iterations to perform.
-              - `0`: No reduction is done.
+              - `0`: Remove the reduction, as `remove_reduction()` does.
               - `-1`: Reduce iteratively until convergence (no new nodes can be reduced).
               - `> 0`: Reduce iteratively up to the minimum of convergence and the specified count.
               - The passes run in two stages, and `iterations` counts the passes of each stage. With the C++ extension, the first stage runs on one thread for each processor, and the environment variable `SCGRAPH_MAX_THREADS` limits their count.
@@ -524,14 +574,18 @@ class GraphReducer:
             - Type: str
             - What: The reduction rule that marks the nodes to hide. Route lengths are the same with every reduction rule, up to rounding in their last digits.
               - `"star_mesh"`: Hide a node when the new edges that it needs are not more than its own edges. An edge that already joins two neighbors is not counted, so this rule usually hides more nodes than `"star_triangle"`.
-              - `"star_triangle"`: Hide a node when the edges that join its neighbors are not more than its own edges. On a two-way network, it hides a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. It hides more nodes than `"pass_through"`. On a small network, on one or two processors and in pure Python, its `reduce()` takes less time than with `"star_mesh"`. Each search then visits more nodes.
+              - `"star_triangle"`: Hide a node when the edges that join its neighbors are not more than its own edges. On a two-way network, it hides a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. It hides more nodes than `"pass_through"`. On a small network, on one or two processors and in pure Python, its `create_reduction()` takes less time than with `"star_mesh"`. Each search then visits more nodes.
               - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It hides the pass-through nodes of release 3.6 in another order, so the hidden nodes can differ.
-              - `"star_cluster"`: Reduce in two levels. The first level reduces the graph as `"star_mesh"` does. The next level then reduces the kept nodes once more, with tests that accept more new edges. Each search then visits fewer nodes, and `reduce()` takes more time. A graph gets its next level only when it has more kept nodes than `max_node_count_of_chain`. The attributes that `reduce()` sets describe the first level. `cached_shortest_path`, `contraction_hierarchy` and `tnr` search the first level.
+              - `"star_cluster"`: Reduce in two levels. The first level reduces the graph as `"star_mesh"` does. The next level then reduces the kept nodes once more, with tests that accept more new edges. Each search then visits fewer nodes, and `create_reduction()` takes more time. A graph gets its next level only when it has more kept nodes than `max_node_count_of_chain`. The attributes that `create_reduction()` sets describe the first level. `cached_shortest_path`, `contraction_hierarchy` and `tnr` search the first level.
             - Default: "star_mesh"
         - `max_node_count_of_chain`:
             - Type: int | None
-            - What: The largest node count of a chain, a group of hidden nodes joined by edges. Each reduction rule keeps a node that would make a longer chain. A larger limit hides more nodes, so each search visits fewer nodes. It also makes `reduce()` take more time, because `reduce()` searches each chain once from each of its boundary nodes. `None` sets no limit. `"star_cluster"` needs a limit.
+            - What: The largest node count of a chain, a group of hidden nodes joined by edges. Each reduction rule keeps a node that would make a longer chain. A larger limit hides more nodes, so each search visits fewer nodes. It also makes `create_reduction()` take more time, because `create_reduction()` searches each chain once from each of its boundary nodes. `None` sets no limit. `"star_cluster"` needs a limit.
             - Default: 256
+        - `lazy`:
+            - Type: bool
+            - What: If True, record the settings and defer building the reduction until `prepare()` or the next search. If False, build it now.
+            - Default: False
 
         Returns:
 
@@ -539,24 +593,66 @@ class GraphReducer:
 
         Raises:
 
-        - `TypeError`: `iterations` is not an integer, `reduction_rule` is not a string, or `max_node_count_of_chain` is not an integer or None
+        - `TypeError`: `iterations` is not an integer, `reduction_rule` is not a string, `max_node_count_of_chain` is not an integer or None, or `lazy` is not a bool
         - `ValueError`: `iterations` is below -1, `reduction_rule` is not one of the reduction rules, `max_node_count_of_chain` is below 1, or it is None with `"star_cluster"`. With the C++ extension, `SCGRAPH_MAX_THREADS` is not a whole number of 1 or more
-        - `NegativeCycleError`: A search of `reduce()` met a cycle of negative length
+        - `NegativeCycleError`: A search of `create_reduction()` met a cycle of negative length (when `lazy=False`)
         """
-        # The arguments are checked before the graph drops its reduction.
+        # Validate arguments before changing any state on the graph.
+        if not isinstance(lazy, bool):
+            raise TypeError("lazy must be a bool.")
         find_reduction_rule(iterations, reduction_rule, max_node_count_of_chain)
-        self.reset_cache()
         if iterations == 0:
+            self.remove_reduction()
             return
-        # The reduction rule marks the nodes. The kernel then builds the
-        # reduction for the weights of the graph as its one metric, and the
-        # graph reads it.
-        node_is_reduced = self._mark_reduced_nodes(
-            iterations, reduction_rule, max_node_count_of_chain
+        new_settings = ReductionSettings(
+            iterations=iterations,
+            reduction_rule=reduction_rule,
+            max_node_count_of_chain=max_node_count_of_chain,
         )
-        self._reduce_with(self._build_reduction_from_marks(node_is_reduced), 0)
-        self._add_next_level_if_needed(
-            iterations, reduction_rule, max_node_count_of_chain
+        if self._reduction_settings != new_settings:
+            self._reduction_settings = new_settings
+            self.reset_cache()
+        if not lazy:
+            self._ensure_reduction()
+
+    def remove_reduction(self) -> None:
+        """
+        Function:
+
+        - Disable the reduction of this graph and clear its reduced data.
+        - Later searches run on the original graph until `create_reduction()` is called again.
+        - Cached trees and hierarchies built on the removed reduction are cleared; saved hierarchy settings stay intact.
+        """
+        had_reduction = self._reduction is not None
+        self._reduction_settings = None
+        if had_reduction:
+            self.reset_cache()
+
+    def reduce(
+        self,
+        iterations: int = -1,
+        *,
+        reduction_rule: str = "star_mesh",
+        max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+        lazy: bool = False,
+    ) -> None:
+        """
+        Function:
+
+        - Deprecated alias for `create_reduction()` and `remove_reduction()`.
+        - Release 5.0 removes this method. Call `create_reduction()` to reduce a graph, or `remove_reduction()` in place of `reduce(iterations=0)`.
+        """
+        replacement = (
+            "Call `remove_reduction()` instead. Release 5.0 removes `reduce`."
+            if iterations == 0
+            else "Call `create_reduction()` instead. Release 5.0 removes `reduce`."
+        )
+        warn_deprecated("`Graph.reduce`", instead=replacement)
+        self.create_reduction(
+            iterations,
+            reduction_rule=reduction_rule,
+            max_node_count_of_chain=max_node_count_of_chain,
+            lazy=lazy,
         )
 
     @_without_gc
@@ -569,8 +665,8 @@ class GraphReducer:
         """
         Add the next level of a reduction rule when the rule has one and the
         graph has more kept nodes than one chain can contain (THE NEXT LEVEL,
-        at the top of this module). Otherwise do nothing. `reduce()` and
-        `GeoGraph` call this method.
+        at the top of this module). Otherwise do nothing. `create_reduction()`
+        and `GeoGraph` call this method.
 
         An error leaves the graph not reduced, as an error of the first level
         does.

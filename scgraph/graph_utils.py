@@ -10,6 +10,8 @@ into a dict of node ids and distances. `check_node_id`, `check_number` and
 
 import threading
 from array import array
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Literal
 import math
 import numbers
@@ -17,6 +19,86 @@ import operator
 
 from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NegativeCycleError
+from scgraph.helpers.node_counts_of_chains import (
+    DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+)
+
+# Valid target names for `Graph.prepare(targets=...)` and `GeoGraph.prepare(targets=...)`.
+GRAPH_PREPARE_TARGETS = frozenset({"reduction", "hierarchy"})
+GEOGRAPH_PREPARE_TARGETS = frozenset(
+    {"metrics", "reduction", "hierarchy", "snap_index"}
+)
+
+
+@dataclass(frozen=True)
+class ReductionSettings:
+    """Saved arguments of `create_reduction`, kept across edits and `reset_cache()`."""
+
+    iterations: int = -1
+    reduction_rule: str = "star_mesh"
+    max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN
+
+
+@dataclass(frozen=True)
+class CHHierarchySettings:
+    """Saved arguments of `create_contraction_hierarchy`, kept across edits and `reset_cache()`."""
+
+    heuristic_fn: Callable | None = None
+    settled_limit: int = 50
+
+
+@dataclass(frozen=True)
+class TNRHierarchySettings:
+    """Saved arguments of `create_tnr_hierarchy`, kept across edits and `reset_cache()`."""
+
+    num_transit_nodes: int = 100
+    settled_limit: int = 50
+    heuristic_fn: Callable | None = None
+
+
+def parse_prepare_targets(
+    targets: Iterable[str] | None,
+    allowed_targets: frozenset[str],
+) -> frozenset[str]:
+    """Validate and normalize the `targets` argument of `prepare()`.
+
+    Args:
+        targets: Target names to prepare, or None to prepare all allowed targets.
+        allowed_targets: Target names supported by the caller.
+
+    Returns:
+        A frozenset of validated target names.
+
+    Raises:
+        TypeError: `targets` is a string, bytes, not iterable, or holds an item
+            that is not a string.
+        ValueError: `targets` holds a name outside `allowed_targets`.
+    """
+    if targets is None:
+        return allowed_targets
+    if isinstance(targets, (str, bytes, bytearray)):
+        raise TypeError(
+            "targets must be an iterable of target names, not a string or bytes"
+        )
+    try:
+        requested_targets = list(targets)
+    except TypeError:
+        raise TypeError(
+            "targets must be an iterable of target names or None, "
+            f"not {targets!r}"
+        ) from None
+    parsed = set()
+    for target in requested_targets:
+        if not isinstance(target, str):
+            raise TypeError(f"Each target must be a string, not {target!r}")
+        if target not in allowed_targets:
+            raise ValueError(
+                f"Unknown target {target!r}: expected one of "
+                f"{sorted(allowed_targets)}"
+            )
+        parsed.add(target)
+    return frozenset(parsed)
+
 
 # The number of node scans of the last search in each thread (see Graph._get_last_node_scans).
 # None means that no search counted its node scans since the last reset.
@@ -125,7 +207,7 @@ def check_node_input(
 class GraphUtils:
     @property
     def graph(self) -> list[dict[int, int | float]]:
-        """The graph as given (or as modified), also after `reduce()`."""
+        """The graph as given (or as modified), also after `create_reduction()`."""
         return getattr(self, "_graph", None)
 
     @graph.setter
@@ -185,7 +267,7 @@ class GraphUtils:
 
     @property
     def search_graph(self) -> list[dict[int, int | float]]:
-        """The graph searched by the algorithms: `reduced_graph` after `reduce()`, else
+        """The graph searched by the algorithms: `reduced_graph` after `create_reduction()`, else
         `graph`."""
         if getattr(self, "reduced_graph", None) is not None:
             return self.reduced_graph
@@ -194,7 +276,7 @@ class GraphUtils:
     @property
     def search_inverse_graph(self) -> list[dict[int, int | float]]:
         """The inverse searched by the bidirectional algorithms: `reduced_inverse_graph`
-        after `reduce()`, else `inverse_graph`."""
+        after `create_reduction()`, else `inverse_graph`."""
         if getattr(self, "reduced_inverse_graph", None) is not None:
             return self.reduced_inverse_graph
         return self.inverse_graph

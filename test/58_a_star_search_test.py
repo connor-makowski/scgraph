@@ -100,7 +100,7 @@ def test_a_star_on_a_reduced_graph_returns_the_shortest_path_with_a_heuristic_to
     graph_class,
 ):
     graph_with_reduced_tail = graph_class(GRAPH_WITH_A_TAIL)
-    graph_with_reduced_tail.reduce()
+    graph_with_reduced_tail.create_reduction()
 
     # The distance left from node 1 to the destination 5 is 3.0, so 2.9 is a
     # lower bound. With the boundary node 3 in place of node 5, the heuristic

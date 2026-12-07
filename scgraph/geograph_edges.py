@@ -32,26 +32,39 @@ class GeoGraphEdges:
         """
         return [class_row["name"] for class_row in self.class_table]
 
+    def _sync_graph_edits(self) -> bool:
+        # Detect edits made directly on `graph_object` (or a replacement of
+        # `graph_object`) in O(1), without building CSR arrays. Return True
+        # when an edit was processed.
+        graph = self.graph_object
+        if (
+            graph is not self._edge_arrays_graph
+            or graph._edit_count != self._edge_arrays_edit_count
+        ):
+            self._invalidate_metrics_on_edit()
+            return True
+        return False
+
     def _read_edge_arrays(
         self, check_edge_count: bool = False
     ) -> tuple[array | memoryview, ...]:
         # Return the arrays of the edges of `graph_object`: `node_first_edge_ids`,
         # `edge_destination_node_ids` and the lengths. The method reads them again when the graph or its count
         # of edits has changed: the caller may have edited `graph_object` itself.
-        # It then removes the metrics: a metric has the weight of each edge at the
-        # id that the edge had before the edit.
+        # An edit invalidates recomputable metrics and removes raw metrics.
         graph = self.graph_object
         # A pure-Python graph keeps its edges in the list `_graph`, which a
         # caller can change without a counted edit. A C++ graph has no such list.
         # The count reads every node, so only a call that computes or writes one
         # value for each edge asks for it: a query does not.
         rows = getattr(graph, "_graph", None) if check_edge_count else None
-        if (
-            graph is not self._edge_arrays_graph
-            or graph._edit_count != self._edge_arrays_edit_count
-        ):
-            self._remove_metrics()
-            self._set_edge_arrays(graph._get_edge_arrays())
+        self._sync_graph_edits()
+        if self._edge_arrays is None:
+            # Refresh edge arrays without dropping `_elevations` or
+            # `_edge_is_bridge_or_tunnel`, which `reset_cache()` preserves and
+            # `_invalidate_metrics_on_edit()` already dropped on a real edit.
+            self._edge_arrays = graph._get_edge_arrays()
+            self._edge_class_ids = None
         elif rows is not None and sum(map(len, rows)) != len(
             self._edge_arrays[1]
         ):
@@ -163,16 +176,31 @@ class GeoGraphEdges:
         )
 
     def _iter_edge_dicts(
-        self, edges: Iterable[tuple[int, int]]
+        self,
+        edges: Iterable[tuple[int, int]],
+        *,
+        include_metrics: Iterable[str] | None = None,
+        computing: frozenset[str] = frozenset(),
     ) -> Iterator[dict]:
         """Yield the dictionary of each edge, as `get_edges` returns it. `edges`
-        gives each edge as (origin id, edge id)."""
+        gives each edge as (origin id, edge id). When `include_metrics` is given,
+        only those metrics (excluding any in `computing`) are populated."""
         _, edge_destination_node_ids, lengths = self._read_edge_arrays()
         find_class = self._edge_classes.find_class
-        weights_of_metrics = [
-            (name, metric_record.weights)
-            for name, metric_record in self._read_metrics().items()
-        ]
+        if include_metrics is not None:
+            metrics = self._read_metrics(compute_weights=False)
+            weights_of_metrics = []
+            for name in include_metrics:
+                if name in computing or name not in metrics:
+                    continue
+                metric_record = metrics[name]
+                self._ensure_metric_weights(metric_record, computing)
+                weights_of_metrics.append((name, metric_record.weights))
+        else:
+            weights_of_metrics = [
+                (name, metric_record.weights)
+                for name, metric_record in self._read_metrics().items()
+            ]
         for origin_id, edge_id in edges:
             destination_id = edge_destination_node_ids[edge_id]
             class_row = find_class(origin_id, destination_id)

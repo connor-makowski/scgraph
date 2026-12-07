@@ -240,7 +240,7 @@ void check_route_has_no_negative_cycle(const NodeSearchState* nodes, int32_t nod
                                        int32_t improved_node_id, int32_t kept_node_id) {
     while (true) {
         if (node_id == improved_node_id) {
-            throw NegativeCycleException("reduce() found a cycle of negative length at node " +
+            throw NegativeCycleException("create_reduction() found a cycle of negative length at node " +
                                          std::to_string(improved_node_id));
         }
         if (node_id == kept_node_id) {

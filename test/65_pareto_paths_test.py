@@ -141,7 +141,9 @@ def test_pareto_paths_include_the_path_that_no_weighted_sum_finds(
     iterations, reduction_rule
 ):
     geograph = _example_geograph()
-    geograph.reduce(iterations=iterations, reduction_rule=reduction_rule)
+    geograph.create_reduction(
+        iterations=iterations, reduction_rule=reduction_rule
+    )
 
     results = geograph.get_pareto_paths(
         ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
@@ -183,7 +185,7 @@ def _reduced_grid_search():
     geograph, points = _grid_geograph()
     # `star_mesh`, the default, puts every node of this small grid but one in
     # one chain, and the search then runs on the network
-    geograph.reduce(reduction_rule="star_triangle")
+    geograph.create_reduction(reduction_rule="star_triangle")
     return geograph, points["origin"], points["middle"]
 
 
@@ -253,7 +255,9 @@ def test_no_path_with_open_edges_raises_path_not_found(
     # The edges into node 3 are closed in euros, and no edge enters node 0. The
     # star-triangle rule reduces node 0, which then has no route from a kept node.
     geograph = _example_geograph(edges_closed_in_euros=[(0, 3), (1, 3), (2, 3)])
-    geograph.reduce(iterations=iterations, reduction_rule=reduction_rule)
+    geograph.create_reduction(
+        iterations=iterations, reduction_rule=reduction_rule
+    )
 
     with pytest.raises(PathNotFoundError):
         geograph.get_pareto_paths(*points, ["hours", "euros"])
@@ -324,7 +328,7 @@ def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
     expected = geograph.get_pareto_paths(
         origin, destination, ["hours", "euros"], output_path=True
     )
-    geograph.reduce(reduction_rule=reduction_rule)
+    geograph.create_reduction(reduction_rule=reduction_rule)
 
     results = geograph.get_pareto_paths(
         origin,
@@ -344,7 +348,7 @@ def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
     # builds its reduction again, and the search must read the graph of the
     # kept nodes of the new reduction, not the one of the first search.
     geograph = _example_geograph()
-    geograph.reduce(reduction_rule="pass_through")
+    geograph.create_reduction(reduction_rule="pass_through")
     geograph.get_pareto_paths(ORIGIN, DESTINATION, ["hours", "euros"])
     geograph.create_metric(
         "tolls",
@@ -453,7 +457,7 @@ def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
     # The marks of the default reduction rule, from a graph of its own: the
     # shared geograph stays as it is
     graph = Graph(graph=[dict(row) for row in us_freeway.graph])
-    graph.reduce()
+    graph.create_reduction()
     marks = bytes(graph.is_reduced)
     nodes = us_freeway.nodes
     seattle, miami = [

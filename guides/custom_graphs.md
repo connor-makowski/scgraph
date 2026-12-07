@@ -22,11 +22,11 @@ graph.validate()
 output = graph.dijkstra(origin_id=0, destination_id=5)
 print(output)  #=> {'path': [0, 2, 1, 3, 5], 'length': 10.0}
 
-# reduce() hides the nodes that a search can skip: graph.reduced_graph is this reduced graph, and graph.graph stays the original graph
-graph.reduce(iterations=1)
+# create_reduction() hides the nodes that a search can skip: graph.reduced_graph is this reduced graph, and graph.graph stays the original graph
+graph.create_reduction(iterations=1)
 ```
 
-Nodes are numbered from zero. An edge has one direction: a two-way link is two edges. Each algorithm of [Choosing an Algorithm](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#choosing-an-algorithm) is a method of `Graph`. Call `reduce()` once on a sparse network, before many queries: [Making Many Queries Fast](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#making-many-queries-fast) says when it pays.
+Nodes are numbered from zero. An edge has one direction: a two-way link is two edges. Each algorithm of [Choosing an Algorithm](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#choosing-an-algorithm) is a method of `Graph`. Call `create_reduction()` once on a sparse network, before many queries: [Making Many Queries Fast](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#making-many-queries-fast) says when it pays.
 
 The decorator `@Graph.algorithm` adds an algorithm of your own, which also runs on a reduced graph:
 
@@ -35,7 +35,7 @@ The decorator `@Graph.algorithm` adds an algorithm of your own, which also runs 
 # the nodes at the ends of its chain, each with its distance. A bidirectional algorithm gets its origin in the same form.
 @Graph.algorithm
 def custom_solver(self, origin_id: int | dict, destination_id: int | dict) -> dict:
-    # A search in one direction on self.search_graph (the reduced graph after reduce()).
+    # A search in one direction on self.search_graph (the reduced graph after create_reduction()).
     # Read it once per call: with the C++ backend, each read is a copy
     ...
 
@@ -134,9 +134,9 @@ my_geograph.graph_object.add_edge(origin_id=0, destination_id=5, distance=1850, 
 my_geograph.remove_coord_node()
 ```
 
-**An edit of the network removes its metrics: create them again after it.** An edit is a node or an edge that you add or remove, or a merge.
+**Metrics after an edit.** Metrics created with `create_metric()` keep their definition across edits and recompute lazily, while raw metrics without a definition are removed with a `UserWarning` ([Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#routes-by-time-cost-and-co2)). If a metric names a removed edge in `edge_weights`, recomputing it raises a `ValueError`.
 
-An edit on `graph_object`, as above, removes the metrics at the next call that reads them. Change the edges of `graph_object` only with `add_edge`, `remove_edge`, `add_node` and `remove_node`. If you change the edges in another way, `create_metric` and `save_as_scgraph` raise a `ValueError`.
+An edit on `graph_object`, as above, triggers this invalidation at the next call that reads the metrics. Change the edges of `graph_object` only with `add_edge`, `remove_edge`, `add_node` and `remove_node`. If you change the edges in another way, `create_metric` and `save_as_scgraph` raise a `ValueError`.
 
 **The classes stay.** The methods `add_edge`, `add_coord_edge`, `add_coord_node` and `add_haversine_edge` of a geograph take the keyword `edge_class`: a name of `geograph.classes`.
 
@@ -144,11 +144,9 @@ An edit on `graph_object`, as above, removes the metrics at the next call that r
 world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.create_metric("days", weight_per_km={"sea": 1 / 600}, off_graph_weight_per_km=1 / 100)
 
-# This edit removes the metric `days`, with a warning. The new edges have the class `sea_connector`
+# The new edges have the class `sea_connector` (edge mode `sea`).
+# `days` keeps its definition and recomputes lazily on the next query or `prepare()`.
 world_sea.add_coord_node(coord_dict={"latitude": 43.0, "longitude": 6.0}, edge_class="sea_connector")
-
-# The new edges get the weight per km of `sea`: the edge mode of their class
-world_sea.create_metric("days", weight_per_km={"sea": 1 / 600}, off_graph_weight_per_km=1 / 100)
 ```
 
 | A new edge added by | Its class | Its weight per km in a later metric |
@@ -183,7 +181,7 @@ road_geograph.merge_with_other_geograph(
 )
 ```
 
-The merged geograph keeps the lengths and the classes of both geographs. A merge is an edit: it removes the metrics of both geographs, with a warning.
+The merged geograph keeps the lengths and the classes of both geographs. A merge is an edit: metrics created with `create_metric()` recompute lazily, and raw metrics without a definition are removed from both geographs with a warning.
 
 ## GridGraph
 

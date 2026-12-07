@@ -8,10 +8,13 @@
   edges, by id or by coordinates.
 - `GeoGraphEdges`, in `scgraph/geograph_edges.py`, holds the edge classes, reads the
   arrays of the edges, and lists the edges of the network or of a path.
+- `GeoGraphHierarchies`, in `scgraph/geograph_hierarchies.py`, configures, removes, and
+  prepares CH and TNR hierarchies per metric.
 - `GeoGraphMetrics`, in `scgraph/geograph_metrics.py`, creates, reads and removes the
   metrics, and builds the graph that a search by a metric runs on.
-- `GeoGraphReduction`, in `scgraph/geograph_reduction.py`, holds `reduce()`, and builds,
-  keeps and drops the reduction that the graph of each metric reads.
+- `GeoGraphReduction`, in `scgraph/geograph_reduction.py`, holds `create_reduction()` and
+  `remove_reduction()`, and builds, keeps and drops the reduction that the graph of each
+  metric reads.
 - `GeoGraphRouting`, `GeoGraphUtils` and `GeoGraphDistanceCalculations`, in
   `scgraph/geograph_routing.py`, answer `get_shortest_path` and `distance_matrix`, connect a
   point to nearby nodes, build the coordinates of a path, and give the haversine and
@@ -33,6 +36,7 @@ from scgraph import geograph_io, geograph_networks
 from scgraph.geograph_io import GeoGraphIO
 from scgraph.geograph_modifiers import GeoGraphModifiers
 from scgraph.geograph_edges import GeoGraphEdges
+from scgraph.geograph_hierarchies import GeoGraphHierarchies
 from scgraph.geograph_metrics import GeoGraphMetrics
 from scgraph.geograph_reduction import GeoGraphReduction
 from scgraph.geograph_networks import GeoGraphNetworks
@@ -44,9 +48,10 @@ from scgraph.geograph_routing import (
 from array import array
 from math import inf
 from typing import TYPE_CHECKING, Literal
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from scgraph import Graph
 from scgraph.deprecations import warn_deprecated
+from scgraph.graph_utils import GEOGRAPH_PREPARE_TARGETS, parse_prepare_targets
 from scgraph.utils import check_units
 
 if (
@@ -62,6 +67,7 @@ class GeoGraph(
     GeoGraphNetworks,
     GeoGraphModifiers,
     GeoGraphEdges,
+    GeoGraphHierarchies,
     GeoGraphMetrics,
     GeoGraphReduction,
     GeoGraphRouting,
@@ -91,7 +97,7 @@ class GeoGraph(
         - Create a GeoGraph object
         - The attribute `graph_object` is the `Graph` of the edges. Change its edges only with `add_edge`, `remove_edge`, `add_node` and `remove_node`, of the geograph or of `graph_object`: `create_metric` and `save_as_scgraph` raise a ValueError when the count of the edges changed otherwise. In the C++ build, `graph_object.graph` is a copy: a write into it changes nothing
         - The attribute `default_metric` is the name of the metric that a call without `metric` uses (`get_shortest_path`, `distance_matrix`, `get_path_weight`, `get_graph_object`). It is 'length', until a loader or the caller sets it to another name of `metrics`
-        - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have, for example after an edit of the network, which removes the metrics other than 'length'
+        - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have, for example after an edit removes a raw metric loaded from a file or from OSMnx
 
         Required Arguments:
 
@@ -226,8 +232,12 @@ class GeoGraph(
         self._edge_classes = EdgeClasses()
         # The metrics other than `length`, by name (`scgraph/metrics.py`). A
         # method reads them with `_read_metrics`: an edit of `graph_object`
-        # removes them.
+        # invalidates recomputable metrics and removes raw metrics.
         self._metrics = {}
+        # Saved CH and TNR hierarchy settings per metric name
+        # (`scgraph/geograph_hierarchies.py`).
+        self._ch_settings_of_metrics = {}
+        self._tnr_settings_of_metrics = {}
         # The elevation gain and loss of each edge in decimetres and the
         # elevation of each node in metres, three arrays, or None
         # (`_set_edge_arrays`)
@@ -242,8 +252,8 @@ class GeoGraph(
         # The graph and its count of edits at that
         # time show whether the graph was edited since.
         self._edge_arrays = None
-        self._edge_arrays_graph = None
-        self._edge_arrays_edit_count = None
+        self._edge_arrays_graph = self.graph_object
+        self._edge_arrays_edit_count = self.graph_object._edit_count
         # The class id of each of these edges, by edge id, as
         # `_read_edge_class_ids` computed it. None before the first call and
         # after an edit.
@@ -463,6 +473,71 @@ class GeoGraph(
     def geokdtree(self, geokdtree: "GeoKDTree | None") -> None:
         self._geokdtree = geokdtree
         self.snap_index = geokdtree
+
+    def prepare(self, targets: Iterable[str] | None = None) -> None:
+        """
+        Function:
+
+        - Build configured derived structures that are missing or stale.
+        - Builds only structures configured on this geograph and not yet up to date; already built structures stay unchanged.
+        - Respects dependencies automatically: `"reduction"` prepares `"metrics"` first, and `"hierarchy"` prepares `"metrics"` and `"reduction"` first.
+
+        Optional Arguments:
+
+        - `targets`:
+            - Type: Iterable[str] | None
+            - What: Names of the structures to prepare, from `{"metrics", "reduction", "hierarchy", "snap_index"}`. None prepares all configured structures
+            - Default: None
+
+        Returns:
+
+        - None
+
+        Raises:
+
+        - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
+        - `ValueError`: `targets` contains an unknown target name, or a metric definition or hierarchy fails to build
+        """
+        selected = parse_prepare_targets(targets, GEOGRAPH_PREPARE_TARGETS)
+        if not selected:
+            return
+        if selected & {"metrics", "reduction", "hierarchy"}:
+            self._read_metrics()
+        if selected & {"reduction", "hierarchy"}:
+            self._read_reduction()
+            if self._reduction is not None:
+                for metric in [
+                    "length",
+                    *self._read_metrics(compute_weights=False),
+                ]:
+                    self.get_graph_object(metric)
+        if "hierarchy" in selected:
+            self._prepare_hierarchies()
+        if "snap_index" in selected and len(self.nodes):
+            self.snap_index  # noqa: B018 (reading it builds the index)
+
+    def reset_cache(self) -> None:
+        """
+        Function:
+
+        - Clear all built caches in memory while keeping configured settings and raw input data.
+        - Clears the caches of `graph_object`, the shared reduction, the graph of each metric, the computed weights of metrics created by `create_metric()`, the snapping indexes, the radian coordinate cache, the cached edge arrays, and the cached Python graph copy.
+        - Keeps reduction settings, metric definitions, hierarchy settings, raw metrics loaded from a network file or OSMnx, and loaded elevation arrays. The next query or `prepare()` rebuilds configured structures lazily.
+        """
+        self._sync_graph_edits()
+        self.graph_object.reset_cache()
+        self._drop_reduction()
+        for metric_record in self._metrics.values():
+            metric_record.min_weight_per_length_unit = None
+            metric_record.graph_object = None
+            if metric_record.recipe is not None:
+                metric_record.weights = None
+        # Drop cached edge arrays and class id array while preserving loaded
+        # `_elevations` and `_edge_is_bridge_or_tunnel`.
+        self._edge_arrays = None
+        self._edge_class_ids = None
+        self.snap_index = None
+        self.graph = None
 
     def validate_nodes(self) -> None:
         """
