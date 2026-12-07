@@ -16,14 +16,14 @@ from scgraph.helpers.pareto_paths import find_pareto_paths
 
 # The network of the example of scgraph/cpp/src/pareto_paths.hpp: four nodes, and
 # each edge with its (hours, euros). From node 0 to node 3, the paths are
-# A = 0-1-3 (1, 10), B = 0-2-3 (6, 6), C = 0-3 (10, 1) and D = 0-1-2-3 (5.5, 10).
+# A = 0-1-3 (1, 10), B = 0-2-3 (6, 6), C = 0-3 (10, 1) and D = 0-1-2-3 (6, 10).
 # A dominates D. No weighted sum of hours and euros finds B: for any coefficient,
 # A or C has a smaller score.
 EDGES = {
     (0, 1): (0.5, 5),
     (0, 2): (3, 3),
     (0, 3): (10, 1),
-    (1, 2): (2, 2),
+    (1, 2): (2.5, 2),
     (1, 3): (0.5, 5),
     (2, 3): (3, 3),
 }
@@ -44,19 +44,22 @@ REDUCTIONS = pytest.mark.parametrize(
 )
 
 
-def _example_geograph(edges_closed_in_euros=(), km_are_hours=False):
+def _example_geograph(
+    edges_closed_in_euros=(), km_are_hours=False, edges=EDGES
+):
     """The example network, with a length of 1 km for each edge, or as many km
     as hours with `km_are_hours`. An edge of `edges_closed_in_euros` gets an
-    infinite weight in the metric `euros`."""
+    infinite weight in the metric `euros`. `edges` replaces the edges of the
+    example, with the same four nodes."""
     graph = [{}, {}, {}, {}]
-    for origin_id, destination_id in EDGES:
+    for origin_id, destination_id in edges:
         graph[origin_id][destination_id] = (
-            EDGES[(origin_id, destination_id)][0] if km_are_hours else 1.0
+            edges[(origin_id, destination_id)][0] if km_are_hours else 1.0
         )
     geograph = GeoGraph(graph=graph, nodes=[[0, 0], [0, 1], [1, 0], [1, 1]])
     for metric_id, name in enumerate(["hours", "euros"]):
         edge_weights = {
-            edge: weights[metric_id] for edge, weights in EDGES.items()
+            edge: weights[metric_id] for edge, weights in edges.items()
         }
         if name == "euros":
             edge_weights.update(dict.fromkeys(edges_closed_in_euros, inf))
@@ -177,6 +180,19 @@ def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
     assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
 
 
+def test_a_path_is_not_returned_when_another_has_the_same_first_total_and_a_smaller_second_total():
+    # Two labels reach node 1 with the same first key, 2 hours. The label made
+    # first, 0-1 (1, 5), is dominated by the label made later, 0-2-1 (1, 2). So
+    # the path 0-1-3 (2, 6) is dominated by the path 0-2-1-3 (2, 3).
+    edges = {(0, 1): (1, 5), (0, 2): (0.5, 1), (2, 1): (0.5, 1), (1, 3): (1, 1)}
+
+    results = _example_geograph(edges=edges).get_pareto_paths(
+        ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
+    )
+
+    assert _paths_and_totals(results) == [([0, 2, 1, 3], 2, 3)]
+
+
 def _example_search():
     return _example_geograph(), ORIGIN, DESTINATION
 
@@ -190,7 +206,7 @@ def _reduced_grid_search():
 
 
 # The first case: the search on the example makes 7 labels: 6 after round 2, 7
-# after round 5 of the run in scgraph/cpp/src/pareto_paths.hpp. With a limit of 6
+# after round 4 of the run in scgraph/cpp/src/pareto_paths.hpp. With a limit of 6
 # labels, it stops before it takes the label of B, whose first key is 6 hours.
 # The second case: the search on the reduced grid makes 40 labels. With a limit
 # of 30 labels, it stops before the second path, which has 13.5 hours.
@@ -370,7 +386,7 @@ def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
             result["metric_totals"]["tolls"],
         )
         for result in results
-    ] == [([0, 1, 3], 1, 11), ([0, 1, 2, 3], 5.5, 3)]
+    ] == [([0, 1, 3], 1, 11), ([0, 1, 2, 3], 6, 3)]
 
 
 @pytest.mark.parametrize(

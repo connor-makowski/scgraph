@@ -8,8 +8,13 @@ Both versions take the labels from the queue in the same order, visit the edges 
 node in the same order and add the weights in the same order. So they return the same
 paths, in the same order.
 
-This version differs in one way: a label holds its keys and its totals in its entry of
-the queue, not in an array of labels, because a Python tuple is already one object.
+This version differs in two ways:
+
+- A label holds all its keys and its totals in its entry of the queue, because a Python
+  tuple is already one object. The C++ version holds the first key and the label id in
+  the queue, and the totals in arrays of labels.
+- With two metrics, the C++ version keeps one second total for each node. This version
+  keeps the list of the second totals of each node, and reads its last item.
 """
 
 from array import array

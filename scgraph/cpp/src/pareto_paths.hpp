@@ -21,11 +21,11 @@
 //     0 -> 1   0.5    5
 //     0 -> 2   3      3
 //     0 -> 3   10     1
-//     1 -> 2   2      2
+//     1 -> 2   2.5    2
 //     1 -> 3   0.5    5
 //     2 -> 3   3      3
 //   From node 0 to node 3, the paths are A = 0-1-3 (1 hour, 10 euros), B = 0-2-3 (6, 6),
-//   C = 0-3 (10, 1) and D = 0-1-2-3 (5.5, 10). A dominates D. A, B and C are the Pareto
+//   C = 0-3 (10, 1) and D = 0-1-2-3 (6, 10). A dominates D. A, B and C are the Pareto
 //   paths, returned in this order.
 //   No weighted sum of the two metrics finds B: for any coefficient, the score
 //   coefficient * hours + euros of A or of C is below the score of B. A search by a weighted sum
@@ -46,16 +46,34 @@
 //     and of node 3 (0, 0).
 //   - A "label" is a path from an origin node to a node, with its total in each metric. A
 //     label is stored in arrays by label id: its node, the id of the label before it on
-//     the path (its predecessor), the edge that it took from there and its totals. The "key" of a label in a metric is its
-//     total plus the lower bound of its node: no path that continues the label has a
-//     smaller total. The kernel computes the keys when it needs them, and does not store
-//     them.
-//     Example: the label of the path 0-1 has the totals (0.5, 5) and the keys (1, 10).
-//   - The queue holds the ids of the labels to take, smallest keys first: the keys are
-//     compared in the order of the metrics, then the label ids.
+//     the path (its predecessor), the edge that it took from there and its totals.
+//     Example: the label of the path 0-1 is at node 1, with the totals (0.5, 5).
+//   - The "key" of a label in a metric is its total plus the lower bound of its node. No
+//     path that continues the label to a destination has a smaller total in this metric.
+//     So the key is the best total that a full path through the label can reach. The
+//     "first key" of a label is its key in the first metric.
+//     Example: the label of the path 0-1 has the keys (0.5 + 0.5, 5 + 5) = (1, 10). Its
+//     first key is 1. The path A continues this label and has exactly these totals.
+//   - A label that waits to be taken is "pending". The queue holds the first key and the
+//     label id of each pending label. It gives the pending label with the smallest first
+//     key. For two equal first keys, it compares the keys of the next metrics, then the
+//     label ids. Without this order, a dominated label of a node could become permanent
+//     before the label that dominates it. The result could then hold a dominated path. The
+//     kernel computes these next keys again from the totals.
+//     Example: the label of node 0 has the label id 0. The label of the path 0-1 has the
+//     label id 1. The queue holds it as (1, 1): its first key, then its label id.
+//   - The queue keeps the first key so that most comparisons do not read the label
+//     arrays. These arrays hold every label made so far, millions of labels on a long
+//     route. A comparison that reads them reads memory at scattered places. The queue
+//     holds only the pending labels. It is a binary heap. For n pending labels, it compares
+//     labels about log2(n) times to add a label, and about 2 x log2(n) times to give one.
+//     Most comparisons read the queue only. The label arrays are read only for two equal
+//     first keys.
 //   - A label taken from the queue and kept is "permanent". For each node, the kernel keeps
-//     the totals of its permanent labels, except their first total. It keeps the totals
-//     of the Pareto paths found so far in the same way.
+//     the totals of its permanent labels, except their first total. With two metrics, it
+//     keeps one number for each node, the "last second total". It is the second total of
+//     the last permanent label of the node. The kernel keeps the totals of the Pareto paths
+//     found so far in a list, without their first total.
 //
 // HOW A RUN GOES
 //   1. Run Dijkstra's algorithm once for each metric, on the reversed edges, from every
@@ -79,33 +97,61 @@
 //     round label taken           keys       result
 //     1     node 0, (0, 0)        (1, 1)     permanent; adds node 1 (0.5, 5), node 2
 //                                            (3, 3) and node 3 (10, 1)
-//     2     node 1, (0.5, 5)      (1, 10)    permanent; adds node 2 (2.5, 7) and
+//     2     node 1, (0.5, 5)      (1, 10)    permanent; adds node 2 (3, 7) and
 //                                            node 3 (1, 10)
 //     3     node 3, (1, 10)       (1, 10)    path A
-//     4     node 2, (2.5, 7)      (5.5, 10)  dropped: A has 10 euros, not above 10
-//     5     node 2, (3, 3)        (6, 6)     permanent; adds node 3 (6, 6)
-//     6     node 3, (6, 6)        (6, 6)     path B
+//     4     node 2, (3, 3)        (6, 6)     permanent; adds node 3 (6, 6)
+//     5     node 3, (6, 6)        (6, 6)     path B
+//     6     node 2, (3, 7)        (6, 10)    dropped: the last second total of node 2 is
+//                                            3, not above 7
 //     7     node 3, (10, 1)       (10, 1)    path C; the queue is empty
+//   In round 4, the labels (3, 3) and (3, 7) of node 2 have the same first key, 6. The
+//   queue compares their second keys, 6 and 10, so it gives the label (3, 3) first. The
+//   label (3, 3) dominates the label (3, 7), so the dominating label comes first. In
+//   round 5, the label (6, 6) of node 3 and the label (3, 7) of node 2 have the same
+//   first key, 6. The second keys are 6 and 10, so the queue gives the label (6, 6).
 //
 // WHY THE RESULT IS RIGHT
 //   - A lower bound is never above the real rest of a path, and the lower bound of a node
 //     is at most the weight of an edge plus the lower bound at its end, up to the rounding
-//     of a sum: each one comes
-//     from an exact search. So a label that extends another has keys not below the keys
-//     of the other, and the queue gives the labels of each node in the order of their
-//     totals. A label taken later cannot dominate a permanent label of the same node.
+//     of a sum: each one comes from an exact search. So a label that extends another has
+//     keys not below the keys of the other. The labels of one node have the same lower
+//     bounds, so the queue gives them in the order of their totals. A label taken later
+//     cannot dominate a permanent label of the same node.
 //   - A label dropped at its node: a permanent label of the node dominates it, or has its
 //     totals. Each path that continues the dropped label is dominated by the same path
 //     after the permanent label, or has its totals.
-//     Example: no label of this run is dropped by this rule.
+//     Example: in round 6, the label (3, 7) of node 2 is dropped. The path D continues it
+//     with the edge 2 -> 3 and has the totals (6, 10). The path B continues the permanent
+//     label (3, 3) with the same edge and has the totals (6, 6).
 //   - A label dropped by a Pareto path P: each path that continues the label has totals
 //     not below its keys, so P dominates it or has its totals.
-//     Example: in round 4, each path through the label (2.5, 7) has at least 5.5 hours and
-//     10 euros. A has 1 hour and 10 euros.
-//   - The first total needs no test. A permanent label of the node, and a Pareto path
-//     found so far, came from the queue first, so their first total is not above the one
-//     of the new label. With two metrics, the second totals of the permanent labels of a
-//     node decrease, so only the last one needs a test.
+//     Example: in round 6, each path through the label (3, 7) has at least 6 hours and
+//     10 euros. The last path found, B, has 6 hours and 6 euros, so this rule would drop
+//     the label too.
+//   - The test at a node, with two metrics. A permanent label of the node came from the
+//     queue before the new label. So its first total is not above the first total of the
+//     new label. So it dominates the new label, or has its totals, exactly when its second
+//     total is not above the second total of the new label. So the smallest second total
+//     of the permanent labels of the node decides. The labels of a node become permanent
+//     in the ascending order of their first totals. A label becomes permanent only if its
+//     second total is below the last second total of its node. So the last second total
+//     is the smallest, and the test of a new label reads one number.
+//     Example: node 3 gets three permanent labels, A (1, 10), B (6, 6) and C (10, 1), in
+//     this order. Their second totals decrease: 10, 6, 1. At node 2, the label (3, 7) comes
+//     after the permanent label (3, 3). The last second total of node 2 is 3, not above 7,
+//     so the label (3, 7) is dropped in round 6.
+//   - With three metrics or more, a later permanent label can have a larger second total
+//     and a smaller third total. So no single total decides. The kernel keeps the list,
+//     and tests the new label against each permanent label of its node.
+//     Example: with hours, euros and kg, a node gets the permanent labels (1, 5, 9), then
+//     (2, 7, 3). A new label (3, 6, 10) has more euros than the first label and more kg,
+//     so the first label dominates it. The last label has 7 euros, more than 6, so it does
+//     not dominate the new label.
+//   - The Pareto paths found so far reach a destination in the order of their first
+//     totals, and before the new label. So their first totals are not above the first key
+//     of the new label. With two metrics, their second totals decrease, so only the last
+//     path found needs a test.
 //     Example: in round 7, the found paths are A (1, 10) and B (6, 6). Only B is tested:
 //     6 euros is above 1 euro, so C is kept.
 //   - The Pareto paths reach the destination in the order of their totals, because the
@@ -117,8 +163,8 @@
 //     totals of a path that continues one. Its first total is not below the first key of
 //     that label. So the paths found hold every Pareto path whose first total is below the
 //     first key of the next label, as a run to the end does.
-//     Example: with max_search_labels = 6, the search has made 7 labels after round 5. It
-//     stops before round 6 and returns A. The next label is at node 3, with the keys
+//     Example: with max_search_labels = 6, the search has made 7 labels after round 4. It
+//     stops before round 5 and returns A. The next label is at node 3, with the keys
 //     (6, 6). So the result holds every Pareto path of less than 6 hours.
 //
 // THE TOLERANCE
@@ -129,7 +175,7 @@
 //   between two labels of a node, so its error does not grow along a path. A search that
 //   stops at max_search_labels keeps this promise for each Pareto path whose first total
 //   is below the first key of the next label.
-//   Example: in round 5, the label (3, 3) with the keys (6, 6) is tested against A (1, 10).
+//   Example: in round 4, the label (3, 3) with the keys (6, 6) is tested against A (1, 10).
 //   With a dominance_tolerance of 0.5, A has 10 euros, above 1.5 * 6 = 9 euros, so the
 //   label stays and B is returned. With a dominance_tolerance of 1, 10 euros is not above
 //   2 * 6 = 12 euros, so the label is dropped: the result is A and C.
@@ -138,14 +184,16 @@
 //   Step 1 runs Dijkstra's algorithm once for each metric. The search then takes a time of
 //   label_count * log(label_count) for label_count labels, plus the tests of dominance: one
 //   comparison for two metrics, and metric_count - 1 comparisons for each permanent label
-//   of the node for more metrics. A label takes 8 bytes for each metric and 16 bytes more,
-//   and 8 bytes in the queue. The count of labels, not the count of Pareto paths, sets the
-//   cost: a network with many paths of nearly the same
-//   totals keeps many labels at its inner nodes. On a network of roads and of other edge
-//   modes, each road node keeps the labels of many combinations of edge modes, and a path
-//   across a continent makes tens of millions of labels. max_search_labels bounds this
-//   memory. The search can pass this limit by the edges of one node, because it checks
-//   the limit before it takes a label.
+//   of the node for more metrics. A label takes 8 bytes for each metric and 16 bytes more.
+//   A pending label takes 16 bytes more in the queue, for its first key and its id. With
+//   two metrics, a node takes 8 bytes for its last second total. With more metrics, a
+//   permanent label adds 8 bytes for each metric after the first to the list of its node.
+//   The count of labels, not the count of Pareto paths, sets the cost: a network with many
+//   paths of nearly the same totals keeps many labels at its inner nodes. On a network of
+//   roads and of other edge modes, each road node keeps the labels of many combinations of
+//   edge modes, and a path across a continent makes tens of millions of labels.
+//   max_search_labels bounds this memory. The search can pass this limit by the edges of
+//   one node, because it checks the limit before it takes a label.
 //
 // THE SOURCES
 //   The search is the label-setting algorithm of E. Q. V. Martins, "On a multicriteria
