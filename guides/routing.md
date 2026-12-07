@@ -276,7 +276,18 @@ oceania_roads.prepare()
 oceania_roads.prepare(["metrics", "reduction"])
 ```
 
-Call `reset_cache()` on a `Graph` or `GeoGraph` to free built caches in memory. It keeps configured settings (reduction settings, metric definitions, and hierarchy settings) and raw input data. The next query or `prepare()` rebuilds what it needs.
+Call `reset_cache()` on a `Graph` or `GeoGraph` to free built caches in memory. It keeps configured settings (reduction settings, metric definitions, and hierarchy settings) and raw input data. The next query or `prepare()` rebuilds what it needs:
+
+```py
+# Free every built cache in memory
+oceania_roads.reset_cache()
+
+# Or free only a subset: {"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}
+# on GeoGraph, and {"reduction", "hierarchy", "shortest_path_trees"} on Graph
+oceania_roads.reset_cache(["shortest_path_trees"])
+```
+
+Clearing an upstream target also clears caches built on top of it. Clearing `"metrics"` also clears `"reduction"`, `"hierarchy"`, and `"shortest_path_trees"`. Clearing `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`.
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#6-caches-and-invalidation) lists every in-memory cache and when it is dropped.
 

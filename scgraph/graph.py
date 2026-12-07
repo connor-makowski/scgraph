@@ -134,12 +134,13 @@ from scgraph.errors import (
 from scgraph.graph_utils import (
     CHHierarchySettings,
     GRAPH_PREPARE_TARGETS,
+    GRAPH_RESET_CACHE_TARGETS,
     TNRHierarchySettings,
     _last_search_in_thread,
     GraphUtils,
     GraphModifiers,
     normalize_node_input,
-    parse_prepare_targets,
+    parse_target_names,
 )
 from scgraph.contraction_hierarchies import CHGraph, check_hierarchy_options
 from scgraph.transit_node_routing import TNRGraph
@@ -1978,7 +1979,7 @@ class Graph(
         - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
         - `ValueError`: `targets` contains an unknown target name
         """
-        selected = parse_prepare_targets(targets, GRAPH_PREPARE_TARGETS)
+        selected = parse_target_names(targets, GRAPH_PREPARE_TARGETS)
         if not selected:
             return
         if "reduction" in selected or "hierarchy" in selected:
@@ -1989,21 +1990,51 @@ class Graph(
             if self._tnr_settings is not None and self._tnr_graph is None:
                 self._build_tnr_hierarchy()
 
-    def reset_cache(self) -> None:
+    def reset_cache(self, targets: Iterable[str] | None = None) -> None:
         """
         Function:
 
-        - Clear all built caches in memory while keeping configured settings.
-        - Frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, bucket bounds, and the BMSSP graph.
+        - Clear built caches in memory while keeping configured settings.
+        - With `targets=None`, frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, bucket bounds, and the BMSSP graph.
+        - With a target subset, clears only the selected caches and any caches that depend on them. Clearing `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`.
         - Keeps settings from `create_reduction()`, `create_contraction_hierarchy()`, and `create_tnr_hierarchy()`, so the next search or `prepare()` rebuilds them lazily.
+
+        Optional Arguments:
+
+        - `targets`:
+            - Type: Iterable[str] | None
+            - What: Names of the caches to clear, from `{"reduction", "hierarchy", "shortest_path_trees"}`. None clears all built caches
+            - Default: None
+
+        Returns:
+
+        - None
+
+        Raises:
+
+        - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
+        - `ValueError`: `targets` contains an unknown target name
         """
-        super().reset_cache()
-        # Built hierarchies, BMSSP graph, and bucket weight bounds are rebuilt
-        # lazily from their saved settings on the next search or `prepare()`.
-        self._ch_graph = self._tnr_graph = self._bmssp_graph = None
-        self._finite_weights = None
-        # A search on a reduced graph does not read the inverse graph, and a
-        # search that needs it builds it again, as in the C++ build. Its
-        # memory is free when the kernel of a reduction of several metrics runs.
-        self._inverse_graph = None
-        self._drop_reduction()
+        if targets is None:
+            super().reset_cache()
+            # Built hierarchies, BMSSP graph, and bucket weight bounds are rebuilt
+            # lazily from their saved settings on the next search or `prepare()`.
+            self._ch_graph = self._tnr_graph = self._bmssp_graph = None
+            self._finite_weights = None
+            # A search on a reduced graph does not read the inverse graph, and a
+            # search that needs it builds it again, as in the C++ build. Its
+            # memory is free when the kernel of a reduction of several metrics runs.
+            self._inverse_graph = None
+            self._drop_reduction()
+            return
+        selected = parse_target_names(targets, GRAPH_RESET_CACHE_TARGETS)
+        if not selected:
+            return
+        if "reduction" in selected:
+            self._drop_reduction()
+            self._bmssp_graph = None
+            self._finite_weights = None
+        if "hierarchy" in selected or "reduction" in selected:
+            self._ch_graph = self._tnr_graph = None
+        if "shortest_path_trees" in selected or "reduction" in selected:
+            super().reset_cache()

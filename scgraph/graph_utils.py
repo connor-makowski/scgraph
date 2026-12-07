@@ -23,10 +23,16 @@ from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
 
-# Valid target names for `Graph.prepare(targets=...)` and `GeoGraph.prepare(targets=...)`.
+# Valid target names for `prepare(targets=...)` and `reset_cache(targets=...)`.
 GRAPH_PREPARE_TARGETS = frozenset({"reduction", "hierarchy"})
 GEOGRAPH_PREPARE_TARGETS = frozenset(
     {"metrics", "reduction", "hierarchy", "snap_index"}
+)
+GRAPH_RESET_CACHE_TARGETS = frozenset(
+    {"reduction", "hierarchy", "shortest_path_trees"}
+)
+GEOGRAPH_RESET_CACHE_TARGETS = frozenset(
+    {"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}
 )
 
 
@@ -56,14 +62,14 @@ class TNRHierarchySettings:
     heuristic_fn: Callable | None = None
 
 
-def parse_prepare_targets(
+def parse_target_names(
     targets: Iterable[str] | None,
     allowed_targets: frozenset[str],
 ) -> frozenset[str]:
-    """Validate and normalize the `targets` argument of `prepare()`.
+    """Validate and normalize the `targets` argument of `prepare()` and `reset_cache()`.
 
     Args:
-        targets: Target names to prepare, or None to prepare all allowed targets.
+        targets: Target names to select, or None for all allowed targets.
         allowed_targets: Target names supported by the caller.
 
     Returns:

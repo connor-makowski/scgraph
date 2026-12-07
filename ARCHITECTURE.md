@@ -471,17 +471,17 @@ flowchart TD
 
 ### Caches in Memory
 
-**Of a `Graph`.** `reset_cache()` clears the built caches below while keeping configured settings (`ReductionSettings`, `CHHierarchySettings`, `TNRHierarchySettings`). `add_node`, `remove_node`, `add_edge` and `remove_edge` call it:
+**Of a `Graph`.** `reset_cache(targets=None)` clears the built caches below while keeping configured settings (`ReductionSettings`, `CHHierarchySettings`, `TNRHierarchySettings`). `add_node`, `remove_node`, `add_edge` and `remove_edge` call `reset_cache()`:
 * the shortest path trees of `cached_shortest_path`;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 
-An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again. Call `graph.prepare(targets=None)` to build missing configured structures upfront (`targets` from `{"reduction", "hierarchy"}`). Preparing `"hierarchy"` prepares `"reduction"` first.
+An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again. Pass `targets` from `{"reduction", "hierarchy", "shortest_path_trees"}` to clear only a subset; clearing `"reduction"` cascades to `"hierarchy"` and `"shortest_path_trees"`. Call `graph.prepare(targets=None)` to build missing configured structures upfront (`targets` from `{"reduction", "hierarchy"}`). Preparing `"hierarchy"` prepares `"reduction"` first.
 
 **Of a thread, in the C++ build.** Each thread keeps the rings of `dijkstra_buckets` and `bidirectional_buckets` after a query. A ring is the list of buckets that a search reuses in turn, with up to 65,537 buckets, so that the next bucket search does not allocate them again. They are freed when the thread ends.
 
-**Of a `GeoGraph`.** A `GeoGraph` caches what it builds from its nodes and edges, listed in the table below. `geograph.reset_cache()` clears `graph_object` caches and every built cache below. It keeps configured settings (reduction settings, metric definitions, and per-metric hierarchy settings) and raw input data (raw metrics and loaded elevation arrays). Call `geograph.prepare(targets=None)` to build missing configured structures upfront (`targets` from `{"metrics", "reduction", "hierarchy", "snap_index"}`, in order `metrics -> reduction -> hierarchy`):
+**Of a `GeoGraph`.** A `GeoGraph` caches what it builds from its nodes and edges, listed in the table below. `geograph.reset_cache(targets=None)` clears `graph_object` caches and every built cache below when `targets` is `None`. It keeps configured settings (reduction settings, metric definitions, and per-metric hierarchy settings) and raw input data (raw metrics and loaded elevation arrays). Pass `targets` from `{"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}` to clear only a subset: clearing `"metrics"` cascades to `"reduction"`, `"hierarchy"`, and `"shortest_path_trees"`; clearing `"reduction"` cascades to `"hierarchy"` and `"shortest_path_trees"`. Call `geograph.prepare(targets=None)` to build missing configured structures upfront (`targets` from `{"metrics", "reduction", "hierarchy", "snap_index"}`, in order `metrics -> reduction -> hierarchy`):
 
 | Cache | Built | Dropped |
 | :--- | :--- | :--- |

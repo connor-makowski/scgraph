@@ -51,7 +51,11 @@ from typing import TYPE_CHECKING, Literal
 from collections.abc import Iterable, Sequence
 from scgraph import Graph
 from scgraph.deprecations import warn_deprecated
-from scgraph.graph_utils import GEOGRAPH_PREPARE_TARGETS, parse_prepare_targets
+from scgraph.graph_utils import (
+    GEOGRAPH_PREPARE_TARGETS,
+    GEOGRAPH_RESET_CACHE_TARGETS,
+    parse_target_names,
+)
 from scgraph.utils import check_units
 
 if (
@@ -498,7 +502,7 @@ class GeoGraph(
         - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
         - `ValueError`: `targets` contains an unknown target name, or a metric definition or hierarchy fails to build
         """
-        selected = parse_prepare_targets(targets, GEOGRAPH_PREPARE_TARGETS)
+        selected = parse_target_names(targets, GEOGRAPH_PREPARE_TARGETS)
         if not selected:
             return
         if selected & {"metrics", "reduction", "hierarchy"}:
@@ -516,28 +520,67 @@ class GeoGraph(
         if "snap_index" in selected and len(self.nodes):
             self.snap_index  # noqa: B018 (reading it builds the index)
 
-    def reset_cache(self) -> None:
+    def reset_cache(self, targets: Iterable[str] | None = None) -> None:
         """
         Function:
 
-        - Clear all built caches in memory while keeping configured settings and raw input data.
-        - Clears the caches of `graph_object`, the shared reduction, the graph of each metric, the computed weights of metrics created by `create_metric()`, the snapping indexes, the radian coordinate cache, the cached edge arrays, and the cached Python graph copy.
+        - Clear built caches in memory while keeping configured settings and raw input data.
+        - With `targets=None`, clears the caches of `graph_object`, the shared reduction, the graph of each metric, the computed weights of metrics created by `create_metric()`, the snapping indexes, the radian coordinate cache, the cached edge arrays, and the cached Python graph copy.
+        - With a target subset, clears only the selected caches and any caches that depend on them. Clearing `"metrics"` also clears `"reduction"`, `"hierarchy"`, and `"shortest_path_trees"`. Clearing `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`.
         - Keeps reduction settings, metric definitions, hierarchy settings, raw metrics loaded from a network file or OSMnx, and loaded elevation arrays. The next query or `prepare()` rebuilds configured structures lazily.
+
+        Optional Arguments:
+
+        - `targets`:
+            - Type: Iterable[str] | None
+            - What: Names of the caches to clear, from `{"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}`. None clears all built caches
+            - Default: None
+
+        Returns:
+
+        - None
+
+        Raises:
+
+        - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
+        - `ValueError`: `targets` contains an unknown target name
         """
+        if targets is None:
+            self._sync_graph_edits()
+            self.graph_object.reset_cache()
+            self._drop_reduction()
+            for metric_record in self._metrics.values():
+                metric_record.min_weight_per_length_unit = None
+                if metric_record.recipe is not None:
+                    metric_record.weights = None
+            # Drop cached edge arrays and class id array while preserving loaded
+            # `_elevations` and `_edge_is_bridge_or_tunnel`.
+            self._edge_arrays = None
+            self._edge_class_ids = None
+            self.snap_index = None
+            self.graph = None
+            return
+        selected = parse_target_names(targets, GEOGRAPH_RESET_CACHE_TARGETS)
+        if not selected:
+            return
         self._sync_graph_edits()
-        self.graph_object.reset_cache()
-        self._drop_reduction()
-        for metric_record in self._metrics.values():
-            metric_record.min_weight_per_length_unit = None
-            metric_record.graph_object = None
-            if metric_record.recipe is not None:
-                metric_record.weights = None
-        # Drop cached edge arrays and class id array while preserving loaded
-        # `_elevations` and `_edge_is_bridge_or_tunnel`.
-        self._edge_arrays = None
-        self._edge_class_ids = None
-        self.snap_index = None
-        self.graph = None
+        if "metrics" in selected:
+            for metric_record in self._metrics.values():
+                metric_record.min_weight_per_length_unit = None
+                if metric_record.recipe is not None:
+                    metric_record.weights = None
+        if selected & {"metrics", "reduction"}:
+            self._drop_reduction()
+            self.graph_object.reset_cache(["reduction"])
+        else:
+            graph_targets = selected & {"hierarchy", "shortest_path_trees"}
+            if graph_targets:
+                self.graph_object.reset_cache(graph_targets)
+                for metric_record in self._metrics.values():
+                    if metric_record.graph_object is not None:
+                        metric_record.graph_object.reset_cache(graph_targets)
+        if "snap_index" in selected:
+            self.snap_index = None
 
     def validate_nodes(self) -> None:
         """

@@ -112,12 +112,7 @@ CsrGraph GraphReducer::get_or_build_reduced_graph_with_routes_to_the_boundary(bo
                     static_cast<int64_t>(arrays.edge_destination_node_ids.size()));
 }
 
-void GraphReducer::reset_cache() {
-    GraphUtils::reset_cache();
-    // A search on a reduced graph does not read the inverse graph. A search that needs it builds
-    // it again (ensure_inverse_graph).
-    inverse_graph.clear();
-    inverse_graph_computed = false;
+void GraphReducer::drop_reduction() {
     reduction_.reset();
     reduction_with_routes_to_the_boundary_.reset();
     next_level_graph_.reset();
@@ -126,6 +121,15 @@ void GraphReducer::reset_cache() {
     reduced_node_chain_ids = {};
     reduced_graph.clear();
     reduced_inverse_graph.clear();
+}
+
+void GraphReducer::reset_cache() {
+    GraphUtils::reset_cache();
+    // A search on a reduced graph does not read the inverse graph. A search that needs it builds
+    // it again (ensure_inverse_graph).
+    inverse_graph.clear();
+    inverse_graph_computed = false;
+    drop_reduction();
 }
 
 void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id) {

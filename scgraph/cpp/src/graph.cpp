@@ -45,6 +45,22 @@ void Graph::reset_cache() {
     finite_weights_cache_.reset();
 }
 
+void Graph::reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool reset_shortest_path_trees) {
+    if (reset_reduction) {
+        drop_reduction();
+        finite_weights_cache_.reset();
+        reset_hierarchy = true;
+        reset_shortest_path_trees = true;
+    }
+    if (reset_hierarchy) {
+        ch_graph_ = nullptr;
+        tnr_graph_ = nullptr;
+    }
+    if (reset_shortest_path_trees) {
+        GraphUtils::reset_cache();
+    }
+}
+
 // The largest and the median finite weight of the searched graph, which the bucket searches
 // read. For a reduced graph they are numbers of its reduction: a search does not read every
 // weight of a reduction. Same rule as GraphAlgorithms._get_largest_and_median_finite_weight in

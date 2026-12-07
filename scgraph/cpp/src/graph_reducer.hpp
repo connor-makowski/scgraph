@@ -101,6 +101,9 @@ protected:
     // and leaves the graph unreduced.
     void build_configured_reduction();
 
+    // Drops built reduction data without clearing inverse_graph or cached shortest path trees.
+    void drop_reduction();
+
 public:
     virtual ~GraphReducer() = default;
 

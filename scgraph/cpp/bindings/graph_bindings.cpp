@@ -543,8 +543,41 @@ NB_MODULE(cpp, m) {
             "Forgets the number of node scans of the last search in this thread. GeoGraph calls this method")
         .def_static("_get_last_node_scans", &get_last_node_scans,
             "Number of node scans of the last search in this thread (Dijkstra, A* and bucket searches), or None. GeoGraph calls this method")
-        .def("reset_cache", &Graph::reset_cache,
-             "Clear built caches in memory while keeping declared reduction and hierarchy settings")
+        .def("reset_cache", [](Graph& self, nb::handle targets) {
+            if (targets.is_none()) {
+                self.reset_cache();
+                return;
+            }
+            if (PyUnicode_Check(targets.ptr()) || PyBytes_Check(targets.ptr()) ||
+                PyByteArray_Check(targets.ptr())) {
+                throw nb::type_error("targets must be an iterable of target names, not a string or bytes");
+            }
+            bool reset_reduction = false;
+            bool reset_hierarchy = false;
+            bool reset_shortest_path_trees = false;
+            for (nb::handle item : targets) {
+                if (!PyUnicode_Check(item.ptr())) {
+                    throw nb::type_error("Each target must be a string");
+                }
+                const std::string name = nb::cast<std::string>(item);
+                if (name == "reduction") {
+                    reset_reduction = true;
+                } else if (name == "hierarchy") {
+                    reset_hierarchy = true;
+                } else if (name == "shortest_path_trees") {
+                    reset_shortest_path_trees = true;
+                } else {
+                    throw std::invalid_argument(
+                        "Unknown target '" + name +
+                        "': expected one of ['hierarchy', 'reduction', 'shortest_path_trees']");
+                }
+            }
+            if (reset_reduction || reset_hierarchy || reset_shortest_path_trees) {
+                self.reset_cache_targets(reset_reduction, reset_hierarchy, reset_shortest_path_trees);
+            }
+        }, nb::arg("targets").none() = nb::none(),
+           "Clear built caches in memory while keeping declared reduction and hierarchy settings "
+           "(targets in {'reduction', 'hierarchy', 'shortest_path_trees'}, or None for all)")
         .def("prepare", [](Graph& self, nb::handle targets) {
             bool prepare_reduction = false;
             bool prepare_hierarchy = false;

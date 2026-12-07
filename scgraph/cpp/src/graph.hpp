@@ -118,8 +118,11 @@ public:
     void load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_destination_node_ids, const double* weights, int n, int64_t m,
                   std::shared_ptr<const void> owner = nullptr);
 
-    // Override reset_cache to also clear ch_graph and tnr_graph
+    // Override reset_cache to clear all built caches in memory while keeping saved settings.
     void reset_cache() override;
+    // Clear selected built caches in memory while keeping saved settings.
+    // Clearing `reduction` cascades to `hierarchy` and `shortest_path_trees`.
+    void reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool reset_shortest_path_trees);
 
     // Tree algorithms
     TreeData get_shortest_path_tree(const NodeIdVariant& origin_id);
