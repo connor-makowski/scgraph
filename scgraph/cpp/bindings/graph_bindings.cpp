@@ -541,33 +541,46 @@ NB_MODULE(cpp, m) {
              "The marks of the reduction rule, one byte for each node: 1 for a node to reduce. The graph builds no "
              "reduction. GeoGraph calls this method")
         .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced,
-                                               std::optional<int32_t> max_node_count_of_chain) {
+                                               nb::handle max_node_count_of_chain) {
             if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("expected one mark per node");
             }
-            return self.build_reduction_from_marks(as_span(node_is_reduced), max_node_count_of_chain);
+            return self.build_reduction_from_marks(as_span(node_is_reduced),
+                                                   read_max_node_count_of_chain(max_node_count_of_chain));
         }, nb::arg("node_is_reduced"), nb::arg("max_node_count_of_chain").none() = nb::none(),
              "The reduction of the weights of the graph, as its one metric, from the marks of a reduction rule (one "
              "byte for each node, 1 for a reduced node). max_node_count_of_chain is the limit of the chains of the "
              "marks, or None when the chains have no known limit. On a large graph whose chains have a small limit, "
              "the reduction has no routes to the boundary. The graph does not read it. GeoGraph calls this method")
-        .def("_add_next_level", [](Graph& self, int iterations, const std::string& reduction_rule,
-                                   nb::handle max_node_count_of_chain) {
-            self.add_next_level(iterations, reduction_rule, read_max_node_count_of_chain(max_node_count_of_chain));
+        .def("_add_next_level_if_needed", [](Graph& self, int iterations, const std::string& reduction_rule,
+                                             nb::handle max_node_count_of_chain) {
+            self.add_next_level_if_needed(iterations, reduction_rule,
+                                          read_max_node_count_of_chain(max_node_count_of_chain));
         }, nb::arg("iterations"), nb::arg("reduction_rule"), nb::arg("max_node_count_of_chain").none(),
-             "Add the next level of the reduction rule to a graph that reads a reduction. The arguments are those of "
-             "reduce(). The graph gets no level when the reduction rule has one level, or when one chain can contain "
-             "all the kept nodes. GeoGraph calls this method after _reduce_with")
+             "Add the next level of the reduction rule when the rule has one and the graph has more kept nodes than "
+             "one chain can contain. The arguments are those of reduce(). GeoGraph calls this method after "
+             "_reduce_with")
         .def("_add_next_level_from_marks", [](Graph& self, Uint8Array node_is_reduced,
-                                              std::optional<int32_t> max_node_count_of_chain) {
+                                              nb::handle max_node_count_of_chain) {
             if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("expected one mark per node");
             }
-            self.add_next_level_from_marks(as_span(node_is_reduced), max_node_count_of_chain);
+            self.add_next_level_from_marks(as_span(node_is_reduced),
+                                           read_max_node_count_of_chain(max_node_count_of_chain));
         }, nb::arg("node_is_reduced"), nb::arg("max_node_count_of_chain").none(),
              "Add a next level from the marks of the next level of a graph that reads the same reduction (one byte "
              "for each node, 1 for a node that the next level reduces). No test runs. GeoGraph calls this method for "
              "the graph of each metric")
+        .def("_get_next_level_marks", [](const Graph& self) -> nb::object {
+            const auto marks = self.get_next_level_marks();
+            if (!marks) {
+                return nb::none();
+            }
+            return nb::bytes(marks->data(), marks->size());
+        }, "Return the marks of the next level as bytes (one byte for each node, 1 for a node that the next level "
+           "reduces), or None when the graph has no next level")
+        .def_prop_ro("_next_level_kept_node_count", &Graph::get_next_level_kept_node_count,
+             "The count of the nodes that both levels keep, or None when the graph has no next level")
         .def_prop_ro("_next_level_graph", &Graph::get_next_level_graph,
              "The graph of the next level, or None. It holds the kept nodes of this graph, with the edges of the "
              "reduced graph between them, and it reads its own reduction")

@@ -399,7 +399,7 @@ def test_reduce_refuses_an_unknown_reduction_rule(graph_class):
 
 # Without a limit, the next level of "star_cluster" would reduce every node
 # that the first level keeps, and no search would read it.
-def test_reduce_refuses_a_reduction_rule_of_two_levels_without_a_limit_of_a_chain(
+def test_reduce_refuses_a_two_level_reduction_rule_without_a_chain_limit(
     graph_class,
 ):
     graph = graph_class(_GRAPH)

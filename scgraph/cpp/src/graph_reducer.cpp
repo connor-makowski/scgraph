@@ -1,19 +1,16 @@
+// Read graph_reducer.hpp and scgraph/graph_reducer.py first.
+// reduction_rules.hpp defines the reduction rules and their node tests.
 #include <functional>
 #include <algorithm>
 #include <stdexcept>
-#include <string_view>
 #include "graph_reducer.hpp"
 #include "graph.hpp"
-#include "node_marking.hpp"
 #include "reduction_rules.hpp"
 #include "contraction_hierarchies.hpp"
 #include "transit_node_routing.hpp"
 #include "tasks_on_threads.hpp"
 
 namespace {
-
-using MarkNodesFunction = std::vector<uint8_t> (*)(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
-                                                   std::optional<int32_t> max_node_count_of_chain);
 
 // The rows of a reduced graph as dictionaries. Of several edges to one kept node, a
 // dictionary keeps the smallest weight.
@@ -28,80 +25,6 @@ std::vector<std::unordered_map<int, double>> rows_to_dictionaries(const CsrGraph
         }
     }
     return result;
-}
-
-// ReductionRule gives the functions that mark the nodes for one value of `reduction_rule`. Each
-// function is mark_reduced_nodes with the tests of one level, in the order of their runs
-// (reduction_rules.hpp).
-struct ReductionRule {
-    std::string_view name;
-    // This function marks the nodes of the graph, for the first level.
-    MarkNodesFunction mark_nodes_of_the_first_level;
-    // This function marks the nodes of the graph of the next level. It is null for a reduction
-    // rule with one level.
-    MarkNodesFunction mark_nodes_of_the_next_level;
-};
-
-// WHY THESE TESTS FOR THE NEXT LEVEL OF "star_cluster"
-//   The tests accept 1 more edge, then 2, then 4, up to 1,024, then every node with a neighbor.
-//   So the nodes that add the fewest edges are marked first, and only the chain limit ends the
-//   marks. The counts below come from passes over all the nodes of one graph. This graph holds
-//   the kept nodes of the network world_highways_and_marnet of release 3.6 after the star-mesh
-//   test. It has 52,330 nodes and 400,058 edges.
-//   - This list leaves 4,908 nodes and 243,924 edges.
-//   - A list that multiplies by 4 between two tests leaves 5,178 nodes and 280,974 edges.
-//   - has_neighbor alone leaves 8,672 nodes and 1,013,300 edges.
-//   reduce() runs the first test of a list in two stages, so its counts differ a little. It
-//   leaves 4,895 nodes with this list.
-constexpr ReductionRule REDUCTION_RULE_TABLE[] = {
-    {"star_triangle", mark_reduced_nodes<has_no_more_new_edges_than_edges>, nullptr},
-    {"star_mesh", mark_reduced_nodes<has_no_more_missing_edges_than_edges>, nullptr},
-    {"star_cluster", mark_reduced_nodes<has_no_more_missing_edges_than_edges>,
-     mark_reduced_nodes<has_at_most_extra_edges<1>, has_at_most_extra_edges<2>,
-                        has_at_most_extra_edges<4>, has_at_most_extra_edges<8>,
-                        has_at_most_extra_edges<16>, has_at_most_extra_edges<32>,
-                        has_at_most_extra_edges<64>, has_at_most_extra_edges<128>,
-                        has_at_most_extra_edges<256>, has_at_most_extra_edges<512>,
-                        has_at_most_extra_edges<1024>, has_neighbor>},
-    {"pass_through", mark_reduced_nodes<is_pass_through_node>, nullptr},
-};
-
-// This function returns the reduction rule that `reduction_rule` names. Throws
-// std::invalid_argument for a count of iterations below -1 or an unknown reduction rule. It
-// also throws for a reduction rule with a next level when `max_node_count_of_chain` has no
-// value (should_add_next_level gives the reason). The binding checks the type and the range
-// of max_node_count_of_chain (graph_bindings.cpp).
-const ReductionRule& find_reduction_rule(int iterations, const std::string& reduction_rule,
-                                         std::optional<int32_t> max_node_count_of_chain) {
-    if (iterations < -1) {
-        throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
-    }
-    for (const ReductionRule& known_reduction_rule : REDUCTION_RULE_TABLE) {
-        if (known_reduction_rule.name == reduction_rule) {
-            if (known_reduction_rule.mark_nodes_of_the_next_level != nullptr && !max_node_count_of_chain) {
-                throw std::invalid_argument("max_node_count_of_chain must be an int with the reduction rule '" +
-                                            reduction_rule + "', not None");
-            }
-            return known_reduction_rule;
-        }
-    }
-    throw std::invalid_argument(
-        "reduction_rule must be 'star_triangle', 'star_mesh', 'star_cluster' or 'pass_through', not '" +
-        reduction_rule + "'");
-}
-
-// This function tells whether a graph gets a next level. `kept_node_count` is the count of the
-// kept nodes of its reduction. `max_node_count_of_chain` is the limit of a chain.
-//
-// WHY THIS RULE
-//   The last test of a next level passes every node with a neighbor, so only the chain limit
-//   keeps a node. When one chain can contain all the kept nodes, the next level reduces them
-//   all. Every query then has its two ends in one chain of the next level, and no search reads
-//   the reduced graph of the next level. So a graph gets a next level only when it has more
-//   kept nodes than one chain can contain. Without a chain limit, one chain can always contain
-//   them all. So a reduction rule with a next level needs a chain limit (find_reduction_rule).
-bool should_add_next_level(int kept_node_count, int32_t max_node_count_of_chain) {
-    return kept_node_count > max_node_count_of_chain;
 }
 
 // This function returns the edges of the graph of the next level. The row of a kept node holds
@@ -153,11 +76,12 @@ constexpr int32_t MAX_NODE_COUNT_OF_CHAIN_TO_OMIT_ROUTES_TO_THE_BOUNDARY = DEFAU
 
 // This function tells whether a reduction can omit its routes to the boundary.
 // `max_node_count_of_chain` is the limit of the chains of the marks, or no value when the chains
-// have no known limit. `node_count` is the count of the nodes that the marks can reduce: the node
-// count of the graph, or the count of the kept nodes of the level before for a next level.
-bool can_omit_routes_to_the_boundary(std::optional<int32_t> max_node_count_of_chain, int node_count) {
+// have no known limit. `reducible_node_count` is the count of the nodes that the marks can
+// reduce: the node count of the graph, or the kept node count of the level before for a next
+// level.
+bool can_omit_routes_to_the_boundary(std::optional<int32_t> max_node_count_of_chain, int reducible_node_count) {
     return max_node_count_of_chain && *max_node_count_of_chain <= MAX_NODE_COUNT_OF_CHAIN_TO_OMIT_ROUTES_TO_THE_BOUNDARY &&
-           node_count >= MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY;
+           reducible_node_count >= MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY;
 }
 
 }  // namespace
@@ -235,8 +159,8 @@ std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std:
     return mark_nodes(this->graph(), inverse_graph, iterations, max_node_count_of_chain);
 }
 
-void GraphReducer::add_next_level(int iterations, const std::string& reduction_rule,
-                                  std::optional<int32_t> max_node_count_of_chain) {
+void GraphReducer::add_next_level_if_needed(int iterations, const std::string& reduction_rule,
+                                            std::optional<int32_t> max_node_count_of_chain) {
     const MarkNodesFunction mark_nodes =
         find_reduction_rule(iterations, reduction_rule, max_node_count_of_chain).mark_nodes_of_the_next_level;
     if (mark_nodes == nullptr || !reduction_ ||
@@ -260,6 +184,23 @@ void GraphReducer::add_next_level_from_marks(std::span<const uint8_t> node_is_re
     add_next_level_marked_by(
         [&](Graph&) { return std::vector<uint8_t>(node_is_reduced.begin(), node_is_reduced.end()); },
         max_node_count_of_chain);
+}
+
+std::optional<std::span<const uint8_t>> GraphReducer::get_next_level_marks() const {
+    if (!next_level_graph_ || !next_level_graph_->reduction_) {
+        return std::nullopt;
+    }
+    return next_level_graph_->is_reduced;
+}
+
+std::optional<int> GraphReducer::get_next_level_kept_node_count() const {
+    if (!reduction_ || !next_level_graph_ || !next_level_graph_->reduction_) {
+        return std::nullopt;
+    }
+    // The graph of the next level has a row for every node of this graph. No test marks a node
+    // without an edge, so its reduction counts the reduced nodes of the first level as kept
+    // nodes.
+    return next_level_graph_->reduction_->kept_node_count - (reduction_->node_count - reduction_->kept_node_count);
 }
 
 void GraphReducer::add_next_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
@@ -294,13 +235,13 @@ void GraphReducer::reduce(int iterations, const std::string& reduction_rule,
         reduce_with(build_reduction_from_marks(mark_reduced_nodes(iterations, reduction_rule, max_node_count_of_chain),
                                                max_node_count_of_chain),
                     0);
-        add_next_level(iterations, reduction_rule, max_node_count_of_chain);
+        add_next_level_if_needed(iterations, reduction_rule, max_node_count_of_chain);
     }
 }
 
 std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
                                                                          std::optional<int32_t> max_node_count_of_chain,
-                                                                         std::optional<int> node_count_of_the_level) {
+                                                                         std::optional<int> reducible_node_count) {
     this->ensure_inverse_graph();
     const auto view = [](const CsrGraph& rows) {
         return GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}};
@@ -313,7 +254,7 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::sp
             inverse_graph.clear();
             inverse_graph_computed = false;
         },
-        can_omit_routes_to_the_boundary(max_node_count_of_chain, node_count_of_the_level.value_or(this->graph().size())));
+        can_omit_routes_to_the_boundary(max_node_count_of_chain, reducible_node_count.value_or(this->graph().size())));
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {

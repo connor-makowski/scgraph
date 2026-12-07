@@ -200,9 +200,9 @@ A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` cho
 
 Of the first three reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. With the C++ extension, each reduction rule runs on several threads ([Threads](#threads)).
 
-`"star_cluster"` reduces in two levels. The first level is the reduction of `"star_mesh"`. The next level reduces the kept nodes once more, when they are more than `max_node_count_of_chain`. With fewer kept nodes, `"star_cluster"` gives the reduction of `"star_mesh"`. It needs a limit, so `max_node_count_of_chain=None` raises a `ValueError`. The tests of the next level run on one thread, and `iterations` also counts the passes of each of them.
+`"star_cluster"` reduces in two levels. The first level is the reduction of `"star_mesh"`. The next level reduces the kept nodes once more into clusters (chains of first-level kept nodes), when they are more than `max_node_count_of_chain`. With fewer kept nodes, `"star_cluster"` gives the reduction of `"star_mesh"`. It needs a limit, so `max_node_count_of_chain=None` raises a `ValueError`. At the next level, the first test runs in two stages (stage 1 on several threads with the C++ extension), and each later test runs on one thread. `iterations` counts the passes of each stage and of each later test.
 
-Choose `"star_cluster"` for a large network that answers many queries. `reduce()` then takes more time, and each search visits fewer nodes. After a load, call `geograph.reduce(reduction_rule="star_cluster")`. `cached_shortest_path`, `distance_matrix`, `contraction_hierarchy` and `tnr` search the first level, so their times do not change.
+Choose `"star_cluster"` for a large network that answers many queries. `reduce()` then takes more time, and each search visits fewer nodes. After a load, call `geograph.reduce(reduction_rule="star_cluster")`. `cached_shortest_path`, `distance_matrix`, `get_pareto_paths`, `contraction_hierarchy` and `tnr` search the first level, so their times do not change.
 
 On a small network, on one or two processors and in pure Python, a script that loads a network and answers ten queries takes less time with `"star_triangle"`. After a load, call `geograph.reduce(reduction_rule="star_triangle")`.
 

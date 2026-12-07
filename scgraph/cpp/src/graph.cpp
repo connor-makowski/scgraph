@@ -101,7 +101,7 @@ GraphResult Graph::run_query_with_reducer(
     const NodeIdVariant& destination_id,
     QueryFn&& query_fn,
     bool bidirectional,
-    bool first_level_only
+    bool uses_caller_graph
 ) {
     if (!reduction_) {
         return query_fn(*this, this->graph(), origin_id, destination_id);
@@ -111,8 +111,8 @@ GraphResult Graph::run_query_with_reducer(
     }
     // With a next level, the search runs on the graph of the next level, which answers the
     // query between kept nodes of this graph in the same way. Its path holds kept nodes of
-    // this graph only.
-    Graph* const next_level_graph = first_level_only ? nullptr : next_level_graph_.get();
+    // this graph only. A search with uses_caller_graph stays on this graph.
+    Graph* const next_level_graph = uses_caller_graph ? nullptr : next_level_graph_.get();
     const auto search_between_kept_nodes = [&](const NodeIdVariant& origin, const NodeIdVariant& destination) {
         return next_level_graph
                    ? next_level_graph->run_query_with_reducer(origin, destination, query_fn, bidirectional)
@@ -1577,8 +1577,8 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
             }
             return get_tree_path(orig_v, dest, cache[orig], length_only);
         };
-        // The trees are those of the reduced graph of this graph, so the search stays on the
-        // first level.
+        // The cached trees belong to this graph object, so the search keeps the caller's graph
+        // and stays on the first level.
         return run_query_with_reducer(origin_id, destination_id, run_cached, false, true);
     }
 

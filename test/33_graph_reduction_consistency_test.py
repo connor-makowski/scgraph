@@ -362,11 +362,11 @@ GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
 }
 
 # This table lists the graphs that the general test also checks with a reduction
-# without routes to the boundary, for each build. reduce() builds this form for
-# the star-mesh rule on a large graph, with the C++ extension only. A route to
-# the boundary joins a reduced node to a boundary node of its chain, through
-# reduced nodes only. A search follows it from the reduced node: forwards for an
-# origin, backwards for a destination
+# without routes to the boundary, for each build. reduce() builds this form on a
+# large graph when max_node_count_of_chain is 256 or less, with the C++
+# extension only. A route to the boundary joins a reduced node to a boundary
+# node of its chain, through reduced nodes only. A search follows it from the
+# reduced node: forwards for an origin, backwards for a destination
 # (scgraph/cpp/src/graph_reduction.hpp).
 GRAPHS_CHECKED_WITHOUT_ROUTES_TO_THE_BOUNDARY = {"cpp": CHECKED_GRAPHS}
 
@@ -395,8 +395,10 @@ CYCLE_THROUGH_TWO_KEPT_NODES = [
 # One pass of reduce(), or passes until nothing changes.
 _ITERATIONS = [1, -1]
 
-# The reduction rules that mark the nodes that reduce() hides.
-_REDUCTION_RULES = ["star_triangle", "star_mesh", "pass_through"]
+# The reduction rules with one level. "star_cluster" reduces in two levels and
+# needs a small chain limit on these small graphs, so it is tested below with
+# chains of 2 nodes.
+_SINGLE_LEVEL_REDUCTION_RULES = ["star_triangle", "star_mesh", "pass_through"]
 
 # The graphs of the general test have fewer than 30 nodes, so the default limit
 # of 256 nodes of a chain cuts no chain. One graph in four is also reduced with
@@ -510,7 +512,7 @@ def _list_reduced_graphs(
     # dictionaries, with the search that gives the shortest lengths of this
     # graph, and with what an assertion that fails shows.
     for graph, reduction_rule in itertools.product(
-        CHECKED_GRAPHS, _REDUCTION_RULES
+        CHECKED_GRAPHS, _SINGLE_LEVEL_REDUCTION_RULES
     ):
         g = graph_class(deepcopy(graph))
         g.reduce(iterations, reduction_rule=reduction_rule)
@@ -520,7 +522,7 @@ def _list_reduced_graphs(
     # 256 nodes, the graphs of the general test are too small for it.
     for graph, reduction_rule in itertools.product(
         GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES,
-        [*_REDUCTION_RULES, "star_cluster"],
+        [*_SINGLE_LEVEL_REDUCTION_RULES, "star_cluster"],
     ):
         g = graph_class(deepcopy(graph))
         g.reduce(
@@ -576,7 +578,7 @@ def _list_reduced_graphs(
             ),
             0,
         )
-        g._add_next_level(iterations, "star_cluster", 2)
+        g._add_next_level_if_needed(iterations, "star_cluster", 2)
         yield graph, g, "dijkstra", "next level, no routes to the boundary"
     # A next level on one reduction for two metrics, as in a geograph. The
     # graph of the first metric runs the tests of the next level, and the
@@ -594,9 +596,9 @@ def _list_reduced_graphs(
         bytes(g._mark_reduced_nodes(iterations, "star_mesh", 2)),
     )
     g._reduce_with(reduction, 0)
-    g._add_next_level(iterations, "star_cluster", 2)
+    g._add_next_level_if_needed(iterations, "star_cluster", 2)
     yield grid, g, "dijkstra", "next level, metric 0 of two"
-    next_level_marks = bytes(g._next_level_graph.is_reduced)
+    next_level_marks = g._get_next_level_marks()
     g = graph_class(deepcopy(grid_of_second_metric))
     g._reduce_with(reduction, 1)
     g._add_next_level_from_marks(next_level_marks, 2)
@@ -605,7 +607,7 @@ def _list_reduced_graphs(
     # lengths of these graphs come from bellman_ford
     for graph, reduction_rule in itertools.product(
         GRAPHS_WITH_A_NEGATIVE_WEIGHT.get((build, algorithm), []),
-        _REDUCTION_RULES,
+        _SINGLE_LEVEL_REDUCTION_RULES,
     ):
         g = graph_class(deepcopy(graph))
         g.reduce(iterations, reduction_rule=reduction_rule)
@@ -752,7 +754,7 @@ def test_reduced_graphs_and_their_connections_are_the_same_without_routes_to_the
     [CYCLE_OF_REDUCED_NODES, CYCLE_THROUGH_ONE_KEPT_NODE],
     ids=["reduced nodes only", "one kept node"],
 )
-@pytest.mark.parametrize("reduction_rule", _REDUCTION_RULES)
+@pytest.mark.parametrize("reduction_rule", _SINGLE_LEVEL_REDUCTION_RULES)
 @_fail_instead_of_looping(seconds=20)
 def test_reduce_refuses_a_cycle_of_negative_length(
     graph_class, graph, reduction_rule

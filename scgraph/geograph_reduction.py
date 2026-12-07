@@ -110,10 +110,10 @@ from collections.abc import Sequence
 from operator import is_
 from typing import TYPE_CHECKING
 
-from scgraph.graph_reducer import _check_reduce_arguments
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
+from scgraph.helpers.reduction_rules import find_reduction_rule
 from scgraph.metrics import Metric
 from scgraph.step_logs import log_step
 
@@ -201,9 +201,7 @@ class GeoGraphReduction:
         - `ValueError`: An argument is wrong (see `Graph.reduce`). A length is negative and the geograph has other metrics, unless `lazy=True`
         """
         # This call raises the errors of `Graph.reduce` for a wrong argument.
-        _check_reduce_arguments(
-            iterations, reduction_rule, max_node_count_of_chain
-        )
+        find_reduction_rule(iterations, reduction_rule, max_node_count_of_chain)
         reduce_arguments = (
             (iterations, reduction_rule, max_node_count_of_chain)
             if iterations
@@ -322,7 +320,9 @@ class GeoGraphReduction:
             # level of `graph_object` fit the new reduction. They are copied
             # before `reset_cache()` releases the graph of the next level.
             next_level_marks = (
-                None if runs_reduction_rule else self._copy_next_level_marks()
+                None
+                if runs_reduction_rule
+                else self.graph_object._get_next_level_marks()
             )
             self._drop_reduction()
             # `reset_cache()` releases the reduction that `graph_object` reads,
@@ -357,7 +357,9 @@ class GeoGraphReduction:
                     )
                 self.graph_object._reduce_with(reduction, 0)
                 if runs_reduction_rule:
-                    self.graph_object._add_next_level(*self._reduce_arguments)
+                    self.graph_object._add_next_level_if_needed(
+                        *self._reduce_arguments
+                    )
                 elif next_level_marks is not None:
                     self.graph_object._add_next_level_from_marks(
                         next_level_marks, self._get_max_node_count_of_chain()
@@ -376,14 +378,12 @@ class GeoGraphReduction:
             self._reduction_metrics = metric_records
             values["nodes"] = reduction.node_count
             values["kept_nodes"] = reduction.kept_node_count
-            next_level_graph = self.graph_object._next_level_graph
-            if next_level_graph is not None:
-                # The graph of the next level has a row for every node. No
-                # test can mark a node without an edge, so its reduction
-                # counts the reduced nodes of the first level as kept nodes.
+            next_level_kept_node_count = (
+                self.graph_object._next_level_kept_node_count
+            )
+            if next_level_kept_node_count is not None:
                 values["kept_nodes_of_the_next_level"] = (
-                    next_level_graph._reduction.kept_node_count
-                    - (reduction.node_count - reduction.kept_node_count)
+                    next_level_kept_node_count
                 )
             values["edges"] = len(reduction.edge_destination_node_ids) + len(
                 reduction.inverse_edge_destination_node_ids
@@ -402,16 +402,6 @@ class GeoGraphReduction:
             else self._reduce_arguments[2]
         )
 
-    def _copy_next_level_marks(self) -> bytes | None:
-        # The marks of the next level of `graph_object`, one byte for each
-        # node, or None when `graph_object` has no next level
-        next_level_graph = self.graph_object._next_level_graph
-        return (
-            None
-            if next_level_graph is None
-            else bytes(next_level_graph.is_reduced)
-        )
-
     def _reduce_graph_of_metric(
         self, graph: "Graph", reduction: "GraphReduction", metric_id: int
     ) -> None:
@@ -419,7 +409,7 @@ class GeoGraphReduction:
         # metric. When `graph_object` has a next level, the graph gets its own
         # next level from the same marks (step 8 of the module docstring).
         graph._reduce_with(reduction, metric_id)
-        next_level_marks = self._copy_next_level_marks()
+        next_level_marks = self.graph_object._get_next_level_marks()
         if next_level_marks is not None:
             graph._add_next_level_from_marks(
                 next_level_marks, self._get_max_node_count_of_chain()

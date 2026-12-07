@@ -17,6 +17,10 @@ class CHGraph;
 class TNRGraph;
 class Graph;
 
+// GraphReducer manages the reduction of a Graph: marking nodes with a reduction rule
+// (reduction_rules.hpp), reading a GraphReduction (graph_reduction.hpp), maintaining an
+// optional next level, and expanding reduced paths back to original nodes.
+// scgraph/graph_reducer.py explains the full reduction model and the next level, with examples.
 class GraphReducer : public GraphUtils {
 protected:
     // After reduce(), the graph reads a reduction (graph_reduction.hpp) with the weights of one
@@ -65,8 +69,9 @@ protected:
 
     // A reduction rule can reduce in two levels (scgraph/graph_reducer.py, THE NEXT LEVEL).
     // next_level_graph_ is the graph of the next level, or null for a reduction of one level.
-    // - Its nodes have the node ids of this graph. Its edges are the edges of reduced_graph
-    //   between kept nodes. The row of a reduced node of this graph is empty.
+    // - Its nodes keep the node ids of this graph, so searches, A* heuristics and path
+    //   expansion work across levels without renumbering nodes. Its edges are the edges of
+    //   reduced_graph between kept nodes. The row of a reduced node of this graph is empty.
     // - It reads its own reduction. A search then runs on its reduced graph, and this graph
     //   gives the search its kept nodes around a reduced origin or destination.
     // Example: this graph has 6 nodes, and nodes 4 and 5 are reduced. next_level_graph_ has 6
@@ -90,13 +95,12 @@ public:
     void reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id);
     const std::shared_ptr<GraphReduction>& get_reduction() const { return reduction_; }
 
-    // This method adds the next level of the reduction rule `reduction_rule` to a graph that
-    // reads a reduction. The arguments are those of reduce(). The tests that the reduction rule
-    // gives for the next level mark the nodes of the graph of the next level. The method adds
-    // no level when the reduction rule has one level, or when should_add_next_level
-    // (graph_reducer.cpp) refuses one. An error leaves the graph not reduced.
-    void add_next_level(int iterations, const std::string& reduction_rule,
-                        std::optional<int32_t> max_node_count_of_chain);
+    // This method adds the next level of the reduction rule `reduction_rule` when the rule has
+    // a next level and the graph has more kept nodes than one chain can contain
+    // (should_add_next_level in reduction_rules.hpp). Otherwise it does nothing. The arguments
+    // are those of reduce(). An error leaves the graph not reduced.
+    void add_next_level_if_needed(int iterations, const std::string& reduction_rule,
+                                  std::optional<int32_t> max_node_count_of_chain);
     // This method adds a next level from marks, and runs no test. `node_is_reduced` holds the
     // marks of the next level of a graph with the same kept nodes and the same edges between
     // them: one byte for each node, 1 for a node that the next level reduces. The tests of a
@@ -106,6 +110,12 @@ public:
     void add_next_level_from_marks(std::span<const uint8_t> node_is_reduced,
                                    std::optional<int32_t> max_node_count_of_chain);
     const std::shared_ptr<Graph>& get_next_level_graph() const { return next_level_graph_; }
+    // This method returns the marks of the next level (one byte for each node, 1 for a node
+    // that the next level reduces), or no value when this graph has no next level.
+    std::optional<std::span<const uint8_t>> get_next_level_marks() const;
+    // This method returns the count of the nodes that both levels keep, or no value when this
+    // graph has no next level.
+    std::optional<int> get_next_level_kept_node_count() const;
 
     std::vector<int> expand_path(const std::vector<int>& path) const;
     // The edge of the row of `node_id` to the kept node `kept_node_id` with the smallest weight,
@@ -159,19 +169,19 @@ public:
     // holds, and frees the inverse edges when it has read them. The reduction has no routes to
     // the boundary on a large graph whose chains have a small limit. graph_reduction.hpp explains
     // this form, and graph_reducer.cpp gives the two sizes. The graph does not read the reduction:
-    // GeoGraph calls this method. `node_count_of_the_level` is the count of the nodes that the
-    // marks can reduce. It has no value for the first level, whose count is the node count of
-    // the graph. The graph of a next level gives the count of the kept nodes of the level before
-    // it, because its other rows are empty.
+    // GeoGraph calls this method. `reducible_node_count` is the count of the nodes that the
+    // marks can reduce. It has no value for the first level, where every node of the graph can
+    // be reduced. The graph of a next level passes the kept node count of the level before it,
+    // because its other rows are empty.
     std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
                                                                std::optional<int32_t> max_node_count_of_chain,
-                                                               std::optional<int> node_count_of_the_level = std::nullopt);
+                                                               std::optional<int> reducible_node_count = std::nullopt);
 
     // This method marks the nodes with the reduction rule `reduction_rule` ("star_triangle",
     // "star_mesh", "star_cluster" or "pass_through"), with chains of `max_node_count_of_chain`
     // nodes or fewer when it has a value. It then builds a reduction for the weights of the graph
-    // as its one metric, and reads it. It then adds the next level of the reduction rule
-    // (add_next_level).
+    // as its one metric, reads it, and adds the next level when the rule needs one
+    // (add_next_level_if_needed).
     void reduce(int iterations = -1, const std::string& reduction_rule = "star_mesh",
                 std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN);
 

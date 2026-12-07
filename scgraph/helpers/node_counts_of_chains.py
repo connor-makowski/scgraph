@@ -1,6 +1,6 @@
 """
 This module is the pure-Python version of `NodeCountsOfChains`, which limits the
-node count of each chain while a reduction rule marks nodes. The three reduction
+node count of each chain while a reduction rule marks nodes. The reduction
 rules use it. This module is internal.
 `scgraph/cpp/src/node_counts_of_chains.hpp` explains it, with examples. Read it
 first.

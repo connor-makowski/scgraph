@@ -347,17 +347,20 @@ The code, the tests and the documents use these words for a reduction, each with
 | Contracted edge | An edge between two boundary nodes that stands for the shortest route between them through the chain |
 | Hidden nodes of an edge | The reduced nodes of the route that the edge stands for |
 | Route to the boundary | A route that joins a reduced node to a boundary node of its chain, through reduced nodes only |
+| Extra edges | The edges that hiding a node adds to the reduced graph: its missing edges between neighbors minus its own edges |
+| Reduction level, first level, next level | One full pass of marking and building a reduction. A two-level rule builds a first level on the graph, then a next level on the kept nodes of the first level |
+| Cluster (in `"star_cluster"`) | A chain of first-level kept nodes reduced at the next level |
 
 `graph.reduce(iterations=-1, *, reduction_rule="star_mesh", max_node_count_of_chain=256)` reduces a `Graph` in memory:
 
-1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. Each reduction rule gives one test of one node or more. `scgraph/helpers/reduction_rules.py` holds the tests, with examples. The passes run the first test on the nodes and mark the nodes that pass it, in two stages (`scgraph/helpers/node_marking.py`).
+1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. `scgraph/helpers/reduction_rules.py` (and `scgraph/cpp/src/reduction_rules.hpp`) defines every reduction rule and its node tests, with examples. Each reduction rule gives one test of one node or more. The passes run the first test in two stages (stage 1 in windows on several threads in C++, stage 2 over all nodes), then run each later test over all unmarked nodes on one thread (`scgraph/helpers/node_marking.py`).
 
    | `reduction_rule` | The nodes that it hides | Its test |
    |---|---|---|
    | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge | `has_no_more_missing_edges_than_edges` |
    | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. A node with edges both ways to three other nodes is reduced: its star of edges becomes a triangle between its neighbors. A node with four is kept | `has_no_more_new_edges_than_edges` |
    | `"pass_through"` | A pass-through node. Release 3.6 hid these nodes, in another order | `is_pass_through_node` |
-   | `"star_cluster"` | The nodes of `"star_mesh"`, then most of the nodes that it keeps (step 5) | `has_no_more_missing_edges_than_edges`, then the tests of the next level |
+   | `"star_cluster"` | The nodes of `"star_mesh"`, then most of the nodes that it keeps as clusters at the next level (step 4) | `has_no_more_missing_edges_than_edges`, then the tests of the next level |
 
    A pass-through node passes the star-triangle test, and a node that passes the star-triangle test passes the star-mesh test. So, of these three reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. `"star_cluster"` hides more nodes than `"star_mesh"` on a graph that gets a next level.
 2. **Group them into chains**: A chain is a group of reduced nodes joined by edges. `reduced_node_chain_ids` gives the chain of each node. Each reduction rule keeps a node whose mark would make a chain of more than `max_node_count_of_chain` nodes. A union-find counts the nodes of each chain while the reduction rule marks the nodes (`scgraph/cpp/src/node_counts_of_chains.hpp`).
@@ -370,13 +373,14 @@ The code, the tests and the documents use these words for a reduction, each with
    The result is a reduction. A reduction is one object that holds these edges in arrays. The graph reads it for its searches. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them.
 
    A reduction can omit its routes to the boundary. They are most of its edges, so the reduction then uses less memory. A query finds the routes that it needs with a search in the chain (`scgraph/cpp/src/searches_in_chain.hpp`). With the C++ extension, `reduce()` builds such a reduction when the graph is large and `max_node_count_of_chain` is 256 or less.
-4. **Answer a query (`run_with_reduced`)**:
-   * **Both ends outside chains**: the search runs on the reduced graph.
+4. **Add a next level (`"star_cluster"` only)**: Steps 1 to 3 are the first level. The graph of the next level holds the kept nodes of the first level, with the edges of the reduced graph between them, and empty rows for first-level reduced nodes so node ids do not change. `reduce()` reduces this graph in the same way, with tests that accept extra edges: `has_no_more_extra_edges_than` with a bound that doubles from 1 to 1,024, then `has_neighbor`. A graph gets a next level only when it has more kept nodes than one chain can contain. The docstring of `scgraph/graph_reducer.py` explains the next level, with an example (*THE NEXT LEVEL*).
+5. **Answer a query (`run_with_reduced`)**:
+   * **Both ends outside chains**: the search runs on the reduced graph (or on the graph of the next level when the graph has one).
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.
    * **Destination inside a chain**: the destination becomes a dictionary of distances from the boundary nodes of its chain.
    * **Both ends inside the same chain**: the query is answered on the original graph, without the reduced graph.
-   * **Path expansion**: `@Graph.algorithm` replaces each contracted edge of the result by the nodes of its chain.
-5. **Add a next level (`"star_cluster"` only)**: Steps 1 to 3 are the first level. The graph of the next level holds the kept nodes of the first level, with the edges of the reduced graph between them. `reduce()` reduces this graph in the same way, with tests that accept more new edges. These tests are `has_at_most_extra_edges`, with a bound that doubles from 1 to 1,024, then `has_neighbor`. A query replaces a reduced origin and a reduced destination by the kept nodes around them. The graph of the next level then answers the query between these kept nodes, with the same algorithm. Each level then expands the path with its own hidden nodes. A graph gets a next level only when it has more kept nodes than one chain can contain. The docstring of `scgraph/graph_reducer.py` explains the next level, with an example (*THE NEXT LEVEL*).
+   * **Next level**: after replacing reduced ends at the first level, `run_with_reduced` calls itself on the graph of the next level with the same algorithm.
+   * **Path expansion**: `@Graph.algorithm` expands the path at each level, replacing each contracted edge by the hidden nodes of its chain.
 
 `iterations=-1`, the default, repeats the passes until a pass marks no new node. `iterations=1` runs one pass.
 
@@ -427,8 +431,8 @@ def my_search(graph, origin_id, destination_id, **kwargs):
 ### What the Decorator Does
 * **On a reduced graph**: It replaces an end inside a chain by a dictionary of distances to the boundary nodes. It runs the function on `search_graph`. It then expands the returned path to the original nodes.
 * **With `bidirectional=True`**: The function can also read `graph.search_inverse_graph`.
-* **On a graph with a next level** (section 4, step 5): It runs the function on the graph of the next level. The argument `graph` is then that graph, and `graph.search_graph` is its reduced graph.
-* **With `first_level_only=True`**: It runs the function on the reduced graph of the first level only, and `graph` is always the graph of the caller. A function needs this option when it reads data of the graph of the caller, such as an attribute that the caller set. `cached_shortest_path` uses it, because it reads the trees that the graph of the caller keeps.
+* **On a graph with a next level** (section 4, step 4): It runs the function on the graph of the next level. The argument `graph` is then that graph, and `graph.search_graph` is its reduced graph.
+* **With `uses_caller_graph=True`**: It runs the function on the caller's graph at the first reduction level, and `graph` is always the caller's graph. A function needs this option when it reads data owned by the caller's graph, such as cached trees or a custom attribute. `cached_shortest_path` uses it, because it reads the trees that the caller's graph keeps.
 * **On a graph that is not reduced**: It calls the function directly.
 
 ---

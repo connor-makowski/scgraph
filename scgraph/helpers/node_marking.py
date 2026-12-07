@@ -125,8 +125,8 @@ def mark_reduced_nodes(
         graph: For each node, the nodes that its edges go to, with their weights.
         inverse_graph: For each node, the nodes that its edges come from, with
             their weights.
-        iterations: The largest count of passes of each stage, 1 or more, or -1
-            to run passes until one marks no node.
+        iterations: The largest count of passes of each stage and of each later
+            test, 1 or more, or -1 to run passes until one marks no node.
         max_node_count_of_chain: The largest node count of a chain, 1 or more,
             or None for no limit.
         reduction_tests: The tests of the reduction rule, one or more, in the

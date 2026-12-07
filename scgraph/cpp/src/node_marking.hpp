@@ -220,7 +220,7 @@ public:
     // node that is not marked gets has_changed_neighbors set, because the test has changed. The
     // passes then run over all the nodes, on the calling thread, with context 0.
     template <CanReduceNode can_reduce_node>
-    void run_passes_with_a_later_test(int iterations) {
+    void run_passes_with_later_test(int iterations) {
         for (size_t node_id = 0; node_id < is_reduced.size(); ++node_id) {
             has_changed_neighbors_[node_id] = !is_reduced[node_id];
         }
@@ -293,6 +293,6 @@ std::vector<uint8_t> mark_reduced_nodes(const CsrGraph& graph, const CsrGraph& i
             windows.first_node_id_of(window_id), windows.end_node_id_of(window_id), iterations, thread_id);
     });
     node_marking.run_passes_over_all_nodes<first_test>(iterations);
-    (node_marking.run_passes_with_a_later_test<later_tests>(iterations), ...);
+    (node_marking.run_passes_with_later_test<later_tests>(iterations), ...);
     return std::move(node_marking.is_reduced);
 }
