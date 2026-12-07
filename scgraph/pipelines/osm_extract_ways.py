@@ -26,8 +26,8 @@ THE OPTIONS
   `--option load_turn_restrictions=false`.
 - `elevation`: whether the network file keeps the elevation gain and loss of each
   edge. False by default. With true, the build reads the elevation tiles of the
-  area. After a load, `GeoGraph.create_elevation_metrics()` makes the metrics
-  `elevation_gain` and `elevation_loss` from the file, and reads no tile.
+  area, and `GeoGraph.build_geograph` loads the metrics `elevation_gain` and
+  `elevation_loss` automatically (pass `load_elevation_metrics=False` to skip them).
 
 WHAT THE NETWORK HOLDS
 

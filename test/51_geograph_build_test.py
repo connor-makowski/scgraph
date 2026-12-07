@@ -1378,11 +1378,38 @@ def test_a_network_built_with_elevation_keeps_its_elevations(
     road_1 = GeoGraph.build_geograph(
         "osm_extract_ways", options=options, cache_dir=tmp_path
     )
-    road_1.create_elevation_metrics()
+    # `options={"elevation": True}` loads `elevation_gain` and `elevation_loss`
+    # automatically without needing a second call to `create_elevation_metrics`.
+    assert road_1.metrics == ["length", "elevation_gain", "elevation_loss"]
     # Road 1 climbs 1 m from node 1, at 0 E, to node 2, at 0.01 E
     edges = road_1.get_edges()
     gains = [edge["metric_weights"]["elevation_gain"] for edge in edges]
     assert sorted(gains) == [0, pytest.approx(1)]
+
+    # Passing `load_elevation_metrics=False` skips creating the two metrics
+    # while keeping the stored node elevations readable from the file.
+    road_without_metrics = GeoGraph.build_geograph(
+        "osm_extract_ways",
+        options=options,
+        cache_dir=tmp_path,
+        load_elevation_metrics=False,
+    )
+    assert road_without_metrics.metrics == ["length"]
+    assert road_without_metrics.get_node_elevations() == (
+        road_1.get_node_elevations()
+    )
+
+    # `lazy=True` snapshots `options`, so mutating caller dict afterwards does
+    # not disable automatic elevation metric loading.
+    mutable_options = dict(options)
+    lazy_road = GeoGraph.build_geograph(
+        "osm_extract_ways",
+        options=mutable_options,
+        cache_dir=tmp_path,
+        lazy=True,
+    )
+    mutable_options["elevation"] = False
+    assert lazy_road.metrics == ["length", "elevation_gain", "elevation_loss"]
 
 
 def test_a_network_is_refused_without_its_required_option(tmp_path):
