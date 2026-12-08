@@ -310,23 +310,26 @@ def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
 
 
 # The setting routes_to_the_boundary chooses the form of each level of a
-# reduction. With "auto", the default, a level stores its routes to the boundary
-# when it keeps fewer nodes than 140 times the node count of its largest chain.
-# With "searched", no level stores them. The graph is a line with edges both
-# ways. With chains of 1 node, each level keeps one node in two: 50 then 25
-# nodes of a line of 100 nodes, and 200 then 100 nodes of a line of 400 nodes.
-# The private attributes show the form of each level.
+# reduction. With "auto", the default, a reduction of one level stores its
+# routes to the boundary when it keeps fewer nodes than 140 times the node count
+# of its largest chain. With two levels, "auto" stores the routes of the first
+# level, and the next level follows the rule of one level. With "searched", no
+# level stores them. The graph is a line with edges both ways. With chains of 1
+# node, each level keeps one node in two: 50 nodes of a line of 100 nodes, 200
+# then 100 nodes of a line of 400 nodes, and 600 then 300 nodes of a line of
+# 1,200 nodes. The private attributes show the form of each level.
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
-    "node_count, routes_to_the_boundary, first_level_stores, next_level_stores",
+    "node_count, level_count, routes_to_the_boundary, level_stores_its_routes",
     [
-        (100, "auto", True, True),
-        (400, "auto", False, True),
-        (400, "searched", False, False),
+        (100, 1, "auto", [True]),
+        (400, 1, "auto", [False]),
+        (1200, 2, "auto", [True, False]),
+        (400, 2, "searched", [False, False]),
     ],
 )
 def test_routes_to_the_boundary_chooses_the_form_of_each_level(
-    node_count, routes_to_the_boundary, first_level_stores, next_level_stores
+    node_count, level_count, routes_to_the_boundary, level_stores_its_routes
 ):
     graph = CppGraph(
         [
@@ -336,14 +339,12 @@ def test_routes_to_the_boundary_chooses_the_form_of_each_level(
     )
 
     graph.create_reduction(
-        level_count=2,
+        level_count=level_count,
         max_node_count_of_chain=1,
         routes_to_the_boundary=routes_to_the_boundary,
     )
 
-    first_level, next_level = (
-        graph._reduction,
-        graph._next_level_graph._reduction,
-    )
-    assert first_level.has_routes_to_the_boundary is first_level_stores
-    assert next_level.has_routes_to_the_boundary is next_level_stores
+    levels = [graph, graph._next_level_graph][:level_count]
+    assert [
+        level._reduction.has_routes_to_the_boundary for level in levels
+    ] == level_stores_its_routes

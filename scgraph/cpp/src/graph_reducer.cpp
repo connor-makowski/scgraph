@@ -227,12 +227,21 @@ void GraphReducer::add_next_level_marked_by(const std::function<std::vector<uint
 void GraphReducer::build_configured_reduction() {
     const ReductionSettings settings = *reduction_settings_;
     try {
-        reduce_with(
-            build_reduction_from_marks(
-                mark_reduced_nodes(settings.iterations, settings.reduction_rule, settings.max_node_count_of_chain),
-                settings.routes_to_the_boundary),
-            0);
-        if (settings.level_count == 2) {
+        const std::vector<uint8_t> node_is_reduced =
+            mark_reduced_nodes(settings.iterations, settings.reduction_rule, settings.max_node_count_of_chain);
+        // The marks give the count of the kept nodes of the first level. So the graph knows
+        // whether a next level follows before the kernel builds the first level.
+        const bool gets_next_level =
+            settings.level_count == 2 &&
+            should_add_next_level(static_cast<int>(std::count(node_is_reduced.begin(), node_is_reduced.end(), 0)),
+                                  *settings.max_node_count_of_chain);
+        // With "auto", the first level of two levels stores its routes to the boundary
+        // (graph_reduction.hpp gives the reason, at should_store_routes_to_the_boundary).
+        const bool stores_routes_of_the_first_level = gets_next_level && settings.routes_to_the_boundary == "auto";
+        reduce_with(build_reduction_from_marks(
+                        node_is_reduced, stores_routes_of_the_first_level ? "stored" : settings.routes_to_the_boundary),
+                    0);
+        if (gets_next_level) {
             add_next_level_if_needed(settings.iterations, *settings.max_node_count_of_chain,
                                      settings.routes_to_the_boundary);
         }
