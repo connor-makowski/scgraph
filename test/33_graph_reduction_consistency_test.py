@@ -693,12 +693,15 @@ def test_reduced_graph_matches_unreduced_graph(
 
 # With the C++ extension and routes_to_the_boundary="searched",
 # create_reduction() omits the routes to the boundary. The row of a reduced node
-# in the reduced graphs then comes from a search in its chain, and the
-# connections come from a reduction with routes to the boundary, built from the
-# same marks. In this graph, create_reduction() reduces nodes 0 and 1, and the
-# route from node 0 through node 1 to node 2 has an infinite weight. The search
-# in the chain ignores it, as a query does. The stored routes hold it with the
-# weight infinity, which closes it.
+# in the reduced graphs then comes from a search in its chain. The attributes
+# reduced_graph_connections and reduced_inverse_graph_connections are the
+# connections. They give the hidden nodes of each contracted edge. They come
+# from a second reduction with routes to the boundary, which the graph builds
+# from the same marks. In this graph, create_reduction() reduces nodes 0 and 1.
+# The route from node 0 through node 1 to node 2 has an infinite weight. A route
+# of infinite weight is closed, and no search takes it. The search in the chain
+# ignores this route, as a query does. The stored routes keep it, with the
+# weight infinity.
 @needs_the_cpp_extension
 def test_reduced_graphs_and_their_connections_are_the_same_without_routes_to_the_boundary():
     graph = [{0: 3, 1: 3}, {2: float("inf")}, {2: 3, 1: 2, 0: 1}]
@@ -712,7 +715,9 @@ def test_reduced_graphs_and_their_connections_are_the_same_without_routes_to_the
     )
 
     def read_attributes(graph):
-        # The edges that are not closed, and the connections.
+        # read_attributes returns the edges of reduced_graph that are not
+        # closed, the rows of reduced_inverse_graph, and the two attributes of
+        # the connections.
         return [
             [
                 {v: w for v, w in row.items() if w != float("inf")}

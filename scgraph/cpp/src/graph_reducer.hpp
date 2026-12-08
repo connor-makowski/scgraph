@@ -181,10 +181,12 @@ public:
     CsrGraph get_or_build_reduced_graph_with_routes_to_the_boundary(bool inverse) const;
     std::span<const uint8_t> get_is_reduced_internal() const { return is_reduced; }
     std::span<const int32_t> get_reduced_node_chain_ids_internal() const { return reduced_node_chain_ids; }
-    // This method returns the row of `node_id` in reduced_graph (in reduced_inverse_graph if
-    // `inverse`): one edge for each kept node, with the smallest weight. On a reduction without
-    // routes to the boundary, the row of a reduced node comes from find_routes_to_the_boundary,
-    // so the graph builds no second reduction. The graph must read a reduction.
+    // This method returns the row of `node_id` in reduced_graph. The row is the list of the edges
+    // from this node. When `inverse` is true, the method returns the row in reduced_inverse_graph,
+    // which is the list of the edges to this node. The row has one edge for each kept node, with
+    // the smallest weight. On a reduction without routes to the boundary, the row of a reduced
+    // node comes from find_routes_to_the_boundary. So the graph builds no second reduction. The
+    // graph must have a reduction.
     std::vector<std::pair<int, double>> get_reduced_row(int node_id, bool inverse) const;
     // The two reduced graphs as dictionaries, with the smallest weight for each kept node
     std::vector<std::unordered_map<int, double>> get_reduced_graph() const;

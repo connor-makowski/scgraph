@@ -36,7 +36,8 @@ The decorator `@Graph.algorithm` adds an algorithm of your own, which also runs 
 @Graph.algorithm
 def custom_solver(self, origin_id: int | dict, destination_id: int | dict) -> dict:
     # A search in one direction on self.search_graph (the reduced graph after create_reduction()).
-    # self.search_graph[u] gives the edges of node u as a dict {v: weight}. A loop reads it once for each node:
+    # self.search_graph[u] gives the edges of node u as a dict {v: weight}.
+    # A loop reads this dict one time for each node u, then reads each edge in the dict:
     # for v, weight in self.search_graph[u].items(): ...
     ...
 

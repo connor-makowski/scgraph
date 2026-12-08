@@ -1,5 +1,5 @@
-"""List-like views of arrays: the points, edge shapes and source ids of a network file,
-and the attributes of a C++ `Graph`.
+"""This module gives list-like views of the arrays of a network file and of a C++
+`Graph`.
 
 This module is internal. A network file stores the points of the nodes, the shapes of
 the edges and the source ids of the nodes as flat arrays, which `network_file.read`
@@ -401,8 +401,9 @@ class NodePoints(_ListView, MutableSequence):
 
 class GraphAttributeView(_ListView, Sequence):
     """
-    An attribute of a C++ `Graph` with one item for each node, read from the arrays of
-    the graph.
+    This class gives an attribute of a C++ `Graph` that has one item for each node.
+    The item of node u is the value of the attribute for u, as the table shows. The
+    class reads each item from the arrays of the graph.
 
     | Attribute | Item of node u |
     |---|---|
@@ -412,7 +413,8 @@ class GraphAttributeView(_ListView, Sequence):
     | `is_reduced` | True for a reduced node, False for a kept node |
     | `reduced_node_chain_ids` | The id of the chain of a reduced node, None for a kept node |
 
-    A read of one of these attributes returns a view, and copies no edge. `view[u]`
+    A read of one of these attributes returns a view, an object of this class. A view
+    behaves as a list and copies no edge. `view[u]`
     asks the graph for the item of node u, and the graph builds it at this read.
     Example: the graph has the edges 0 -> 1 (5), 0 -> 2 (1), 2 -> 0 (1) and 2 -> 3 (2).
     `graph.graph[2]` reads the two edges of node 2 and returns the dict
@@ -426,13 +428,14 @@ class GraphAttributeView(_ListView, Sequence):
     The view keeps the last item that it built. Two reads of the same node, one after
     the other, return the same dict, until the graph changes. So a loop that reads
     `rows[u][v]` for each edge of u builds the row of u once. A caller does not write
-    into this dict. A write changes no search, but the next read of the same node can
-    return it.
+    into this dict. A write into this dict does not change the graph, so no search
+    reads it. But the next read of the same node can return the changed dict.
 
     On a level that searches its routes to the boundary, the row of a reduced node
     comes from a search inside its chain. Such a row has no route of infinite weight.
-    A weight of this row can differ in its last digits from the weight of a stored
-    route, because the search adds the weights of the edges in another order.
+    The search inside the chain adds the weights of the edges in another order than
+    the build of the stored routes. So a weight of this row can differ in its last
+    digits from the weight of a stored route.
 
     The pure-Python `Graph` stores its edges as lists of dicts, and these attributes
     return the lists themselves.
@@ -443,8 +446,9 @@ class GraphAttributeView(_ListView, Sequence):
         # C++ `Graph`. Only the C++ binding gives its values.
         self._graph = graph
         self._attribute_id = attribute_id
-        # The last item that the view built: its node id, the item, and the
-        # count `_change_count` of the graph at that read.
+        # These three attributes hold the last item that the view built. They
+        # hold its node id, the item, and the count `_change_count` of the graph
+        # at that read.
         self._last_node_id = self._last_item = self._last_change_count = None
 
     def __len__(self):
@@ -459,7 +463,8 @@ class GraphAttributeView(_ListView, Sequence):
             or graph._change_count != self._last_change_count
         ):
             self._last_item = graph._read_item(self._attribute_id, node_id)
-            # The count is read after the item: a read can build a reduction.
+            # The view reads the count after the item, because a read of the
+            # item can build a reduction.
             self._last_node_id, self._last_change_count = (
                 node_id,
                 graph._change_count,

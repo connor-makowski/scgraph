@@ -500,8 +500,8 @@ class GridGraph:
         - `algorithm_fn`
             - Type: str | callable
             - What: The algorithm to use for pathfinding
-            - A function of `@Graph.algorithm`, passed by its name or by itself, gets `graph_object` as `self`.
-            - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`, the attribute `graph` of the grid.
+            - A function of `@Graph.algorithm`, passed by its name or by itself, gets the attribute `graph_object` of the grid as `self`.
+            - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`. Its `graph` is the attribute `graph` of the grid.
             - Default: 'dijkstra_buckets'
             - Options:
                 - 'bidirectional_buckets' -> GraphAlgorithms.bidirectional_buckets

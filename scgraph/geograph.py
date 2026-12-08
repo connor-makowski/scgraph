@@ -99,7 +99,7 @@ class GeoGraph(
         Function:
 
         - Create a GeoGraph object
-        - The attribute `graph_object` is the `Graph` of the edges. Change its edges only with `add_edge`, `remove_edge`, `add_node` and `remove_node`, of the geograph or of `graph_object`: `create_metric` and `save_as_scgraph` raise a ValueError when the count of the edges changed otherwise. Read `graph_object.graph` and `graph`, and do not write into them: ARCHITECTURE.md (section 2, *How a Graph Is Stored in Memory*) says what a write does in each build
+        - The attribute `graph_object` is the `Graph` of the edges. Change its edges only with `add_edge`, `remove_edge`, `add_node` and `remove_node`, of the geograph or of `graph_object`: `create_metric` and `save_as_scgraph` raise a ValueError when the count of the edges changed otherwise. Read `graph_object.graph` and `graph`, and do not write into them. ARCHITECTURE.md (section 2, *How a Graph Is Stored in Memory*) says what a write does with the C++ extension and in pure Python
         - The attribute `default_metric` is the name of the metric that a call without `metric` uses (`get_shortest_path`, `distance_matrix`, `get_path_weight`, `get_graph_object`). It is 'length', until a loader or the caller sets it to another name of `metrics`
         - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have, for example after an edit removes a raw metric loaded from a file or from OSMnx
 

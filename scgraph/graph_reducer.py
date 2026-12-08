@@ -1030,8 +1030,9 @@ class GraphReducer:
         # The steps below read `is_reduced` at each origin and destination node.
         # The search checks its arguments only later, so this method checks
         # them first. A user algorithm may take no origin or no destination.
-        # The marks are read as bytes: an item of `is_reduced` is a call into
-        # the C++ graph.
+        # This method reads the marks from the bytes `node_is_reduced` of the
+        # reduction. On a C++ graph, each read of an item of `is_reduced` calls
+        # a method of the graph.
         is_reduced = self._reduction.node_is_reduced
         if origin_id is not None:
             check_node_input(origin_id, len(is_reduced), "Origin")

@@ -322,8 +322,9 @@ static nb::tuple graph_csr(const Graph& graph, std::optional<std::vector<int32_t
     return nb::make_tuple(view(edges->all_node_first_edge_ids()), view(edges->all_edge_destination_node_ids()), view(edges->all_weights()));
 }
 
-// GraphAttribute names an attribute of a Graph that returns a view: the class GraphAttributeView
-// of scgraph/array_views.py. The view gives it back to the method _read_item at each read.
+// GraphAttribute gives an id to each attribute of a Graph that returns a view. A view is an object
+// of the class GraphAttributeView in scgraph/array_views.py. The view passes this id to the method
+// _read_item at each read of an item.
 enum class GraphAttribute {
     GRAPH, INVERSE_GRAPH, SEARCH_GRAPH, SEARCH_INVERSE_GRAPH, REDUCED_GRAPH, REDUCED_INVERSE_GRAPH,
     IS_REDUCED, REDUCED_NODE_CHAIN_IDS
@@ -334,8 +335,9 @@ static nb::object view_of(nb::handle graph, GraphAttribute attribute) {
     return nb::module_::import_("scgraph.array_views").attr("GraphAttributeView")(graph, static_cast<int>(attribute));
 }
 
-// This function returns the getter of an attribute of the reduction: None when the graph reads
-// no reduction, else the view of the attribute.
+// This function returns the getter of an attribute of the reduction. A getter is the function that
+// Python calls at each read of the attribute. The getter returns None when the graph has no
+// reduction. Otherwise it returns the view of the attribute.
 static auto view_of_reduction(GraphAttribute attribute) {
     return [attribute](nb::handle self) -> nb::object {
         if (!nb::cast<const Graph&>(self).get_has_reduced_graph()) {
