@@ -983,15 +983,32 @@ class GeoGraphRouting:
 
         - Identify every best trade-off between two points for several metrics, such as hours and euros: every Pareto path
         - A path dominates another path when its total is not above the other's in any metric of `metrics`, and below it in one at least. A Pareto path is a path that no other path dominates. The totals of the Pareto paths form the Pareto front
-        - Return a list with one dictionary for each Pareto path, sorted by the total of the first metric of `metrics`, then of the second, and so on. Each dictionary has the keys of a result of `get_shortest_path`: `length`, `metric_totals` (the total of every metric of the geograph, also of a metric that `metrics` does not name), `coordinate_path`, and `path`, `legs` and `transfers` on request
+        - Return a list with one dictionary for each Pareto path.
+          The list is sorted by the total of the first metric of `metrics`, then of the second, and so on.
+          Each dictionary has the keys of a result of `get_shortest_path`: `length`, `metric_totals`, `coordinate_path`, and `path`, `legs` and `transfers` on request.
+          `metric_totals` gives the total of every metric of the geograph, also of a metric that `metrics` does not name
         - EG: `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "euros"])` returns the fastest path, the cheapest path, and every path between them that no other path makes both faster and cheaper
         - Notes:
             - A search by a weighted sum of the metrics finds only the Pareto paths on the convex hull of the front. This call finds them all
             - Of several paths with the same totals in the metrics of `metrics`, one is returned
-            - Each query point snaps to its closest node. When the straight line between the two points is not longer than the line from a point to its node, the result is this straight line alone, as in `get_shortest_path`
+            - Each query point snaps to its closest node.
+              Sometimes the straight line between the two points is not longer than the line from one of the points to its closest node.
+              The result is then this straight line alone, as in `get_shortest_path`
             - The search keeps several paths at each node, so it takes longer than `get_shortest_path` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the path. `max_paths` and `dominance_tolerance` bound a large front. `max_search_labels` bounds the memory of the search
-            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes. A path across a continent can then need more labels than `max_search_labels`. The search then returns the Pareto paths with the smallest totals of the first metric, and warns. For every Pareto path of such a route, call `create_reduction()` first, or load the network without the node mode `road`. A `dominance_tolerance` is not enough for such a route
-            - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto paths, with fewer labels. Of several paths with the same totals, it may return another one. When two totals differ only by the rounding of a sum, the reduced geograph and the network can return one path more or less, and with `max_paths` a path whose totals equal those of another one in the first metric. The first search after `create_reduction()`, or after a change of the metrics, builds the graph of the kept nodes once. A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
+            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes.
+              A label is a path from the origin to one node that the search keeps.
+              The count of labels grows with the length of the path.
+              When the search reaches `max_search_labels`, it returns the Pareto paths that it found so far, and warns.
+              A loaded network is already reduced, because its loader reduces it.
+              A network loaded without the node mode `road` makes fewer labels
+            - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto paths, with fewer labels.
+              Of several paths with the same totals, it may return another one.
+              The reduced geograph adds the weights of the edges of a route in another order than the network.
+              So a total can differ in its last digits, by the rounding of a sum.
+              When two totals differ only by this rounding, the reduced geograph and the network can return one path more or less.
+              With `max_paths`, they can also differ in one path whose total of the first metric equals the total of another path.
+              The first search after `create_reduction()`, or after a change of the metrics, builds the graph of the kept nodes once.
+              A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
             - A reduction that does not store its routes to the boundary (`routes_to_the_boundary` of `create_reduction()`) makes the search walk the chain of each reduced end.
               The search then makes more labels than on a reduction with stored routes, so `max_search_labels` can stop it with fewer paths
             - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*
