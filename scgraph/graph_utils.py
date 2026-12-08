@@ -72,8 +72,9 @@ class TNRHierarchySettings:
     heuristic_fn: Callable | None = None
 
 
-# The warning of the pure-Python build for the value "searched". The pure-Python
-# `Graph` and `GeoGraph` give it at the call of `create_reduction()`.
+# SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON is the warning of the pure-Python build
+# for the value "searched". The pure-Python `Graph` and `GeoGraph` give it at the
+# call of `create_reduction()`.
 SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON = (
     "The pure-Python build stores the routes to the boundary of every level."
     " The value 'searched' of routes_to_the_boundary changes nothing. Pass"
@@ -82,7 +83,7 @@ SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON = (
 
 
 def _join_choices(choices: Iterable[object]) -> str:
-    # The values that an argument accepts, for a message: 'a', 'b' or 'c'
+    # This function writes the values that an argument accepts, as 'a', 'b' or 'c'.
     texts = [repr(str(choice)) for choice in choices]
     return ", ".join(texts[:-1]) + " or " + texts[-1]
 
@@ -126,8 +127,9 @@ def read_iterations(iterations: object, name: str = "iterations") -> int:
 def _read_routes_to_the_boundary(
     routes_to_the_boundary: object, level_count: int
 ) -> tuple[RoutesToTheBoundary, ...]:
-    # One value for each level, from one value or from a list or a tuple of
-    # values. The messages name the values of `RoutesToTheBoundary`.
+    # This function returns one value for each level, from one value or from a
+    # list or a tuple of values. The messages name the values of
+    # `RoutesToTheBoundary`.
     is_one_value = isinstance(routes_to_the_boundary, str)
     values = (
         [routes_to_the_boundary] * level_count

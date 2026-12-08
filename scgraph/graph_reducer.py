@@ -406,7 +406,8 @@ def build_reduction_level_table(graph: "GraphReducer") -> list[dict]:
 def _describe_level(
     name: str, reduction: GraphReduction, kept_node_count: int
 ) -> dict:
-    # One row of `reduction_level_table`, from the reduction of the level
+    # This function returns one row of `reduction_level_table`, from the
+    # reduction of the level.
     form = (
         RoutesToTheBoundary.STORED
         if reduction.has_routes_to_the_boundary
@@ -431,7 +432,7 @@ class GraphReducer:
         """
         Function:
 
-        - What the reduction of this graph has built: one row for each level, in the order of the levels.
+        - Gives one row for each level that the reduction of this graph has built, in the order of the levels.
         - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`.
         - A read builds nothing.
 

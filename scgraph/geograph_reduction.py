@@ -324,7 +324,7 @@ class GeoGraphReduction:
         """
         Function:
 
-        - What the reduction of this geograph has built: one row for each level, in the order of the levels.
+        - Gives one row for each level that the reduction of this geograph has built, in the order of the levels.
         - The rows describe the levels that `graph_object` reads, with the weights of `length`. The first level serves every metric.
         - The graph of each other metric builds its own next level, with the same kept nodes.
         - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`. A read builds nothing.
