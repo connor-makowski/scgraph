@@ -231,8 +231,8 @@
 //   What it answers. An edge between two kept nodes is "beaten" when a route of two edges
 //   through a third kept node is shorter than the edge. No shortest route takes a beaten edge,
 //   but each search reads it. With the argument `remove_beaten_edges`, the kernel removes the
-//   beaten edges from both reduced graphs. Every shortest length stays, up to rounding in its
-//   last digits.
+//   beaten edges from both reduced graphs. A limit of the reads keeps some of them (The limit
+//   of a middle node). Every shortest length stays, up to rounding in its last digits.
 //   GraphReducer passes the argument for the next level of a reduction only
 //   (scgraph/graph_reducer.py, THE NEXT LEVEL). The next level reduces most kept nodes of the
 //   first level. So the nodes that it keeps are joined by many contracted edges
@@ -260,7 +260,8 @@
 //   2. Mark the beaten edges of the row of u. A "middle node" k is the end of an edge from u.
 //      For each edge from k to a node v, the array of step 1 gives the edge from u to v. This
 //      edge is beaten when it weighs more than the edge from u to k and the edge from k to v
-//      together.
+//      together. A middle node with more than MAX_EDGE_COUNT_OF_A_MIDDLE_NODE edges gives no
+//      route (The limit of a middle node).
 //   3. Mark the same edges in reduced_inverse_graph. The edge from u to v is in the row of v
 //      there. This row is sorted by its kept nodes, so a binary search finds u in it.
 //   4. After the last kept node, remove the marked edges from both reduced graphs.
@@ -271,23 +272,36 @@
 //
 //   What the time depends on. For each kept node u, step 2 reads each route of two edges that
 //   starts at u. So the time grows with the sum, over the edges between kept nodes, of the
-//   edge count of the node at their end. A kept node with many edges makes each edge into it
-//   cost many reads.
+//   edge count of the node at their end. Through one middle node, the count of these routes is
+//   its edges in times its edges out.
 //   Example: a kept node H has edges to and from 4 kept nodes, and these 4 nodes have no other
 //   edge. Each of the 4 edges into H reads the 4 edges of the row of H. Each of the 4 edges out
-//   of H reads 1 edge. Step 2 reads 4 x 4 + 4 x 1 = 20 routes.
+//   of H reads 1 edge. Step 2 reads 4 x 4 + 4 x 1 = 20 routes. With 1,000 neighbors in place of
+//   4, H alone would give 1,000 x 1,000 routes.
+//
+//   The limit of a middle node. A middle node with more than MAX_EDGE_COUNT_OF_A_MIDDLE_NODE
+//   edges, 256, gives no route. So step 2 reads at most 256 routes for each edge of the level,
+//   and the time of the step grows as the edge count. A level whose kept nodes all have more
+//   edges keeps its beaten edges, and its searches read more edges. No kept node of the next
+//   level of marnet, north_america_rail, oak_ridge_maritime, us_freeway, world_sea or
+//   world_highways_and_marnet has more than 256 edges, so these networks lose no removal.
+//   Example: with the limit 3, H of the example with 4 neighbors gives no route, and step 2
+//   reads 4 routes, one for each edge out of H.
 //
 //   Why the result is right.
 //   - No shortest length changes. With weights that are not negative, each edge of the route
 //     weighs no more than the route: 4 <= 7 and 3 <= 7. The route weighs less than the beaten
 //     edge: 7 < 9. So both edges of the route are lighter than the beaten edge.
-//     The claim: for each beaten edge from u to v, u and v keep a route of edges that stay, and
-//     this route weighs less than the edge. Take the beaten edges from the lightest to the
-//     heaviest. The edge from u to k stays, or it is beaten and lighter, so the claim already
+//     The claim: for each removed edge from u to v, u and v keep a route of edges that stay, and
+//     this route weighs less than the edge. Take the removed edges from the lightest to the
+//     heaviest. The edge from u to k stays, or it is removed and lighter, so the claim already
 //     holds for it. The same is true of the edge from k to v. So u joins k, and k joins v, by
 //     edges that stay, with no more weight than the two edges. The claim holds for the edge
 //     from u to v.
 //     Example: from A to C, the shortest length is 7 before and after the step.
+//   - The step can remove only a part of the beaten edges, because of the limit of a middle
+//     node. The claim still holds: each removed edge is beaten by a route of two lighter edges,
+//     and the proof by the order of the weights reads only these removed edges.
 //   - An edge on a shortest route stays, because the comparison is strict. A route of two edges
 //     that is shorter than this edge would give a shorter route. A tie keeps the edge.
 //     Example: with an edge of weight 7 from A to C, 4 + 3 < 7 is false, and both routes stay.

@@ -1049,6 +1049,11 @@ void remove_marked_edges(OwnedReducedGraph& reduced_graph, const std::vector<uin
     weights.resize(kept_edge_count);
 }
 
+// MAX_EDGE_COUNT_OF_A_MIDDLE_NODE is the largest edge count of a middle node through which the
+// step tries the routes of two edges. The header graph_reduction.hpp gives the reason of the
+// value (BEATEN EDGES, The limit of a middle node).
+constexpr int32_t MAX_EDGE_COUNT_OF_A_MIDDLE_NODE = 256;
+
 // remove_beaten_edges_from_reduction removes the beaten edges from the two reduced graphs of a
 // reduction of one metric. The header graph_reduction.hpp explains the step, in BEATEN EDGES.
 // The numbers of the comments are the steps of its part "How a run goes".
@@ -1077,8 +1082,12 @@ void remove_beaten_edges_from_reduction(std::span<const uint8_t> node_is_reduced
         // 2. Compare each route of two edges from u with the edge from u to its end.
         for (int32_t first_edge_id = row_begin; first_edge_id < row_end; ++first_edge_id) {
             const int32_t middle_node_id = edge_destination_node_ids[first_edge_id];
-            for (int32_t second_edge_id = node_first_edge_ids[middle_node_id];
-                 second_edge_id < node_first_edge_ids[middle_node_id + 1]; ++second_edge_id) {
+            const int32_t middle_row_begin = node_first_edge_ids[middle_node_id];
+            const int32_t middle_row_end = node_first_edge_ids[middle_node_id + 1];
+            if (middle_row_end - middle_row_begin > MAX_EDGE_COUNT_OF_A_MIDDLE_NODE) {
+                continue;
+            }
+            for (int32_t second_edge_id = middle_row_begin; second_edge_id < middle_row_end; ++second_edge_id) {
                 const int32_t edge_id = edge_id_from_u_to_each_node[edge_destination_node_ids[second_edge_id]];
                 if (edge_id != -1 && weights[first_edge_id] + weights[second_edge_id] < weights[edge_id]) {
                     edge_is_beaten[edge_id] = 1;

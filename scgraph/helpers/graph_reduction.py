@@ -441,6 +441,13 @@ def _build_reduced_graph(
     )
 
 
+# `MAX_EDGE_COUNT_OF_A_MIDDLE_NODE` is the largest edge count of a middle node
+# through which the step tries the routes of two edges, as in the C++ kernel.
+# `scgraph/cpp/src/graph_reduction.hpp` gives the reason of the value (BEATEN
+# EDGES, The limit of a middle node).
+MAX_EDGE_COUNT_OF_A_MIDDLE_NODE = 256
+
+
 def _remove_beaten_edges_from_reduction(
     node_is_reduced: bytes, reduced_graph: tuple, reduced_inverse_graph: tuple
 ) -> tuple[tuple, tuple]:
@@ -470,10 +477,13 @@ def _remove_beaten_edges_from_reduction(
         # its end.
         for first_edge_id in row:
             middle_node_id = edge_destination_node_ids[first_edge_id]
-            for second_edge_id in range(
+            middle_row = range(
                 node_first_edge_ids[middle_node_id],
                 node_first_edge_ids[middle_node_id + 1],
-            ):
+            )
+            if len(middle_row) > MAX_EDGE_COUNT_OF_A_MIDDLE_NODE:
+                continue
+            for second_edge_id in middle_row:
                 edge_id = edge_id_from_u_to_each_node.get(
                     edge_destination_node_ids[second_edge_id], -1
                 )
