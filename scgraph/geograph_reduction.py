@@ -13,8 +13,9 @@ reads it with the weights of its metric (`Graph._reduce_with`).
 for a node and a kept node, every route that no other route dominates.
 
 The words. A "plain sum" is a metric that `create_metric` made with `weighted_sum_of` and
-without `edge_weights`, while each metric that it names keeps the weights that it had when the
-sum was created. The record of a plain sum holds its coefficients in `plain_sum_of`. The
+without `edge_weights`. It stays a plain sum while each metric that it names keeps the weights
+that it had when the sum was created. The record of a metric is its `Metric` object
+(`scgraph/metrics.py`). The record of a plain sum holds its coefficients in `plain_sum_of`. The
 other metrics are the "metrics of the reduction": the kernel gets their weights.
 
 How the data is stored. The geograph owns four attributes:
@@ -25,7 +26,8 @@ How the data is stored. The geograph owns four attributes:
   `create_reduction(iterations=0)`.
 - `_reduction`: the reduction that the kernel built, or None. Its metrics are `length` first,
   then the metrics of the reduction, in the order of `metrics`. The id of a metric in the
-  reduction is its position in this list. Its array `node_is_reduced` holds the marks of the
+  reduction is its position in this list. A mark is one byte for each node, 1 for a node that
+  the reduction rule reduces. Its array `node_is_reduced` holds the marks of the
   reduction rule: a build after a change of the metrics reads them, so the reduction rule
   runs once.
 - `_reduction_metrics`: the records of the metrics of `_reduction` after `length`. The record
@@ -44,9 +46,9 @@ Example, with the routes of `scgraph/cpp/src/graph_reduction.hpp`. A geograph ha
 `hours`, `kg` and `score`, a plain sum with `weighted_sum_of={"hours": 1, "kg": 1}`. The
 metrics of the reduction are `length`, `hours` and `kg`, with the ids 0, 1 and 2. Three routes
 join node 0 to the kept node 1: (10 km, 1 hour, 5 kg), (12 km, 2 hours, 3 kg) and (14 km,
-3 hours, 4 kg). The row of node 0 holds the first two, because the second one dominates the
-third in the three metrics, and neither of the first two dominates the other. Their scores are
-6 and 5, so a search by the score takes the second edge.
+3 hours, 4 kg). The row of node 0 holds the first two routes. The second route dominates the
+third in the three metrics. Neither of the first two routes dominates the other. Their scores
+are 6 and 5, so a search by the score takes the second edge.
 
 How a run goes.
 1. `create_reduction()` checks its arguments and records them. With `lazy=True`, as the loaders
@@ -58,9 +60,9 @@ How a run goes.
    reduction are the records of `_reduction_metrics`. Otherwise `_read_reduction` builds it.
    The reduction rule runs first when the geograph has no marks. The kernel then runs once,
    with the weights of `length` and of each metric of the reduction. With `length` alone, it
-   runs with one metric, as `Graph.create_reduction` does: it reads the edges and the inverse
-   edges that `graph_object` holds, and copies no edge. `graph_object` reads the result with
-   the metric id 0.
+   runs with one metric, as in `Graph.create_reduction`. It then reads the edges and the
+   inverse edges that `graph_object` holds, and copies no edge. `graph_object` reads the
+   result with the metric id 0.
 3. A metric that is created, created again or removed changes the list of the metrics of the
    reduction. The next query then builds the reduction again, with the marks of
    `_reduction`: no reduction rule runs. The routes of a query then depend on the
@@ -105,7 +107,7 @@ weight of such a route in this metric. So the graph of each metric finds the len
 graph that is not reduced. A route that dominates another one is not above it in any metric,
 so its weighted sum with coefficients above zero is not above either. So a route with the
 smallest weighted sum is an edge of the reduction, or has the weights of an edge of the
-reduction: the arrays of the reduction are enough for a plain sum.
+reduction. So the arrays of the reduction are enough for a plain sum.
 A sum that is not plain has weights that are no sum of the weights of the reduction: the kernel
 gets its weights, as for any other metric.
 """

@@ -62,24 +62,28 @@ protected:
     CsrGraph reduced_graph;
     CsrGraph reduced_inverse_graph;
 
-    // Some reductions do not contain routes to the boundary (graph_reduction.hpp). These routes
-    // are most of the edges of a reduction. A query uses the routes to the boundary of two nodes
-    // at most: its origin and its destination. As a result, a reduction without them uses less
-    // memory. A query then finds the necessary routes with a search in a chain
-    // (searches_in_chain.hpp):
+    // A chain is a group of reduced nodes joined by edges. A route to the boundary joins a
+    // reduced node to a boundary node of its chain, through reduced nodes only.
+    // graph_reduction.hpp defines both terms. Some reductions do not contain routes to the
+    // boundary. These routes are most of the edges of a reduction. A query uses the routes to
+    // the boundary of two nodes at most, its origin and its destination. As a result, a
+    // reduction without them uses less memory. A query then finds the necessary routes with a
+    // search in a chain (searches_in_chain.hpp). Two calls run such a search:
     // - find_routes_to_the_boundary gives the routes to the boundary of a reduced origin or
     //   destination;
     // - hidden_nodes gives the hidden nodes of an edge, with find_hidden_nodes_between.
-    // Three readers use the routes to the boundary of all the reduced nodes: the reduced graphs
-    // in the form of release 3.6, their connections, and the hierarchies. These readers call
-    // get_or_build_reduction_with_routes_to_the_boundary. At its first call, the kernel makes a
-    // second reduction, with routes to the boundary. The graph keeps the second reduction in
+    // Three readers use the routes to the boundary of all the reduced nodes. They are the reduced
+    // graphs in the form of release 3.6, their connections, and the hierarchies. These readers
+    // call get_or_build_reduction_with_routes_to_the_boundary. At its first call, the kernel makes
+    // a second reduction from the same marks, with the routes to the boundary of every reduced
+    // node. The graph keeps the second reduction in
     // reduction_with_routes_to_the_boundary_ until reset_cache(). The graph then contains two
     // reductions. It uses more memory than a graph with one reduction with routes to the
     // boundary. On a reduction without routes to the boundary, a hierarchy is built on the
     // second reduction. The path of a hierarchy query then takes its hidden nodes from the
     // second reduction too (expand_path).
-    // Example: edges 0->2 (1), 2->3 (2), 3->1 (4), with nodes 2 and 3 reduced. The reduction
+    // Example: a graph has the edges 0->2 of weight 1, 2->3 of weight 2 and 3->1 of weight 4.
+    // Nodes 2 and 3 are reduced, and the reduction has no routes to the boundary. The reduction
     // holds the edge 0->1 of weight 7, whose nearest hidden node is 2. The search from node 2
     // to node 1 inside the chain returns the nodes between its two ends, here node 3.
     // hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
@@ -141,8 +145,8 @@ public:
     // graph has no next level.
     std::optional<int> get_next_level_kept_node_count() const;
 
-    // This method puts the hidden nodes back between each pair of nodes of a path. It reads them
-    // in the reduction that the graph reads.
+    // This method puts the hidden nodes back between each pair of nodes of a path. It takes them
+    // from the reduction that the graph reads.
     std::vector<int> expand_path(const std::vector<int>& path) const;
     // This method puts the hidden nodes back between each pair of nodes of a path. It takes them
     // from `reduction`. `reduction` is the reduction that the graph reads, or the second
