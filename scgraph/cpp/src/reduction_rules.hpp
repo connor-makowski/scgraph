@@ -185,13 +185,9 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 //     level, which are much fewer than the nodes of the graph, and accepts up to 1,024 extra
 //     edges. A node with more than 16 neighbors can still have 1,024 extra edges or fewer.
 //   - Doubling bounds from 1 to 1,024, then has_neighbor: the nodes that add the fewest edges
-//     are marked first, and only the chain limit ends the marks. On the kept nodes of
-//     world_highways_and_marnet of release 3.6 after the star-mesh test (52,330 nodes and
-//     400,058 edges), passes over all nodes give:
-//     - doubling from 1 to 1,024, then has_neighbor: 4,908 nodes and 243,924 edges;
-//     - multiplying by 4 between bounds: 5,178 nodes and 280,974 edges;
-//     - has_neighbor alone: 8,672 nodes and 1,013,300 edges.
-//     reduce() runs the first test of a level in two stages, so it leaves 4,895 nodes.
+//     are marked first, and only the chain limit ends the marks. On a large network, these
+//     bounds kept fewer nodes and fewer edges than bounds multiplied by 4, or than
+//     has_neighbor alone.
 template <int64_t max_extra_edge_count>
 inline bool has_no_more_extra_edges_than(
     int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {

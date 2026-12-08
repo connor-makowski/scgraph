@@ -139,7 +139,7 @@ def has_no_more_extra_edges_than(
     """
     Tell whether a node has no more than `max_extra_edge_count` extra edges:
     its missing edges between neighbors minus its own edges. It is a test of
-    the next level of the star-cluster reduction rule. Unlike the star-mesh
+    the next level. Unlike the star-mesh
     test, this test has no limit on the count of neighbors. Example: a node has
     edges both ways with four other nodes, and no edge joins two of them. Its 8
     edges leave 12 missing edges, so the node passes with

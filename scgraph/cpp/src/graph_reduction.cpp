@@ -86,9 +86,9 @@ namespace {
 // writes in the chunks of the first round.
 // The size of a chunk follows from how the allocator of the system treats a freed array. It
 // keeps a small array for the next call, and it gives a very large one back to the system. So
-// a small graph gets chunks of 64 KB: its next reduce() finds this memory ready, and a first
+// a small graph gets chunks of 64 KB: its next build finds this memory ready, and a first
 // write to new memory is what costs the most in a call on a small network. A large graph gets
-// chunks of 64 MB: after reduce(), the process holds none of this memory.
+// chunks of 64 MB: after the build, the process holds none of this memory.
 // Example: with one metric, the search from node 1 of graph_reduction.hpp writes the records
 // (row 2, no hidden node, 0.5), (row 0, hidden node 2, 1), (row 3, no hidden node, 1) and
 // (row 4, no hidden node, 2), 16 bytes each, and one entry for the search: kept node 1, first

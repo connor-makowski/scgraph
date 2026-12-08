@@ -86,9 +86,11 @@ How a run goes.
    (`scgraph/graph_reducer.py`, THE NEXT LEVEL). A build that runs the reduction rule runs
    the tests of the next level too. These tests read the edges and not the weights, so they
    run once. A build with the marks of `_reduction`, or with the marks of
-   `graph_object.create_reduction()`, gives `graph_object` its next level again, from the marks
-   that this level had. The graph of each metric takes the marks of the next level of
-   `graph_object`, and builds its own next level with its weights.
+   `graph_object.create_reduction()`, reads the marks of the next level of `graph_object`.
+   It gives `graph_object` the same next level again. The graph of each metric takes these
+   marks too, and builds its own next level with its weights. Each level follows the
+   setting `routes_to_the_boundary` of the geograph. A level that the settings do not
+   describe stores its routes to the boundary.
 
 Example. `load_geograph("europe")` calls `create_reduction(lazy=True)`, which records -1,
 "star_mesh" and 256.
@@ -175,42 +177,47 @@ class GeoGraphReduction:
         """
         Function:
 
-        - Configure and optionally build the shared reduction of this geograph. A reduction hides the nodes that `reduction_rule` marks. A reduced node is a node that the reduction hides, and a kept node is every other node. The reduction joins the kept nodes by contracted edges. A contracted edge is an edge between two kept nodes that stands for the shortest route between them through reduced nodes.
-        - By default (`lazy=False`), builds the reduction now and prepares the graph of each metric (see `get_graph_object`).
-        - With `lazy=True`, records the settings and builds nothing until `prepare()` or the first query that needs the reduction (`get_shortest_path`, `distance_matrix`, `get_path_weight`, `get_pareto_paths`, or `get_graph_object`). Every loader calls `create_reduction(lazy=True)` by default (`reduce_iterations=-1`).
-        - Calling `create_reduction()` again with the same settings keeps an existing reduction.
-        - One reduction serves `length` and every other metric: the graph of each metric reads it. With other metrics, the reduction keeps every route between two nodes that no other route dominates.
-        - On a loaded geograph, create metrics before the first query. Creating, replacing, or removing a metric other than a plain weighted sum makes the next query or `prepare()` build the reduction again, with the same reduced nodes.
-        - The geograph keeps these reduction settings across edits and `reset_cache()`. After an edit, the built reduction is dropped in O(1) and rebuilt lazily on the next query or `prepare()`. Before a loop that alternates edits and queries on a large network, call `remove_reduction()`, and call `create_reduction()` after it.
-        - After a call to `graph_object.create_reduction()`, the next query builds the reduction of the geograph from the reduced nodes of that call. This reduction stores its routes to the boundary at each level. Call `create_reduction()` on the geograph to choose `routes_to_the_boundary`.
-        - With metrics other than `length`, a negative length raises a `ValueError`: a reduction for several metrics needs weights that are not negative. After a build that fails, the geograph is no longer reduced and its reduction settings are cleared.
-        - A build of the reduction empties the built caches of `graph_object` and of each metric graph; saved hierarchy settings stay intact and rebuild lazily.
+        - Configure the reduction of this geograph, and build it unless `lazy` is True. One reduction serves `length` and every other metric.
+        - `Graph.create_reduction` defines the words of a reduction, and describes each setting.
+        - With `lazy=True`, the reduction is built at `prepare()` or at the first query that needs it. Every loader calls `create_reduction(lazy=True)`.
+        - A call with the same settings keeps the built reduction.
+        - With other metrics, the first level keeps every route between two nodes that no other route dominates. `ARCHITECTURE.md` (section 4) defines "dominates".
+        - Create the metrics before the first query. A new metric, other than a plain weighted sum, makes the next query or `prepare()` build the reduction again.
+        - The geograph keeps the settings across edits and `reset_cache()`. After an edit, the next query or `prepare()` builds the reduction again.
+        - Before a loop that alternates edits and queries on a large network, call `remove_reduction()`, and call `create_reduction()` after the loop.
+        - After `graph_object.create_reduction()`, the next query builds the reduction of the geograph from the reduced nodes of that call.
+          This reduction follows the reduction settings of the geograph. A geograph without settings stores its routes to the boundary at each level.
+        - With metrics other than `length`, a negative length raises a `ValueError`. A failed build removes the settings.
+        - A build of the reduction empties the caches of `graph_object` and of the graph of each metric. The hierarchy settings stay.
 
         Optional Arguments:
 
         - `iterations`:
             - Type: int
-            - What: Number of reduction iterations to perform. `-1` reduces until convergence; `0` removes the reduction, as `remove_reduction()` does.
+            - What: The largest count of passes of the reduction rule. `-1` runs passes until a pass marks no new node. `0` removes the reduction.
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide: `"star_mesh"`, `"star_triangle"`, or `"pass_through"`. `Graph.create_reduction` describes them.
+            - What: The test that marks a node to reduce: `"star_mesh"`, `"star_triangle"` or `"pass_through"`.
             - Default: "star_mesh"
         - `level_count`:
             - Type: int
-            - What: The count of levels of the reduction: 1 or 2. With 2, the graph of the kept nodes is reduced a second time. Choose 2 when the searches between two edits save more time than `create_reduction()` adds. `Graph.create_reduction` gives an example and the costs. The graph of each metric gets its own next level.
+            - What: The count of levels: 1 or 2. Choose 2 for many searches between two edits. The graph of each metric builds its own next level.
             - Default: 1
         - `max_node_count_of_chain`:
             - Type: int | None
-            - What: The largest node count of a chain of hidden nodes, or None for no limit. `Graph.create_reduction` describes it.
+            - What: The largest node count of a chain, or None for no limit.
             - Default: 256
         - `routes_to_the_boundary`:
             - Type: str | list[str] | tuple[str, ...]
-            - What: A search needs the routes between a reduced node and the kept nodes around its chain. With `"stored"`, the reduction stores these routes, which takes memory and build time. With `"searched"`, a search finds them again when it needs them, which takes time in each search. `"auto"` chooses for each level. Give one value, which every level follows, or a list with one value for each level, in the order of the levels: `["searched", "stored"]`. `Graph.create_reduction` says when to choose each value, with a table for two levels, and gives the rule of `"auto"`. With metrics other than `length`, the first level stores its routes with every value, and `"searched"` at the first level then gives a `UserWarning` when the reduction is built. The pure-Python build always stores them, and `"searched"` then gives a `UserWarning` at the call.
+            - What: The form of the routes to the boundary: `"stored"`, `"searched"` or `"auto"`. Give one value for every level, or a list with one value for each level.
+              - `Graph.create_reduction` gives the rule of `"auto"`, and when to choose each value.
+              - With metrics other than `length`, the first level stores its routes. So `"searched"` for the first level gives a `UserWarning` at the call.
+              - The pure-Python build stores the routes of every level. So `"searched"` gives a `UserWarning` at the call.
             - Default: "auto"
         - `lazy`:
             - Type: bool
-            - What: If True, defer building until `prepare()` or the first query that needs the reduction. If False, build it now.
+            - What: If True, build the reduction at `prepare()` or at the first query that needs it. If False, build it now.
             - Default: False
 
         Returns:
@@ -219,9 +226,9 @@ class GeoGraphReduction:
 
         Raises:
 
-        - `TypeError`: `iterations` or `level_count` is not an integer, `reduction_rule` is not a string, `routes_to_the_boundary` is not a string or a list or a tuple of strings, `max_node_count_of_chain` is not an integer or None, or `lazy` is not a bool
-        - `ValueError`: An argument is invalid (see `Graph.create_reduction`), or a length is negative when other metrics exist (when `lazy=False`)
-        - `NegativeCycleError`: A search of the reduction met a cycle of negative length (when `lazy=False`)
+        - `TypeError`: An argument has the wrong type. The message names the argument and the value.
+        - `ValueError`: An argument has a value that it does not accept, or a length is negative with other metrics (when `lazy=False`).
+        - `NegativeCycleError`: A search of the reduction met a cycle of negative length (when `lazy=False`).
         """
         # Check the arguments before any change of the geograph.
         new_settings = read_reduction_settings(
@@ -318,7 +325,8 @@ class GeoGraphReduction:
         Function:
 
         - What the reduction of this geograph has built: one row for each level, in the order of the levels.
-        - The rows describe the levels that `graph_object` reads, with the weights of `length`. The first level serves every metric. The graph of each other metric builds its own next level, with the same kept nodes.
+        - The rows describe the levels that `graph_object` reads, with the weights of `length`. The first level serves every metric.
+        - The graph of each other metric builds its own next level, with the same kept nodes.
         - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`. A read builds nothing.
         - `Graph.reduction_level_table` describes the rows.
 

@@ -685,11 +685,9 @@ NB_MODULE(cpp, m) {
                      "level_count: int = 1, max_node_count_of_chain: int | None = 256, "
                      "routes_to_the_boundary: str | list[str] | tuple[str, ...] = 'auto', lazy: bool = False) "
                      "-> None"),
-             "Configure and optionally build a reduction of this graph (\"star_mesh\", \"star_triangle\" or "
-             "\"pass_through\"), with level_count levels (1 or 2), chains of max_node_count_of_chain nodes or fewer "
-             "(None for no limit), and routes to the boundary that are 'stored', 'searched', or chosen by scgraph "
-             "('auto'): one value, or one value for each level. Settings survive edits and reset_cache() until remove_reduction() is called. The docstring of "
-             "scgraph.graph.Graph.create_reduction describes each setting")
+             "Configure a reduction of this graph, and build it unless lazy is True. The graph keeps the settings "
+             "across edits and reset_cache(). The docstring of scgraph.graph.Graph.create_reduction describes each "
+             "setting, and gives the rule of 'auto'")
         .def("remove_reduction", &Graph::remove_reduction,
              "Disable the reduction of this graph and clear its reduced data")
         .def("reduce", [](Graph& self, nb::handle iterations, nb::handle reduction_rule,
@@ -777,7 +775,7 @@ NB_MODULE(cpp, m) {
              "reduced graph between them, and it reads its own reduction")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
-             "reduction that reduce() builds. The graph keeps the reduction alive. GeoGraph calls this method")
+             "reduction that create_reduction() builds. The graph keeps the reduction alive. GeoGraph calls this method")
         .def_prop_ro("_reduction", &Graph::get_reduction,
              "The reduction that the graph reads, or None")
         .def_prop_ro("reduced_graph", [](const Graph& self) -> std::optional<nb::list> {

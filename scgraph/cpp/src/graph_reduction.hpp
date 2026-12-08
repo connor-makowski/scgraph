@@ -7,15 +7,16 @@
 #include <vector>
 
 // build_graph_reduction builds the reduction of a graph: two smaller graphs that give the
-// same shortest lengths, for one metric or for several. Graph.reduce calls it with the
-// weights of the graph as its one metric.
+// same shortest lengths, for one metric or for several. Graph.create_reduction calls it with
+// the weights of the graph as its one metric.
 //
 // WHAT IT ANSWERS
 //   A reduction rule marks some nodes of a graph (node_marking.hpp). A marked node
 //   is a "reduced" node, and the other nodes are "kept" nodes. A "route" joins a node to a kept
 //   node, and every node between its two ends is reduced. A route has one weight for each
-//   metric: the sum of the weights of its edges. A route "dominates" another route between the same two
-//   nodes when its weight is not above the other's in any metric.
+//   metric: the sum of the weights of its edges. A route "dominates" another route between
+//   the same two nodes when it is not above the other route in any metric, and below it in
+//   one (ARCHITECTURE.md, section 4).
 //   build_graph_reduction returns, for each node and each kept node, every route that no
 //   other route dominates. Of several routes with the same weights, it returns one. With one
 //   metric, this is one shortest route for each pair of nodes.
@@ -86,7 +87,8 @@
 //      A "label" is one route from a node to the kept node of the search, with its weights.
 //      The search takes the labels in the ascending order of their weights, metric after
 //      metric, then of the node id, then in the order in which it made them. It drops a
-//      label when a label taken before at the same node dominates it. Otherwise the label
+//      label when a label taken before at the same node dominates it. It also drops a label
+//      with the same weights as a label taken before at the same node. Otherwise the label
 //      is "permanent": the row of its node gets one edge, and the search extends the label
 //      along each edge that enters a reduced node. With one metric this is Dijkstra's
 //      algorithm, and it has its own loop. This loop also accepts negative weights: a node

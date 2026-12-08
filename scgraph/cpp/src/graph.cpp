@@ -1554,7 +1554,7 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     }
 
     if (is_single_origin) {
-        // After reduce(), the tree is built on the reduced graph, as the other searches
+        // After create_reduction(), the tree is built on the reduced graph, as the other searches
         auto run_cached = [this, orig, length_only, &origin_id, &destination_id](
                               Graph&,
                               const CsrGraph& g,
