@@ -441,7 +441,7 @@ class GraphReducer:
         - A new list of rows. Each row is a dict with these keys:
             - `name`: `"first level"` or `"next level"`
             - `kept_node_count`: the count of the nodes that the level keeps. For the next level, it is the count of the nodes that both levels keep.
-            - `edge_count`: the count of edges that the level stores, in its two reduced graphs
+            - `edge_count`: the count of edges that the level stores, in `reduced_graph` and in `reduced_inverse_graph` together
             - `routes_to_the_boundary`: `"stored"` when the level stores its routes to the boundary, `"searched"` when a search finds them. It shows the value that `"auto"` chose.
         """
         return build_reduction_level_table(self)
@@ -644,7 +644,7 @@ class GraphReducer:
         - `reduced_graph`, `reduced_inverse_graph`, their connections, `reduced_node_chain_ids` and `is_reduced` describe the first level. `reduction_level_table` describes each level.
         - Every setting gives the same route lengths. With another value of a setting, a search can return another route of the same length.
         - With the C++ extension, `bellman_ford` and `dijkstra_negative` accept a negative weight. In pure Python, a weight must not be negative.
-        - A search of `create_reduction()` raises `NegativeCycleError` at a cycle of negative length through reduced nodes. A failed build removes the settings.
+        - The build raises `NegativeCycleError` when it meets a cycle of negative length through reduced nodes. A failed build removes the settings.
 
         Optional Arguments:
 
@@ -684,7 +684,7 @@ class GraphReducer:
               - `"auto"`: scgraph chooses, by the rule of `"auto"` below.
               - With two levels, `["searched", "stored"]` uses less memory than `"auto"`, and a search stays fast. `"searched"` uses the least memory.
               - The rule of `"auto"`. The first level of two levels stores its routes, because a search then visits the few kept nodes of the next level.
-              - Another level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. Only the kept nodes with an edge count.
+              - Another level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. The rule counts only the kept nodes that have an edge.
               - Example: a level keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so the level stores its routes.
               - A level with a negative weight stores its routes. With the C++ extension, `"searched"` then raises a `ValueError`.
               - On a level without stored routes, a hierarchy or a read of `reduced_graph` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
@@ -704,7 +704,7 @@ class GraphReducer:
         - `TypeError`: An argument has the wrong type. The message names the argument and the value.
         - `ValueError`: An argument has a value that it does not accept. The message gives the values accepted.
         - `ValueError`: With the C++ extension, `SCGRAPH_MAX_THREADS` is not a whole number of 1 or more, or `"searched"` meets a negative weight.
-        - `NegativeCycleError`: A search of `create_reduction()` met a cycle of negative length (when `lazy=False`).
+        - `NegativeCycleError`: The build met a cycle of negative length through reduced nodes (when `lazy=False`).
         """
         # Check the arguments before any change of the graph.
         new_settings = read_reduction_settings(
