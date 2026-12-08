@@ -1,13 +1,18 @@
 """
-Pure-Python version of the C++ kernel `find_pareto_paths`: every Pareto path between
-two sets of nodes, for several metrics. This module is internal.
+This module is the pure-Python version of the C++ kernel `find_pareto_paths`. It finds
+every Pareto path between two sets of nodes, for several metrics. This module is
+internal.
 `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm, its data and its steps,
 with an example. It defines the words label, total, key, first key and queue. Read it
 first.
 
-Both versions take the labels from the queue in the same order, visit the edges of a
-node in the same order and add the weights in the same order. So they return the same
-paths, in the same order.
+Both versions do each of these three things in the same order:
+
+- They take the labels from the queue.
+- They visit the edges of a node.
+- They add the weights.
+
+So they return the same paths, in the same order.
 
 This version differs in two ways:
 

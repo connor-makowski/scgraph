@@ -177,13 +177,16 @@
 //     the result holds every Pareto path of less than 6 hours.
 //
 // THE TOLERANCE
-//   With a dominance_tolerance above 0, a label is also dropped when a Pareto path found
-//   so far has in each metric a total at most (1 + dominance_tolerance) times the key of
-//   the label. Each Pareto path then has a returned path within 1 + dominance_tolerance of
-//   it in every metric. The tolerance is applied against the returned paths only, never
-//   between two labels of a node, so its error does not grow along a path. A search that
-//   stops at max_search_labels keeps this promise for each Pareto path whose first total
-//   is below the first key of the next label.
+//   dominance_tolerance is a parameter of find_pareto_paths. With a value above 0, the
+//   kernel drops a label in one more case. It compares the label with each Pareto path
+//   found so far. It drops the label when, in each metric, the total of one such path is
+//   at most (1 + dominance_tolerance) times the key of the label. Each Pareto path then has
+//   a returned path within 1 + dominance_tolerance of it in every metric. The kernel uses
+//   the tolerance only in this test against the Pareto paths found so far. It never uses
+//   the tolerance in the test between two labels of a node. So the error of a returned
+//   path stays within the factor 1 + dominance_tolerance, whatever the count of nodes on
+//   the path. A search that stops at max_search_labels keeps this promise for each Pareto
+//   path whose first total is below the first key of the next label.
 //   Example: in round 4, the label (3, 3) with the keys (6, 6) is tested against A (1, 10).
 //   With a dominance_tolerance of 0.5, A has 10 euros, above 1.5 * 6 = 9 euros. So the
 //   label is kept, and B is returned. With a dominance_tolerance of 1, 10 euros is not
@@ -214,11 +217,12 @@
 //   shortest path problem", European Journal of Operational Research 16(2), 1984. With one
 //   metric, it is Dijkstra's algorithm. The keys with lower bounds come from NAMOA*: L.
 //   Mandow and J. L. Perez de la Cruz, "Multiobjective A* search with consistent
-//   heuristics", Journal of the ACM 57(5), 2010. The test without the first total is the
-//   "t-discarding" of F.-J. Pulido, L. Mandow and J. L. Perez de la Cruz, "Dimensionality
-//   reduction in multiobjective shortest path search", Computers & Operations Research,
-//   2015. The test of one comparison for two metrics is that of BOA*: C. Hernandez, W.
-//   Yeoh, J. A. Baier, H. Zhang, L. Suazo, S. Koenig and O. Salzman, "Simple and efficient
+//   heuristics", Journal of the ACM 57(5), 2010. The test at a node compares every total
+//   of a label except the first total. This test is the "t-discarding" of F.-J. Pulido,
+//   L. Mandow and J. L. Perez de la Cruz, "Dimensionality reduction in multiobjective
+//   shortest path search", Computers & Operations Research, 2015. The test of one
+//   comparison for two metrics is that of BOA*: C. Hernandez, W. Yeoh, J. A. Baier,
+//   H. Zhang, L. Suazo, S. Koenig and O. Salzman, "Simple and efficient
 //   bi-objective search algorithms via fast dominance checks", Artificial Intelligence 314,
 //   2023.
 //
