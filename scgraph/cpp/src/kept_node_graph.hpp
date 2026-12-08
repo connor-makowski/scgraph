@@ -7,6 +7,8 @@
 #include "graph_reduction.hpp"
 #include "pareto_paths.hpp"
 
+// A Pareto path is a path that no other path dominates (pareto_paths.hpp). A reduced geograph
+// is a GeoGraph whose graph has a reduction (ARCHITECTURE.md, section 4).
 // find_pareto_paths_on_reduction finds every Pareto path between two places of a reduced
 // geograph: the same Pareto paths as find_pareto_paths on the whole network, from a search
 // on the kept nodes of the reduction. GeoGraph.get_pareto_paths calls it when the geograph
@@ -45,9 +47,9 @@
 //   The route through node 4 (3 hours, 4 kg) is not an edge: edge 1 dominates it.
 //
 // HOW THE DATA IS STORED
-//   - "The graph of the kept nodes" holds the kept nodes, numbered again from 0 in the
-//     ascending order of their node ids, each with its row of reduced_graph. Two edges of a
-//     row can go to the same kept node.
+//   - "The graph of the kept nodes" holds the kept nodes, each with its row of reduced_graph.
+//     Its node ids start again from 0, in the ascending order of the node ids of the network.
+//     Two edges of a row can go to the same kept node.
 //   - Four arrays of int32 hold this graph:
 //       kept_node_ids: the node id of each kept node, in ascending order. The position of a
 //         kept node in this array is its id in the graph of the kept nodes.
@@ -179,8 +181,8 @@
 //
 // WHY THE RESULT IS RIGHT
 //   - When the ends are not in one chain, a path of the network from an origin to a
-//     destination passes kept nodes. They cut it into routes, and each route joins a node to
-//     a kept node, or a kept node to a destination, through reduced nodes only. The rows of
+//     destination passes kept nodes. They cut it into routes. Each route joins a node to a
+//     kept node, or a kept node to a destination, through reduced nodes only. The rows of
 //     the reduction hold each such route that no other route dominates, in every metric of
 //     the reduction. So for each path of the network, the query has a path that is not above
 //     it in any metric. Each path of the query is a path of the network with the same totals,

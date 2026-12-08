@@ -326,11 +326,13 @@ def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
     # Both reduction rules reduce the four named nodes. "origin" and "middle"
     # are in two chains: the search reads the reduction. The route into
     # "middle" passes a hidden node, which reduced_inverse_graph gives. One
-    # Pareto path takes the second road from hub 8 to hub 14, a parallel edge of
-    # the reduction. "first" and "last" are in one chain: the search runs on the
-    # network. The limit of 50 labels makes a search from "origin" to "middle"
-    # on the network stop: it makes 66 labels, and the search on the reduction
-    # makes 40 or 37. A stop warns, and the test turns a warning into an error.
+    # Pareto path takes the second road from hub 8 to hub 14. In the reduction,
+    # this road is a parallel edge. A parallel edge joins the same two nodes as
+    # another edge. "first" and "last" are in one chain: the search runs on the
+    # network. The search from "origin" to "middle" on the network makes 66
+    # labels, so the limit of 50 labels stops it. The search on the reduction
+    # makes 40 or 37 labels. A search that stops at the limit gives a warning,
+    # and the test turns a warning into an error.
     # With "searched", the reduction stores no route to the boundary. The query
     # adds the chain of each end, and a search in its chain gives the hidden
     # nodes of each contracted edge of a path. The search from "first" to "last"

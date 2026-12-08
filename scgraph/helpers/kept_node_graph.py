@@ -1,16 +1,21 @@
 """
-Pure-Python version of the C++ kernels `build_kept_node_graph` and
-`find_pareto_paths_on_reduction`: every Pareto path of a reduced geograph, from
-a search on the kept nodes of its reduction. This module is internal.
+This module is the pure-Python version of the C++ kernels
+`build_kept_node_graph` and `find_pareto_paths_on_reduction`. A kernel is a
+function of `scgraph/cpp/src/` that has a pure-Python version in
+`scgraph/helpers/`. A Pareto path is a path that no other path dominates
+(`scgraph/cpp/src/pareto_paths.hpp`). A reduced geograph is a `GeoGraph` whose
+graph has a reduction. `ARCHITECTURE.md`, section 4, defines the reduction and
+its kept nodes. The two kernels find every Pareto path of a reduced geograph,
+with a search on the kept nodes of its reduction. This module is internal.
 `scgraph/cpp/src/kept_node_graph.hpp` explains the graph of the kept nodes, the
 steps of a query and why the result is right, with an example. Read it first.
 A query adds an "added node" for each reduced origin node and each reduced
 destination node. An added node is a reduced node that a query adds to its
 arrays, after the kept nodes.
 
-This version differs in one way: it builds the arrays of a query from slices of
-the arrays of the graph of the kept nodes, because the copy of a slice runs in
-C.
+This version differs from the C++ version in one way. It builds the arrays of
+a query from slices of the arrays of the graph of the kept nodes. The reason is
+that Python copies a slice in C.
 """
 
 from array import array
@@ -91,16 +96,21 @@ def find_pareto_paths_on_reduction(
 ) -> tuple[list[list[int]], float]:
     """
     Return every Pareto path from a node of `origin_node_ids` to a node of
-    `destination_node_ids` of a reduced geograph, from a search on the graph of
-    the kept nodes, as `find_pareto_paths` does on the network.
+    `destination_node_ids` of a reduced geograph. The search runs on the graph
+    of the kept nodes. It finds the Pareto paths that `find_pareto_paths` finds
+    on the network.
 
     Args:
         kept_node_graph: The four arrays that `build_kept_node_graph` returns
             for `reduction`.
-        reduction: A `GraphReduction` of two metrics or more, read in place.
+        reduction: The reduction of the geograph, a `GraphReduction` of two
+            metrics or more. The function reads it in place, with no copy.
         weights_of_metrics: For each metric of the query, two at least, the
             weight of each edge of `reduced_graph` (float64).
-        inverse_weights_of_metrics: The same for `reduced_inverse_graph`.
+        inverse_weights_of_metrics: For each metric of the query, the weight
+            of each edge of `reduced_inverse_graph` (float64).
+            `reduced_inverse_graph` holds the edges of `reduced_graph` by
+            their destination.
         network_edges: The edges of the network by origin, as two arrays:
             `node_first_edge_ids` and `edge_destination_node_ids`.
         network_weights_of_metrics: For each metric of the query, the weight
@@ -110,15 +120,16 @@ def find_pareto_paths_on_reduction(
             does not read the two arguments.
         origin_node_ids: The nodes of the network where a path may start.
         destination_node_ids: The nodes of the network where a path may end.
-        max_paths: As in `find_pareto_paths`.
-        dominance_tolerance: As in `find_pareto_paths`.
-        max_search_labels: As in `find_pareto_paths`.
+        max_paths: `find_pareto_paths` describes this argument.
+        dominance_tolerance: `find_pareto_paths` describes this argument.
+        max_search_labels: `find_pareto_paths` describes this argument.
 
     Returns:
         The paths and `first_key_at_stop`, as `find_pareto_paths` returns them.
         Each path is a list of node ids of the network.
 
-    The caller gives nodes of the network as ends. It checks that no origin
+    The ends of a query are its origin nodes and its destination nodes. The
+    caller gives the ends as nodes of the network. It checks that no origin
     node and no destination node are in one chain, and the arguments that
     `find_pareto_paths` does not check.
     """
@@ -130,8 +141,9 @@ def find_pareto_paths_on_reduction(
     ) = kept_node_graph
     graph_node_count = len(graph_first_edge_ids) - 1
 
-    # 1. The node of each end, and the edges that the reduced ends add. The
-    # query adds its added nodes after the graph of the kept nodes.
+    # 1. The node of each end, and the edges that the reduced ends add. An end
+    # is an origin node or a destination node of the query. The query adds its
+    # added nodes after the graph of the kept nodes.
     # graph_node_count is the count of kept nodes. The added node k has the id
     # graph_node_count + k in the query, and added_node_ids[k] is its node id.
     # added_edges_by_node gives the added edges of each node, in the order in
@@ -194,8 +206,9 @@ def find_pareto_paths_on_reduction(
                 end_ids.append(added_node_id)
                 add_row(*row_arrays, node_id, added_node_id, is_inverse)
 
-    # 2. The arrays of the query: each row of the graph of the kept nodes, then
-    # the edges that the query adds to it, then the rows of the added nodes.
+    # 2. The arrays of the query. They hold each row of the graph of the kept
+    # nodes, followed by the edges that the query adds to this row. The rows of
+    # the added nodes come last.
     # With no reduced end, the query reads the arrays of the graph of the kept
     # nodes. An added node can have no edge in the query. So the test of a
     # reduced end reads added_node_ids, not the added edges.
