@@ -29,7 +29,8 @@
 // Node 4 has the neighbors 0 and 5, so it is a pass-through node. Once node 4 is marked, node
 // 5 has the neighbors 0 and 1, so it is marked too. Nodes 0 to 3 have three neighbors each,
 // so they stay.
-inline bool is_pass_through_node(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
+inline bool is_pass_through_node(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph,
+                                 ThreadContextForNeighborsInTheReducedGraph&) {
     const NeighborIds& in_neighbor_ids = neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id);
     const NeighborIds& out_neighbor_ids = neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id);
     return in_neighbor_ids.count >= 1 &&
@@ -69,7 +70,8 @@ inline bool is_pass_through_node(int32_t node_id, const NeighborsInTheReducedGra
 //   so it stays. Once node 4 is marked, node 0 has 3 neighbors: added = 3 * 3 - 3 = 6 and
 //   removed = 6, so it passes.
 inline bool has_no_more_new_edges_than_edges(int32_t node_id,
-                                             const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
+                                             const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph,
+                                             ThreadContextForNeighborsInTheReducedGraph&) {
     const NeighborIds& in_neighbor_ids = neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id);
     const NeighborIds& out_neighbor_ids = neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id);
     const int64_t in_count = in_neighbor_ids.count;
@@ -120,9 +122,10 @@ inline bool has_no_more_new_edges_than_edges(int32_t node_id,
 inline constexpr int32_t STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES = 16;
 
 inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
-                                                 const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
+                                                 const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph,
+                                                 ThreadContextForNeighborsInTheReducedGraph& context) {
     // 1. The star-triangle test
-    if (has_no_more_new_edges_than_edges(node_id, neighbors_in_the_reduced_graph)) {
+    if (has_no_more_new_edges_than_edges(node_id, neighbors_in_the_reduced_graph, context)) {
         return true;
     }
     // 2. The edges of the node
@@ -176,8 +179,18 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 //   2. When count of in_neighbor_ids * count of out_neighbor_ids is not above removed + N, the
 //      node passes, because the missing edges cannot exceed the pairs.
 //   3. missing = the count of the pairs (u, w), u in in_neighbor_ids, w in out_neighbor_ids,
-//      u != w, where w is not in the out_neighbor_ids of u. The count stops as soon as it goes
-//      above removed + N.
+//      u != w, where w is not in the out_neighbor_ids of u. The count gives the out_neighbor_ids
+//      of the node a new stamp of the thread (neighbors_in_the_reduced_graph.hpp, HOW THE
+//      NEIGHBOR IDS ARE STORED). For each in-neighbor u, it reads the out_neighbor_ids of u
+//      once: the ids with the stamp are the pairs (u, w) that have an edge. So the missing pairs
+//      of u are the count of out_neighbor_ids, minus 1 when u is an out-neighbor (the pair
+//      (u, u)), minus the ids with the stamp. The count stops as soon as it goes above
+//      removed + N.
+//      Example: node 3 has the in_neighbor_ids [1, 2] and the out_neighbor_ids [2, 4, 5]. The
+//      out_neighbor_ids of node 1 are [2, 3, 4], and those of node 2 are [3, 5]. Nodes 2, 4 and
+//      5 get the stamp. Node 1 reads 2 ids with the stamp, 2 and 4: 3 - 0 - 2 = 1 missing pair,
+//      (1, 5). Node 2 is an out-neighbor, and reads 1 id with the stamp, 5: 3 - 1 - 1 = 1
+//      missing pair, (2, 4). So missing = 2.
 //   4. The node passes when missing is not above removed + N.
 //
 // WHY THESE VALUES
@@ -193,8 +206,9 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 //     - has_neighbor alone: 8,672 nodes and 1,013,300 edges.
 //     reduce() runs the first test of a level in two stages, so it leaves 4,895 nodes.
 template <int64_t max_extra_edge_count>
-inline bool has_no_more_extra_edges_than(
-    int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
+inline bool has_no_more_extra_edges_than(int32_t node_id,
+                                         const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph,
+                                         ThreadContextForNeighborsInTheReducedGraph& context) {
     // 1. The edges of the node
     const NeighborIds& in_neighbor_ids = neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id);
     const NeighborIds& out_neighbor_ids = neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id);
@@ -208,18 +222,30 @@ inline bool has_no_more_extra_edges_than(
         return true;
     }
     // 3. and 4. Count missing edges, and stop as soon as the count goes above removed + N.
+    uint32_t* const stamp_of_each_node = context.take_new_stamp(neighbors_in_the_reduced_graph.node_count());
+    const uint32_t stamp = context.current_stamp;
+    for (const int32_t out_id : out_neighbor_ids.ids()) {
+        stamp_of_each_node[out_id] = stamp;
+    }
     int64_t missing = 0;
-    return in_neighbor_ids.for_each_id_while([&](int32_t in_id) {
-        const NeighborIds& out_neighbor_ids_of_in_id = neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id);
-        return out_neighbor_ids.for_each_id_while([&](int32_t out_id) {
-            return out_id == in_id || out_neighbor_ids_of_in_id.has_id(out_id) || ++missing <= max_missing;
-        });
-    });
+    for (const int32_t in_id : in_neighbor_ids.ids()) {
+        // The pair (in_id, in_id) and the pairs with an edge are not missing.
+        int64_t not_missing_pair_count = stamp_of_each_node[in_id] == stamp;
+        for (const int32_t id : neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id).ids()) {
+            not_missing_pair_count += stamp_of_each_node[id] == stamp;
+        }
+        missing += out_neighbor_ids.count - not_missing_pair_count;
+        if (missing > max_missing) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // This test passes for every node with an in-neighbor or an out-neighbor in the reduced graph.
 // It is the last test of the next level.
-inline bool has_neighbor(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
+inline bool has_neighbor(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph,
+                         ThreadContextForNeighborsInTheReducedGraph&) {
     return neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id).count != 0 ||
            neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id).count != 0;
 }
