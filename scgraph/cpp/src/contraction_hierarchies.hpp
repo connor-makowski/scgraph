@@ -38,6 +38,9 @@ protected:
     int settled_limit;
     mutable std::vector<double> witness_distances;
     mutable std::vector<int> witness_visited;
+    // witness_targets holds the length of the shortcut to each target of a witness search,
+    // and -1 for a node that is not a target. A shortcut can have an infinite length, so
+    // infinity cannot also mean "not a target".
     mutable std::vector<double> witness_targets;
     mutable std::vector<int> witness_target_ids;
     mutable std::vector<bool> witness_resolved;

@@ -54,7 +54,7 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
     }
 
     witness_distances.assign(nodes_count, std::numeric_limits<double>::infinity());
-    witness_targets.assign(nodes_count, std::numeric_limits<double>::infinity());
+    witness_targets.assign(nodes_count, -1.0);
     witness_resolved.assign(nodes_count, false);
 
     preprocess(heuristic_fn);
@@ -121,7 +121,7 @@ const std::vector<double>& CHGraph::witness_search(int start_node, int avoid_nod
         if (current_distance > max_dist) continue;
         if (current_distance > witness_distances[current_id]) continue;
 
-        if (witness_targets[current_id] != std::numeric_limits<double>::infinity() && current_distance <= witness_targets[current_id]) {
+        if (witness_targets[current_id] >= 0.0 && current_distance <= witness_targets[current_id]) {
             if (!witness_resolved[current_id]) {
                 witness_resolved[current_id] = true;
                 resolved_count++;
@@ -194,7 +194,7 @@ std::pair<int, std::vector<std::tuple<int, int, double, int>>> CHGraph::count_sh
         witness_visited.clear();
 
         for (int t : witness_target_ids) {
-            witness_targets[t] = std::numeric_limits<double>::infinity();
+            witness_targets[t] = -1.0;
             witness_resolved[t] = false;
         }
         witness_target_ids.clear();
