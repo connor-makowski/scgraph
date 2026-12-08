@@ -34,7 +34,9 @@ inverse, `contracting_inverse_graph`. The row of a node is its dict of edges in 
 them. Its out row is in `contracting_graph`. Its in row is in
 `contracting_inverse_graph`.
 
-Order. A priority queue holds the nodes that are not contracted, by importance. The
+Order. The importance of a node is a number that gives its place in the order of
+contraction. The node of lowest importance is contracted first. A priority queue holds
+the nodes that are not contracted, by importance. The
 starting importance of a node is its number of edges in and out. The node at the head of
 the queue gets a new importance, `heuristic_fn(self, node)`, unless its importance is up
 to date. If the new importance is above the importance of the next node in the queue,
@@ -340,9 +342,9 @@ class CHGraphPreprocessing:
         ):
             self._shortcuts_cache_table[node_id] = found_shortcuts
 
-        # The rows of a node that is not contracted name only nodes that are
-        # not contracted, because a contraction removes the contracted node from
-        # the rows of its neighbors.
+        # A contraction removes the contracted node from the rows of its
+        # neighbors. So the rows of a node that is not contracted hold only
+        # nodes that are not contracted.
         in_edges = len(contracting_inverse_graph[node_id])
         out_edges = len(contracting_graph[node_id])
         if shortcuts_needed == 0:

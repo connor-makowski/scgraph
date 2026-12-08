@@ -208,10 +208,11 @@ double CHGraph::default_heuristic(int node_id) const {
         shortcuts_cache_table[node_id] = std::move(found_shortcuts);
     }
 
-    // The docstring of CHGraphPreprocessing.default_heuristic in contraction_hierarchies.py
-    // explains each term of the importance, with an example. The rows of a node that is not
-    // contracted name only nodes that are not contracted, because a contraction removes the
-    // contracted node from the rows of its neighbors.
+    // The module docstring of contraction_hierarchies.py defines the contraction of a node, its
+    // importance and its rows. The docstring of CHGraphPreprocessing.default_heuristic in this
+    // Python file explains each term of the importance, with an example. A contraction removes the
+    // contracted node from the rows of its neighbors. So the rows of a node that is not
+    // contracted hold only nodes that are not contracted.
     const int in_edges = contracting_inverse_graph[node_id].size();
     const int out_edges = contracting_graph[node_id].size();
     if (shortcuts_needed == 0) {
