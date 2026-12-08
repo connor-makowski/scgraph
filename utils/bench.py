@@ -4,31 +4,38 @@ Unified benchmark suite for scgraph.
 
 Two uses of one script:
 
-1. Snapshot: with no argument, runs every section once (<30s with C++) and writes
-   benchmark.md at the repository root.
+1. Snapshot, a table of the times of one version. With no argument, the script runs
+   every section but synthetic once (<30s with C++). It writes benchmark.md at the
+   repository root.
 
        uv run utils/bench.py
 
-2. Before/after deltas (a PR, or dev against the release): utils/compare_versions.py
-   builds the environment of each version, runs this script several times alternating
-   the versions, then compares and writes a report.
+2. Before/after deltas, the changes of time between two versions. Examples are a PR
+   against its target branch, or dev against the last release of scgraph.
+   utils/compare_versions.py builds the environment of each version, runs this script
+   several times alternating the versions, then compares and writes a report.
 
        python3 utils/compare_versions.py origin/dev my-branch --only reduce
 
-   By hand, each environment holds one version installed from its checkout with the
-   lockfile's versions (`uv sync --no-editable`; C++ build: SCGRAPH_REQUIRE_CPP=1,
-   pure-Python build: SCGRAPH_NO_BUILD=1) and its own SCGRAPH_CACHE_DIR; run once per
-   environment untimed, with a scratch --json (without it a full run overwrites
-   benchmark.md), then --json runs alternating the versions, then
+   By hand, give each version its own environment and its own SCGRAPH_CACHE_DIR.
+   Install the version from its checkout with the versions of the lockfile
+   (`uv sync --no-editable`). Set SCGRAPH_REQUIRE_CPP=1 for the C++ build, or
+   SCGRAPH_NO_BUILD=1 for the pure-Python build. Run the script once in each
+   environment with a scratch --json file, and do not use the times of this run.
+   Without --json, a full run overwrites benchmark.md. Then run the script with
+   --json in each environment several times, alternating the versions. At the end, run
    `python utils/bench.py --compare "base-*.json" "head-*.json"`.
 
-   --compare first reports the rows whose best time and median time over the runs
-   of each side both move beyond x1.15 in the same direction; it also lists any
-   difference in route lengths, node counts or failures. Memory rows (Linux) use the
-   median of the runs and are reported beyond x1.05 and 5 MiB. It then prints the
-   tables of benchmark.md with both versions side by side: the change in bold where
-   the rule sees one, ≈ elsewhere (without reduce's Added memory, mostly noise, and
-   the CH/TNR speed-up columns, which are ratios already). The first version may not
+   --compare first reports the rows that change. A time row changes when its best
+   time and its median time over the runs both move beyond x1.15 in the same
+   direction. x1.15 is a ratio of 1.15 between the times of the two versions.
+   --compare also lists any difference in route lengths, node counts or failures.
+   Memory rows (Linux) use the median of the runs and are reported beyond x1.05 and
+   5 MiB. --compare then prints the tables of benchmark.md with both versions side by
+   side. A cell shows the change in bold where the rule finds one, and ≈ elsewhere.
+   These tables leave out two kinds of columns. The Added memory of the reduce
+   section is mostly noise. The speed-up columns of CH and TNR are ratios already.
+   The first version may not
    have a state: release 3.6.0 has the pass-through rule only. In the tables, a row
    of such a state is compared with the `Pass-Through (Full)` row of the first
    version, and its cell is marked ¹. A surprising row is simply
@@ -50,9 +57,17 @@ Subsets (--only) and the changes that need them:
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
                and 1,000 queries of three kinds (cpp/src/snap_index.*,
                cpp/src/float4.hpp, helpers/snap_index.py, helpers/hilbert.py)
+    synthetic  graphs that make large a number that the built-in networks keep
+               small, such as the neighbors of a node or the Pareto paths: the
+               reductions, CH Prep, 200 searches and get_pareto_paths (a cost
+               that grows with such a number). It runs only with --only
+               synthetic, alone or beside other sections. The run with no
+               argument writes benchmark.md and stays short, so it omits this
+               section. The section serves the comparison of two versions.
 
-The Pareto paths of the query section are a frozen scenario: a later version must
-find the same front on it, so that a change of time is a change of the code. The
+The Pareto paths of the query section use a frozen scenario, a fixed set of inputs
+that no version changes. A later version must find the same front on it. So a change
+of time is a change of the code. The
 network is us_freeway, whose file never changes. The metrics are "hours" (100 km/h
 on every edge, as in the misc section) and "tolls" (0.1 for each km of an edge whose
 two nodes lie in a toll zone). The toll zones are the squares of 4 degrees of
@@ -63,6 +78,13 @@ builds the reduction for the two metrics. Its checks are the count of paths and 
 totals of the first and the last path; they are equal in the three states. A version
 without get_pareto_paths, or whose create_metric has no edge_weight_fn, gets no row.
 
+The synthetic section builds each graph in this script, with fixed random seeds.
+The docstring of each builder names the number that the graph makes large. Each
+operation runs once on a new graph. A reduction row counts the kept nodes of the
+first level. The checks are the sum of the lengths of the searches and the count
+of Pareto paths. To add a graph, write its builder and add a row to
+SYNTHETIC_GRAPHS.
+
 Every time is in ms from one perf_counter reading, or a mean over the pairs of a row
 (the cached tree hit: over 100 calls); one untimed call per algorithm warms up each row.
 A query row of the snap section times 200 queries after an untimed pass over them, and
@@ -72,10 +94,11 @@ Load times read the file from the OS cache (warm). 3.6.0 (a GeoKDTree) and later
 versions (since #157) build the snapping index while loading; "Index in Load" estimates
 that part of Load by a second build, timed alone after the first query. Memory (Linux
 only): "Peak" is the peak RSS of the process during load and first query, "Added" the
-peak during reduce(), or during the build of a snapping index, minus the RSS before it
-(the peak is reset through /proc/self/clear_refs). Before an index build, the script
-asks glibc to give its free memory back (malloc_trim), so that the build cannot reuse
-it; Python's own free blocks stay. OrderedSnapIndex is built as a load builds it, from the
+peak during reduce(), or during the build of a snapping index, minus the RSS before it.
+Before such a step, the script resets the peak to the current RSS through
+/proc/self/clear_refs. Before an index build, the script calls malloc_trim, the glibc
+function that gives free memory back to the system. So the build cannot reuse this
+memory. Python's own free blocks stay. OrderedSnapIndex is built as a load builds it, from the
 coordinates of the network, and GeoKDTree from plain lists, as in 3.6.0. Rows run in
 sequence in one process, so a row's time and memory depend on the rows before it:
 compare runs of the same --only and --networks. Reduction states are explicit:
@@ -103,16 +126,21 @@ import json
 import math
 import os
 import platform
+import random
 import subprocess
 import statistics
 import sys
 import time
 from datetime import datetime, timezone
+from functools import partial
 from importlib import metadata
 from pathlib import Path
 
 BENCHMARK_MD_PATH = Path(__file__).resolve().parent.parent / "benchmark.md"
-SECTIONS = ["load", "reduce", "query", "grid", "hierarchy", "misc", "snap"]
+SECTIONS = "load reduce query grid hierarchy misc snap synthetic".split()
+# The run with no --only skips the synthetic section, so that it stays under
+# 30 seconds with C++
+DEFAULT_SECTIONS = [section for section in SECTIONS if section != "synthetic"]
 # Passed explicitly: 3.6.0 reads only its cache_dir argument, not the variable
 CACHE_DIR = os.environ.get("SCGRAPH_CACHE_DIR")
 NETWORKS = [
@@ -795,7 +823,6 @@ def bench_misc(results):
 def bench_snap(results):
     """OrderedSnapIndex against GeoKDTree on one network: build, memory, three kinds of query."""
     import ctypes
-    import random
 
     from geokdtree import GeoKDTree
     from scgraph import GeoGraph
@@ -862,6 +889,188 @@ def bench_snap(results):
             ms_per_1000 = ms / SNAP_QUERIES_PER_ROW * 1000
             results.cell("snap", row, label, ms_per_1000, failed=failed)
         results.check("snap", row[0], km["GeoKDTree"])
+
+
+def build_depot_with_ring(customer_count):
+    """A depot with customers on a ring makes large the degree of one node
+    whose neighbors are joined."""
+    graph = [{customer: 5.0 for customer in range(1, customer_count + 1)}]
+    for customer in range(1, customer_count + 1):
+        before = customer - 1 if customer > 1 else customer_count
+        after = customer + 1 if customer < customer_count else 1
+        graph.append({0: 5.0, before: 1.0, after: 1.0})
+    return graph
+
+
+def build_depots_and_customers(depot_count, customer_count):
+    """Depots that each serve every customer make large the count of routes
+    of two edges between two depots."""
+    draw = random.Random(2).randint
+    graph = [{} for _ in range(depot_count + customer_count)]
+    for depot in range(depot_count):
+        for customer in range(depot_count, depot_count + customer_count):
+            weight = float(draw(1, 100))
+            graph[depot][customer] = graph[customer][depot] = weight
+    return graph
+
+
+def build_clique(node_count):
+    """A table of distances between sites, given as a graph, makes large the
+    degree of every node."""
+    draw = random.Random(1).randint
+    graph = [{} for _ in range(node_count)]
+    for u in range(node_count):
+        for v in range(u + 1, node_count):
+            graph[u][v] = graph[v][u] = float(draw(1, 100))
+    return graph
+
+
+def build_scale_free(node_count):
+    """A network of air routes makes large the degree of a few nodes among
+    many nodes of low degree."""
+    rng = random.Random(4)
+    graph = [{} for _ in range(node_count)]
+    # The list `ends` holds each node once for each of its edges. A new node
+    # takes its neighbors at random from `ends`. So a node with more edges has
+    # a higher chance to become a neighbor of the new node.
+    ends = []
+    for u in range(4):
+        for v in range(u + 1, 4):
+            graph[u][v] = graph[v][u] = 1.0
+            ends += [u, v]
+    for u in range(4, node_count):
+        for v in {rng.choice(ends) for _ in range(3)}:
+            graph[u][v] = graph[v][u] = float(rng.randint(1, 100))
+            ends += [u, v]
+    return graph
+
+
+def build_line(node_count):
+    """A pipeline makes large the node count of one chain and the edge count
+    of a route."""
+    graph = [{} for _ in range(node_count)]
+    for u in range(node_count - 1):
+        graph[u][u + 1] = graph[u + 1][u] = 1.0
+    return graph
+
+
+def build_ladder(leg_count):
+    """A transport in legs, each by a fast and dear mode or a slow and cheap
+    mode, makes large the count of Pareto paths.
+
+    Leg k saves 2 ** k hours by the fast mode, and saves 2 ** k euros by the
+    slow mode. So each of the 2 ** leg_count paths is a Pareto path. The
+    function returns the graph, the weights of the metrics "hours" and
+    "euros", and the point of each node.
+    """
+    graph, hours, euros, nodes = [{}], {}, {}, [[0.0, 0.0]]
+    for leg in range(leg_count):
+        start, fast, slow, end = 3 * leg, 3 * leg + 1, 3 * leg + 2, 3 * leg + 3
+        graph += [{}, {}, {}]
+        middle = leg * 0.01 + 0.005
+        nodes += [[0.01, middle], [-0.01, middle], [0.0, (leg + 1) * 0.01]]
+        for u, v, hour, euro in [
+            (start, fast, 0.0, float(2**leg)),
+            (fast, end, 0.0, 0.0),
+            (start, slow, float(2**leg), 0.0),
+            (slow, end, 0.0, 0.0),
+        ]:
+            graph[u][v] = graph[v][u] = 1.0
+            hours[(u, v)] = hours[(v, u)] = hour
+            euros[(u, v)] = euros[(v, u)] = euro
+    return graph, hours, euros, nodes
+
+
+# The operations of the synthetic section. A reduction has the name of its
+# state in REDUCTION_STATES.
+ONE_LEVEL, TWO_LEVELS = "Star-Mesh (Full)", "Star-Mesh, 2 Levels (Full)"
+REDUCTIONS = [ONE_LEVEL, TWO_LEVELS]
+CH_PREP = "CH Prep"
+SEARCH_COUNT = 200
+SEARCHES = f"{SEARCH_COUNT} Dijkstra Searches, {ONE_LEVEL}"
+# SYNTHETIC_GRAPHS lists the graphs of the synthetic section. Each row gives a
+# name, a builder, the one argument of the builder, and the operations. This
+# argument is the size of the graph, such as a node count or a customer count.
+# The sizes keep a run of the section in the C++ build to seconds.
+SYNTHETIC_GRAPHS = [
+    ("Depot with a ring", build_depot_with_ring, 40_000, REDUCTIONS),
+    ("Depot with a ring", build_depot_with_ring, 5_000, [CH_PREP]),
+    ("2 depots", partial(build_depots_and_customers, 2), 50_000, [ONE_LEVEL]),
+    ("20 depots", partial(build_depots_and_customers, 20), 2_500, REDUCTIONS),
+    ("Clique", build_clique, 300, REDUCTIONS),
+    ("Clique", build_clique, 100, [CH_PREP]),
+    ("Scale-free", build_scale_free, 5_000, [*REDUCTIONS, SEARCHES]),
+    ("Line", build_line, 200_000, [ONE_LEVEL, CH_PREP]),
+]
+LADDER_LEG_COUNT = 10
+
+
+def bench_synthetic(results):
+    """bench_synthetic times each operation of SYNTHETIC_GRAPHS once, each time
+    on a new graph. Then it times get_pareto_paths on the graph of
+    build_ladder."""
+    from scgraph import GeoGraph, Graph
+
+    states = {state[0]: state[1:] for state in REDUCTION_STATES}
+    for name, build, size, operations in SYNTHETIC_GRAPHS:
+        rows = build(size)
+        name = f"{name}, {len(rows):,} nodes"
+        print(f"  - {name}")
+        for operation in operations:
+            graph = Graph([dict(row) for row in rows])
+            if operation == CH_PREP:
+                ms = timed(graph.create_contraction_hierarchy)[0]
+            elif operation == SEARCHES:
+                ms = time_reduce(graph, *states[ONE_LEVEL])
+                if ms is not None:
+                    draw = random.Random(5).randrange
+                    pairs = [
+                        (draw(size), draw(size)) for _ in range(SEARCH_COUNT)
+                    ]
+                    ms, lengths = timed(
+                        list, (graph.dijkstra(u, v)["length"] for u, v in pairs)
+                    )
+                    key = f"{name}|{operation}"
+                    results.check("synthetic", key, round_length(sum(lengths)))
+            else:
+                ms = time_reduce(graph, *states[operation])
+            if ms is None:
+                continue
+            row = [name, operation]
+            results.cell("synthetic", row, "Time", ms)
+            if operation in states:
+                kept = sum(not is_reduced for is_reduced in graph.is_reduced)
+                results.cell("synthetic", row, "Kept nodes", kept, "count")
+
+    name = f"Ladder, {LADDER_LEG_COUNT} legs"
+    print(f"  - {name}")
+    graph, hours, euros, nodes = build_ladder(LADDER_LEG_COUNT)
+    geograph = GeoGraph(graph=graph, nodes=nodes)
+    # A version without get_pareto_paths, or without `edge_weights`, gets no row
+    if not hasattr(type(geograph), "get_pareto_paths"):
+        return
+    try:
+        geograph.create_metric("hours", weight_per_km=1, edge_weights=hours)
+        geograph.create_metric("euros", weight_per_km=1, edge_weights=euros)
+    except TypeError:
+        return
+
+    def time_pareto_paths(operation):
+        def find_pareto_paths():
+            return geograph.get_pareto_paths(
+                point(nodes[0]), point(nodes[-1]), ["hours", "euros"]
+            )
+
+        # The call that is not timed builds what the first search builds
+        find_pareto_paths()
+        ms, paths = timed(find_pareto_paths)
+        results.cell("synthetic", [name, operation], "Time", ms)
+        results.check("synthetic", f"{name}|{operation}", len(paths))
+
+    time_pareto_paths("Pareto Paths, Not Reduced")
+    ms = timed(geograph.create_reduction)[0]
+    results.cell("synthetic", [name, f"{ONE_LEVEL}, 2 Metrics"], "Time", ms)
+    time_pareto_paths(f"Pareto Paths, {ONE_LEVEL}")
 
 
 def cpu_model():
@@ -955,6 +1164,7 @@ TABLES = {
         f"Snapping Index against GeoKDTree on {SNAP_NETWORK}",
         ["Measure"],
     ),
+    "synthetic": ("Synthetic Graphs", ["Graph", "Operation"]),
 }
 
 
@@ -1066,6 +1276,9 @@ def run(sections, networks, json_path, commit):
     if "snap" in sections:
         print("\nSnapping indexes...")
         bench_snap(results)
+    if "synthetic" in sections:
+        print("\nSynthetic graphs...")
+        bench_synthetic(results)
     if "query" in sections and PARETO_NETWORK in networks:
         print("\nPareto paths...")
         bench_pareto_paths(results)
@@ -1089,7 +1302,7 @@ def run(sections, networks, json_path, commit):
         Path(json_path).parent.mkdir(parents=True, exist_ok=True)
         Path(json_path).write_text(json.dumps(record, indent=1))
         print(f"Results written to {json_path}")
-    elif sections == SECTIONS and networks == NETWORKS:
+    elif sections == DEFAULT_SECTIONS and networks == NETWORKS:
         lines = [
             "# scgraph Benchmark Results",
             "",
@@ -1488,7 +1701,10 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "--only", help="comma-separated sections: " + ",".join(SECTIONS)
+        "--only",
+        help="comma-separated sections: "
+        + ",".join(SECTIONS)
+        + " (default: every section but synthetic)",
     )
     parser.add_argument(
         "--networks",
@@ -1527,7 +1743,7 @@ def main():
         return [x for x in allowed if x in chosen]
 
     run(
-        pick(args.only, SECTIONS),
+        pick(args.only, SECTIONS) if args.only else DEFAULT_SECTIONS,
         pick(args.networks, NETWORKS),
         args.json,
         args.commit,
