@@ -102,6 +102,45 @@
 //   6 kg. Its nodes of the network are 2, 1, 0 and 4: no edge of this path has a hidden
 //   node.
 //
+// THE ENDS OF A REDUCTION WITHOUT ROUTES TO THE BOUNDARY
+//   A reduction can store no route to the boundary (graph_reduction.hpp, A REDUCTION WITHOUT
+//   ROUTES TO THE BOUNDARY). The rows of its reduced nodes are empty, so step 1 cannot read
+//   them. The query adds the chain of each reduced end in their place. Each reduced node of
+//   the chain gets an end node. The query gets the edges of the network that a route of this
+//   end follows, with their weights in the metrics of the query: for an origin, every edge
+//   that leaves a reduced node of the chain, and for a destination, every edge that enters
+//   one. find_pareto_paths then walks the chain itself, so the end of a path needs no
+//   expansion: its nodes in the chain are nodes of the network.
+//   Example: the same query from node 2 to node 4, without routes to the boundary. The chain
+//   of node 2 holds node 2 alone, which gets the end node 2, with the edge 2 -> 1 of the
+//   network (0.5 hours, 3 kg). The chain of node 4 holds node 4 alone, which gets the end node
+//   3, and the inbound node 0 gets the edge 0 -> 4 (1 hour, 2 kg). The arrays of the query are
+//   the arrays above, and the path is the same.
+//   Why it is right: a route from a reduced origin to a kept node, through reduced nodes only,
+//   stays in the chain of the origin, so it is a path of the query. The same holds for a route
+//   to a reduced destination. So the query has every route that the stored rows would give,
+//   and the same Pareto paths. The cost is the labels of one chain at each end: 256 nodes at
+//   most with the default limit of a chain.
+//
+// THE EXPANSION OF A CONTRACTED EDGE
+//   On a reduction without routes to the boundary, edge_next_expanded_edge_ids is empty, so
+//   step 4 cannot read the rest of a route in the row of a hidden node. For a contracted edge
+//   from u to v, find_hidden_nodes_of_contracted_edge (searches_in_chain.hpp) runs
+//   find_pareto_paths on the edges of the chain of its nearest hidden node, from u to v, with
+//   the metrics of the query. Of the routes that it returns, the route whose totals are the
+//   closest to the weights of the edge gives the hidden nodes. A query expands each edge once,
+//   even when several paths take it.
+//   Example: a query from node 0 to node 1 returns two paths, one for each edge from node 0 to
+//   node 1. The edge (2 hours, 3 kg) has the nearest hidden node 3. The chain of node 3 has one
+//   route from node 0 to node 1, through node 3, with (2, 3). So the path is 0, 3, 1.
+//   Why it is right: the edge stands for a route through this chain, with the same totals in
+//   the metrics of the query, up to the rounding of the sums. Another route of the chain may
+//   dominate it in the metrics of the query. Then a stored edge from u to v is not above that
+//   route in any metric, and the search would take this edge in place of the expanded edge. So
+//   a returned path takes an edge whose route is a route that find_pareto_paths returns, or has
+//   its totals. The closest totals select it. The caller then adds the weights of the edges of
+//   the network for the totals of each path.
+//
 // WHY THE RESULT IS RIGHT
 //   - When the ends are not in one chain, a path of the network from an origin to a
 //     destination passes kept nodes. They cut it into routes, and each route joins a node to
@@ -141,12 +180,14 @@ struct KeptNodeGraph {
 // as node ids of the network, and first_key_at_stop, as
 // find_pareto_paths does. weights_of_metrics and inverse_weights_of_metrics give, for each
 // metric of the query, the weight of each edge of reduced_graph and of reduced_inverse_graph.
-// The caller gives a reduction of two metrics or more, which has edge_next_expanded_edge_ids,
-// and nodes of the network as ends. It checks that no origin node and no destination node are
-// in one chain, and the arguments that find_pareto_paths does not check.
+// `network_edges` gives the edges of the network by origin, with their weights in each metric
+// of the query: only a reduction without routes to the boundary reads it. The caller gives a
+// reduction of two metrics or more, and nodes of the network as ends. It checks that no origin
+// node and no destination node are in one chain, and the arguments that find_pareto_paths does
+// not check.
 std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduction(
     const KeptNodeGraph& kept_node_graph, const GraphReduction& reduction,
     const std::vector<std::span<const double>>& weights_of_metrics,
-    const std::vector<std::span<const double>>& inverse_weights_of_metrics,
+    const std::vector<std::span<const double>>& inverse_weights_of_metrics, const GraphEdgeArrays& network_edges,
     const std::vector<int64_t>& origin_node_ids, const std::vector<int64_t>& destination_node_ids, int64_t max_paths,
     double dominance_tolerance, int64_t max_search_labels);

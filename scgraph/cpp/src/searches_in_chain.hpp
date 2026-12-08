@@ -24,12 +24,16 @@
 //
 // WHAT IT ANSWERS
 //   A chain is a group of reduced nodes joined by edges. Every search here goes through the
-//   reduced nodes of one chain only, and stops at kept nodes. The unit has three searches:
+//   reduced nodes of one chain only, and stops at kept nodes. The unit has four searches:
 //   - find_contracted_edges_of_the_chain, in the build: one shortest route from each inbound node
 //     to each outbound node of the chain.
 //   - find_routes_to_the_boundary, in a query: the routes to the boundary of a reduced origin or
 //     destination, which the reduction does not hold.
 //   - find_hidden_nodes_between, in a query: the hidden nodes of a route, to expand a path.
+//   - find_hidden_nodes_of_contracted_edge, in get_pareto_paths: the same for a contracted edge of
+//     a reduction of several metrics. kept_node_graph.hpp explains it (THE EXPANSION OF A
+//     CONTRACTED EDGE). The three other searches serve one metric, and the sections below
+//     explain them.
 //   Example, used in every part: the graph of graph_reduction.hpp, with the hours as its
 //   one metric. Nodes 0 and 1 are kept. Nodes 2, 3 and 4 are reduced.
 //     edge     hours
@@ -171,3 +175,14 @@ std::vector<RouteToTheBoundary> find_routes_to_the_boundary(
 // no node when no such route exists.
 std::vector<int> find_hidden_nodes_between(const CsrGraph& edges, const GraphReduction& reduction,
                                            int origin_node_id, int destination_node_id, int32_t chain_id);
+
+// This function returns the hidden nodes of the route of a contracted edge of a reduction of
+// several metrics without routes to the boundary, from the kept node `origin_node_id` through
+// the chain `chain_id` to the kept node `destination_node_id`. `edges` gives the edges of the
+// network with the weights of the metrics of a query, and `weights` the weights of the
+// contracted edge in these metrics. The function runs find_pareto_paths (pareto_paths.hpp) on
+// the edges of the chain, from the origin to the destination, and takes the route whose totals
+// are the closest to `weights` (kept_node_graph.hpp, THE EXPANSION OF A CONTRACTED EDGE).
+std::vector<int32_t> find_hidden_nodes_of_contracted_edge(const GraphEdgeArrays& edges, const GraphReduction& reduction,
+                                                          int32_t chain_id, int32_t origin_node_id,
+                                                          int32_t destination_node_id, std::span<const double> weights);

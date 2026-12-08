@@ -1,6 +1,9 @@
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <queue>
+#include <stdexcept>
+#include "pareto_paths.hpp"
 #include "searches_in_chain.hpp"
 
 namespace {
@@ -343,5 +346,71 @@ std::vector<int> find_hidden_nodes_between(const CsrGraph& edges, const GraphRed
         hidden_node_ids.push_back(reduced_node_ids[index]);
     }
     std::reverse(hidden_node_ids.begin(), hidden_node_ids.end());
+    return hidden_node_ids;
+}
+
+std::vector<int32_t> find_hidden_nodes_of_contracted_edge(const GraphEdgeArrays& edges, const GraphReduction& reduction,
+                                                          int32_t chain_id, int32_t origin_node_id,
+                                                          int32_t destination_node_id, std::span<const double> weights) {
+    const std::span<const int32_t> reduced_node_ids = get_nodes_of_the_chain(
+        reduction.index_of_the_first_reduced_node_of_each_chain, reduction.reduced_node_ids_of_all_chains, chain_id);
+    // The graph of the search: the reduced nodes of the chain, by their index, then the origin,
+    // then the destination. Another kept node does not join it: a route through it is not a
+    // route of the contracted edge.
+    const int32_t origin_index = static_cast<int32_t>(reduced_node_ids.size());
+    const auto find_search_node_id = [&](int32_t node_id) -> int32_t {
+        if (node_id == destination_node_id) {
+            return origin_index + 1;
+        }
+        const bool is_in_the_chain = reduction.node_is_reduced[node_id] && reduction.node_chain_ids[node_id] == chain_id;
+        return is_in_the_chain ? find_index_in_the_reduced_node_ids_of_the_chain(reduced_node_ids, node_id) : -1;
+    };
+    std::vector<int32_t> node_first_edge_ids{0}, edge_destination_node_ids;
+    std::vector<std::vector<double>> weights_of_metrics(weights.size());
+    for (int32_t index = 0; index <= origin_index; ++index) {
+        const int32_t node_id = index < origin_index ? reduced_node_ids[index] : origin_node_id;
+        for (int32_t edge_id = edges.node_first_edge_ids[node_id]; edge_id < edges.node_first_edge_ids[node_id + 1];
+             ++edge_id) {
+            const int32_t search_node_id = find_search_node_id(edges.edge_destination_node_ids[edge_id]);
+            // An edge of the graph from the origin to the destination is not a route through the chain
+            if (search_node_id != -1 && !(index == origin_index && search_node_id == origin_index + 1)) {
+                edge_destination_node_ids.push_back(search_node_id);
+                for (size_t metric_id = 0; metric_id < weights.size(); ++metric_id) {
+                    weights_of_metrics[metric_id].push_back(edges.weights_of_metrics[metric_id][edge_id]);
+                }
+            }
+        }
+        node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
+    }
+    node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
+    const std::vector<std::span<const double>> weight_spans(weights_of_metrics.begin(), weights_of_metrics.end());
+    const std::vector<ParetoPath> paths = find_pareto_paths(node_first_edge_ids, edge_destination_node_ids, weight_spans,
+                                                            {origin_index}, {origin_index + 1}, 0, 0.0, 0)
+                                              .first;
+    // The route whose largest relative difference to `weights`, over the metrics, is the smallest
+    const ParetoPath* closest_path = nullptr;
+    double closest_difference = std::numeric_limits<double>::infinity();
+    for (const ParetoPath& path : paths) {
+        double difference = 0.0;
+        for (size_t metric_id = 0; metric_id < weights.size(); ++metric_id) {
+            double total = 0.0;
+            for (const int32_t edge_id : path.second) {
+                total += weights_of_metrics[metric_id][edge_id];
+            }
+            difference = std::max(difference, std::abs(total - weights[metric_id]) /
+                                                  std::max(std::abs(weights[metric_id]), std::numeric_limits<double>::min()));
+        }
+        if (difference < closest_difference) {
+            closest_difference = difference;
+            closest_path = &path;
+        }
+    }
+    if (closest_path == nullptr) {
+        throw std::logic_error("no route of chain " + std::to_string(chain_id) + " joins the ends of a contracted edge");
+    }
+    std::vector<int32_t> hidden_node_ids;
+    for (size_t position = 1; position + 1 < closest_path->first.size(); ++position) {
+        hidden_node_ids.push_back(reduced_node_ids[closest_path->first[position]]);
+    }
     return hidden_node_ids;
 }

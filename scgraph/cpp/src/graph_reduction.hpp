@@ -155,47 +155,64 @@
 //   the reduction rules limit the size of the chains for this purpose (node_marking.hpp).
 //   The argument `routes_to_the_boundary` chooses the form: "stored", "searched", or "auto",
 //   which follows the rule of should_store_routes_to_the_boundary. The kernel builds the form
-//   without routes for one metric with no negative weight, when the marks give one chain or
-//   more. For several metrics it builds the routes to the boundary of every reduced node.
-//   has_routes_to_the_boundary() says which form a reduction has.
+//   without routes when no weight is negative and the marks give one chain or more, for one
+//   metric or for several. has_routes_to_the_boundary() says which form a reduction has.
 //
 //   How the data is stored.
-//   - The row of a kept node holds one edge to each kept node that it reaches by an edge of
-//     the graph or through a chain. This edge is the shortest of these routes. The row of a
-//     reduced node is empty.
+//   - The row of a kept node holds, for each kept node that it reaches by an edge of the
+//     graph or through a chain, every such route that no other route dominates. A "contracted
+//     edge" is one of these edges that passes a reduced node. With one metric, a row holds one
+//     edge to each kept node: the shortest route. The row of a reduced node is empty.
 //   - reduced_inverse_graph holds the same edges by their destination. In
 //     reduced_inverse_graph, the nearest hidden node of an edge is the last hidden node of
 //     its route.
+//   - edge_next_expanded_edge_ids is empty, because it would point into the rows of the
+//     reduced nodes. A query finds the hidden nodes of an edge with a search in its chain.
 //   - Four arrays list the reduced nodes and the inbound nodes of each chain. Inbound nodes,
 //     outbound nodes and indexes in a chain are defined in searches_in_chain.hpp.
-//   Example: the graph above, with its hours as the one metric. Nodes 2, 3 and 4 are three
-//   chains of one reduced node, each with the inbound node 0 and the outbound node 1. The row
-//   of node 0 holds one edge to node 1, of 1 hour, with the nearest hidden node 2. The rows of
-//   nodes 2, 3 and 4 are empty.
+//   Example: the graph above, with its two metrics. Nodes 2, 3 and 4 are three chains of one
+//   reduced node, each with the inbound node 0 and the outbound node 1. The row of node 0
+//   holds two contracted edges to node 1: (1 hour, 5 kg) with the nearest hidden node 2, and
+//   (2 hours, 3 kg) with the nearest hidden node 3. The route through node 4 (3 hours, 4 kg)
+//   is not an edge, because the route through node 3 dominates it. The rows of nodes 2, 3 and
+//   4 are empty. With the hours as the one metric, the row of node 0 holds the first edge only.
 //
 //   How a run goes.
 //   1. Number the chains, and list the reduced nodes and the inbound nodes of each chain.
-//   2. For each chain, find one shortest route from each inbound node to each outbound node
-//      (find_contracted_edges_of_the_chain, searches_in_chain.hpp). The chains are the tasks of
-//      the threads (tasks_on_threads.hpp).
+//   2. With one metric, find one shortest route from each inbound node to each outbound node
+//      of each chain (find_contracted_edges_of_the_chain, searches_in_chain.hpp). The chains
+//      are the tasks of the threads (tasks_on_threads.hpp).
+//      With several metrics, run one search with labels from each kept node, on the edges by
+//      origin, as in step 2 of HOW A RUN GOES above. The search stops at each kept node that it
+//      reaches. Each permanent label of a kept node that passed a reduced node gives one
+//      contracted edge, with the weights of the label. The kept nodes are the tasks of the
+//      threads. This search reads no inverse weight, so the kernel builds none.
 //   3. Write the rows of the kept nodes, from these routes and from the edges of the graph
-//      between two kept nodes. Then write reduced_inverse_graph from these rows.
-//   A query reads this reduction in GraphReducer (graph_reducer.hpp). searches_in_chain.hpp
-//   explains the searches of a query inside a chain.
-//   Example: the three chains give the routes from node 0 to node 1 of 1 hour (through
-//   node 2), 2 hours (node 3) and 3 hours (node 4). In step 3, the route of 1 hour stays.
+//      between two kept nodes. Of the edges between the same two kept nodes, the rows keep
+//      each edge that no other edge dominates. Then write reduced_inverse_graph from these
+//      rows.
+//   A query reads this reduction in GraphReducer (graph_reducer.hpp), and get_pareto_paths in
+//   kept_node_graph.hpp. searches_in_chain.hpp explains the searches of a query inside a chain.
+//   Example, with (hours, kg): the search from node 0 takes node 2 (0.5, 2), node 3 (1, 1) and
+//   node 4 (1, 2). It then takes node 1 (1, 5) through node 2 and node 1 (2, 3) through node
+//   3: two contracted edges. It drops node 1 (3, 4) through node 4, which (2, 3) dominates.
 //
 //   Why the result is right.
 //   - An edge of the graph never joins two chains. So a route between two kept nodes whose
 //     inner nodes are all reduced stays in one chain, and the searches of step 2 find the
-//     shortest one.
+//     shortest one. With several metrics, the search from a kept node finds every route to
+//     each kept node that no other route dominates, for the reasons of WHY THE RESULT IS RIGHT
+//     above.
 //   - The search of a query finds the routes to the boundary that the missing rows would hold.
-//     So a query gives the same lengths with both forms.
-//   - The rows do not depend on the count of threads. A thread writes the routes of its
-//     chains to its own list of edges. Step 3 orders the edges of a row by their kept node,
-//     then by their weight, then by their nearest hidden node. An edge of the graph has no
-//     hidden node, so it comes first among equal weights. So the edge that stays between
-//     two nodes is always the same.
+//     So a query gives the same lengths with both forms, and the same Pareto paths.
+//   - The weights of a contracted edge are added from its origin. The form with routes adds
+//     them from the other kept node, so the two forms can differ in the last bit of a weight.
+//     Of two routes whose weights differ only in that bit, the two forms can keep another one.
+//   - The rows do not depend on the count of threads, or on the thread that ran a task. A
+//     thread writes the routes of its tasks to its own list of edges. Step 3 orders the edges
+//     of a row by their kept node, then by their weights, then by their nearest hidden node. An
+//     edge of the graph has no hidden node, so it comes first among equal weights. So the edges
+//     that stay between two nodes are always the same.
 //
 // BEATEN EDGES
 //   What it answers. An edge between two kept nodes is "beaten" when a route of two edges
@@ -355,6 +372,20 @@ inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SE
 //   every measured case that took more than 10 % more time stores its routes. On the network
 //   of 572,009 nodes, a search took less time without the stored routes at every ratio
 //   measured, from 115.8 up.
+//   The same value holds for several metrics. get_pareto_paths was measured with the two forms
+//   on four networks: three metrics (length, hours, tolls) and two in the query, or four on
+//   europe (length, hours, euros, kg of CO2). The time is the mean over the pairs of
+//   utils/bench.py, then over the reduced nodes closest to them.
+//     network (kept nodes)        "auto"     get_pareto_paths, ms        memory, MiB    build, s
+//                                            stored        searched      stored/searched
+//     us_freeway (259)            stores     18.5, 19.5    25.5, 23.0    5.4 / 0.4      0.020 / 0.006
+//     marnet (2,448)              stores     25.9, 28.1    26.5, 31.4    6.0 / 1.8      0.030 / 0.010
+//     world_highways_and_marnet   searches   5,119, 5,059  5,035, 5,062  229.9 / 38.5   1.155 / 0.337
+//       (52,330)
+//     europe (89,305)             searches   4,506, 4,421  4,505, 4,459  497.7 / 63.9   1.969 / 0.472
+//   Where "auto" stores, searched routes make get_pareto_paths 2 to 38 % slower. Where it
+//   searches, the time stays within 2 %, except a short query between two reduced nodes on
+//   europe: 68 ms against 56 ms, the labels of the two chains of its ends.
 bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_count_of_the_largest_chain);
 
 // Throws std::invalid_argument when `routes_to_the_boundary` is not "auto", "stored" or
@@ -377,15 +408,18 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
 // `free_inverse_edges` is called when the kernel has read the inverse edges for the last
 // time, so that the caller can free them before the kernel allocates the second reduced graph.
 // `routes_to_the_boundary` is "stored", "searched" or "auto". The kernel can omit the routes to
-// the boundary when the reduction has one metric, no weight is negative, and a chain exists.
-// It then omits them for "searched", and for "auto" when should_store_routes_to_the_boundary
-// returns false. The rows of the reduced nodes then stay empty, and the caller reads
-// has_routes_to_the_boundary() to know. Throws std::invalid_argument for another value, and
-// for "searched" with one metric and a negative weight. With `remove_beaten_edges` true, the
-// kernel removes the beaten edges (BEATEN EDGES): GraphReducer asks it for a next level only.
+// the boundary when no weight is negative and a chain exists. It then omits them for "searched",
+// and for "auto" when should_store_routes_to_the_boundary returns false. The rows of the reduced
+// nodes then stay empty, and the caller reads has_routes_to_the_boundary() to know. Throws
+// std::invalid_argument for another value, and for "searched" with one metric and a negative
+// weight. With `remove_beaten_edges` true, the kernel removes the beaten edges (BEATEN EDGES):
+// GraphReducer asks it for a next level only. The kernel calls `add_inverse_weights`, when the
+// caller gives it, before it builds the form with routes to the boundary: the caller can then
+// hold no inverse weights for the form without these routes.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       const GraphEdgeArrays& inverse_edges,
                                                       std::span<const uint8_t> node_is_reduced,
                                                       const std::function<void()>& free_inverse_edges,
                                                       const std::string& routes_to_the_boundary = "stored",
-                                                      bool remove_beaten_edges = false);
+                                                      bool remove_beaten_edges = false,
+                                                      const std::function<void()>& add_inverse_weights = nullptr);

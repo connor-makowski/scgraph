@@ -347,6 +347,10 @@ TWO_METRIC_GRAPH = [
     {7: (3, 0)},
 ]
 TWO_METRIC_REDUCED_NODES = bytes([0, 0, 1, 1, 1, 1, 1, 0, 1])
+ROUTES_TO_THE_BOUNDARY_OF_EACH_BUILD = {
+    "python": ["stored"],
+    "cpp": ["stored", "searched"],
+}
 
 # A graph with negative weights and no cycle. The shortest route from node 0 to
 # node 2 goes through node 1, with the length -4. A search of reduce() takes
@@ -553,24 +557,35 @@ def _list_reduced_graphs(
             g = graph_class(deepcopy(graph))
             g.create_reduction(iterations, **settings)
             yield graph, g, "dijkstra", name
-    # One reduction for two metrics, read by a graph of each metric
-    reduction = graph_reduction.build_graph_reduction(
-        array("i", itertools.accumulate(map(len, TWO_METRIC_GRAPH), initial=0)),
-        array("i", itertools.chain.from_iterable(TWO_METRIC_GRAPH)),
-        [
-            array("d", [w[m] for row in TWO_METRIC_GRAPH for w in row.values()])
-            for m in range(2)
-        ],
-        TWO_METRIC_REDUCED_NODES,
-    )
-    for metric_id in range(2):
-        graph = [
-            {v: weights[metric_id] for v, weights in row.items()}
-            for row in TWO_METRIC_GRAPH
-        ]
-        g = graph_class(deepcopy(graph))
-        g._reduce_with(reduction, metric_id)
-        yield graph, g, "dijkstra", f"metric {metric_id} of two"
+    # One reduction for two metrics, read by a graph of each metric. With the
+    # C++ extension, the reduction can also search its routes to the boundary.
+    for routes_to_the_boundary in ROUTES_TO_THE_BOUNDARY_OF_EACH_BUILD[build]:
+        reduction = graph_reduction.build_graph_reduction(
+            array(
+                "i", itertools.accumulate(map(len, TWO_METRIC_GRAPH), initial=0)
+            ),
+            array("i", itertools.chain.from_iterable(TWO_METRIC_GRAPH)),
+            [
+                array(
+                    "d",
+                    [w[m] for row in TWO_METRIC_GRAPH for w in row.values()],
+                )
+                for m in range(2)
+            ],
+            TWO_METRIC_REDUCED_NODES,
+            routes_to_the_boundary,
+        )
+        for metric_id in range(2):
+            graph = [
+                {v: weights[metric_id] for v, weights in row.items()}
+                for row in TWO_METRIC_GRAPH
+            ]
+            g = graph_class(deepcopy(graph))
+            g._reduce_with(reduction, metric_id)
+            yield graph, g, "dijkstra", (
+                f"metric {metric_id} of two",
+                routes_to_the_boundary,
+            )
     # A next level on one reduction for two metrics, as in a geograph. The
     # graph of the first metric runs the tests of the next level, and the
     # graph of the second metric takes its marks.

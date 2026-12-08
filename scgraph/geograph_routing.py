@@ -1225,11 +1225,16 @@ class GeoGraphRouting:
                 max_search_labels=max_search_labels,
             )
             return [node_ids for node_ids, _ in found_paths], first_key_at_stop
+        metric_weights = [
+            self._read_metric_weights(metric) for metric in metrics
+        ]
         found_paths, first_key_at_stop = find_pareto_paths_on_reduction(
             kept_node_graph,
             reduction,
             weights,
             inverse_weights,
+            self._read_edge_arrays()[:2],
+            metric_weights,
             origin_node_ids,
             destination_node_ids,
             max_paths=max_paths,
@@ -1242,9 +1247,6 @@ class GeoGraphRouting:
         # bit, and two paths can then both stay. A path is dropped when another
         # path is not above it in any metric: of two paths with the same
         # totals, the first one stays.
-        metric_weights = [
-            self._read_metric_weights(metric) for metric in metrics
-        ]
         totals_of_paths = []
         for path in found_paths:
             edge_ids = self._find_path_edge_ids(path)

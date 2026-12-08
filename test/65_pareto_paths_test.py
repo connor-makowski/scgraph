@@ -312,8 +312,12 @@ def test_length_is_a_metric_of_the_pareto_paths():
     [("origin", "middle"), ("first", "last")],
     ids=["two chains", "one chain"],
 )
+@pytest.mark.parametrize(
+    "routes_to_the_boundary",
+    ["stored", pytest.param("searched", marks=needs_the_cpp_extension)],
+)
 def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
-    reduction_rule, ends
+    reduction_rule, ends, routes_to_the_boundary
 ):
     # Both reduction rules reduce the four named nodes. "origin" and "middle"
     # are in two chains: the search reads the reduction. The route into
@@ -323,12 +327,18 @@ def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
     # network. The limit of 50 labels makes a search from "origin" to "middle"
     # on the network stop: it makes 66 labels, and the search on the reduction
     # makes 40 or 37. A stop warns, and the test turns a warning into an error.
+    # With "searched", the reduction stores no route to the boundary: the chain
+    # of each end joins the search, and a search in its chain gives the hidden
+    # nodes of each contracted edge of a path.
     geograph, points = _grid_geograph()
     origin, destination = (points[name] for name in ends)
     expected = geograph.get_pareto_paths(
         origin, destination, ["hours", "euros"], output_path=True
     )
-    geograph.create_reduction(reduction_rule=reduction_rule)
+    geograph.create_reduction(
+        reduction_rule=reduction_rule,
+        routes_to_the_boundary=routes_to_the_boundary,
+    )
 
     results = geograph.get_pareto_paths(
         origin,
@@ -468,18 +478,21 @@ def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
         for point in ([47.6, -122.33], [25.76, -80.19])
     ]
 
-    def find_paths(build, kernel):
+    def find_paths(build, kernel, routes_to_the_boundary="stored"):
         reduction = build.build_graph_reduction(
             node_first_edge_ids,
             edge_destination_node_ids,
             weights_of_metrics,
             marks,
+            routes_to_the_boundary,
         )
         paths, _ = kernel.find_pareto_paths_on_reduction(
             kernel.build_kept_node_graph(reduction),
             reduction,
             reduction.weights_of_metrics,
             reduction.inverse_weights_of_metrics,
+            (node_first_edge_ids, edge_destination_node_ids),
+            weights_of_metrics,
             [seattle],
             [miami],
             max_paths=0,
@@ -490,5 +503,8 @@ def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
 
     python_paths = find_paths(graph_reduction, kept_node_graph)
 
+    # With "searched", the chains of the ends join the search, and a search in
+    # its chain gives the hidden nodes of each contracted edge of a path
     assert len(python_paths) > 2
     assert find_paths(cpp, cpp) == python_paths
+    assert find_paths(cpp, cpp, "searched") == python_paths

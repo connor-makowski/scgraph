@@ -79,6 +79,8 @@ def find_pareto_paths_on_reduction(
     reduction: object,
     weights_of_metrics: list[array | memoryview],
     inverse_weights_of_metrics: list[array | memoryview],
+    network_edges: tuple[array | memoryview, array | memoryview],
+    network_weights_of_metrics: list[array | memoryview],
     origin_node_ids: list[int],
     destination_node_ids: list[int],
     *,
@@ -98,6 +100,12 @@ def find_pareto_paths_on_reduction(
         weights_of_metrics: For each metric of the query, two at least, the
             weight of each edge of `reduced_graph` (float64).
         inverse_weights_of_metrics: The same for `reduced_inverse_graph`.
+        network_edges: The edges of the network by origin, as two arrays:
+            `node_first_edge_ids` and `edge_destination_node_ids`.
+        network_weights_of_metrics: For each metric of the query, the weight
+            of each edge of the network. Only a reduction without routes to the
+            boundary needs these two arguments, and the pure-Python kernel
+            always builds these routes: this version does not read them.
         origin_node_ids: The nodes of the network where a path may start.
         destination_node_ids: The nodes of the network where a path may end.
         max_paths: As in `find_pareto_paths`.

@@ -109,7 +109,6 @@ gets its weights, as for any other metric.
 """
 
 import logging
-import warnings
 from array import array
 from collections.abc import Sequence
 from operator import is_
@@ -203,7 +202,7 @@ class GeoGraphReduction:
             - Default: 256
         - `routes_to_the_boundary`:
             - Type: str
-            - What: A search needs the routes between a reduced node and the kept nodes around its chain. With `"stored"`, the reduction stores these routes, which takes memory and build time. With `"searched"`, a search finds them again when it needs them, which takes time in each search. `"auto"` chooses for each level. `Graph.create_reduction` says when to choose each value, and gives the rule of `"auto"`. With metrics other than `length`, the first level stores its routes with every value, and `"searched"` then gives a `UserWarning` when the reduction is built. The pure-Python build always stores them, and `"searched"` then gives a `UserWarning` at the call.
+            - What: A search needs the routes between a reduced node and the kept nodes around its chain. With `"stored"`, the reduction stores these routes, which takes memory and build time. With `"searched"`, a search finds them again when it needs them, which takes time in each search. `"auto"` chooses for each level. `Graph.create_reduction` says when to choose each value, and gives the rule of `"auto"`. With metrics other than `length`, the setting works the same way, and `Graph.create_reduction` gives what `"searched"` gains and costs there. The pure-Python build always stores them, and `"searched"` then gives a `UserWarning` at the call.
             - Default: "auto"
         - `lazy`:
             - Type: bool
@@ -425,14 +424,6 @@ class GeoGraphReduction:
                         node_is_reduced, self._get_routes_to_the_boundary()
                     )
                 else:
-                    if self._get_routes_to_the_boundary() == "searched":
-                        warnings.warn(
-                            "With metrics other than `length`, the first level"
-                            " of a reduction stores its routes to the"
-                            " boundary: routes_to_the_boundary='searched'"
-                            " changes nothing there.",
-                            stacklevel=2,
-                        )
                     node_first_edge_ids, edge_destination_node_ids, lengths = (
                         self._read_edge_arrays()
                     )
