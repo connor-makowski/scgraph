@@ -19,7 +19,8 @@
 //   nodes when its weight is not above the other's in any metric.
 //   build_graph_reduction returns, for each node and each kept node, every route that no
 //   other route dominates. Of several routes with the same weights, it returns one. With one
-//   metric, this is one shortest route for each pair of nodes.
+//   metric, this is one shortest route for each pair of nodes. When the caller asks it, the
+//   kernel then removes the beaten edges (BEATEN EDGES).
 //   Example, used in every part: five nodes and six one-way edges, with two metrics, hours
 //   and kg. Nodes 0 and 1 are kept. Nodes 2, 3 and 4 are reduced.
 //     edge     hours  kg
@@ -102,7 +103,8 @@
 //   4. Sort the edges of each reduced graph by row with a counting sort, which keeps the
 //      order of the edges of one row. The searches ran in the order of the kept nodes, and
 //      each took its labels in the order of their weights: this is the order of a row.
-//   5. Compute the largest and the median finite weight of each metric.
+//   5. When the caller asks it, remove the beaten edges (BEATEN EDGES).
+//   6. Compute the largest and the median finite weight of each metric.
 //   Example: the search from node 1 for reduced_graph, with (hours, kg).
 //     label taken        result
 //     node 1, (0, 0)     the start; makes node 2 (0.5, 3), node 3 (1, 2), node 4 (2, 2)
@@ -194,6 +196,65 @@
 //     then by their weight, then by their nearest hidden node. An edge of the graph has no
 //     hidden node, so it comes first among equal weights. So the edge that stays between
 //     two nodes is always the same.
+//
+// BEATEN EDGES
+//   What it answers. An edge between two kept nodes is "beaten" when a route of two edges
+//   through a third kept node is shorter than it. No shortest route takes a beaten edge, but
+//   each search reads it. With the argument `remove_beaten_edges`, the kernel removes the
+//   beaten edges from both reduced graphs, in both forms of a reduction. GraphReducer passes
+//   it for the next level of a reduction only (scgraph/graph_reducer.py, THE NEXT LEVEL). The
+//   next level reduces most kept nodes of the first level, so the nodes that it keeps are
+//   joined by many contracted edges. On world_highways_and_marnet, 55 % of the edges between
+//   the nodes of the next level are beaten, against 17 % of the edges of the first level. So
+//   the first level, and a reduction of one level, are the same as without the step.
+//   Example, used in every part: three kept nodes A, B and C, and three edges between them.
+//     edge     weight
+//     A -> B   4
+//     B -> C   3
+//     A -> C   9
+//   The route A, B, C has the weight 4 + 3 = 7, below 9. So the edge from A to C is beaten.
+//
+//   How the data is stored. No array is added: the rows of the kept nodes hold fewer edges.
+//   Each row stays sorted by its kept nodes, and each edge keeps its nearest hidden node. The
+//   rows of the reduced nodes do not change. With one metric, no array holds an edge id, so
+//   the ids of the edges can change. The largest and the median finite weight describe the
+//   edges that stay.
+//   Example: the row of A holds the edges to B and to C. After the step, it holds the edge to
+//   B only.
+//
+//   How a run goes.
+//   1. For each kept node u, mark the beaten edges of its row. An array gives, for each node
+//      v, the edge of the row of u that goes to v, or -1. For each edge from u to a node k, the
+//      "middle node", and each edge from k to a node v, the step compares the weight of the
+//      route of these two edges with the weight of the edge from u to v.
+//   2. Mark the same edges in reduced_inverse_graph: the row of v holds the edge from u.
+//   3. Remove the marked edges from both reduced graphs.
+//   Example, for the row of A: through the middle node B, 4 + 3 = 7 < 9, so the edge from A to
+//   C is marked. Through the middle node C, the row of C is empty. Step 1 reads the weights
+//   before any removal, so the order of the rows does not change the marks.
+//
+//   Why the result is right.
+//   - No shortest length changes. The two edges of the route each weigh less than the beaten
+//     edge, because no weight is negative: 4 <= 4 + 3 < 9, and 3 <= 4 + 3 < 9. Take the edges
+//     in the order of their weights. A route of edges that stay joins u to k, and k to v, with
+//     no more than these weights. So u and v keep a route of edges that stay, and it is
+//     shorter than the beaten edge. Example: from A to C, the shortest length is 7 before and
+//     after the step.
+//   - The comparison is strict, so an edge on a shortest route always stays: a shorter route
+//     would contradict it. A tie keeps the edge. Example: with an edge of weight 7 from A to C,
+//     4 + 3 < 7 is false, and both routes stay. A search can then return either route.
+//   - A tie must keep the edge when weights can be 0. With three edges of weight 0 between A,
+//     B and C, 0 + 0 < 0 is false, and every edge stays. With "<=", each edge would remove
+//     another one, and A could lose every route to C.
+//   - An edge of infinite weight is closed. A route of two open edges beats it. A route
+//     through a closed edge has an infinite weight, so it beats no edge.
+//   - With one metric, a row holds one edge to each kept node, so the step never sees two
+//     edges between the same two nodes. With several metrics, the kernel removes no edge.
+//   - A negative weight breaks the proof: with weight(u -> k) = 4, weight(k -> v) = -3 and
+//     weight(u -> v) = 2, the edge from u to k weighs more than the beaten edge. So the kernel
+//     removes no edge when a weight of reduced_graph is negative.
+//   - A query that starts or ends at a reduced node adds a route to the boundary. These
+//     routes are in the rows of the reduced nodes, which do not change.
 
 // One of the two reduced graphs of a reduction. Each array is read in place.
 struct ReducedGraphArrays {
@@ -308,7 +369,8 @@ void check_routes_to_the_boundary(const std::string& routes_to_the_boundary);
 // nodes of such a cycle are all reduced, or all reduced but one.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       std::span<const uint8_t> node_is_reduced,
-                                                      const std::string& routes_to_the_boundary = "stored");
+                                                      const std::string& routes_to_the_boundary = "stored",
+                                                      bool remove_beaten_edges = false);
 
 // The same for a caller that already holds the inverse edges: the edges of `edges` reversed,
 // by destination, in the order of their edge ids. The arrays are not checked.
@@ -319,9 +381,11 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
 // It then omits them for "searched", and for "auto" when should_store_routes_to_the_boundary
 // returns false. The rows of the reduced nodes then stay empty, and the caller reads
 // has_routes_to_the_boundary() to know. Throws std::invalid_argument for another value, and
-// for "searched" with one metric and a negative weight.
+// for "searched" with one metric and a negative weight. With `remove_beaten_edges` true, the
+// kernel removes the beaten edges (BEATEN EDGES): GraphReducer asks it for a next level only.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       const GraphEdgeArrays& inverse_edges,
                                                       std::span<const uint8_t> node_is_reduced,
                                                       const std::function<void()>& free_inverse_edges,
-                                                      const std::string& routes_to_the_boundary = "stored");
+                                                      const std::string& routes_to_the_boundary = "stored",
+                                                      bool remove_beaten_edges = false);

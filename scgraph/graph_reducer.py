@@ -815,7 +815,9 @@ class GraphReducer:
             )
             next_level_graph._reduce_with(
                 next_level_graph._build_reduction_from_marks(
-                    mark_nodes(next_level_graph), routes_to_the_boundary
+                    mark_nodes(next_level_graph),
+                    routes_to_the_boundary,
+                    remove_beaten_edges=True,
                 ),
                 0,
             )
@@ -829,6 +831,7 @@ class GraphReducer:
         self,
         node_is_reduced: bytes | list[bool],
         routes_to_the_boundary: str,
+        remove_beaten_edges: bool = False,
     ) -> GraphReduction:
         """
         Return the reduction of the graph, with its weights as the one metric,
@@ -841,6 +844,10 @@ class GraphReducer:
         C++ kernel chooses with it whether the reduction has routes to the
         boundary. The pure-Python kernel builds the routes to the boundary of
         every reduced node, because its searches read them.
+
+        With `remove_beaten_edges` true, the kernel removes the beaten edges
+        (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). A next level
+        asks it.
         """
         self._ensure_inverse_graph()
         return build_graph_reduction_from_rows(
@@ -849,6 +856,7 @@ class GraphReducer:
             node_is_reduced,
             1,
             routes_to_the_boundary,
+            remove_beaten_edges,
         )
 
     @_without_gc

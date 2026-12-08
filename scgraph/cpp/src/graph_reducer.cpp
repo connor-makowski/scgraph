@@ -97,7 +97,7 @@ const GraphReduction& GraphReducer::get_or_build_reduction_with_routes_to_the_bo
         const CsrGraph& rows = this->graph();
         reduction_with_routes_to_the_boundary_ = build_graph_reduction(
             GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}},
-            is_reduced);
+            is_reduced, "stored", reduction_has_no_beaten_edge_);
     }
     return *reduction_with_routes_to_the_boundary_;
 }
@@ -214,7 +214,7 @@ void GraphReducer::add_next_level_marked_by(const std::function<std::vector<uint
         next_level_graph->set_graph(select_edges_between_kept_nodes(reduced_graph, is_reduced));
         const std::vector<uint8_t> node_is_reduced = mark_nodes(*next_level_graph);
         next_level_graph->reduce_with(
-            next_level_graph->build_reduction_from_marks(node_is_reduced, routes_to_the_boundary), 0);
+            next_level_graph->build_reduction_from_marks(node_is_reduced, routes_to_the_boundary, true), 0);
         next_level_graph_ = std::move(next_level_graph);
     } catch (...) {
         // An error of the next level leaves the graph not reduced, as an error of the first
@@ -273,8 +273,10 @@ void GraphReducer::remove_reduction() {
 }
 
 std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
-                                                                         const std::string& routes_to_the_boundary) {
+                                                                         const std::string& routes_to_the_boundary,
+                                                                         bool remove_beaten_edges) {
     this->ensure_inverse_graph();
+    reduction_has_no_beaten_edge_ = remove_beaten_edges;
     const auto view = [](const CsrGraph& rows) {
         return GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}};
     };
@@ -286,7 +288,7 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::sp
             inverse_graph.clear();
             inverse_graph_computed = false;
         },
-        routes_to_the_boundary);
+        routes_to_the_boundary, remove_beaten_edges);
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path, bool is_path_of_hierarchy_query) const {

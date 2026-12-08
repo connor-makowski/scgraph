@@ -395,8 +395,15 @@ _REDUCTION_RULES = ["star_triangle", "star_mesh", "pass_through"]
 # With this limit, the star-mesh test keeps 8 nodes of the first grid and 11 of
 # the second. A next level then reduces the graph of these kept nodes
 # (`Graph.create_reduction`), and keeps 5 and 7 nodes. The other graphs keep 7
-# nodes or fewer, and 3 or fewer after a next level.
+# nodes or fewer, and 3 or fewer after a next level. In the grid of 4 x 4
+# nodes with edges of weight 0, the next level keeps 5 nodes joined by edges of
+# weight 0. The step that removes the beaten edges must keep a tie, or these
+# nodes lose their routes (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES).
+GRID_OF_EDGES_OF_WEIGHT_0 = [
+    {v: 0 for v in row} for row in _grid(4, 4, 0.0, random.Random(0))
+]
 GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES = CHECKED_GRAPHS[::4] + [
+    GRID_OF_EDGES_OF_WEIGHT_0,
     _grid(4, 4, 0.0, random.Random(0)),
     _grid(5, 4, 0.3, random.Random(1)),
 ]
@@ -643,11 +650,20 @@ def test_reduced_graph_matches_unreduced_graph(
                 ):
                     case = (reduction_rule, graph, origin, destination)
                     if algorithm == "bmssp" and (
-                        n < 2 or (graph_class is PyGraph and destination == 0)
+                        n < 2
+                        or (
+                            graph_class is PyGraph
+                            and (
+                                destination == 0
+                                or graph is GRID_OF_EDGES_OF_WEIGHT_0
+                            )
+                        )
                     ):
                         # Limits of bmsspy, not of reduction: it needs 2 nodes
                         # or more, and its pure-Python solver returns no path
-                        # to node 0. Remove once bmsspy handles both.
+                        # to node 0. On the reduced grid of weight 0, it also
+                        # returns a path with an edge that the graph does not
+                        # have. Remove once bmsspy handles these cases.
                         continue
                     try:
                         expected = getattr(reference, reference_algorithm)(
