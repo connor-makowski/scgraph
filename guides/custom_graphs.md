@@ -86,6 +86,20 @@ print(output)
 # Birmingham and Zaragoza are off the graph. They snap to London and to Madrid, their closest nodes
 ```
 
+`algorithm_fn` takes an algorithm of `@Graph.algorithm`, by its name or by its function. The algorithm then searches the reduced graph of the geograph:
+
+```py
+@Graph.algorithm(name="my_search")
+def my_search(self, origin_id, destination_id):
+    return self.dijkstra(origin_id, destination_id)
+
+output = my_geograph.get_shortest_path(
+    origin_node={'latitude': 52.4862, 'longitude': -1.8904},
+    destination_node={'latitude': 41.6488, 'longitude': -0.8891},
+    algorithm_fn=my_search,  # or algorithm_fn="my_search"
+)
+```
+
 **Edge classes.**
 
 - The **class** of an edge is its category, such as `motorway`. A geograph holds 255 classes at most.

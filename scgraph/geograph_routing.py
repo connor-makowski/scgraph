@@ -587,6 +587,8 @@ class GeoGraphRouting:
         - `algorithm_fn`
             - Type: str | callable
             - What: The algorithm to use for shortest path calculation. Can be a string name of a method on the underlying Graph object, or any callable.
+            - A function of `@Graph.algorithm`, passed by its name or by itself, gets the graph of the metric as `self`. It searches the reduced graph.
+            - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`. `graph` holds the edges of the graph that is not reduced: `graph[u]` is a dict {node id: weight}.
             - Default: 'bidirectional_buckets'
             - Options:
                 - 'bidirectional_buckets' -> GraphAlgorithms.bidirectional_buckets
@@ -1311,6 +1313,9 @@ class GeoGraphRouting:
         of `metric`, for the argument `algorithm_fn` of `get_shortest_path`. The
         method sets in `algorithm_kwargs` what this function needs: the graph for
         a function of the caller, or the A* bound of the metric."""
+        if getattr(algorithm_fn, "_is_graph_algorithm", False):
+            # A function of `@Graph.algorithm` takes the graph as `self`.
+            return partial(algorithm_fn, graph_object)
         if callable(algorithm_fn):
             algorithm_kwargs["graph"] = graph_object.graph
             return algorithm_fn

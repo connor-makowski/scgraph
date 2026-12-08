@@ -8,6 +8,7 @@ default). Users reach it through `scgraph.GridGraph`.
 """
 
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Literal
 from scgraph import Graph
 from math import ceil
@@ -499,6 +500,8 @@ class GridGraph:
         - `algorithm_fn`
             - Type: str | callable
             - What: The algorithm to use for pathfinding
+            - A function of `@Graph.algorithm`, passed by its name or by itself, gets `graph_object` as `self`.
+            - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`, the attribute `graph` of the grid.
             - Default: 'dijkstra_buckets'
             - Options:
                 - 'bidirectional_buckets' -> GraphAlgorithms.bidirectional_buckets
@@ -554,7 +557,10 @@ class GridGraph:
         algorithm_kwargs = (
             dict(algorithm_kwargs) if algorithm_kwargs is not None else dict()
         )
-        if callable(algorithm_fn):
+        if getattr(algorithm_fn, "_is_graph_algorithm", False):
+            # A function of `@Graph.algorithm` takes the graph as `self`.
+            algorithm_fn = partial(algorithm_fn, self.graph_object)
+        elif callable(algorithm_fn):
             algorithm_kwargs["graph"] = self.graph
         elif isinstance(algorithm_fn, str):
             if hasattr(self.graph_object, algorithm_fn):
