@@ -1027,7 +1027,8 @@ class GraphReducer:
         if destination_id is None and len(args) > 1:
             destination_id = args[1]
 
-        # The steps below read `is_reduced` at each origin and destination node.
+        # The next steps of this method read the mark of each origin node and of
+        # each destination node.
         # The search checks its arguments only later, so this method checks
         # them first. A user algorithm may take no origin or no destination.
         # This method reads the marks from the bytes `node_is_reduced` of the

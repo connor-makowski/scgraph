@@ -2,9 +2,12 @@
 `Graph`.
 
 This module is internal. A network file stores the points of the nodes, the shapes of
-the edges and the source ids of the nodes as flat arrays, which `network_file.read`
-can map into memory. A `GeoGraph` loaded from a file holds `NodePoints` as its `nodes`
-and `EdgeShapes` as its `intermediate_nodes`, in place of Python lists. Every
+the edges and the source ids of the nodes as flat arrays. A flat array holds its
+numbers one after the other, with no nested list. `network_file.read` can map these
+arrays into memory. The operating system then reads a part of the file only when a
+value of this part is asked for. A `GeoGraph` loaded from a file holds `NodePoints`
+as its `nodes` and `EdgeShapes` as its `intermediate_nodes`, in place of Python
+lists. Every
 `GeoGraph` holds `ExternalNodeIds` as its `external_node_ids`. Each class reads a
 value from the arrays when it is asked for, and behaves as the list that it replaces.
 Example: `NodePoints(node_points)[3]` builds the list `[latitude, longitude]` of the
@@ -12,8 +15,8 @@ node 3 from its two values in `node_points`, and keeps no list of it.
 `GraphAttributeView` does the same for the attributes of a C++ `Graph`, such as
 `graph` and `reduced_graph`.
 
-`coordinates` is of the layer below: this module imports it, and it does not import
-this module.
+`utils/check_import_layers.py` puts `coordinates` in a lower layer than this module.
+So this module imports `coordinates`, and `coordinates` does not import this module.
 """
 
 from array import array

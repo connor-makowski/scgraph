@@ -31,8 +31,9 @@ Nodes are numbered from zero. An edge has one direction: a two-way link is two e
 The decorator `@Graph.algorithm` adds an algorithm of your own, which also runs on a reduced graph:
 
 ```py
-# On a reduced graph, a destination inside a replaced chain is passed as a dict {node_id: distance}:
-# the nodes at the ends of its chain, each with its distance. A bidirectional algorithm gets its origin in the same form.
+# A reduced node is a node that create_reduction() hides. A destination that is a reduced node comes as a dict {node_id: distance}.
+# Each key is a boundary node of the chain of the destination, and its value is the distance from this node to the destination.
+# A bidirectional algorithm also gets a reduced origin as a dict, with the distance from the origin to each boundary node.
 @Graph.algorithm
 def custom_solver(self, origin_id: int | dict, destination_id: int | dict) -> dict:
     # A search in one direction on self.search_graph (the reduced graph after create_reduction()).

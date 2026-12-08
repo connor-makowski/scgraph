@@ -99,16 +99,21 @@ class GeoGraph(
         Function:
 
         - Create a GeoGraph object
-        - The attribute `graph_object` is the `Graph` of the edges. Change its edges only with `add_edge`, `remove_edge`, `add_node` and `remove_node`, of the geograph or of `graph_object`: `create_metric` and `save_as_scgraph` raise a ValueError when the count of the edges changed otherwise. Read `graph_object.graph` and `graph`, and do not write into them. ARCHITECTURE.md (section 2, *How a Graph Is Stored in Memory*) says what a write does with the C++ extension and in pure Python
-        - The attribute `default_metric` is the name of the metric that a call without `metric` uses (`get_shortest_path`, `distance_matrix`, `get_path_weight`, `get_graph_object`). It is 'length', until a loader or the caller sets it to another name of `metrics`
-        - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have, for example after an edit removes a raw metric loaded from a file or from OSMnx
+        - The attribute `graph_object` is the `Graph` object that holds the edges of the geograph
+        - Change the edges only with the methods `add_edge`, `remove_edge`, `add_node` and `remove_node` of the geograph or of `graph_object`
+        - If the count of the edges changes in another way, `create_metric` and `save_as_scgraph` raise a ValueError
+        - Read `graph_object.graph` and `graph`, and do not write into them. ARCHITECTURE.md (section 2, *How a Graph Is Stored in Memory*) says what a write does with the C++ extension and in pure Python
+        - The attribute `default_metric` is the name of the metric that a call uses when it gets no `metric`. `get_shortest_path`, `distance_matrix`, `get_path_weight` and `get_graph_object` use it
+        - `default_metric` is 'length', until a loader or the caller sets it to another name in `metrics`
+        - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have. This happens, for example, after an edit removes a raw metric
+        - A raw metric has weights and no definition, such as a metric loaded from a file or from OSMnx
 
         Required Arguments:
 
         - `graph`
             - Type: list of dictionaries
             - See: https://connor-makowski.github.io/scgraph/scgraph/graph.html#Graph
-            - Note: May be kept and modified instead of copied (pure-Python backend; the C++ backend copies it); do not modify it afterwards
+            - Note: The pure-Python build may keep and modify this list, in place of a copy. The C++ build copies it. Do not modify the list after the call
         - `nodes`
             - Type: list of lists of ints or floats
             - What: A list of lists where the values are coordinates (latitude then longitude)
@@ -145,7 +150,8 @@ class GeoGraph(
             - Default: None
         - `external_node_ids`
             - Type: list of ints | None
-            - What: The external id of each node: the id that the node has outside this network, in its data source or in the file of release 3.6.0; read back as `external_node_ids`
+            - What: The external id of each node. The external id of a node is its id outside this network, in its data source or in a file of release 3.6.0
+            - Note: The attribute `external_node_ids` gives this list back
             - Note: Node ids in paths and graph methods stay positions; `[geograph.external_node_ids[p] for p in path]` translates a path
             - Note: Nodes added later (`add_coord_node`, merges) get negative ids, below all the others; extend `nodes` in place (replacing it leaves `external_node_ids` counting the former list)
             - Default: None (each node's id is its position)
@@ -180,6 +186,7 @@ class GeoGraph(
         - `default_off_graph_circuity`
             - Type: float | int
             - What: The physical distance multiplier applied to final off-graph access legs (origin -> entrance node and exit node -> destination) after the route is solved
+            - Note: A circuity is a factor that multiplies the straight-line distance of an off-graph leg
             - Purpose: Accounts for the real-world winding of local roads or converts spatial distances to different graph units (e.g. time)
                 - EG: For distance routing, 1.0 represents straight-line (great-circle) access distance, while 1.2 models average local street circuity
                 - EG: For travel time in seconds with an assumed off-graph speed of 30 km/h, set circuity to 3600 / 30 = 120
