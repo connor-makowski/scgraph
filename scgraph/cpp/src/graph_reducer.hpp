@@ -22,7 +22,10 @@ struct ReductionSettings {
     std::string reduction_rule = "star_mesh";
     int level_count = 1;
     std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN;
-    std::string routes_to_the_boundary = "auto";
+    // The setting routes_to_the_boundary of each level, in the order of the levels: "auto",
+    // "stored" or "searched". It has level_count values. The binding checks them
+    // (read_routes_to_the_boundary_of_each_level in graph_bindings.cpp).
+    std::vector<std::string> routes_to_the_boundary_of_each_level = {"auto"};
 
     bool operator==(const ReductionSettings&) const = default;
 };

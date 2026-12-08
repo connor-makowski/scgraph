@@ -237,13 +237,14 @@ void GraphReducer::build_configured_reduction() {
                                   *settings.max_node_count_of_chain);
         // With "auto", the first level of two levels stores its routes to the boundary
         // (graph_reduction.hpp gives the reason, at should_store_routes_to_the_boundary).
-        const bool stores_routes_of_the_first_level = gets_next_level && settings.routes_to_the_boundary == "auto";
-        reduce_with(build_reduction_from_marks(
-                        node_is_reduced, stores_routes_of_the_first_level ? "stored" : settings.routes_to_the_boundary),
+        const std::string& routes_of_the_first_level = settings.routes_to_the_boundary_of_each_level[0];
+        const bool stores_routes_of_the_first_level = gets_next_level && routes_of_the_first_level == "auto";
+        reduce_with(build_reduction_from_marks(node_is_reduced,
+                                               stores_routes_of_the_first_level ? "stored" : routes_of_the_first_level),
                     0);
         if (gets_next_level) {
             add_next_level_if_needed(settings.iterations, *settings.max_node_count_of_chain,
-                                     settings.routes_to_the_boundary);
+                                     settings.routes_to_the_boundary_of_each_level[1]);
         }
     } catch (...) {
         reduction_settings_.reset();
@@ -256,7 +257,6 @@ void GraphReducer::create_reduction(const ReductionSettings& new_settings, bool 
     // Validate arguments before changing any state on the graph.
     find_reduction_rule(new_settings.iterations, new_settings.reduction_rule, new_settings.max_node_count_of_chain,
                         new_settings.level_count);
-    check_routes_to_the_boundary(new_settings.routes_to_the_boundary);
     // count_threads_for_tasks throws for a wrong value of SCGRAPH_MAX_THREADS. It runs here,
     // before the graph drops its reduction, so a wrong value leaves the graph unchanged.
     count_threads_for_tasks(1);
