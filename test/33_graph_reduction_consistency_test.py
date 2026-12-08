@@ -331,20 +331,26 @@ CHECKED_GRAPHS = (
 
 
 # A graph with two metrics, hours and kg: each edge has one weight for each.
-# Nodes 0, 1 and 7 are kept, and the other nodes are reduced. Three routes
-# through one reduced node join nodes 0 and 1: 1 hour and 5 kg through node 2,
-# 2 hours and 3 kg through node 3, 3 hours and 4 kg through node 4. One
-# reduction for both metrics keeps the first two, so a graph that reads the kg
-# must take another edge than a graph that reads the hours.
+# Nodes 0, 1 and 7 are kept, and the other nodes are reduced. Four routes join
+# node 0 to node 1:
+#   - through node 2, with 1 hour and 5 kg;
+#   - through node 3, with 2 hours and 3 kg;
+#   - through node 4, with 3 hours and 4 kg;
+#   - through nodes 5 and 6, with 6 hours and 1 kg.
+# One reduction for both metrics keeps every route but the third one. So a graph
+# that reads the kg takes another edge than a graph that reads the hours. The
+# fourth route is a contracted edge with two hidden nodes. The edge from node 7
+# to node 0 has an infinite length and 1 kg. It is closed for the hours and open
+# for the kg, so the reduction keeps it.
 TWO_METRIC_GRAPH = [
-    {2: (0.5, 2), 3: (1, 1), 4: (1, 2), 5: (4, 4)},
-    {2: (0.5, 3), 3: (1, 2), 4: (2, 2), 6: (1, 9), 7: (2, 1)},
+    {2: (0.5, 2), 3: (1, 1), 4: (1, 2), 5: (4, 0)},
+    {2: (0.5, 3), 3: (1, 2), 4: (2, 2), 6: (1, 0), 7: (2, 1)},
     {0: (0.5, 2), 1: (0.5, 3)},
     {0: (1, 1), 1: (1, 2)},
     {0: (1, 2), 1: (2, 2)},
-    {0: (4, 4), 6: (1, 1)},
-    {5: (1, 1), 1: (1, 9)},
-    {1: (2, 1), 8: (3, 0)},
+    {0: (4, 0), 6: (1, 1)},
+    {5: (1, 1), 1: (1, 0)},
+    {1: (2, 1), 8: (3, 0), 0: (float("inf"), 1)},
     {7: (3, 0)},
 ]
 TWO_METRIC_REDUCED_NODES = bytes([0, 0, 1, 1, 1, 1, 1, 0, 1])
