@@ -1,10 +1,12 @@
 #pragma once
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <new>
+#include <utility>
 #include <span>
 #include <vector>
 #include "csr_graph.hpp"
@@ -38,49 +40,56 @@
 //     room, or more when it gets more ids at once.
 //   - A "short list" is a NeighborIds with a capacity of SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT
 //     slots or fewer. A "long list" has a larger capacity.
+//   - A long list gets a "table" at its first change. The capacity of the list becomes a power
+//     of two, and the table follows its slots in the same memory, with twice as many entries.
+//     An entry holds the id of a slot, or -1 when it is empty. The id of a slot is its position
+//     in the slots. The table finds the slot of a node id without a read of every slot.
+//   - The "first entry" of a node id is the entry where the search of the id starts. A product
+//     with a large odd constant spreads the node ids over the table (first_table_entry). The
+//     search of an id reads the entries from its first entry, one after the other, up to the
+//     id or up to an empty entry. At most half of the entries are full, so the search finds an
+//     empty entry.
+//     Example: a long list of capacity 32 has a table of 64 entries. The first entries of the
+//     node ids 9 and 68 are 5, and the first entry of 58 is 6. The list [9, 68, 58] has its
+//     slot ids 0, 1 and 2 in the entries 5, 6 and 7. The search of 58 reads the entries 6 and 7.
 //   - Each thread has a ThreadContextForNeighborsInTheReducedGraph: the memory that only this
-//     thread writes. It holds the slots that the thread moved, and the stamps of the thread.
-//   - A "stamp" is the number of the change, or of the count, that last read a node id. Each
-//     thread has one stamp for each node, in stamp_of_each_node, and the number of its current
-//     change or count, current_stamp. To give a list the stamp, the thread writes
-//     current_stamp for each id of the list. Then "is the id x in the list?" is one read:
-//     stamp_of_each_node[x] == current_stamp. graph.cpp gives the word "stamp" the same meaning
-//     for the states of a search.
-//     The stamps take 4 bytes for each node: 2.3 MB for the 572,009 nodes of
-//     world_highways_and_marnet, and 18.3 MB for 8 threads. A thread allocates its stamps with
-//     std::calloc at its first change of a long list or its first count. The system gives such
-//     memory at the first write to each page, and a thread writes only the stamps of the nodes
-//     that it reads. So a thread of stage 1 (node_marking.hpp) uses the pages of its window only.
+//     thread writes. It holds the slots and the tables that the thread moved, and its stamps.
 //
 // HOW A CHANGE GOES
 //   A change of a NeighborIds removes the marked node and adds the neighbor ids of the marked
 //   node, without the owner of the NeighborIds and without an id that is already there.
-//   - A change of a short list searches its slots for each added id.
-//   - A change of a long list takes a new stamp, gives this stamp to each id of the list and to
-//     the owner, and adds each added id that does not have the stamp. Each added id then gets
-//     the stamp, so a node that is twice in the added ids is added once.
-//   Example: node 9 has the out_neighbor_ids [4, 7, 2] in a long list (a long list has more
-//   than 16 ids, but the rule does not depend on the count). Node 7 is marked, and its
-//   out_neighbor_ids are [2, 5, 9]. The change removes 7: [4, 2]. It takes the stamp 12, and
-//   writes 12 for the nodes 4, 2 and 9. Of the added ids, 2 and 9 have the stamp 12, and 5 does
-//   not. So the list becomes [4, 2, 5].
+//   - A change of a short list searches its slots for each added id. A short list that needs
+//     more than SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT slots becomes a long list.
+//   - A change of a long list, or a change that adds more than SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT
+//     ids to a short list, uses the table.
+//   - A removal empties the entry of the node. The entries after it, up to an empty entry, move
+//     back when their first entry allows it. Then no search stops too early at the emptied
+//     entry. The id of the last slot moves into the free slot, and its entry gets the new slot
+//     id.
+//   - An addition writes the node id after the last slot, and its slot id in the first empty
+//     entry from the first entry of the node.
+//   Example: the list [9, 68, 58] of the table example loses the node 9. The entry 5 becomes
+//   empty. The entry 6 holds 68, whose first entry is 5, so it moves to the entry 5. The entry
+//   7 holds 58, whose first entry is 6, so it moves to the entry 6. The entry 7 becomes empty.
+//   Then 58, in the last slot, moves into the slot 0, and the entry 6 gets the slot id 0. The
+//   list is [58, 68], with the entry 5 for 68 and the entry 6 for 58.
 //
 // WHY THE RESULT IS RIGHT
-//   A change keeps each id once, and gives the same ids in any order of the slots. The tests
-//   read the count of the ids and which ids a list holds, never their order
-//   (node_marking.hpp, WHY THE RESULT IS RIGHT).
+//   - A change keeps each id once, and gives the same ids in any order of the slots. The tests
+//     read the count of the ids and which ids a list holds, never their order
+//     (node_marking.hpp, WHY THE RESULT IS RIGHT).
+//   - After a removal, each id in the table is still found from its first entry. An entry
+//     moves back only to an entry between its first entry and its old entry. So the search of
+//     its id still reads no empty entry before it.
 //
-// WHY THE SHORT LISTS AND THE STAMPS
+// WHY THE SHORT LISTS AND THE TABLES
 //   - A search of 16 slots reads one cache line of 64 bytes, without a branch that depends on
-//     the ids. So a short list needs no stamp.
-//   - A search of a long list would read all its slots for each added id. The stamps read each
-//     slot once, and each added id once.
-//   - A hash set would also find an id in a constant time. But one search in a hash set of
-//     the standard library reads two places of the memory, which took 17 to 21 ns on
-//     world_highways_and_marnet. A stamp is one read in an array. The count of the next level
-//     (reduction_rules.hpp) also reads each list of slots in order, which is faster than the
-//     items of a hash set. The tests of the next level made 88 million searches of an id on
-//     this network: with hash sets, its marks took 2.5 s, and with the stamps 0.4 s.
+//     the ids. So a short list needs no table.
+//   - With the table, a removal or a test of an id in a long list takes a time that does not
+//     grow with the list. A read of every id of the list still reads slots side by side, as
+//     the count of the next level does (reduction_rules.hpp).
+//   - The table takes two int32 entries for each slot. So a long list takes 12 bytes for each
+//     slot of its capacity: 4 bytes for the slot and 8 bytes for the table.
 
 // SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT is the largest capacity of a short list.
 inline constexpr int32_t SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT = 16;
@@ -92,15 +101,41 @@ inline constexpr int64_t SLOT_COUNT_OF_BLOCK = 1 << 16;
 struct NeighborIds {
     int32_t* first_slot;
     int32_t count;
-    // This is the count of the slots.
+    // The capacity is the count of the slots of a list without a table. It is minus the count of
+    // the slots of a list with a table.
     int32_t capacity;
 
-    bool is_long() const { return capacity > SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT; }
+    int32_t slot_count() const { return capacity < 0 ? -capacity : capacity; }
+    bool has_table() const { return capacity < 0; }
+    bool is_long() const { return slot_count() > SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT; }
+    int32_t* table() const { return first_slot + slot_count(); }
+    uint32_t table_mask() const { return 2u * static_cast<uint32_t>(slot_count()) - 1u; }
+
+    // This function returns the first entry of `node_id` in a table with the mask `mask`.
+    static uint32_t first_table_entry(int32_t node_id, uint32_t mask) {
+        return static_cast<uint32_t>((uint64_t{static_cast<uint32_t>(node_id)} * 0x9E3779B97F4A7C15ull) >> 32) & mask;
+    }
+
+    // This function returns the slot id of `node_id` in a list with a table, or -1.
+    int32_t find_slot_id(int32_t node_id) const {
+        const int32_t* const entries = table();
+        const uint32_t mask = table_mask();
+        for (uint32_t entry = first_table_entry(node_id, mask);; entry = (entry + 1) & mask) {
+            const int32_t slot_id = entries[entry];
+            if (slot_id < 0 || first_slot[slot_id] == node_id) {
+                return slot_id;
+            }
+        }
+    }
 
     // This function returns 1 when the ids hold `id`, and 0 when they do not.
     int64_t count_id(int32_t id) const {
-        // The loop has no early exit, because the slots of a short list are few and a branch that
-        // depends on the ids takes more time than the slots left.
+        if (has_table()) {
+            return find_slot_id(id) >= 0;
+        }
+        // A list without a table is a short list, or a long list that has not changed yet. The
+        // loop has no early exit, because a branch that depends on the ids takes more time than
+        // the few slots of a short list.
         int64_t found = 0;
         for (int32_t k = 0; k < count; ++k) {
             found += first_slot[k] == id;
@@ -122,27 +157,21 @@ struct NeighborIds {
     }
 
     std::span<const int32_t> ids() const { return {first_slot, static_cast<size_t>(count)}; }
-
-    // This function writes the ids to `destination`, which has room for `count` ids.
-    void copy_ids_to(int32_t* destination) const { std::copy_n(first_slot, count, destination); }
-};
-
-// FreeStamps gives the stamps of a thread back to std::free, because std::calloc allocated them.
-struct FreeStamps {
-    void operator()(uint32_t* stamps) const { std::free(stamps); }
 };
 
 // ThreadContextForNeighborsInTheReducedGraph holds the memory for neighbor ids that the marks of
 // one thread write, and the stamps of the thread.
 struct ThreadContextForNeighborsInTheReducedGraph {
-    // These blocks hold the slots of the NeighborIds that this thread moved.
+    // These blocks hold the slots and the tables of the NeighborIds that this thread moved.
     std::vector<std::unique_ptr<int32_t[]>> blocks_for_moved_slots;
     int32_t* first_free_slot = nullptr;
     int64_t free_slot_count = 0;
-    // The stamp of each node id. The thread never uses the stamp 0, so a new stamp of a node
-    // matches no change.
-    std::unique_ptr<uint32_t[], FreeStamps> stamp_of_each_node;
-    int32_t stamp_count = 0;
+    // stamp_of_each_node holds one stamp for each node id. A stamp is the number of the last
+    // count of missing edges that wrote the value of a node id (reduction_rules.hpp). std::calloc
+    // allocates the array, so the system gives a page of it at the first write to the page.
+    std::unique_ptr<uint32_t[], decltype(&std::free)> stamp_of_each_node{nullptr, &std::free};
+    // current_stamp is the number of the last count of the thread. The thread never uses the
+    // stamp 0, so a new value matches no count.
     uint32_t current_stamp = 0;
 
     // This function returns `slot_count` free slots.
@@ -159,24 +188,23 @@ struct ThreadContextForNeighborsInTheReducedGraph {
         return slots;
     }
 
-    // This function returns the stamps of `node_count` nodes or more, after it takes a new
-    // stamp in current_stamp. When the 32-bit stamp comes back to 0, every stamp is reset, so an
-    // old stamp cannot match. StampedNodeStates in graph.cpp follows the same rule.
-    uint32_t* take_new_stamp(int32_t node_count) {
-        if (stamp_count < node_count) {
+    // This function returns the stamps of the `node_count` nodes and a new stamp. A context
+    // serves one graph, so the array is allocated once. Each new stamp is above every stamp in
+    // the array, so only the ids that the count writes hold it. When the 32-bit stamp comes back
+    // to 0, every stamp is reset. StampedNodeStates in graph.cpp follows the same rule.
+    std::pair<uint32_t*, uint32_t> take_new_stamp(int32_t node_count) {
+        if (!stamp_of_each_node) {
             stamp_of_each_node.reset(static_cast<uint32_t*>(std::calloc(node_count, sizeof(uint32_t))));
             if (!stamp_of_each_node) {
                 throw std::bad_alloc();
             }
-            stamp_count = node_count;
-            current_stamp = 0;
         }
         ++current_stamp;
         if (current_stamp == 0) {
-            std::memset(stamp_of_each_node.get(), 0, sizeof(uint32_t) * static_cast<size_t>(stamp_count));
+            std::memset(stamp_of_each_node.get(), 0, sizeof(uint32_t) * static_cast<size_t>(node_count));
             current_stamp = 1;
         }
-        return stamp_of_each_node.get();
+        return {stamp_of_each_node.get(), current_stamp};
     }
 };
 
@@ -265,14 +293,35 @@ private:
     }
 
     // This function moves the ids to new slots of the thread, with room for `id_count` ids or
-    // more.
+    // more. A long list gets its table there.
     static void make_room(NeighborIds& neighbor_ids, int64_t id_count,
                           ThreadContextForNeighborsInTheReducedGraph& context) {
-        const int64_t capacity = std::max<int64_t>({4, 2 * int64_t{neighbor_ids.capacity}, id_count});
-        int32_t* const first_slot = context.take_slots(static_cast<int32_t>(capacity));
+        int64_t capacity = std::max<int64_t>({4, 2 * int64_t{neighbor_ids.slot_count()}, id_count});
+        const bool is_long = capacity > SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT;
+        capacity = is_long ? static_cast<int64_t>(std::bit_ceil(static_cast<uint64_t>(capacity))) : capacity;
+        int32_t* const first_slot = context.take_slots(static_cast<int32_t>(is_long ? 3 * capacity : capacity));
         std::copy_n(neighbor_ids.first_slot, neighbor_ids.count, first_slot);
         neighbor_ids.first_slot = first_slot;
-        neighbor_ids.capacity = static_cast<int32_t>(capacity);
+        neighbor_ids.capacity = static_cast<int32_t>(is_long ? -capacity : capacity);
+        if (!is_long) {
+            return;
+        }
+        std::fill_n(neighbor_ids.table(), 2 * capacity, -1);
+        for (int32_t slot_id = 0; slot_id < neighbor_ids.count; ++slot_id) {
+            add_to_table(neighbor_ids, slot_id);
+        }
+    }
+
+    // This function writes the slot id `slot_id` into the first empty entry of the table, from
+    // the first entry of the id of the slot.
+    static void add_to_table(NeighborIds& neighbor_ids, int32_t slot_id) {
+        int32_t* const entries = neighbor_ids.table();
+        const uint32_t mask = neighbor_ids.table_mask();
+        uint32_t entry = NeighborIds::first_table_entry(neighbor_ids.first_slot[slot_id], mask);
+        while (entries[entry] >= 0) {
+            entry = (entry + 1) & mask;
+        }
+        entries[entry] = slot_id;
     }
 
     // The NeighborIds loses `marked_node_id` and gets each id of `added_ids` but `owner_id`, the
@@ -291,35 +340,68 @@ private:
             if (id == owner_id || neighbor_ids.has_id(id)) {
                 continue;
             }
-            if (neighbor_ids.count == neighbor_ids.capacity) {
+            if (neighbor_ids.count == neighbor_ids.slot_count()) {
                 make_room(neighbor_ids, neighbor_ids.count + 1, context);
             }
-            neighbor_ids.first_slot[neighbor_ids.count++] = id;
+            neighbor_ids.first_slot[neighbor_ids.count] = id;
+            // A short list that needs more than 16 slots gets its table in make_room.
+            if (neighbor_ids.has_table()) {
+                add_to_table(neighbor_ids, neighbor_ids.count);
+            }
+            ++neighbor_ids.count;
         }
     }
 
-    // This function does the same as replace_marked_node, for a long list, with the stamps of
-    // the thread (HOW A CHANGE GOES).
+    // This function does the same as replace_marked_node with the table of the list (HOW A
+    // CHANGE GOES).
     void replace_marked_node_in_long_list(NeighborIds& neighbor_ids, int32_t marked_node_id,
                                           std::span<const int32_t> added_ids, int32_t owner_id,
                                           ThreadContextForNeighborsInTheReducedGraph& context) {
-        remove_marked_node(neighbor_ids, marked_node_id);
-        uint32_t* const stamp_of_each_node = context.take_new_stamp(node_count());
-        const uint32_t stamp = context.current_stamp;
-        for (const int32_t id : neighbor_ids.ids()) {
-            stamp_of_each_node[id] = stamp;
+        if (!neighbor_ids.has_table()) {
+            make_room(neighbor_ids, std::max(neighbor_ids.count, SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT + 1), context);
         }
-        stamp_of_each_node[owner_id] = stamp;
-        // The room for every added id is made once, before the ids are added.
-        const int64_t largest_count = int64_t{neighbor_ids.count} + static_cast<int64_t>(added_ids.size());
-        if (largest_count > neighbor_ids.capacity) {
-            make_room(neighbor_ids, largest_count, context);
-        }
+        remove_with_table(neighbor_ids, marked_node_id);
         for (const int32_t id : added_ids) {
-            if (stamp_of_each_node[id] != stamp) {
-                stamp_of_each_node[id] = stamp;
-                neighbor_ids.first_slot[neighbor_ids.count++] = id;
+            if (id == owner_id || neighbor_ids.find_slot_id(id) >= 0) {
+                continue;
             }
+            if (neighbor_ids.count == neighbor_ids.slot_count()) {
+                make_room(neighbor_ids, int64_t{neighbor_ids.count} + 1, context);
+            }
+            neighbor_ids.first_slot[neighbor_ids.count] = id;
+            add_to_table(neighbor_ids, neighbor_ids.count++);
+        }
+    }
+
+    // This function removes `marked_node_id` from a list with a table (HOW A CHANGE GOES).
+    static void remove_with_table(NeighborIds& neighbor_ids, int32_t marked_node_id) {
+        int32_t* const entries = neighbor_ids.table();
+        int32_t* const slots = neighbor_ids.first_slot;
+        const uint32_t mask = neighbor_ids.table_mask();
+        uint32_t empty_entry = NeighborIds::first_table_entry(marked_node_id, mask);
+        while (slots[entries[empty_entry]] != marked_node_id) {
+            empty_entry = (empty_entry + 1) & mask;
+        }
+        const int32_t slot_id = entries[empty_entry];
+        // An entry moves to the empty entry unless its first entry comes after the empty entry,
+        // up to the entry itself.
+        for (uint32_t entry = (empty_entry + 1) & mask; entries[entry] >= 0; entry = (entry + 1) & mask) {
+            const uint32_t first_entry = NeighborIds::first_table_entry(slots[entries[entry]], mask);
+            if (((entry - first_entry) & mask) >= ((entry - empty_entry) & mask)) {
+                entries[empty_entry] = entries[entry];
+                empty_entry = entry;
+            }
+        }
+        entries[empty_entry] = -1;
+        const int32_t last_slot_id = --neighbor_ids.count;
+        if (slot_id != last_slot_id) {
+            const int32_t moved_id = slots[last_slot_id];
+            slots[slot_id] = moved_id;
+            uint32_t entry = NeighborIds::first_table_entry(moved_id, mask);
+            while (entries[entry] != last_slot_id) {
+                entry = (entry + 1) & mask;
+            }
+            entries[entry] = slot_id;
         }
     }
 

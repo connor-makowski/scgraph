@@ -1,6 +1,5 @@
 #pragma once
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -137,14 +136,11 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
         return false;
     }
     // 3. The missing edges
-    std::array<int32_t, STAR_MESH_MAX_NEIGHBOR_COUNT_TO_COUNT_MISSING_EDGES> in_ids, out_ids;
-    in_neighbor_ids.copy_ids_to(in_ids.data());
-    out_neighbor_ids.copy_ids_to(out_ids.data());
     int64_t missing = 0;
-    for (int32_t i = 0; i < in_neighbor_ids.count; ++i) {
-        const NeighborIds& out_neighbor_ids_of_in_id = neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_ids[i]);
-        for (int32_t j = 0; j < out_neighbor_ids.count; ++j) {
-            if (out_ids[j] != in_ids[i] && !out_neighbor_ids_of_in_id.has_id(out_ids[j]) && ++missing > removed) {
+    for (const int32_t in_id : in_neighbor_ids.ids()) {
+        const NeighborIds& out_neighbor_ids_of_in_id = neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id);
+        for (const int32_t out_id : out_neighbor_ids.ids()) {
+            if (out_id != in_id && !out_neighbor_ids_of_in_id.has_id(out_id) && ++missing > removed) {
                 return false;
             }
         }
@@ -180,17 +176,21 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 //      node passes, because the missing edges cannot exceed the pairs.
 //   3. missing = the count of the pairs (u, w), u in in_neighbor_ids, w in out_neighbor_ids,
 //      u != w, where w is not in the out_neighbor_ids of u. The count gives the out_neighbor_ids
-//      of the node a new stamp of the thread (neighbors_in_the_reduced_graph.hpp, HOW THE
-//      NEIGHBOR IDS ARE STORED). For each in-neighbor u, it reads the out_neighbor_ids of u
-//      once: the ids with the stamp are the pairs (u, w) that have an edge. So the missing pairs
-//      of u are the count of out_neighbor_ids, minus 1 when u is an out-neighbor (the pair
-//      (u, u)), minus the ids with the stamp. The count stops as soon as it goes above
-//      removed + N.
-//      Example: node 3 has the in_neighbor_ids [1, 2] and the out_neighbor_ids [2, 4, 5]. The
-//      out_neighbor_ids of node 1 are [2, 3, 4], and those of node 2 are [3, 5]. Nodes 2, 4 and
-//      5 get the stamp. Node 1 reads 2 ids with the stamp, 2 and 4: 3 - 0 - 2 = 1 missing pair,
-//      (1, 5). Node 2 is an out-neighbor, and reads 1 id with the stamp, 5: 3 - 1 - 1 = 1
-//      missing pair, (2, 4). So missing = 2.
+//      of the node a new stamp of the thread (ThreadContextForNeighborsInTheReducedGraph in
+//      neighbors_in_the_reduced_graph.hpp). For each in-neighbor u, the pair (u, u) and the
+//      pairs (u, w) with an edge are not missing. The count of these pairs reads one list:
+//      - the out_neighbor_ids of the node, each searched in the table of the out_neighbor_ids of
+//        u, when the out_neighbor_ids of u is a long list with a table and more ids;
+//      - otherwise the out_neighbor_ids of u, where an id with the stamp is a pair with an edge.
+//      The missing pairs of u are the count of out_neighbor_ids minus these pairs. The count
+//      stops as soon as missing goes above removed + N.
+//      Example, with N = 1: node 3 has the in_neighbor_ids [1, 2, 6] and the out_neighbor_ids
+//      [2, 4, 5], so removed = 6. The 9 pairs are more than 6 + 1, so the count runs. The
+//      out_neighbor_ids of node 1 are [2, 3, 4], of node 2 [3, 5], and of node 6 [3]. Nodes 2, 4
+//      and 5 get the stamp. Node 1 reads 2 ids with the stamp: 3 - 2 = 1 missing pair, (1, 5).
+//      Node 2 is an out-neighbor and reads 1 id with the stamp: 3 - 1 - 1 = 1 missing pair,
+//      (2, 4). Node 6 reads no id with the stamp: 3 missing pairs. So missing = 5, which is not
+//      above 6 + 1, and the node passes.
 //   4. The node passes when missing is not above removed + N.
 //
 // WHY THESE VALUES
@@ -218,8 +218,7 @@ inline bool has_no_more_extra_edges_than(int32_t node_id,
         return true;
     }
     // 3. and 4. Count missing edges, and stop as soon as the count goes above removed + N.
-    uint32_t* const stamp_of_each_node = context.take_new_stamp(neighbors_in_the_reduced_graph.node_count());
-    const uint32_t stamp = context.current_stamp;
+    const auto [stamp_of_each_node, stamp] = context.take_new_stamp(neighbors_in_the_reduced_graph.node_count());
     for (const int32_t out_id : out_neighbor_ids.ids()) {
         stamp_of_each_node[out_id] = stamp;
     }
@@ -227,8 +226,15 @@ inline bool has_no_more_extra_edges_than(int32_t node_id,
     for (const int32_t in_id : in_neighbor_ids.ids()) {
         // The pair (in_id, in_id) and the pairs with an edge are not missing.
         int64_t not_missing_pair_count = stamp_of_each_node[in_id] == stamp;
-        for (const int32_t id : neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id).ids()) {
-            not_missing_pair_count += stamp_of_each_node[id] == stamp;
+        const NeighborIds& out_neighbor_ids_of_in_id = neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id);
+        if (out_neighbor_ids_of_in_id.has_table() && out_neighbor_ids.count < out_neighbor_ids_of_in_id.count) {
+            for (const int32_t out_id : out_neighbor_ids.ids()) {
+                not_missing_pair_count += out_neighbor_ids_of_in_id.find_slot_id(out_id) >= 0;
+            }
+        } else {
+            for (const int32_t id : out_neighbor_ids_of_in_id.ids()) {
+                not_missing_pair_count += stamp_of_each_node[id] == stamp;
+            }
         }
         missing += out_neighbor_ids.count - not_missing_pair_count;
         if (missing > max_missing) {
