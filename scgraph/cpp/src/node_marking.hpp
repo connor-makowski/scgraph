@@ -147,8 +147,9 @@ struct NodeIdWindows {
 
 // CanReduceNode is the type of the test of a reduction rule. The test reads the in_neighbor_ids
 // and the out_neighbor_ids of `node_id` in `neighbors_in_the_reduced_graph`. It may read the
-// neighbor ids of other nodes too.
-using CanReduceNode = bool (*)(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph);
+// neighbor ids of other nodes too. `context` gives the test the set of node ids of its thread.
+using CanReduceNode = bool (*)(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph,
+                               ThreadContextForNeighborsInTheReducedGraph& context);
 
 // NodeMarking marks the nodes that a reduction rule reduces, for one call of mark_reduced_nodes.
 // It holds the marks, the neighbors in the reduced graph and one context for each thread.
@@ -250,7 +251,8 @@ private:
                 has_changed_neighbors_[node_id] = 0;
                 // 2. and 3. The test of the rule, then the limit of the chain.
                 if (!has_neighbor_outside_its_window_[node_id] &&
-                    can_reduce_node(node_id, neighbors_in_the_reduced_graph_) &&
+                    can_reduce_node(node_id, neighbors_in_the_reduced_graph_,
+                                    context.context_for_neighbors_in_the_reduced_graph) &&
                     (!node_counts_of_chains_ ||
                      node_counts_of_chains_->try_to_join_node_to_chains_of_its_neighbors(
                          node_id, graph_, inverse_graph_, is_reduced, context.chain_root_ids))) {

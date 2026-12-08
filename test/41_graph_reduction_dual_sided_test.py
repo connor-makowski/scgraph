@@ -1,3 +1,5 @@
+import random
+
 import pytest
 
 from scgraph.graph import Graph as PyGraph
@@ -135,18 +137,45 @@ def test_dual_sided_reduction(graph_class):
         ], f"{algo} multi-origin path mismatch"
 
 
+@pytest.fixture
+def marnet_rows(marnet):
+    return marnet.graph
+
+
+# graph_with_one_way_edges has a one-way ring through its 300 nodes, so every
+# node reaches every other node. Each node also has 3 one-way edges to random
+# nodes. The in-neighbors of a node are the nodes with an edge to it, and its
+# out-neighbors are the nodes that it has an edge to. In this graph, the
+# in-neighbors and the out-neighbors of a node differ. In marnet, the built-in
+# maritime network, every edge goes both ways, so they are the same nodes.
+@pytest.fixture
+def graph_with_one_way_edges():
+    rng = random.Random(41)
+    node_count = 300
+    rows = [{(node_id + 1) % node_count: 1.0} for node_id in range(node_count)]
+    for node_id, row in enumerate(rows):
+        for neighbor_id in rng.sample(range(node_count), 3):
+            if neighbor_id != node_id:
+                row[neighbor_id] = float(rng.randint(1, 20))
+    return rows
+
+
 # The default limit of a chain is 256 nodes. A limit of 4 nodes refuses the
 # marks of many more nodes. With two levels, the two builds also mark the same
 # nodes at the next level.
 @needs_the_cpp_extension
+@pytest.mark.parametrize(
+    "rows_name", ["marnet_rows", "graph_with_one_way_edges"]
+)
 @pytest.mark.parametrize("level_count", [1, 2])
 @pytest.mark.parametrize("max_node_count_of_chain", [256, 4])
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
 def test_dual_sided_reduction_parity_marnet(
-    marnet, reduction_rule, max_node_count_of_chain, level_count
+    request, rows_name, reduction_rule, max_node_count_of_chain, level_count
 ):
-    py_g = PyGraph(marnet.graph)
-    cpp_g = CppGraph(marnet.graph)
+    rows = request.getfixturevalue(rows_name)
+    py_g = PyGraph(rows)
+    cpp_g = CppGraph(rows)
 
     py_g.create_reduction(
         reduction_rule=reduction_rule,
@@ -175,7 +204,10 @@ def test_dual_sided_reduction_parity_marnet(
         (50, 60),
         (500, 1500),
     ]
+    # The node ids are taken modulo the node count, so that they exist in
+    # each graph.
     for org, dest in pairs:
+        org, dest = org % len(rows), dest % len(rows)
         for algo in [
             "dijkstra",
             "bidirectional_dijkstra",
