@@ -423,10 +423,16 @@ class GraphAttributeView(_ListView, Sequence):
     the reduction first builds a reduction that an edit or `reset_cache()` removed, as
     a search does. After `remove_reduction()`, it raises `ValueError`.
 
-    The view keeps the last item that it built. Two reads of one node in a row return
-    the same dict, until the graph changes. So a loop that reads `rows[u][v]` for each
-    edge of u builds the row of u once. A caller does not write into this dict. A
-    write changes no search, but the next read of the same node can return it.
+    The view keeps the last item that it built. Two reads of the same node, one after
+    the other, return the same dict, until the graph changes. So a loop that reads
+    `rows[u][v]` for each edge of u builds the row of u once. A caller does not write
+    into this dict. A write changes no search, but the next read of the same node can
+    return it.
+
+    On a level that searches its routes to the boundary, the row of a reduced node
+    comes from a search inside its chain. Such a row has no route of infinite weight.
+    A weight of this row can differ in its last digits from the weight of a stored
+    route, because the search adds the weights of the edges in another order.
 
     The pure-Python `Graph` stores its edges as lists of dicts, and these attributes
     return the lists themselves.

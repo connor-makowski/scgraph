@@ -126,7 +126,7 @@ graph = [
   * `search_graph` is the graph that the algorithms search. After `graph.create_reduction()`, `search_graph` is the reduced graph, and `graph` does not change.
   * `inverse_graph` and `search_inverse_graph` follow the same rule.
 * **Reading the attributes**: Read `graph`, `inverse_graph`, `search_graph`, `reduced_graph` and the other attributes of a graph, and do not write into them.
-  * With the C++ extension, each attribute is a read-only view of the CSR arrays (*2. The C++ CSR Arrays*). `graph.graph[u]` builds the dict of node `u` at this read. Two reads of one node in a row from one view return the same dict, until the graph changes. A view shows the graph as it is now. So a view that a caller keeps shows a later edit.
+  * With the C++ extension, each attribute is a read-only view of the CSR arrays (*2. The C++ CSR Arrays*). `graph.graph[u]` builds the dict of node `u` at this read. Two reads of the same node, one after the other, from one view return the same dict, until the graph changes. A view shows the graph as it is now. So a view that a caller keeps shows a later edit.
   * In pure Python, the attributes are the lists of the graph. A write into them changes the next search. A built reduction and a cached tree keep the old weights until `reset_cache()`.
   * A loop over the edges of node `u` reads the dict of `u` once, in both builds: `for v, weight in graph.search_graph[u].items()`.
 

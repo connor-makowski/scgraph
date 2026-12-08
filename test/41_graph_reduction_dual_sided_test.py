@@ -163,8 +163,16 @@ def test_dual_sided_reduction_parity_marnet(
     assert py_g._get_next_level_marks() == cpp_g._get_next_level_marks()
     assert py_g.is_reduced == cpp_g.is_reduced
     assert py_g.reduced_node_chain_ids == cpp_g.reduced_node_chain_ids
-    assert py_g.reduced_graph == cpp_g.reduced_graph
-    assert py_g.reduced_inverse_graph == cpp_g.reduced_inverse_graph
+    # On a level that searches its routes, the C++ build finds the row of a
+    # reduced node by a search inside its chain. This search adds the weights in
+    # another order than the stored routes of the pure-Python build, so a weight
+    # can differ in its last digits.
+    assert py_g.reduced_graph == [
+        pytest.approx(row) for row in cpp_g.reduced_graph
+    ]
+    assert py_g.reduced_inverse_graph == [
+        pytest.approx(row) for row in cpp_g.reduced_inverse_graph
+    ]
 
     # Compare query outputs for 20 pairs
     pairs = [
