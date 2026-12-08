@@ -372,10 +372,11 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
 enum class RoutesToTheBoundary { AUTO, STORED, SEARCHED };
 
 // MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SEARCH_ROUTES is the constant of the rule
-// of routes_to_the_boundary = "auto". A level searches its routes to the boundary when it keeps
-// this count of nodes, or more, for each node of its largest chain. The value 140 comes from a
-// comparison of the two forms of a level: below it, a search without stored routes could take a
-// tenth more time.
+// of routes_to_the_boundary = "auto". A level does not store its routes to the boundary when it
+// keeps this count of nodes, or more, for each node of its largest chain. A query on this level
+// then finds the routes with a search in a chain (searches_in_chain.hpp). The value 140 comes
+// from a comparison of a level with stored routes and the same level without them. Below this
+// value, a query without stored routes took more time.
 inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SEARCH_ROUTES = 140;
 
 // should_store_routes_to_the_boundary applies the rule of routes_to_the_boundary = "auto" to one
@@ -383,14 +384,16 @@ inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SE
 // a user.
 //
 // WHY THE RULE HOLDS
-//   A query on a level without stored routes runs a search in a chain for a reduced origin, for
-//   a reduced destination, and for each contracted edge of its path with hidden nodes. Each of
+//   A search in a chain visits the reduced nodes of one chain (searches_in_chain.hpp). A query on
+//   a level without stored routes runs a search in a chain for a reduced origin and for a reduced
+//   destination. It also runs one for each contracted edge of its path with hidden nodes. Each of
 //   these searches reads the nodes of one chain at most. The search of the query reads the kept
 //   nodes of the level. So the searches in a chain add little time when the level keeps many
 //   nodes for each node of its largest chain.
-//   `kept_node_count` counts the kept nodes with an edge only, because a search never visits a
-//   node with no edge. In the graph of a next level, a reduced node of the first level has no
-//   edge, so it is not counted.
+//   The argument `kept_node_count` counts the kept nodes with an edge only, because a search
+//   never visits a node with no edge. The graph of a next level keeps the node ids of the first
+//   level. In this graph, a reduced node of the first level has an empty row. So it has no edge,
+//   and it is not counted.
 //   Example: a level keeps 2,000 nodes and its largest chain has 200 nodes. 140 x 200 = 28,000.
 //   2,000 is below 28,000, so the function returns true.
 //
@@ -412,13 +415,15 @@ std::shared_ptr<GraphReduction> build_graph_reduction(
     RoutesToTheBoundary routes_to_the_boundary = RoutesToTheBoundary::STORED, bool is_first_of_two_levels = false,
     std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges = 0);
 
-// The same for a caller that already holds the inverse edges: the edges of `edges` reversed,
-// by destination, in the order of their edge ids. The arrays are not checked.
-// `free_inverse_edges` is called when the kernel has read the inverse edges for the last
-// time, so that the caller can free them before the kernel allocates the second reduced graph.
+// This overload of build_graph_reduction is for a caller that already holds the inverse edges.
+// `inverse_edges` holds the edges of `edges` reversed, by destination, in the order of their
+// edge ids. The arrays are not checked. `free_inverse_edges` is a function of the caller that
+// frees the inverse edges. The kernel calls it when it has read the inverse edges for the last
+// time. So the caller can free them before the kernel allocates the second reduced graph.
 // `routes_to_the_boundary` is the setting of the level. `is_first_of_two_levels` is true for the
 // first level of a reduction with two levels. The kernel omits the routes to the boundary only
-// for one metric with no negative weight, when the marks give one chain or more:
+// when the reduction has one metric, no weight is negative, and the marks make one chain or
+// more. It then omits them in two cases:
 //   - with SEARCHED;
 //   - with AUTO, when the level is not the first of two levels and should_store_routes_to_the_boundary
 //     returns false.

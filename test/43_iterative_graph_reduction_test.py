@@ -306,8 +306,8 @@ def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
 
 
 def _line(node_count):
-    # A line of nodes, with an edge of weight 1 both ways between two
-    # neighbors
+    # This graph is a line of nodes. An edge of weight 1 joins two neighbors
+    # both ways.
     return [
         {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
         for u in range(node_count)

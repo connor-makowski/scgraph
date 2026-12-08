@@ -72,27 +72,29 @@ void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_i
 
 namespace {
 
-// The edges of one reduced graph while its searches run. A row gets its edges from several
-// searches, so each search adds records, and sort_records_by_row() sorts them by row.
-// A record is one edge, as a search finds it: the node of its row, its nearest hidden node or
-// -1, and its weight in each metric. The kept node of the edge is the one of the search, so it
-// is stored once for each search, with the first record of the search. With several metrics,
-// a record also holds `next_expanded_edge_row_position`: it says which edge of the row of the
-// nearest hidden node is expanded next, and the first edge of a row has the position 0. The
-// edge id is known only when every row has its size.
+// ReducedGraphRecords holds the edges of one reduced graph while its searches run.
+// graph_reduction.hpp defines the rows, the kept nodes and the hidden nodes of a reduced graph.
+// A row gets its edges from several searches, so each search adds records, and
+// sort_records_by_row() sorts them by row.
+// A record is one edge, as a search finds it. It holds the node of its row, its nearest hidden
+// node or -1, and its weight in each metric. The kept node of the edge is the kept node where
+// the search starts. So the kept node is stored once for each search, with the first record of
+// the search. With several metrics, a record also holds `next_expanded_edge_row_position`.
+// This position says which edge of the row of the nearest hidden node is expanded next. The
+// first edge of a row has the position 0. The edge id is known only when every row has its size.
 // A record is some words of 8 bytes: one word for the two node ids, one word for the position
-// with several metrics, then one word for each weight. The records are in chunks of a fixed
-// count of records, so the memory never moves when it grows, and the second round of searches
-// writes in the chunks of the first round.
-// The size of a chunk follows from how the allocator of the system treats a freed array. It
+// with several metrics, then one word for each weight. A chunk is an array of a fixed count of
+// records. The records are stored in chunks, so a record never moves when the records grow, and
+// the second round of searches writes in the chunks of the first round.
+// The size of a chunk depends on what the allocator of the system does with a freed array. It
 // keeps a small array for the next call, and it gives a very large one back to the system. So
 // a small graph gets chunks of 64 KB: its next build finds this memory ready, and a first
 // write to new memory is what costs the most in a call on a small network. A large graph gets
 // chunks of 64 MB: after the build, the process holds none of this memory.
-// Example: with one metric, the search from node 1 of graph_reduction.hpp writes the records
-// (row 2, no hidden node, 0.5), (row 0, hidden node 2, 1), (row 3, no hidden node, 1) and
-// (row 4, no hidden node, 2), 16 bytes each, and one entry for the search: kept node 1, first
-// record 0.
+// Example. With one metric, the search from node 1 in the example of graph_reduction.hpp writes
+// the records (row 2, no hidden node, 0.5), (row 0, hidden node 2, 1), (row 3, no hidden node,
+// 1) and (row 4, no hidden node, 2), 16 bytes each. It also writes one entry for the search:
+// kept node 1, first record 0.
 class ReducedGraphRecords {
     union Word {
         struct {
@@ -856,8 +858,9 @@ bool should_omit_routes_to_the_boundary(const GraphEdgeArrays& edges, const Grap
         if (is_first_of_two_levels || chain_count == 0) {
             return false;
         }
-        // The two facts of the rule of AUTO: the count of the kept nodes with an edge, and the
-        // node count of the largest chain.
+        // The rule of AUTO (should_store_routes_to_the_boundary in graph_reduction.hpp) reads two
+        // counts. They are the count of the kept nodes with an edge, and the node count of the
+        // largest chain.
         std::vector<int64_t> node_counts_of_chains(chain_count, 0);
         int64_t kept_node_count = 0;
         for (size_t node_id = 0; node_id < node_chain_ids.size(); ++node_id) {

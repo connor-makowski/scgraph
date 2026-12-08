@@ -34,10 +34,12 @@ edge to or from the chain. The original `graph` does not change.
 A reduction is one object of flat arrays, built by the kernel `build_graph_reduction`.
 `scgraph/cpp/src/graph_reduction.hpp` explains its arrays and how they are built. It
 holds two reduced graphs with a row for each node, kept or reduced. An edge of the row
-of node a in the first one stands for one route from a to a kept node b whose inner
-nodes are all reduced: its hidden nodes. An edge of the row of node b in the second one
-stands for such a route from a kept node a to b. An edge has one weight for each metric
-of the reduction. The reduction of `create_reduction()` has one metric: the weights of the graph.
+of node a in the first one stands for one route from a to a kept node b. The inner
+nodes of this route are all reduced, and they are the hidden nodes of the edge. An
+edge of the row of node b in the second one stands for such a route from a kept node
+a to b. An edge has one weight for each metric
+of the reduction. The reduction of `create_reduction()` has one metric, and this
+metric holds the weights of the graph.
 
 A reduction can serve several graphs, one for each metric: `_reduce_with(reduction,
 metric_id)` makes a graph read a reduction with the weights of one metric. A row can
@@ -58,9 +60,9 @@ A graph gives its reduction in the form of release 3.6:
 The hidden nodes of an edge are read from two arrays of the reduction, by edge id.
 `edge_nearest_hidden_node_ids` gives the hidden node next to the node of the row, or
 -1. `edge_next_expanded_edge_ids` gives the edge of the row of this hidden node that
-stands for the rest of the route. A reduction of one metric has no such array: the
-next edge is the edge of that row to the same kept node, found by a binary search,
-because a row is sorted by its kept nodes.
+stands for the rest of the route. A reduction of one metric has no such array. In it,
+the next edge is the edge of that row to the same kept node. A binary search finds
+this edge, because a row is sorted by its kept nodes.
 
 Example: `is_reduced` is True for nodes 4 and 5 only, and they form chain 0.
 `reduced_graph[0]` is `{1: 9, 2: 6, 3: 6}`, and the edge from 0 to 1 hides `[4, 5]`:
@@ -74,7 +76,7 @@ node to a boundary node of its chain, through reduced nodes only. The row of a r
 node in `reduced_graph` contains its routes to the boundary. Example: `reduced_graph[4]`
 is `{0: 2, 1: 7}`.
 
-A query uses the routes to the boundary of two nodes at most: its origin and its
+A query uses the routes to the boundary of two nodes at most, its origin and its
 destination. But these routes are most of the edges of a reduction. So the C++ extension
 can omit them. The setting `routes_to_the_boundary` of `create_reduction()` chooses for
 each level, and the docstring of `create_reduction()` gives the rule of `"auto"`. A query
@@ -124,17 +126,17 @@ is 5, so the result is `[4, 5, 1]`. From node 2 to node 5, the destination becom
 WHY THE RESULT IS RIGHT
 
 A route between two kept nodes splits at its kept nodes into pieces whose inner nodes
-are reduced. The reduced graph holds a shortest such piece between each pair of nodes,
-for the metric of the graph, so a search on it finds the shortest length. One search of
+are reduced. For the metric of the graph, the reduced graph holds a shortest such piece
+between each pair of nodes. So a search on it finds the shortest length. One search of
 the kernel gives an edge its weight and its hidden nodes together, so the expanded path
 describes a route of this length. A start or an end inside a chain adds the exact length
 of a piece to a boundary node. Two nodes of one chain may be joined by a route that
 never leaves the chain, so this case searches the original graph. Example: the edge from 0 to 1 has the
 length 9 = 4 + 3 + 2 of the route 0, 4, 5, 1, added from node 1.
 
-A search by one metric can read a reduction of several metrics, because the shortest
-piece of a metric is never dominated by another piece: the kernel keeps it, or a piece
-with the same weight in this metric.
+A search by one metric can read a reduction of several metrics. The reason is that no
+other piece dominates the shortest piece of a metric. So the kernel keeps this piece, or
+a piece with the same weight in this metric.
 
 THE NEXT LEVEL
 
@@ -155,7 +157,7 @@ add the fewest edges are reduced first, and only the chain limit ends the marks.
 `scgraph/cpp/src/reduction_rules.hpp` explains these bounds.
 
 How the data is stored. The graph of the next level is a `Graph`, kept in
-`_next_level_graph`. It keeps the node ids of the original graph: it has a row for each
+`_next_level_graph`. It keeps the node ids of the original graph. It has a row for each
 node, and the row of a reduced node of the first level is empty. Keeping the same node
 ids lets searches, A* heuristics and path expansion work across levels without
 renumbering nodes. This graph reads its own reduction, as any graph does after
@@ -188,7 +190,7 @@ of the next level, with the same algorithm. This call handles the same four case
 reduction of the next level, and its search reads the reduced graph of the next level.
 Each level then expands the path with its own hidden nodes. The algorithm gets the graph
 of the next level as its argument `self`. `cached_shortest_path` reads the trees that
-the graph of the caller keeps, so it sets `uses_caller_graph=True` and searches the
+the graph of the caller keeps. So it sets `uses_caller_graph=True`, and it searches the
 reduced graph of the first level. The hierarchies do too.
 
 Example: `dijkstra(0, 15)` on the grid. Node 0 is reduced at the first level, so the
@@ -199,7 +201,8 @@ next level returns the path `[4, 13, 15]`. The first level adds node 0, the hidd
 result is `[0, 4, 8, 12, 13, 14, 15]`.
 
 Why the result is right. Between two kept nodes of the first level, the graph of the
-next level gives the shortest lengths of the graph: WHY THE RESULT IS RIGHT shows it.
+next level gives the shortest lengths of the graph. The section WHY THE RESULT IS RIGHT
+shows it.
 The next level is a reduction of this graph, so the same reasons hold once more. The
 kernel also removes the beaten edges of the next level, and keeps every shortest length
 (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). The distances of the replaced
@@ -261,13 +264,14 @@ def algorithm(
 
     - Decorator and registration helper for graph shortest path algorithms.
     - Transparently enables graph reduction support (same-chain handling, boundary entry solving, path expansion).
-    - A decorated algorithm reads `self.search_graph` (and `self.search_inverse_graph` if bidirectional): the reduced graph after `create_reduction()`, else the original graph.
+    - A decorated algorithm reads `self.search_graph`. It is the reduced graph after `create_reduction()`, and the original graph otherwise.
+      A bidirectional algorithm also reads `self.search_inverse_graph`, the inverse of `self.search_graph`.
     - Can be used as a method decorator `@Graph.algorithm` or `@Graph.algorithm(bidirectional=True)`.
     - Can register external algorithms onto Graph via `@Graph.algorithm(name="custom_algo")`.
     - Reads the origin and the destination from the parameters `origin_id` and `destination_id`, or from the first two positions. Other names skip the handling of the reduced graph.
     - After `create_reduction(level_count=2)`, a decorated algorithm can get another `Graph` as `self`: the graph of the next level.
-    - An algorithm that reads data of the graph of the caller, such as cached trees, sets `uses_caller_graph=True`.
-      It then always gets the graph of the caller as `self`, and searches the first level.
+    - An algorithm that reads data of the graph on which the user called it, such as cached trees, sets `uses_caller_graph=True`.
+      It then always gets this graph as `self`, and searches the first level.
     """
 
     def decorator(fn):
@@ -805,7 +809,7 @@ class GraphReducer:
     ) -> None:
         """
         Add the next level of a reduction with `level_count=2`. Do nothing
-        when one chain can contain every kept node of the graph: the section
+        when one chain can contain every kept node of the graph. The section
         THE NEXT LEVEL of this module gives the reason. `create_reduction()`
         and `GeoGraph` call this method.
 
@@ -955,10 +959,10 @@ class GraphReducer:
     ) -> GraphReduction:
         """
         Return the reduction of the graph, with its weights as the one metric,
-        from the marks of a reduction rule: one mark for each node, true for a
-        node to reduce. The kernel reads the dictionaries of the graph in
-        place. The graph does not read the reduction. `GeoGraph` calls this
-        method.
+        from the marks of a reduction rule. The marks hold one value for each
+        node, true for a node to reduce. The kernel reads the dictionaries of
+        edges of the graph (`_graph` and `_inverse_graph`) without a copy.
+        The graph does not read the reduction. `GeoGraph` calls this method.
 
         The C++ kernel chooses with `routes_to_the_boundary` and
         `is_first_of_two_levels` whether the reduction has routes to the
@@ -1024,7 +1028,9 @@ class GraphReducer:
     def _limit_transit_nodes(self, num_transit_nodes: int) -> int:
         """Return the number of transit nodes of the TNR graph of this graph:
         `num_transit_nodes`, or at most the number of nodes that the reduction
-        keeps. Same rule as GraphReducer::create_tnr_graph (C++)."""
+        keeps. GraphReducer::create_tnr_graph applies the same rule in C++.
+        `scgraph/transit_node_routing.py` defines the TNR graph and its transit
+        nodes."""
         is_reduced = getattr(self, "is_reduced", None)
         if is_reduced is None:
             return num_transit_nodes

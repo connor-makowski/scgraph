@@ -390,7 +390,7 @@ The code, the tests and the documents use these words for a reduction, each with
 
 `iterations=-1`, the default, repeats the passes until a pass marks no new node. `iterations=1` runs one pass.
 
-The kernel builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric. Two nodes keep every route that no other route dominates (*Dominates* in the table above). Of several routes with the same weights, the kernel keeps one. `Graph.create_reduction` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed: an edit of a graph drops the built reduction while keeping its `ReductionSettings`, and the next search or `prepare()` rebuilds it lazily.
+The kernel `build_graph_reduction` is the function that builds a reduction, in C++ and in pure Python. It builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric. Two nodes keep every route that no other route dominates (*Dominates* in the table above). Of several routes with the same weights, the kernel keeps one. `Graph.create_reduction` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed. An edit of a graph drops the built reduction. The graph keeps its `ReductionSettings`, the saved arguments of `create_reduction()` (`scgraph/graph_utils.py`). The next search or `prepare()` that needs the reduction builds it again.
 
 Every loader of `GeoGraph` calls `GeoGraph.create_reduction` at the end of its load, unless it gets `reduce_iterations=0`. Every loader calls it with `lazy=True`: it records the reduction rule and the iterations, and builds nothing. The first query or `prepare()` that needs the reduction builds one reduction for every metric of the geograph (section 2, *Classes and Metrics*). So a user who creates metrics after the load pays one build. The reduction rule runs once, because every reduction rule reads the edges and not the weights. The kernel then runs once, with the weights of `length` and of each metric that is not a plain sum. A plain sum is a metric that `create_metric` made with `weighted_sum_of` and without `edge_weights`, while each metric that it names keeps its weights. `graph_object` and the graph of each metric read this reduction with the weights of their metric. The graph of a plain sum reads the same arrays, with one array of weights for each reduced graph: the same sum of the weights of the metrics that it names. Called without `lazy=True`, `create_reduction()` builds the reduction at the call.
 
@@ -398,7 +398,7 @@ With the C++ extension, the star-mesh rule and the build of its reduction run on
 
 #### Where the Code Is
 
-Each row gives a part of the reduction, the functions of each build, and the test to run first. A star (*) marks a pair of functions with two names in the two builds.
+Each row of the table names a part of the reduction. It gives the functions of this part in the Python build and in the C++ build, and the test to run first after a change. A star (*) marks two functions that do the same work under different names in the two builds.
 
 | Part | Python | C++ | Test to run first |
 |---|---|---|---|
@@ -491,7 +491,7 @@ flowchart TD
 
 ### Caches in Memory
 
-**Of a `Graph`.** `reset_cache(targets=None)` clears the built caches below while keeping configured settings (`ReductionSettings`, `CHHierarchySettings`, `TNRHierarchySettings`). `add_node`, `remove_node`, `add_edge` and `remove_edge` call `reset_cache()`:
+**Of a `Graph`.** A cache of a graph holds a structure that the graph built from its edges. `reset_cache(targets=None)` clears the caches of the list below. It keeps the settings that `create_reduction()`, `create_contraction_hierarchy()` and `create_tnr_hierarchy()` saved. The classes `ReductionSettings`, `CHHierarchySettings` and `TNRHierarchySettings` hold these settings. `add_node`, `remove_node`, `add_edge` and `remove_edge` call `reset_cache()`:
 * the shortest path trees of `cached_shortest_path`;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the graph of the next level (`_next_level_graph`), with its own reduction and its own caches;
@@ -499,7 +499,7 @@ flowchart TD
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 
-`reset_cache()` drops the graph of the next level and the second reduction with the reduction. An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again. Pass `targets` from `{"reduction", "hierarchy", "shortest_path_trees"}` to clear only a subset; clearing `"reduction"` cascades to `"hierarchy"` and `"shortest_path_trees"`. Call `graph.prepare(targets=None)` to build missing configured structures upfront (`targets` from `{"reduction", "hierarchy"}`). Preparing `"hierarchy"` prepares `"reduction"` first.
+`reset_cache()` drops the graph of the next level and the second reduction with the reduction. An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again. The argument `targets` lists the caches to clear, with values from `{"reduction", "hierarchy", "shortest_path_trees"}`. A clear of `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`. A configured structure is a reduction or a hierarchy whose settings the graph saved. `graph.prepare(targets=None)` builds at once each configured structure that is not built. Its argument `targets` takes values from `{"reduction", "hierarchy"}`. Preparing `"hierarchy"` prepares `"reduction"` first.
 
 **Of a thread, in the C++ build.** Each thread keeps the rings of `dijkstra_buckets` and `bidirectional_buckets` after a query. A ring is the list of buckets that a search reuses in turn, with up to 65,537 buckets, so that the next bucket search does not allocate them again. They are freed when the thread ends.
 
