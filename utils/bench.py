@@ -4,31 +4,38 @@ Unified benchmark suite for scgraph.
 
 Two uses of one script:
 
-1. Snapshot: with no argument, runs every section but synthetic once (<30s with
-   C++) and writes benchmark.md at the repository root.
+1. Snapshot, a table of the times of one version. With no argument, the script runs
+   every section but synthetic once (<30s with C++). It writes benchmark.md at the
+   repository root.
 
        uv run utils/bench.py
 
-2. Before/after deltas (a PR, or dev against the release): utils/compare_versions.py
-   builds the environment of each version, runs this script several times alternating
-   the versions, then compares and writes a report.
+2. Before/after deltas, the changes of time between two versions. Examples are a PR
+   against its target branch, or dev against the last release of scgraph.
+   utils/compare_versions.py builds the environment of each version, runs this script
+   several times alternating the versions, then compares and writes a report.
 
        python3 utils/compare_versions.py origin/dev my-branch --only reduce
 
-   By hand, each environment holds one version installed from its checkout with the
-   lockfile's versions (`uv sync --no-editable`; C++ build: SCGRAPH_REQUIRE_CPP=1,
-   pure-Python build: SCGRAPH_NO_BUILD=1) and its own SCGRAPH_CACHE_DIR; run once per
-   environment untimed, with a scratch --json (without it a full run overwrites
-   benchmark.md), then --json runs alternating the versions, then
+   By hand, give each version its own environment and its own SCGRAPH_CACHE_DIR.
+   Install the version from its checkout with the versions of the lockfile
+   (`uv sync --no-editable`). Set SCGRAPH_REQUIRE_CPP=1 for the C++ build, or
+   SCGRAPH_NO_BUILD=1 for the pure-Python build. Run the script once in each
+   environment with a scratch --json file, and do not use the times of this run.
+   Without --json, a full run overwrites benchmark.md. Then run the script with
+   --json in each environment several times, alternating the versions. At the end, run
    `python utils/bench.py --compare "base-*.json" "head-*.json"`.
 
-   --compare first reports the rows whose best time and median time over the runs
-   of each side both move beyond x1.15 in the same direction; it also lists any
-   difference in route lengths, node counts or failures. Memory rows (Linux) use the
-   median of the runs and are reported beyond x1.05 and 5 MiB. It then prints the
-   tables of benchmark.md with both versions side by side: the change in bold where
-   the rule sees one, ≈ elsewhere (without reduce's Added memory, mostly noise, and
-   the CH/TNR speed-up columns, which are ratios already). The first version may not
+   --compare first reports the rows that change. A time row changes when its best
+   time and its median time over the runs both move beyond x1.15 in the same
+   direction. x1.15 is a ratio of 1.15 between the times of the two versions.
+   --compare also lists any difference in route lengths, node counts or failures.
+   Memory rows (Linux) use the median of the runs and are reported beyond x1.05 and
+   5 MiB. --compare then prints the tables of benchmark.md with both versions side by
+   side. A cell shows the change in bold where the rule finds one, and ≈ elsewhere.
+   These tables leave out two kinds of columns. The Added memory of the reduce
+   section is mostly noise. The speed-up columns of CH and TNR are ratios already.
+   The first version may not
    have a state: release 3.6.0 has the pass-through rule only. In the tables, a row
    of such a state is compared with the `Pass-Through (Full)` row of the first
    version, and its cell is marked ¹. A surprising row is simply
@@ -58,8 +65,9 @@ Subsets (--only) and the changes that need them:
                argument writes benchmark.md and stays short, so it omits this
                section. The section serves the comparison of two versions.
 
-The Pareto paths of the query section are a frozen scenario: a later version must
-find the same front on it, so that a change of time is a change of the code. The
+The Pareto paths of the query section use a frozen scenario, a fixed set of inputs
+that no version changes. A later version must find the same front on it. So a change
+of time is a change of the code. The
 network is us_freeway, whose file never changes. The metrics are "hours" (100 km/h
 on every edge, as in the misc section) and "tolls" (0.1 for each km of an edge whose
 two nodes lie in a toll zone). The toll zones are the squares of 4 degrees of
@@ -86,10 +94,11 @@ Load times read the file from the OS cache (warm). 3.6.0 (a GeoKDTree) and later
 versions (since #157) build the snapping index while loading; "Index in Load" estimates
 that part of Load by a second build, timed alone after the first query. Memory (Linux
 only): "Peak" is the peak RSS of the process during load and first query, "Added" the
-peak during reduce(), or during the build of a snapping index, minus the RSS before it
-(the peak is reset through /proc/self/clear_refs). Before an index build, the script
-asks glibc to give its free memory back (malloc_trim), so that the build cannot reuse
-it; Python's own free blocks stay. OrderedSnapIndex is built as a load builds it, from the
+peak during reduce(), or during the build of a snapping index, minus the RSS before it.
+Before such a step, the script resets the peak to the current RSS through
+/proc/self/clear_refs. Before an index build, the script calls malloc_trim, the glibc
+function that gives free memory back to the system. So the build cannot reuse this
+memory. Python's own free blocks stay. OrderedSnapIndex is built as a load builds it, from the
 coordinates of the network, and GeoKDTree from plain lists, as in 3.6.0. Rows run in
 sequence in one process, so a row's time and memory depend on the rows before it:
 compare runs of the same --only and --networks. Reduction states are explicit:
