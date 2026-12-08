@@ -3,9 +3,9 @@
 WHAT IT ANSWERS
 
 `CHGraph.search` returns the shortest route between an origin and a destination, as
-`{"path": [...], "length": ...}`. The origin and the destination take the forms of the
-searches of `Graph`: one node id, a set of node ids, or a dict of start or exit
-distances. The search raises `PathNotFoundError` when no route exists.
+`{"path": [...], "length": ...}`. The origin and the destination have the forms that the
+searches of `Graph` accept. Each one is a node id, a set of node ids, or a dict of start
+or exit distances. The search raises `PathNotFoundError` when no route exists.
 `Graph.contraction_hierarchy` builds a `CHGraph` from `search_graph` at its first query
 and keeps it.
 
@@ -36,14 +36,15 @@ them. Its out row is in `contracting_graph`. Its in row is in
 
 Order. The importance of a node is a number that gives its place in the order of
 contraction. The node of lowest importance is contracted first. A priority queue holds
-the nodes that are not contracted, by importance. The
-starting importance of a node is its number of edges in and out. The node at the head of
-the queue gets a new importance, `heuristic_fn(self, node)`, unless its importance is up
-to date. If the new importance is above the importance of the next node in the queue,
-the node goes back into the queue. Otherwise, the node is contracted and gets the next
-rank. A contraction removes the node from the rows of its neighbors. It also marks each
-neighbor for a new importance. By default, `default_heuristic` gives the importance. Its
-docstring gives the formula, with an example.
+the nodes that are not contracted, by importance. The head of the queue is the node of
+lowest importance in the queue. The starting importance of a node is its number of edges
+in and out. The node at the head of the queue gets a new importance,
+`heuristic_fn(self, node)`, unless its importance is up to date. If the new importance
+is above the importance of the next node in the queue, the node goes back into the
+queue. Otherwise, the node is contracted and gets the next rank. A contraction removes
+the node from the rows of its neighbors. It also marks each neighbor for a new
+importance. By default, `default_heuristic` gives the importance. Its docstring gives
+the formula, with an example.
 
 Witness search. For a node v and a route u, v, w, a witness is another route from u to w
 that is not longer. An edge from u to w that is not longer is a witness. Otherwise a
@@ -54,18 +55,20 @@ no witness.
 
 Query. `search` runs two Dijkstra searches that only go up in rank. The forward search
 starts at the origin and reads `forward_graph`. The backward search starts at the
-destination and reads `backward_graph`. At each step, the side whose queue head has the
-smaller distance scans its next node. To scan a node is to relax each of its edges: the
-side adds the weight of the edge to the distance of the node. It keeps this sum for the
-neighbor when the sum is below the distance that it holds for the neighbor. When one
-side lowers the distance of a node that the other side has reached, the sum of the two
-distances is a candidate length. The smallest candidate is the best length. A side skips
-an entry of its queue whose distance is above the distance that it holds for the node.
-Such an entry is old: the side reached the node again later, at a shorter distance. A
-side queues a node only when its distance is below the best length. The search stops
-when the head of each queue is at or above the best length. `_unpack_shortcut` then
-replaces each shortcut from u to w by the edges from u to v and from v to w, with v =
-`shortcuts[(u, w)]`, and repeats this on the two edges.
+destination and reads `backward_graph`. Each side has a queue of nodes by distance. The
+head of the queue of a side is its entry of smallest distance. At each step, the side
+whose queue head has the smaller distance scans its next node. To scan a node is to
+relax each of its edges. To relax an edge, the side adds the weight of the edge to the
+distance of the node. It keeps this sum for the neighbor when the sum is below the
+distance that it holds for the neighbor. When one side lowers the distance of a node
+that the other side has reached, the sum of the two distances is a candidate length. The
+smallest candidate is the best length. A side skips an entry of its queue whose distance
+is above the distance that it holds for the node. Such an entry is old. The side reached
+the node again later, at a shorter distance. A side queues a node only when its distance
+is below the best length. The search stops when the head of each queue is at or above
+the best length. `_unpack_shortcut` then replaces each shortcut from u to w by the edges
+from u to v and from v to w, with v = `shortcuts[(u, w)]`, and repeats this on the two
+edges.
 
 Example: every node has the starting importance 4, and node 0 comes first by its id. Its
 importance is 2 x 2 shortcuts - 2 edges in - 2 edges out = 0. This importance is not
@@ -80,7 +83,7 @@ through node 1, and the result is `[0, 1, 2]`, of length 8.
 
 WHY THE RESULT IS RIGHT
 
-A shortcut has the length of a route through a contracted node, so every edge of the
+A shortcut has the length of a route through a contracted node. So every edge of the
 hierarchy stands for a route of the original graph. The contractions keep the shortest
 distances between the nodes that are left. A witness search that stops early only adds
 shortcuts that are not needed. So for each pair of nodes, a shortest route exists that
