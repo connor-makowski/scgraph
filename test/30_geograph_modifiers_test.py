@@ -84,12 +84,13 @@ def test_graph_shows_a_node_and_an_edge_added_to_the_geograph():
 
 def test_graph_drops_an_edge_and_a_node_removed_from_the_geograph():
     g = _fresh()
-    # A read before the changes: the next read must show them.
-    g.graph  # noqa: B018 (reading it keeps a copy of the graph)
+    # The edges read before the changes show the changes.
+    graph = g.graph
+    graph[0]  # noqa: B018
     g.remove_edge(origin_id=0, destination_id=1)
     g.remove_node(symmetric_node=True)
 
-    assert g.graph == [{2: 200}, {0: 100}, {0: 200}]
+    assert graph == [{2: 200}, {0: 100}, {0: 200}]
 
 
 def test_add_coord_node_isolated_path_unchanged():

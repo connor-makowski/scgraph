@@ -557,12 +557,17 @@ class GeoGraphRouting:
             - `length`: The length of the path, in `output_units`
             - `metric_totals`: A dictionary `{name: total}` with the total of each metric of `metrics` along the path. `metric_totals["length"]` is `length`. The total of another metric is in the unit of this metric
             - `legs`: With `output_legs=True`, the legs of the path in their order. A leg is a part of the path on one mode, as a dictionary `{"edge_mode", "length", "metric_totals", "class_lengths", "coordinate_path"}`
-                - `edge_mode` is the edge mode of the edges of the leg (see `class_table`). A new leg starts where this edge mode changes. The edges of a geograph without classes make one leg of the mode None
-                - The first and the last leg are the off-graph legs, of the mode 'off_graph': the straight lines from the origin to the first node of the path, and from its last node to the destination. A path without an edge is one leg of the mode 'off_graph'
+                - `edge_mode` is the edge mode of the edges of the leg (see `class_table` in the docstring of the `GeoGraph` constructor). A new leg starts where this edge mode changes. The edges of a geograph without classes make one leg of the mode None
+                - The first and the last leg are the off-graph legs, of the mode 'off_graph'
+                - An off-graph leg is the straight line from the origin to the first node of the path, or from the last node of the path to the destination
+                - A path without an edge is one leg of the mode 'off_graph'
                 - `length` and `metric_totals` are the totals of the leg, as those of the path. The length of the path is the sum of the lengths of its legs, and so is each total of `metric_totals`
                 - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_units`. It is empty for an off-graph leg
                 - `coordinate_path` holds the coordinates of the leg, in the format of `output_coordinate_path`
-            - `transfers`: With `output_legs=True`, a list of dictionaries `{"node_id", "node_mode"}`: each node where the path goes from a leg of one edge mode to a leg of another, with the node mode of this node (see `node_modes`). The two nodes where an off-graph leg meets the network are not transfers
+            - `transfers`: With `output_legs=True`, a list of dictionaries `{"node_id", "node_mode"}`
+                - Each dictionary gives a node where the path goes from a leg of one edge mode to a leg of another
+                - It also gives the node mode of this node, such as road, sea or port (see `node_modes`)
+                - The two nodes where an off-graph leg meets the network are not transfers
 
          Required Arguments:
 
@@ -587,6 +592,8 @@ class GeoGraphRouting:
         - `algorithm_fn`
             - Type: str | callable
             - What: The algorithm to use for shortest path calculation. Can be a string name of a method on the underlying Graph object, or any callable.
+            - A function of `@Graph.algorithm`, passed by its name or by itself, gets the graph of the metric as `self`. It searches the reduced graph.
+            - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`. `graph` holds the edges of the graph that is not reduced: `graph[u]` is a dict {node id: weight}.
             - Default: 'bidirectional_buckets'
             - Options:
                 - 'bidirectional_buckets' -> GraphAlgorithms.bidirectional_buckets
@@ -634,6 +641,7 @@ class GeoGraphRouting:
             - What: The physical distance multiplier applied to final off-graph access legs (origin -> entrance node and exit node -> destination) after the route is solved
             - Default: 1 (more specifically `self.default_off_graph_circuity`)
             - Notes:
+                - A circuity is a factor that multiplies the straight-line distance of an off-graph leg
                 - During pathfinding, `node_addition_circuity` is used to penalize off-graph travel and select the entry/exit nodes
                 - Once the optimal route sequence is determined, the actual reported `length` scales the access distance by `off_graph_circuity`
                 - Set to 0 if access legs should not contribute to total route length/time
@@ -1332,6 +1340,9 @@ class GeoGraphRouting:
         of `metric`, for the argument `algorithm_fn` of `get_shortest_path`. The
         method sets in `algorithm_kwargs` what this function needs: the graph for
         a function of the caller, or the A* bound of the metric."""
+        if getattr(algorithm_fn, "_is_graph_algorithm", False):
+            # A function of `@Graph.algorithm` takes the graph as `self`.
+            return partial(algorithm_fn, graph_object)
         if callable(algorithm_fn):
             algorithm_kwargs["graph"] = graph_object.graph
             return algorithm_fn
