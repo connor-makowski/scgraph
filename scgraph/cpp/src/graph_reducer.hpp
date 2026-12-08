@@ -126,7 +126,7 @@ public:
     const std::shared_ptr<GraphReduction>& get_reduction() const { return reduction_; }
 
     // This method adds the next level of a reduction with level_count = 2. It does nothing when
-    // one chain can contain every kept node of the graph: should_add_next_level in
+    // one chain can contain every kept node of the graph. should_add_next_level in
     // reduction_rules.hpp gives the reason. `routes_to_the_boundary` and
     // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the next level. An error
     // leaves the graph not reduced.

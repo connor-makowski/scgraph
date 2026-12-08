@@ -532,13 +532,14 @@ class GeoGraphReduction:
     ) -> tuple[RoutesToTheBoundary, int | None]:
         # This method returns the values of the settings
         # `routes_to_the_boundary` and
-        # `max_edge_count_of_node_to_remove_beaten_edges` for the level
-        # `level_id`: 0 for the first level, 1 for the next level. A level
-        # that the settings do not describe stores its routes, and takes the
-        # limit of "auto". It is a level of a geograph without settings, which
-        # took its marks from `graph_object.create_reduction()`. Or it is a
-        # next level that such marks give to a geograph with one level in its
-        # settings.
+        # `max_edge_count_of_node_to_remove_beaten_edges` for one level.
+        # `level_id` is 0 for the first level, and 1 for the next level. When
+        # the settings of the geograph have no value for the level, the level
+        # stores its routes and takes the limit of "auto". This happens in two
+        # cases. In the first case, the geograph has no settings, and it took
+        # the marks of its reduced nodes from `graph_object.create_reduction()`.
+        # In the second case, the settings of the geograph have one level, and
+        # the marks from `graph_object.create_reduction()` give it a next level.
         settings = self._reduction_settings
         if settings is None or level_id >= settings.level_count:
             return (

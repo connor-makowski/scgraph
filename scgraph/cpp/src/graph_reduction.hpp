@@ -15,9 +15,9 @@
 //   A reduction rule marks some nodes of a graph (node_marking.hpp). A marked node
 //   is a "reduced" node, and the other nodes are "kept" nodes. A "route" joins a node to a kept
 //   node, and every node between its two ends is reduced. A route has one weight for each
-//   metric: the sum of the weights of its edges. A route "dominates" another route between
-//   the same two nodes when it is not above the other route in any metric, and below it in
-//   one (ARCHITECTURE.md, section 4).
+//   metric: the sum of the weights of its edges. Take two routes between the same two nodes.
+//   A route "dominates" the other when it is not above it in any metric and is below it in one
+//   (ARCHITECTURE.md, section 4).
 //   build_graph_reduction returns, for each node and each kept node, every route that no
 //   other route dominates. Of several routes with the same weights, it returns one. With one
 //   metric, this is one shortest route for each pair of nodes. With a limit
@@ -201,8 +201,10 @@
 //   What it answers. An edge between two kept nodes is "beaten" when a route of two edges
 //   through a third kept node is shorter than the edge. No shortest route takes a beaten edge,
 //   but each search reads it. The kernel removes the beaten edges from both reduced graphs.
-//   The caller gives the limit of the step, the argument
-//   `max_edge_count_of_node_to_remove_beaten_edges` (The limit). The limit 0 removes no edge,
+//   The caller gives the limit of the step in the argument
+//   `max_edge_count_of_node_to_remove_beaten_edges`. The step reads a route of two edges only
+//   when the node between its two edges has no more edges out than the limit (part "The limit"
+//   of BEATEN EDGES). The limit 0 removes no edge,
 //   and the limit can keep some beaten edges. Every shortest length stays, up to rounding in
 //   its last digits.
 //   The value comes from the setting of create_reduction(). The rule of its value "auto" is in
@@ -218,7 +220,7 @@
 //
 //   How the data is stored. The step adds no array. The rows of the kept nodes hold fewer
 //   edges. Each row stays sorted by its kept nodes, and each edge keeps its nearest hidden
-//   node. The rows of the reduced nodes do not change. With one metric, no array holds an edge
+//   node. The step changes no row of a reduced node. With one metric, no array holds an edge
 //   id, so the ids of the edges can change. The reduction records the limit with which the
 //   kernel removed the beaten edges, 0 when it removed none.
 //   Example: in reduced_graph, the row of A holds the edges to B and to C before the step. After
@@ -232,7 +234,7 @@
 //      edges, and k is the end of an edge from u. For each edge from k to a node v, the array
 //      of step 1 gives the edge from u to v. This edge is beaten when it weighs more than the
 //      edge from u to k and the edge from k to v together. A node k with more edges out than
-//      the limit gives no route (The limit).
+//      the limit gives no route (part "The limit" of BEATEN EDGES).
 //   3. Mark the same edges in reduced_inverse_graph. The edge from u to v is in the row of v
 //      there. This row is sorted by its kept nodes, so a binary search finds u in it.
 //   4. After the last kept node, remove the marked edges from both reduced graphs.
@@ -261,8 +263,8 @@
 //   - No shortest length changes. With weights that are not negative, each edge of the route
 //     weighs no more than the route: 4 <= 7 and 3 <= 7. The route weighs less than the beaten
 //     edge: 7 < 9. So both edges of the route are lighter than the beaten edge.
-//     The claim: for each removed edge from u to v, u and v keep a route of edges that stay, and
-//     this route weighs less than the edge. Take the removed edges from the lightest to the
+//     Take a removed edge from u to v. The claim is that a route of edges that stay joins u to
+//     v, and weighs less than the edge. Take the removed edges from the lightest to the
 //     heaviest. The edge from u to k stays, or it is removed and lighter, so the claim already
 //     holds for it. The same is true of the edge from k to v. So u joins k, and k joins v, by
 //     edges that stay, with no more weight than the two edges. The claim holds for the edge
