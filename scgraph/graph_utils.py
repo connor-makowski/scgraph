@@ -89,16 +89,14 @@ def _join_choices(choices: Iterable[object]) -> str:
 
 
 def _read_count(value: object, name: str, accepted: str = "an int") -> int:
-    # A count accepts an integer of any type with `__index__`, such as a numpy
-    # integer. A bool is an int in Python, but it is not a count.
+    # A count is an `int`. A bool is an int in Python, but it is not a count.
     if isinstance(value, bool):
         raise TypeError(
             f"{name} must be {accepted}, not {value!r}. A bool is not a count."
         )
-    try:
-        return operator.index(value)
-    except TypeError:
-        raise TypeError(f"{name} must be {accepted}, not {value!r}") from None
+    if not isinstance(value, int):
+        raise TypeError(f"{name} must be {accepted}, not {value!r}")
+    return value
 
 
 def read_iterations(iterations: object, name: str = "iterations") -> int:
