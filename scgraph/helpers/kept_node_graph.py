@@ -4,8 +4,9 @@ Pure-Python version of the C++ kernels `build_kept_node_graph` and
 a search on the kept nodes of its reduction. This module is internal.
 `scgraph/cpp/src/kept_node_graph.hpp` explains the graph of the kept nodes, the
 steps of a query and why the result is right, with an example. Read it first.
-A query adds an end node for each reduced origin node and each reduced
-destination node: a node that stands for this end in the arrays of the query.
+A query adds an "added node" for each reduced origin node and each reduced
+destination node. An added node is a reduced node that a query adds to its
+arrays, after the kept nodes.
 
 This version differs in one way: it builds the arrays of a query from slices of
 the arrays of the graph of the kept nodes, because the copy of a slice runs in
@@ -129,10 +130,11 @@ def find_pareto_paths_on_reduction(
     graph_node_count = len(graph_first_edge_ids) - 1
 
     # 1. The node of each end, and the edges that the reduced ends add. The
-    # query adds end nodes after the graph of the kept nodes. added_node_ids[k]
-    # is the reduced end of the end node graph_node_count + k. The added edges
-    # of a node are tuples (destination, edge of the reduction, whether it is
-    # an edge of reduced_inverse_graph), in the order in which they were added.
+    # query adds its added nodes after the graph of the kept nodes.
+    # added_node_ids[k] is the node id of the added node graph_node_count + k.
+    # The added edges of a node are tuples (destination, edge of the reduction,
+    # whether it is an edge of reduced_inverse_graph), in the order in which
+    # they were added.
     added_node_ids = []
     added_edges_by_node = {}
 
@@ -145,14 +147,18 @@ def find_pareto_paths_on_reduction(
             (destination_id, reduction_edge_id, is_inverse)
         )
 
-    def add_row(first_edge_ids, destination_ids, node_id, end_id, is_inverse):
+    def add_row(
+        first_edge_ids, destination_ids, node_id, added_node_id, is_inverse
+    ):
         # The edges of the row of a reduced end, in one reduced graph
         for edge_id in range(
             first_edge_ids[node_id], first_edge_ids[node_id + 1]
         ):
             kept_id = bisect_left(kept_node_ids, destination_ids[edge_id])
             origin_id, destination_id = (
-                (kept_id, end_id) if is_inverse else (end_id, kept_id)
+                (kept_id, added_node_id)
+                if is_inverse
+                else (added_node_id, kept_id)
             )
             add_edge(origin_id, destination_id, edge_id, is_inverse)
 
@@ -181,14 +187,14 @@ def find_pareto_paths_on_reduction(
             if not reduction.node_is_reduced[node_id]:
                 end_ids.append(bisect_left(kept_node_ids, node_id))
             else:
-                end_id = add_node(node_id)
-                end_ids.append(end_id)
-                add_row(*row_arrays, node_id, end_id, is_inverse)
+                added_node_id = add_node(node_id)
+                end_ids.append(added_node_id)
+                add_row(*row_arrays, node_id, added_node_id, is_inverse)
 
     # 2. The arrays of the query: each row of the graph of the kept nodes, then
     # the edges that the query adds to it, then the rows of the added nodes.
     # With no reduced end, the query reads the arrays of the graph of the kept
-    # nodes. An end node can have no edge, so the test reads the added nodes,
+    # nodes. An added node can have no edge, so the test reads the added nodes,
     # not the added edges.
     graph_weights = [
         array("d", map(weights.__getitem__, graph_reduction_edge_ids))

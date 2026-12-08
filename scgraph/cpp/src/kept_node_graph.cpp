@@ -57,9 +57,9 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
     const int32_t graph_node_count = static_cast<int32_t>(kept_node_graph.node_first_edge_ids.size()) - 1;
     const size_t graph_edge_count = kept_node_graph.edge_destination_node_ids.size();
 
-    // 1. The node of each end, and the edges that the reduced ends add. The query adds end
-    // nodes after the graph of the kept nodes. added_node_ids[k] is the reduced end of the end
-    // node graph_node_count + k.
+    // 1. The node of each end, and the edges that the reduced ends add. The query adds its
+    // added nodes after the graph of the kept nodes. added_node_ids[k] is the node id of the
+    // added node graph_node_count + k.
     std::vector<int32_t> added_node_ids;
     std::vector<AddedEdge> added_edges;
     const auto add_node = [&](int32_t node_id) {
@@ -70,31 +70,33 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
         return static_cast<int32_t>(std::lower_bound(kept_node_ids.begin(), kept_node_ids.end(), node_id) - kept_node_ids.begin());
     };
     // The edges of the row of a reduced end, in one reduced graph
-    const auto add_row = [&](const ReducedGraphArrays& row_graph, int32_t node_id, int32_t end_id, bool is_inverse) {
+    const auto add_row = [&](const ReducedGraphArrays& row_graph, int32_t node_id, int32_t added_node_id,
+                             bool is_inverse) {
         for (int32_t edge_id = row_graph.node_first_edge_ids[node_id]; edge_id < row_graph.node_first_edge_ids[node_id + 1];
              ++edge_id) {
             const int32_t kept_id = find_kept_id(row_graph.edge_destination_node_ids[edge_id]);
-            added_edges.push_back({is_inverse ? kept_id : end_id, is_inverse ? end_id : kept_id, edge_id, is_inverse, -1});
+            added_edges.push_back(
+                {is_inverse ? kept_id : added_node_id, is_inverse ? added_node_id : kept_id, edge_id, is_inverse, -1});
         }
     };
-    // Without routes to the boundary, each reduced node of the chain of a reduced end gets an
-    // end node, and the query gets the edges of the network that a route of this end follows
-    // (THE ENDS OF A REDUCTION WITHOUT ROUTES TO THE BOUNDARY)
-    std::unordered_map<int32_t, int32_t> end_id_of_each_node;
-    std::vector<int32_t> added_chain_ids;
+    // added_node_id_of_each_reduced_node gives the id in the query of each added node, by its
+    // node id. Without routes to the boundary, every reduced node of the chain of a reduced end
+    // is an added node (THE ENDS OF A REDUCTION WITHOUT ROUTES TO THE BOUNDARY).
+    std::unordered_map<int32_t, int32_t> added_node_id_of_each_reduced_node;
     const auto find_query_id = [&](int32_t node_id) {
-        return reduction.node_is_reduced[node_id] ? end_id_of_each_node.at(node_id) : find_kept_id(node_id);
+        return reduction.node_is_reduced[node_id] ? added_node_id_of_each_reduced_node.at(node_id)
+                                                  : find_kept_id(node_id);
     };
     const auto add_chain = [&](int32_t node_id, bool is_destination) {
-        const int32_t chain_id = reduction.node_chain_ids[node_id];
-        if (std::find(added_chain_ids.begin(), added_chain_ids.end(), chain_id) != added_chain_ids.end()) {
+        // A reduced end that is already an added node is in a chain that the query holds
+        if (added_node_id_of_each_reduced_node.contains(node_id)) {
             return;
         }
-        added_chain_ids.push_back(chain_id);
+        const int32_t chain_id = reduction.node_chain_ids[node_id];
         const std::span<const int32_t> reduced_node_ids = get_nodes_of_the_chain(
             reduction.index_of_the_first_reduced_node_of_each_chain, reduction.reduced_node_ids_of_all_chains, chain_id);
         for (const int32_t reduced_node_id : reduced_node_ids) {
-            end_id_of_each_node[reduced_node_id] = add_node(reduced_node_id);
+            added_node_id_of_each_reduced_node[reduced_node_id] = add_node(reduced_node_id);
         }
         const auto is_in_the_chain = [&](int32_t id) {
             return reduction.node_is_reduced[id] && reduction.node_chain_ids[id] == chain_id;
@@ -121,30 +123,31 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
             add_edges_from(inbound_node_id);
         }
     };
-    const auto add_end = [&](int64_t node_id, bool is_destination, std::vector<int64_t>& query_end_ids) {
+    // add_query_end gives one end of the query its id, and adds what this end needs
+    const auto add_query_end = [&](int64_t node_id, bool is_destination, std::vector<int64_t>& query_end_ids) {
         if (!reduction.node_is_reduced[node_id]) {
             query_end_ids.push_back(find_kept_id(static_cast<int32_t>(node_id)));
         } else if (!reduction.has_routes_to_the_boundary()) {
             add_chain(static_cast<int32_t>(node_id), is_destination);
-            query_end_ids.push_back(end_id_of_each_node.at(static_cast<int32_t>(node_id)));
+            query_end_ids.push_back(added_node_id_of_each_reduced_node.at(static_cast<int32_t>(node_id)));
         } else {
-            const int32_t end_id = add_node(static_cast<int32_t>(node_id));
-            query_end_ids.push_back(end_id);
-            add_row(is_destination ? inverse_graph : graph, static_cast<int32_t>(node_id), end_id, is_destination);
+            const int32_t added_node_id = add_node(static_cast<int32_t>(node_id));
+            query_end_ids.push_back(added_node_id);
+            add_row(is_destination ? inverse_graph : graph, static_cast<int32_t>(node_id), added_node_id, is_destination);
         }
     };
     std::vector<int64_t> query_origin_ids, query_destination_ids;
     for (const int64_t node_id : origin_node_ids) {
-        add_end(node_id, false, query_origin_ids);
+        add_query_end(node_id, false, query_origin_ids);
     }
     for (const int64_t node_id : destination_node_ids) {
-        add_end(node_id, true, query_destination_ids);
+        add_query_end(node_id, true, query_destination_ids);
     }
 
     // 2. The arrays of the query: each row of the graph of the kept nodes, then the edges that
     // the query adds to it, in the order in which they were added, then the rows of the added
     // nodes. With no reduced end, the query reads the arrays of the graph of the kept nodes. An
-    // end node can have no edge, so the test reads the added nodes, not the added edges.
+    // added node can have no edge, so the test reads the added nodes, not the added edges.
     const bool has_reduced_end = !added_node_ids.empty();
     const int32_t query_node_count = graph_node_count + static_cast<int32_t>(added_node_ids.size());
     std::vector<int32_t> added_edge_counts(query_node_count + 1, 0), added_edge_ids(added_edges.size());
@@ -215,8 +218,9 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
     const auto get_network_node_id = [&](int32_t node_id) {
         return node_id < graph_node_count ? kept_node_ids[node_id] : added_node_ids[node_id - graph_node_count];
     };
-    // Without routes to the boundary, the hidden nodes of each contracted edge that a path takes,
-    // so that an edge of several paths is expanded once
+    // hidden_node_ids_of_each_contracted_edge holds the hidden nodes of each contracted edge
+    // that a path takes, without routes to the boundary. So an edge of several paths is
+    // expanded once.
     std::unordered_map<int32_t, std::vector<int32_t>> hidden_node_ids_of_each_contracted_edge;
     std::vector<double> weights_of_the_edge(metric_count);
     std::vector<std::vector<int32_t>> network_paths;
@@ -226,7 +230,7 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
             const int32_t reduction_edge_id =
                 has_reduced_end ? query_reduction_edge_ids[edge_id] : kept_node_graph.edge_reduction_edge_ids[edge_id];
             if (reduction_edge_id == -1) {
-                // An edge of the network in the chain of an end has no hidden node
+                // An edge of the network in the chain of a reduced end has no hidden node
             } else if (!reduction.has_routes_to_the_boundary() && graph.edge_nearest_hidden_node_ids[reduction_edge_id] != -1) {
                 const auto [found, is_new] = hidden_node_ids_of_each_contracted_edge.try_emplace(reduction_edge_id);
                 if (is_new) {

@@ -65,20 +65,20 @@
 //   and the edges [1] takes edge 1 of the reduction. Its nearest hidden node is node 3, so
 //   this path is the path 0, 3, 1 of the network.
 //   - "A query" is one call of find_pareto_paths_on_reduction. It reads the graph of the kept
-//     nodes and adds what its ends need. A reduced origin node or a reduced destination node
-//     gets an "end node": a node that stands for it in the arrays of the query, after the
-//     kept nodes.
+//     nodes and adds what its ends need. An "added node" is a reduced node that a query adds
+//     to its arrays, after the kept nodes. The k-th added node has the id kept node count + k
+//     in the query, with k from 0.
 //
 // HOW A RUN GOES
 //   build_kept_node_graph:
 //   1. Give each kept node its id, in ascending node id.
 //   2. Copy the row of each kept node, with the ids of the kept nodes.
 //   find_pareto_paths_on_reduction:
-//   1. Give each end its node. A kept end keeps its id. A reduced origin node gets an end
+//   1. Give each end its node. A kept end keeps its id. A reduced origin node becomes an added
 //      node, with its row of reduced_graph: its routes to kept nodes. A reduced destination
-//      node gets an end node too. Each edge of its row of reduced_inverse_graph is a route
-//      from a kept node: this kept node gets one more edge, after the edges of its row, to
-//      the end node.
+//      node becomes an added node too. Each edge of its row of reduced_inverse_graph is a
+//      route from a kept node. This kept node gets one more edge to the added node, after the
+//      edges of its row.
 //   2. Give each edge its weight in each metric of the query: the weight of its edge of
 //      reduced_graph, or of reduced_inverse_graph for an edge to a reduced destination.
 //      With no reduced end, the query reads the arrays of the edges of the graph of the kept
@@ -87,13 +87,13 @@
 //   4. Give each path its nodes of the network. Each edge of the path stands for an edge of
 //      the reduction, which gives its hidden nodes, with edge_nearest_hidden_node_ids and
 //      edge_next_expanded_edge_ids. The hidden nodes of an edge of reduced_inverse_graph are
-//      read in that graph, from the destination, and reversed. A kept node and an end node
+//      read in that graph, from the destination, and reversed. A kept node and an added node
 //      give their node of the network.
-//   Example: a query from node 2 to node 4, both reduced. Node 2 gets the end node 2, with
-//   the row of node 2 in reduced_graph: one edge to node 1, with edge 3 of the reduction
-//   (0.5 hours, 3 kg). Node 4 gets the end node 3. The row of node 4 in
-//   reduced_inverse_graph holds one route, the edge 0 -> 4 (1 hour, 2 kg), so kept node 0
-//   gets one more edge, to the end node 3. The arrays of the query are:
+//   Example: a query from node 2 to node 4, both reduced. Node 2 is added with the id 2 in
+//   the query, with its row of reduced_graph: one edge to node 1, with edge 3 of the
+//   reduction (0.5 hours, 3 kg). Node 4 is added with the id 3. The row of node 4 in
+//   reduced_inverse_graph holds one route, the edge 0 -> 4 (1 hour, 2 kg). So kept node 0
+//   gets one more edge, to the id 3. The arrays of the query are:
 //     node_first_edge_ids           [0, 3, 4, 5, 5]
 //     edge_destination_node_ids     [1, 1, 3, 0, 1]
 //     hours                         [1, 2, 1, 1, 0.5]
@@ -104,23 +104,35 @@
 //
 // THE ENDS OF A REDUCTION WITHOUT ROUTES TO THE BOUNDARY
 //   A reduction can store no route to the boundary (graph_reduction.hpp, A REDUCTION WITHOUT
-//   ROUTES TO THE BOUNDARY). The rows of its reduced nodes are empty, so step 1 cannot read
-//   them. The query adds the chain of each reduced end in their place. Each reduced node of
-//   the chain gets an end node. The query gets the edges of the network that a route of this
-//   end follows, with their weights in the metrics of the query: for an origin, every edge
-//   that leaves a reduced node of the chain, and for a destination, every edge that enters
-//   one. find_pareto_paths then walks the chain itself, so the end of a path needs no
-//   expansion: its nodes in the chain are nodes of the network.
-//   Example: the same query from node 2 to node 4, without routes to the boundary. The chain
-//   of node 2 holds node 2 alone, which gets the end node 2, with the edge 2 -> 1 of the
-//   network (0.5 hours, 3 kg). The chain of node 4 holds node 4 alone, which gets the end node
-//   3, and the inbound node 0 gets the edge 0 -> 4 (1 hour, 2 kg). The arrays of the query are
-//   the arrays above, and the path is the same.
-//   Why it is right: a route from a reduced origin to a kept node, through reduced nodes only,
-//   stays in the chain of the origin, so it is a path of the query. The same holds for a route
-//   to a reduced destination. So the query has every route that the stored rows would give,
-//   and the same Pareto paths. The cost is the labels of one chain at each end: 256 nodes at
-//   most with the default limit of a chain.
+//   ROUTES TO THE BOUNDARY). The rows of its reduced nodes are then empty. So step 1 of HOW A
+//   RUN GOES has no row to read at a reduced end. The query adds the chain of the reduced end
+//   in place of its row:
+//   - Every reduced node of the chain becomes an added node, also a node in the middle of the
+//     chain.
+//   - For a reduced origin, the query adds every edge of the network that leaves a reduced
+//     node of the chain.
+//   - For a reduced destination, the query adds every edge of the network that enters a
+//     reduced node of the chain. Such an edge comes from a reduced node of the chain, or from
+//     an inbound node. An inbound node of a chain is a kept node with an edge into the chain
+//     (searches_in_chain.hpp).
+//   Each added edge has its weights in the metrics of the query. find_pareto_paths then walks
+//   the chain itself. So each node of a path in the chain is a node of the network, and needs
+//   no expansion.
+//   Example: the query from node 2 to node 4 of HOW A RUN GOES, without routes to the
+//   boundary. The chain of node 2 holds node 2 alone. Node 2 is added with the id 2, and the
+//   query adds the edge 2 -> 1 of the network (0.5 hours, 3 kg). The chain of node 4 holds
+//   node 4 alone, and node 4 is added with the id 3. Node 0 is an inbound node of this chain.
+//   So the query adds the edge 0 -> 4 (1 hour, 2 kg). The arrays of the query are the arrays
+//   of the example of HOW A RUN GOES, and the path is the same.
+//   Why it is right:
+//   - A route from a reduced origin to a kept node goes through reduced nodes only. So it
+//     stays in the chain of the origin, and each of its edges is an added edge.
+//   - A route from a kept node to a reduced destination stays in the chain of the
+//     destination in the same way.
+//   - So the query has every route that the stored rows would give, and the same Pareto
+//     paths.
+//   The search makes labels at every reduced node of the chain of each reduced end. So it
+//   makes more labels than on a reduction with stored routes.
 //
 // THE EXPANSION OF A CONTRACTED EDGE
 //   On a reduction without routes to the boundary, edge_next_expanded_edge_ids is empty, so
