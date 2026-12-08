@@ -275,7 +275,10 @@ def algorithm(
             ensure_reduction = getattr(self, "_ensure_reduction", None)
             if ensure_reduction is not None:
                 ensure_reduction()
-            if getattr(self, "reduced_graph", None) is None:
+            # `_reduction` is None exactly when `reduced_graph` is None. It is
+            # read because a read of `reduced_graph` copies the reduced graph
+            # in C++.
+            if getattr(self, "_reduction", None) is None:
                 return fn(self, *args, **kwargs)
             return GraphReducer.run_with_reduced(
                 self,
@@ -327,7 +330,7 @@ def _build_row_dictionaries(
 
 def _replace_reduced_nodes(
     node_distances: dict[int, float],
-    is_reduced: list[bool],
+    is_reduced: bytes | memoryview,
     reduced_rows: list[dict[int, float]],
 ) -> tuple[dict[int, float], dict[int, int]]:
     # Replace each reduced node of an origin or a destination of a search,
@@ -1027,7 +1030,8 @@ class GraphReducer:
         # The steps below read `is_reduced` at each origin and destination node.
         # The search checks its arguments only later, so this method checks
         # them first. A user algorithm may take no origin or no destination.
-        is_reduced = self.is_reduced
+        # The marks are read in place: `is_reduced` copies them in C++.
+        is_reduced = self._reduction.node_is_reduced
         if origin_id is not None:
             check_node_input(origin_id, len(is_reduced), "Origin")
         if destination_id is not None:
