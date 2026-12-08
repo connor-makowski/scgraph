@@ -120,10 +120,8 @@ from scgraph.graph_utils import ReductionSettings
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
-from scgraph.helpers.reduction_rules import (
-    find_reduction_rule,
-    should_add_next_level,
-)
+from scgraph.helpers.graph_reduction import RoutesToTheBoundary
+from scgraph.helpers.reduction_rules import find_reduction_rule
 from scgraph.metrics import Metric
 from scgraph.step_logs import log_step
 
@@ -234,6 +232,19 @@ class GeoGraphReduction:
                 routes_to_the_boundary, level_count
             )
         )
+        # A reduction for several metrics stores the routes to the boundary of
+        # its first level, because a search in a chain reads one metric.
+        if (
+            routes_to_the_boundary_of_each_level[0]
+            == RoutesToTheBoundary.SEARCHED
+            and self._list_reduction_metrics()
+        ):
+            warnings.warn(
+                "With metrics other than `length`, the first level of a"
+                " reduction stores its routes to the boundary. The value"
+                " 'searched' changes nothing there.",
+                stacklevel=2,
+            )
         if iterations == 0:
             self.remove_reduction()
             return
@@ -385,8 +396,8 @@ class GeoGraphReduction:
         # runs, so that the two reductions are never in memory together. The
         # step is logged at INFO: every loader reduces its network by default,
         # so the first query after a load pays this build.
+        settings = self._reduction_settings
         if node_is_reduced is None:
-            settings = self._reduction_settings
             step = "reduce the graph"
             values = {
                 "iterations": settings.iterations,
@@ -404,7 +415,6 @@ class GeoGraphReduction:
         with log_step(logger, step, values, logging.INFO) as values:
             runs_reduction_rule = node_is_reduced is None
             if runs_reduction_rule:
-                settings = self._reduction_settings
                 # The reduction rule reads the edges and not the weights, so
                 # its marks serve every metric
                 node_is_reduced = self.graph_object._mark_reduced_nodes(
@@ -428,42 +438,20 @@ class GeoGraphReduction:
             # `graph_object` reads no reduction.
             if metric_records or self.graph_object._reduction is not None:
                 self.graph_object.reset_cache()
-            # The marks give the count of the kept nodes of the first level.
-            # So the geograph knows whether a next level follows before the
-            # kernel builds the first level.
-            if runs_reduction_rule:
-                gets_next_level = settings.level_count == 2 and (
-                    should_add_next_level(
-                        node_is_reduced.count(0),
-                        settings.max_node_count_of_chain,
-                    )
-                )
-            else:
-                gets_next_level = next_level_marks is not None
-            # With "auto", the first level of two levels stores its routes to
-            # the boundary (`should_store_routes_to_the_boundary` in
-            # `scgraph/cpp/src/graph_reduction.hpp` gives the reason).
             routes_of_the_first_level = (
                 self._get_routes_to_the_boundary_of_level(0)
             )
-            if gets_next_level and routes_of_the_first_level == "auto":
-                routes_of_the_first_level = "stored"
+            has_two_levels = settings is not None and settings.level_count == 2
             try:
                 # With one metric, the graph already holds the edges and their
                 # weights in the form that the kernel reads, so no copy is made
                 if not metric_records:
                     reduction = self.graph_object._build_reduction_from_marks(
-                        node_is_reduced, routes_of_the_first_level
+                        node_is_reduced,
+                        routes_of_the_first_level,
+                        has_two_levels,
                     )
                 else:
-                    if routes_of_the_first_level == "searched":
-                        warnings.warn(
-                            "With metrics other than `length`, the first level"
-                            " of a reduction stores its routes to the"
-                            " boundary: routes_to_the_boundary='searched'"
-                            " changes nothing there.",
-                            stacklevel=2,
-                        )
                     node_first_edge_ids, edge_destination_node_ids, lengths = (
                         self._read_edge_arrays()
                     )
@@ -479,17 +467,17 @@ class GeoGraphReduction:
                         ],
                         node_is_reduced,
                         routes_of_the_first_level,
+                        has_two_levels,
                     )
                 if self._reduction_settings is not None:
                     self.graph_object._clear_reduction_settings()
                 self.graph_object._reduce_with(reduction, 0)
-                if runs_reduction_rule:
-                    if gets_next_level:
-                        self.graph_object._add_next_level_if_needed(
-                            settings.iterations,
-                            settings.max_node_count_of_chain,
-                            self._get_routes_to_the_boundary_of_level(1),
-                        )
+                if runs_reduction_rule and has_two_levels:
+                    self.graph_object._add_next_level(
+                        settings.iterations,
+                        settings.max_node_count_of_chain,
+                        self._get_routes_to_the_boundary_of_level(1),
+                    )
                 elif next_level_marks is not None:
                     self.graph_object._add_next_level_from_marks(
                         next_level_marks,
@@ -521,17 +509,19 @@ class GeoGraphReduction:
             )
         return reduction
 
-    def _get_routes_to_the_boundary_of_level(self, level_id: int) -> str:
-        # The setting `routes_to_the_boundary` of the geograph for one level:
-        # 0 for the first level, 1 for the next level. A geograph that took
-        # its marks from `graph_object.create_reduction()` has no settings of
-        # its own: its reductions then store these routes, at each level. Such
-        # marks can also give a next level to a geograph whose settings have
-        # one level: this next level follows the value of the first level.
-        if self._reduction_settings is None:
-            return "stored"
-        values = self._reduction_settings.routes_to_the_boundary_of_each_level
-        return values[min(level_id, len(values) - 1)]
+    def _get_routes_to_the_boundary_of_level(
+        self, level_id: int
+    ) -> RoutesToTheBoundary:
+        # This method returns the value of the setting `routes_to_the_boundary`
+        # for the level `level_id`: 0 for the first level, 1 for the next
+        # level. A level that the settings do not describe stores its routes.
+        # It is a level of a geograph without settings, which took its marks
+        # from `graph_object.create_reduction()`. Or it is a next level that
+        # such marks give to a geograph with one level in its settings.
+        settings = self._reduction_settings
+        if settings is None or level_id >= settings.level_count:
+            return RoutesToTheBoundary.STORED
+        return settings.routes_to_the_boundary_of_each_level[level_id]
 
     def _reduce_graph_of_metric(
         self, graph: "Graph", reduction: "GraphReduction", metric_id: int

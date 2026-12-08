@@ -580,7 +580,7 @@ def _list_reduced_graphs(
         bytes(g._mark_reduced_nodes(iterations, "star_mesh", 2)),
     )
     g._reduce_with(reduction, 0)
-    g._add_next_level_if_needed(iterations, 2, "stored")
+    g._add_next_level(iterations, 2, "stored")
     yield grid, g, "dijkstra", "next level, metric 0 of two"
     next_level_marks = g._get_next_level_marks()
     g = graph_class(deepcopy(grid_of_second_metric))

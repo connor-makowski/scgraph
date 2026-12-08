@@ -530,15 +530,17 @@ class GraphReducer:
                 settings.reduction_rule,
                 settings.max_node_count_of_chain,
             )
+            has_two_levels = settings.level_count == 2
             self._reduce_with(
                 self._build_reduction_from_marks(
                     node_is_reduced,
                     settings.routes_to_the_boundary_of_each_level[0],
+                    has_two_levels,
                 ),
                 0,
             )
-            if settings.level_count == 2:
-                self._add_next_level_if_needed(
+            if has_two_levels:
+                self._add_next_level(
                     settings.iterations,
                     settings.max_node_count_of_chain,
                     settings.routes_to_the_boundary_of_each_level[1],
@@ -706,28 +708,27 @@ class GraphReducer:
         )
 
     @_without_gc
-    def _add_next_level_if_needed(
+    def _add_next_level(
         self,
         iterations: int,
         max_node_count_of_chain: int,
         routes_to_the_boundary: str,
     ) -> None:
         """
-        Add the next level of a reduction with `level_count=2`, when the graph
-        has more kept nodes than one chain can contain (THE NEXT LEVEL, at the
-        top of this module). Otherwise do nothing. `create_reduction()` and
-        `GeoGraph` call this method.
+        Add the next level of a reduction with `level_count=2`. Do nothing
+        when one chain can contain every kept node of the graph: the section
+        THE NEXT LEVEL of this module gives the reason. `create_reduction()`
+        and `GeoGraph` call this method.
 
         An error leaves the graph not reduced, as an error of the first level
         does.
 
         Args:
-            iterations: The largest count of passes, as in
-                `create_reduction()`.
+            iterations: The largest count of passes of each stage.
             max_node_count_of_chain: The largest node count of a chain of the
                 next level.
-            routes_to_the_boundary: The setting of `create_reduction()`. Only
-                the C++ build reads it.
+            routes_to_the_boundary: The setting of the next level. Only the C++
+                build reads it.
 
         Raises:
             NegativeCycleError: A search of the reduction of the next level met
@@ -762,8 +763,8 @@ class GraphReducer:
         Args:
             node_is_reduced: The marks of the next level, one for each node of
                 the graph: 1 for a node that the next level reduces.
-            routes_to_the_boundary: The setting of `create_reduction()`. Only
-                the C++ build reads it.
+            routes_to_the_boundary: The setting of the next level. Only the C++
+                build reads it.
 
         Raises:
             ValueError: `node_is_reduced` does not have one mark per node.
@@ -834,7 +835,7 @@ class GraphReducer:
             )
             next_level_graph._reduce_with(
                 next_level_graph._build_reduction_from_marks(
-                    mark_nodes(next_level_graph), routes_to_the_boundary
+                    mark_nodes(next_level_graph), routes_to_the_boundary, False
                 ),
                 0,
             )
@@ -848,6 +849,7 @@ class GraphReducer:
         self,
         node_is_reduced: bytes | list[bool],
         routes_to_the_boundary: str,
+        is_first_of_two_levels: bool,
     ) -> GraphReduction:
         """
         Return the reduction of the graph, with its weights as the one metric,
@@ -856,8 +858,8 @@ class GraphReducer:
         place. The graph does not read the reduction. `GeoGraph` calls this
         method.
 
-        `routes_to_the_boundary` is the setting of `create_reduction()`. The
-        C++ kernel chooses with it whether the reduction has routes to the
+        The C++ kernel chooses with `routes_to_the_boundary` and
+        `is_first_of_two_levels` whether the reduction has routes to the
         boundary. The pure-Python kernel builds the routes to the boundary of
         every reduced node, because its searches read them.
         """

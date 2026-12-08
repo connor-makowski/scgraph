@@ -19,6 +19,7 @@ import operator
 
 from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NegativeCycleError
+from scgraph.helpers.graph_reduction import RoutesToTheBoundary
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
@@ -45,7 +46,9 @@ class ReductionSettings:
     level_count: int = 1
     max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN
     # One value for each level, in the order of the levels
-    routes_to_the_boundary_of_each_level: tuple[str, ...] = ("auto",)
+    routes_to_the_boundary_of_each_level: tuple[RoutesToTheBoundary, ...] = (
+        RoutesToTheBoundary.AUTO,
+    )
 
 
 @dataclass(frozen=True)

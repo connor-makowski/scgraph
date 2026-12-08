@@ -18,6 +18,7 @@ from array import array
 from bisect import bisect_left
 from heapq import heappop, heappush
 from collections.abc import Iterable, Sequence
+from enum import StrEnum
 from typing import NamedTuple
 from itertools import accumulate, chain
 from math import isfinite
@@ -29,6 +30,17 @@ from scgraph.errors import NegativeCycleError
 # to, weight of the edge). The weight is a number for one metric, and a tuple
 # with one number for each metric for several metrics.
 Rows = Sequence[Iterable[tuple[int, object]]]
+
+
+class RoutesToTheBoundary(StrEnum):
+    """The values of the setting `routes_to_the_boundary` of `create_reduction()`
+    for one level. `Graph.create_reduction` gives the meaning of each value. The
+    C++ kernel has the same three values (`scgraph/cpp/src/graph_reduction.hpp`).
+    """
+
+    AUTO = "auto"
+    STORED = "stored"
+    SEARCHED = "searched"
 
 
 class GraphReduction(NamedTuple):
@@ -193,7 +205,7 @@ def find_largest_and_median_finite_weight(
 
 def read_routes_to_the_boundary_of_each_level(
     routes_to_the_boundary: str | Sequence[str], level_count: int
-) -> list[str]:
+) -> list[RoutesToTheBoundary]:
     """
     Read the argument `routes_to_the_boundary` of `create_reduction()`, and
     return one value for each level, in the order of the levels. The C++
@@ -255,7 +267,7 @@ def read_routes_to_the_boundary_of_each_level(
             " or 'stored'.",
             stacklevel=3,
         )
-    return list(values)
+    return [RoutesToTheBoundary(value) for value in values]
 
 
 def build_graph_reduction(
@@ -263,7 +275,8 @@ def build_graph_reduction(
     edge_destination_node_ids: array | memoryview,
     weights_of_metrics: list[array | memoryview],
     node_is_reduced: bytes | bytearray | memoryview,
-    routes_to_the_boundary: str = "stored",
+    routes_to_the_boundary: str = RoutesToTheBoundary.STORED,
+    is_first_of_two_levels: bool = False,
 ) -> GraphReduction:
     """
     Build the reduction of a graph, for one metric or more.
@@ -278,8 +291,10 @@ def build_graph_reduction(
             metric, a weight can be negative.
         node_is_reduced: One mark for each node: 1 for a node that a reduction
             rule marked, 0 for a kept node.
-        routes_to_the_boundary: The setting of `create_reduction()`. This
-            kernel stores the routes to the boundary with every value.
+        routes_to_the_boundary: The setting of the level. This kernel stores
+            the routes to the boundary with every value.
+        is_first_of_two_levels: True for the first level of a reduction with
+            two levels. This kernel does not read it.
 
     Returns:
         The reduction. `scgraph/cpp/src/graph_reduction.hpp` explains it.

@@ -22,10 +22,9 @@ struct ReductionSettings {
     std::string reduction_rule = "star_mesh";
     int level_count = 1;
     std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN;
-    // The setting routes_to_the_boundary of each level, in the order of the levels: "auto",
-    // "stored" or "searched". It has level_count values. The binding checks them
-    // (read_routes_to_the_boundary_of_each_level in graph_bindings.cpp).
-    std::vector<std::string> routes_to_the_boundary_of_each_level = {"auto"};
+    // routes_to_the_boundary_of_each_level holds the setting routes_to_the_boundary of each
+    // level, in the order of the levels. It has level_count values.
+    std::vector<RoutesToTheBoundary> routes_to_the_boundary_of_each_level = {RoutesToTheBoundary::AUTO};
 
     bool operator==(const ReductionSettings&) const = default;
 };
@@ -98,11 +97,11 @@ protected:
 
     // This method builds the graph of the next level and keeps it in next_level_graph_.
     // mark_nodes(next_level_graph) returns the marks of the next level, and the graph of the
-    // next level reads the reduction of these marks. `routes_to_the_boundary` is the setting
-    // of create_reduction(): the kernel applies it to the next level by itself. An error
-    // leaves this graph not reduced, as an error of the first level does.
+    // next level reads the reduction of these marks. `routes_to_the_boundary` is the setting of
+    // the next level. An error leaves this graph not reduced, as an error of the first level
+    // does.
     void add_next_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
-                                  const std::string& routes_to_the_boundary);
+                                  RoutesToTheBoundary routes_to_the_boundary);
 
     // Builds the reduction saved in reduction_settings_. On error, forgets reduction_settings_
     // and leaves the graph unreduced.
@@ -121,20 +120,18 @@ public:
     void reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id);
     const std::shared_ptr<GraphReduction>& get_reduction() const { return reduction_; }
 
-    // This method adds the next level of a reduction with level_count = 2, when the graph has
-    // more kept nodes than one chain can contain (should_add_next_level in
-    // reduction_rules.hpp). Otherwise it does nothing. The arguments are those of
-    // create_reduction(). An error leaves the graph not reduced.
-    void add_next_level_if_needed(int iterations, int32_t max_node_count_of_chain,
-                                  const std::string& routes_to_the_boundary);
+    // This method adds the next level of a reduction with level_count = 2. It does nothing when
+    // one chain can contain every kept node of the graph: should_add_next_level in
+    // reduction_rules.hpp gives the reason. `routes_to_the_boundary` is the setting of the next
+    // level. An error leaves the graph not reduced.
+    void add_next_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary);
     // This method adds a next level from marks, and runs no test. `node_is_reduced` holds the
     // marks of the next level of a graph with the same kept nodes and the same edges between
     // them: one byte for each node, 1 for a node that the next level reduces. The tests of a
     // next level read the edges and not the weights, so these marks fit this graph too.
-    // `routes_to_the_boundary` is the setting of create_reduction(). GeoGraph calls this
-    // method for the graph of each metric.
-    void add_next_level_from_marks(std::span<const uint8_t> node_is_reduced,
-                                   const std::string& routes_to_the_boundary);
+    // `routes_to_the_boundary` is the setting of the next level. GeoGraph calls this method for
+    // the graph of each metric.
+    void add_next_level_from_marks(std::span<const uint8_t> node_is_reduced, RoutesToTheBoundary routes_to_the_boundary);
     const std::shared_ptr<Graph>& get_next_level_graph() const { return next_level_graph_; }
     // This method returns the marks of the next level (one byte for each node, 1 for a node
     // that the next level reduces), or no value when this graph has no next level.
@@ -196,11 +193,12 @@ public:
     // This method builds the reduction of the weights of the graph, as its one metric, from the
     // marks of a reduction rule: one byte for each node, 1 for a reduced node. The kernel reads
     // the edges and the inverse edges that the graph holds, and frees the inverse edges when it
-    // has read them. `routes_to_the_boundary` is the setting of create_reduction(): the kernel
-    // chooses with it whether the reduction has routes to the boundary (graph_reduction.hpp).
-    // The graph does not read the reduction: GeoGraph calls this method.
+    // has read them. `routes_to_the_boundary` and `is_first_of_two_levels` are the arguments of
+    // build_graph_reduction, which chooses with them whether the reduction has routes to the
+    // boundary. The graph does not read the reduction. GeoGraph calls this method.
     std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
-                                                               const std::string& routes_to_the_boundary);
+                                                               RoutesToTheBoundary routes_to_the_boundary,
+                                                               bool is_first_of_two_levels);
 
     // Configures a reduction and builds it now unless `lazy` is true. Saved settings survive
     // edits and reset_cache() until remove_reduction() is called. Throws std::invalid_argument

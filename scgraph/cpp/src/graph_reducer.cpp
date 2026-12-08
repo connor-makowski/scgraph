@@ -166,8 +166,8 @@ std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std:
     return mark_nodes(this->graph(), inverse_graph, iterations, max_node_count_of_chain);
 }
 
-void GraphReducer::add_next_level_if_needed(int iterations, int32_t max_node_count_of_chain,
-                                            const std::string& routes_to_the_boundary) {
+void GraphReducer::add_next_level(int iterations, int32_t max_node_count_of_chain,
+                                  RoutesToTheBoundary routes_to_the_boundary) {
     if (!reduction_ || !should_add_next_level(reduction_->kept_node_count, max_node_count_of_chain)) {
         return;
     }
@@ -181,7 +181,7 @@ void GraphReducer::add_next_level_if_needed(int iterations, int32_t max_node_cou
 }
 
 void GraphReducer::add_next_level_from_marks(std::span<const uint8_t> node_is_reduced,
-                                             const std::string& routes_to_the_boundary) {
+                                             RoutesToTheBoundary routes_to_the_boundary) {
     if (!reduction_) {
         return;
     }
@@ -208,13 +208,13 @@ std::optional<int> GraphReducer::get_next_level_kept_node_count() const {
 }
 
 void GraphReducer::add_next_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
-                                            const std::string& routes_to_the_boundary) {
+                                            RoutesToTheBoundary routes_to_the_boundary) {
     try {
         auto next_level_graph = std::make_shared<Graph>();
         next_level_graph->set_graph(select_edges_between_kept_nodes(reduced_graph, is_reduced));
         const std::vector<uint8_t> node_is_reduced = mark_nodes(*next_level_graph);
         next_level_graph->reduce_with(
-            next_level_graph->build_reduction_from_marks(node_is_reduced, routes_to_the_boundary), 0);
+            next_level_graph->build_reduction_from_marks(node_is_reduced, routes_to_the_boundary, false), 0);
         next_level_graph_ = std::move(next_level_graph);
     } catch (...) {
         // An error of the next level leaves the graph not reduced, as an error of the first
@@ -227,24 +227,15 @@ void GraphReducer::add_next_level_marked_by(const std::function<std::vector<uint
 void GraphReducer::build_configured_reduction() {
     const ReductionSettings settings = *reduction_settings_;
     try {
-        const std::vector<uint8_t> node_is_reduced =
-            mark_reduced_nodes(settings.iterations, settings.reduction_rule, settings.max_node_count_of_chain);
-        // The marks give the count of the kept nodes of the first level. So the graph knows
-        // whether a next level follows before the kernel builds the first level.
-        const bool gets_next_level =
-            settings.level_count == 2 &&
-            should_add_next_level(static_cast<int>(std::count(node_is_reduced.begin(), node_is_reduced.end(), 0)),
-                                  *settings.max_node_count_of_chain);
-        // With "auto", the first level of two levels stores its routes to the boundary
-        // (graph_reduction.hpp gives the reason, at should_store_routes_to_the_boundary).
-        const std::string& routes_of_the_first_level = settings.routes_to_the_boundary_of_each_level[0];
-        const bool stores_routes_of_the_first_level = gets_next_level && routes_of_the_first_level == "auto";
-        reduce_with(build_reduction_from_marks(node_is_reduced,
-                                               stores_routes_of_the_first_level ? "stored" : routes_of_the_first_level),
+        const bool has_two_levels = settings.level_count == 2;
+        reduce_with(build_reduction_from_marks(
+                        mark_reduced_nodes(settings.iterations, settings.reduction_rule,
+                                           settings.max_node_count_of_chain),
+                        settings.routes_to_the_boundary_of_each_level[0], has_two_levels),
                     0);
-        if (gets_next_level) {
-            add_next_level_if_needed(settings.iterations, *settings.max_node_count_of_chain,
-                                     settings.routes_to_the_boundary_of_each_level[1]);
+        if (has_two_levels) {
+            add_next_level(settings.iterations, *settings.max_node_count_of_chain,
+                           settings.routes_to_the_boundary_of_each_level[1]);
         }
     } catch (...) {
         reduction_settings_.reset();
@@ -282,7 +273,8 @@ void GraphReducer::remove_reduction() {
 }
 
 std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
-                                                                         const std::string& routes_to_the_boundary) {
+                                                                         RoutesToTheBoundary routes_to_the_boundary,
+                                                                         bool is_first_of_two_levels) {
     this->ensure_inverse_graph();
     const auto view = [](const CsrGraph& rows) {
         return GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}};
@@ -295,7 +287,7 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::sp
             inverse_graph.clear();
             inverse_graph_computed = false;
         },
-        routes_to_the_boundary);
+        routes_to_the_boundary, is_first_of_two_levels);
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path, bool is_path_of_hierarchy_query) const {
