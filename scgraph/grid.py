@@ -7,7 +7,7 @@ to a nearby cell that has moves, and runs a search of `Graph` (`dijkstra_buckets
 default). Users reach it through `scgraph.GridGraph`.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Literal
 from scgraph import Graph
 from math import ceil
@@ -117,12 +117,22 @@ class GridGraph:
         else:
             self.conn_data = conn_data
 
-        self.graph = self._create_graph()
+        graph = self._create_graph()
         self.nodes = [
-            (idx % self.x_size, idx // self.x_size)
-            for idx in range(len(self.graph))
+            (idx % self.x_size, idx // self.x_size) for idx in range(len(graph))
         ]
-        self.graph_object = Graph(self.graph)
+        self.graph_object = Graph(graph)
+
+    @property
+    def graph(self) -> Sequence[dict[int, int | float]]:
+        """
+        The edges of each cell, as `graph_object.graph` gives them. Item i is a dict
+        {cell id: distance} of the edges from the cell i.
+        With the C++ extension, it is a read-only view (`scgraph/array_views.py`,
+        `GraphAttributeView`), and each distance is a float.
+        In pure Python, it is the list of the graph.
+        """
+        return self.graph_object.graph
 
     def get_idx(self, x: int, y: int) -> int:
         """
@@ -774,9 +784,10 @@ class GridGraph:
         grid_graph = GridGraph(
             x_size=1, y_size=1, blocks=[], add_exterior_walls=False
         )
-        for key, value in import_data["graph_attributes"].items():
+        attributes = dict(import_data["graph_attributes"])
+        grid_graph.graph_object = Graph(attributes.pop("graph"))
+        for key, value in attributes.items():
             grid_graph.__setattr__(key, value)
 
-        grid_graph.graph_object = Graph(grid_graph.graph)
         grid_graph.graph_object.set_cache(import_data["graph_cache"])
         return grid_graph

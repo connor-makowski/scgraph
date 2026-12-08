@@ -70,8 +70,8 @@ protected:
     // - find_routes_to_the_boundary gives the routes to the boundary of a reduced origin or
     //   destination;
     // - hidden_nodes gives the hidden nodes of an edge, with find_hidden_nodes_between.
-    // Three readers use the routes to the boundary of all the reduced nodes: the reduced graphs
-    // in the form of release 3.6, their connections, and the hierarchies. These readers call
+    // Two readers use the routes to the boundary of all the reduced nodes: the connections of
+    // the reduced graphs (reduced_graph_connections), and the hierarchies. These readers call
     // get_or_build_reduction_with_routes_to_the_boundary. At its first call, the kernel makes a
     // second reduction, with routes to the boundary. The graph keeps the second reduction in
     // reduction_with_routes_to_the_boundary_ until reset_cache(). The graph then contains two
@@ -84,6 +84,13 @@ protected:
     // to node 1 inside the chain returns the nodes between its two ends, here node 3.
     // hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
     mutable std::shared_ptr<GraphReduction> reduction_with_routes_to_the_boundary_;
+
+    // change_count_ grows at each call of drop_reduction(). Every edit, reset_cache(),
+    // reduce_with(), create_reduction() with new settings and remove_reduction() call
+    // drop_reduction(), through reset_cache() or directly. So the edges and the reduction of the
+    // graph can change only when change_count_ grows. A view of scgraph/array_views.py keeps
+    // the last item that it read until change_count_ changes.
+    int64_t change_count_ = 0;
 
     // A reduction can have two levels (scgraph/graph_reducer.py, THE NEXT LEVEL).
     // next_level_graph_ is the graph of the next level, or null for a reduction of one level.
@@ -162,6 +169,7 @@ public:
 
     // Getters for python bindings
     bool get_has_reduced_graph() const { return reduction_ != nullptr; }
+    int64_t get_change_count() const { return change_count_; }
     // This method returns the reduction that the graph reads, when it has routes to the
     // boundary. Otherwise it returns a reduction with routes to the boundary. The kernel builds
     // this reduction from the same marks at the first call, and the graph keeps it in
@@ -173,6 +181,11 @@ public:
     CsrGraph get_or_build_reduced_graph_with_routes_to_the_boundary(bool inverse) const;
     std::span<const uint8_t> get_is_reduced_internal() const { return is_reduced; }
     std::span<const int32_t> get_reduced_node_chain_ids_internal() const { return reduced_node_chain_ids; }
+    // This method returns the row of `node_id` in reduced_graph (in reduced_inverse_graph if
+    // `inverse`): one edge for each kept node, with the smallest weight. On a reduction without
+    // routes to the boundary, the row of a reduced node comes from find_routes_to_the_boundary,
+    // so the graph builds no second reduction. The graph must read a reduction.
+    std::vector<std::pair<int, double>> get_reduced_row(int node_id, bool inverse) const;
     // The two reduced graphs as dictionaries, with the smallest weight for each kept node
     std::vector<std::unordered_map<int, double>> get_reduced_graph() const;
     std::vector<std::unordered_map<int, double>> get_reduced_inverse_graph() const;

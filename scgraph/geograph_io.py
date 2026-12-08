@@ -215,7 +215,7 @@ class GeoGraphIO:
             json.dump(
                 {
                     "type": "GeoGraph",
-                    "graph": self.graph_object.graph,
+                    "graph": list(self.graph_object.graph),
                     "nodes": list(self.nodes),
                     "default_off_graph_circuity": self.default_off_graph_circuity,
                     "default_node_addition_circuity": self.default_node_addition_circuity,
@@ -1295,8 +1295,6 @@ class GeoGraphIO:
             ),
             **kwargs,
         )
-        # The list of dicts itself, as for a geograph built from a list
-        geograph.graph = graph
         geograph.default_metric = weight_key
         geograph.create_reduction(reduce_iterations, lazy=True)
         return geograph

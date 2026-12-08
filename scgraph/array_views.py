@@ -1,4 +1,5 @@
-"""List-like views of the arrays of a network file: points, edge shapes and source ids.
+"""List-like views of arrays: the points, edge shapes and source ids of a network file,
+and the attributes of a C++ `Graph`.
 
 This module is internal. A network file stores the points of the nodes, the shapes of
 the edges and the source ids of the nodes as flat arrays, which `network_file.read`
@@ -8,6 +9,8 @@ and `EdgeShapes` as its `intermediate_nodes`, in place of Python lists. Every
 value from the arrays when it is asked for, and behaves as the list that it replaces.
 Example: `NodePoints(node_points)[3]` builds the list `[latitude, longitude]` of the
 node 3 from its two values in `node_points`, and keeps no list of it.
+`GraphAttributeView` does the same for the attributes of a C++ `Graph`, such as
+`graph` and `reduced_graph`.
 
 `coordinates` is of the layer below: this module imports it, and it does not import
 this module.
@@ -394,3 +397,69 @@ class NodePoints(_ListView, MutableSequence):
             self._points = memoryview(array("d"))
             self._latitudes = self._longitudes = self._points
             self._scale = 1.0
+
+
+class GraphAttributeView(_ListView, Sequence):
+    """
+    An attribute of a C++ `Graph` with one item for each node, read from the arrays of
+    the graph.
+
+    | Attribute | Item of node u |
+    |---|---|
+    | `graph`, `inverse_graph` | The edges from u (to u), as a dict {node id: weight} |
+    | `search_graph`, `search_inverse_graph` | The same, in the reduced graph after `create_reduction()` |
+    | `reduced_graph`, `reduced_inverse_graph` | The edges of u in the reduced graph |
+    | `is_reduced` | True for a reduced node, False for a kept node |
+    | `reduced_node_chain_ids` | The id of the chain of a reduced node, None for a kept node |
+
+    A read of one of these attributes returns a view, and copies no edge. `view[u]`
+    asks the graph for the item of node u, and the graph builds it at this read.
+    Example: the graph has the edges 0 -> 1 (5), 0 -> 2 (1), 2 -> 0 (1) and 2 -> 3 (2).
+    `graph.graph[2]` reads the two edges of node 2 and returns the dict
+    `{0: 1.0, 3: 2.0}`.
+
+    A view shows the graph as it is now. A caller reads `rows = graph.graph`, then
+    calls `graph.add_edge(2, 3, 9)`. `rows[2]` is then `{0: 1.0, 3: 9.0}`. An item of
+    the reduction first builds a reduction that an edit or `reset_cache()` removed, as
+    a search does. After `remove_reduction()`, it raises `ValueError`.
+
+    The view keeps the last item that it built. Two reads of one node in a row return
+    the same dict, until the graph changes. So a loop that reads `rows[u][v]` for each
+    edge of u builds the row of u once. A caller does not write into this dict. A
+    write changes no search, but the next read of the same node can return it.
+
+    The pure-Python `Graph` stores its edges as lists of dicts, and these attributes
+    return the lists themselves.
+    """
+
+    def __init__(self, graph, attribute_id: int):
+        # `attribute_id` names the attribute for the method `_read_item` of the
+        # C++ `Graph`. Only the C++ binding gives its values.
+        self._graph = graph
+        self._attribute_id = attribute_id
+        # The last item that the view built: its node id, the item, and the
+        # count `_change_count` of the graph at that read.
+        self._last_node_id = self._last_item = self._last_change_count = None
+
+    def __len__(self):
+        return self._graph.size()
+
+    def __getitem__(self, node_id):
+        if isinstance(node_id, slice):
+            return [self[i] for i in range(*node_id.indices(len(self)))]
+        graph = self._graph
+        if (
+            node_id != self._last_node_id
+            or graph._change_count != self._last_change_count
+        ):
+            self._last_item = graph._read_item(self._attribute_id, node_id)
+            # The count is read after the item: a read can build a reduction.
+            self._last_node_id, self._last_change_count = (
+                node_id,
+                graph._change_count,
+            )
+        return self._last_item
+
+    def __reduce__(self):
+        # A copy and a pickle hold the items as a list.
+        return list, (list(self),)

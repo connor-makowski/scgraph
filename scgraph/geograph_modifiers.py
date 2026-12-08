@@ -70,8 +70,6 @@ class GeoGraphModifiers:
                 new_edges.append((destination_id, origin_id))
             self._edge_classes.set_class(new_edges, edge_class)
             self._invalidate_metrics_on_edit()
-            # `graph` may be a copy of the graph object. It is read again after a change.
-            self.graph = None
 
     def remove_node(
         self, symmetric_node: bool = False
@@ -106,7 +104,6 @@ class GeoGraphModifiers:
         self._invalidate_metrics_on_edit()
         del self.node_mode_ids[len(self.nodes) :]
         self.snap_index = None
-        self.graph = None
         return removed_edges
 
     def remove_edge(
@@ -143,7 +140,6 @@ class GeoGraphModifiers:
                 removed_edges.append((destination_id, origin_id))
             self._edge_classes.forget_added_edges(removed_edges)
             self._invalidate_metrics_on_edit()
-            self.graph = None
         return removed_weight
 
     def add_coord_edge(
@@ -349,7 +345,6 @@ class GeoGraphModifiers:
         self.nodes.append(node)
         self.node_mode_ids.append(node_mode_id)
         self.snap_index = None
-        self.graph = None
         return new_node_id
 
     def _get_node_mode_id(self, name: str | None) -> int:
@@ -598,7 +593,7 @@ class GeoGraphModifiers:
         for idx, node in node_connection_mapper.items():
             node_connection_map[idx] = node
         # Re establish the graph object (To support C++ Graph Objects)
-        graph = self.graph_object.graph
+        graph = list(self.graph_object.graph)
         # Fill the current graph with empty dictionaries to match the length of the other graph
         graph.extend(
             [{} for _ in range(len(other_graph) - len(connection_nodes))]
@@ -612,4 +607,3 @@ class GeoGraphModifiers:
         self.graph_object = Graph(graph=graph)
         self._apply_hierarchy_settings("length", self.graph_object)
         self._invalidate_metrics_on_edit()
-        self.graph = None

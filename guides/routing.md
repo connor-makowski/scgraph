@@ -230,7 +230,7 @@ print(north_america.reduction_level_table)
 #  {'name': 'next level', 'kept_node_count': ..., 'edge_count': ..., 'routes_to_the_boundary': ...}]
 ```
 
-No value changes a length. On a level that searches its routes, a hierarchy and the first read of `reduced_graph` build a second reduction with stored routes. The graph then uses more memory.
+No value changes a length. On a level that searches its routes, a hierarchy and the first read of `reduced_graph_connections` build a second reduction with stored routes. The graph then uses more memory.
 
 On a small network, on one or two processors and in pure Python, a script that loads a network and answers ten queries takes less time with `"star_triangle"`. After a load, call `geograph.create_reduction(reduction_rule="star_triangle")`.
 

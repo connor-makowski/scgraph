@@ -79,10 +79,11 @@ destination. But these routes are most of the edges of a reduction. So the C++ e
 can omit them. The setting `routes_to_the_boundary` of `create_reduction()` chooses for
 each level, and the docstring of `create_reduction()` gives the rule of `"auto"`. A query
 on a level without these routes finds them with a search in the chain. Its results have
-the same lengths. `reduced_graph`, `reduced_inverse_graph` and their connections always
-give the routes. On a level without them, their first read builds a second reduction
-that holds them. A hierarchy also reads this second reduction. The graph keeps it until
-`reset_cache()`, so it then uses more memory. The pure-Python version always stores the
+the same lengths. `reduced_graph` and `reduced_inverse_graph` always give the routes. On
+a level without them, the C++ extension finds the routes of a reduced node at the read of
+its row. The connections and a hierarchy read a second reduction that holds the routes.
+Their first read builds it. The graph keeps it until `reset_cache()`, so it then uses
+more memory. The pure-Python version always stores the
 routes. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction without them.
 
 HOW A RUN GOES
@@ -275,9 +276,8 @@ def algorithm(
             ensure_reduction = getattr(self, "_ensure_reduction", None)
             if ensure_reduction is not None:
                 ensure_reduction()
-            # `_reduction` is None exactly when `reduced_graph` is None. It is
-            # read because a read of `reduced_graph` copies the reduced graph
-            # in C++.
+            # `_reduction` is None exactly when `reduced_graph` is None, and
+            # its read builds no view of the C++ graph.
             if getattr(self, "_reduction", None) is None:
                 return fn(self, *args, **kwargs)
             return GraphReducer.run_with_reduced(
@@ -690,7 +690,7 @@ class GraphReducer:
               - Another level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. The rule counts only the kept nodes that have an edge.
               - Example: a level keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so the level stores its routes.
               - A level with a negative weight stores its routes. With the C++ extension, `"searched"` then raises a `ValueError`.
-              - On a level without stored routes, a hierarchy or a read of `reduced_graph` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
+              - On a level without stored routes, a hierarchy or a read of `reduced_graph_connections` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
               - The pure-Python build stores the routes of every level, so `"searched"` gives a `UserWarning`.
             - Default: "auto"
         - `lazy`:
@@ -1030,7 +1030,8 @@ class GraphReducer:
         # The steps below read `is_reduced` at each origin and destination node.
         # The search checks its arguments only later, so this method checks
         # them first. A user algorithm may take no origin or no destination.
-        # The marks are read in place: `is_reduced` copies them in C++.
+        # The marks are read as bytes: an item of `is_reduced` is a call into
+        # the C++ graph.
         is_reduced = self._reduction.node_is_reduced
         if origin_id is not None:
             check_node_input(origin_id, len(is_reduced), "Origin")

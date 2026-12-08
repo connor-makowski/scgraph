@@ -99,7 +99,7 @@ class GeoGraph(
         Function:
 
         - Create a GeoGraph object
-        - The attribute `graph_object` is the `Graph` of the edges. Change its edges only with `add_edge`, `remove_edge`, `add_node` and `remove_node`, of the geograph or of `graph_object`: `create_metric` and `save_as_scgraph` raise a ValueError when the count of the edges changed otherwise. In the C++ build, `graph_object.graph` is a copy: a write into it changes nothing
+        - The attribute `graph_object` is the `Graph` of the edges. Change its edges only with `add_edge`, `remove_edge`, `add_node` and `remove_node`, of the geograph or of `graph_object`: `create_metric` and `save_as_scgraph` raise a ValueError when the count of the edges changed otherwise. Read `graph_object.graph` and `graph`, and do not write into them: ARCHITECTURE.md (section 2, *How a Graph Is Stored in Memory*) says what a write does in each build
         - The attribute `default_metric` is the name of the metric that a call without `metric` uses (`get_shortest_path`, `distance_matrix`, `get_path_weight`, `get_graph_object`). It is 'length', until a loader or the caller sets it to another name of `metrics`
         - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have, for example after an edit removes a raw metric loaded from a file or from OSMnx
 
@@ -208,10 +208,8 @@ class GeoGraph(
             hasattr(graph, "get_shortest_path") and not isinstance(graph, list)
         ):
             self.graph_object = graph
-            self.graph = None  # built from the graph object on first use
         else:
             self.graph_object = Graph(graph=graph, validate=validate)
-            self.graph = graph
         self.nodes = nodes
         if external_node_ids is not None and len(external_node_ids) != len(
             nodes
@@ -421,16 +419,11 @@ class GeoGraph(
         return nodes
 
     @property
-    def graph(self) -> list[dict[int, int | float]]:
-        """The original graph, as a list of adjacency dictionaries, whether or not it is reduced."""
-        if self._graph is None:
-            # The original graph, whether or not it has been reduced
-            self._graph = self.graph_object.graph
-        return self._graph
-
-    @graph.setter
-    def graph(self, graph: list[dict[int, int | float]] | None) -> None:
-        self._graph = graph
+    def graph(self) -> Sequence[dict[int, int | float]]:
+        """The edges of each node, as `graph_object.graph` gives them, whether or not the graph is reduced.
+        With the C++ extension, it is a read-only view (`scgraph/array_views.py`, `GraphAttributeView`).
+        In pure Python, it is the list of the graph."""
+        return self.graph_object.graph
 
     @property
     def snap_index(self) -> "OrderedSnapIndex | NodeIdSnapIndex | GeoKDTree":
@@ -558,7 +551,6 @@ class GeoGraph(
             self._edge_arrays = None
             self._edge_class_ids = None
             self.snap_index = None
-            self.graph = None
             return
         selected = parse_target_names(targets, GEOGRAPH_RESET_CACHE_TARGETS)
         if not selected:
