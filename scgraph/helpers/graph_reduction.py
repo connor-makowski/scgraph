@@ -287,7 +287,7 @@ def build_graph_reduction_from_rows(
     inverse_rows: Rows,
     node_is_reduced: bytes | bytearray | memoryview | list[bool],
     metric_count: int,
-    remove_beaten_edges: bool = False,
+    max_edge_count_of_node_to_remove_beaten_edges: int | None = 0,
 ) -> GraphReduction:
     """
     Build the reduction of a graph from its edges as rows, for a caller that
@@ -304,8 +304,9 @@ def build_graph_reduction_from_rows(
             order of the edge ids.
         node_is_reduced: One mark for each node, true for a reduced node.
         metric_count: The count of metrics.
-        remove_beaten_edges: True to remove the beaten edges, as the C++
-            kernel does with the same argument. A next level asks it.
+        max_edge_count_of_node_to_remove_beaten_edges: The limit of the
+            removal of the beaten edges, as the C++ kernel reads it. 0 removes
+            none, and None sets no limit.
     """
     node_is_reduced = bytes(node_is_reduced)
     node_chain_ids = _number_chains(rows, inverse_rows, node_is_reduced)
@@ -321,13 +322,16 @@ def build_graph_reduction_from_rows(
     # metric and no negative weight (`scgraph/cpp/src/graph_reduction.hpp`,
     # BEATEN EDGES).
     if (
-        remove_beaten_edges
+        max_edge_count_of_node_to_remove_beaten_edges != 0
         and metric_count == 1
         and min(reduced_graph[4][0], default=0.0) >= 0
     ):
         reduced_graph, reduced_inverse_graph = (
             _remove_beaten_edges_from_reduction(
-                node_is_reduced, reduced_graph, reduced_inverse_graph
+                node_is_reduced,
+                reduced_graph,
+                reduced_inverse_graph,
+                max_edge_count_of_node_to_remove_beaten_edges,
             )
         )
     largest_finite_weights, median_finite_weights = [], []
@@ -441,15 +445,11 @@ def _build_reduced_graph(
     )
 
 
-# `MAX_EDGE_COUNT_OF_A_MIDDLE_NODE` is the largest edge count of a middle node
-# through which the step tries the routes of two edges, as in the C++ kernel.
-# `scgraph/cpp/src/graph_reduction.hpp` gives the reason of the value (BEATEN
-# EDGES, The limit of a middle node).
-MAX_EDGE_COUNT_OF_A_MIDDLE_NODE = 256
-
-
 def _remove_beaten_edges_from_reduction(
-    node_is_reduced: bytes, reduced_graph: tuple, reduced_inverse_graph: tuple
+    node_is_reduced: bytes,
+    reduced_graph: tuple,
+    reduced_inverse_graph: tuple,
+    max_edge_count_of_node_to_remove_beaten_edges: int | None,
 ) -> tuple[tuple, tuple]:
     # This function returns the two reduced graphs of a reduction of one
     # metric without their beaten edges, as `remove_beaten_edges_from_reduction`
@@ -463,6 +463,7 @@ def _remove_beaten_edges_from_reduction(
     inverse_node_first_edge_ids, inverse_edge_destination_node_ids = (
         reduced_inverse_graph[:2]
     )
+    limit = max_edge_count_of_node_to_remove_beaten_edges
     edge_is_beaten = bytearray(len(edge_destination_node_ids))
     inverse_edge_is_beaten = bytearray(len(inverse_edge_destination_node_ids))
     for u, is_reduced in enumerate(node_is_reduced):
@@ -476,14 +477,11 @@ def _remove_beaten_edges_from_reduction(
         # 2. Compare each route of two edges from u with the edge from u to
         # its end.
         for first_edge_id in row:
-            middle_node_id = edge_destination_node_ids[first_edge_id]
-            middle_row = range(
-                node_first_edge_ids[middle_node_id],
-                node_first_edge_ids[middle_node_id + 1],
-            )
-            if len(middle_row) > MAX_EDGE_COUNT_OF_A_MIDDLE_NODE:
+            k = edge_destination_node_ids[first_edge_id]
+            row_of_k = range(node_first_edge_ids[k], node_first_edge_ids[k + 1])
+            if limit is not None and len(row_of_k) > limit:
                 continue
-            for second_edge_id in middle_row:
+            for second_edge_id in row_of_k:
                 edge_id = edge_id_from_u_to_each_node.get(
                     edge_destination_node_ids[second_edge_id], -1
                 )

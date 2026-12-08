@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -19,9 +20,9 @@
 //   one (ARCHITECTURE.md, section 4).
 //   build_graph_reduction returns, for each node and each kept node, every route that no
 //   other route dominates. Of several routes with the same weights, it returns one. With one
-//   metric, this is one shortest route for each pair of nodes. With `remove_beaten_edges`, the
-//   kernel then removes each edge between two kept nodes that a route of two edges beats
-//   (BEATEN EDGES).
+//   metric, this is one shortest route for each pair of nodes. With a limit
+//   `max_edge_count_of_node_to_remove_beaten_edges` other than 0, the kernel then removes each
+//   edge between two kept nodes that a route of two edges beats (BEATEN EDGES).
 //   Example, used in every part: five nodes and six one-way edges, with two metrics, hours
 //   and kg. Nodes 0 and 1 are kept. Nodes 2, 3 and 4 are reduced.
 //     edge     hours  kg
@@ -105,7 +106,7 @@
 //   4. Sort the edges of each reduced graph by row with a counting sort, which keeps the
 //      order of the edges of one row. The searches ran in the order of the kept nodes, and
 //      each took its labels in the order of their weights: this is the order of a row.
-//   5. With `remove_beaten_edges`, remove the beaten edges (BEATEN EDGES).
+//   5. With a limit of the removal of the beaten edges other than 0, remove them (BEATEN EDGES).
 //   6. Compute the largest and the median finite weight of each metric.
 //   Example: the search from node 1 for reduced_graph, with (hours, kg).
 //     label taken        result
@@ -230,14 +231,15 @@
 // BEATEN EDGES
 //   What it answers. An edge between two kept nodes is "beaten" when a route of two edges
 //   through a third kept node is shorter than the edge. No shortest route takes a beaten edge,
-//   but each search reads it. With the argument `remove_beaten_edges`, the kernel removes the
-//   beaten edges from both reduced graphs. A limit of the reads keeps some of them (The limit
-//   of a middle node). Every shortest length stays, up to rounding in its last digits.
-//   GraphReducer passes the argument for the next level of a reduction only
-//   (scgraph/graph_reducer.py, THE NEXT LEVEL). The next level reduces most kept nodes of the
-//   first level. So the nodes that it keeps are joined by many contracted edges
-//   (ARCHITECTURE.md, section 4), and many of these edges are beaten. At the first level, the
-//   step gives no faster search and a longer build.
+//   but each search reads it. The kernel removes the beaten edges from both reduced graphs.
+//   The caller gives the limit of the step, the argument
+//   `max_edge_count_of_node_to_remove_beaten_edges` (The limit). The limit 0 removes no edge,
+//   and the limit can keep some beaten edges. Every shortest length stays, up to rounding in
+//   its last digits.
+//   The value comes from the setting of create_reduction(). The rule of its value "auto" is in
+//   scgraph/graph_utils.py. The next level reduces most kept nodes of the first level. So the
+//   nodes that it keeps are joined by many contracted edges (ARCHITECTURE.md, section 4), and
+//   many of these edges are beaten.
 //   Example, used in every part: three kept nodes A, B and C, and three one-way edges.
 //     edge     weight
 //     A -> B   4
@@ -248,8 +250,8 @@
 //   How the data is stored. The step adds no array. The rows of the kept nodes hold fewer
 //   edges. Each row stays sorted by its kept nodes, and each edge keeps its nearest hidden
 //   node. The rows of the reduced nodes do not change. With one metric, no array holds an edge
-//   id, so the ids of the edges can change. GraphReduction::has_removed_beaten_edges tells
-//   whether the kernel removed the beaten edges.
+//   id, so the ids of the edges can change. The reduction records the limit with which the
+//   kernel removed the beaten edges, 0 when it removed none.
 //   Example: in reduced_graph, the row of A holds the edges to B and to C before the step. After
 //   the step, it holds the edge to B only. In reduced_inverse_graph, the row of C then holds
 //   the edge from B only.
@@ -257,34 +259,32 @@
 //   How a run goes.
 //   1. Take a kept node u. An array gives, for each node v, the id of the edge from u to v in
 //      reduced_graph, or -1.
-//   2. Mark the beaten edges of the row of u. A "middle node" k is the end of an edge from u.
-//      For each edge from k to a node v, the array of step 1 gives the edge from u to v. This
-//      edge is beaten when it weighs more than the edge from u to k and the edge from k to v
-//      together. A middle node with more than MAX_EDGE_COUNT_OF_A_MIDDLE_NODE edges gives no
-//      route (The limit of a middle node).
+//   2. Mark the beaten edges of the row of u. A route u, k, v has the node k between its two
+//      edges, and k is the end of an edge from u. For each edge from k to a node v, the array
+//      of step 1 gives the edge from u to v. This edge is beaten when it weighs more than the
+//      edge from u to k and the edge from k to v together. A node k with more edges out than
+//      the limit gives no route (The limit).
 //   3. Mark the same edges in reduced_inverse_graph. The edge from u to v is in the row of v
 //      there. This row is sorted by its kept nodes, so a binary search finds u in it.
 //   4. After the last kept node, remove the marked edges from both reduced graphs.
 //   Example, for the row of A: step 1 gives the edge A -> B for B, and the edge A -> C for C.
-//   Through the middle node B, 4 + 3 = 7 < 9, so step 2 marks the edge from A to C. The row of
-//   C is empty, so the middle node C gives nothing. Step 2 reads the weights before any
-//   removal, so the order of the kept nodes does not change the marks.
+//   With k = B, 4 + 3 = 7 < 9, so step 2 marks the edge from A to C. With k = C, the row of C
+//   is empty, so it gives nothing. Step 2 reads the weights before any removal, so the order of
+//   the kept nodes does not change the marks.
 //
 //   What the time depends on. For each kept node u, step 2 reads each route of two edges that
 //   starts at u. So the time grows with the sum, over the edges between kept nodes, of the
-//   edge count of the node at their end. Through one middle node, the count of these routes is
-//   its edges in times its edges out.
+//   edge count of the node at their end. Through one node k, the count of these routes is its
+//   edges in times its edges out.
 //   Example: a kept node H has edges to and from 4 kept nodes, and these 4 nodes have no other
 //   edge. Each of the 4 edges into H reads the 4 edges of the row of H. Each of the 4 edges out
 //   of H reads 1 edge. Step 2 reads 4 x 4 + 4 x 1 = 20 routes. With 1,000 neighbors in place of
 //   4, H alone would give 1,000 x 1,000 routes.
 //
-//   The limit of a middle node. A middle node with more than MAX_EDGE_COUNT_OF_A_MIDDLE_NODE
-//   edges, 256, gives no route. So step 2 reads at most 256 routes for each edge of the level,
-//   and the time of the step grows as the edge count. A level whose kept nodes all have more
-//   edges keeps its beaten edges, and its searches read more edges. No kept node of the next
-//   level of marnet, north_america_rail, oak_ridge_maritime, us_freeway, world_sea or
-//   world_highways_and_marnet has more than 256 edges, so these networks lose no removal.
+//   The limit. A node k with more edges out than the limit gives no route. So step 2 reads at
+//   most this count of routes for each edge of the level, and the time of the step grows as
+//   the edge count. A level whose kept nodes all have more edges keeps its beaten edges, and
+//   its searches read more edges.
 //   Example: with the limit 3, H of the example with 4 neighbors gives no route, and step 2
 //   reads 4 routes, one for each edge out of H.
 //
@@ -299,9 +299,9 @@
 //     edges that stay, with no more weight than the two edges. The claim holds for the edge
 //     from u to v.
 //     Example: from A to C, the shortest length is 7 before and after the step.
-//   - The step can remove only a part of the beaten edges, because of the limit of a middle
-//     node. The claim still holds: each removed edge is beaten by a route of two lighter edges,
-//     and the proof by the order of the weights reads only these removed edges.
+//   - The step can remove only a part of the beaten edges, because of the limit. The claim
+//     still holds: each removed edge is beaten by a route of two lighter edges, and the proof by
+//     the order of the weights reads only these removed edges.
 //   - An edge on a shortest route stays, because the comparison is strict. A route of two edges
 //     that is shorter than this edge would give a shorter route. A tie keeps the edge.
 //     Example: with an edge of weight 7 from A to C, 4 + 3 < 7 is false, and both routes stay.
@@ -362,9 +362,10 @@ struct GraphReduction {
     std::span<const int32_t> reduced_node_ids_of_all_chains;
     std::span<const int32_t> index_of_the_first_inbound_node_of_each_chain;
     std::span<const int32_t> inbound_node_ids_of_all_chains;
-    // has_removed_beaten_edges is true when build_graph_reduction removed the beaten edges
-    // (BEATEN EDGES). The second reduction of a level reads it (graph_reducer.hpp).
-    bool has_removed_beaten_edges = false;
+    // max_edge_count_of_node_to_remove_beaten_edges is the limit with which
+    // build_graph_reduction removed the beaten edges (BEATEN EDGES), 0 when it removed none, and
+    // std::nullopt for no limit. The second reduction of a level reads it (graph_reducer.hpp).
+    std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges = 0;
 
     // This function returns false when the rows of the reduced nodes are empty. The reduction
     // then has no routes to the boundary.
@@ -437,7 +438,7 @@ bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_c
 std::shared_ptr<GraphReduction> build_graph_reduction(
     const GraphEdgeArrays& edges, std::span<const uint8_t> node_is_reduced,
     RoutesToTheBoundary routes_to_the_boundary = RoutesToTheBoundary::STORED, bool is_first_of_two_levels = false,
-    bool remove_beaten_edges = false);
+    std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges = 0);
 
 // The same for a caller that already holds the inverse edges: the edges of `edges` reversed,
 // by destination, in the order of their edge ids. The arrays are not checked.
@@ -451,10 +452,11 @@ std::shared_ptr<GraphReduction> build_graph_reduction(
 //     first level of two levels with one metric.
 // The rows of the reduced nodes then stay empty, and has_routes_to_the_boundary() returns false.
 // Throws std::invalid_argument for SEARCHED with one metric and a negative weight.
-// With `remove_beaten_edges` true, the kernel removes the beaten edges (BEATEN EDGES), and sets
-// has_removed_beaten_edges. GraphReducer asks it for a next level only.
+// `max_edge_count_of_node_to_remove_beaten_edges` is the limit of the removal of the beaten
+// edges (BEATEN EDGES): 0 removes none, and std::nullopt sets no limit. The kernel records in the
+// reduction the limit with which it removed them.
 std::shared_ptr<GraphReduction> build_graph_reduction(
     const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges, std::span<const uint8_t> node_is_reduced,
     const std::function<void()>& free_inverse_edges,
     RoutesToTheBoundary routes_to_the_boundary = RoutesToTheBoundary::STORED, bool is_first_of_two_levels = false,
-    bool remove_beaten_edges = false);
+    std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges = 0);

@@ -41,6 +41,18 @@ GEOGRAPH_RESET_CACHE_TARGETS = frozenset(
 )
 
 
+# AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES gives the value "auto" of the
+# setting `max_edge_count_of_node_to_remove_beaten_edges` at each level: 0 at the
+# first level, and 256 at the next level. At the first level, the removal of the
+# beaten edges makes the build longer and no search faster. No kept node of the
+# next level of marnet, north_america_rail, oak_ridge_maritime, us_freeway,
+# world_sea or world_highways_and_marnet has more than 256 edges. So the limit
+# keeps every removal on these networks, and the time of the step stays in
+# proportion to the edge count on any network (`scgraph/cpp/src/graph_reduction.hpp`,
+# BEATEN EDGES).
+AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES = (0, 256)
+
+
 @dataclass(frozen=True)
 class ReductionSettings:
     """Saved arguments of `create_reduction`, kept across edits and `reset_cache()`."""
@@ -53,6 +65,10 @@ class ReductionSettings:
     routes_to_the_boundary_of_each_level: tuple[RoutesToTheBoundary, ...] = (
         RoutesToTheBoundary.AUTO,
     )
+    # One value for each level, with "auto" replaced by its value
+    max_edge_count_of_node_to_remove_beaten_edges_of_each_level: tuple[
+        int | None, ...
+    ] = (0,)
 
 
 @dataclass(frozen=True)
@@ -162,6 +178,34 @@ def _read_routes_to_the_boundary(
     return tuple(RoutesToTheBoundary(value) for value in values)
 
 
+def _read_max_edge_count_of_node_to_remove_beaten_edges(
+    value: object, level_count: int
+) -> tuple[int | None, ...]:
+    # This function returns one limit for each level, an int or None, from one
+    # value or from a list or a tuple of values. It replaces "auto" by its
+    # value at each level.
+    name = "max_edge_count_of_node_to_remove_beaten_edges"
+    is_one_value = not isinstance(value, (list, tuple))
+    values = [value] * level_count if is_one_value else value
+    if len(values) != level_count:
+        raise ValueError(
+            f"{name} has {len(values)} values, and level_count is"
+            f" {level_count}. Give one value for every level, or one value for"
+            f" each level: create_reduction(level_count=2, {name}=[0, None])"
+        )
+    limits = []
+    for level_id, (level, item) in enumerate(zip(("first", "next"), values)):
+        where = "" if is_one_value else f" for the {level} level"
+        if isinstance(item, str) and item == "auto":
+            item = AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES[level_id]
+        elif item is not None:
+            item = _read_count(item, name + where, "an int, None or 'auto'")
+            if item < 0:
+                raise ValueError(f"{name} must be 0 or more{where}, not {item}")
+        limits.append(item)
+    return tuple(limits)
+
+
 def read_reduction_settings(
     iterations: object,
     reduction_rule: object,
@@ -169,6 +213,7 @@ def read_reduction_settings(
     max_node_count_of_chain: object,
     routes_to_the_boundary: object,
     lazy: object,
+    max_edge_count_of_node_to_remove_beaten_edges: object = "auto",
 ) -> ReductionSettings:
     """
     Check the arguments of `create_reduction()`, and return its settings.
@@ -185,10 +230,13 @@ def read_reduction_settings(
         max_node_count_of_chain: The argument `max_node_count_of_chain`.
         routes_to_the_boundary: The argument `routes_to_the_boundary`.
         lazy: The argument `lazy`. It is checked, and it is not a setting.
+        max_edge_count_of_node_to_remove_beaten_edges: The argument
+            `max_edge_count_of_node_to_remove_beaten_edges`.
 
     Returns:
-        The settings, with the integers as `int` and one value of
-        `routes_to_the_boundary` for each level.
+        The settings, with the integers as `int`, and one value of
+        `routes_to_the_boundary` and one limit of the removal of the beaten
+        edges for each level.
 
     Raises:
         TypeError: An argument has the wrong type.
@@ -233,6 +281,11 @@ def read_reduction_settings(
         level_count=level_count,
         max_node_count_of_chain=max_node_count_of_chain,
         routes_to_the_boundary_of_each_level=routes_to_the_boundary_of_each_level,
+        max_edge_count_of_node_to_remove_beaten_edges_of_each_level=(
+            _read_max_edge_count_of_node_to_remove_beaten_edges(
+                max_edge_count_of_node_to_remove_beaten_edges, level_count
+            )
+        ),
     )
 
 

@@ -395,3 +395,33 @@ def test_routes_to_the_boundary_chooses_the_form_of_each_level(
     assert [
         (row["kept_node_count"], row["routes_to_the_boundary"]) for row in table
     ] == kept_node_counts_and_forms
+
+
+# The grid of THE NEXT LEVEL in `scgraph/graph_reducer.py`: 4 rows of 4 nodes,
+# with an edge of weight 1 both ways between two neighbors. Its next level
+# keeps 5 nodes, and a route of two edges beats some edges between them.
+def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
+    # A neighbor is in the same row or in the same column.
+    grid = [
+        {
+            v: 1
+            for v in (u - 4, u - 1, u + 1, u + 4)
+            if 0 <= v < 16 and (v // 4 == u // 4 or v % 4 == u % 4)
+        }
+        for u in range(16)
+    ]
+    settings = {"level_count": 2, "max_node_count_of_chain": 2}
+    limit = "max_edge_count_of_node_to_remove_beaten_edges"
+    with_beaten_edges = graph_class(grid)
+    with_beaten_edges.create_reduction(**settings, **{limit: 0})
+    without_beaten_edges = graph_class(grid)
+    without_beaten_edges.create_reduction(**settings, **{limit: None})
+
+    assert (
+        without_beaten_edges.reduction_level_table[1]["edge_count"]
+        < with_beaten_edges.reduction_level_table[1]["edge_count"]
+    )
+    assert (
+        without_beaten_edges.dijkstra(0, 15)["length"]
+        == with_beaten_edges.dijkstra(0, 15)["length"]
+    )
