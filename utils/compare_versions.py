@@ -455,7 +455,7 @@ def main():
         metavar="SECTIONS",
         help="sections a change touches, comma-separated: "
         + ", ".join(SECTIONS)
-        + " (default: all)",
+        + " (default: every section but synthetic)",
     )
     parser.add_argument(
         "--networks",
