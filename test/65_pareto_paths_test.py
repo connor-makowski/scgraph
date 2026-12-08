@@ -308,13 +308,17 @@ def test_length_is_a_metric_of_the_pareto_paths():
 @pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("reduction_rule", ["star_triangle", "pass_through"])
 @pytest.mark.parametrize(
-    "ends",
-    [("origin", "middle"), ("first", "last")],
-    ids=["two chains", "one chain"],
-)
-@pytest.mark.parametrize(
-    "routes_to_the_boundary",
-    ["stored", pytest.param("searched", marks=needs_the_cpp_extension)],
+    "ends, routes_to_the_boundary",
+    [
+        pytest.param(("origin", "middle"), "stored", id="two chains"),
+        pytest.param(("first", "last"), "stored", id="one chain"),
+        pytest.param(
+            ("origin", "middle"),
+            "searched",
+            marks=needs_the_cpp_extension,
+            id="two chains, searched routes",
+        ),
+    ],
 )
 def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
     reduction_rule, ends, routes_to_the_boundary
@@ -327,9 +331,10 @@ def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
     # network. The limit of 50 labels makes a search from "origin" to "middle"
     # on the network stop: it makes 66 labels, and the search on the reduction
     # makes 40 or 37. A stop warns, and the test turns a warning into an error.
-    # With "searched", the reduction stores no route to the boundary: the chain
-    # of each end joins the search, and a search in its chain gives the hidden
-    # nodes of each contracted edge of a path.
+    # With "searched", the reduction stores no route to the boundary. The query
+    # adds the chain of each end, and a search in its chain gives the hidden
+    # nodes of each contracted edge of a path. The search from "first" to "last"
+    # runs on the network, so this case has no form with searched routes.
     geograph, points = _grid_geograph()
     origin, destination = (points[name] for name in ends)
     expected = geograph.get_pareto_paths(
@@ -502,9 +507,28 @@ def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
         return paths
 
     python_paths = find_paths(graph_reduction, kept_node_graph)
+    edge_ids = {
+        (node_id, edge_destination_node_ids[edge_id]): edge_id
+        for node_id in range(len(node_first_edge_ids) - 1)
+        for edge_id in range(
+            node_first_edge_ids[node_id], node_first_edge_ids[node_id + 1]
+        )
+    }
 
-    # With "searched", the chains of the ends join the search, and a search in
-    # its chain gives the hidden nodes of each contracted edge of a path
+    def find_totals(paths):
+        # A pair of nodes that no edge joins raises a KeyError
+        return [
+            sum(weights[edge_ids[pair]] for pair in zip(path, path[1:]))
+            for path in paths
+            for weights in weights_of_metrics
+        ]
+
+    # Without routes to the boundary, the query adds the chain of each end,
+    # and a search in its chain gives the hidden nodes of each contracted edge
+    # of a path. Two routes whose weights differ in their last bit can then
+    # give another path, so this form is compared by its totals.
     assert len(python_paths) > 2
     assert find_paths(cpp, cpp) == python_paths
-    assert find_paths(cpp, cpp, "searched") == python_paths
+    assert find_totals(find_paths(cpp, cpp, "searched")) == pytest.approx(
+        find_totals(python_paths)
+    )
