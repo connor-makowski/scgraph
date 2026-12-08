@@ -290,16 +290,18 @@ def build_graph_reduction_from_rows(
     max_edge_count_of_node_to_remove_beaten_edges: int | None = 0,
 ) -> GraphReduction:
     """
-    Build the reduction of a graph from its edges as rows, for a caller that
-    holds them in this form: the pure-Python `Graph`. The result is the one of
-    `build_graph_reduction`.
+    Build the reduction of a graph from its rows of edges.
+
+    The row of a node lists the edges that leave the node. The pure-Python
+    `Graph` holds its edges in this form. This function returns the same
+    reduction as `build_graph_reduction`.
 
     Args:
         rows: For each node, the pairs (node that the edge goes to, weight of
             the edge), in the order of the edge ids. The weight is a number
             for one metric, and a tuple with one number for each metric for
             several metrics.
-        inverse_rows: The same for the edges reversed: for each node, the
+        inverse_rows: The rows of the reversed edges. For each node, the
             pairs (node that the edge comes from, weight of the edge), in the
             order of the edge ids.
         node_is_reduced: One mark for each node, true for a reduced node.

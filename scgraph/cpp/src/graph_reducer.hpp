@@ -133,8 +133,9 @@ public:
     void add_next_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary,
                         std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
     // This method adds a next level from marks, and runs no test. `node_is_reduced` holds the
-    // marks of the next level of a graph with the same kept nodes and the same edges between
-    // them: one byte for each node, 1 for a node that the next level reduces. The tests of a
+    // marks of the next level of another graph. That graph has the same kept nodes as this
+    // graph, and the same edges between them. `node_is_reduced` has one byte for each node, 1
+    // for a node that the next level reduces. The tests of a
     // next level read the edges and not the weights, so these marks fit this graph too.
     // `routes_to_the_boundary` and `max_edge_count_of_node_to_remove_beaten_edges` are the
     // settings of the next level. GeoGraph calls this method for the graph of each metric.

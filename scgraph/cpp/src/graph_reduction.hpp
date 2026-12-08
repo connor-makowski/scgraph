@@ -51,8 +51,8 @@
 //       node_first_edge_ids (int32, one for each node, and one more): the edges of the row
 //         of the node node_id have the ids node_first_edge_ids[node_id] to
 //         node_first_edge_ids[node_id + 1] - 1.
-//       edge_destination_node_ids (int32, by edge id): the kept node at the other end of
-//         the route.
+//       edge_destination_node_ids (int32, by edge id) gives the kept node at the other end
+//         of the route.
 //       one array of weights for each metric (float64, by edge id). A graph reads the
 //         arrays that the metrics share, and the weights of its own metric.
 //       edge_nearest_hidden_node_ids (int32, by edge id): the "hidden nodes" of an edge are
@@ -62,15 +62,15 @@
 //       edge_next_expanded_edge_ids (int32, by edge id): the edge, in the row of the nearest
 //         hidden node, that stands for the rest of the route, or -1. The expansion of a path
 //         gives the nearest hidden node of an edge, then expands this edge next. The array is
-//         needed because a row can hold two edges to one kept node: the nearest hidden node
+//         needed because a row can hold two edges to one kept node. The nearest hidden node
 //         alone does not say which of them the route follows. With one metric, a row holds
-//         one edge to each kept node, and this array is empty: the edge to expand next is
-//         the edge of the row of the nearest hidden node to the same kept node.
-//   - The order of a row: the ascending id of the kept node, then the ascending weights,
+//         one edge to each kept node, and this array is empty. The edge to expand next is
+//         then the edge of the row of the nearest hidden node to the same kept node.
+//   - A row is sorted by the ascending id of the kept node, then by the ascending weights,
 //     metric after metric. So a search finds an edge to a kept node with a binary search.
-//   - For each metric, the largest finite weight and the median finite weight of
-//     reduced_graph. The searches with buckets need them, and a graph that starts to read a
-//     reduction must not read every weight.
+//   - The reduction stores the largest finite weight and the median finite weight of
+//     reduced_graph for each metric. The searches with buckets need them, and a graph that
+//     starts to read a reduction must not read every weight.
 //   Example: reduced_graph has the rows
 //     node_first_edge_ids           [0, 2, 2, 3, 4, 5]
 //     edge id                        0    1    2    3    4
@@ -89,12 +89,13 @@
 //      follows the edges backwards. It goes through reduced nodes and stops at kept nodes.
 //      A "label" is one route from a node to the kept node of the search, with its weights.
 //      The search takes the labels in the ascending order of their weights, metric after
-//      metric, then of the node id, then in the order in which it made them. It drops a
+//      metric. Of two labels with the same weights, it takes first the label with the smaller
+//      node id, then the label that it made first. It drops a
 //      label when a label taken before at the same node dominates it. It also drops a label
 //      with the same weights as a label taken before at the same node. Otherwise the label
 //      is "permanent": the row of its node gets one edge, and the search extends the label
 //      along each edge that enters a reduced node. With one metric this is Dijkstra's
-//      algorithm, and it has its own loop. This loop also accepts negative weights: a node
+//      algorithm, and it has its own loop. This loop also accepts negative weights. A node
 //      that it takes again, with a smaller weight, keeps one edge, with the new weight and
 //      the new nearest hidden node. The loop throws NegativeCycleException when a search
 //      finds a cycle of negative length. Example: with one more edge from node 1 to node 3
@@ -121,28 +122,30 @@
 // WHY THE RESULT IS RIGHT
 //   - With several metrics, the weights must not be negative: the kernel refuses a negative
 //     weight. So a label that extends another one has weights not below it. The search takes
-//     the labels in ascending order, so a label taken later never dominates a permanent label
+//     the labels in ascending order. So a label taken later never dominates a permanent label
 //     of the same node, unless it has the same weights.
-//   - A dropped label loses nothing: each route that continues it is dominated by the same
-//     route after the label that dominates it, or has its weights.
+//   - A dropped label loses no route. Take a route that continues a dropped label, and
+//     continue the label that dominates it in the same way. The second route dominates the
+//     first route, or has its weights.
 //   - A shortest route of one metric is never dominated, except by a route with the same
-//     weight in this metric. So a row holds a route with the smallest weight of each metric,
-//     and a search by one metric finds the lengths of the original graph. Example: by the
+//     weight in this metric. So a row holds a route with the smallest weight of each metric.
+//     A search by one metric then finds the lengths of the original graph. Example: by the
 //     hours, the best edge from node 0 to node 1 is edge 0, with 1 hour. By the kg, it is
 //     edge 1, with 3 kg.
-//   - With one metric and a negative weight, a search gives a node that it has taken a
-//     smaller distance only when the route of the node that improves it does not go through
-//     it. Otherwise this route and the improving edge are a cycle of negative length, and the
-//     search throws. So the nodes before each node always form a route with no node twice,
-//     each distance is at least the length of such a route, and the search ends. A search
-//     does not go through a kept node, so it does not see a cycle through two kept nodes: the
-//     cycle stays in the reduced graph, as it is in the original graph. It does not see a
+//   - Take one metric and a negative weight. A search can give a smaller distance to a node
+//     that it has already taken. It does so only when the route of the node that gives the
+//     smaller distance does not go through this node. Otherwise this route and the improving edge are a cycle of
+//     negative length, and the search throws. So the nodes before each node always form a
+//     route with no node twice. Each distance is at least the length of such a route, so the
+//     search ends. A search does not go through a kept node. So it does not see a cycle
+//     through two kept nodes. Such a cycle stays in the reduced graph, as it is in the
+//     original graph. It does not see a
 //     cycle that no search reaches either.
 //   - A weight is the sum of the weights of the edges of the route, added from the kept
 //     node of the search. The C++ kernel and the pure-Python kernel add in the same order,
 //     so they give the same weights to the last bit.
 //   - One search builds an edge with its weights, its nearest hidden node and the edge that
-//     is expanded next, so the three always describe the same route.
+//     is expanded next. So the three always describe the same route.
 //
 // A REDUCTION WITHOUT ROUTES TO THE BOUNDARY
 //   What it answers. A search visits kept nodes only. So a query that starts or ends at a
