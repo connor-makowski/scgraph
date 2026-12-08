@@ -147,7 +147,7 @@ struct NodeIdWindows {
 
 // CanReduceNode is the type of the test of a reduction rule. The test reads the in_neighbor_ids
 // and the out_neighbor_ids of `node_id` in `neighbors_in_the_reduced_graph`. It may read the
-// neighbor ids of other nodes too. `context` gives the test the stamps of its thread.
+// neighbor ids of other nodes too. `context` gives the test the set of node ids of its thread.
 using CanReduceNode = bool (*)(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph,
                                ThreadContextForNeighborsInTheReducedGraph& context);
 

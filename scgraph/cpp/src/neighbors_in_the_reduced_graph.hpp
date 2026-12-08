@@ -6,7 +6,6 @@
 #include <cstring>
 #include <memory>
 #include <new>
-#include <utility>
 #include <span>
 #include <vector>
 #include "csr_graph.hpp"
@@ -54,7 +53,8 @@
 //     slot ids 0, 1 and 2 in the entries 5, 6 and 7. The search of 58 reads the entries 6 and 7.
 //   - mark_reduced_nodes runs on several threads. Each thread has a
 //     ThreadContextForNeighborsInTheReducedGraph, which holds the memory that only this thread
-//     writes. This memory holds the slots and the tables that the thread moved, and its stamps.
+//     writes. This memory holds the slots and the tables that the thread moved, and a set of
+//     node ids for the count of missing edges of the next level (StampedNodeIdSet).
 //
 // HOW A CHANGE GOES
 //   A change of a NeighborIds removes the marked node and adds the neighbor ids of the marked
@@ -161,30 +161,57 @@ struct NeighborIds {
     std::span<const int32_t> ids() const { return {first_slot, static_cast<size_t>(count)}; }
 };
 
+// StampedNodeIdSet holds a set of node ids, and a caller empties it in a constant time.
+// The set stores one stamp for each node id. A stamp is a positive number, and 0 means that no
+// call wrote the id. Each call of clear takes a new stamp, one more than the stamp before it.
+// add_id writes the stamp at a node id. The set holds the node ids with the current stamp.
+// An older stamp is never equal to the new stamp, so clear needs no reset of the array.
+// has_no_more_extra_edges_than in reduction_rules.hpp fills a set with the out-neighbors of the
+// node that it tests.
+// Example: the set held the ids 1 and 3 with the stamp 6. clear takes the stamp 7, and
+// add_id writes it at the ids 2, 4 and 5. For the node ids 0 to 6, the array then holds
+// [0, 6, 7, 6, 7, 7, 0]. The ids 2, 4 and 5 hold 7, so has_id is true for them. The ids 1 and
+// 3 hold 6, so has_id is false for them.
+// A page is the block of memory that the operating system gives at one time. std::calloc fills
+// the array with zeros. The system gives each page of the array at its first write.
+class StampedNodeIdSet {
+public:
+    // This function empties the set. The set can then hold the node ids from 0 to
+    // `node_count` - 1. A set serves one graph, so the array is allocated at the first call.
+    // When the 32-bit stamp comes back to 0, every stamp is reset. StampedNodeStates in
+    // graph.cpp follows the same rule.
+    void clear(int32_t node_count) {
+        if (!stamp_of_each_node_) {
+            stamp_of_each_node_.reset(static_cast<uint32_t*>(std::calloc(node_count, sizeof(uint32_t))));
+            if (!stamp_of_each_node_) {
+                throw std::bad_alloc();
+            }
+        }
+        ++current_stamp_;
+        if (current_stamp_ == 0) {
+            std::memset(stamp_of_each_node_.get(), 0, sizeof(uint32_t) * static_cast<size_t>(node_count));
+            current_stamp_ = 1;
+        }
+    }
+    void add_id(int32_t node_id) { stamp_of_each_node_[node_id] = current_stamp_; }
+    bool has_id(int32_t node_id) const { return stamp_of_each_node_[node_id] == current_stamp_; }
+
+private:
+    std::unique_ptr<uint32_t[], decltype(&std::free)> stamp_of_each_node_{nullptr, &std::free};
+    // current_stamp_ is the stamp of the last call of clear. The set never uses the stamp 0.
+    uint32_t current_stamp_ = 0;
+};
+
 // ThreadContextForNeighborsInTheReducedGraph holds the memory for neighbor ids that the marks of
-// one thread write, and the stamps of the thread.
+// one thread write.
 struct ThreadContextForNeighborsInTheReducedGraph {
     // These blocks hold the slots and the tables of the NeighborIds that this thread moved.
     std::vector<std::unique_ptr<int32_t[]>> blocks_for_moved_slots;
     int32_t* first_free_slot = nullptr;
     int64_t free_slot_count = 0;
-    // stamp_of_each_node holds one stamp for each node id. A stamp is a positive number, and 0
-    // means that no count wrote the id.
-    // has_no_more_extra_edges_than in reduction_rules.hpp counts the missing edges of a node.
-    // Each count takes a new stamp, one more than the stamp of the last count of the thread.
-    // The count writes its stamp at the id of each out-neighbor of the tested node.
-    // A node id that holds the stamp of the count is then an out-neighbor of the tested node.
-    // An older stamp is never equal to the new stamp, so a count needs no reset of the array.
-    // Example: the last count wrote the stamp 6 at the ids 1 and 3. The count of node 3 takes
-    // the stamp 7, and node 3 has the out-neighbors 2, 4 and 5. For the node ids 0 to 6, the
-    // array then holds [0, 6, 7, 6, 7, 7, 0]. The ids 2, 4 and 5 hold 7, so they are the
-    // out-neighbors. The ids 1 and 3 hold 6, so they are not out-neighbors of node 3.
-    // A page is the block of memory that the operating system gives at one time. std::calloc
-    // fills the array with zeros. The system gives each page of the array at its first write.
-    std::unique_ptr<uint32_t[], decltype(&std::free)> stamp_of_each_node{nullptr, &std::free};
-    // current_stamp is the number of the last count of the thread. The thread never uses the
-    // stamp 0, so a new value matches no count.
-    uint32_t current_stamp = 0;
+    // node_id_set is the set of node ids of the count of missing edges of the next level
+    // (has_no_more_extra_edges_than in reduction_rules.hpp).
+    StampedNodeIdSet node_id_set;
 
     // This function returns `slot_count` free slots.
     int32_t* take_slots(int32_t slot_count) {
@@ -198,25 +225,6 @@ struct ThreadContextForNeighborsInTheReducedGraph {
         first_free_slot += slot_count;
         free_slot_count -= slot_count;
         return slots;
-    }
-
-    // This function returns the stamps of the `node_count` nodes and a new stamp. A context
-    // serves one graph, so the array is allocated once. Each new stamp is above every stamp in
-    // the array, so only the ids that the count writes hold it. When the 32-bit stamp comes back
-    // to 0, every stamp is reset. StampedNodeStates in graph.cpp follows the same rule.
-    std::pair<uint32_t*, uint32_t> take_new_stamp(int32_t node_count) {
-        if (!stamp_of_each_node) {
-            stamp_of_each_node.reset(static_cast<uint32_t*>(std::calloc(node_count, sizeof(uint32_t))));
-            if (!stamp_of_each_node) {
-                throw std::bad_alloc();
-            }
-        }
-        ++current_stamp;
-        if (current_stamp == 0) {
-            std::memset(stamp_of_each_node.get(), 0, sizeof(uint32_t) * static_cast<size_t>(node_count));
-            current_stamp = 1;
-        }
-        return {stamp_of_each_node.get(), current_stamp};
     }
 };
 
