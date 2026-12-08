@@ -90,15 +90,16 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
         }
     }
 
-    // The labels, by label id. A deque grows without a copy of the labels.
+    // The label arrays hold the labels, by label id. A deque grows without a copy of the labels.
     std::deque<int32_t> label_node_ids, label_edge_ids;
     std::deque<int64_t> label_predecessor_ids;
     std::deque<double> label_totals;
-    // The queue holds the first key and the id of each pending label, smallest keys first, then
-    // the smallest id. Most comparisons read the first keys alone, in the queue. When two first
-    // keys are equal, the comparison computes the next keys from the totals. Each key adds the
-    // same two numbers, a total and a lower bound, in every computation, so it is the same
-    // double each time.
+    // A QueueEntry holds the first key and the label id of one pending label. The queue returns
+    // the entry with the smallest first key. For two equal first keys, it compares the keys of the
+    // next metrics, then the label ids. Most comparisons read the first keys alone, in the queue.
+    // The keys of the next metrics are computed from the totals of the two labels. A key is
+    // always the sum of the same total and the same lower bound. So each computation of a key
+    // gives the same float64 value.
     using QueueEntry = std::pair<double, int64_t>;
     auto comes_after = [&](const QueueEntry& entry, const QueueEntry& other) {
         if (entry.first != other.first) return entry.first > other.first;
@@ -134,9 +135,10 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
     std::vector<char> is_destination(node_count, 0);
     for (int64_t node_id : destination_node_ids) is_destination[node_id] = 1;
     const double tolerance_factor = 1.0 + dominance_tolerance;
-    // The totals of the permanent labels of each node, without their first total. With two
-    // metrics, each node keeps only its last second total, because the test at a node reads
-    // no other total. It is infinity before the first permanent label of the node.
+    // permanent_totals holds the totals of the permanent labels of each node, without their
+    // first total. With two metrics, last_second_totals holds only the last second total of each
+    // node, because the test at a node reads no other total. A last second total is infinity
+    // before the first permanent label of its node.
     const bool has_two_metrics = metric_count == 2;
     std::vector<double> last_second_totals(has_two_metrics ? node_count : 0, INFINITE);
     std::vector<std::vector<double>> permanent_totals(has_two_metrics ? 0 : node_count);
@@ -144,7 +146,7 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
         if (has_two_metrics) return last_second_totals[node_id] <= totals_after_first[0];
         return is_dominated(permanent_totals[node_id], totals_after_first, metric_count - 1, 1.0);
     };
-    // The totals of the found paths, without their first total
+    // found_totals holds the totals of the Pareto paths found so far, without their first total.
     std::vector<double> found_totals;
     std::vector<int64_t> found_label_ids;
     std::vector<double> totals(metric_count), keys(metric_count), next_totals(metric_count), next_keys(metric_count);

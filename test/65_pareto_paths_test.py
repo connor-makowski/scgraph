@@ -181,9 +181,11 @@ def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
 
 
 def test_a_path_is_not_returned_when_another_has_the_same_first_total_and_a_smaller_second_total():
-    # Two labels reach node 1 with the same first key, 2 hours. The label made
-    # first, 0-1 (1, 5), is dominated by the label made later, 0-2-1 (1, 2). So
-    # the path 0-1-3 (2, 6) is dominated by the path 0-2-1-3 (2, 3).
+    # The paths 0-1 and 0-2-1 both reach node 1 in 1 hour. The path 0-1 has
+    # 5 euros. The path 0-2-1 has 2 euros, so it dominates the path 0-1. The two
+    # paths have the same hours, so only their euros decide which path the search
+    # keeps. The path 0-1-3 (2 hours, 6 euros) must not be returned, because the
+    # path 0-2-1-3 (2 hours, 3 euros) dominates it.
     edges = {(0, 1): (1, 5), (0, 2): (0.5, 1), (2, 1): (0.5, 1), (1, 3): (1, 1)}
 
     results = _example_geograph(edges=edges).get_pareto_paths(
@@ -205,9 +207,10 @@ def _reduced_grid_search():
     return geograph, points["origin"], points["middle"]
 
 
-# The first case: the search on the example makes 7 labels: 6 after round 2, 7
-# after round 4 of the run in scgraph/cpp/src/pareto_paths.hpp. With a limit of 6
-# labels, it stops before it takes the label of B, whose first key is 6 hours.
+# In the first case, the search on the example makes 7 labels. The run in
+# scgraph/cpp/src/pareto_paths.hpp has made 6 labels after round 2 and 7 after
+# round 4. With a limit of 6 labels, the search stops before it takes the label
+# of B. The first key of this label, as pareto_paths.hpp defines it, is 6 hours.
 # The second case: the search on the reduced grid makes 40 labels. With a limit
 # of 30 labels, it stops before the second path, which has 13.5 hours.
 @pytest.mark.parametrize(
