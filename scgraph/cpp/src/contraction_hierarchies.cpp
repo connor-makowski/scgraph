@@ -272,8 +272,11 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
             found_shortcuts = count_shortcuts(node_id).second;
         }
 
+        // A shortcut of infinite length serves no search, so the contraction does not add it.
         for (const auto& [origin_id, destination_id, distance, via_node_id] : found_shortcuts) {
-            if (contracting_graph[origin_id].find(destination_id) == contracting_graph[origin_id].end() || distance < contracting_graph[origin_id][destination_id]) {
+            const auto existing = contracting_graph[origin_id].find(destination_id);
+            if (distance < (existing == contracting_graph[origin_id].end() ? std::numeric_limits<double>::infinity()
+                                                                             : existing->second)) {
                 contracting_graph[origin_id][destination_id] = distance;
                 contracting_inverse_graph[destination_id][origin_id] = distance;
                 shortcuts[{origin_id, destination_id}] = via_node_id;
