@@ -6,6 +6,7 @@ from copy import deepcopy
 import pytest
 from scgraph import GeoGraph
 from scgraph.graph import Graph as PyGraph
+from scgraph.helpers.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
 
@@ -240,9 +241,7 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
 # ways, it reduces 256 nodes in a row, then keeps one node. The line has 9,000
 # nodes, so it crosses windows of 4,096 node ids of the star-mesh rule. The
 # chains of two windows meet in stage 2, and the limit holds there too.
-@pytest.mark.parametrize(
-    "reduction_rule", ["star_mesh", "star_triangle", "pass_through"]
-)
+@pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
 def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
     graph = graph_class(
         [{v: 1 for v in (u - 1, u + 1) if 0 <= v < 9000} for u in range(9000)]
@@ -257,9 +256,7 @@ def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
 
 # With max_node_count_of_chain=None, a chain has no limit. On the line of the
 # test above, each reduction rule then makes a chain of more than 256 nodes.
-@pytest.mark.parametrize(
-    "reduction_rule", ["star_mesh", "star_triangle", "pass_through"]
-)
+@pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
 def test_reduce_with_no_limit_makes_a_chain_of_more_than_256_nodes(
     graph_class, reduction_rule
 ):
@@ -296,9 +293,7 @@ def _grid_with_random_one_way_edges():
 # the C++ extension, reduce() marks the nodes of windows of 4,096 node ids on
 # several threads at the same time.
 @needs_the_cpp_extension
-@pytest.mark.parametrize(
-    "reduction_rule", ["star_mesh", "star_triangle", "pass_through"]
-)
+@pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
 def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
     graph_on_all_threads = CppGraph(_grid_with_random_one_way_edges())
     graph_on_one_thread = CppGraph(_grid_with_random_one_way_edges())

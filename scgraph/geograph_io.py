@@ -1037,8 +1037,8 @@ class GeoGraphIO:
             ),
         )
         # The read checked that the node counts of the node modes add up to the
-        # nodes, so these ids are valid. The constructor would check each id again
-        # in a Python loop, which takes 6 ms for 570,000 nodes.
+        # nodes, so these ids are valid. The constructor would check each id again,
+        # in a Python loop over the nodes.
         if "node_modes" in metadata:
             geograph.node_mode_ids = build_node_mode_ids(
                 metadata["node_modes"], node_modes

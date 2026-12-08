@@ -198,7 +198,7 @@ class GeoGraphReduction:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The test that marks a node to reduce: `"star_mesh"`, `"star_triangle"` or `"pass_through"`.
+            - What: The test that marks a node to reduce. `Graph.create_reduction` describes each reduction rule.
             - Default: "star_mesh"
         - `level_count`:
             - Type: int

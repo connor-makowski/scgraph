@@ -1,6 +1,7 @@
 import pytest
 
 from scgraph.graph import Graph as PyGraph
+from scgraph.helpers.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
 
@@ -140,9 +141,7 @@ def test_dual_sided_reduction(graph_class):
 @needs_the_cpp_extension
 @pytest.mark.parametrize("level_count", [1, 2])
 @pytest.mark.parametrize("max_node_count_of_chain", [256, 4])
-@pytest.mark.parametrize(
-    "reduction_rule", ["star_triangle", "star_mesh", "pass_through"]
-)
+@pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
 def test_dual_sided_reduction_parity_marnet(
     marnet, reduction_rule, max_node_count_of_chain, level_count
 ):
