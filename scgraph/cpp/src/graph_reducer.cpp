@@ -322,8 +322,9 @@ std::vector<int> GraphReducer::hidden_nodes_of_edge(int32_t edge_id, bool invers
 std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool inverse,
                                             const GraphReduction& reduction) const {
     const ReducedGraphArrays& reduced_graph_arrays = inverse ? reduction.reduced_inverse_graph : reduction.reduced_graph;
-    // The graph reads its reduction with the weights of its metric. The second reduction has one
-    // metric: the weights of the graph.
+    // A reduction holds one weight for each edge in each of its metrics. The graph reads its
+    // reduction with the weights of its metric reduction_metric_id_. The second reduction has one
+    // metric, with the id 0, and this metric holds the weights of the graph.
     const std::span<const double> weights =
         reduced_graph_arrays.weights_of_metrics[&reduction == reduction_.get() ? reduction_metric_id_ : 0];
     if (reduction.has_routes_to_the_boundary()) {

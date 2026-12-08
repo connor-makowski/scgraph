@@ -249,8 +249,8 @@ inline constexpr MarkNodesFunction mark_nodes_of_the_next_level =
                        has_no_more_extra_edges_than<1024>, has_neighbor>;
 
 // This function returns the reduction rule that `reduction_rule` names. The Python function
-// scgraph.graph_utils.read_reduction_settings checks the settings before a kernel reads them,
-// so an unknown name is a fault of the caller: the function throws std::invalid_argument.
+// scgraph.graph_utils.read_reduction_settings checks the settings before a kernel reads them.
+// So an unknown name is a fault of the caller, and the function throws std::invalid_argument.
 inline const ReductionRule& find_reduction_rule(const std::string& reduction_rule) {
     for (const ReductionRule& known_reduction_rule : REDUCTION_RULES) {
         if (known_reduction_rule.name == reduction_rule) {

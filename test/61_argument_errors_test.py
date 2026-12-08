@@ -438,21 +438,6 @@ def test_create_reduction_refuses_a_setting_of_the_wrong_type(
         graph.create_reduction(**settings)
 
 
-# A count accepts an integer that is not an `int`, as a numpy integer is.
-def test_create_reduction_takes_counts_from_a_numpy_array(graph_class):
-    graph = graph_class(_GRAPH)
-    graph_with_int_counts = graph_class(_GRAPH)
-
-    graph.create_reduction(
-        _NodeId(1), level_count=_NodeId(1), max_node_count_of_chain=_NodeId(1)
-    )
-    graph_with_int_counts.create_reduction(
-        1, level_count=1, max_node_count_of_chain=1
-    )
-
-    assert graph.is_reduced == graph_with_int_counts.is_reduced
-
-
 # A loader names its argument `reduce_iterations` in the message. It checks
 # the argument before it reads its file, which does not exist here.
 @pytest.mark.parametrize(

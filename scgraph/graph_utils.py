@@ -1,14 +1,16 @@
 """Helpers shared by `Graph`, `CHGraph` and `TNRGraph`.
 
-`GraphUtils` holds the graph and its inverse, checks the inputs of a search, rebuilds a
-path from its predecessors, validates a graph and keeps the cache of shortest path
-trees. `GraphModifiers` adds and removes nodes and edges (`add_node`, `add_edge`,
-`remove_node`, `remove_edge`). `normalize_node_input` turns an origin or a destination
-into a dict of node ids and distances. `check_node_id`, `check_number` and
+`GraphUtils` holds the graph and its inverse, and checks the inputs of a search. It
+rebuilds a path from the predecessor of each node, the node before it on the path. It
+validates a graph, and keeps the cache of shortest path trees. A shortest path tree
+gives the shortest paths from one origin to every node. `GraphModifiers` adds and
+removes nodes and edges (`add_node`, `add_edge`, `remove_node`, `remove_edge`).
+`normalize_node_input` turns an origin or a destination into a dict of node ids and
+distances. `check_node_id`, `check_number` and
 `check_node_input` check a node id, a number and an origin or a destination.
 `read_reduction_settings` checks the arguments of `create_reduction()` for both
-builds, and `check_loader_arguments` checks the two arguments of a loader that
-the reduction reads.
+builds. `check_loader_arguments` checks the two arguments of a loader that the
+reduction reads.
 """
 
 import threading
@@ -89,16 +91,14 @@ def _join_choices(choices: Iterable[object]) -> str:
 
 
 def _read_count(value: object, name: str, accepted: str = "an int") -> int:
-    # A count accepts an integer of any type with `__index__`, such as a numpy
-    # integer. A bool is an int in Python, but it is not a count.
+    # A count is an `int`. A bool is an int in Python, but it is not a count.
     if isinstance(value, bool):
         raise TypeError(
             f"{name} must be {accepted}, not {value!r}. A bool is not a count."
         )
-    try:
-        return operator.index(value)
-    except TypeError:
-        raise TypeError(f"{name} must be {accepted}, not {value!r}") from None
+    if not isinstance(value, int):
+        raise TypeError(f"{name} must be {accepted}, not {value!r}")
+    return value
 
 
 def read_iterations(iterations: object, name: str = "iterations") -> int:
