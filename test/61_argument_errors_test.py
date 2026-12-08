@@ -193,6 +193,10 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.create_reduction(
             routes_to_the_boundary="omitted"
         ),
+        # Two values for a reduction of one level
+        lambda geograph: geograph.create_reduction(
+            routes_to_the_boundary=["searched", "stored"]
+        ),
     ],
 )
 def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
@@ -393,6 +397,7 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
         {"level_count": 1.5},
         {"level_count": "2"},
         {"routes_to_the_boundary": None},
+        {"level_count": 2, "routes_to_the_boundary": ["stored", 5]},
     ],
 )
 def test_create_reduction_refuses_a_setting_of_the_wrong_type(
@@ -431,6 +436,16 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
             _GRAPH,
             {"routes_to_the_boundary": "omitted"},
             "must be 'auto', 'stored' or 'searched', not 'omitted'",
+        ),
+        (
+            _GRAPH,
+            {"routes_to_the_boundary": ["searched", "stored"]},
+            "routes_to_the_boundary has 2 values, and level_count is 1",
+        ),
+        (
+            _GRAPH,
+            {"level_count": 2, "routes_to_the_boundary": ["stored", "omitted"]},
+            "for each level, not 'omitted' for the next level",
         ),
         (
             [{1: -1.0}, {0: 2.0, 2: 1.0}, {1: 1.0}],

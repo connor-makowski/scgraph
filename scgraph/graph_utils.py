@@ -44,7 +44,8 @@ class ReductionSettings:
     reduction_rule: str = "star_mesh"
     level_count: int = 1
     max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN
-    routes_to_the_boundary: str = "auto"
+    # One value for each level, in the order of the levels
+    routes_to_the_boundary_of_each_level: tuple[str, ...] = ("auto",)
 
 
 @dataclass(frozen=True)

@@ -345,13 +345,27 @@ inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SE
 //   and 2,448 is below it, so the function returns true.
 //
 // THE FIRST LEVEL OF TWO LEVELS
-//   With two levels, the search of a query runs on the kept nodes of the next level, so the
-//   function would compare a chain of the first level with a search that does not run. Example:
-//   a first level keeps 52,330 nodes and its next level keeps 4,895 nodes, so a search in a
-//   chain of 256 nodes of the first level is a large part of a query. So with "auto", the
-//   caller that adds a next level gives "stored" for the first level, and the kernel does not
-//   call this function for it: GraphReducer::build_configured_reduction for a Graph, and
-//   scgraph/geograph_reduction.py for a GeoGraph. The function still decides the next level.
+//   The principle behind the rule: a level stores its routes when its largest chain is large
+//   beside the search that a query really runs. With one level, that search runs on the kept
+//   nodes of the level, which the function reads. With two levels, a search by one metric runs
+//   on the kept nodes of the next level. Example: a first level keeps 52,330 nodes and its next
+//   level keeps 4,895 nodes, so a search in a chain of 256 nodes of the first level is a large
+//   part of a query. So with "auto", the caller that adds a next level gives "stored" for the
+//   first level, and the kernel does not call this function for it:
+//   GraphReducer::build_configured_reduction for a Graph, and scgraph/geograph_reduction.py for
+//   a GeoGraph. The function still decides the next level. A caller chooses another form with
+//   one value for each level (routes_to_the_boundary of create_reduction()).
+//   The code applies "a next level follows", and does not read the kept nodes of the next
+//   level, because the next level is marked after the first level is built. The two agree on
+//   every measured network, with chains of 256 nodes or fewer. The ratio is the kept nodes
+//   of the next level over the node count of the largest chain of the first level:
+//     nodes of the network   kept, first level   largest chain   kept, next level   ratio
+//     11,062                 2,448               228             140                0.6
+//     572,009                52,330              256             4,895              19.1
+//     1,470,300              89,305              256             12,790             50.0
+//   They differ when the next level keeps 140 x 256 = 35,840 nodes or more. By these shares,
+//   that is a network of several million nodes, which is not measured. For such a network, the
+//   first level would be built again without its routes, after the marks of the next level.
 //
 // WHY THIS VALUE
 //   `dijkstra` between two reduced nodes was measured with the two forms on 32 cases: five

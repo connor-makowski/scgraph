@@ -430,6 +430,57 @@ static std::optional<int32_t> read_max_node_count_of_chain(nb::handle max_node_c
     return overflow > 0 ? INT32_MAX : static_cast<int32_t>(std::min<long long>(value, INT32_MAX));
 }
 
+// This function reads the argument `routes_to_the_boundary` of create_reduction(): one value
+// that every level follows, or a list or a tuple with one value for each level, in the order
+// of the levels. It returns one value for each level. It throws TypeError for another type,
+// and ValueError for a count of values that is not `level_count`, or for a value that is not
+// "auto", "stored" or "searched". scgraph.helpers.graph_reduction has the same function for
+// the pure-Python build.
+static std::vector<std::string> read_routes_to_the_boundary_of_each_level(nb::handle routes_to_the_boundary,
+                                                                         int level_count) {
+    const bool is_one_value = PyUnicode_Check(routes_to_the_boundary.ptr());
+    std::vector<std::string> values;
+    if (is_one_value) {
+        // A level_count that is not 1 or 2 gets its own error from find_reduction_rule.
+        values.assign(level_count == 2 ? 2 : 1, nb::cast<std::string>(routes_to_the_boundary));
+    } else {
+        bool is_sequence_of_str =
+            PyList_Check(routes_to_the_boundary.ptr()) || PyTuple_Check(routes_to_the_boundary.ptr());
+        if (is_sequence_of_str) {
+            for (nb::handle value : routes_to_the_boundary) {
+                if (!PyUnicode_Check(value.ptr())) {
+                    is_sequence_of_str = false;
+                    break;
+                }
+                values.push_back(nb::cast<std::string>(value));
+            }
+        }
+        if (!is_sequence_of_str) {
+            throw nb::type_error(("routes_to_the_boundary must be a str, or a list or a tuple of str, not " +
+                                  std::string(nb::repr(routes_to_the_boundary).c_str()))
+                                     .c_str());
+        }
+        if (values.size() != static_cast<size_t>(level_count)) {
+            throw nb::value_error(("routes_to_the_boundary has " + std::to_string(values.size()) +
+                                   " values, and level_count is " + std::to_string(level_count) +
+                                   ". Give one value for every level, or one value for each level: "
+                                   "create_reduction(level_count=2, routes_to_the_boundary=['searched', 'stored'])")
+                                      .c_str());
+        }
+    }
+    for (size_t level_id = 0; level_id < values.size(); ++level_id) {
+        const std::string& value = values[level_id];
+        if (value != "auto" && value != "stored" && value != "searched") {
+            const std::string level = level_id == 0 ? "first" : "next";
+            throw nb::value_error(("routes_to_the_boundary must be 'auto', 'stored' or 'searched'" +
+                                   (is_one_value ? ", not '" + value + "'"
+                                                 : " for each level, not '" + value + "' for the " + level + " level"))
+                                      .c_str());
+        }
+    }
+    return values;
+}
+
 // The pipelines' kernels, in their own translation unit (pipelines_bindings.cpp)
 void bind_pipelines(nb::module_& m);
 // The kernels of the arrays of a GeoGraph, in their own translation unit (geograph_bindings.cpp)
@@ -505,10 +556,12 @@ NB_MODULE(cpp, m) {
        "create_reduction(): 'stored', 'searched' or 'auto'. Without routes to the boundary, the rows of the reduced "
        "nodes stay empty. The pure-Python kernel takes the same argument, and builds the routes to the boundary "
        "of every reduced node");
-    m.def("check_routes_to_the_boundary", &check_routes_to_the_boundary, nb::arg("routes_to_the_boundary"),
-          "Raise ValueError when routes_to_the_boundary is not 'auto', 'stored' or 'searched'. The function "
-          "scgraph.helpers.graph_reduction.check_routes_to_the_boundary also warns for a value that the "
-          "pure-Python kernel does not follow");
+    m.def("read_routes_to_the_boundary_of_each_level", &read_routes_to_the_boundary_of_each_level,
+          nb::arg("routes_to_the_boundary"), nb::arg("level_count"),
+          "Read the argument routes_to_the_boundary of create_reduction(): one value, or a list or a tuple with "
+          "one value for each level. Return one value for each level. Raise TypeError or ValueError for a wrong "
+          "argument. The function of scgraph.helpers.graph_reduction with the same name also warns for a value "
+          "that the pure-Python kernel does not follow");
 
     nb::exception<PathNotFoundException>(m, "PathNotFoundError", PyExc_RuntimeError);
     nb::exception<NegativeCycleException>(m, "NegativeCycleError", PyExc_RuntimeError);
@@ -652,19 +705,20 @@ NB_MODULE(cpp, m) {
            "else inverse_graph. On a reduction without routes to the boundary, the searches read the rows of the "
            "kept nodes, and this attribute gives reduced_inverse_graph with routes to the boundary")
         .def("create_reduction", [](Graph& self, int iterations, const std::string& reduction_rule, int level_count,
-                                    nb::handle max_node_count_of_chain, const std::string& routes_to_the_boundary,
+                                    nb::handle max_node_count_of_chain, nb::handle routes_to_the_boundary,
                                     bool lazy) {
-            self.create_reduction({iterations, reduction_rule, level_count,
-                                   read_max_node_count_of_chain(max_node_count_of_chain), routes_to_the_boundary},
-                                  lazy);
+            self.create_reduction(
+                {iterations, reduction_rule, level_count, read_max_node_count_of_chain(max_node_count_of_chain),
+                 read_routes_to_the_boundary_of_each_level(routes_to_the_boundary, level_count)},
+                lazy);
         }, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_mesh",
              nb::arg("level_count") = 1,
              nb::arg("max_node_count_of_chain").none() = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
-             nb::arg("routes_to_the_boundary") = "auto", nb::arg("lazy") = false,
+             nb::arg("routes_to_the_boundary").none() = "auto", nb::arg("lazy") = false,
              "Configure and optionally build a reduction of this graph (\"star_mesh\", \"star_triangle\" or "
              "\"pass_through\"), with level_count levels (1 or 2), chains of max_node_count_of_chain nodes or fewer "
-             "(None for no limit), and routes to the boundary that are 'stored', 'searched', or chosen for each level "
-             "('auto'). Settings survive edits and reset_cache() until remove_reduction() is called. The docstring of "
+             "(None for no limit), and routes to the boundary that are 'stored', 'searched', or chosen by scgraph "
+             "('auto'): one value, or one value for each level. Settings survive edits and reset_cache() until remove_reduction() is called. The docstring of "
              "scgraph.graph.Graph.create_reduction describes each setting")
         .def("remove_reduction", &Graph::remove_reduction,
              "Disable the reduction of this graph and clear its reduced data")

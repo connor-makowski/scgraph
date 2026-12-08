@@ -191,40 +191,71 @@ def find_largest_and_median_finite_weight(
     )
 
 
-def check_routes_to_the_boundary(routes_to_the_boundary: str) -> None:
+def read_routes_to_the_boundary_of_each_level(
+    routes_to_the_boundary: str | Sequence[str], level_count: int
+) -> list[str]:
     """
-    Check a value of the setting `routes_to_the_boundary` of
-    `create_reduction()`. The C++ extension has the same function, with the
-    same errors and no warning.
+    Read the argument `routes_to_the_boundary` of `create_reduction()`, and
+    return one value for each level, in the order of the levels. The C++
+    extension has the same function, with the same errors and no warning.
 
     Args:
-        routes_to_the_boundary: "auto", "stored" or "searched".
+        routes_to_the_boundary: "auto", "stored" or "searched": one value that
+            every level follows, or a list or a tuple with one value for each
+            level.
+        level_count: The count of levels of the reduction, 1 or 2.
+
+    Returns:
+        A new list with one value for each level.
 
     Raises:
-        TypeError: The value is not a string.
-        ValueError: The value is not one of the three.
+        TypeError: The argument is not a string, or a list or a tuple of
+            strings.
+        ValueError: The count of values is not `level_count`, or a value is
+            not one of the three.
 
     Warns:
-        UserWarning: The value is "searched". The kernel of this module always
-            stores the routes to the boundary.
+        UserWarning: A level asks for "searched". The kernel of this module
+            always stores the routes to the boundary.
     """
-    if not isinstance(routes_to_the_boundary, str):
+    is_one_value = isinstance(routes_to_the_boundary, str)
+    values = (
+        [routes_to_the_boundary] * level_count
+        if is_one_value
+        else routes_to_the_boundary
+    )
+    if not isinstance(values, (list, tuple)) or not all(
+        isinstance(value, str) for value in values
+    ):
         raise TypeError(
-            "routes_to_the_boundary must be a str, not"
-            f" {routes_to_the_boundary!r}"
+            "routes_to_the_boundary must be a str, or a list or a tuple of"
+            f" str, not {routes_to_the_boundary!r}"
         )
-    if routes_to_the_boundary not in ("auto", "stored", "searched"):
+    if len(values) != level_count:
         raise ValueError(
-            "routes_to_the_boundary must be 'auto', 'stored' or 'searched',"
-            f" not '{routes_to_the_boundary}'"
+            f"routes_to_the_boundary has {len(values)} values, and level_count"
+            f" is {level_count}. Give one value for every level, or one value"
+            " for each level: create_reduction(level_count=2,"
+            " routes_to_the_boundary=['searched', 'stored'])"
         )
-    if routes_to_the_boundary == "searched":
+    for level, value in zip(("first", "next"), values):
+        if value not in ("auto", "stored", "searched"):
+            raise ValueError(
+                "routes_to_the_boundary must be 'auto', 'stored' or 'searched'"
+                + (
+                    f", not '{value}'"
+                    if is_one_value
+                    else f" for each level, not '{value}' for the {level} level"
+                )
+            )
+    if "searched" in values:
         warnings.warn(
             "The pure-Python build always stores the routes to the boundary:"
             " routes_to_the_boundary='searched' changes nothing. Pass 'auto'"
             " or 'stored'.",
             stacklevel=3,
         )
+    return list(values)
 
 
 def build_graph_reduction(

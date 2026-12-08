@@ -314,7 +314,8 @@ def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
 # routes to the boundary when it keeps fewer nodes than 140 times the node count
 # of its largest chain. With two levels, "auto" stores the routes of the first
 # level, and the next level follows the rule of one level. With "searched", no
-# level stores them. The graph is a line with edges both ways. With chains of 1
+# level stores them. A list gives one value for each level, in the order of the
+# levels. The graph is a line with edges both ways. With chains of 1
 # node, each level keeps one node in two: 50 nodes of a line of 100 nodes, 200
 # then 100 nodes of a line of 400 nodes, and 600 then 300 nodes of a line of
 # 1,200 nodes. The private attributes show the form of each level.
@@ -326,6 +327,7 @@ def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
         (400, 1, "auto", [False]),
         (1200, 2, "auto", [True, False]),
         (400, 2, "searched", [False, False]),
+        (1200, 2, ["searched", "stored"], [False, True]),
     ],
 )
 def test_routes_to_the_boundary_chooses_the_form_of_each_level(
