@@ -344,6 +344,15 @@ inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SE
 //   Example: a level keeps 2,448 nodes and its largest chain has 228 nodes. 140 x 228 = 31,920,
 //   and 2,448 is below it, so the function returns true.
 //
+// THE FIRST LEVEL OF TWO LEVELS
+//   With two levels, the search of a query runs on the kept nodes of the next level, so the
+//   function would compare a chain of the first level with a search that does not run. Example:
+//   a first level keeps 52,330 nodes and its next level keeps 4,895 nodes, so a search in a
+//   chain of 256 nodes of the first level is a large part of a query. So with "auto", the
+//   caller that adds a next level gives "stored" for the first level, and the kernel does not
+//   call this function for it: GraphReducer::build_configured_reduction for a Graph, and
+//   scgraph/geograph_reduction.py for a GeoGraph. The function still decides the next level.
+//
 // WHY THIS VALUE
 //   `dijkstra` between two reduced nodes was measured with the two forms on 32 cases: five
 //   networks of 9,929 to 572,009 nodes, with chain limits from 4 to 448 nodes. The ratio of a
