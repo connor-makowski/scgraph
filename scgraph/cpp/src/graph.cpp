@@ -1693,7 +1693,7 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
     }
     auto res = ch_graph_->search(origin_id, destination_id, length_only);
     if (reduction_ && !length_only) {
-        res.path = expand_path(res.path, true);
+        res.path = expand_path(res.path, get_or_build_reduction_with_routes_to_the_boundary());
     }
     return res;
 }
@@ -1752,7 +1752,7 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
     }
     auto res = tnr_graph_->search(origin_id, destination_id, length_only);
     if (reduction_ && !length_only) {
-        res.path = expand_path(res.path, true);
+        res.path = expand_path(res.path, get_or_build_reduction_with_routes_to_the_boundary());
     }
     return res;
 }

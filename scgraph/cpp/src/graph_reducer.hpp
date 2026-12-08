@@ -76,8 +76,9 @@ protected:
     // second reduction, with routes to the boundary. The graph keeps the second reduction in
     // reduction_with_routes_to_the_boundary_ until reset_cache(). The graph then contains two
     // reductions. It uses more memory than a graph with one reduction with routes to the
-    // boundary. A hierarchy is built on the second reduction, so the path of a hierarchy query
-    // also takes its hidden nodes from it (expand_path).
+    // boundary. On a reduction without routes to the boundary, a hierarchy is built on the
+    // second reduction. The path of a hierarchy query then takes its hidden nodes from the
+    // second reduction too (expand_path).
     // Example: edges 0->2 (1), 2->3 (2), 3->1 (4), with nodes 2 and 3 reduced. The reduction
     // holds the edge 0->1 of weight 7, whose nearest hidden node is 2. The search from node 2
     // to node 1 inside the chain returns the nodes between its two ends, here node 3.
@@ -140,22 +141,24 @@ public:
     // graph has no next level.
     std::optional<int> get_next_level_kept_node_count() const;
 
-    // This method puts the hidden nodes back between each pair of nodes of a path. With
-    // `is_path_of_hierarchy_query`, it reads them in the reduction with routes to the boundary,
-    // on which the hierarchy was built (get_or_build_reduction_with_routes_to_the_boundary).
-    // So an edge of the path gets the hidden nodes of the route that the hierarchy read, and
-    // no search in a chain runs.
-    std::vector<int> expand_path(const std::vector<int>& path, bool is_path_of_hierarchy_query = false) const;
+    // This method puts the hidden nodes back between each pair of nodes of a path. It reads them
+    // in the reduction that the graph reads.
+    std::vector<int> expand_path(const std::vector<int>& path) const;
+    // This method puts the hidden nodes back between each pair of nodes of a path. It reads them
+    // in `reduction`: the reduction that the graph reads, or the second reduction with routes to
+    // the boundary. The path of a hierarchy query reads the reduction on which the hierarchy was
+    // built (get_or_build_reduction_with_routes_to_the_boundary). So an edge of the path gets the
+    // hidden nodes of the route that the hierarchy read.
+    std::vector<int> expand_path(const std::vector<int>& path, const GraphReduction& reduction) const;
     // The hidden nodes of an edge of reduced_graph (of reduced_inverse_graph if `inverse`), in
     // the order of the route
     std::vector<int> hidden_nodes_of_edge(int32_t edge_id, bool inverse) const;
     // The hidden nodes of the edge from `node_id` to the kept node `kept_node_id`, or no node
     // without this edge. With `inverse`, the edge stands for a route from the kept node. Of
-    // several edges, the one with the smallest weight is read. On a reduction without routes to
-    // the boundary, a search inside a chain gives the hidden nodes. `is_path_of_hierarchy_query`
-    // is the argument of expand_path.
-    std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse,
-                                  bool is_path_of_hierarchy_query = false) const;
+    // several edges, the one with the smallest weight is read. `reduction` is the argument of
+    // expand_path. On a reduction without routes to the boundary, a search inside a chain gives
+    // the hidden nodes.
+    std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse, const GraphReduction& reduction) const;
 
     // Getters for python bindings
     bool get_has_reduced_graph() const { return reduction_ != nullptr; }

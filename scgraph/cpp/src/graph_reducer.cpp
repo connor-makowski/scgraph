@@ -287,18 +287,19 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::sp
         routes_to_the_boundary, is_first_of_two_levels);
 }
 
-std::vector<int> GraphReducer::expand_path(const std::vector<int>& path, bool is_path_of_hierarchy_query) const {
-    if (!reduction_) {
-        return path;
-    }
+std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {
+    return reduction_ ? expand_path(path, *reduction_) : path;
+}
+
+std::vector<int> GraphReducer::expand_path(const std::vector<int>& path, const GraphReduction& reduction) const {
     std::vector<int> new_path;
     for (size_t i = 0; i + 1 < path.size(); ++i) {
         int u = path[i];
         int v = path[i + 1];
         new_path.push_back(u);
-        std::vector<int> hidden = hidden_nodes(u, v, false, is_path_of_hierarchy_query);
+        std::vector<int> hidden = hidden_nodes(u, v, false, reduction);
         if (hidden.empty()) {
-            hidden = hidden_nodes(v, u, true, is_path_of_hierarchy_query);
+            hidden = hidden_nodes(v, u, true, reduction);
         }
         new_path.insert(new_path.end(), hidden.begin(), hidden.end());
     }
@@ -318,16 +319,12 @@ std::vector<int> GraphReducer::hidden_nodes_of_edge(int32_t edge_id, bool invers
 }
 
 std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool inverse,
-                                            bool is_path_of_hierarchy_query) const {
-    // A hierarchy is built on the reduction with routes to the boundary: this reduction when it
-    // has them, and the second reduction of the graph otherwise.
-    const bool reads_second_reduction = is_path_of_hierarchy_query && !reduction_->has_routes_to_the_boundary();
-    const GraphReduction& reduction =
-        reads_second_reduction ? get_or_build_reduction_with_routes_to_the_boundary() : *reduction_;
+                                            const GraphReduction& reduction) const {
     const ReducedGraphArrays& reduced_graph_arrays = inverse ? reduction.reduced_inverse_graph : reduction.reduced_graph;
-    // The second reduction has one metric: the weights of the graph.
+    // The graph reads its reduction with the weights of its metric. The second reduction has one
+    // metric: the weights of the graph.
     const std::span<const double> weights =
-        reduced_graph_arrays.weights_of_metrics[reads_second_reduction ? 0 : reduction_metric_id_];
+        reduced_graph_arrays.weights_of_metrics[&reduction == reduction_.get() ? reduction_metric_id_ : 0];
     if (reduction.has_routes_to_the_boundary()) {
         const int32_t edge_id = find_reduced_edge(reduced_graph_arrays, weights, node_id, kept_node_id);
         std::vector<int> hidden_node_ids;
@@ -339,7 +336,8 @@ std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool 
         }
         return hidden_node_ids;
     }
-    // Without routes to the boundary, a search inside the chain finds the route again
+    // Without routes to the boundary, a search inside the chain finds the route again. Only the
+    // reduction that the graph reads can have no routes to the boundary.
     const CsrGraph& edges = this->graph();
     if (is_reduced[node_id]) {
         const int32_t chain_id = reduced_node_chain_ids[node_id];
