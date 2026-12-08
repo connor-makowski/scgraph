@@ -354,25 +354,25 @@ class GeoGraphRouting:
     def _get_path_total(self, path: list[int], metric: str) -> float:
         # The total of a metric along the edges of a path
         return _add_path_weights(
-            self._read_metric_weights(metric), self._find_path_edge_ids(path)
+            self._read_metric_weights(metric), self._find_edge_ids_of_path(path)
         )
 
     def _get_metric_totals(
         self,
         path: list[int],
+        edge_ids: list[int],
         origin: Sequence[float],
         destination: Sequence[float],
         off_graph_circuity: float,
     ) -> dict[str, float]:
         """Return the total of each metric other than `length` along a route: the
         weight of each edge of `path`, plus the off-graph legs from the points
-        `origin` and `destination` of the query. The weight of an off-graph leg is
-        its km, times `off_graph_circuity`, times `off_graph_weight_per_km` of the
-        metric."""
+        `origin` and `destination` of the query. `edge_ids` gives the id of each
+        edge of `path`. The weight of an off-graph leg is its km, times
+        `off_graph_circuity`, times `off_graph_weight_per_km` of the metric."""
         off_graph_km = off_graph_circuity * self._get_off_graph_km(
             path, origin, destination
         )
-        edge_ids = self._find_path_edge_ids(path)
         return {
             name: _add_path_weights(metric_record.weights, edge_ids)
             + off_graph_km * metric_record.off_graph_weight_per_km
@@ -428,6 +428,7 @@ class GeoGraphRouting:
     def _get_legs(
         self,
         path: list[int],
+        edge_ids: list[int],
         origin: Sequence[float],
         destination: Sequence[float],
         off_graph_circuity: float,
@@ -435,11 +436,12 @@ class GeoGraphRouting:
     ) -> tuple[list[dict], list[dict]]:
         """Return the legs and the transfers of a route, as `get_shortest_path`
         describes them. `_cut_legs` makes the legs on the network from the edges of
-        `path`. An off-graph leg joins each point of the query to its node
-        (`_get_off_graph_legs`). The lengths are in the units of the geograph, and
-        each coordinate path is a list of [latitude, longitude]. `_format_leg` then
-        gives a leg the units and the format that the query asks for."""
-        legs = _cut_legs(self.get_path_edges(path))
+        `path`, whose ids are `edge_ids`. An off-graph leg joins each point of the
+        query to its node (`_get_off_graph_legs`). The lengths are in the units of
+        the geograph, and each coordinate path is a list of [latitude, longitude].
+        `_format_leg` then gives a leg the units and the format that the query asks
+        for."""
+        legs = _cut_legs(list(self._iter_edge_dicts(zip(path, edge_ids))))
         transfers = self._get_transfers(legs)
         for leg in legs:
             leg["coordinate_path"] = self._get_coordinate_path(
@@ -898,6 +900,7 @@ class GeoGraphRouting:
         get_intermediate_nodes: bool,
         search_metric: str | None = None,
         search_total: float | None = None,
+        edge_ids: list[int] | None = None,
     ) -> dict:
         """Return the result of a route, as `get_shortest_path` describes it.
 
@@ -913,6 +916,8 @@ class GeoGraphRouting:
                 weights along the route.
             search_total: The total of `search_metric` that the search returned,
                 converted by `convert_total`.
+            edge_ids: The id of each edge of the route, or None. The method then
+                finds them when the result needs them.
 
         Returns:
             `route`, with `length`, `metric_totals`, `coordinate_path`, and
@@ -933,10 +938,13 @@ class GeoGraphRouting:
             )
         route["length"] = length
         route["metric_totals"] = {"length": length}
-        if self._read_metrics():
+        has_metrics = bool(self._read_metrics())
+        if edge_ids is None and (has_metrics or output_legs):
+            edge_ids = self._find_edge_ids_of_path(path)
+        if has_metrics:
             route["metric_totals"].update(
                 self._get_metric_totals(
-                    path, origin, destination, off_graph_circuity
+                    path, edge_ids, origin, destination, off_graph_circuity
                 )
             )
         if search_metric is not None:
@@ -958,6 +966,7 @@ class GeoGraphRouting:
         if output_legs:
             route["legs"], route["transfers"] = self._get_legs(
                 path,
+                edge_ids,
                 origin,
                 destination,
                 off_graph_circuity,
@@ -1117,7 +1126,7 @@ class GeoGraphRouting:
             *origin_node_distances.values(),
             *destination_node_distances.values(),
         ):
-            paths = [[]]
+            paths = [([], [])]
         else:
             origin_node_ids = sorted(origin_node_distances)
             destination_node_ids = sorted(destination_node_distances)
@@ -1204,8 +1213,9 @@ class GeoGraphRouting:
                 output_path=output_path,
                 output_legs=output_legs,
                 get_intermediate_nodes=get_intermediate_nodes,
+                edge_ids=edge_ids,
             )
-            for path in paths
+            for path, edge_ids in paths
         ]
 
     def _search_pareto_paths(
@@ -1218,8 +1228,8 @@ class GeoGraphRouting:
         max_paths: int,
         dominance_tolerance: float,
         max_search_labels: int,
-    ) -> tuple[list[list[int]], float]:
-        """Return the node ids of each Pareto path from a node of
+    ) -> tuple[list[tuple[list[int], list[int]]], float]:
+        """Return (node ids, edge ids) of each Pareto path from a node of
         `origin_node_ids` to a node of `destination_node_ids`, and
         `first_key_at_stop` of the search. `reduction_with_weights` is what
         `_get_reduction_with_weights` returned for `metrics`. A reduced geograph
@@ -1251,7 +1261,7 @@ class GeoGraphRouting:
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels,
             )
-            return [node_ids for node_ids, _ in found_paths], first_key_at_stop
+            return found_paths, first_key_at_stop
         metric_weights = [
             self._read_metric_weights(metric) for metric in metrics
         ]
@@ -1274,9 +1284,11 @@ class GeoGraphRouting:
         # bit, and two paths can then both stay. A path is dropped when another
         # path is not above it in any metric: of two paths with the same
         # totals, the first one stays.
+        edge_ids_of_paths = []
         totals_of_paths = []
         for path in found_paths:
-            edge_ids = self._find_path_edge_ids(path)
+            edge_ids = self._find_edge_ids_of_path(path)
+            edge_ids_of_paths.append(edge_ids)
             totals_of_paths.append(
                 tuple(
                     _add_path_weights(weights, edge_ids)
@@ -1284,9 +1296,9 @@ class GeoGraphRouting:
                 )
             )
         kept_paths = [
-            (totals, path)
-            for path_id, (path, totals) in enumerate(
-                zip(found_paths, totals_of_paths)
+            (totals, path, edge_ids)
+            for path_id, (path, edge_ids, totals) in enumerate(
+                zip(found_paths, edge_ids_of_paths, totals_of_paths)
             )
             if not any(
                 other_id != path_id
@@ -1296,7 +1308,9 @@ class GeoGraphRouting:
             )
         ]
         kept_paths.sort(key=itemgetter(0))
-        return [path for _, path in kept_paths], first_key_at_stop
+        return [
+            (path, edge_ids) for _, path, edge_ids in kept_paths
+        ], first_key_at_stop
 
     def _check_pareto_arguments(
         self,
