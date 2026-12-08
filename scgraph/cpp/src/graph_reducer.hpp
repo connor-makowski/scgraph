@@ -84,10 +84,6 @@ protected:
     // to node 1 inside the chain returns the nodes between its two ends, here node 3.
     // hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
     mutable std::shared_ptr<GraphReduction> reduction_with_routes_to_the_boundary_;
-    // True when the last build_reduction_from_marks of this graph removed the beaten edges. The
-    // second reduction then removes them too, so that both reductions of one level hold the same
-    // edges between kept nodes.
-    bool reduction_has_no_beaten_edge_ = false;
 
     // A reduction can have two levels (scgraph/graph_reducer.py, THE NEXT LEVEL).
     // next_level_graph_ is the graph of the next level, or null for a reduction of one level.
@@ -202,8 +198,9 @@ public:
     // the edges and the inverse edges that the graph holds, and frees the inverse edges when it
     // has read them. `routes_to_the_boundary` and `is_first_of_two_levels` are the arguments of
     // build_graph_reduction, which chooses with them whether the reduction has routes to the
-    // boundary. With `remove_beaten_edges` true, the kernel removes the beaten edges: a next level
-    // asks it. The graph does not read the reduction. GeoGraph calls this method.
+    // boundary. With `remove_beaten_edges` true, the kernel removes the beaten edges
+    // (graph_reduction.hpp, BEATEN EDGES). A next level asks it. The graph does not read the
+    // reduction. GeoGraph calls this method.
     std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
                                                                RoutesToTheBoundary routes_to_the_boundary,
                                                                bool is_first_of_two_levels,

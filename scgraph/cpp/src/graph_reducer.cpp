@@ -94,10 +94,13 @@ const GraphReduction& GraphReducer::get_or_build_reduction_with_routes_to_the_bo
         return *reduction_;
     }
     if (!reduction_with_routes_to_the_boundary_) {
+        // The second reduction removes the beaten edges when the first one removed them. A user
+        // algorithm that reads search_graph on the graph of a next level then reads the edges
+        // that the searches read.
         const CsrGraph& rows = this->graph();
         reduction_with_routes_to_the_boundary_ = build_graph_reduction(
             GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}},
-            is_reduced, RoutesToTheBoundary::STORED, false, reduction_has_no_beaten_edge_);
+            is_reduced, RoutesToTheBoundary::STORED, false, reduction_->has_removed_beaten_edges);
     }
     return *reduction_with_routes_to_the_boundary_;
 }
@@ -274,7 +277,6 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::sp
                                                                          bool is_first_of_two_levels,
                                                                          bool remove_beaten_edges) {
     this->ensure_inverse_graph();
-    reduction_has_no_beaten_edge_ = remove_beaten_edges;
     const auto view = [](const CsrGraph& rows) {
         return GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}};
     };

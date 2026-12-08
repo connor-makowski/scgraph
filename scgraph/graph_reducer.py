@@ -201,8 +201,9 @@ result is `[0, 4, 8, 12, 13, 14, 15]`.
 Why the result is right. Between two kept nodes of the first level, the graph of the
 next level gives the shortest lengths of the graph: WHY THE RESULT IS RIGHT shows it.
 The next level is a reduction of this graph, so the same reasons hold once more. The
-distances of the replaced origin and destination are the exact lengths of the routes to
-the boundary. Example: the path `[4, 13, 15]` has the length 3 + 2 = 5 in the graph of
+kernel also removes the beaten edges of the next level, and keeps every shortest length
+(`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). The distances of the replaced
+origin and destination are the exact lengths of the routes to the boundary. Example: the path `[4, 13, 15]` has the length 3 + 2 = 5 in the graph of
 the next level. With the distance 1 from node 0 to node 4, the result has the length 6,
 the shortest length from node 0 to node 15 in the grid.
 """
