@@ -161,7 +161,7 @@ void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int me
 std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std::string& reduction_rule,
                                                       std::optional<int32_t> max_node_count_of_chain) {
     const MarkNodesFunction mark_nodes =
-        find_reduction_rule(iterations, reduction_rule, max_node_count_of_chain).mark_nodes_of_the_first_level;
+        find_reduction_rule(reduction_rule).mark_nodes_of_the_first_level;
     this->ensure_inverse_graph();
     return mark_nodes(this->graph(), inverse_graph, iterations, max_node_count_of_chain);
 }
@@ -245,9 +245,6 @@ void GraphReducer::build_configured_reduction() {
 }
 
 void GraphReducer::create_reduction(const ReductionSettings& new_settings, bool lazy) {
-    // Validate arguments before changing any state on the graph.
-    find_reduction_rule(new_settings.iterations, new_settings.reduction_rule, new_settings.max_node_count_of_chain,
-                        new_settings.level_count);
     // count_threads_for_tasks throws for a wrong value of SCGRAPH_MAX_THREADS. It runs here,
     // before the graph drops its reduction, so a wrong value leaves the graph unchanged.
     count_threads_for_tasks(1);

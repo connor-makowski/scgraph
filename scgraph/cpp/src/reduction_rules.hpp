@@ -252,30 +252,16 @@ inline constexpr MarkNodesFunction mark_nodes_of_the_next_level =
                        has_no_more_extra_edges_than<256>, has_no_more_extra_edges_than<512>,
                        has_no_more_extra_edges_than<1024>, has_neighbor>;
 
-// This function returns the reduction rule that `reduction_rule` names. It throws
-// std::invalid_argument for an iterations count below -1, an unknown reduction rule, or a
-// `level_count` that is not 1 or 2. It also throws for two levels when
-// `max_node_count_of_chain` has no value (should_add_next_level gives the reason). The binding
-// checks the type and the range of `max_node_count_of_chain` (graph_bindings.cpp).
-inline const ReductionRule& find_reduction_rule(int iterations, const std::string& reduction_rule,
-                                                std::optional<int32_t> max_node_count_of_chain,
-                                                int level_count = 1) {
-    if (iterations < -1) {
-        throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
-    }
-    if (level_count != 1 && level_count != 2) {
-        throw std::invalid_argument("level_count must be 1 or 2, not " + std::to_string(level_count));
-    }
-    if (level_count == 2 && !max_node_count_of_chain) {
-        throw std::invalid_argument("max_node_count_of_chain must be an int with level_count=2, not None");
-    }
+// This function returns the reduction rule that `reduction_rule` names. The Python function
+// scgraph.graph_utils.read_reduction_settings checks the settings before a kernel reads them,
+// so an unknown name is a fault of the caller: the function throws std::invalid_argument.
+inline const ReductionRule& find_reduction_rule(const std::string& reduction_rule) {
     for (const ReductionRule& known_reduction_rule : REDUCTION_RULES) {
         if (known_reduction_rule.name == reduction_rule) {
             return known_reduction_rule;
         }
     }
-    throw std::invalid_argument("reduction_rule must be 'star_triangle', 'star_mesh' or 'pass_through', not '" +
-                                reduction_rule + "'");
+    throw std::invalid_argument("no reduction rule is named '" + reduction_rule + "'");
 }
 
 // This function tells whether a reduced graph gets a next level. `kept_node_count` is the count
@@ -287,7 +273,8 @@ inline const ReductionRule& find_reduction_rule(int iterations, const std::strin
 //   all. Every query then has its two ends in one chain of the next level, and no search reads
 //   the reduced graph of the next level. So a graph gets a next level only when it has more
 //   kept nodes than one chain can contain. Without a chain limit, one chain can always contain
-//   them all. So a reduction of two levels needs a chain limit (find_reduction_rule).
+//   them all. So a reduction of two levels needs a chain limit
+//   (scgraph.graph_utils.read_reduction_settings).
 inline bool should_add_next_level(int kept_node_count, int32_t max_node_count_of_chain) {
     return kept_node_count > max_node_count_of_chain;
 }

@@ -116,14 +116,18 @@ from operator import is_
 from typing import TYPE_CHECKING
 
 from scgraph.deprecations import warn_deprecated
-from scgraph.graph_utils import ReductionSettings
+from scgraph.graph_utils import (
+    SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON,
+    ReductionSettings,
+    read_reduction_settings,
+)
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
 from scgraph.helpers.graph_reduction import RoutesToTheBoundary
-from scgraph.helpers.reduction_rules import find_reduction_rule
 from scgraph.metrics import Metric
 from scgraph.step_logs import log_step
+from scgraph.utils import has_cpp
 
 try:
     from scgraph.cpp import (
@@ -131,13 +135,11 @@ try:
         build_graph_reduction,
         build_kept_node_graph,
         compute_weighted_sum,
-        read_routes_to_the_boundary_of_each_level,
     )
 except ImportError:
     from scgraph.helpers.graph_reduction import (
         GraphReduction,
         build_graph_reduction,
-        read_routes_to_the_boundary_of_each_level,
     )
     from scgraph.helpers.kept_node_graph import build_kept_node_graph
     from scgraph.helpers.metric_weights import compute_weighted_sum
@@ -167,7 +169,7 @@ class GeoGraphReduction:
         reduction_rule: str = "star_mesh",
         level_count: int = 1,
         max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
-        routes_to_the_boundary: str | Sequence[str] = "auto",
+        routes_to_the_boundary: str | list[str] | tuple[str, ...] = "auto",
         lazy: bool = False,
     ) -> None:
         """
@@ -203,7 +205,7 @@ class GeoGraphReduction:
             - What: The largest node count of a chain of hidden nodes, or None for no limit. `Graph.create_reduction` describes it.
             - Default: 256
         - `routes_to_the_boundary`:
-            - Type: str | Sequence[str]
+            - Type: str | list[str] | tuple[str, ...]
             - What: A search needs the routes between a reduced node and the kept nodes around its chain. With `"stored"`, the reduction stores these routes, which takes memory and build time. With `"searched"`, a search finds them again when it needs them, which takes time in each search. `"auto"` chooses for each level. Give one value, which every level follows, or a list with one value for each level, in the order of the levels: `["searched", "stored"]`. `Graph.create_reduction` says when to choose each value, with a table for two levels, and gives the rule of `"auto"`. With metrics other than `length`, the first level stores its routes with every value, and `"searched"` at the first level then gives a `UserWarning` when the reduction is built. The pure-Python build always stores them, and `"searched"` then gives a `UserWarning` at the call.
             - Default: "auto"
         - `lazy`:
@@ -221,22 +223,25 @@ class GeoGraphReduction:
         - `ValueError`: An argument is invalid (see `Graph.create_reduction`), or a length is negative when other metrics exist (when `lazy=False`)
         - `NegativeCycleError`: A search of the reduction met a cycle of negative length (when `lazy=False`)
         """
-        # Validate arguments before changing any state on the geograph.
-        if not isinstance(lazy, bool):
-            raise TypeError("lazy must be a bool.")
-        find_reduction_rule(
-            iterations, reduction_rule, max_node_count_of_chain, level_count
+        # Check the arguments before any change of the geograph.
+        new_settings = read_reduction_settings(
+            iterations,
+            reduction_rule,
+            level_count,
+            max_node_count_of_chain,
+            routes_to_the_boundary,
+            lazy,
         )
-        routes_to_the_boundary_of_each_level = (
-            read_routes_to_the_boundary_of_each_level(
-                routes_to_the_boundary, level_count
+        # The pure-Python kernel stores the routes to the boundary of every
+        # level. The C++ kernel stores them on a first level for several
+        # metrics, because a search in a chain reads one metric.
+        routes = new_settings.routes_to_the_boundary_of_each_level
+        if not has_cpp() and RoutesToTheBoundary.SEARCHED in routes:
+            warnings.warn(
+                SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON, stacklevel=2
             )
-        )
-        # A reduction for several metrics stores the routes to the boundary of
-        # its first level, because a search in a chain reads one metric.
-        if (
-            routes_to_the_boundary_of_each_level[0]
-            == RoutesToTheBoundary.SEARCHED
+        elif (
+            routes[0] == RoutesToTheBoundary.SEARCHED
             and self._list_reduction_metrics()
         ):
             warnings.warn(
@@ -245,18 +250,9 @@ class GeoGraphReduction:
                 " 'searched' changes nothing there.",
                 stacklevel=2,
             )
-        if iterations == 0:
+        if new_settings.iterations == 0:
             self.remove_reduction()
             return
-        new_settings = ReductionSettings(
-            iterations=iterations,
-            reduction_rule=reduction_rule,
-            level_count=level_count,
-            max_node_count_of_chain=max_node_count_of_chain,
-            routes_to_the_boundary_of_each_level=tuple(
-                routes_to_the_boundary_of_each_level
-            ),
-        )
         # GeoGraph owns the reduction policy of `graph_object`.
         self.graph_object._clear_reduction_settings()
         if (

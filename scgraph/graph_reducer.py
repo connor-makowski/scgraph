@@ -211,7 +211,8 @@ the shortest length from node 0 to node 15 in the grid.
 
 import gc
 import inspect
-from collections.abc import Callable, Sequence
+import warnings
+from collections.abc import Callable
 from functools import wraps
 from heapq import heappop, heappush
 from itertools import islice
@@ -221,17 +222,19 @@ from typing import TYPE_CHECKING
 from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
 from scgraph.graph_utils import (
+    SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON,
     ReductionSettings,
     check_node_input,
     normalize_node_input,
+    read_reduction_settings,
     _last_search_in_thread,
 )
 from scgraph.helpers.graph_reduction import (
     GraphReduction,
+    RoutesToTheBoundary,
     build_graph_reduction_from_rows,
     find_reduced_edge,
     list_hidden_nodes,
-    read_routes_to_the_boundary_of_each_level,
 )
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
@@ -239,7 +242,7 @@ from scgraph.helpers.node_counts_of_chains import (
 from scgraph.helpers.node_marking import mark_reduced_nodes
 from scgraph.helpers.reduction_rules import (
     NEXT_LEVEL_TESTS,
-    find_reduction_rule,
+    REDUCTION_RULES,
     should_add_next_level,
 )
 
@@ -557,7 +560,7 @@ class GraphReducer:
         reduction_rule: str = "star_mesh",
         level_count: int = 1,
         max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
-        routes_to_the_boundary: str | Sequence[str] = "auto",
+        routes_to_the_boundary: str | list[str] | tuple[str, ...] = "auto",
         lazy: bool = False,
     ) -> None:
         """
@@ -605,7 +608,7 @@ class GraphReducer:
             - What: The largest node count of a chain, a group of hidden nodes joined by edges. Each reduction rule keeps a node that would make a longer chain. A larger limit hides more nodes, so each search visits fewer nodes. It also makes `create_reduction()` take more time, because `create_reduction()` searches each chain once from each of its boundary nodes. `None` sets no limit. Two levels need a limit.
             - Default: 256
         - `routes_to_the_boundary`:
-            - Type: str | Sequence[str]
+            - Type: str | list[str] | tuple[str, ...]
             - What: A search visits kept nodes only. So it needs the routes between a reduced node and the kept nodes around its chain: at a reduced origin, at a reduced destination, and for the reduced nodes of each contracted edge of its path. These routes are the routes to the boundary. The reduction either stores them, or a search finds them again when it needs them. A stored route takes memory and build time. A searched route takes time in each search. Give one value, which every level follows, or a list with one value for each level, in the order of the levels: `["searched", "stored"]` searches the routes of the first level and stores the routes of the next level.
               - `"stored"`: The reduction stores the routes of every reduced node, and a search reads them. These routes are most of the edges of a reduction. Choose it when the time of a search matters more than the memory.
               - `"searched"`: The reduction stores no such route. A search runs one small search inside a chain each time it needs one. With one level, the reduction then uses 2 to 10 times less memory, and its build takes 2 to 5 times less time. A search takes up to 10 % more time on a level that keeps 500 nodes or more for each node of its largest chain, and up to six times longer on a level that keeps about as many nodes as its largest chain. Choose it when the memory matters more than the time of a search.
@@ -638,29 +641,25 @@ class GraphReducer:
         - `ValueError`: `iterations` is below -1, `reduction_rule` is not one of the reduction rules, `level_count` is not 1 or 2, `max_node_count_of_chain` is below 1, or it is None with two levels, `routes_to_the_boundary` has a value that is not one of the three, or a count of values that is not `level_count`. A weight is negative with `"searched"` (when `lazy=False`). With the C++ extension, `SCGRAPH_MAX_THREADS` is not a whole number of 1 or more
         - `NegativeCycleError`: A search of `create_reduction()` met a cycle of negative length (when `lazy=False`)
         """
-        # Validate arguments before changing any state on the graph.
-        if not isinstance(lazy, bool):
-            raise TypeError("lazy must be a bool.")
-        find_reduction_rule(
-            iterations, reduction_rule, max_node_count_of_chain, level_count
+        # Check the arguments before any change of the graph.
+        new_settings = read_reduction_settings(
+            iterations,
+            reduction_rule,
+            level_count,
+            max_node_count_of_chain,
+            routes_to_the_boundary,
+            lazy,
         )
-        routes_to_the_boundary_of_each_level = (
-            read_routes_to_the_boundary_of_each_level(
-                routes_to_the_boundary, level_count
+        if (
+            RoutesToTheBoundary.SEARCHED
+            in new_settings.routes_to_the_boundary_of_each_level
+        ):
+            warnings.warn(
+                SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON, stacklevel=2
             )
-        )
-        if iterations == 0:
+        if new_settings.iterations == 0:
             self.remove_reduction()
             return
-        new_settings = ReductionSettings(
-            iterations=iterations,
-            reduction_rule=reduction_rule,
-            level_count=level_count,
-            max_node_count_of_chain=max_node_count_of_chain,
-            routes_to_the_boundary_of_each_level=tuple(
-                routes_to_the_boundary_of_each_level
-            ),
-        )
         if self._reduction_settings != new_settings:
             self._reduction_settings = new_settings
             self.reset_cache()
@@ -869,7 +868,6 @@ class GraphReducer:
             [row.items() for row in self._inverse_graph],
             node_is_reduced,
             1,
-            routes_to_the_boundary,
         )
 
     @_without_gc
@@ -882,12 +880,10 @@ class GraphReducer:
         """
         Return the marks of the reduction rule `reduction_rule`, one byte for
         each node: 1 for a node to reduce. The graph builds no reduction:
-        `GeoGraph` builds one from the marks. The arguments are those of
-        `reduce()`, and raise the same errors.
+        `GeoGraph` builds one from the marks. The arguments are settings of
+        `create_reduction()` that `read_reduction_settings` accepted.
         """
-        rule = find_reduction_rule(
-            iterations, reduction_rule, max_node_count_of_chain
-        )
+        rule = REDUCTION_RULES[reduction_rule]
         self._ensure_inverse_graph()
         return bytes(
             mark_reduced_nodes(

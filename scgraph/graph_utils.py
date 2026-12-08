@@ -6,6 +6,9 @@ trees. `GraphModifiers` adds and removes nodes and edges (`add_node`, `add_edge`
 `remove_node`, `remove_edge`). `normalize_node_input` turns an origin or a destination
 into a dict of node ids and distances. `check_node_id`, `check_number` and
 `check_node_input` check a node id, a number and an origin or a destination.
+`read_reduction_settings` checks the arguments of `create_reduction()` for both
+builds, and `check_loader_arguments` checks the two arguments of a loader that
+the reduction reads.
 """
 
 import threading
@@ -20,6 +23,7 @@ import operator
 from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NegativeCycleError
 from scgraph.helpers.graph_reduction import RoutesToTheBoundary
+from scgraph.helpers.reduction_rules import REDUCTION_RULES
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
@@ -66,6 +70,188 @@ class TNRHierarchySettings:
     num_transit_nodes: int = 100
     settled_limit: int = 50
     heuristic_fn: Callable | None = None
+
+
+# The warning of the pure-Python build for the value "searched". The pure-Python
+# `Graph` and `GeoGraph` give it at the call of `create_reduction()`.
+SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON = (
+    "The pure-Python build stores the routes to the boundary of every level."
+    " The value 'searched' of routes_to_the_boundary changes nothing. Pass"
+    " 'auto' or 'stored'."
+)
+
+
+def _join_choices(choices: Iterable[object]) -> str:
+    # The values that an argument accepts, for a message: 'a', 'b' or 'c'
+    texts = [repr(str(choice)) for choice in choices]
+    return ", ".join(texts[:-1]) + " or " + texts[-1]
+
+
+def _read_count(value: object, name: str, accepted: str = "an int") -> int:
+    # A count accepts an integer of any type with `__index__`, such as a numpy
+    # integer. A bool is an int in Python, but it is not a count.
+    if isinstance(value, bool):
+        raise TypeError(
+            f"{name} must be {accepted}, not {value!r}. A bool is not a count."
+        )
+    try:
+        return operator.index(value)
+    except TypeError:
+        raise TypeError(f"{name} must be {accepted}, not {value!r}") from None
+
+
+def read_iterations(iterations: object, name: str = "iterations") -> int:
+    """
+    Check a count of passes of a reduction rule, and return it as an int.
+
+    Args:
+        iterations: -1 for passes until a pass marks no node, 0 for no
+            reduction, or a count of passes.
+        name: The name of the argument in the call of the user. A loader names
+            it `reduce_iterations`.
+
+    Returns:
+        The count, as an int.
+
+    Raises:
+        TypeError: The count is not an integer, or it is a bool.
+        ValueError: The count is below -1.
+    """
+    iterations = _read_count(iterations, name)
+    if iterations < -1:
+        raise ValueError(f"{name} must be -1 or more, not {iterations}")
+    return iterations
+
+
+def _read_routes_to_the_boundary(
+    routes_to_the_boundary: object, level_count: int
+) -> tuple[RoutesToTheBoundary, ...]:
+    # One value for each level, from one value or from a list or a tuple of
+    # values. The messages name the values of `RoutesToTheBoundary`.
+    is_one_value = isinstance(routes_to_the_boundary, str)
+    values = (
+        [routes_to_the_boundary] * level_count
+        if is_one_value
+        else routes_to_the_boundary
+    )
+    if not isinstance(values, (list, tuple)) or not all(
+        isinstance(value, str) for value in values
+    ):
+        raise TypeError(
+            "routes_to_the_boundary must be a str, or a list or a tuple of"
+            f" str, not {routes_to_the_boundary!r}"
+        )
+    if len(values) != level_count:
+        raise ValueError(
+            f"routes_to_the_boundary has {len(values)} values, and level_count"
+            f" is {level_count}. Give one value for every level, or one value"
+            " for each level: create_reduction(level_count=2,"
+            " routes_to_the_boundary=['searched', 'stored'])"
+        )
+    choices = _join_choices(RoutesToTheBoundary)
+    for level, value in zip(("first", "next"), values):
+        if value not in list(RoutesToTheBoundary):
+            raise ValueError(
+                f"routes_to_the_boundary must be {choices}, not {value!r}"
+                if is_one_value
+                else f"routes_to_the_boundary must be {choices} for each"
+                f" level, not {value!r} for the {level} level"
+            )
+    return tuple(RoutesToTheBoundary(value) for value in values)
+
+
+def read_reduction_settings(
+    iterations: object,
+    reduction_rule: object,
+    level_count: object,
+    max_node_count_of_chain: object,
+    routes_to_the_boundary: object,
+    lazy: object,
+) -> ReductionSettings:
+    """
+    Check the arguments of `create_reduction()`, and return its settings.
+
+    The pure-Python `Graph`, `GeoGraph` and the C++ binding of `Graph` call this
+    function. So both builds raise the same errors, with the same messages.
+    A message names the argument, the value received and the values accepted.
+    `Graph.create_reduction` describes each argument.
+
+    Args:
+        iterations: The argument `iterations`.
+        reduction_rule: The argument `reduction_rule`.
+        level_count: The argument `level_count`.
+        max_node_count_of_chain: The argument `max_node_count_of_chain`.
+        routes_to_the_boundary: The argument `routes_to_the_boundary`.
+        lazy: The argument `lazy`. It is checked, and it is not a setting.
+
+    Returns:
+        The settings, with the integers as `int` and one value of
+        `routes_to_the_boundary` for each level.
+
+    Raises:
+        TypeError: An argument has the wrong type.
+        ValueError: An argument has a value that it does not accept.
+    """
+    iterations = read_iterations(iterations)
+    if not isinstance(reduction_rule, str):
+        raise TypeError(f"reduction_rule must be a str, not {reduction_rule!r}")
+    if reduction_rule not in REDUCTION_RULES:
+        raise ValueError(
+            f"reduction_rule must be {_join_choices(REDUCTION_RULES)}, not"
+            f" {reduction_rule!r}"
+        )
+    level_count = _read_count(level_count, "level_count")
+    if level_count not in (1, 2):
+        raise ValueError(f"level_count must be 1 or 2, not {level_count}")
+    if max_node_count_of_chain is not None:
+        max_node_count_of_chain = _read_count(
+            max_node_count_of_chain, "max_node_count_of_chain", "an int or None"
+        )
+        if max_node_count_of_chain < 1:
+            raise ValueError(
+                "max_node_count_of_chain must be 1 or more, not"
+                f" {max_node_count_of_chain}"
+            )
+    elif level_count == 2:
+        # Without a chain limit, one chain can contain every kept node, and
+        # no search would read the reduced graph of the next level
+        # (`should_add_next_level` in `scgraph/helpers/reduction_rules.py`).
+        raise ValueError(
+            "max_node_count_of_chain must be an int with level_count=2, not"
+            " None"
+        )
+    routes_to_the_boundary_of_each_level = _read_routes_to_the_boundary(
+        routes_to_the_boundary, level_count
+    )
+    if not isinstance(lazy, bool):
+        raise TypeError(f"lazy must be a bool, not {lazy!r}")
+    return ReductionSettings(
+        iterations=iterations,
+        reduction_rule=reduction_rule,
+        level_count=level_count,
+        max_node_count_of_chain=max_node_count_of_chain,
+        routes_to_the_boundary_of_each_level=routes_to_the_boundary_of_each_level,
+    )
+
+
+def check_loader_arguments(reduce_iterations: object, lazy: object) -> None:
+    """
+    Check the arguments `reduce_iterations` and `lazy` of a loader. A loader
+    calls this function before it reads a file.
+
+    Args:
+        reduce_iterations: The argument `iterations` of the reduction that the
+            loader records.
+        lazy: True for a geograph that loads its network at its first use.
+
+    Raises:
+        TypeError: `reduce_iterations` is not an integer, or `lazy` is not a
+            bool.
+        ValueError: `reduce_iterations` is below -1.
+    """
+    read_iterations(reduce_iterations, "reduce_iterations")
+    if not isinstance(lazy, bool):
+        raise TypeError(f"lazy must be a bool, not {lazy!r}")
 
 
 def parse_target_names(

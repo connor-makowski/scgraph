@@ -8,6 +8,7 @@ GeoJSON, graphjson, `.scgraph` files, OpenStreetMap files and OSMnx graphs.
 from scgraph.utils import check_is_not_string, get_line_path
 from scgraph.deprecations import warn_deprecated_parameter
 from scgraph.step_logs import log_step
+from scgraph.graph_utils import check_loader_arguments
 from scgraph.helpers.geojson import parse_geojson, simplify_geojson
 from scgraph.helpers.polylines import build_graph_from_polylines
 from scgraph.helpers.hilbert import get_hilbert_order
@@ -492,6 +493,7 @@ class GeoGraphIO:
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         warn_deprecated_parameter("silent", silent)
+        check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_geojson(
@@ -676,6 +678,7 @@ class GeoGraphIO:
             class_names, edge_mode = resolve_classes(classes)
             if classes is not None:
                 classes = class_names
+        check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osm(
@@ -831,6 +834,7 @@ class GeoGraphIO:
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
+        check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_graphjson(
@@ -943,6 +947,7 @@ class GeoGraphIO:
         check_is_not_string(node_modes, "node_modes")
         if not isinstance(load_elevation_metrics, bool):
             raise TypeError("load_elevation_metrics must be a bool.")
+        check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_scgraph(
@@ -1149,6 +1154,7 @@ class GeoGraphIO:
             raise ValueError(
                 f"weight_key must be 'length' or 'travel_time': got {weight_key!r}"
             )
+        check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osmnx_graph(

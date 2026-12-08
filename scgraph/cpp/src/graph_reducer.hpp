@@ -201,8 +201,8 @@ public:
                                                                bool is_first_of_two_levels);
 
     // Configures a reduction and builds it now unless `lazy` is true. Saved settings survive
-    // edits and reset_cache() until remove_reduction() is called. Throws std::invalid_argument
-    // for a wrong setting, before any change of the graph.
+    // edits and reset_cache() until remove_reduction() is called. The binding checks the settings
+    // (read_reduction_settings in graph_bindings.cpp).
     void create_reduction(const ReductionSettings& new_settings = {}, bool lazy = false);
 
     // Disables the reduction and clears any built reduction and dependent caches.
