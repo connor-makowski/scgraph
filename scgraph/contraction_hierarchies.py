@@ -33,10 +33,11 @@ Order. A priority queue holds the nodes that are not contracted. The first key o
 is its number of edges in and out. The node at the head of the queue gets a new value,
 `heuristic_fn(self, node)`, unless its value is up to date. If this value is above the
 next key in the queue, the node goes back with this value. Otherwise, the node is
-contracted and gets the next rank. A contraction marks the neighbours of the node for a
-new value. By default, `default_heuristic` gives the number of shortcuts needed, minus
-the number of edges in and out of the node, plus the number of its edges to or from
-contracted nodes.
+contracted and gets the next rank. A contraction removes the node from the rows of its
+neighbors, and marks them for a new value. By default, `default_heuristic` gives
+-(edges in + edges out) to a node that needs no shortcut, and otherwise
+2 x shortcuts needed - edges in - edges out, plus half the count of its contracted
+neighbors and half its depth. Its docstring defines these terms, with an example.
 
 Witness search. For a node v and a route u, v, w, a witness is another route from u to w
 that is not longer. An edge from u to w that is not longer is a witness. Otherwise a
@@ -61,8 +62,8 @@ replaces each shortcut from u to w by the edges from u to v and from v to w, wit
 `shortcuts[(u, w)]`, and repeats this on the two edges.
 
 Example: every node starts with the key 4, and node 0 comes first by its id. Its value
-is 2 shortcuts - 2 edges in - 2 edges out = -2. This value is not above the next key, 4,
-so node 0 gets rank 0. The witness search from node 1 looks no further than 5, and the
+is 2 x 2 shortcuts - 2 edges in - 2 edges out = 0. This value is not above the next key,
+4, so node 0 gets rank 0. The witness search from node 1 looks no further than 5, and the
 route 1, 2, 3 has the length 13, so the shortcut from 1 to 3 is added. Node 1 then gets
 the value -4 and rank 1, node 2 rank 2, and node 3 rank 3. From 1 to 3, the forward
 search follows the shortcut to node 3, at 5. The path `[1, 3]` unpacks to `[1, 0, 3]`.
@@ -255,8 +256,37 @@ class CHGraphPreprocessing:
         """
         Function:
 
-        - Calculate the default contraction heuristic for a node
-        - Uses edge difference plus the number of already-contracted neighbors
+        - Give the importance of a node: the preprocessing contracts the node
+          of lowest importance first. A good order keeps few shortcuts, so the
+          preprocessing and the queries read few edges.
+        - A shortcut is the edge that the contraction of a node v adds from a
+          neighbor u to a neighbor w, with the length of the route u, v, w,
+          when no other route from u to w is as short.
+        - The count of contracted neighbors of a node is the number of its
+          edges, in and out, to nodes that were contracted before it.
+        - The depth of a node is 0 at the start. When the preprocessing
+          contracts a node of depth d, each neighbor with an edge to it gets
+          a depth of d + 1 or more.
+        - A node that needs no shortcut gets the importance -(in + out), with
+          in and out its edges from and to the nodes that are not contracted.
+          Its contraction only removes edges, so it goes first, and a node
+          with more edges goes before a node with fewer.
+        - Another node gets 2 x shortcuts - in - out + 0.5 x contracted
+          neighbors + 0.5 x depth. The first three terms count the edges
+          that the contraction adds, with weight 2, minus the edges that it
+          removes. The count of contracted neighbors makes a node wait when
+          the nodes around it are contracted, so the contractions spread over
+          the whole graph. The depth makes a node wait when it is above many
+          levels of contracted nodes, so an upward search climbs fewer levels.
+        - Example: node 1 joins nodes 0, 2 and 3, with edges of weight 1 both
+          ways. At the start, node 1 needs 6 shortcuts, one for each ordered
+          pair of the other nodes: 2 x 6 - 3 - 3 = 6. Node 0 needs none:
+          -(1 + 1) = -2, and so do nodes 2 and 3. The preprocessing contracts
+          node 0 first. Node 1 then has 2 contracted neighbors (the edges 0 -> 1 and
+          1 -> 0), a depth of 1, and needs 2 shortcuts (2 -> 3 and 3 -> 2):
+          2 x 2 - 2 - 2 + 0.5 x 2 + 0.5 x 1 = 1.5. Nodes 2 and 3 go next, at
+          -2. Node 1 is last: it has no edge left, its importance is 0, and
+          the hierarchy has no shortcut.
 
         Required Arguments:
 
@@ -266,11 +296,10 @@ class CHGraphPreprocessing:
 
         Returns:
 
-        - The heuristic value for the node as an int or float
+        - The importance of the node, as an int or a float
         """
         contracting_graph = self.contracting_graph
         contracting_inverse_graph = self.contracting_inverse_graph
-        contracted = self.contracted
 
         shortcuts_needed, found_shortcuts = self._count_shortcuts(node_id)
         if hasattr(self, "_shortcuts_cache_table") and 0 <= node_id < len(
@@ -278,20 +307,19 @@ class CHGraphPreprocessing:
         ):
             self._shortcuts_cache_table[node_id] = found_shortcuts
 
+        # The rows hold only the nodes that are not contracted: the contraction
+        # of a node removes it from the rows of its neighbors.
         in_edges = len(contracting_inverse_graph[node_id])
         out_edges = len(contracting_graph[node_id])
-        edge_diff = shortcuts_needed - in_edges - out_edges
-
-        # Count neighbors that are already contracted
-        contracted_neighbors = 0
-        for neighbor in contracting_graph[node_id]:
-            if contracted[neighbor]:
-                contracted_neighbors += 1
-        for neighbor in contracting_inverse_graph[node_id]:
-            if contracted[neighbor]:
-                contracted_neighbors += 1
-
-        return edge_diff + contracted_neighbors
+        if shortcuts_needed == 0:
+            return -(in_edges + out_edges)
+        return (
+            2 * shortcuts_needed
+            - in_edges
+            - out_edges
+            + 0.5 * self._contracted_neighbor_count_of_each_node[node_id]
+            + 0.5 * self._hierarchy_depth_of_each_node[node_id]
+        )
 
     def _count_shortcuts(
         self, node_id: int
@@ -494,6 +522,8 @@ class CHGraphPreprocessing:
         self._witness_distances = [float("inf")] * self.nodes_count
         self._witness_resolved = [False] * self.nodes_count
         self._witness_visited = []
+        self._contracted_neighbor_count_of_each_node = [0] * self.nodes_count
+        self._hierarchy_depth_of_each_node = [0] * self.nodes_count
 
         if heuristic_fn is None:
 
@@ -507,6 +537,10 @@ class CHGraphPreprocessing:
         shortcuts = self.shortcuts
 
         up_to_date = [False] * self.nodes_count
+        contracted_neighbor_count_of_each_node = (
+            self._contracted_neighbor_count_of_each_node
+        )
+        hierarchy_depth_of_each_node = self._hierarchy_depth_of_each_node
 
         open_leaves = []
         for node_id in range(self.nodes_count):
@@ -565,19 +599,28 @@ class CHGraphPreprocessing:
                     ] = distance
                     shortcuts[(origin_id, destination_id)] = via_node_id
 
-            # Mark remaining neighbors as dirty
-            for neighbor_id in contracting_graph[node_id]:
-                if (
-                    neighbor_id < self.nodes_count
-                    and not contracted[neighbor_id]
-                ):
-                    up_to_date[neighbor_id] = False
-            for neighbor_id in contracting_inverse_graph[node_id]:
-                if (
-                    neighbor_id < self.nodes_count
-                    and not contracted[neighbor_id]
-                ):
-                    up_to_date[neighbor_id] = False
+            # Remove node_id from the rows of its neighbors, and mark them for a
+            # new value. The rows of node_id stay: they become its upward edges. A
+            # neighbor counts node_id only when one of its rows held it. On a
+            # reduced graph, a reduced node lists boundary nodes whose rows do not
+            # list it, and these boundary nodes do not count it.
+            depth_above_node = hierarchy_depth_of_each_node[node_id] + 1
+            for rows, neighbor_rows in (
+                (contracting_graph, contracting_inverse_graph),
+                (contracting_inverse_graph, contracting_graph),
+            ):
+                for neighbor_id in rows[node_id]:
+                    if (
+                        neighbor_rows[neighbor_id].pop(node_id, None)
+                        is not None
+                    ):
+                        contracted_neighbor_count_of_each_node[neighbor_id] += 1
+                        hierarchy_depth_of_each_node[neighbor_id] = max(
+                            hierarchy_depth_of_each_node[neighbor_id],
+                            depth_above_node,
+                        )
+                    if not contracted[neighbor_id]:
+                        up_to_date[neighbor_id] = False
 
         # Build final forward and backward graphs
         for origin_id in range(self.nodes_count):

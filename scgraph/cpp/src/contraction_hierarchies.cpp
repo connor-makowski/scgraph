@@ -208,23 +208,22 @@ double CHGraph::default_heuristic(int node_id) const {
         shortcuts_cache_table[node_id] = std::move(found_shortcuts);
     }
 
-    int in_edges = contracting_inverse_graph[node_id].size();
-    int out_edges = contracting_graph[node_id].size();
-    int edge_diff = shortcuts_needed - in_edges - out_edges;
-
-    int contracted_neighbors = 0;
-    for (const auto& [neighbor, _] : contracting_graph[node_id]) {
-        if (contracted[neighbor]) contracted_neighbors++;
+    // The importance of the node: contraction_hierarchies.py explains each term, with an
+    // example, in CHGraphPreprocessing.default_heuristic. The rows hold only the nodes that
+    // are not contracted: the contraction of a node removes it from the rows of its neighbors.
+    const int in_edges = contracting_inverse_graph[node_id].size();
+    const int out_edges = contracting_graph[node_id].size();
+    if (shortcuts_needed == 0) {
+        return -static_cast<double>(in_edges + out_edges);
     }
-    for (const auto& [neighbor, _] : contracting_inverse_graph[node_id]) {
-        if (contracted[neighbor]) contracted_neighbors++;
-    }
-
-    return static_cast<double>(edge_diff + contracted_neighbors);
+    return 2.0 * shortcuts_needed - in_edges - out_edges + 0.5 * contracted_neighbor_count_of_each_node[node_id] +
+           0.5 * hierarchy_depth_of_each_node[node_id];
 }
 
 void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     shortcuts_cache_table.assign(nodes_count, std::nullopt);
+    contracted_neighbor_count_of_each_node.assign(nodes_count, 0);
+    hierarchy_depth_of_each_node.assign(nodes_count, 0);
 
     if (!heuristic_fn) {
         heuristic_fn = [](CHGraph* g, int node_id) { return g->default_heuristic(node_id); };
@@ -253,7 +252,7 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
             current_heuristic = heuristic_fn(this, node_id);
             up_to_date[node_id] = true;
             evaluated_now = true;
-            if (!open_leaves.empty() && current_heuristic > open_leaves.top().first + 1e-9) {
+            if (!open_leaves.empty() && current_heuristic > open_leaves.top().first) {
                 open_leaves.push({current_heuristic, node_id});
                 continue;
             }
@@ -281,16 +280,26 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
             }
         }
 
-        // Mark remaining neighbors as dirty
-        for (const auto& [neighbor_id, _] : contracting_graph[node_id]) {
-            if (neighbor_id < nodes_count && !contracted[neighbor_id]) {
+        // Remove node_id from the rows of its neighbors, and mark them for a new value. The
+        // rows of node_id stay: they become its upward edges. A neighbor counts node_id only
+        // when one of its rows held it. On a reduced graph, a reduced node lists boundary nodes
+        // whose rows do not list it, and these boundary nodes do not count it.
+        const int depth_above_node = hierarchy_depth_of_each_node[node_id] + 1;
+        auto remove_from_neighbor = [&](std::unordered_map<int, double>& neighbor_row, int neighbor_id) {
+            if (neighbor_row.erase(node_id) > 0) {
+                contracted_neighbor_count_of_each_node[neighbor_id]++;
+                hierarchy_depth_of_each_node[neighbor_id] =
+                    std::max(hierarchy_depth_of_each_node[neighbor_id], depth_above_node);
+            }
+            if (!contracted[neighbor_id]) {
                 up_to_date[neighbor_id] = false;
             }
+        };
+        for (const auto& [neighbor_id, _] : contracting_graph[node_id]) {
+            remove_from_neighbor(contracting_inverse_graph[neighbor_id], neighbor_id);
         }
         for (const auto& [neighbor_id, _] : contracting_inverse_graph[node_id]) {
-            if (neighbor_id < nodes_count && !contracted[neighbor_id]) {
-                up_to_date[neighbor_id] = false;
-            }
+            remove_from_neighbor(contracting_graph[neighbor_id], neighbor_id);
         }
     }
 
@@ -326,6 +335,8 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     witness_target_ids = {};
     witness_resolved = {};
     shortcuts_cache_table = {};
+    contracted_neighbor_count_of_each_node = {};
+    hierarchy_depth_of_each_node = {};
 }
 
 GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
