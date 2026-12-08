@@ -147,7 +147,8 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
     // 2. The arrays of the query: each row of the graph of the kept nodes, then the edges that
     // the query adds to it, in the order in which they were added, then the rows of the added
     // nodes. With no reduced end, the query reads the arrays of the graph of the kept nodes. An
-    // added node can have no edge, so the test reads the added nodes, not the added edges.
+    // added node can have no edge in the query. So has_reduced_end reads the added nodes, not
+    // the added edges.
     const bool has_reduced_end = !added_node_ids.empty();
     const int32_t query_node_count = graph_node_count + static_cast<int32_t>(added_node_ids.size());
     std::vector<int32_t> added_edge_counts(query_node_count + 1, 0), added_edge_ids(added_edges.size());

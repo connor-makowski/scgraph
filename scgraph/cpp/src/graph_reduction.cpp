@@ -714,10 +714,12 @@ void write_edges_between_kept_nodes(
     const int32_t node_count = static_cast<int32_t>(node_is_reduced.size());
     const size_t metric_count = edges.weights_of_metrics.size();
     const std::span<const double> weights = edges.weights_of_metrics[0];
-    // should_copy_edge is true for an edge of the graph between two kept nodes that is open and
-    // is not a loop. With one metric, an edge of infinite weight is closed. With several
-    // metrics, such an edge can be open in another metric, so the row keeps it, as the form with
-    // routes to the boundary does. No search follows an edge from a node to itself.
+    // should_copy_edge is true for an edge of the graph between two different kept nodes. An edge
+    // of infinite weight is closed, and no search follows it. With one metric, the row drops a
+    // closed edge. With several metrics, an edge of infinite weight in the first metric can have
+    // a finite weight in another metric. So the row keeps it. A reduction that stores its routes
+    // to the boundary keeps it too. The row drops an edge from a node to itself, because no
+    // search follows it.
     const auto should_copy_edge = [&](int32_t node_id, int32_t edge_id) {
         const int32_t destination_node_id = edges.edge_destination_node_ids[edge_id];
         return !node_is_reduced[destination_node_id] && destination_node_id != node_id &&

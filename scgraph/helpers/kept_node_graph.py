@@ -132,10 +132,12 @@ def find_pareto_paths_on_reduction(
 
     # 1. The node of each end, and the edges that the reduced ends add. The
     # query adds its added nodes after the graph of the kept nodes.
-    # added_node_ids[k] is the node id of the added node graph_node_count + k.
-    # The added edges of a node are tuples (destination, edge of the reduction,
-    # whether it is an edge of reduced_inverse_graph), in the order in which
-    # they were added.
+    # graph_node_count is the count of kept nodes. The added node k has the id
+    # graph_node_count + k in the query, and added_node_ids[k] is its node id.
+    # added_edges_by_node gives the added edges of each node, in the order in
+    # which they were added. Each added edge is a tuple of three values: its
+    # destination, its edge of the reduction, and whether this edge is in
+    # reduced_inverse_graph.
     added_node_ids = []
     added_edges_by_node = {}
 
@@ -195,8 +197,8 @@ def find_pareto_paths_on_reduction(
     # 2. The arrays of the query: each row of the graph of the kept nodes, then
     # the edges that the query adds to it, then the rows of the added nodes.
     # With no reduced end, the query reads the arrays of the graph of the kept
-    # nodes. An added node can have no edge, so the test reads the added nodes,
-    # not the added edges.
+    # nodes. An added node can have no edge in the query. So the test of a
+    # reduced end reads added_node_ids, not the added edges.
     graph_weights = [
         array("d", map(weights.__getitem__, graph_reduction_edge_ids))
         for weights in weights_of_metrics

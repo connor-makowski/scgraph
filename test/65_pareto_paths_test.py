@@ -523,10 +523,11 @@ def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
             for weights in weights_of_metrics
         ]
 
-    # Without routes to the boundary, the query adds the chain of each end,
-    # and a search in its chain gives the hidden nodes of each contracted edge
-    # of a path. Two routes whose weights differ in their last bit can then
-    # give another path, so this form is compared by its totals.
+    # Without routes to the boundary, the query adds the chain of each end. A
+    # search in this chain gives the hidden nodes of each contracted edge of a
+    # path. The weights of two routes can differ only by the rounding of their
+    # sums. The search can then give another path. So the test compares the
+    # paths of "searched" by their totals.
     assert len(python_paths) > 2
     assert find_paths(cpp, cpp) == python_paths
     assert find_totals(find_paths(cpp, cpp, "searched")) == pytest.approx(
