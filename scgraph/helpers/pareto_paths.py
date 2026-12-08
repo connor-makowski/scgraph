@@ -2,7 +2,8 @@
 Pure-Python version of the C++ kernel `find_pareto_paths`: every Pareto path between
 two sets of nodes, for several metrics. This module is internal.
 `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm, its data and its steps,
-with an example. It defines the words label, total, key and first key. Read it first.
+with an example. It defines the words label, total, key, first key and queue. Read it
+first.
 
 Both versions take the labels from the queue in the same order, visit the edges of a
 node in the same order and add the weights in the same order. So they return the same
@@ -10,9 +11,10 @@ paths, in the same order.
 
 This version differs in two ways:
 
-- The entry of a label in the queue holds all its keys, its label id and its totals,
-  because a Python tuple is already one object. The C++ queue holds only the first key
-  and the label id of each label. The C++ version stores the totals in the label arrays.
+- The entry of a label in the queue holds all its keys, its label id and its totals.
+  This entry is a Python tuple, and a Python tuple is already one object. The C++
+  queue holds only the first key and the label id of each label. The C++ version
+  stores the totals in the label arrays.
 - With two metrics, the C++ version keeps one second total for each node. This version
   keeps the list of the second totals of each node, and reads its last item.
 """

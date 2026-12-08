@@ -991,6 +991,7 @@ class GeoGraphRouting:
             - Each query point snaps to its closest node. When the straight line between the two points is not longer than the line from a point to its node, the result is this straight line alone, as in `get_shortest_path`
             - The search keeps several paths at each node, so it takes longer than `get_shortest_path` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the path. `max_paths` and `dominance_tolerance` bound a large front. `max_search_labels` bounds the memory of the search
             - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes.
+              A label is a path from the origin to one node that the search keeps.
               The count of labels grows with the length of the path.
               When the search reaches `max_search_labels`, it returns the Pareto paths that it found so far, and warns.
               A loaded network is already reduced, because its loader reduces it.
