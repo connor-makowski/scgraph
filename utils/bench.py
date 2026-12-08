@@ -921,8 +921,9 @@ def build_scale_free(node_count):
     many nodes of low degree."""
     rng = random.Random(4)
     graph = [{} for _ in range(node_count)]
-    # Each node appears in `ends` once for each of its edges, so a new node
-    # joins a node with a probability that grows with the degree of that node.
+    # The list `ends` holds each node once for each of its edges. A new node
+    # takes its neighbors at random from `ends`. So a node with more edges has
+    # a higher chance to become a neighbor of the new node.
     ends = []
     for u in range(4):
         for v in range(u + 1, 4):
@@ -978,9 +979,10 @@ REDUCTIONS = [ONE_LEVEL, TWO_LEVELS]
 CH_PREP = "CH Prep"
 SEARCH_COUNT = 200
 SEARCHES = f"{SEARCH_COUNT} Dijkstra Searches, {ONE_LEVEL}"
-# The graphs of the synthetic section: a name, a builder, the size that the
-# builder reads, and the operations. The sizes keep a run of the section in the
-# C++ build to seconds.
+# SYNTHETIC_GRAPHS lists the graphs of the synthetic section. Each row gives a
+# name, a builder, the one argument of the builder, and the operations. This
+# argument is the size of the graph, such as a node count or a customer count.
+# The sizes keep a run of the section in the C++ build to seconds.
 SYNTHETIC_GRAPHS = [
     ("Depot with a ring", build_depot_with_ring, 40_000, REDUCTIONS),
     ("Depot with a ring", build_depot_with_ring, 5_000, [CH_PREP]),
@@ -995,8 +997,9 @@ LADDER_LEG_COUNT = 10
 
 
 def bench_synthetic(results):
-    """One reading of each operation of SYNTHETIC_GRAPHS, on a new graph, then
-    the Pareto paths on a ladder."""
+    """bench_synthetic times each operation of SYNTHETIC_GRAPHS once, each time
+    on a new graph. Then it times get_pareto_paths on the graph of
+    build_ladder."""
     from scgraph import GeoGraph, Graph
 
     states = {state[0]: state[1:] for state in REDUCTION_STATES}
