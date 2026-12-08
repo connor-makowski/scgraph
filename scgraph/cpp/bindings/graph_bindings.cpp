@@ -435,18 +435,23 @@ static RoutesToTheBoundary to_routes_to_the_boundary(const std::string& value) {
 // and raise the same errors. The function returns the settings in the form of the kernel.
 static ReductionSettings read_reduction_settings(nb::handle iterations, nb::handle reduction_rule,
                                                  nb::handle level_count, nb::handle max_node_count_of_chain,
-                                                 nb::handle routes_to_the_boundary, nb::handle lazy) {
+                                                 nb::handle routes_to_the_boundary, nb::handle lazy,
+                                                 nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
     const nb::object settings = nb::module_::import_("scgraph.graph_utils")
                                     .attr("read_reduction_settings")(iterations, reduction_rule, level_count,
                                                                      max_node_count_of_chain, routes_to_the_boundary,
-                                                                     lazy);
+                                                                     lazy, max_edge_count_of_node_to_remove_beaten_edges);
     ReductionSettings result{*to_int32_count(settings.attr("iterations")),
                              nb::cast<std::string>(settings.attr("reduction_rule")),
                              nb::cast<int>(settings.attr("level_count")),
                              to_int32_count(settings.attr("max_node_count_of_chain")),
+                             {},
                              {}};
     for (nb::handle value : settings.attr("routes_to_the_boundary_of_each_level")) {
         result.routes_to_the_boundary_of_each_level.push_back(to_routes_to_the_boundary(nb::cast<std::string>(value)));
+    }
+    for (nb::handle value : settings.attr("max_edge_count_of_node_to_remove_beaten_edges_of_each_level")) {
+        result.max_edge_count_of_node_to_remove_beaten_edges_of_each_level.push_back(to_int32_count(value));
     }
     return result;
 }
@@ -672,22 +677,26 @@ NB_MODULE(cpp, m) {
            "kept nodes, and this attribute gives reduced_inverse_graph with routes to the boundary")
         .def("create_reduction", [](Graph& self, nb::handle iterations, nb::handle reduction_rule,
                                     nb::handle level_count, nb::handle max_node_count_of_chain,
-                                    nb::handle routes_to_the_boundary, nb::handle lazy) {
+                                    nb::handle routes_to_the_boundary,
+                                    nb::handle max_edge_count_of_node_to_remove_beaten_edges, nb::handle lazy) {
             // The settings are read first: the reader checks that lazy is a bool.
-            const ReductionSettings settings = read_reduction_settings(
-                iterations, reduction_rule, level_count, max_node_count_of_chain, routes_to_the_boundary, lazy);
+            const ReductionSettings settings =
+                read_reduction_settings(iterations, reduction_rule, level_count, max_node_count_of_chain,
+                                        routes_to_the_boundary, lazy, max_edge_count_of_node_to_remove_beaten_edges);
             self.create_reduction(settings, nb::cast<bool>(lazy));
         }, nb::arg("iterations").none() = -1, nb::kw_only(), nb::arg("reduction_rule").none() = "star_mesh",
              nb::arg("level_count").none() = 1,
              nb::arg("max_node_count_of_chain").none() = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
-             nb::arg("routes_to_the_boundary").none() = "auto", nb::arg("lazy").none() = false,
+             nb::arg("routes_to_the_boundary").none() = "auto",
+             nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none() = "auto", nb::arg("lazy").none() = false,
              nb::sig("def create_reduction(self, iterations: int = -1, *, reduction_rule: str = 'star_mesh', "
                      "level_count: int = 1, max_node_count_of_chain: int | None = 256, "
-                     "routes_to_the_boundary: str | list[str] | tuple[str, ...] = 'auto', lazy: bool = False) "
-                     "-> None"),
+                     "routes_to_the_boundary: str | list[str] | tuple[str, ...] = 'auto', "
+                     "max_edge_count_of_node_to_remove_beaten_edges: int | None | str | list | tuple = 'auto', "
+                     "lazy: bool = False) -> None"),
              "Configure a reduction of this graph, and build it unless lazy is True. The graph keeps the settings "
              "across edits and reset_cache(). The docstring of scgraph.graph.Graph.create_reduction describes each "
-             "setting, and gives the rule of 'auto'")
+             "setting, such as max_edge_count_of_node_to_remove_beaten_edges, and gives the rule of 'auto'")
         .def("remove_reduction", &Graph::remove_reduction,
              "Disable the reduction of this graph and clear its reduced data")
         .def("reduce", [](Graph& self, nb::handle iterations, nb::handle reduction_rule,
@@ -701,7 +710,7 @@ NB_MODULE(cpp, m) {
             }
             // The settings are read first: the reader checks that lazy is a bool.
             const ReductionSettings settings = read_reduction_settings(
-                iterations, reduction_rule, nb::int_(1), max_node_count_of_chain, nb::str("auto"), lazy);
+                iterations, reduction_rule, nb::int_(1), max_node_count_of_chain, nb::str("auto"), lazy, nb::str("auto"));
             self.create_reduction(settings, nb::cast<bool>(lazy));
         }, nb::arg("iterations").none() = -1, nb::kw_only(), nb::arg("reduction_rule").none() = "star_mesh",
              nb::arg("max_node_count_of_chain").none() = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
@@ -726,32 +735,41 @@ NB_MODULE(cpp, m) {
              "reduction. GeoGraph calls this method")
         .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced,
                                                const std::string& routes_to_the_boundary,
-                                               bool is_first_of_two_levels) {
+                                               bool is_first_of_two_levels,
+                                               nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
             if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("expected one mark per node");
             }
             return self.build_reduction_from_marks(
-                as_span(node_is_reduced), to_routes_to_the_boundary(routes_to_the_boundary), is_first_of_two_levels);
+                as_span(node_is_reduced), to_routes_to_the_boundary(routes_to_the_boundary), is_first_of_two_levels,
+                to_int32_count(max_edge_count_of_node_to_remove_beaten_edges));
         }, nb::arg("node_is_reduced"), nb::arg("routes_to_the_boundary"), nb::arg("is_first_of_two_levels"),
+           nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none(),
              "The reduction of the weights of the graph, as its one metric, from the marks of a reduction rule (one "
              "byte for each node, 1 for a reduced node). The kernel build_graph_reduction chooses with "
              "routes_to_the_boundary and is_first_of_two_levels whether the reduction has routes to the boundary. "
              "The graph does not read the reduction. GeoGraph calls this method")
         .def("_add_next_level", [](Graph& self, nb::handle iterations, nb::handle max_node_count_of_chain,
-                                   const std::string& routes_to_the_boundary) {
+                                   const std::string& routes_to_the_boundary,
+                                   nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
             self.add_next_level(*to_int32_count(iterations), *to_int32_count(max_node_count_of_chain),
-                                to_routes_to_the_boundary(routes_to_the_boundary));
+                                to_routes_to_the_boundary(routes_to_the_boundary),
+                                to_int32_count(max_edge_count_of_node_to_remove_beaten_edges));
         }, nb::arg("iterations"), nb::arg("max_node_count_of_chain"), nb::arg("routes_to_the_boundary"),
+           nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none(),
              "Add the next level of a reduction with level_count=2. The method does nothing when one chain can "
              "contain every kept node of the graph. routes_to_the_boundary is the setting of the next level. "
              "GeoGraph calls this method after _reduce_with")
         .def("_add_next_level_from_marks", [](Graph& self, Uint8Array node_is_reduced,
-                                              const std::string& routes_to_the_boundary) {
+                                              const std::string& routes_to_the_boundary,
+                                              nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
             if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("expected one mark per node");
             }
-            self.add_next_level_from_marks(as_span(node_is_reduced), to_routes_to_the_boundary(routes_to_the_boundary));
+            self.add_next_level_from_marks(as_span(node_is_reduced), to_routes_to_the_boundary(routes_to_the_boundary),
+                                           to_int32_count(max_edge_count_of_node_to_remove_beaten_edges));
         }, nb::arg("node_is_reduced"), nb::arg("routes_to_the_boundary"),
+           nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none(),
              "Add a next level from the marks of the next level of a graph that reads the same reduction (one byte "
              "for each node, 1 for a node that the next level reduces). No test runs. routes_to_the_boundary is the "
              "setting of the next level. GeoGraph calls this method for the graph of each metric")
