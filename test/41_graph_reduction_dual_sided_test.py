@@ -142,10 +142,12 @@ def marnet_rows(marnet):
     return marnet.graph
 
 
-# A one-way ring through the 300 nodes, so that every node reaches every other
-# node, and 3 one-way edges from each node to random nodes. In this graph the
-# in-neighbors and the out-neighbors of a node differ. In marnet every edge goes
-# both ways, so they are the same nodes.
+# graph_with_one_way_edges has a one-way ring through its 300 nodes, so every
+# node reaches every other node. Each node also has 3 one-way edges to random
+# nodes. The in-neighbors of a node are the nodes with an edge to it, and its
+# out-neighbors are the nodes that it has an edge to. In this graph, the
+# in-neighbors and the out-neighbors of a node differ. In marnet, the built-in
+# maritime network, every edge goes both ways, so they are the same nodes.
 @pytest.fixture
 def graph_with_one_way_edges():
     rng = random.Random(41)

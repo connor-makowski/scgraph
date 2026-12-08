@@ -24,15 +24,15 @@
 //   - A mark of a node changes the neighbor ids of its neighbors. Each in-neighbor loses the
 //     node from its out_neighbor_ids and gets the out_neighbor_ids of the node. Each
 //     out-neighbor loses it from its in_neighbor_ids and gets the in_neighbor_ids of the node.
-//   - The neighbor ids of a kept node hold its neighbors in the reduced graph. They hold them
-//     at the start, and each mark keeps them so: a route from an in-neighbor through the
-//     marked node goes on to an out-neighbor of the node.
+//   - The neighbor ids of a kept node hold its neighbors in the reduced graph. This is true at
+//     the start, and each mark keeps it true. After a mark, the reduced graph joins each
+//     in-neighbor of the marked node to each out-neighbor of the node.
 //
 // HOW THE NEIGHBOR IDS ARE STORED
-//   - A NeighborIds keeps its ids in "slots": consecutive int32 values, with room for
-//     `capacity` ids. At the start, the slots of all the nodes are in one array, and the two
-//     NeighborIds of a node are side by side. So the test of a node reads one part of the
-//     memory, and the start makes no allocation for each node.
+//   - A NeighborIds keeps its ids in "slots", which are consecutive int32 values. The
+//     "capacity" of a NeighborIds is the count of its slots. At the start, the slots of all the
+//     nodes are in one array, and the two NeighborIds of a node are side by side. So the test
+//     of a node reads one part of the memory, and the start makes no allocation for each node.
 //     Example: in the line 0-1-2, with edges both ways, the slots at the start are
 //     [1 | 1 | 0, 2 | 0, 2 | 1 | 1]. They hold, in this order, the in_neighbor_ids and the
 //     out_neighbor_ids of nodes 0, 1 and 2.
@@ -52,12 +52,14 @@
 //     Example: a long list of capacity 32 has a table of 64 entries. The first entries of the
 //     node ids 9 and 68 are 5, and the first entry of 58 is 6. The list [9, 68, 58] has its
 //     slot ids 0, 1 and 2 in the entries 5, 6 and 7. The search of 58 reads the entries 6 and 7.
-//   - Each thread has a ThreadContextForNeighborsInTheReducedGraph: the memory that only this
-//     thread writes. It holds the slots and the tables that the thread moved, and its stamps.
+//   - mark_reduced_nodes runs on several threads. Each thread has a
+//     ThreadContextForNeighborsInTheReducedGraph, which holds the memory that only this thread
+//     writes. This memory holds the slots and the tables that the thread moved, and its stamps.
 //
 // HOW A CHANGE GOES
 //   A change of a NeighborIds removes the marked node and adds the neighbor ids of the marked
-//   node, without the owner of the NeighborIds and without an id that is already there.
+//   node. The owner of a NeighborIds is the node whose neighbors it holds. A change does not add
+//   the owner, and does not add an id that the NeighborIds already holds.
 //   - A change of a short list searches its slots for each added id. A short list that needs
 //     more than SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT slots becomes a long list.
 //   - A change of a long list, or a change that adds more than SHORT_NEIGHBOR_IDS_MAX_SLOT_COUNT
@@ -166,9 +168,19 @@ struct ThreadContextForNeighborsInTheReducedGraph {
     std::vector<std::unique_ptr<int32_t[]>> blocks_for_moved_slots;
     int32_t* first_free_slot = nullptr;
     int64_t free_slot_count = 0;
-    // stamp_of_each_node holds one stamp for each node id. A stamp is the number of the last
-    // count of missing edges that wrote the value of a node id (reduction_rules.hpp). std::calloc
-    // allocates the array, so the system gives a page of it at the first write to the page.
+    // stamp_of_each_node holds one stamp for each node id. A stamp is a positive number, and 0
+    // means that no count wrote the id.
+    // has_no_more_extra_edges_than in reduction_rules.hpp counts the missing edges of a node.
+    // Each count takes a new stamp, one more than the stamp of the last count of the thread.
+    // The count writes its stamp at the id of each out-neighbor of the tested node.
+    // A node id that holds the stamp of the count is then an out-neighbor of the tested node.
+    // An older stamp is never equal to the new stamp, so a count needs no reset of the array.
+    // Example: the last count wrote the stamp 6 at the ids 1 and 3. The count of node 3 takes
+    // the stamp 7, and node 3 has the out-neighbors 2, 4 and 5. For the node ids 0 to 6, the
+    // array then holds [0, 6, 7, 6, 7, 7, 0]. The ids 2, 4 and 5 hold 7, so they are the
+    // out-neighbors. The ids 1 and 3 hold 6, so they are not out-neighbors of node 3.
+    // A page is the block of memory that the operating system gives at one time. std::calloc
+    // fills the array with zeros. The system gives each page of the array at its first write.
     std::unique_ptr<uint32_t[], decltype(&std::free)> stamp_of_each_node{nullptr, &std::free};
     // current_stamp is the number of the last count of the thread. The thread never uses the
     // stamp 0, so a new value matches no count.

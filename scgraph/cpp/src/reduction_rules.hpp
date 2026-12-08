@@ -162,7 +162,8 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 //   has_no_more_extra_edges_than<N> passes when the node has at most N extra edges. Unlike the
 //   star-mesh test, this test has no limit on the count of neighbors.
 //   has_neighbor passes for every node with an in-neighbor or an out-neighbor. After its passes,
-//   a node with a neighbor stays only when the chain limit refuses its mark.
+//   a node with a neighbor stays only when the chain limit refuses its mark. The chain limit is
+//   the largest node count of a chain (max_node_count_of_chain in node_marking.hpp).
 //   Example: node 0 has edges both ways with nodes 1, 2, 3 and 4, and no edge joins two of
 //   these four nodes. Hiding node 0 takes 8 edges away. Its neighbors make 4 * 3 = 12 pairs,
 //   and no pair has an edge, so 12 edges are missing. The star-mesh test keeps node 0, because
@@ -175,10 +176,10 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 //   2. When count of in_neighbor_ids * count of out_neighbor_ids is not above removed + N, the
 //      node passes, because the missing edges cannot exceed the pairs.
 //   3. missing = the count of the pairs (u, w), u in in_neighbor_ids, w in out_neighbor_ids,
-//      u != w, where w is not in the out_neighbor_ids of u. The count gives the out_neighbor_ids
-//      of the node a new stamp of the thread (ThreadContextForNeighborsInTheReducedGraph in
-//      neighbors_in_the_reduced_graph.hpp). For each in-neighbor u, the pair (u, u) and the
-//      pairs (u, w) with an edge are not missing. The count of these pairs reads one list:
+//      u != w, where w is not in the out_neighbor_ids of u. The count writes a new stamp at
+//      each out-neighbor of the node. stamp_of_each_node in neighbors_in_the_reduced_graph.hpp
+//      defines a stamp. For each in-neighbor u, the pair (u, u) and the pairs (u, w) with an
+//      edge are not missing. The count of these pairs reads one list:
 //      - the out_neighbor_ids of the node, each searched in the table of the out_neighbor_ids of
 //        u, when the out_neighbor_ids of u is a long list with a table and more ids;
 //      - otherwise the out_neighbor_ids of u, where an id with the stamp is a pair with an edge.
@@ -194,13 +195,14 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 //   4. The node passes when missing is not above removed + N.
 //
 // WHY THESE VALUES
-//   - No limit on the count of neighbors: the next level runs on the kept nodes of the first
-//     level, which are much fewer than the nodes of the graph, and accepts up to 1,024 extra
-//     edges. A node with more than 16 neighbors can still have 1,024 extra edges or fewer.
-//   - Doubling bounds from 1 to 1,024, then has_neighbor: the nodes that add the fewest edges
-//     are marked first, and only the chain limit ends the marks. On a large network, these
-//     bounds kept fewer nodes and fewer edges than bounds multiplied by 4, or than
-//     has_neighbor alone.
+//   - has_no_more_extra_edges_than has no limit on the count of neighbors. The next level runs
+//     on the kept nodes of the first level, and these nodes are much fewer than the nodes of
+//     the graph. The next level also accepts up to 1,024 extra edges. A node with more than 16
+//     neighbors can still have 1,024 extra edges or fewer.
+//   - The next level runs the test with the bounds 1, 2, 4 and so on up to 1,024, then
+//     has_neighbor. So the nodes that add the fewest edges get their marks first. Only the
+//     chain limit then stops the marks. On a large network, these bounds kept fewer nodes and
+//     fewer edges than bounds multiplied by 4, or than has_neighbor alone.
 template <int64_t max_extra_edge_count>
 inline bool has_no_more_extra_edges_than(int32_t node_id,
                                          const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph,
