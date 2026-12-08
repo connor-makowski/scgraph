@@ -184,7 +184,7 @@ Most users need no option. This table gives the calls to add for each use:
 |---|---|
 | You load a released network and ask a few routes, or one distance matrix | Nothing. The first query builds a reduction with one level |
 | You ask thousands of routes on one network in one process | `geograph.create_reduction(level_count=2)` after the load, then `geograph.prepare()` before the first route. Or a hierarchy ([Hierarchies: CH and TNR](#hierarchies-ch-and-tnr)) |
-| You run a server for days with a memory limit | The calls of the line above. When the memory is short, add `routes_to_the_boundary="searched"`, and free a structure with `reset_cache(targets)` ([Preparing Upfront and Clearing Caches](#preparing-upfront-and-clearing-caches)) |
+| You run a server for days with a memory limit | The calls of the line above. When the memory is short, add `routes_to_the_boundary=["searched", "stored"]`, or `"searched"` for the least memory, and free a structure with `reset_cache(targets)` ([Preparing Upfront and Clearing Caches](#preparing-upfront-and-clearing-caches)) |
 | You create several metrics and ask for Pareto paths | Nothing. One reduction serves every metric |
 | You add and remove nodes and edges between queries | Nothing: the next query builds the reduction again. Before a long loop of edits and queries, call `remove_reduction()` |
 | You use the pure-Python build | Nothing. The results are the same. The routes to the boundary are always stored |
@@ -197,7 +197,7 @@ Each option of `create_reduction()` exchanges build time, memory and search time
 | `reduction_rule` | `"star_mesh"` | `"star_triangle"` and `"pass_through"` take less time on a small network, on one or two processors and in pure Python | `"star_triangle"` and `"pass_through"` hide fewer nodes, so each search visits more nodes |
 | `level_count` | `1` | With `2`, the reduction reduces the graph of its kept nodes once more. `create_reduction()` takes 7 to 14 times longer, and the reduction uses 2 to 7 times the memory. The larger factors are for a network of hundreds of thousands of nodes | With `2`, a search takes about half the time on a network of about 10,000 nodes, and one fifth to two fifths of the time on a network of hundreds of thousands of nodes |
 | `max_node_count_of_chain` | `256` nodes in a chain of hidden nodes | A larger limit, or `None` for no limit, makes `create_reduction()` take more time, because a chain then holds more routes | A smaller limit hides fewer nodes, so each search visits more nodes |
-| `routes_to_the_boundary` | `"auto"`: scgraph chooses for each level | `"searched"` stores no route from a hidden node to the kept nodes around its chain. The reduction then uses 2 to 10 times less memory, and its build takes 2 to 5 times less time. `"stored"` stores these routes. The pure-Python build always stores them | With `"searched"`, a query runs one small search in the chain of a hidden origin or destination, and for each contracted edge of its path. It takes up to 10 % more time on a level that keeps 500 nodes or more for each node of its largest chain, and up to six times longer on a level that keeps about as many nodes as its largest chain. With `"stored"`, it reads the stored routes |
+| `routes_to_the_boundary` | `"auto"`: scgraph chooses for each level. One value, or a list with one value for each level | `"searched"` stores no route from a hidden node to the kept nodes around its chain. The reduction then uses 2 to 10 times less memory, and its build takes 2 to 5 times less time. `"stored"` stores these routes. The pure-Python build always stores them | With `"searched"`, a query runs one small search in the chain of a hidden origin or destination, and for each contracted edge of its path. It takes up to 10 % more time on a level that keeps 500 nodes or more for each node of its largest chain, and up to six times longer on a level that keeps about as many nodes as its largest chain. With `"stored"`, it reads the stored routes |
 | `lazy` | `False`: builds the reduction at the call, for example at the start of a server | `lazy=True` records the settings and builds nothing, as the loaders do | The first query or `prepare()` that needs the reduction builds it |
 
 One reduction serves every metric of the geograph. For a loaded network, create your metrics before the first query. After `create_reduction()`, a metric that you create makes the next query or `prepare()` build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
@@ -216,7 +216,16 @@ Of these reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass
 
 Choose `level_count=2` when the searches between two edits save more time than `create_reduction()` adds. Example: `create_reduction()` takes 3 s more and each search takes 1 ms less, so two levels pay back after 3,000 searches. After a load, call `geograph.create_reduction(level_count=2)`. `cached_shortest_path`, `distance_matrix`, `get_pareto_paths`, `contraction_hierarchy` and `tnr` search the first level, so their times do not change. When the first level keeps about `max_node_count_of_chain` nodes, two levels make no search faster.
 
-`routes_to_the_boundary="auto"` follows one rule for a reduction of one level. A search inside a chain takes about as much time as a search of the largest chain: that is much on a level with few kept nodes, and little on a level with many. So the level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. Otherwise a query searches them. Example: a level keeps 2,448 nodes and its largest chain has 228 nodes. 140 x 228 = 31,920, and 2,448 is below it, so the routes are stored. With two levels, the first level stores its routes, because a search then runs on the few nodes that the next level keeps, and the rule of one level chooses for the next level. Pass `"searched"` when the memory matters more than the time of a search. No value changes a length. On a level that searches its routes, a hierarchy and the first read of `reduced_graph` build a second reduction with stored routes, so the graph then uses more memory. The docstring of `Graph.create_reduction` gives the details.
+`routes_to_the_boundary="auto"` follows one rule for a reduction of one level. A search inside a chain takes about as much time as a search of the largest chain: that is much on a level with few kept nodes, and little on a level with many. So the level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. Otherwise a query searches them. Example: a level keeps 2,448 nodes and its largest chain has 228 nodes. 140 x 228 = 31,920, and 2,448 is below it, so the routes are stored. With two levels, the first level stores its routes, because a search then runs on the few nodes that the next level keeps, and the rule of one level chooses for the next level. A list gives one value for each level, in the order of the levels. With two levels, on networks of about 10,000 and 600,000 nodes:
+
+| `routes_to_the_boundary` | Memory of the reduction | Time of a search | Choose it when |
+|---|---|---|---|
+| `"auto"`, the default | The most | The shortest | The time of a search matters most |
+| `["searched", "stored"]` | 55 to 75 % | 1.2 to 1.9 times longer | The memory matters, and a search must stay fast |
+| `"searched"` | 30 to 40 % | 2 to 7 times longer | The memory matters most |
+| `["stored", "searched"]` | 65 to 70 % | 1.7 to 6 times longer | Rarely: on the larger network, `["searched", "stored"]` uses less memory and its searches are faster |
+
+No value changes a length. On a level that searches its routes, a hierarchy and the first read of `reduced_graph` build a second reduction with stored routes, so the graph then uses more memory. The docstring of `Graph.create_reduction` gives the details.
 
 On a small network, on one or two processors and in pure Python, a script that loads a network and answers ten queries takes less time with `"star_triangle"`. After a load, call `geograph.create_reduction(reduction_rule="star_triangle")`.
 
@@ -360,7 +369,7 @@ logging.basicConfig()  # send log messages to the console
 logging.getLogger("scgraph").setLevel(logging.INFO)
 world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
-# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'routes_to_the_boundary': 'auto', 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'routes_to_the_boundary': ['auto'], 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
 ```
 
 Show the DEBUG messages to see how much work a load or a query did. Each step then logs one line:
@@ -371,7 +380,7 @@ world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
 # DEBUG:scgraph.geograph:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}
 # DEBUG:scgraph.geograph:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}
-# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'routes_to_the_boundary': 'auto', 'metrics': 1, ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'routes_to_the_boundary': ['auto'], 'metrics': 1, ...}
 # DEBUG:scgraph.geograph:find the shortest path: {'algorithm': 'bidirectional_buckets', 'node_scans': ..., ...}
 ```
 
