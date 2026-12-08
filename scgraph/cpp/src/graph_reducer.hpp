@@ -144,20 +144,22 @@ public:
     // This method puts the hidden nodes back between each pair of nodes of a path. It reads them
     // in the reduction that the graph reads.
     std::vector<int> expand_path(const std::vector<int>& path) const;
-    // This method puts the hidden nodes back between each pair of nodes of a path. It reads them
-    // in `reduction`: the reduction that the graph reads, or the second reduction with routes to
-    // the boundary. The path of a hierarchy query reads the reduction on which the hierarchy was
-    // built (get_or_build_reduction_with_routes_to_the_boundary). So an edge of the path gets the
-    // hidden nodes of the route that the hierarchy read.
+    // This method puts the hidden nodes back between each pair of nodes of a path. It takes them
+    // from `reduction`. `reduction` is the reduction that the graph reads, or the second
+    // reduction with routes to the boundary. For the path of a hierarchy query, `reduction` is
+    // the reduction on which the hierarchy was built
+    // (get_or_build_reduction_with_routes_to_the_boundary). So an edge of the path gets the
+    // hidden nodes of the route that the hierarchy used.
     std::vector<int> expand_path(const std::vector<int>& path, const GraphReduction& reduction) const;
     // The hidden nodes of an edge of reduced_graph (of reduced_inverse_graph if `inverse`), in
     // the order of the route
     std::vector<int> hidden_nodes_of_edge(int32_t edge_id, bool inverse) const;
-    // The hidden nodes of the edge from `node_id` to the kept node `kept_node_id`, or no node
-    // without this edge. With `inverse`, the edge stands for a route from the kept node. Of
-    // several edges, the one with the smallest weight is read. `reduction` is the argument of
-    // expand_path. On a reduction without routes to the boundary, a search inside a chain gives
-    // the hidden nodes.
+    // This method returns the hidden nodes of the edge from `node_id` to the kept node
+    // `kept_node_id`. It returns no node when the reduction has no such edge. When `inverse` is
+    // true, the edge is an edge of reduced_inverse_graph, and it stands for a route from the kept
+    // node to `node_id`. When several edges join the two nodes, the method uses the edge with the
+    // smallest weight. `reduction` is the argument of expand_path. On a reduction without routes
+    // to the boundary, a search inside a chain gives the hidden nodes.
     std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse, const GraphReduction& reduction) const;
 
     // Getters for python bindings
@@ -193,10 +195,11 @@ public:
     std::vector<uint8_t> mark_reduced_nodes(int iterations, const std::string& reduction_rule,
                                             std::optional<int32_t> max_node_count_of_chain);
 
-    // This method builds the reduction of the weights of the graph, as its one metric, from the
-    // marks of a reduction rule: one byte for each node, 1 for a reduced node. The kernel reads
-    // the edges and the inverse edges that the graph holds, and frees the inverse edges when it
-    // has read them. `routes_to_the_boundary` and `is_first_of_two_levels` are the arguments of
+    // This method builds a reduction from the marks of a reduction rule. The marks are one byte
+    // for each node, 1 for a reduced node. The reduction has one metric: the weights of the
+    // graph. The kernel build_graph_reduction (graph_reduction.hpp) reads the edges and the
+    // inverse edges that the graph holds, and frees the inverse edges when it has read them.
+    // `routes_to_the_boundary` and `is_first_of_two_levels` are the arguments of
     // build_graph_reduction, which chooses with them whether the reduction has routes to the
     // boundary. The graph does not read the reduction. GeoGraph calls this method.
     std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,

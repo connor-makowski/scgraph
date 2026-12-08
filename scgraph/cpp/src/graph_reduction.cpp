@@ -856,8 +856,9 @@ bool should_omit_routes_to_the_boundary(const GraphEdgeArrays& edges, const Grap
         if (is_first_of_two_levels || chain_count == 0) {
             return false;
         }
-        // The two facts of the rule of AUTO: the count of the kept nodes with an edge, and the
-        // node count of the largest chain.
+        // The rule of AUTO (should_store_routes_to_the_boundary in graph_reduction.hpp) reads two
+        // counts. They are the count of the kept nodes with an edge, and the node count of the
+        // largest chain.
         std::vector<int64_t> node_counts_of_chains(chain_count, 0);
         int64_t kept_node_count = 0;
         for (size_t node_id = 0; node_id < node_chain_ids.size(); ++node_id) {

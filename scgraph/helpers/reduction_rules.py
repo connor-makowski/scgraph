@@ -1,9 +1,11 @@
 """
-This module defines every reduction rule that `Graph.create_reduction` accepts:
-the node tests, the registry `REDUCTION_RULES`, the tests of a next level
-(`NEXT_LEVEL_TESTS`), and the condition for adding a next level
-(`should_add_next_level`). It is the
-pure-Python version of `scgraph/cpp/src/reduction_rules.hpp`, which explains
+This module defines every reduction rule that `Graph.create_reduction` accepts.
+A node test tells whether a reduction rule marks one node. A reduction rule gives
+one node test or more. The dict `REDUCTION_RULES` gives each reduction rule by
+its name. `scgraph/graph_reducer.py` (THE NEXT LEVEL) explains the next level.
+`NEXT_LEVEL_TESTS` holds the node tests of a next level, and
+`should_add_next_level` tells whether a graph gets a next level. This module is
+the pure-Python version of `scgraph/cpp/src/reduction_rules.hpp`, which explains
 each test and rule with examples. Read it first. This module is internal.
 `scgraph/helpers/node_marking.py` runs the tests.
 """

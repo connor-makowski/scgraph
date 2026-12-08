@@ -7,8 +7,8 @@ trees. `GraphModifiers` adds and removes nodes and edges (`add_node`, `add_edge`
 into a dict of node ids and distances. `check_node_id`, `check_number` and
 `check_node_input` check a node id, a number and an origin or a destination.
 `read_reduction_settings` checks the arguments of `create_reduction()` for both
-builds, and `check_loader_arguments` checks the two arguments of a loader that
-the reduction reads.
+builds. `check_loader_arguments` checks the two arguments of a loader that the
+reduction reads.
 """
 
 import threading

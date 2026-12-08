@@ -265,8 +265,8 @@ def algorithm(
     - Can register external algorithms onto Graph via `@Graph.algorithm(name="custom_algo")`.
     - Reads the origin and the destination from the parameters `origin_id` and `destination_id`, or from the first two positions. Other names skip the handling of the reduced graph.
     - After `create_reduction(level_count=2)`, a decorated algorithm can get another `Graph` as `self`: the graph of the next level.
-    - An algorithm that reads data of the graph of the caller, such as cached trees, sets `uses_caller_graph=True`.
-      It then always gets the graph of the caller as `self`, and searches the first level.
+    - An algorithm that reads data of the graph on which the user called it, such as cached trees, sets `uses_caller_graph=True`.
+      It then always gets this graph as `self`, and searches the first level.
     """
 
     def decorator(fn):
@@ -780,7 +780,7 @@ class GraphReducer:
     ) -> None:
         """
         Add the next level of a reduction with `level_count=2`. Do nothing
-        when one chain can contain every kept node of the graph: the section
+        when one chain can contain every kept node of the graph. The section
         THE NEXT LEVEL of this module gives the reason. `create_reduction()`
         and `GeoGraph` call this method.
 
@@ -981,7 +981,7 @@ class GraphReducer:
     def _limit_transit_nodes(self, num_transit_nodes: int) -> int:
         """Return the number of transit nodes of the TNR graph of this graph:
         `num_transit_nodes`, or at most the number of nodes that the reduction
-        keeps. Same rule as GraphReducer::create_tnr_graph (C++)."""
+        keeps. GraphReducer::create_tnr_graph applies the same rule in C++."""
         is_reduced = getattr(self, "is_reduced", None)
         if is_reduced is None:
             return num_transit_nodes

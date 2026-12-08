@@ -410,9 +410,10 @@ static auto as_span(const Array& values) {
     return std::span<const typename Array::Scalar>(values.data(), values.shape(0));
 }
 
-// This function converts a count that a Python check accepted to int32: an int, or None for no
-// value. A count above the largest int32 limits nothing in a kernel, so it becomes the largest
-// int32.
+// This function converts a count to int32. A Python check has already accepted the count. The
+// count is an int, or None for no value. A kernel is a C++ function that does the work of a
+// reduction. In a kernel, a count above the largest int32 gives the same result as the largest
+// int32. So the function returns the largest int32 for such a count.
 static std::optional<int32_t> to_int32_count(nb::handle count) {
     if (count.is_none()) {
         return std::nullopt;
@@ -673,7 +674,8 @@ NB_MODULE(cpp, m) {
         .def("create_reduction", [](Graph& self, nb::handle iterations, nb::handle reduction_rule,
                                     nb::handle level_count, nb::handle max_node_count_of_chain,
                                     nb::handle routes_to_the_boundary, nb::handle lazy) {
-            // The settings are read first: the reader checks that lazy is a bool.
+            // read_reduction_settings runs first, because it checks that lazy is a bool before
+            // nb::cast<bool>(lazy) converts it.
             const ReductionSettings settings = read_reduction_settings(
                 iterations, reduction_rule, level_count, max_node_count_of_chain, routes_to_the_boundary, lazy);
             self.create_reduction(settings, nb::cast<bool>(lazy));
@@ -699,7 +701,8 @@ NB_MODULE(cpp, m) {
             if (PyErr_WarnEx(PyExc_DeprecationWarning, message, 1) < 0) {
                 throw nb::python_error();
             }
-            // The settings are read first: the reader checks that lazy is a bool.
+            // read_reduction_settings runs first, because it checks that lazy is a bool before
+            // nb::cast<bool>(lazy) converts it.
             const ReductionSettings settings = read_reduction_settings(
                 iterations, reduction_rule, nb::int_(1), max_node_count_of_chain, nb::str("auto"), lazy);
             self.create_reduction(settings, nb::cast<bool>(lazy));

@@ -398,7 +398,7 @@ With the C++ extension, the star-mesh rule and the build of its reduction run on
 
 #### Where the Code Is
 
-Each row gives a part of the reduction, the functions of each build, and the test to run first. A star (*) marks a pair of functions with two names in the two builds.
+Each row of the table names a part of the reduction. It gives the functions of this part in the Python build and in the C++ build, and the test to run first after a change. A star (*) marks two functions that do the same work under different names in the two builds.
 
 | Part | Python | C++ | Test to run first |
 |---|---|---|---|

@@ -18,9 +18,9 @@ sum was created. The record of a plain sum holds its coefficients in `plain_sum_
 other metrics are the "metrics of the reduction": the kernel gets their weights.
 
 How the data is stored. The geograph owns four attributes:
-- `_reduction_settings`: the `ReductionSettings` (iterations, reduction rule, count of levels,
-  chain limit, and routes to the boundary of each level) of the last `create_reduction()`. The next build
-  follows these settings.
+- `_reduction_settings`: the `ReductionSettings` of the last `create_reduction()`. They hold
+  the iterations, the reduction rule, the count of levels, the chain limit, and the routes to
+  the boundary of each level. The next build follows these settings.
   It is None before the first `create_reduction()`, and after `remove_reduction()` or
   `create_reduction(iterations=0)`.
 - `_reduction`: the reduction that the kernel built, or None. Its metrics are `length` first,
@@ -202,7 +202,7 @@ class GeoGraphReduction:
             - Default: "star_mesh"
         - `level_count`:
             - Type: int
-            - What: The count of levels: 1 or 2. Choose 2 for many searches between two edits. The graph of each metric builds its own next level.
+            - What: The count of levels, 1 or 2. Choose 2 for many searches between two edits. The graph of each metric builds its own next level.
             - Default: 1
         - `max_node_count_of_chain`:
             - Type: int | None
