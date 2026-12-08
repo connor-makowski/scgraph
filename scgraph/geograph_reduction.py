@@ -312,6 +312,22 @@ class GeoGraphReduction:
             lazy=lazy,
         )
 
+    @property
+    def reduction_level_table(self) -> list[dict]:
+        """
+        Function:
+
+        - What the reduction of this geograph has built: one row for each level, in the order of the levels.
+        - The rows describe the levels that `graph_object` reads, with the weights of `length`. The first level serves every metric. The graph of each other metric builds its own next level, with the same kept nodes.
+        - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`. A read builds nothing.
+        - `Graph.reduction_level_table` describes the rows.
+
+        Returns:
+
+        - A new list of rows, each a dict that starts with `name`
+        """
+        return self.graph_object.reduction_level_table
+
     def _list_reduction_metrics(self) -> list[Metric]:
         # The records of the metrics of the reduction after `length`: the
         # metrics that are not plain sums, in the order of `metrics`
@@ -400,9 +416,6 @@ class GeoGraphReduction:
                 "reduction_rule": settings.reduction_rule,
                 "level_count": settings.level_count,
                 "max_node_count_of_chain": settings.max_node_count_of_chain,
-                "routes_to_the_boundary": list(
-                    settings.routes_to_the_boundary_of_each_level
-                ),
             }
         else:
             step = "build the reduction again"
@@ -492,17 +505,7 @@ class GeoGraphReduction:
             self._reduction = reduction
             self._reduction_metrics = metric_records
             values["nodes"] = reduction.node_count
-            values["kept_nodes"] = reduction.kept_node_count
-            next_level_kept_node_count = (
-                self.graph_object._next_level_kept_node_count
-            )
-            if next_level_kept_node_count is not None:
-                values["kept_nodes_of_the_next_level"] = (
-                    next_level_kept_node_count
-                )
-            values["edges"] = len(reduction.edge_destination_node_ids) + len(
-                reduction.inverse_edge_destination_node_ids
-            )
+            values["levels"] = self.graph_object.reduction_level_table
         return reduction
 
     def _get_routes_to_the_boundary_of_level(

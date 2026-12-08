@@ -88,6 +88,12 @@ class GraphReduction(NamedTuple):
         """The count of nodes of the graph, kept or reduced."""
         return len(self.node_is_reduced)
 
+    @property
+    def has_routes_to_the_boundary(self) -> bool:
+        """True: the kernel of this module stores the routes to the boundary
+        of every reduced node."""
+        return True
+
     def with_metric_weights(
         self,
         reduced_graph_weights: array | memoryview,

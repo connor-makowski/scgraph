@@ -372,10 +372,78 @@ def _without_gc(fn):
     return wrapper
 
 
+def build_reduction_level_table(graph: "GraphReducer") -> list[dict]:
+    """
+    Return the attribute `reduction_level_table` of a graph of either build.
+    The C++ binding of `Graph` calls this function too, so the two builds give
+    the same rows. The function builds no reduction.
+
+    Args:
+        graph: A pure-Python or a C++ `Graph`.
+
+    Returns:
+        One row for each level that the graph has built, in the order of the
+        levels. `Graph.reduction_level_table` describes the rows.
+    """
+    reduction = graph._reduction
+    if reduction is None:
+        return []
+    rows = [
+        _describe_level("first level", reduction, reduction.kept_node_count)
+    ]
+    next_level_kept_node_count = graph._next_level_kept_node_count
+    if next_level_kept_node_count is not None:
+        rows.append(
+            _describe_level(
+                "next level",
+                graph._next_level_graph._reduction,
+                next_level_kept_node_count,
+            )
+        )
+    return rows
+
+
+def _describe_level(
+    name: str, reduction: GraphReduction, kept_node_count: int
+) -> dict:
+    # One row of `reduction_level_table`, from the reduction of the level
+    form = (
+        RoutesToTheBoundary.STORED
+        if reduction.has_routes_to_the_boundary
+        else RoutesToTheBoundary.SEARCHED
+    )
+    return {
+        "name": name,
+        "kept_node_count": kept_node_count,
+        "edge_count": len(reduction.edge_destination_node_ids)
+        + len(reduction.inverse_edge_destination_node_ids),
+        "routes_to_the_boundary": form.value,
+    }
+
+
 class GraphReducer:
     # Saved settings of `create_reduction`, kept across edits and `reset_cache()`.
     # None when no reduction is configured, or after `remove_reduction()`.
     _reduction_settings: ReductionSettings | None = None
+
+    @property
+    def reduction_level_table(self) -> list[dict]:
+        """
+        Function:
+
+        - What the reduction of this graph has built: one row for each level, in the order of the levels.
+        - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`.
+        - A read builds nothing.
+
+        Returns:
+
+        - A new list of rows. Each row is a dict with these keys:
+            - `name`: `"first level"` or `"next level"`
+            - `kept_node_count`: the count of the nodes that the level keeps. For the next level, it is the count of the nodes that both levels keep.
+            - `edge_count`: the count of edges that the level stores, in its two reduced graphs
+            - `routes_to_the_boundary`: `"stored"` when the level stores its routes to the boundary, `"searched"` when a search finds them. It shows the value that `"auto"` chose.
+        """
+        return build_reduction_level_table(self)
 
     @property
     def _has_reduction_settings(self) -> bool:

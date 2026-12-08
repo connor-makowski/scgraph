@@ -4,6 +4,7 @@ from collections import Counter
 from copy import deepcopy
 
 import pytest
+from scgraph import GeoGraph
 from scgraph.graph import Graph as PyGraph
 
 from helpers import CppGraph, needs_the_cpp_extension
@@ -309,44 +310,93 @@ def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
     assert graph_on_one_thread.is_reduced == graph_on_all_threads.is_reduced
 
 
+def _line(node_count):
+    # A line of nodes, with an edge of weight 1 both ways between two
+    # neighbors
+    return [
+        {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
+        for u in range(node_count)
+    ]
+
+
+def _reduce_a_graph(node_count, **settings):
+    graph = CppGraph(_line(node_count))
+    graph.create_reduction(max_node_count_of_chain=1, **settings)
+    return graph.reduction_level_table
+
+
+def _reduce_a_geograph(node_count, **settings):
+    geograph = GeoGraph(
+        graph=_line(node_count),
+        nodes=[[0, node_id * 0.01] for node_id in range(node_count)],
+    )
+    geograph.create_reduction(max_node_count_of_chain=1, **settings)
+    return geograph.reduction_level_table
+
+
 # The setting routes_to_the_boundary chooses the form of each level of a
-# reduction. With "auto", the default, a reduction of one level stores its
-# routes to the boundary when it keeps fewer nodes than 140 times the node count
-# of its largest chain. With two levels, "auto" stores the routes of the first
-# level, and the next level follows the rule of one level. With "searched", no
-# level stores them. A list gives one value for each level, in the order of the
-# levels. The graph is a line with edges both ways. With chains of 1
-# node, each level keeps one node in two: 50 nodes of a line of 100 nodes, 200
-# then 100 nodes of a line of 400 nodes, and 600 then 300 nodes of a line of
-# 1,200 nodes. The private attributes show the form of each level.
+# reduction, and reduction_level_table shows it. The docstring of
+# Graph.create_reduction gives the rule of "auto". Each graph is a line. With
+# chains of 1 node, each level keeps one node in two. The largest chain has 1
+# node, so a level with "auto" searches its routes from 140 kept nodes up. The
+# id of a case gives its arithmetic. The case of a geograph shows that the
+# geograph passes the fact "two levels" to the kernel.
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
-    "node_count, level_count, routes_to_the_boundary, level_stores_its_routes",
+    "reduce, node_count, settings, kept_node_counts_and_forms",
     [
-        (100, 1, "auto", [True]),
-        (400, 1, "auto", [False]),
-        (1200, 2, "auto", [True, False]),
-        (400, 2, "searched", [False, False]),
-        (1200, 2, ["searched", "stored"], [False, True]),
+        pytest.param(
+            _reduce_a_graph,
+            100,
+            {},
+            [(50, "stored")],
+            id="50 kept < 140 x 1: stored",
+        ),
+        pytest.param(
+            _reduce_a_graph,
+            400,
+            {},
+            [(200, "searched")],
+            id="200 kept >= 140 x 1: searched",
+        ),
+        pytest.param(
+            _reduce_a_graph,
+            1200,
+            {"level_count": 2},
+            [(600, "stored"), (300, "searched")],
+            id="first of two levels: stored; 300 kept >= 140 x 1: searched",
+        ),
+        pytest.param(
+            _reduce_a_graph,
+            400,
+            {"level_count": 2, "routes_to_the_boundary": "searched"},
+            [(200, "searched"), (100, "searched")],
+            id="searched at each level",
+        ),
+        pytest.param(
+            _reduce_a_graph,
+            1200,
+            {
+                "level_count": 2,
+                "routes_to_the_boundary": ["searched", "stored"],
+            },
+            [(600, "searched"), (300, "stored")],
+            id="searched, then stored",
+        ),
+        pytest.param(
+            _reduce_a_geograph,
+            1200,
+            {"level_count": 2},
+            [(600, "stored"), (300, "searched")],
+            id="geograph, first of two levels: stored; 300 kept >= 140 x 1: searched",
+        ),
     ],
 )
 def test_routes_to_the_boundary_chooses_the_form_of_each_level(
-    node_count, level_count, routes_to_the_boundary, level_stores_its_routes
+    reduce, node_count, settings, kept_node_counts_and_forms
 ):
-    graph = CppGraph(
-        [
-            {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
-            for u in range(node_count)
-        ]
-    )
+    table = reduce(node_count, **settings)
 
-    graph.create_reduction(
-        level_count=level_count,
-        max_node_count_of_chain=1,
-        routes_to_the_boundary=routes_to_the_boundary,
-    )
-
-    levels = [graph, graph._next_level_graph][:level_count]
     assert [
-        level._reduction.has_routes_to_the_boundary for level in levels
-    ] == level_stores_its_routes
+        (row["kept_node_count"], row["routes_to_the_boundary"]) for row in table
+    ] == kept_node_counts_and_forms

@@ -428,6 +428,12 @@ SETTINGS_CASES = [
         GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
         {**_TWO_LEVELS, "routes_to_the_boundary": "searched"},
     ),
+    (
+        "two levels, searched then stored",
+        ("cpp",),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
+        {**_TWO_LEVELS, "routes_to_the_boundary": ["searched", "stored"]},
+    ),
 ]
 
 

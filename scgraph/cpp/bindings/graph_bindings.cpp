@@ -767,6 +767,11 @@ NB_MODULE(cpp, m) {
            "reduces), or None when the graph has no next level")
         .def_prop_ro("_next_level_kept_node_count", &Graph::get_next_level_kept_node_count,
              "The count of the nodes that both levels keep, or None when the graph has no next level")
+        .def_prop_ro("reduction_level_table", [](nb::handle self) {
+            // The pure-Python function builds the rows, so the two builds give the same rows.
+            return nb::list(nb::module_::import_("scgraph.graph_reducer").attr("build_reduction_level_table")(self));
+        }, "What the reduction of this graph has built: one row for each level. The docstring of "
+           "scgraph.graph.Graph.reduction_level_table describes the rows")
         .def_prop_ro("_next_level_graph", &Graph::get_next_level_graph,
              "The graph of the next level, or None. It holds the kept nodes of this graph, with the edges of the "
              "reduced graph between them, and it reads its own reduction")
