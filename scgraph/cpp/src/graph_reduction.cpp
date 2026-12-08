@@ -332,18 +332,19 @@ void search_from_kept_nodes_with_one_metric(const GraphEdgeArrays& searched_edge
     }
 }
 
-// The same searches for two metrics or more: a search keeps, for each node, every label
-// that no other label of the node dominates (graph_reduction.hpp, HOW A RUN GOES). With one
-// metric it gives the records of search_from_kept_nodes_with_one_metric.
-// Without `records`, a search writes no record. It follows the edges forwards, and adds one
-// contracted edge for each permanent label of a kept node that passed a reduced node
-// (A REDUCTION WITHOUT ROUTES TO THE BOUNDARY).
+// SearchWithLabels runs the searches of search_from_kept_nodes_with_one_metric for two metrics
+// or more. A search keeps, for each node, every label that no other label of the node
+// dominates. Of several labels with the same weights, it keeps one (graph_reduction.hpp, HOW A
+// RUN GOES). A search writes its records when the caller gives `records`. Without `records`,
+// it adds one contracted edge for each permanent label at a kept node whose route passes a
+// reduced node (A REDUCTION WITHOUT ROUTES TO THE BOUNDARY).
 class SearchWithLabels {
     const GraphEdgeArrays& searched_edges_;
     std::span<const uint8_t> node_is_reduced_;
     ReducedGraphRecords* records_;
     std::vector<ContractedEdge>* contracted_edges_;
-    // The weights of each contracted edge, one for each metric, in the order of the edges
+    // contracted_edge_weights_ holds the weights of each contracted edge, one for each metric,
+    // in the order of contracted_edges_.
     std::vector<double>* contracted_edge_weights_;
     const size_t metric_count_;
 
@@ -413,8 +414,9 @@ class SearchWithLabels {
                        [this](const QueueItem& a, const QueueItem& b) { return is_taken_after(a, b); });
     }
 
-    // Adds the contracted edge of the permanent label `label_id`. Its route starts at the kept
-    // node of the search, so the label after the first label is at its first hidden node.
+    // add_contracted_edge adds the contracted edge of the permanent label `label_id`. Label 0 is
+    // the label of the kept node of the search. So the label whose predecessor is label 0 is
+    // at the first hidden node of the route.
     void add_contracted_edge(int32_t kept_node_id, int32_t label_id) {
         int32_t first_hidden_label_id = label_id;
         while (label_predecessor_ids_[first_hidden_label_id] != 0) {
@@ -465,7 +467,8 @@ public:
                                   has_hidden_node ? label_row_positions_[predecessor_id] : -1,
                                   &label_weights_[label_id * metric_count_]);
                 } else if (!node_is_reduced_[node_id] && has_hidden_node) {
-                    // An edge of the graph between two kept nodes is not a contracted edge
+                    // A label without a hidden node is an edge of the graph between two kept
+                    // nodes, not a contracted edge.
                     add_contracted_edge(kept_node_id, label_id);
                 }
                 if (!node_is_reduced_[node_id]) {
@@ -608,9 +611,9 @@ ReducedGraphArrays view_reduced_graph(const OwnedReducedGraph& reduced_graph) {
     return arrays;
 }
 
-// The edges of `edges` reversed, by destination, in the order of their edge ids. add_weights
-// gives them the weights of every metric. A reduction of several metrics without routes to the
-// boundary reads no inverse weight, and saves 8 bytes for each edge and metric.
+// InverseEdges holds the edges of `edges` reversed, by destination, in the order of their edge
+// ids. add_weights gives them the weights of every metric. A reduction of several metrics
+// without routes to the boundary reads no inverse weight, so it never calls add_weights.
 struct InverseEdges {
     ReversedEdges reversed;
     std::vector<std::vector<double>> weights_of_metrics;
@@ -699,9 +702,9 @@ struct EdgeBetweenKeptNodes {
 
 // This function writes the edges between kept nodes into the two reduced graphs. It reads the
 // contracted edges of every thread, and the edges of the graph between two kept nodes.
-// Of two edges between the same nodes the shortest stays. Of two with the same weight, an edge
-// of the graph stays, or else the contracted edge with the lowest first hidden node. So the rows
-// do not depend on which thread searched which chain.
+// Of the edges between the same two nodes, each edge that no other edge dominates stays. Of two
+// edges with the same weights, an edge of the graph stays, or else the contracted edge with the
+// lowest first hidden node. So the rows do not depend on which thread searched which chain.
 // The second reduced graph holds the edges of the first one by their destination, so the two
 // are exactly the reverse of each other.
 void write_edges_between_kept_nodes(
@@ -711,10 +714,10 @@ void write_edges_between_kept_nodes(
     const int32_t node_count = static_cast<int32_t>(node_is_reduced.size());
     const size_t metric_count = edges.weights_of_metrics.size();
     const std::span<const double> weights = edges.weights_of_metrics[0];
-    // True for an edge of the graph between two kept nodes, open, and not a loop. With one
-    // metric, an edge of infinite weight is closed. With several metrics, it can be open in
-    // another metric, and the reduction with routes to the boundary keeps it too. No search
-    // follows an edge from a node to itself.
+    // should_copy_edge is true for an edge of the graph between two kept nodes that is open and
+    // is not a loop. With one metric, an edge of infinite weight is closed. With several
+    // metrics, such an edge can be open in another metric, so the row keeps it, as the form with
+    // routes to the boundary does. No search follows an edge from a node to itself.
     const auto should_copy_edge = [&](int32_t node_id, int32_t edge_id) {
         const int32_t destination_node_id = edges.edge_destination_node_ids[edge_id];
         return !node_is_reduced[destination_node_id] && destination_node_id != node_id &&
@@ -742,7 +745,7 @@ void write_edges_between_kept_nodes(
                                                                              : 0);
     // next_index[v] is the index in edges_between_kept_nodes where the next edge of node v goes.
     std::vector<int32_t> next_index(first_index.begin(), first_index.end() - 1);
-    // This function adds an edge from the kept node `node_id`. get_weight(m) is its weight in
+    // add_edge adds an edge from the kept node `node_id`. get_weight(m) returns its weight in
     // the metric m.
     const auto add_edge = [&](int32_t node_id, int32_t destination_node_id, int32_t first_hidden_node_id,
                               int32_t last_hidden_node_id, const auto& get_weight) {
@@ -790,8 +793,8 @@ void write_edges_between_kept_nodes(
     for (int32_t node_id = 0; node_id < node_count; ++node_id) {
         EdgeBetweenKeptNodes* const row_begin = edges_between_kept_nodes.data() + first_index[node_id];
         EdgeBetweenKeptNodes* const row_end = edges_between_kept_nodes.data() + first_index[node_id + 1];
-        // The order of a row: the kept node, the weights metric after metric, then the first
-        // hidden node. An edge of the graph has no hidden node, which is written -1
+        // The sort orders a row by the kept node, then by the weights, metric after metric, then
+        // by the first hidden node. An edge of the graph has the first hidden node -1.
         std::sort(row_begin, row_end, [&](const EdgeBetweenKeptNodes& a, const EdgeBetweenKeptNodes& b) {
             if (a.destination_node_id != b.destination_node_id || a.weight != b.weight || metric_count == 1) {
                 return std::tie(a.destination_node_id, a.weight, a.first_hidden_node_id) <
@@ -802,15 +805,17 @@ void write_edges_between_kept_nodes(
             return a_weight != get_weights(a) + metric_count ? *a_weight < *b_weight
                                                               : a.first_hidden_node_id < b.first_hidden_node_id;
         });
-        // The first edge of the row to the kept node of the current edge
+        // first_edge_id_to_the_kept_node is the first edge of the row to the kept node of the
+        // current edge.
         size_t first_edge_id_to_the_kept_node = 0;
         for (const EdgeBetweenKeptNodes* edge = row_begin; edge < row_end; ++edge) {
             if (edge == row_begin || edge->destination_node_id != (edge - 1)->destination_node_id) {
                 first_edge_id_to_the_kept_node = graph.edge_destination_node_ids.size();
             }
             // An edge written before to the same kept node has a first weight not above this one.
-            // So it dominates this edge when its other weights are not above either. With one
-            // metric, it always does: a row keeps one edge to each kept node.
+            // When its other weights are not above either, it dominates this edge or has its
+            // weights, and the row drops this edge. With one metric, a row keeps one edge to
+            // each kept node.
             bool is_dominated = false;
             for (size_t edge_id = first_edge_id_to_the_kept_node;
                  !is_dominated && edge_id < graph.edge_destination_node_ids.size(); ++edge_id) {
@@ -860,16 +865,13 @@ void write_edges_between_kept_nodes(
     }
 }
 
-// This function builds a reduction of one metric without the routes to the boundary. It writes
-// the edges between kept nodes, and the rows of the reduced nodes stay empty. The header
-// graph_reduction.hpp explains this form. The weights are not negative. `reduction` holds the
-// arrays node_is_reduced and node_chain_ids, and gets the four lists of the chains.
-// This function finds the contracted edges of a reduction of several metrics. One search with
-// labels runs from each kept node, on the edges by origin, and each search is one task of the
-// threads. A search adds a contracted edge for each route to a kept node that no other route
-// from its start node dominates. Each pair of kept nodes gets its edges from one search, so the
-// result does not depend on the count of threads. Each thread holds one SearchWithLabels, with
-// two arrays of 4 bytes for each node of the graph.
+// find_contracted_edges_with_several_metrics finds the contracted edges of a reduction of
+// several metrics without routes to the boundary. One search with labels runs from each kept
+// node, and follows the edges forwards. Each search is one task of the threads. A search adds a
+// contracted edge for each route to a kept node that no other route from its kept node
+// dominates. Of several such routes with the same weights, it adds one. The edges that start at
+// one kept node come from one search, so the result does not depend on the count of threads.
+// Each thread holds one SearchWithLabels, with two arrays of 4 bytes for each node of the graph.
 void find_contracted_edges_with_several_metrics(
     const GraphEdgeArrays& edges, std::span<const uint8_t> node_is_reduced,
     std::vector<std::vector<ContractedEdge>>& contracted_edges_of_each_thread,
@@ -894,6 +896,11 @@ void find_contracted_edges_with_several_metrics(
     });
 }
 
+// build_reduction_without_routes_to_the_boundary builds a reduction without the routes to the
+// boundary. It writes the edges between kept nodes, and the rows of the reduced nodes stay
+// empty. The header graph_reduction.hpp explains this form. The weights are not negative.
+// `reduction` holds the arrays node_is_reduced and node_chain_ids, and gets the four lists of
+// the chains.
 void build_reduction_without_routes_to_the_boundary(const GraphEdgeArrays& edges,
                                                     const GraphEdgeArrays& inverse_edges, int32_t chain_count,
                                                     const std::function<void()>& free_inverse_edges,
@@ -909,7 +916,8 @@ void build_reduction_without_routes_to_the_boundary(const GraphEdgeArrays& edges
     std::vector<std::vector<ContractedEdge>> contracted_edges_of_each_thread;
     std::vector<std::vector<double>> weights_of_contracted_edges_of_each_thread;
     if (edges.weights_of_metrics.size() > 1) {
-        // The searches with labels follow the edges by origin, so the inverse edges go first
+        // The searches with labels read the edges by origin only, so the kernel frees the
+        // inverse edges before them.
         free_inverse_edges();
         find_contracted_edges_with_several_metrics(edges, reduction.node_is_reduced, contracted_edges_of_each_thread,
                                                    weights_of_contracted_edges_of_each_thread);

@@ -105,8 +105,9 @@ def find_pareto_paths_on_reduction(
             `node_first_edge_ids` and `edge_destination_node_ids`.
         network_weights_of_metrics: For each metric of the query, the weight
             of each edge of the network. Only a reduction without routes to the
-            boundary needs these two arguments, and the pure-Python kernel
-            always builds these routes: this version does not read them.
+            boundary needs `network_edges` and `network_weights_of_metrics`.
+            The pure-Python kernel always stores these routes, so this version
+            does not read the two arguments.
         origin_node_ids: The nodes of the network where a path may start.
         destination_node_ids: The nodes of the network where a path may end.
         max_paths: As in `find_pareto_paths`.

@@ -354,9 +354,9 @@ std::vector<int32_t> find_hidden_nodes_of_contracted_edge(const GraphEdgeArrays&
                                                           int32_t destination_node_id, std::span<const double> weights) {
     const std::span<const int32_t> reduced_node_ids = get_nodes_of_the_chain(
         reduction.index_of_the_first_reduced_node_of_each_chain, reduction.reduced_node_ids_of_all_chains, chain_id);
-    // The graph of the search: the reduced nodes of the chain, by their index, then the origin,
-    // then the destination. Another kept node does not join it: a route through it is not a
-    // route of the contracted edge.
+    // The graph of the search holds the reduced nodes of the chain, by their index in the chain,
+    // then the origin, then the destination. It holds no other kept node, because a route
+    // through another kept node is not the route of the contracted edge.
     const int32_t origin_index = static_cast<int32_t>(reduced_node_ids.size());
     const auto find_search_node_id = [&](int32_t node_id) -> int32_t {
         if (node_id == destination_node_id) {
@@ -372,7 +372,8 @@ std::vector<int32_t> find_hidden_nodes_of_contracted_edge(const GraphEdgeArrays&
         for (int32_t edge_id = edges.node_first_edge_ids[node_id]; edge_id < edges.node_first_edge_ids[node_id + 1];
              ++edge_id) {
             const int32_t search_node_id = find_search_node_id(edges.edge_destination_node_ids[edge_id]);
-            // An edge of the graph from the origin to the destination is not a route through the chain
+            // An edge of the graph from the origin to the destination is not a route through the
+            // chain.
             if (search_node_id != -1 && !(index == origin_index && search_node_id == origin_index + 1)) {
                 edge_destination_node_ids.push_back(search_node_id);
                 for (size_t metric_id = 0; metric_id < weights.size(); ++metric_id) {
@@ -387,7 +388,8 @@ std::vector<int32_t> find_hidden_nodes_of_contracted_edge(const GraphEdgeArrays&
     const std::vector<ParetoPath> paths = find_pareto_paths(node_first_edge_ids, edge_destination_node_ids, weight_spans,
                                                             {origin_index}, {origin_index + 1}, 0, 0.0, 0)
                                               .first;
-    // The route whose largest relative difference to `weights`, over the metrics, is the smallest
+    // closest_path is the route with the smallest difference to `weights`. kept_node_graph.hpp
+    // defines the difference (THE EXPANSION OF A CONTRACTED EDGE).
     const ParetoPath* closest_path = nullptr;
     double closest_difference = std::numeric_limits<double>::infinity();
     for (const ParetoPath& path : paths) {

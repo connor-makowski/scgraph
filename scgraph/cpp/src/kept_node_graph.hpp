@@ -135,23 +135,44 @@
 //   makes more labels than on a reduction with stored routes.
 //
 // THE EXPANSION OF A CONTRACTED EDGE
-//   On a reduction without routes to the boundary, edge_next_expanded_edge_ids is empty, so
-//   step 4 cannot read the rest of a route in the row of a hidden node. For a contracted edge
-//   from u to v, find_hidden_nodes_of_contracted_edge (searches_in_chain.hpp) runs
-//   find_pareto_paths on the edges of the chain of its nearest hidden node, from u to v, with
-//   the metrics of the query. Of the routes that it returns, the route whose totals are the
-//   closest to the weights of the edge gives the hidden nodes. A query expands each edge once,
-//   even when several paths take it.
-//   Example: a query from node 0 to node 1 returns two paths, one for each edge from node 0 to
-//   node 1. The edge (2 hours, 3 kg) has the nearest hidden node 3. The chain of node 3 has one
-//   route from node 0 to node 1, through node 3, with (2, 3). So the path is 0, 3, 1.
-//   Why it is right: the edge stands for a route through this chain, with the same totals in
-//   the metrics of the query, up to the rounding of the sums. Another route of the chain may
-//   dominate it in the metrics of the query. Then a stored edge from u to v is not above that
-//   route in any metric, and the search would take this edge in place of the expanded edge. So
-//   a returned path takes an edge whose route is a route that find_pareto_paths returns, or has
-//   its totals. The closest totals select it. The caller then adds the weights of the edges of
-//   the network for the totals of each path.
+//   What it answers. Step 4 of HOW A RUN GOES gives each contracted edge of a path its hidden
+//   nodes. Without routes to the boundary, edge_next_expanded_edge_ids is empty. So step 4
+//   cannot read the rest of a route in the row of a hidden node. The query searches the chain
+//   of the edge in its place.
+//   How two lists of totals are compared. The "difference" between the totals t of a route
+//   and the weights w of an edge is the largest relative difference over the metrics m: the
+//   largest |t[m] - w[m]| / |w[m]|. It is relative because the metrics have different units.
+//   A weight of 0 is divided by the smallest positive double in place of 0.
+//   How a run goes. Take a contracted edge from u to v. find_hidden_nodes_of_contracted_edge
+//   (searches_in_chain.hpp) runs find_pareto_paths from u to v on the edges of the chain of
+//   the nearest hidden node of the edge, with the metrics of the query. The route with the
+//   smallest difference to the edge gives the hidden nodes. A query expands each edge once,
+//   also when several paths take it.
+//   Example: a chain of the reduced nodes 5 and 6 joins the kept nodes 0 and 1.
+//     edge     hours  kg
+//     0 -> 5   1      4
+//     5 -> 1   1      4
+//     5 -> 6   1      0
+//     0 -> 6   2      1
+//     6 -> 1   2      1
+//   The routes from node 0 to node 1 are 0, 5, 1 with (2, 8), 0, 6, 1 with (4, 2), and
+//   0, 5, 6, 1 with (4, 5). The route 0, 6, 1 dominates the third route. So the reduction
+//   keeps two contracted edges from node 0 to node 1, with (2, 8) and (4, 2). A path takes the
+//   edge with (4, 2). find_pareto_paths in the chain returns the routes 0, 5, 1 and 0, 6, 1.
+//   Their differences to (4, 2) are max(2 / 4, 6 / 2) = 3 and 0. So the path is 0, 6, 1.
+//   Why it is right. Take a returned path, and a contracted edge e from u to v on this path.
+//   The edge e stands for one route R of the chain. In each metric of the reduction, R has
+//   the weight of e: both sums add the same weights from u, in the same order. In a metric of
+//   the query that is a plain sum, the two can differ by rounding in their last digits.
+//   - Suppose that another route of the chain dominates R in the metrics of the query.
+//     "Dominates" has the meaning of the glossary of ARCHITECTURE.md, section 4.
+//   - The reduction keeps every route from u to v that no other route dominates. So it keeps
+//     an edge e2 from u to v that is not above the dominating route in any metric.
+//   - Then e2 dominates e in the metrics of the query. So the same path with e2 in place of e
+//     dominates the returned path, and the search does not return a path through e.
+//   - So no route of the chain dominates R. find_pareto_paths returns R, or a route with the
+//     totals of R. This route has the smallest difference, and gives the hidden nodes.
+//   The caller then adds the weights of the edges of the network for the totals of each path.
 //
 // WHY THE RESULT IS RIGHT
 //   - When the ends are not in one chain, a path of the network from an origin to a
@@ -193,7 +214,7 @@ struct KeptNodeGraph {
 // find_pareto_paths does. weights_of_metrics and inverse_weights_of_metrics give, for each
 // metric of the query, the weight of each edge of reduced_graph and of reduced_inverse_graph.
 // `network_edges` gives the edges of the network by origin, with their weights in each metric
-// of the query: only a reduction without routes to the boundary reads it. The caller gives a
+// of the query. Only a reduction without routes to the boundary reads it. The caller gives a
 // reduction of two metrics or more, and nodes of the network as ends. It checks that no origin
 // node and no destination node are in one chain, and the arguments that find_pareto_paths does
 // not check.
