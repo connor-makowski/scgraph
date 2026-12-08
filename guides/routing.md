@@ -220,7 +220,7 @@ Choose `level_count=2` when the searches between two edits save more time than `
 
 `routes_to_the_boundary` chooses, for each level, whether the level stores its routes to the boundary or a search finds them. A route to the boundary joins a reduced node to a kept node next to its chain. The docstring of `Graph.create_reduction` gives the rule of `"auto"`, and when to choose each value. With two levels, `["searched", "stored"]` uses less memory than `"auto"`, and a search stays fast. `"searched"` uses the least memory.
 
-`reduction_level_table` shows what the reduction has built: one row for each level. A read builds nothing, so call `prepare()` first:
+`reduction_level_table` shows what the reduction has built. It has one row for each level. A read builds nothing, so call `prepare()` first:
 
 ```python
 north_america.create_reduction(level_count=2)
