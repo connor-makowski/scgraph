@@ -1452,7 +1452,17 @@ def test_reduce_reduces_the_graph_of_each_metric_and_keeps_its_routes(
     )
 
 
-def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that_is_not_reduced():
+# With two levels and chains of 1 node, the first level keeps the two hubs,
+# and the next level reduces one of them. The graph of the minutes then builds
+# its own next level, with its own weights.
+@pytest.mark.parametrize(
+    "settings",
+    [{}, {"level_count": 2, "max_node_count_of_chain": 1}],
+    ids=["one level", "two levels"],
+)
+def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
+    settings,
+):
     # Two hubs on the equator, one degree apart, each with two more neighbors.
     # A road joins them through node 2 (2 × 60 km), and a motorway through
     # node 3 (2 × 80 km). The default reduction rule keeps the east hub alone,
@@ -1478,7 +1488,7 @@ def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that
     # 1 minute for each km, and 40 minutes for each edge of the motorway
     motorway = {(0, 3): 40.0, (3, 0): 40.0, (3, 1): 40.0, (1, 3): 40.0}
     hubs.create_metric("minutes", weight_per_km=1.0, edge_weights=motorway)
-    hubs.create_reduction()
+    hubs.create_reduction(**settings)
 
     route = hubs.get_shortest_path(
         {"latitude": 0, "longitude": 0},

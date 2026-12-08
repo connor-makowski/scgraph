@@ -86,9 +86,9 @@ namespace {
 // writes in the chunks of the first round.
 // The size of a chunk follows from how the allocator of the system treats a freed array. It
 // keeps a small array for the next call, and it gives a very large one back to the system. So
-// a small graph gets chunks of 64 KB: its next reduce() finds this memory ready, and a first
+// a small graph gets chunks of 64 KB: its next build finds this memory ready, and a first
 // write to new memory is what costs the most in a call on a small network. A large graph gets
-// chunks of 64 MB: after reduce(), the process holds none of this memory.
+// chunks of 64 MB: after the build, the process holds none of this memory.
 // Example: with one metric, the search from node 1 of graph_reduction.hpp writes the records
 // (row 2, no hidden node, 0.5), (row 0, hidden node 2, 1), (row 3, no hidden node, 1) and
 // (row 4, no hidden node, 2), 16 bytes each, and one entry for the search: kept node 1, first
@@ -843,22 +843,21 @@ void build_reduction_with_routes_to_the_boundary(const GraphEdgeArrays& edges,
 }
 
 // This function tells whether the kernel omits the routes to the boundary of a reduction.
-// `node_chain_ids` gives the chain of each reduced node, and -1 for a kept node. The header
-// graph_reduction.hpp gives the conditions. The function throws std::invalid_argument for
-// "searched" with one metric and a negative weight.
+// `node_chain_ids` gives the chain of each reduced node, and -1 for a kept node. The comment of
+// build_graph_reduction in graph_reduction.hpp gives the cases. The function throws
+// std::invalid_argument for SEARCHED with one metric and a negative weight.
 bool should_omit_routes_to_the_boundary(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
                                         std::span<const int32_t> node_chain_ids, int32_t chain_count,
-                                        const std::string& routes_to_the_boundary) {
-    if (routes_to_the_boundary == "stored" || edges.weights_of_metrics.size() != 1) {
+                                        RoutesToTheBoundary routes_to_the_boundary, bool is_first_of_two_levels) {
+    if (routes_to_the_boundary == RoutesToTheBoundary::STORED || edges.weights_of_metrics.size() != 1) {
         return false;
     }
-    const bool is_searched = routes_to_the_boundary == "searched";
-    if (!is_searched) {
-        if (chain_count == 0) {
+    if (routes_to_the_boundary == RoutesToTheBoundary::AUTO) {
+        if (is_first_of_two_levels || chain_count == 0) {
             return false;
         }
-        // The two facts of the rule of "auto": the count of the kept nodes with an edge, and
-        // the node count of the largest chain.
+        // The two facts of the rule of AUTO: the count of the kept nodes with an edge, and the
+        // node count of the largest chain.
         std::vector<int64_t> node_counts_of_chains(chain_count, 0);
         int64_t kept_node_count = 0;
         for (size_t node_id = 0; node_id < node_chain_ids.size(); ++node_id) {
@@ -878,7 +877,7 @@ bool should_omit_routes_to_the_boundary(const GraphEdgeArrays& edges, const Grap
     const std::span<const double> weights = edges.weights_of_metrics[0];
     const bool has_negative_weight =
         std::any_of(weights.begin(), weights.end(), [](double weight) { return weight < 0.0; });
-    if (has_negative_weight && is_searched) {
+    if (has_negative_weight && routes_to_the_boundary == RoutesToTheBoundary::SEARCHED) {
         throw std::invalid_argument("routes_to_the_boundary='searched' needs weights that are not negative");
     }
     return !has_negative_weight && chain_count > 0;
@@ -970,20 +969,13 @@ bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_c
            MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SEARCH_ROUTES * node_count_of_the_largest_chain;
 }
 
-void check_routes_to_the_boundary(const std::string& routes_to_the_boundary) {
-    if (routes_to_the_boundary != "auto" && routes_to_the_boundary != "stored" && routes_to_the_boundary != "searched") {
-        throw std::invalid_argument("routes_to_the_boundary must be 'auto', 'stored' or 'searched', not '" +
-                                    routes_to_the_boundary + "'");
-    }
-}
-
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       const GraphEdgeArrays& inverse_edges,
                                                       std::span<const uint8_t> node_is_reduced,
                                                       const std::function<void()>& free_inverse_edges,
-                                                      const std::string& routes_to_the_boundary,
+                                                      RoutesToTheBoundary routes_to_the_boundary,
+                                                      bool is_first_of_two_levels,
                                                       bool remove_beaten_edges) {
-    check_routes_to_the_boundary(routes_to_the_boundary);
     auto arrays = std::make_shared<OwnedArrays>();
     arrays->node_is_reduced.assign(node_is_reduced.begin(), node_is_reduced.end());
     auto reduction = std::make_shared<GraphReduction>();
@@ -995,7 +987,7 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
     reduction->node_chain_ids = arrays->node_chain_ids;
 
     if (should_omit_routes_to_the_boundary(edges, inverse_edges, arrays->node_chain_ids, chain_count,
-                                           routes_to_the_boundary)) {
+                                           routes_to_the_boundary, is_first_of_two_levels)) {
         build_reduction_without_routes_to_the_boundary(edges, inverse_edges, chain_count,
                                                        free_inverse_edges, *arrays, *reduction);
     } else {
@@ -1024,7 +1016,8 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
 
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       std::span<const uint8_t> node_is_reduced,
-                                                      const std::string& routes_to_the_boundary,
+                                                      RoutesToTheBoundary routes_to_the_boundary,
+                                                      bool is_first_of_two_levels,
                                                       bool remove_beaten_edges) {
     if (edges.weights_of_metrics.size() > 1) {
         for (const std::span<const double>& weights : edges.weights_of_metrics) {
@@ -1043,5 +1036,5 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
     }
     return build_graph_reduction(
         edges, inverse_edge_arrays, node_is_reduced, [&inverse_edges] { inverse_edges.reset(); },
-        routes_to_the_boundary, remove_beaten_edges);
+        routes_to_the_boundary, is_first_of_two_levels, remove_beaten_edges);
 }

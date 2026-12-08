@@ -22,10 +22,9 @@ struct ReductionSettings {
     std::string reduction_rule = "star_mesh";
     int level_count = 1;
     std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN;
-    // The setting routes_to_the_boundary of each level, in the order of the levels: "auto",
-    // "stored" or "searched". It has level_count values. The binding checks them
-    // (read_routes_to_the_boundary_of_each_level in graph_bindings.cpp).
-    std::vector<std::string> routes_to_the_boundary_of_each_level = {"auto"};
+    // routes_to_the_boundary_of_each_level holds the setting routes_to_the_boundary of each
+    // level, in the order of the levels. It has level_count values.
+    std::vector<RoutesToTheBoundary> routes_to_the_boundary_of_each_level = {RoutesToTheBoundary::AUTO};
 
     bool operator==(const ReductionSettings&) const = default;
 };
@@ -77,8 +76,9 @@ protected:
     // second reduction, with routes to the boundary. The graph keeps the second reduction in
     // reduction_with_routes_to_the_boundary_ until reset_cache(). The graph then contains two
     // reductions. It uses more memory than a graph with one reduction with routes to the
-    // boundary. A hierarchy is built on the second reduction, so the path of a hierarchy query
-    // also takes its hidden nodes from it (expand_path).
+    // boundary. On a reduction without routes to the boundary, a hierarchy is built on the
+    // second reduction. The path of a hierarchy query then takes its hidden nodes from the
+    // second reduction too (expand_path).
     // Example: edges 0->2 (1), 2->3 (2), 3->1 (4), with nodes 2 and 3 reduced. The reduction
     // holds the edge 0->1 of weight 7, whose nearest hidden node is 2. The search from node 2
     // to node 1 inside the chain returns the nodes between its two ends, here node 3.
@@ -102,11 +102,11 @@ protected:
 
     // This method builds the graph of the next level and keeps it in next_level_graph_.
     // mark_nodes(next_level_graph) returns the marks of the next level, and the graph of the
-    // next level reads the reduction of these marks. `routes_to_the_boundary` is the setting
-    // of create_reduction(): the kernel applies it to the next level by itself. An error
-    // leaves this graph not reduced, as an error of the first level does.
+    // next level reads the reduction of these marks. `routes_to_the_boundary` is the setting of
+    // the next level. An error leaves this graph not reduced, as an error of the first level
+    // does.
     void add_next_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
-                                  const std::string& routes_to_the_boundary);
+                                  RoutesToTheBoundary routes_to_the_boundary);
 
     // Builds the reduction saved in reduction_settings_. On error, forgets reduction_settings_
     // and leaves the graph unreduced.
@@ -125,20 +125,18 @@ public:
     void reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id);
     const std::shared_ptr<GraphReduction>& get_reduction() const { return reduction_; }
 
-    // This method adds the next level of a reduction with level_count = 2, when the graph has
-    // more kept nodes than one chain can contain (should_add_next_level in
-    // reduction_rules.hpp). Otherwise it does nothing. The arguments are those of
-    // create_reduction(). An error leaves the graph not reduced.
-    void add_next_level_if_needed(int iterations, int32_t max_node_count_of_chain,
-                                  const std::string& routes_to_the_boundary);
+    // This method adds the next level of a reduction with level_count = 2. It does nothing when
+    // one chain can contain every kept node of the graph: should_add_next_level in
+    // reduction_rules.hpp gives the reason. `routes_to_the_boundary` is the setting of the next
+    // level. An error leaves the graph not reduced.
+    void add_next_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary);
     // This method adds a next level from marks, and runs no test. `node_is_reduced` holds the
     // marks of the next level of a graph with the same kept nodes and the same edges between
     // them: one byte for each node, 1 for a node that the next level reduces. The tests of a
     // next level read the edges and not the weights, so these marks fit this graph too.
-    // `routes_to_the_boundary` is the setting of create_reduction(). GeoGraph calls this
-    // method for the graph of each metric.
-    void add_next_level_from_marks(std::span<const uint8_t> node_is_reduced,
-                                   const std::string& routes_to_the_boundary);
+    // `routes_to_the_boundary` is the setting of the next level. GeoGraph calls this method for
+    // the graph of each metric.
+    void add_next_level_from_marks(std::span<const uint8_t> node_is_reduced, RoutesToTheBoundary routes_to_the_boundary);
     const std::shared_ptr<Graph>& get_next_level_graph() const { return next_level_graph_; }
     // This method returns the marks of the next level (one byte for each node, 1 for a node
     // that the next level reduces), or no value when this graph has no next level.
@@ -147,22 +145,24 @@ public:
     // graph has no next level.
     std::optional<int> get_next_level_kept_node_count() const;
 
-    // This method puts the hidden nodes back between each pair of nodes of a path. With
-    // `is_path_of_hierarchy_query`, it reads them in the reduction with routes to the boundary,
-    // on which the hierarchy was built (get_or_build_reduction_with_routes_to_the_boundary).
-    // So an edge of the path gets the hidden nodes of the route that the hierarchy read, and
-    // no search in a chain runs.
-    std::vector<int> expand_path(const std::vector<int>& path, bool is_path_of_hierarchy_query = false) const;
+    // This method puts the hidden nodes back between each pair of nodes of a path. It reads them
+    // in the reduction that the graph reads.
+    std::vector<int> expand_path(const std::vector<int>& path) const;
+    // This method puts the hidden nodes back between each pair of nodes of a path. It reads them
+    // in `reduction`: the reduction that the graph reads, or the second reduction with routes to
+    // the boundary. The path of a hierarchy query reads the reduction on which the hierarchy was
+    // built (get_or_build_reduction_with_routes_to_the_boundary). So an edge of the path gets the
+    // hidden nodes of the route that the hierarchy read.
+    std::vector<int> expand_path(const std::vector<int>& path, const GraphReduction& reduction) const;
     // The hidden nodes of an edge of reduced_graph (of reduced_inverse_graph if `inverse`), in
     // the order of the route
     std::vector<int> hidden_nodes_of_edge(int32_t edge_id, bool inverse) const;
     // The hidden nodes of the edge from `node_id` to the kept node `kept_node_id`, or no node
     // without this edge. With `inverse`, the edge stands for a route from the kept node. Of
-    // several edges, the one with the smallest weight is read. On a reduction without routes to
-    // the boundary, a search inside a chain gives the hidden nodes. `is_path_of_hierarchy_query`
-    // is the argument of expand_path.
-    std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse,
-                                  bool is_path_of_hierarchy_query = false) const;
+    // several edges, the one with the smallest weight is read. `reduction` is the argument of
+    // expand_path. On a reduction without routes to the boundary, a search inside a chain gives
+    // the hidden nodes.
+    std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse, const GraphReduction& reduction) const;
 
     // Getters for python bindings
     bool get_has_reduced_graph() const { return reduction_ != nullptr; }
@@ -200,17 +200,18 @@ public:
     // This method builds the reduction of the weights of the graph, as its one metric, from the
     // marks of a reduction rule: one byte for each node, 1 for a reduced node. The kernel reads
     // the edges and the inverse edges that the graph holds, and frees the inverse edges when it
-    // has read them. `routes_to_the_boundary` is the setting of create_reduction(): the kernel
-    // chooses with it whether the reduction has routes to the boundary (graph_reduction.hpp).
-    // With `remove_beaten_edges` true, the kernel removes the beaten edges: a next level asks it.
-    // The graph does not read the reduction: GeoGraph calls this method.
+    // has read them. `routes_to_the_boundary` and `is_first_of_two_levels` are the arguments of
+    // build_graph_reduction, which chooses with them whether the reduction has routes to the
+    // boundary. With `remove_beaten_edges` true, the kernel removes the beaten edges: a next level
+    // asks it. The graph does not read the reduction. GeoGraph calls this method.
     std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
-                                                               const std::string& routes_to_the_boundary,
+                                                               RoutesToTheBoundary routes_to_the_boundary,
+                                                               bool is_first_of_two_levels,
                                                                bool remove_beaten_edges = false);
 
     // Configures a reduction and builds it now unless `lazy` is true. Saved settings survive
-    // edits and reset_cache() until remove_reduction() is called. Throws std::invalid_argument
-    // for a wrong setting, before any change of the graph.
+    // edits and reset_cache() until remove_reduction() is called. The binding checks the settings
+    // (read_reduction_settings in graph_bindings.cpp).
     void create_reduction(const ReductionSettings& new_settings = {}, bool lazy = false);
 
     // Disables the reduction and clears any built reduction and dependent caches.

@@ -2,6 +2,8 @@
 `TypeError` for a value of the wrong type. Both builds raise the same type."""
 
 import numbers
+import re
+import warnings
 from array import array
 
 import pytest
@@ -191,11 +193,16 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
         lambda geograph: geograph.create_reduction(level_count=3),
         lambda geograph: geograph.create_reduction(
-            routes_to_the_boundary="omitted"
+            routes_to_the_boundary="sometimes"
         ),
         # Two values for a reduction of one level
         lambda geograph: geograph.create_reduction(
             routes_to_the_boundary=["searched", "stored"]
+        ),
+        # A loader checks its arguments before it reads its file, which does
+        # not exist here
+        lambda geograph: geograph.load_from_scgraph(
+            "missing.scgraph", reduce_iterations=-5
         ),
     ],
 )
@@ -214,6 +221,11 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         ),
         lambda geograph: geograph.create_reduction(level_count="2"),
         lambda geograph: geograph.create_reduction(routes_to_the_boundary=5),
+        # A loader checks its arguments before it reads its file, which does
+        # not exist here
+        lambda geograph: geograph.load_from_scgraph(
+            "missing.scgraph", lazy="yes"
+        ),
         # A point is a dict, and a coordinate is a number
         lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
         lambda geograph: geograph.add_coord_node(
@@ -388,25 +400,75 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
         )
 
 
+# Both builds give the same message. It names the argument and the value.
 @pytest.mark.parametrize(
-    "settings",
+    "settings, message",
     [
-        {"iterations": 1.5},
-        {"iterations": "a"},
-        {"iterations": None},
-        {"level_count": 1.5},
-        {"level_count": "2"},
-        {"routes_to_the_boundary": None},
-        {"level_count": 2, "routes_to_the_boundary": ["stored", 5]},
+        ({"iterations": 1.5}, "iterations must be an int, not 1.5"),
+        ({"iterations": "a"}, "iterations must be an int, not 'a'"),
+        ({"iterations": None}, "iterations must be an int, not None"),
+        (
+            {"iterations": True},
+            "iterations must be an int, not True. A bool is not a count.",
+        ),
+        ({"level_count": "2"}, "level_count must be an int, not '2'"),
+        (
+            {"level_count": True},
+            "level_count must be an int, not True. A bool is not a count.",
+        ),
+        (
+            {"routes_to_the_boundary": None},
+            "routes_to_the_boundary must be a str, or a list or a tuple of"
+            " str, not None",
+        ),
+        (
+            {"level_count": 2, "routes_to_the_boundary": ["stored", 5]},
+            "routes_to_the_boundary must be a str, or a list or a tuple of"
+            " str, not ['stored', 5]",
+        ),
+        ({"lazy": "yes"}, "lazy must be a bool, not 'yes'"),
     ],
 )
 def test_create_reduction_refuses_a_setting_of_the_wrong_type(
-    graph_class, settings
+    graph_class, settings, message
 ):
     graph = graph_class(_GRAPH)
 
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match=re.escape(message)):
         graph.create_reduction(**settings)
+
+
+# A count accepts an integer that is not an `int`, as a numpy integer is.
+def test_create_reduction_takes_counts_from_a_numpy_array(graph_class):
+    graph = graph_class(_GRAPH)
+    graph_with_int_counts = graph_class(_GRAPH)
+
+    graph.create_reduction(
+        _NodeId(1), level_count=_NodeId(1), max_node_count_of_chain=_NodeId(1)
+    )
+    graph_with_int_counts.create_reduction(
+        1, level_count=1, max_node_count_of_chain=1
+    )
+
+    assert graph.is_reduced == graph_with_int_counts.is_reduced
+
+
+# A loader names its argument `reduce_iterations` in the message. It checks
+# the argument before it reads its file, which does not exist here.
+@pytest.mark.parametrize(
+    "load",
+    [
+        GeoGraph.load_geograph,
+        GeoGraph.load_from_scgraph,
+        GeoGraph.load_from_geojson,
+        GeoGraph.load_from_osm,
+    ],
+)
+def test_a_loader_refuses_reduce_iterations_of_the_wrong_type(load):
+    with pytest.raises(
+        TypeError, match="reduce_iterations must be an int, not '1'"
+    ):
+        load("missing", reduce_iterations="1")
 
 
 def test_reduce_refuses_iterations_below_minus_one(graph_class):
@@ -416,11 +478,9 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
         graph.create_reduction(-5)
 
 
-# Both builds give the same message. Without a limit, the next level of a
-# reduction of two levels would reduce every node that the first level keeps,
-# and no search would read it. A search inside a chain needs weights that are
-# not negative, so "searched" refuses the last graph when it builds the
-# reduction.
+# Both builds give the same message. Two levels need a chain limit. Without a
+# limit, the next level would reduce every node that the first level keeps,
+# and no search would read the next level.
 @pytest.mark.parametrize(
     "graph, settings, message",
     [
@@ -434,8 +494,8 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
         ),
         (
             _GRAPH,
-            {"routes_to_the_boundary": "omitted"},
-            "must be 'auto', 'stored' or 'searched', not 'omitted'",
+            {"routes_to_the_boundary": "sometimes"},
+            "must be 'auto', 'stored' or 'searched', not 'sometimes'",
         ),
         (
             _GRAPH,
@@ -444,17 +504,14 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
         ),
         (
             _GRAPH,
-            {"level_count": 2, "routes_to_the_boundary": ["stored", "omitted"]},
-            "for each level, not 'omitted' for the next level",
-        ),
-        (
-            [{1: -1.0}, {0: 2.0, 2: 1.0}, {1: 1.0}],
-            {"routes_to_the_boundary": "searched"},
-            "'searched' needs weights that are not negative",
+            {
+                "level_count": 2,
+                "routes_to_the_boundary": ["stored", "sometimes"],
+            },
+            "for each level, not 'sometimes' for the next level",
         ),
     ],
 )
-@pytest.mark.filterwarnings("ignore:The pure-Python build always stores")
 def test_create_reduction_refuses_a_value_that_a_setting_does_not_accept(
     graph_class, graph, settings, message
 ):
@@ -464,13 +521,51 @@ def test_create_reduction_refuses_a_value_that_a_setting_does_not_accept(
         graph.create_reduction(**settings)
 
 
-# The pure-Python build always stores the routes to the boundary. So
-# "searched" changes nothing there, and the caller gets a warning.
-def test_the_pure_python_graph_warns_that_searched_routes_change_nothing():
-    graph = PyGraph(_GRAPH)
+# A search inside a chain needs weights that are not negative. With the C++
+# extension, "searched" refuses the negative weight from node 0 to node 1 when
+# create_reduction() builds the reduction.
+@needs_the_cpp_extension
+def test_searched_routes_refuse_a_negative_weight():
+    graph = CppGraph([{1: -1.0}, {0: 2.0, 2: 1.0}, {1: 1.0}])
 
-    with pytest.warns(UserWarning, match="always stores the routes"):
+    with pytest.raises(
+        ValueError, match="'searched' needs weights that are not negative"
+    ):
         graph.create_reduction(routes_to_the_boundary="searched")
+
+
+# The pure-Python build always stores the routes to the boundary. So
+# "searched" changes nothing there. The caller gets one warning, at the line of
+# the call. The negative weight from node 0 to node 1 raises no error, because
+# no search runs inside a chain.
+def test_the_pure_python_graph_warns_that_searched_routes_change_nothing():
+    graph = PyGraph([{1: -1.0}, {0: 2.0, 2: 1.0}, {1: 1.0}])
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        graph.create_reduction(routes_to_the_boundary="searched")
+
+    assert [(item.category, item.filename) for item in caught] == [
+        (UserWarning, __file__)
+    ]
+
+
+# A geograph with a second metric stores the routes to the boundary of its
+# first level, in both builds. The pure-Python build stores them at every
+# level. So "searched" changes nothing, and the caller gets one warning, at the
+# line of the call.
+def test_a_geograph_with_two_metrics_warns_that_searched_routes_change_nothing(
+    geograph,
+):
+    geograph.create_metric("hours", weight_per_km=2.0)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        geograph.create_reduction(routes_to_the_boundary="searched")
+
+    assert [(item.category, item.filename) for item in caught] == [
+        (UserWarning, __file__)
+    ]
 
 
 # Both builds give the same message. A bool is not a count of nodes.

@@ -51,6 +51,7 @@ from scgraph import network_release as pinned_network_release
 from scgraph.files import is_offline
 from scgraph.utils import check_is_not_string, resolve_cache_dir
 from scgraph.step_logs import log_step
+from scgraph.graph_utils import check_loader_arguments
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph.geograph import GeoGraph
@@ -408,6 +409,7 @@ class GeoGraphNetworks:
         """
         from scgraph.geograph import LazyGeoGraph
 
+        check_loader_arguments(reduce_iterations, lazy)
         check_is_not_string(node_modes, "node_modes")
         if not isinstance(load_elevation_metrics, bool):
             raise TypeError("load_elevation_metrics must be a bool.")
@@ -829,6 +831,7 @@ class GeoGraphNetworks:
             load_elevation_metrics, bool
         ):
             raise TypeError("load_elevation_metrics must be a bool or None.")
+        check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             options_copy = dict(options) if options is not None else None
             return LazyGeoGraph(
