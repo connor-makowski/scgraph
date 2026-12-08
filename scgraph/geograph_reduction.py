@@ -433,9 +433,16 @@ class GeoGraphReduction:
                 gets_next_level = next_level_marks is not None
             # With "auto", the first level of two levels stores its routes to
             # the boundary (`should_store_routes_to_the_boundary` in
-            # `scgraph/cpp/src/graph_reduction.hpp` gives the reason).
+            # `scgraph/cpp/src/graph_reduction.hpp` gives the reason). With
+            # other metrics, it follows the rule of one level: its stored routes
+            # would hold every route that no other route dominates, and
+            # `get_pareto_paths` reads this level only.
             routes_of_the_first_level = self._get_routes_to_the_boundary()
-            if gets_next_level and routes_of_the_first_level == "auto":
+            if (
+                gets_next_level
+                and routes_of_the_first_level == "auto"
+                and not metric_records
+            ):
                 routes_of_the_first_level = "stored"
             try:
                 # With one metric, the graph already holds the edges and their
