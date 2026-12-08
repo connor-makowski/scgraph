@@ -54,6 +54,9 @@ Subsets (--only) and the changes that need them:
                small, such as the neighbors of a node or the Pareto paths: the
                reductions, CH Prep, 200 searches and get_pareto_paths (a cost
                that grows with such a number). It runs only with --only
+               synthetic, alone or beside other sections. The run with no
+               argument writes benchmark.md and stays short, so it omits this
+               section. The section serves the comparison of two versions.
 
 The Pareto paths of the query section are a frozen scenario: a later version must
 find the same front on it, so that a change of time is a change of the code. The
@@ -980,11 +983,11 @@ SEARCHES = f"{SEARCH_COUNT} Dijkstra Searches, {ONE_LEVEL}"
 # C++ build to seconds.
 SYNTHETIC_GRAPHS = [
     ("Depot with a ring", build_depot_with_ring, 40_000, REDUCTIONS),
-    ("Depot with a ring", build_depot_with_ring, 10_000, [CH_PREP]),
+    ("Depot with a ring", build_depot_with_ring, 5_000, [CH_PREP]),
     ("2 depots", partial(build_depots_and_customers, 2), 50_000, [ONE_LEVEL]),
     ("20 depots", partial(build_depots_and_customers, 20), 2_500, REDUCTIONS),
     ("Clique", build_clique, 300, REDUCTIONS),
-    ("Clique", build_clique, 150, [CH_PREP]),
+    ("Clique", build_clique, 100, [CH_PREP]),
     ("Scale-free", build_scale_free, 5_000, [*REDUCTIONS, SEARCHES]),
     ("Line", build_line, 200_000, [ONE_LEVEL, CH_PREP]),
 ]
