@@ -291,11 +291,16 @@ class CHGraphPreprocessing:
           goes before a node with the same edges that needs a shortcut.
         - A node that needs shortcuts gets the importance
           `2 * shortcuts - in - out + 0.5 * contracted_edge_count + 0.5 * depth`.
-        - A shortcut counts twice, because it adds an edge to the graph that
-          is left and an edge to the hierarchy.
-        - The contracted edge count and the depth make a node wait. They have
-          half the weight of an edge, so that the count of edges decides
-          first.
+        - A shortcut has the weight 2, and an edge that the contraction
+          removes has the weight 1. So a node whose contraction adds as many
+          shortcuts as it removes edges gets an importance above 0, and it
+          waits.
+        - The contracted edge count and the depth have the weight 0.5. So one
+          more edge changes the importance more than one more contracted edge
+          or one more level of depth.
+        - The weights 2 and 0.5 are choices of this implementation. Another
+          weight changes the order of the contractions, and so the time of the
+          preprocessing and of the queries. It never changes a length.
         - The contracted edge count makes a node wait when the nodes around
           it are contracted. So the contractions spread over the whole graph.
         - The depth makes a node wait when many levels of contracted nodes
