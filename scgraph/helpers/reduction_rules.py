@@ -1,8 +1,8 @@
 """
 This module defines every reduction rule that `Graph.create_reduction` accepts:
 the node tests, the registry `REDUCTION_RULES`, the tests of a next level
-(`NEXT_LEVEL_TESTS`), argument validation (`find_reduction_rule`), and the
-condition for adding a next level (`should_add_next_level`). It is the
+(`NEXT_LEVEL_TESTS`), and the condition for adding a next level
+(`should_add_next_level`). It is the
 pure-Python version of `scgraph/cpp/src/reduction_rules.hpp`, which explains
 each test and rule with examples. Read it first. This module is internal.
 `scgraph/helpers/node_marking.py` runs the tests.
@@ -139,7 +139,7 @@ def has_no_more_extra_edges_than(
     """
     Tell whether a node has no more than `max_extra_edge_count` extra edges:
     its missing edges between neighbors minus its own edges. It is a test of
-    the next level of the star-cluster reduction rule. Unlike the star-mesh
+    the next level. Unlike the star-mesh
     test, this test has no limit on the count of neighbors. Example: a node has
     edges both ways with four other nodes, and no edge joins two of them. Its 8
     edges leave 12 missing edges, so the node passes with
@@ -245,78 +245,6 @@ NEXT_LEVEL_TESTS: tuple[ReductionTest, ...] = (
     ),
     has_neighbor,
 )
-
-
-def find_reduction_rule(
-    iterations: int,
-    reduction_rule: str,
-    max_node_count_of_chain: int | None,
-    level_count: int = 1,
-) -> ReductionRule:
-    """
-    Validate the arguments of `create_reduction()` and return the matching
-    `ReductionRule`.
-
-    The C++ binding raises the same errors for `max_node_count_of_chain`
-    (`read_max_node_count_of_chain` in `graph_bindings.cpp`), and
-    `find_reduction_rule` in `reduction_rules.hpp` raises the same errors for
-    `iterations`, `reduction_rule`, `level_count` and a missing chain limit.
-
-    Args:
-        iterations: Largest count of passes of each stage and of each later
-            test, -1 or more.
-        reduction_rule: Name of a reduction rule in `REDUCTION_RULES`.
-        max_node_count_of_chain: Largest node count of a chain, 1 or more, or
-            None for no limit.
-        level_count: Count of levels of the reduction, 1 or 2.
-
-    Returns:
-        The `ReductionRule` named by `reduction_rule`.
-
-    Raises:
-        TypeError: An argument has the wrong type.
-        ValueError: An argument is out of range, `reduction_rule` is unknown,
-            or `max_node_count_of_chain` is None for two levels.
-    """
-    if not isinstance(iterations, int):
-        raise TypeError(f"iterations must be an int, not {iterations!r}")
-    if iterations < -1:
-        raise ValueError(f"iterations must be -1 or more, not {iterations}")
-    if not isinstance(reduction_rule, str):
-        raise TypeError(f"reduction_rule must be a str, not {reduction_rule!r}")
-    if not isinstance(level_count, int):
-        raise TypeError(f"level_count must be an int, not {level_count!r}")
-    if level_count not in (1, 2):
-        raise ValueError(f"level_count must be 1 or 2, not {level_count}")
-    # Without a chain limit, one chain can contain all the kept nodes, and no
-    # search would read the reduced graph of the next level
-    # (`should_add_next_level`).
-    if max_node_count_of_chain is None and level_count == 2:
-        raise ValueError(
-            "max_node_count_of_chain must be an int with level_count=2, not"
-            " None"
-        )
-    rule = REDUCTION_RULES.get(reduction_rule)
-    if rule is None:
-        raise ValueError(
-            "reduction_rule must be 'star_triangle', 'star_mesh' or"
-            f" 'pass_through', not '{reduction_rule}'"
-        )
-    if max_node_count_of_chain is not None:
-        # A bool is an int in Python, but not a count of nodes.
-        if not isinstance(max_node_count_of_chain, int) or isinstance(
-            max_node_count_of_chain, bool
-        ):
-            raise TypeError(
-                "max_node_count_of_chain must be an int or None, not"
-                f" {max_node_count_of_chain!r}"
-            )
-        if max_node_count_of_chain < 1:
-            raise ValueError(
-                "max_node_count_of_chain must be 1 or more, not"
-                f" {max_node_count_of_chain!r}"
-            )
-    return rule
 
 
 def should_add_next_level(
