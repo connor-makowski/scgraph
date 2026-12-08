@@ -232,6 +232,23 @@ def test_graph_create_reduction_lazy_builds_on_first_search(graph_class):
     assert result == {"path": [0, 1, 2, 3, 4, 5], "length": 5.0}
 
 
+# reduction_level_table describes what the graph has built. A read builds
+# nothing, so the table is empty until the first build.
+def test_graph_reduction_level_table_is_empty_until_the_reduction_is_built(
+    graph_class,
+):
+    graph = graph_class(_copy_graph(_CHAIN_GRAPH))
+    graph.create_reduction(lazy=True)
+
+    table_before_the_build = graph.reduction_level_table
+    graph.prepare(["reduction"])
+
+    assert table_before_the_build == []
+    assert [row["name"] for row in graph.reduction_level_table] == [
+        "first level"
+    ]
+
+
 def test_graph_remove_reduction_stops_rebuilds(graph_class):
     graph = graph_class(_copy_graph(_CHAIN_GRAPH))
     graph.create_reduction()

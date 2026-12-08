@@ -7,6 +7,7 @@ from copy import deepcopy
 import pytest
 from scgraph import NegativeCycleError, PathNotFoundError
 from scgraph.graph import Graph as PyGraph
+from scgraph.helpers.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
 
@@ -386,7 +387,7 @@ CYCLE_THROUGH_TWO_KEPT_NODES = [
 # One pass of reduce(), or passes until nothing changes.
 _ITERATIONS = [1, -1]
 
-_REDUCTION_RULES = ["star_triangle", "star_mesh", "pass_through"]
+_REDUCTION_RULES = list(REDUCTION_RULES)
 
 # The graphs of the general test have fewer than 30 nodes, so the default limit
 # of 256 nodes of a chain cuts no chain. One graph in four is also reduced with
@@ -427,6 +428,12 @@ SETTINGS_CASES = [
         ("cpp",),
         GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
         {**_TWO_LEVELS, "routes_to_the_boundary": "searched"},
+    ),
+    (
+        "two levels, searched then stored",
+        ("cpp",),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
+        {**_TWO_LEVELS, "routes_to_the_boundary": ["searched", "stored"]},
     ),
 ]
 
@@ -580,7 +587,7 @@ def _list_reduced_graphs(
         bytes(g._mark_reduced_nodes(iterations, "star_mesh", 2)),
     )
     g._reduce_with(reduction, 0)
-    g._add_next_level_if_needed(iterations, 2, "stored")
+    g._add_next_level(iterations, 2, "stored")
     yield grid, g, "dijkstra", "next level, metric 0 of two"
     next_level_marks = g._get_next_level_marks()
     g = graph_class(deepcopy(grid_of_second_metric))

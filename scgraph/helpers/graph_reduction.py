@@ -9,15 +9,16 @@ each node, the form in which the pure-Python `Graph` holds them. A search writes
 edges of a row to a list of this row, so no sort is needed: the searches run in the
 order of the kept nodes, which is the order of a row. A label holds its weights in
 its entry of the queue. And it always builds the routes to the boundary of every
-reduced node, because the pure-Python searches read them: it takes the argument
-`routes_to_the_boundary` of the C++ kernel, and only checks it.
+reduced node, because the pure-Python searches read them. It takes the arguments
+`routes_to_the_boundary` and `is_first_of_two_levels` of the C++ kernel, and does not
+read them.
 """
 
-import warnings
 from array import array
 from bisect import bisect_left
 from heapq import heappop, heappush
 from collections.abc import Iterable, Sequence
+from enum import StrEnum
 from typing import NamedTuple
 from itertools import accumulate, chain
 from math import isfinite
@@ -29,6 +30,17 @@ from scgraph.errors import NegativeCycleError
 # to, weight of the edge). The weight is a number for one metric, and a tuple
 # with one number for each metric for several metrics.
 Rows = Sequence[Iterable[tuple[int, object]]]
+
+
+class RoutesToTheBoundary(StrEnum):
+    """The values of the setting `routes_to_the_boundary` of `create_reduction()`
+    for one level. `Graph.create_reduction` gives the meaning of each value. The
+    C++ kernel has the same three values (`scgraph/cpp/src/graph_reduction.hpp`).
+    """
+
+    AUTO = "auto"
+    STORED = "stored"
+    SEARCHED = "searched"
 
 
 class GraphReduction(NamedTuple):
@@ -75,6 +87,12 @@ class GraphReduction(NamedTuple):
     def node_count(self) -> int:
         """The count of nodes of the graph, kept or reduced."""
         return len(self.node_is_reduced)
+
+    @property
+    def has_routes_to_the_boundary(self) -> bool:
+        """True: the kernel of this module stores the routes to the boundary
+        of every reduced node."""
+        return True
 
     def with_metric_weights(
         self,
@@ -191,79 +209,13 @@ def find_largest_and_median_finite_weight(
     )
 
 
-def read_routes_to_the_boundary_of_each_level(
-    routes_to_the_boundary: str | Sequence[str], level_count: int
-) -> list[str]:
-    """
-    Read the argument `routes_to_the_boundary` of `create_reduction()`, and
-    return one value for each level, in the order of the levels. The C++
-    extension has the same function, with the same errors and no warning.
-
-    Args:
-        routes_to_the_boundary: "auto", "stored" or "searched": one value that
-            every level follows, or a list or a tuple with one value for each
-            level.
-        level_count: The count of levels of the reduction, 1 or 2.
-
-    Returns:
-        A new list with one value for each level.
-
-    Raises:
-        TypeError: The argument is not a string, or a list or a tuple of
-            strings.
-        ValueError: The count of values is not `level_count`, or a value is
-            not one of the three.
-
-    Warns:
-        UserWarning: A level asks for "searched". The kernel of this module
-            always stores the routes to the boundary.
-    """
-    is_one_value = isinstance(routes_to_the_boundary, str)
-    values = (
-        [routes_to_the_boundary] * level_count
-        if is_one_value
-        else routes_to_the_boundary
-    )
-    if not isinstance(values, (list, tuple)) or not all(
-        isinstance(value, str) for value in values
-    ):
-        raise TypeError(
-            "routes_to_the_boundary must be a str, or a list or a tuple of"
-            f" str, not {routes_to_the_boundary!r}"
-        )
-    if len(values) != level_count:
-        raise ValueError(
-            f"routes_to_the_boundary has {len(values)} values, and level_count"
-            f" is {level_count}. Give one value for every level, or one value"
-            " for each level: create_reduction(level_count=2,"
-            " routes_to_the_boundary=['searched', 'stored'])"
-        )
-    for level, value in zip(("first", "next"), values):
-        if value not in ("auto", "stored", "searched"):
-            raise ValueError(
-                "routes_to_the_boundary must be 'auto', 'stored' or 'searched'"
-                + (
-                    f", not '{value}'"
-                    if is_one_value
-                    else f" for each level, not '{value}' for the {level} level"
-                )
-            )
-    if "searched" in values:
-        warnings.warn(
-            "The pure-Python build always stores the routes to the boundary:"
-            " routes_to_the_boundary='searched' changes nothing. Pass 'auto'"
-            " or 'stored'.",
-            stacklevel=3,
-        )
-    return list(values)
-
-
 def build_graph_reduction(
     node_first_edge_ids: array | memoryview,
     edge_destination_node_ids: array | memoryview,
     weights_of_metrics: list[array | memoryview],
     node_is_reduced: bytes | bytearray | memoryview,
-    routes_to_the_boundary: str = "stored",
+    routes_to_the_boundary: str = RoutesToTheBoundary.STORED,
+    is_first_of_two_levels: bool = False,
 ) -> GraphReduction:
     """
     Build the reduction of a graph, for one metric or more.
@@ -278,15 +230,16 @@ def build_graph_reduction(
             metric, a weight can be negative.
         node_is_reduced: One mark for each node: 1 for a node that a reduction
             rule marked, 0 for a kept node.
-        routes_to_the_boundary: The setting of `create_reduction()`. This
-            kernel stores the routes to the boundary with every value.
+        routes_to_the_boundary: The setting of the level. This kernel stores
+            the routes to the boundary with every value.
+        is_first_of_two_levels: True for the first level of a reduction with
+            two levels. This kernel does not read it.
 
     Returns:
         The reduction. `scgraph/cpp/src/graph_reduction.hpp` explains it.
 
     Raises:
-        ValueError: A weight is negative with several metrics, or with one
-            metric and "searched", as in the C++ kernel.
+        ValueError: A weight is negative with several metrics.
         NegativeCycleError: A search met a cycle of negative length. The nodes
             of such a cycle are all reduced, or all reduced but one.
     """
@@ -326,7 +279,6 @@ def build_graph_reduction(
         inverse_rows,
         node_is_reduced,
         metric_count,
-        routes_to_the_boundary,
     )
 
 
@@ -335,7 +287,6 @@ def build_graph_reduction_from_rows(
     inverse_rows: Rows,
     node_is_reduced: bytes | bytearray | memoryview | list[bool],
     metric_count: int,
-    routes_to_the_boundary: str = "stored",
 ) -> GraphReduction:
     """
     Build the reduction of a graph from its edges as rows, for a caller that
@@ -352,19 +303,7 @@ def build_graph_reduction_from_rows(
             order of the edge ids.
         node_is_reduced: One mark for each node, true for a reduced node.
         metric_count: The count of metrics.
-        routes_to_the_boundary: The setting of `create_reduction()`.
     """
-    # The C++ kernel cannot search the routes of a graph with a negative
-    # weight. This kernel never searches them, and refuses the same input.
-    if (
-        routes_to_the_boundary == "searched"
-        and metric_count == 1
-        and any(weight < 0 for row in rows for _, weight in row)
-    ):
-        raise ValueError(
-            "routes_to_the_boundary='searched' needs weights that are not"
-            " negative"
-        )
     node_is_reduced = bytes(node_is_reduced)
     node_chain_ids = _number_chains(rows, inverse_rows, node_is_reduced)
     # The searches on the inverse rows find the routes that end at a kept

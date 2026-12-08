@@ -346,12 +346,13 @@ The code, the tests and the documents use these words for a reduction, each with
 |---|---|
 | Reduced node, kept node | A node that the reduction rule marked, and a node that it did not mark. A search visits kept nodes only |
 | Chain | A group of reduced nodes joined by edges |
-| Boundary node of a chain | A kept node with an edge to or from the chain |
-| Contracted edge | An edge between two boundary nodes that stands for the shortest route between them through the chain |
-| Hidden nodes of an edge | The reduced nodes of the route that the edge stands for |
+| Boundary node of a chain | A kept node with an edge to or from the chain. An inbound node has an edge into the chain, and an outbound node has an edge from it |
+| Contracted edge | An edge between two kept nodes that stands for the shortest route between them through reduced nodes |
+| Hidden nodes of an edge | The reduced nodes of the route that a contracted edge stands for |
 | Route to the boundary | A route that joins a reduced node to a boundary node of its chain, through reduced nodes only |
-| Extra edges | The edges that hiding a node adds to the reduced graph: its missing edges between neighbors minus its own edges |
-| Reduction level, first level, next level | One full pass of marking and building a reduction. A reduction of two levels (`level_count=2`) builds a first level on the graph, then a next level on the kept nodes of the first level |
+| Extra edges | The edges that the reduction of a node adds to the reduced graph: its missing edges between neighbors minus its own edges |
+| First level, next level | The reduction of the graph, and the reduction of the graph of the kept nodes of the first level. A reduction with two levels (`level_count=2`) has both |
+| Dominates | A route dominates another route between the same two nodes when it is not above the other route in any metric, and below it in one |
 
 `graph.create_reduction(iterations=-1, *, reduction_rule="star_mesh", level_count=1, max_node_count_of_chain=256, routes_to_the_boundary="auto", lazy=False)` reduces a `Graph` in memory (the older `reduce()` is a deprecated alias; `remove_reduction()` disables the reduction):
 
@@ -373,7 +374,11 @@ The code, the tests and the documents use these words for a reduction, each with
 
    The result is a reduction. A reduction is one object that holds these edges in arrays. The graph reads it for its searches. `scgraph/cpp/src/graph_reduction.hpp` explains the arrays and the searches that build them.
 
-   A reduction can omit its routes to the boundary. They are most of its edges, so the reduction then uses less memory. A query finds the routes that it needs with a search in the chain (`scgraph/cpp/src/searches_in_chain.hpp`). The setting `routes_to_the_boundary` chooses, with one value or with one value for each level: `"stored"`, `"searched"`, or `"auto"`. The principle of `"auto"`: a level stores its routes when its largest chain is large beside the search that a query runs. The kernel owns the rule of one level (`should_store_routes_to_the_boundary` in `scgraph/cpp/src/graph_reduction.hpp`): a level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. With two levels, the first level stores its routes, because a search runs on the kept nodes of the next level: the caller of the kernel asks for `"stored"` there, and the rule chooses for the next level. The pure-Python kernel always stores them. A hierarchy and the reduced graphs in the form of release 3.6 need the stored routes. On a level without them, the graph builds a second reduction for these readers, and the path of a hierarchy query takes its hidden nodes from it.
+   A level can omit its routes to the boundary. They are most of its edges, so the level then uses less memory. A query finds the routes that it needs with a search in the chain (`scgraph/cpp/src/searches_in_chain.hpp`).
+   * The setting `routes_to_the_boundary` gives each level `"stored"`, `"searched"` or `"auto"`. The docstring of `Graph.create_reduction` gives the rule of `"auto"`.
+   * The kernel `build_graph_reduction` applies the rule. Its caller passes the value of the level, and tells whether the level is the first of two levels. The kernel knows the count of metrics.
+   * The pure-Python kernel always stores the routes.
+   * A hierarchy and the reduced graphs in the form of release 3.6 read stored routes. On a level without them, the graph builds a second reduction with stored routes. A hierarchy query takes the hidden nodes of its path from this second reduction.
 4. **Add a next level (`level_count=2` only)**: Steps 1 to 3 are the first level. The graph of the next level holds the kept nodes of the first level, with the edges of the reduced graph between them, and empty rows for first-level reduced nodes so node ids do not change. `create_reduction()` reduces this graph in the same way, with tests that accept extra edges: `has_no_more_extra_edges_than` with a bound that doubles from 1 to 1,024, then `has_neighbor`. A graph gets a next level only when it has more kept nodes than one chain can contain. The docstring of `scgraph/graph_reducer.py` explains the next level, with an example (*THE NEXT LEVEL*).
 5. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph (or on the graph of the next level when the graph has one).
@@ -385,11 +390,27 @@ The code, the tests and the documents use these words for a reduction, each with
 
 `iterations=-1`, the default, repeats the passes until a pass marks no new node. `iterations=1` runs one pass.
 
-The kernel builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric, and two nodes keep every route that no other route dominates: a route dominates another one when its weight is not above the other's in any metric. `Graph.create_reduction` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed: an edit of a graph drops the built reduction while keeping its `ReductionSettings`, and the next search or `prepare()` rebuilds it lazily.
+The kernel builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric. Two nodes keep every route that no other route dominates (*Dominates* in the table above). Of several routes with the same weights, the kernel keeps one. `Graph.create_reduction` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed: an edit of a graph drops the built reduction while keeping its `ReductionSettings`, and the next search or `prepare()` rebuilds it lazily.
 
 Every loader of `GeoGraph` calls `GeoGraph.create_reduction` at the end of its load, unless it gets `reduce_iterations=0`. Every loader calls it with `lazy=True`: it records the reduction rule and the iterations, and builds nothing. The first query or `prepare()` that needs the reduction builds one reduction for every metric of the geograph (section 2, *Classes and Metrics*). So a user who creates metrics after the load pays one build. The reduction rule runs once, because every reduction rule reads the edges and not the weights. The kernel then runs once, with the weights of `length` and of each metric that is not a plain sum. A plain sum is a metric that `create_metric` made with `weighted_sum_of` and without `edge_weights`, while each metric that it names keeps its weights. `graph_object` and the graph of each metric read this reduction with the weights of their metric. The graph of a plain sum reads the same arrays, with one array of weights for each reduced graph: the same sum of the weights of the metrics that it names. Called without `lazy=True`, `create_reduction()` builds the reduction at the call.
 
 With the C++ extension, the star-mesh rule and the build of its reduction run on several threads. `scgraph/cpp/src/tasks_on_threads.hpp` explains how many threads a kernel uses, and why its result does not depend on their count.
+
+#### Where the Code Is
+
+Each row gives a part of the reduction, the functions of each build, and the test to run first. A star (*) marks a pair of functions with two names in the two builds.
+
+| Part | Python | C++ | Test to run first |
+|---|---|---|---|
+| The check of the settings | `graph_utils.read_reduction_settings` | The binding calls the Python function (`read_reduction_settings` in `bindings/graph_bindings.cpp`) | `test/61` |
+| The marks | `helpers/node_marking.mark_reduced_nodes`, with the tests of `helpers/reduction_rules.py` | `mark_reduced_nodes` in `node_marking.hpp`, with the tests of `reduction_rules.hpp` | `test_dual_sided_reduction_parity_marnet` in `test/41` |
+| The build of a level | `GraphReducer._ensure_reduction` (*), `_build_reduction_from_marks`, `helpers/graph_reduction.build_graph_reduction` | `GraphReducer::build_configured_reduction` (*), `build_reduction_from_marks`, `build_graph_reduction` in `graph_reduction.cpp` | The general test of `test/33` |
+| The form of a level (the rule of `"auto"`) | None: the pure-Python kernel stores every route | `should_omit_routes_to_the_boundary` and `should_store_routes_to_the_boundary` in `graph_reduction.cpp` | `test_routes_to_the_boundary_chooses_the_form_of_each_level` in `test/43` |
+| The next level | `GraphReducer._add_next_level`, `_add_next_level_marked_by` | `GraphReducer::add_next_level`, `add_next_level_marked_by` | The cases "two levels" of the general test of `test/33` |
+| A query at a reduced node | `GraphReducer.run_with_reduced` (*) | `Graph::run_query_with_reducer` (*) in `graph.cpp`, `find_routes_to_the_boundary` in `searches_in_chain.cpp` | The general test of `test/33` |
+| The expansion of a path | `GraphReducer.expand_path`, `_find_hidden_nodes` (*) | `GraphReducer::expand_path`, `hidden_nodes` (*) | The general test of `test/33` |
+| What a reduction has built | `graph_reducer.build_reduction_level_table` | The binding calls the Python function | `test/43`, `test/68` |
+| The reduction of a geograph | `GeoGraphReduction._build_reduction` in `geograph_reduction.py` | It calls the kernel of the build | `test/62` |
 
 When a metric is created, created again or removed, the reduction no longer fits the metrics of the geograph. The next query builds it again for the new list, with the marks of the reduction rule that the geograph kept: no reduction rule runs. A plain sum needs no new reduction. An edit drops the reduction and the marks, and the next query runs the reduction rule again. The docstring of [`geograph_reduction.py`](scgraph/geograph_reduction.py) explains the reduction of a geograph, with an example.
 
@@ -472,10 +493,12 @@ flowchart TD
 **Of a `Graph`.** `reset_cache(targets=None)` clears the built caches below while keeping configured settings (`ReductionSettings`, `CHHierarchySettings`, `TNRHierarchySettings`). `add_node`, `remove_node`, `add_edge` and `remove_edge` call `reset_cache()`:
 * the shortest path trees of `cached_shortest_path`;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
+* the graph of the next level (`_next_level_graph`), with its own reduction and its own caches;
+* in the C++ build, the second reduction with stored routes. A level without stored routes builds it for a hierarchy, or at the first read of `reduced_graph`, `reduced_inverse_graph` or their connections;
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 
-An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again. Pass `targets` from `{"reduction", "hierarchy", "shortest_path_trees"}` to clear only a subset; clearing `"reduction"` cascades to `"hierarchy"` and `"shortest_path_trees"`. Call `graph.prepare(targets=None)` to build missing configured structures upfront (`targets` from `{"reduction", "hierarchy"}`). Preparing `"hierarchy"` prepares `"reduction"` first.
+`reset_cache()` drops the graph of the next level and the second reduction with the reduction. An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again. Pass `targets` from `{"reduction", "hierarchy", "shortest_path_trees"}` to clear only a subset; clearing `"reduction"` cascades to `"hierarchy"` and `"shortest_path_trees"`. Call `graph.prepare(targets=None)` to build missing configured structures upfront (`targets` from `{"reduction", "hierarchy"}`). Preparing `"hierarchy"` prepares `"reduction"` first.
 
 **Of a thread, in the C++ build.** Each thread keeps the rings of `dijkstra_buckets` and `bidirectional_buckets` after a query. A ring is the list of buckets that a search reuses in turn, with up to 65,537 buckets, so that the next bucket search does not allocate them again. They are freed when the thread ends.
 
