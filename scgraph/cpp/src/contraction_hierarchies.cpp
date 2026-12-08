@@ -208,21 +208,22 @@ double CHGraph::default_heuristic(int node_id) const {
         shortcuts_cache_table[node_id] = std::move(found_shortcuts);
     }
 
-    // The importance of the node: contraction_hierarchies.py explains each term, with an
-    // example, in CHGraphPreprocessing.default_heuristic. The rows hold only the nodes that
-    // are not contracted: the contraction of a node removes it from the rows of its neighbors.
+    // The docstring of CHGraphPreprocessing.default_heuristic in contraction_hierarchies.py
+    // explains each term of the importance, with an example. The rows of a node that is not
+    // contracted name only nodes that are not contracted, because a contraction removes the
+    // contracted node from the rows of its neighbors.
     const int in_edges = contracting_inverse_graph[node_id].size();
     const int out_edges = contracting_graph[node_id].size();
     if (shortcuts_needed == 0) {
         return -static_cast<double>(in_edges + out_edges);
     }
-    return 2.0 * shortcuts_needed - in_edges - out_edges + 0.5 * contracted_neighbor_count_of_each_node[node_id] +
+    return 2.0 * shortcuts_needed - in_edges - out_edges + 0.5 * contracted_edge_count_of_each_node[node_id] +
            0.5 * hierarchy_depth_of_each_node[node_id];
 }
 
 void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     shortcuts_cache_table.assign(nodes_count, std::nullopt);
-    contracted_neighbor_count_of_each_node.assign(nodes_count, 0);
+    contracted_edge_count_of_each_node.assign(nodes_count, 0);
     hierarchy_depth_of_each_node.assign(nodes_count, 0);
 
     if (!heuristic_fn) {
@@ -283,26 +284,35 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
             }
         }
 
-        // Remove node_id from the rows of its neighbors, and mark them for a new value. The
-        // rows of node_id stay: they become its upward edges. A neighbor counts node_id only
-        // when one of its rows held it. On a reduced graph, a reduced node lists boundary nodes
-        // whose rows do not list it, and these boundary nodes do not count it.
-        const int depth_above_node = hierarchy_depth_of_each_node[node_id] + 1;
-        auto remove_from_neighbor = [&](std::unordered_map<int, double>& neighbor_row, int neighbor_id) {
-            if (neighbor_row.erase(node_id) > 0) {
-                contracted_neighbor_count_of_each_node[neighbor_id]++;
+        // The contraction removes node_id from the rows of its neighbors. The rows of node_id
+        // stay, because they become its upward edges. For a neighbor in the out row of node_id,
+        // the opposite row is the in row of the neighbor. For a neighbor in the in row of
+        // node_id, it is the out row of the neighbor. A neighbor counts node_id in its
+        // contracted edge count only when its opposite row named node_id. ARCHITECTURE.md
+        // defines reduced nodes and boundary nodes. On a reduced graph, the rows of a reduced
+        // node can name a boundary node whose rows do not name the reduced node. Such a
+        // boundary node does not count the reduced node.
+        const int minimum_depth_of_neighbor = hierarchy_depth_of_each_node[node_id] + 1;
+        // update_neighbor_after_contraction removes node_id from the opposite row of a
+        // neighbor. When this row named node_id, it updates the contracted edge count and the
+        // depth of the neighbor. It also marks a neighbor that is not contracted for a new
+        // importance.
+        auto update_neighbor_after_contraction = [&](std::unordered_map<int, double>& opposite_row,
+                                                     int neighbor_id) {
+            if (opposite_row.erase(node_id) > 0) {
+                contracted_edge_count_of_each_node[neighbor_id]++;
                 hierarchy_depth_of_each_node[neighbor_id] =
-                    std::max(hierarchy_depth_of_each_node[neighbor_id], depth_above_node);
+                    std::max(hierarchy_depth_of_each_node[neighbor_id], minimum_depth_of_neighbor);
             }
             if (!contracted[neighbor_id]) {
                 up_to_date[neighbor_id] = false;
             }
         };
         for (const auto& [neighbor_id, _] : contracting_graph[node_id]) {
-            remove_from_neighbor(contracting_inverse_graph[neighbor_id], neighbor_id);
+            update_neighbor_after_contraction(contracting_inverse_graph[neighbor_id], neighbor_id);
         }
         for (const auto& [neighbor_id, _] : contracting_inverse_graph[node_id]) {
-            remove_from_neighbor(contracting_graph[neighbor_id], neighbor_id);
+            update_neighbor_after_contraction(contracting_graph[neighbor_id], neighbor_id);
         }
     }
 
@@ -338,7 +348,7 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     witness_target_ids = {};
     witness_resolved = {};
     shortcuts_cache_table = {};
-    contracted_neighbor_count_of_each_node = {};
+    contracted_edge_count_of_each_node = {};
     hierarchy_depth_of_each_node = {};
 }
 

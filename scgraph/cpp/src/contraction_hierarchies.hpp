@@ -30,9 +30,10 @@ protected:
     std::vector<std::unordered_map<int, double>> contracting_graph;
     std::vector<std::unordered_map<int, double>> contracting_inverse_graph;
     std::vector<bool> contracted;
-    // The two terms of default_heuristic that the contraction of a neighbor changes:
-    // contraction_hierarchies.py, CHGraphPreprocessing.default_heuristic, defines them
-    std::vector<int> contracted_neighbor_count_of_each_node;
+    // contracted_edge_count_of_each_node and hierarchy_depth_of_each_node hold two terms of
+    // default_heuristic. The contraction of a neighbor changes them. The docstring of
+    // CHGraphPreprocessing.default_heuristic in contraction_hierarchies.py defines them.
+    std::vector<int> contracted_edge_count_of_each_node;
     std::vector<int> hierarchy_depth_of_each_node;
     int settled_limit;
     mutable std::vector<double> witness_distances;
