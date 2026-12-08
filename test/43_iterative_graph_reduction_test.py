@@ -306,8 +306,8 @@ def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
 
 
 def _line(node_count):
-    # A line of nodes, with an edge of weight 1 both ways between two
-    # neighbors
+    # This graph is a line of nodes. An edge of weight 1 joins two neighbors
+    # both ways.
     return [
         {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
         for u in range(node_count)
@@ -397,9 +397,11 @@ def test_routes_to_the_boundary_chooses_the_form_of_each_level(
     ] == kept_node_counts_and_forms
 
 
-# The grid of THE NEXT LEVEL in `scgraph/graph_reducer.py`: 4 rows of 4 nodes,
-# with an edge of weight 1 both ways between two neighbors. Its next level
-# keeps 5 nodes, and a route of two edges beats some edges between them.
+# The example of the section THE NEXT LEVEL of `scgraph/graph_reducer.py` uses
+# this grid. The grid has 4 rows of 4 nodes. An edge of weight 1 joins two
+# neighbors in both directions. The next level of the grid keeps 5 nodes. Some
+# edges between these 5 nodes are beaten. For each of these edges, a route of
+# two edges through a third kept node is shorter.
 def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
     # A neighbor is in the same row or in the same column.
     grid = [

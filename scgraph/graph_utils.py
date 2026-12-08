@@ -1,14 +1,16 @@
 """Helpers shared by `Graph`, `CHGraph` and `TNRGraph`.
 
-`GraphUtils` holds the graph and its inverse, checks the inputs of a search, rebuilds a
-path from its predecessors, validates a graph and keeps the cache of shortest path
-trees. `GraphModifiers` adds and removes nodes and edges (`add_node`, `add_edge`,
-`remove_node`, `remove_edge`). `normalize_node_input` turns an origin or a destination
-into a dict of node ids and distances. `check_node_id`, `check_number` and
+`GraphUtils` holds the graph and its inverse, and checks the inputs of a search. It
+rebuilds a path from the predecessor of each node, the node before it on the path. It
+validates a graph, and keeps the cache of shortest path trees. A shortest path tree
+gives the shortest paths from one origin to every node. `GraphModifiers` adds and
+removes nodes and edges (`add_node`, `add_edge`, `remove_node`, `remove_edge`).
+`normalize_node_input` turns an origin or a destination into a dict of node ids and
+distances. `check_node_id`, `check_number` and
 `check_node_input` check a node id, a number and an origin or a destination.
 `read_reduction_settings` checks the arguments of `create_reduction()` for both
-builds, and `check_loader_arguments` checks the two arguments of a loader that
-the reduction reads.
+builds. `check_loader_arguments` checks the two arguments of a loader that the
+reduction reads.
 """
 
 import threading
@@ -42,14 +44,16 @@ GEOGRAPH_RESET_CACHE_TARGETS = frozenset(
 
 
 # AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES gives the value "auto" of the
-# setting `max_edge_count_of_node_to_remove_beaten_edges` at each level: 0 at the
-# first level, and 256 at the next level. At the first level, the removal of the
-# beaten edges makes the build longer and no search faster. No kept node of the
-# next level of marnet, north_america_rail, oak_ridge_maritime, us_freeway,
-# world_sea or world_highways_and_marnet has more than 256 edges. So the limit
-# keeps every removal on these networks, and the time of the step stays in
-# proportion to the edge count on any network (`scgraph/cpp/src/graph_reduction.hpp`,
-# BEATEN EDGES).
+# setting `max_edge_count_of_node_to_remove_beaten_edges` at each level. This
+# value is 0 at the first level, and 256 at the next level. A beaten edge joins
+# two kept nodes, and a route of two edges through a third kept node is shorter
+# than the edge (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). At the
+# first level, the removal of the beaten edges makes the build longer and no
+# search faster. No kept node of the next level of the released networks marnet,
+# north_america_rail, oak_ridge_maritime, us_freeway, world_sea or
+# world_highways_and_marnet has more than 256 edges. So the limit keeps every
+# removal on these networks. On any network, the time of the step grows as the
+# edge count.
 AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES = (0, 256)
 
 
@@ -65,7 +69,8 @@ class ReductionSettings:
     routes_to_the_boundary_of_each_level: tuple[RoutesToTheBoundary, ...] = (
         RoutesToTheBoundary.AUTO,
     )
-    # One value for each level, with "auto" replaced by its value
+    # The tuple holds one value for each level. It holds the number that "auto"
+    # gives, and not the string "auto".
     max_edge_count_of_node_to_remove_beaten_edges_of_each_level: tuple[
         int | None, ...
     ] = (0,)
@@ -105,16 +110,14 @@ def _join_choices(choices: Iterable[object]) -> str:
 
 
 def _read_count(value: object, name: str, accepted: str = "an int") -> int:
-    # A count accepts an integer of any type with `__index__`, such as a numpy
-    # integer. A bool is an int in Python, but it is not a count.
+    # A count is an `int`. A bool is an int in Python, but it is not a count.
     if isinstance(value, bool):
         raise TypeError(
             f"{name} must be {accepted}, not {value!r}. A bool is not a count."
         )
-    try:
-        return operator.index(value)
-    except TypeError:
-        raise TypeError(f"{name} must be {accepted}, not {value!r}") from None
+    if not isinstance(value, int):
+        raise TypeError(f"{name} must be {accepted}, not {value!r}")
+    return value
 
 
 def read_iterations(iterations: object, name: str = "iterations") -> int:

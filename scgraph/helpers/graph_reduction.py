@@ -6,12 +6,13 @@ of a run, with an example. Read it first.
 
 This version differs in four ways. It reads the edges as rows, one list of pairs for
 each node, the form in which the pure-Python `Graph` holds them. A search writes the
-edges of a row to a list of this row, so no sort is needed: the searches run in the
-order of the kept nodes, which is the order of a row. A label holds its weights in
-its entry of the queue. And it always builds the routes to the boundary of every
-reduced node, because the pure-Python searches read them. It takes the arguments
-`routes_to_the_boundary` and `is_first_of_two_levels` of the C++ kernel, and does not
-read them.
+edges of a row to a list of this row. No sort is needed, because the searches run in
+the order of the kept nodes, which is the order of a row. `graph_reduction.hpp`
+defines a label. Each label has one entry in the priority queue of its search, and
+this entry holds the weights of the label. And it always builds the routes to the
+boundary of every reduced node, because the pure-Python searches read them. It takes
+the arguments `routes_to_the_boundary` and `is_first_of_two_levels` of the C++
+kernel, and does not read them.
 """
 
 from array import array
@@ -223,13 +224,14 @@ def build_graph_reduction(
     Args:
         node_first_edge_ids: The edges of the node `node_id` have the ids
             `node_first_edge_ids[node_id]` to
-            `node_first_edge_ids[node_id + 1] - 1` (int32).
+            `node_first_edge_ids[node_id + 1] - 1` (int32: 32-bit integers).
         edge_destination_node_ids: The node that each edge goes to (int32).
-        weights_of_metrics: For each metric, one at least, the weight of each
-            edge by edge id (float64). Infinity closes an edge. With one
-            metric, a weight can be negative.
-        node_is_reduced: One mark for each node: 1 for a node that a reduction
-            rule marked, 0 for a kept node.
+        weights_of_metrics: The weights of one metric or more. Each metric
+            gives the weight of each edge by edge id, as float64 numbers
+            (64-bit floats). A weight of infinity closes an edge, so no route
+            goes through it. With one metric, a weight can be negative.
+        node_is_reduced: One mark for each node. A mark is 1 for a node that
+            a reduction rule marked, and 0 for a kept node.
         routes_to_the_boundary: The setting of the level. This kernel stores
             the routes to the boundary with every value.
         is_first_of_two_levels: True for the first level of a reduction with
@@ -290,16 +292,18 @@ def build_graph_reduction_from_rows(
     max_edge_count_of_node_to_remove_beaten_edges: int | None = 0,
 ) -> GraphReduction:
     """
-    Build the reduction of a graph from its edges as rows, for a caller that
-    holds them in this form: the pure-Python `Graph`. The result is the one of
-    `build_graph_reduction`.
+    Build the reduction of a graph from its rows of edges.
+
+    The row of a node lists the edges that leave the node. The pure-Python
+    `Graph` holds its edges in this form. This function returns the same
+    reduction as `build_graph_reduction`.
 
     Args:
         rows: For each node, the pairs (node that the edge goes to, weight of
             the edge), in the order of the edge ids. The weight is a number
             for one metric, and a tuple with one number for each metric for
             several metrics.
-        inverse_rows: The same for the edges reversed: for each node, the
+        inverse_rows: The rows of the reversed edges. For each node, the
             pairs (node that the edge comes from, weight of the edge), in the
             order of the edge ids.
         node_is_reduced: One mark for each node, true for a reduced node.

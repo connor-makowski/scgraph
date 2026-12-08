@@ -1,9 +1,11 @@
 """
-This module defines every reduction rule that `Graph.create_reduction` accepts:
-the node tests, the registry `REDUCTION_RULES`, the tests of a next level
-(`NEXT_LEVEL_TESTS`), and the condition for adding a next level
-(`should_add_next_level`). It is the
-pure-Python version of `scgraph/cpp/src/reduction_rules.hpp`, which explains
+This module defines every reduction rule that `Graph.create_reduction` accepts.
+A node test tells whether a reduction rule marks one node. A reduction rule gives
+one node test or more. The dict `REDUCTION_RULES` gives each reduction rule by
+its name. `scgraph/graph_reducer.py` (THE NEXT LEVEL) explains the next level.
+`NEXT_LEVEL_TESTS` holds the node tests of a next level, and
+`should_add_next_level` tells whether a graph gets a next level. This module is
+the pure-Python version of `scgraph/cpp/src/reduction_rules.hpp`, which explains
 each test and rule with examples. Read it first. This module is internal.
 `scgraph/helpers/node_marking.py` runs the tests.
 """
@@ -137,13 +139,15 @@ def has_no_more_extra_edges_than(
     max_extra_edge_count: int,
 ) -> bool:
     """
-    Tell whether a node has no more than `max_extra_edge_count` extra edges:
-    its missing edges between neighbors minus its own edges. It is a test of
-    the next level. Unlike the star-mesh
+    Tell whether a node has no more than `max_extra_edge_count` extra edges.
+    A missing edge goes from one neighbor of the node to another neighbor,
+    where the graph has no such edge. The extra edges of a node are its
+    missing edges minus its own edges. It is a test of the next level
+    (`scgraph/graph_reducer.py`, THE NEXT LEVEL). Unlike the star-mesh
     test, this test has no limit on the count of neighbors. Example: a node has
-    edges both ways with four other nodes, and no edge joins two of them. Its 8
-    edges leave 12 missing edges, so the node passes with
-    `max_extra_edge_count` 4, and stays with 2.
+    edges both ways with four other nodes, and no edge joins two of them. The
+    node has 8 edges and 12 missing edges, so it has 4 extra edges. It passes
+    with `max_extra_edge_count` 4, and stays with 2.
     `scgraph/cpp/src/reduction_rules.hpp` explains the test and its bounds.
 
     Args:
