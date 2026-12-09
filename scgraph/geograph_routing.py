@@ -1018,6 +1018,8 @@ class GeoGraphRouting:
               With `max_paths`, they can also differ in one path whose total of the first metric equals the total of another path.
               The first search after `create_reduction()`, or after a change of the metrics, builds the graph of the kept nodes once.
               A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
+            - A reduction that does not store its routes to the boundary (`routes_to_the_boundary` of `create_reduction()`) makes the search walk the chain of each reduced end.
+              The search then makes more labels than on a reduction with stored routes, so `max_search_labels` can stop it with fewer paths
             - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*
 
         Required Arguments:
@@ -1252,11 +1254,16 @@ class GeoGraphRouting:
                 max_search_labels=max_search_labels,
             )
             return found_paths, first_key_at_stop
+        metric_weights = [
+            self._read_metric_weights(metric) for metric in metrics
+        ]
         found_paths, first_key_at_stop = find_pareto_paths_on_reduction(
             kept_node_graph,
             reduction,
             weights,
             inverse_weights,
+            self._read_edge_arrays()[:2],
+            metric_weights,
             origin_node_ids,
             destination_node_ids,
             max_paths=max_paths,
@@ -1269,9 +1276,6 @@ class GeoGraphRouting:
         # bit, and two paths can then both stay. A path is dropped when another
         # path is not above it in any metric: of two paths with the same
         # totals, the first one stays.
-        metric_weights = [
-            self._read_metric_weights(metric) for metric in metrics
-        ]
         edge_ids_of_paths = []
         totals_of_paths = []
         for path in found_paths:

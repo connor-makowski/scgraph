@@ -24,12 +24,16 @@
 //
 // WHAT IT ANSWERS
 //   A chain is a group of reduced nodes joined by edges. Every search here goes through the
-//   reduced nodes of one chain only, and stops at kept nodes. The unit has three searches:
+//   reduced nodes of one chain only, and stops at kept nodes. This unit has four searches:
 //   - find_contracted_edges_of_the_chain, in the build: one shortest route from each inbound node
 //     to each outbound node of the chain.
-//   - find_routes_to_the_boundary, in a query: the routes to the boundary of a reduced origin or
-//     destination, which the reduction does not hold.
+//   - find_routes_to_the_boundary runs in a query. It finds the routes to the boundary of a
+//     reduced origin or destination, when the reduction does not store them.
 //   - find_hidden_nodes_between, in a query: the hidden nodes of a route, to expand a path.
+//   - find_hidden_nodes_of_contracted_edge, in get_pareto_paths: the hidden nodes of a contracted
+//     edge of a reduction of several metrics. kept_node_graph.hpp explains this search (THE
+//     EXPANSION OF A CONTRACTED EDGE).
+//   The first three searches read one metric, and the sections of this file explain them.
 //   Example, used in every part: the graph of graph_reduction.hpp, with the hours as its
 //   one metric. Nodes 0 and 1 are kept. Nodes 2, 3 and 4 are reduced.
 //     edge     hours
@@ -44,15 +48,16 @@
 //   and the outbound node 1.
 //
 // WHAT IT READS
-//   - The edges of the graph by origin. The search of the build also reads the inverse
-//     edges: the same edges by destination.
-//   - node_chain_ids of the reduction: the chain of each reduced node, -1 for a kept node.
-//   - Four lists of the reduction: the reduced nodes of chain c are reduced_node_ids_of_all_chains
-//     from index_of_the_first_reduced_node_of_each_chain[c] up to, but not including,
-//     index_of_the_first_reduced_node_of_each_chain[c + 1], in ascending node id. Its inbound
-//     nodes are read from index_of_the_first_inbound_node_of_each_chain and
-//     inbound_node_ids_of_all_chains in the same way. get_nodes_of_the_chain reads one chain of
-//     a list.
+//   - The searches read the edges of the graph by origin. The search of the build also reads
+//     the inverse edges: the same edges by destination.
+//   - node_chain_ids of the reduction gives the chain of each reduced node, and -1 for a kept
+//     node.
+//   - Four lists of the reduction give the reduced nodes and the inbound nodes of each chain.
+//     The reduced nodes of chain c are in reduced_node_ids_of_all_chains, in ascending node id.
+//     They start at index_of_the_first_reduced_node_of_each_chain[c], and they end before
+//     index_of_the_first_reduced_node_of_each_chain[c + 1]. The inbound nodes of chain c are
+//     read from index_of_the_first_inbound_node_of_each_chain and
+//     inbound_node_ids_of_all_chains in the same way. get_nodes_of_the_chain reads one chain of a list.
 //   - find_index_in_the_reduced_node_ids_of_the_chain finds the index of a node with a binary
 //     search in the list of the reduced nodes of its chain. The build has an array of this index
 //     for each node, index_of_each_node_in_the_reduced_node_ids_of_its_chain, and reads it.
@@ -171,3 +176,15 @@ std::vector<RouteToTheBoundary> find_routes_to_the_boundary(
 // no node when no such route exists.
 std::vector<int> find_hidden_nodes_between(const CsrGraph& edges, const GraphReduction& reduction,
                                            int origin_node_id, int destination_node_id, int32_t chain_id);
+
+// find_hidden_nodes_of_contracted_edge returns the hidden nodes of a contracted edge, on a
+// reduction of several metrics without routes to the boundary. The edge goes from the kept node
+// `origin_node_id` to the kept node `destination_node_id`, through the chain `chain_id`.
+// `edges` gives the edges of the network, with their weights in the metrics of a query.
+// `weights` gives the weights of the contracted edge in these metrics. The function runs
+// find_pareto_paths (pareto_paths.hpp) on the edges of the chain. It returns the hidden nodes
+// of the route with the smallest difference to `weights` (kept_node_graph.hpp, THE EXPANSION OF
+// A CONTRACTED EDGE).
+std::vector<int32_t> find_hidden_nodes_of_contracted_edge(const GraphEdgeArrays& edges, const GraphReduction& reduction,
+                                                          int32_t chain_id, int32_t origin_node_id,
+                                                          int32_t destination_node_id, std::span<const double> weights);

@@ -542,24 +542,6 @@ def test_the_pure_python_graph_warns_that_searched_routes_change_nothing():
     ]
 
 
-# A geograph with a second metric stores the routes to the boundary of its
-# first level, in both builds. The pure-Python build stores them at every
-# level. So "searched" changes nothing, and the caller gets one warning, at the
-# line of the call.
-def test_a_geograph_with_two_metrics_warns_that_searched_routes_change_nothing(
-    geograph,
-):
-    geograph.create_metric("hours", weight_per_km=2.0)
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        geograph.create_reduction(routes_to_the_boundary="searched")
-
-    assert [(item.category, item.filename) for item in caught] == [
-        (UserWarning, __file__)
-    ]
-
-
 # Both builds give the same message. A bool is not a count of nodes.
 @pytest.mark.parametrize("max_node_count_of_chain", [True, 1.5])
 def test_reduce_refuses_a_chain_limit_that_is_not_an_integer(

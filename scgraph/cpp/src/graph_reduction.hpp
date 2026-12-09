@@ -163,42 +163,73 @@
 //   gives the cases of each form. has_routes_to_the_boundary() says which form a reduction has.
 //
 //   How the data is stored.
-//   - The row of a kept node holds one edge to each kept node that it reaches by an edge of
-//     the graph or through a chain. This edge is the shortest of these routes. The row of a
-//     reduced node is empty.
+//   - A "contracted edge" is an edge between two kept nodes that stands for a route through
+//     reduced nodes. The row of a kept node holds its edges of the graph to kept nodes, and
+//     its contracted edges.
+//   - The row keeps every route to a kept node that no other route to this node dominates.
+//     So with several metrics, a row can hold two edges to one kept node. With one metric, a
+//     row holds one edge to each kept node, the shortest route.
+//   - The row of a reduced node is empty.
 //   - reduced_inverse_graph holds the same edges by their destination. In
 //     reduced_inverse_graph, the nearest hidden node of an edge is the last hidden node of
 //     its route.
+//   - edge_next_expanded_edge_ids is empty, because it would point into the rows of the
+//     reduced nodes. A query finds the hidden nodes of an edge with a search in its chain.
 //   - Four arrays list the reduced nodes and the inbound nodes of each chain. Inbound nodes,
 //     outbound nodes and indexes in a chain are defined in searches_in_chain.hpp.
-//   Example: the graph above, with its hours as the one metric. Nodes 2, 3 and 4 are three
-//   chains of one reduced node, each with the inbound node 0 and the outbound node 1. The row
-//   of node 0 holds one edge to node 1, of 1 hour, with the nearest hidden node 2. The rows of
-//   nodes 2, 3 and 4 are empty.
+//   Example: the five nodes of WHAT IT ANSWERS, with their two metrics. Nodes 2, 3 and 4 are
+//   three chains of one reduced node. Each chain has the inbound node 0 and the outbound
+//   node 1. The row of node 0 holds two contracted edges to node 1:
+//     contracted edge      hours  kg  nearest hidden node
+//     0 -> 1, through 2    1      5   2
+//     0 -> 1, through 3    2      3   3
+//   The route through node 4 (3 hours, 4 kg) is not an edge, because the route through
+//   node 3 dominates it. The rows of nodes 2, 3 and 4 are empty. With the hours as the one
+//   metric, the row of node 0 holds the first edge only.
 //
 //   How a run goes.
 //   1. Number the chains, and list the reduced nodes and the inbound nodes of each chain.
-//   2. For each chain, find one shortest route from each inbound node to each outbound node
-//      (find_contracted_edges_of_the_chain, searches_in_chain.hpp). The chains are the tasks of
-//      the threads (tasks_on_threads.hpp).
-//   3. Write the rows of the kept nodes, from these routes and from the edges of the graph
-//      between two kept nodes. Then write reduced_inverse_graph from these rows.
-//   A query reads this reduction in GraphReducer (graph_reducer.hpp). searches_in_chain.hpp
-//   explains the searches of a query inside a chain.
-//   Example: the three chains give the routes from node 0 to node 1 of 1 hour (through
-//   node 2), 2 hours (node 3) and 3 hours (node 4). In step 3, the route of 1 hour stays.
+//   2. With one metric, find one shortest route from each inbound node to each outbound node
+//      of each chain (find_contracted_edges_of_the_chain, searches_in_chain.hpp). The chains
+//      are the tasks of the threads (tasks_on_threads.hpp).
+//      With several metrics, run one search with labels from each kept node. Step 2 of HOW A
+//      RUN GOES defines a label and a permanent label. This search follows the edges
+//      forwards, and stops at each kept node that it reaches. Each permanent label at a kept
+//      node gives one contracted edge when its route passes a reduced node. The edge has the
+//      weights of the label. The kept nodes are the tasks of the threads. This search reads
+//      no inverse weight, so the kernel builds none.
+//   3. Write the rows of the kept nodes. A row gets the routes of step 2 that start at its
+//      node, and the edges of the graph from its node to a kept node. Of the edges between
+//      the same two kept nodes, the row keeps each edge that no other edge dominates. Then
+//      write reduced_inverse_graph from these rows.
+//   Example with one metric, the hours: chain 0 is node 2, and its one route from node 0 to
+//   node 1 takes 1 hour. The routes through node 3 and node 4 take 2 and 3 hours. Step 3 keeps
+//   the edge of 1 hour.
+//   Example with two metrics, (hours, kg): the search from node 0 takes node 2 at (0.5, 2),
+//   node 3 at (1, 1) and node 4 at (1, 2). It then takes node 1 at (1, 5) through node 2, and
+//   at (2, 3) through node 3. These two labels give the two contracted edges. The search drops
+//   the label (3, 4) of node 1 through node 4, because the label (2, 3) dominates it.
+//   A query reads this reduction in GraphReducer (graph_reducer.hpp). get_pareto_paths reads
+//   it in kept_node_graph.hpp. searches_in_chain.hpp explains the searches of a query inside a
+//   chain.
 //
 //   Why the result is right.
-//   - An edge of the graph never joins two chains. So a route between two kept nodes whose
-//     inner nodes are all reduced stays in one chain, and the searches of step 2 find the
-//     shortest one.
+//   - An edge of the graph never joins two chains. So a route between two kept nodes, with
+//     reduced nodes only between them, stays in one chain. With one metric, the searches of
+//     step 2 find the shortest such route.
+//   - With several metrics, the search from a kept node keeps every route to each kept node
+//     that no other route dominates. WHY THE RESULT IS RIGHT gives the reasons.
 //   - The search of a query finds the routes to the boundary that the missing rows would hold.
-//     So a query gives the same lengths with both forms.
-//   - The rows do not depend on the count of threads. A thread writes the routes of its
-//     chains to its own list of edges. Step 3 orders the edges of a row by their kept node,
-//     then by their weight, then by their nearest hidden node. An edge of the graph has no
-//     hidden node, so it comes first among equal weights. So the edge that stays between
-//     two nodes is always the same.
+//     So a query gives the same lengths with both forms, and the same Pareto paths.
+//   - This form adds the weights of a contracted edge from its origin. The form with routes
+//     adds them from the other kept node. So the two forms can differ in the last bit of a
+//     weight. Of two routes whose weights differ only in this bit, each form can keep another
+//     route.
+//   - The rows do not depend on the count of threads, or on the thread that ran a task. A
+//     thread writes the routes of its tasks to its own list of edges. Step 3 orders the edges
+//     of a row by their kept node, then by their weights, then by their nearest hidden node. An
+//     edge of the graph has no hidden node, so it comes first among equal weights. So the edges
+//     that stay between two nodes are always the same.
 //
 // BEATEN EDGES
 //   What it answers. An edge between two kept nodes is "beaten" when a route of two edges
@@ -398,10 +429,12 @@ inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SE
 //   2,000 is below 28,000, so the function returns true.
 //
 // THE FIRST LEVEL OF TWO LEVELS
-//   With two levels, a search by one metric reads the kept nodes of the second level. These nodes
-//   are few, so a search in a chain of the first level is a large part of a query. So with
-//   AUTO, build_graph_reduction stores the routes of the first level of two levels. It calls
-//   this function for a level of a reduction with one level, and for a second level.
+//   With two levels and one metric, a search reads the kept nodes of the second level. These
+//   nodes are few, so a search in a chain of the first level is a large part of a query. So
+//   with AUTO, build_graph_reduction stores the routes of the first level of two levels when
+//   the reduction has one metric. With several metrics, get_pareto_paths searches the kept nodes
+//   of the first level. So the first level of a reduction with several metrics follows the rule
+//   of one level.
 bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_count_of_the_largest_chain);
 
 // Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a
@@ -422,11 +455,11 @@ std::shared_ptr<GraphReduction> build_graph_reduction(
 // time. So the caller can free them before the kernel allocates the second reduced graph.
 // `routes_to_the_boundary` is the setting of the level. `is_first_of_two_levels` is true for the
 // first level of a reduction with two levels. The kernel omits the routes to the boundary only
-// when the reduction has one metric, no weight is negative, and the marks make one chain or
-// more. It then omits them in two cases:
+// when no weight is negative and the marks make one chain or more. It then omits them in two
+// cases:
 //   - with SEARCHED;
-//   - with AUTO, when the level is not the first of two levels and should_store_routes_to_the_boundary
-//     returns false.
+//   - with AUTO, when should_store_routes_to_the_boundary returns false and the level is not the
+//     first level of two levels with one metric.
 // The rows of the reduced nodes then stay empty, and has_routes_to_the_boundary() returns false.
 // Throws std::invalid_argument for SEARCHED with one metric and a negative weight.
 // `max_edge_count_of_node_to_remove_beaten_edges` is the limit of the removal of the beaten

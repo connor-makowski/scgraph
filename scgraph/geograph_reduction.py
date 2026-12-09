@@ -218,7 +218,6 @@ class GeoGraphReduction:
             - Type: str | list[str] | tuple[str, ...]
             - What: The form of the routes to the boundary: `"stored"`, `"searched"` or `"auto"`. Give one value for every level, or a list with one value for each level.
               - `Graph.create_reduction` gives the rule of `"auto"`, and when to choose each value.
-              - With metrics other than `length`, the first level stores its routes. So `"searched"` for the first level gives a `UserWarning` at the call.
               - The pure-Python build stores the routes of every level. So `"searched"` gives a `UserWarning` at the call.
             - Default: "auto"
         - `max_edge_count_of_node_to_remove_beaten_edges`:
@@ -252,22 +251,11 @@ class GeoGraphReduction:
             max_edge_count_of_node_to_remove_beaten_edges,
         )
         # The pure-Python kernel stores the routes to the boundary of every
-        # level. The C++ kernel stores them on a first level for several
-        # metrics, because a search in a chain reads one metric.
+        # level.
         routes = new_settings.routes_to_the_boundary_of_each_level
         if not has_cpp() and RoutesToTheBoundary.SEARCHED in routes:
             warnings.warn(
                 SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON, stacklevel=2
-            )
-        elif (
-            routes[0] == RoutesToTheBoundary.SEARCHED
-            and self._list_reduction_metrics()
-        ):
-            warnings.warn(
-                "With metrics other than `length`, the first level of a"
-                " reduction stores its routes to the boundary. The value"
-                " 'searched' changes nothing there.",
-                stacklevel=2,
             )
         if new_settings.iterations == 0:
             self.remove_reduction()

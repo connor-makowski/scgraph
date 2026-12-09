@@ -280,6 +280,8 @@ void bind_geograph(nb::module_& m) {
     m.def("find_pareto_paths_on_reduction", [](std::tuple<Int32Array, Int32Array, Int32Array, Int32Array> kept_node_graph,
                                                const GraphReduction& reduction, std::vector<DoubleArray> weights_of_metrics,
                                                std::vector<DoubleArray> inverse_weights_of_metrics,
+                                               std::tuple<Int32Array, Int32Array> network_edges,
+                                               std::vector<DoubleArray> network_weights_of_metrics,
                                                std::vector<int64_t> origin_node_ids, std::vector<int64_t> destination_node_ids,
                                                int64_t max_paths, double dominance_tolerance, int64_t max_search_labels) {
         const auto& [kept_node_ids, node_first_edge_ids, edge_destination_node_ids, edge_reduction_edge_ids] = kept_node_graph;
@@ -290,11 +292,17 @@ void bind_geograph(nb::module_& m) {
         std::vector<std::span<const double>> weights, inverse_weights;
         for (const auto& metric : weights_of_metrics) weights.emplace_back(metric.data(), metric.shape(0));
         for (const auto& metric : inverse_weights_of_metrics) inverse_weights.emplace_back(metric.data(), metric.shape(0));
+        const auto& [network_node_first_edge_ids, network_edge_destination_node_ids] = network_edges;
+        GraphEdgeArrays network{{network_node_first_edge_ids.data(), network_node_first_edge_ids.shape(0)},
+                                {network_edge_destination_node_ids.data(), network_edge_destination_node_ids.shape(0)},
+                                {}};
+        for (const auto& metric : network_weights_of_metrics) network.weights_of_metrics.emplace_back(metric.data(), metric.shape(0));
         // The search reads the arrays only: other Python threads may run
         nb::gil_scoped_release release;
-        return find_pareto_paths_on_reduction(graph, reduction, weights, inverse_weights, origin_node_ids, destination_node_ids,
-                                              max_paths, dominance_tolerance, max_search_labels);
+        return find_pareto_paths_on_reduction(graph, reduction, weights, inverse_weights, network, origin_node_ids,
+                                              destination_node_ids, max_paths, dominance_tolerance, max_search_labels);
     }, nb::arg("kept_node_graph"), nb::arg("reduction"), nb::arg("weights_of_metrics"), nb::arg("inverse_weights_of_metrics"),
+       nb::arg("network_edges"), nb::arg("network_weights_of_metrics"),
        nb::arg("origin_node_ids"), nb::arg("destination_node_ids"), nb::kw_only(), nb::arg("max_paths"),
        nb::arg("dominance_tolerance"), nb::arg("max_search_labels"),
        "Every Pareto path between two sets of nodes of a reduced geograph, as node ids of the network, and the first "

@@ -698,6 +698,7 @@ class GraphReducer:
               - `"auto"`: scgraph chooses, by the rule of `"auto"` below.
               - With two levels, `["searched", "stored"]` uses less memory than `"auto"`, and a search stays fast. `"searched"` uses the least memory.
               - The rule of `"auto"`. The first level of two levels stores its routes, because a search then visits the few kept nodes of the second level.
+              - A geograph with metrics other than `length` is an exception. `get_pareto_paths` searches the kept nodes of its first level, so this level follows the rule of another level. `["stored", "auto"]` stores the routes of its first level, for a faster search by one metric.
               - Another level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. The rule counts only the kept nodes that have an edge.
               - Example: a level keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so the level stores its routes.
               - A level with a negative weight stores its routes. With the C++ extension, `"searched"` then raises a `ValueError`.
