@@ -207,6 +207,7 @@ Each option of `create_reduction()` exchanges build time, memory and search time
 | `level_count` | `1` | With `2`, the reduction reduces the graph of its kept nodes once more. `create_reduction()` takes more time, and the reduction uses more memory | With `2`, a search visits fewer nodes, so it takes less time |
 | `max_node_count_of_chain` | `256` nodes in a chain of hidden nodes | A larger limit, or `None` for no limit, makes `create_reduction()` take more time, because a chain then holds more routes | A smaller limit hides fewer nodes, so each search visits more nodes |
 | `routes_to_the_boundary` | `"auto"`: scgraph chooses for each level. One value, or a list with one value for each level | With `"searched"`, a level stores no route from a reduced node to the kept nodes next to its chain. The reduction then uses less memory, and its build takes less time. The pure-Python build always stores these routes | With `"searched"`, a query searches the chain of a reduced origin or destination, and the chain of each contracted edge of its path. So a search takes more time |
+| `max_edge_count_of_node_to_remove_beaten_edges` | `"auto"`: `0` at the first level, `256` at the second level. One value, or a list with one value for each level | A beaten edge joins two kept nodes, and a route of two edges through another kept node is shorter. A larger limit, or `None` for no limit, removes more beaten edges and makes `create_reduction()` take more time | A smaller limit, or `0`, keeps more beaten edges, so each search reads more edges |
 | `lazy` | `False`: builds the reduction at the call, for example at the start of a server | `lazy=True` records the settings and builds nothing, as the loaders do | The first query or `prepare()` that needs the reduction builds it |
 
 One reduction serves every metric of the geograph. For a loaded network, create your metrics before the first query. After `create_reduction()`, a metric that you create makes the next query or `prepare()` build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
@@ -370,7 +371,7 @@ Each conversion uses 1 mile = 1.609344 km and 1 foot = 0.3048 m.
 
 ## Logging
 
-scgraph prints nothing. It reports through the `logging` module of Python, on the logger `scgraph`.
+scgraph reports through the `logging` module of Python, on the logger `scgraph`. One message shows with no setup of logging. It is the WARNING at the import of scgraph, when the C++ extension is missing (README, *Installation*).
 
 Show the INFO messages to see the progress of a long call. Four calls can be long: the first load of a released network, `build_geograph`, `load_from_geojson` and `get_multi_path_geojson`. A download then logs its progress at each tenth of its size. A build of the reduction also logs one line, with its duration. The first query or `prepare()` after a load or after `create_reduction(lazy=True)` builds the reduction, and the first query or `prepare()` after a change of the metrics builds it again:
 

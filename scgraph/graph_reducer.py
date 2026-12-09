@@ -205,8 +205,9 @@ Why the result is right. Between two kept nodes of the first level, the graph of
 second level gives the shortest lengths of the graph. The section WHY THE RESULT IS RIGHT
 shows it.
 The second level is a reduction of this graph, so the same reasons hold once more. The
-distances of the replaced origin and destination are the exact lengths of the routes to
-the boundary. Example: the path `[4, 13, 15]` has the length 3 + 2 = 5 in the graph of
+kernel also removes the beaten edges of the second level, and keeps every shortest length
+(`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). The distances of the replaced
+origin and destination are the exact lengths of the routes to the boundary. Example: the path `[4, 13, 15]` has the length 3 + 2 = 5 in the graph of
 the second level. With the distance 1 from node 0 to node 4, the result has the length 6,
 the shortest length from node 0 to node 15 in the grid.
 """
@@ -604,6 +605,9 @@ class GraphReducer:
         if self._reduction is not None or self._reduction_settings is None:
             return
         settings = self._reduction_settings
+        limits = (
+            settings.max_edge_count_of_node_to_remove_beaten_edges_of_each_level
+        )
         try:
             node_is_reduced = self._mark_reduced_nodes(
                 settings.iterations,
@@ -616,6 +620,7 @@ class GraphReducer:
                     node_is_reduced,
                     settings.routes_to_the_boundary_of_each_level[0],
                     has_two_levels,
+                    limits[0],
                 ),
                 0,
             )
@@ -624,6 +629,7 @@ class GraphReducer:
                     settings.iterations,
                     settings.max_node_count_of_chain,
                     settings.routes_to_the_boundary_of_each_level[1],
+                    limits[1],
                 )
         except Exception:
             self._reduction_settings = None
@@ -638,6 +644,9 @@ class GraphReducer:
         level_count: int = 1,
         max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
         routes_to_the_boundary: str | list[str] | tuple[str, ...] = "auto",
+        max_edge_count_of_node_to_remove_beaten_edges: (
+            int | None | str | list | tuple
+        ) = "auto",
         lazy: bool = False,
     ) -> None:
         """
@@ -687,15 +696,31 @@ class GraphReducer:
             - What: The form of the routes to the boundary of a level. A route to the boundary joins a reduced node to a kept node next to its chain.
               - Give one value for every level, or a list with one value for each level, such as `["searched", "stored"]`.
               - `"stored"`: The level stores the routes. Choose it when the time of a search matters more than the memory.
+              - Choose `"stored"` also for `distance_matrix` and for many calls of `cached_shortest_path` from the same origins. Such a query reads a tree and runs no search of the graph. With `"searched"`, the searches inside the chains take most of its time.
               - `"searched"`: A search finds the routes inside the chain. The level uses less memory and builds faster, and each search takes more time.
               - `"auto"`: scgraph chooses, by the rule of `"auto"` below.
               - With two levels, `["searched", "stored"]` uses less memory than `"auto"`, and a search stays fast. `"searched"` uses the least memory.
               - The rule of `"auto"`. The first level of two levels stores its routes, because a search then visits the few kept nodes of the second level.
+              - A geograph with metrics other than `length` is an exception. `get_pareto_paths` searches the kept nodes of its first level, so this level follows the rule of another level. `["stored", "auto"]` stores the routes of its first level, for a faster search by one metric.
               - Another level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. The rule counts only the kept nodes that have an edge.
               - Example: a level keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so the level stores its routes.
               - A level with a negative weight stores its routes. With the C++ extension, `"searched"` then raises a `ValueError`.
               - On a level without stored routes, a hierarchy or a read of `reduced_graph_connections` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
               - The pure-Python build stores the routes of every level, so `"searched"` gives a `UserWarning`.
+            - Default: "auto"
+        - `max_edge_count_of_node_to_remove_beaten_edges`:
+            - Type: int | None | str | list | tuple
+            - What: The limit of the step that removes the beaten edges of a level.
+              - A beaten edge is an edge between two kept nodes, when a route of two edges through another kept node is shorter.
+                Example: the edge from A to B weighs 7, and the route A, K, B weighs 2 + 3 = 5. No search takes the edge from A to B, so the step removes it. A search then reads fewer edges.
+              - The step tries the routes through a kept node only when this node has this count of edges out or fewer. The count of routes through one node grows with the square of its edge count, so the limit keeps the build short.
+              - `0`: The step does not run. `None`: The step tries every kept node.
+              - Give one value for every level, or a list with one value for each level, such as `[0, None]`.
+              - `"auto"`: 0 at the first level, and 256 at the second level. At the first level, the step makes the build longer and no search faster.
+              - Choose a larger value, or `None`, when the searches matter more than the build.
+              - Read `reduction_level_statistics` first. When `edge_count / kept_node_count` of the second level is above the limit, most kept nodes pass the limit, and the level keeps its beaten edges.
+              - The step needs one metric and weights that are not negative.
+              - With several metrics or a negative weight, the step does not run, whatever the value. `reduction_level_statistics` then shows the same `stored_edge_count` for every value.
             - Default: "auto"
         - `lazy`:
             - Type: bool
@@ -721,6 +746,7 @@ class GraphReducer:
             max_node_count_of_chain,
             routes_to_the_boundary,
             lazy,
+            max_edge_count_of_node_to_remove_beaten_edges,
         )
         if (
             RoutesToTheBoundary.SEARCHED
@@ -784,6 +810,7 @@ class GraphReducer:
         iterations: int,
         max_node_count_of_chain: int,
         routes_to_the_boundary: str,
+        max_edge_count_of_node_to_remove_beaten_edges: int | None,
     ) -> None:
         """
         Add the second level of a reduction with `level_count=2`. Do nothing
@@ -800,6 +827,8 @@ class GraphReducer:
                 second level.
             routes_to_the_boundary: The setting of the second level. Only the C++
                 build reads it.
+            max_edge_count_of_node_to_remove_beaten_edges: The limit of the
+                removal of the beaten edges of the second level, an int or None.
 
         Raises:
             NegativeCycleError: A search of the reduction of the second level met
@@ -818,12 +847,14 @@ class GraphReducer:
                 SECOND_LEVEL_TESTS,
             ),
             routes_to_the_boundary,
+            max_edge_count_of_node_to_remove_beaten_edges,
         )
 
     def _add_second_level_from_marks(
         self,
         node_is_reduced: bytes,
         routes_to_the_boundary: str,
+        max_edge_count_of_node_to_remove_beaten_edges: int | None,
     ) -> None:
         """
         Add a second level from marks, and run no test. The tests of a second level
@@ -836,6 +867,8 @@ class GraphReducer:
                 the graph: 1 for a node that the second level reduces.
             routes_to_the_boundary: The setting of the second level. Only the C++
                 build reads it.
+            max_edge_count_of_node_to_remove_beaten_edges: The limit of the
+                removal of the beaten edges of the second level, an int or None.
 
         Raises:
             ValueError: `node_is_reduced` does not have one mark per node.
@@ -847,7 +880,9 @@ class GraphReducer:
         if self._reduction is None:
             return
         self._add_second_level_marked_by(
-            lambda second_level_graph: node_is_reduced, routes_to_the_boundary
+            lambda second_level_graph: node_is_reduced,
+            routes_to_the_boundary,
+            max_edge_count_of_node_to_remove_beaten_edges,
         )
 
     def _get_second_level_marks(self) -> bytes | None:
@@ -882,6 +917,7 @@ class GraphReducer:
         self,
         mark_nodes: Callable,
         routes_to_the_boundary: str,
+        max_edge_count_of_node_to_remove_beaten_edges: int | None,
     ) -> None:
         # Build the graph of the second level, and keep it in `_second_level_graph`.
         # `mark_nodes(second_level_graph)` returns the marks of the second level, and
@@ -909,6 +945,7 @@ class GraphReducer:
                     mark_nodes(second_level_graph),
                     routes_to_the_boundary,
                     False,
+                    max_edge_count_of_node_to_remove_beaten_edges,
                 ),
                 0,
             )
@@ -923,6 +960,7 @@ class GraphReducer:
         node_is_reduced: bytes | list[bool],
         routes_to_the_boundary: str,
         is_first_of_two_levels: bool,
+        max_edge_count_of_node_to_remove_beaten_edges: int | None,
     ) -> GraphReduction:
         """
         Return the reduction of the graph, with its weights as the one metric,
@@ -935,6 +973,10 @@ class GraphReducer:
         `is_first_of_two_levels` whether the reduction has routes to the
         boundary. The pure-Python kernel builds the routes to the boundary of
         every reduced node, because its searches read them.
+
+        `max_edge_count_of_node_to_remove_beaten_edges` is the limit of the
+        removal of the beaten edges of the level, an int or None
+        (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES).
         """
         self._ensure_inverse_graph()
         return build_graph_reduction_from_rows(
@@ -942,6 +984,7 @@ class GraphReducer:
             [row.items() for row in self._inverse_graph],
             node_is_reduced,
             1,
+            max_edge_count_of_node_to_remove_beaten_edges,
         )
 
     @_without_gc

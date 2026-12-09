@@ -25,6 +25,9 @@ struct ReductionSettings {
     // routes_to_the_boundary_of_each_level holds the setting routes_to_the_boundary of each
     // level, in the order of the levels. It has level_count values.
     std::vector<RoutesToTheBoundary> routes_to_the_boundary_of_each_level = {RoutesToTheBoundary::AUTO};
+    // max_edge_count_of_node_to_remove_beaten_edges_of_each_level holds the limit of the removal
+    // of the beaten edges of each level (graph_reduction.hpp, BEATEN EDGES).
+    std::vector<std::optional<int32_t>> max_edge_count_of_node_to_remove_beaten_edges_of_each_level = {0};
 
     bool operator==(const ReductionSettings&) const = default;
 };
@@ -109,11 +112,12 @@ protected:
 
     // This method builds the graph of the second level and keeps it in second_level_graph_.
     // mark_nodes(second_level_graph) returns the marks of the second level, and the graph of the
-    // second level reads the reduction of these marks. `routes_to_the_boundary` is the setting of
-    // the second level. An error leaves this graph not reduced, as an error of the first level
-    // does.
+    // second level reads the reduction of these marks. `routes_to_the_boundary` and
+    // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the second level. An
+    // error leaves this graph not reduced, as an error of the first level does.
     void add_second_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
-                                  RoutesToTheBoundary routes_to_the_boundary);
+                                  RoutesToTheBoundary routes_to_the_boundary,
+                                  std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
 
     // Builds the reduction saved in reduction_settings_. On error, forgets reduction_settings_
     // and leaves the graph unreduced.
@@ -133,17 +137,21 @@ public:
     const std::shared_ptr<GraphReduction>& get_reduction() const { return reduction_; }
 
     // This method adds the second level of a reduction with level_count = 2. It does nothing when
-    // one chain can contain every kept node of the graph: should_add_second_level in
-    // reduction_rules.hpp gives the reason. `routes_to_the_boundary` is the setting of the second
-    // level. An error leaves the graph not reduced.
-    void add_second_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary);
+    // one chain can contain every kept node of the graph. should_add_second_level in
+    // reduction_rules.hpp gives the reason. `routes_to_the_boundary` and
+    // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the second level. An error
+    // leaves the graph not reduced.
+    void add_second_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary,
+                        std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
     // This method adds a second level from marks, and runs no test. `node_is_reduced` holds the
-    // marks of the second level of a graph with the same kept nodes and the same edges between
-    // them: one byte for each node, 1 for a node that the second level reduces. The tests of a
+    // marks of the second level of another graph. That graph has the same kept nodes as this
+    // graph, and the same edges between them. `node_is_reduced` has one byte for each node, 1
+    // for a node that the second level reduces. The tests of a
     // second level read the edges and not the weights, so these marks fit this graph too.
-    // `routes_to_the_boundary` is the setting of the second level. GeoGraph calls this method for
-    // the graph of each metric.
-    void add_second_level_from_marks(std::span<const uint8_t> node_is_reduced, RoutesToTheBoundary routes_to_the_boundary);
+    // `routes_to_the_boundary` and `max_edge_count_of_node_to_remove_beaten_edges` are the
+    // settings of the second level. GeoGraph calls this method for the graph of each metric.
+    void add_second_level_from_marks(std::span<const uint8_t> node_is_reduced, RoutesToTheBoundary routes_to_the_boundary,
+                                   std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
     const std::shared_ptr<Graph>& get_second_level_graph() const { return second_level_graph_; }
     // This method returns the marks of the second level (one byte for each node, 1 for a node
     // that the second level reduces), or no value when this graph has no second level.
@@ -220,10 +228,12 @@ public:
     // inverse edges that the graph holds, and frees the inverse edges when it has read them.
     // `routes_to_the_boundary` and `is_first_of_two_levels` are the arguments of
     // build_graph_reduction, which chooses with them whether the reduction has routes to the
-    // boundary. The graph does not read the reduction. GeoGraph calls this method.
-    std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
-                                                               RoutesToTheBoundary routes_to_the_boundary,
-                                                               bool is_first_of_two_levels);
+    // boundary. `max_edge_count_of_node_to_remove_beaten_edges` is the limit of the removal of
+    // the beaten edges (graph_reduction.hpp, BEATEN EDGES). The graph does not read the
+    // reduction. GeoGraph calls this method.
+    std::shared_ptr<GraphReduction> build_reduction_from_marks(
+        std::span<const uint8_t> node_is_reduced, RoutesToTheBoundary routes_to_the_boundary,
+        bool is_first_of_two_levels, std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
 
     // Configures a reduction and builds it now unless `lazy` is true. Saved settings survive
     // edits and reset_cache() until remove_reduction() is called. The binding checks the settings

@@ -354,25 +354,25 @@ class GeoGraphRouting:
     def _get_path_total(self, path: list[int], metric: str) -> float:
         # The total of a metric along the edges of a path
         return _add_path_weights(
-            self._read_metric_weights(metric), self._find_path_edge_ids(path)
+            self._read_metric_weights(metric), self._find_edge_ids_of_path(path)
         )
 
     def _get_metric_totals(
         self,
         path: list[int],
+        edge_ids: list[int],
         origin: Sequence[float],
         destination: Sequence[float],
         off_graph_circuity: float,
     ) -> dict[str, float]:
         """Return the total of each metric other than `length` along a route: the
         weight of each edge of `path`, plus the off-graph legs from the points
-        `origin` and `destination` of the query. The weight of an off-graph leg is
-        its km, times `off_graph_circuity`, times `off_graph_weight_per_km` of the
-        metric."""
+        `origin` and `destination` of the query. `edge_ids` gives the id of each
+        edge of `path`. The weight of an off-graph leg is its km, times
+        `off_graph_circuity`, times `off_graph_weight_per_km` of the metric."""
         off_graph_km = off_graph_circuity * self._get_off_graph_km(
             path, origin, destination
         )
-        edge_ids = self._find_path_edge_ids(path)
         return {
             name: _add_path_weights(metric_record.weights, edge_ids)
             + off_graph_km * metric_record.off_graph_weight_per_km
@@ -428,6 +428,7 @@ class GeoGraphRouting:
     def _get_legs(
         self,
         path: list[int],
+        edge_ids: list[int],
         origin: Sequence[float],
         destination: Sequence[float],
         off_graph_circuity: float,
@@ -435,11 +436,12 @@ class GeoGraphRouting:
     ) -> tuple[list[dict], list[dict]]:
         """Return the legs and the transfers of a route, as `get_shortest_path`
         describes them. `_cut_legs` makes the legs on the network from the edges of
-        `path`. An off-graph leg joins each point of the query to its node
-        (`_get_off_graph_legs`). The lengths are in the units of the geograph, and
-        each coordinate path is a list of [latitude, longitude]. `_format_leg` then
-        gives a leg the units and the format that the query asks for."""
-        legs = _cut_legs(self.get_path_edges(path))
+        `path`, whose ids are `edge_ids`. An off-graph leg joins each point of the
+        query to its node (`_get_off_graph_legs`). The lengths are in the units of
+        the geograph, and each coordinate path is a list of [latitude, longitude].
+        `_format_leg` then gives a leg the units and the format that the query asks
+        for."""
+        legs = _cut_legs(list(self._iter_edge_dicts(zip(path, edge_ids))))
         transfers = self._get_transfers(legs)
         for leg in legs:
             leg["coordinate_path"] = self._get_coordinate_path(
@@ -898,6 +900,7 @@ class GeoGraphRouting:
         get_intermediate_nodes: bool,
         search_metric: str | None = None,
         search_total: float | None = None,
+        edge_ids: list[int] | None = None,
     ) -> dict:
         """Return the result of a route, as `get_shortest_path` describes it.
 
@@ -913,6 +916,8 @@ class GeoGraphRouting:
                 weights along the route.
             search_total: The total of `search_metric` that the search returned,
                 converted by `convert_total`.
+            edge_ids: The id of each edge of the route, or None. The method then
+                finds them when the result needs them.
 
         Returns:
             `route`, with `length`, `metric_totals`, `coordinate_path`, and
@@ -933,10 +938,13 @@ class GeoGraphRouting:
             )
         route["length"] = length
         route["metric_totals"] = {"length": length}
-        if self._read_metrics():
+        has_metrics = bool(self._read_metrics())
+        if edge_ids is None and (has_metrics or output_legs):
+            edge_ids = self._find_edge_ids_of_path(path)
+        if has_metrics:
             route["metric_totals"].update(
                 self._get_metric_totals(
-                    path, origin, destination, off_graph_circuity
+                    path, edge_ids, origin, destination, off_graph_circuity
                 )
             )
         if search_metric is not None:
@@ -958,6 +966,7 @@ class GeoGraphRouting:
         if output_legs:
             route["legs"], route["transfers"] = self._get_legs(
                 path,
+                edge_ids,
                 origin,
                 destination,
                 off_graph_circuity,
@@ -991,15 +1000,34 @@ class GeoGraphRouting:
 
         - Identify every best trade-off between two points for several metrics, such as hours and euros: every Pareto path
         - A path dominates another path when its total is not above the other's in any metric of `metrics`, and below it in one at least. A Pareto path is a path that no other path dominates. The totals of the Pareto paths form the Pareto front
-        - Return a list with one dictionary for each Pareto path, sorted by the total of the first metric of `metrics`, then of the second, and so on. Each dictionary has the keys of a result of `get_shortest_path`: `length`, `metric_totals` (the total of every metric of the geograph, also of a metric that `metrics` does not name), `coordinate_path`, and `path`, `legs` and `transfers` on request
+        - Return a list with one dictionary for each Pareto path.
+          The list is sorted by the total of the first metric of `metrics`, then of the second, and so on.
+          Each dictionary has the keys of a result of `get_shortest_path`: `length`, `metric_totals`, `coordinate_path`, and `path`, `legs` and `transfers` on request.
+          `metric_totals` gives the total of every metric of the geograph, also of a metric that `metrics` does not name
         - EG: `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "euros"])` returns the fastest path, the cheapest path, and every path between them that no other path makes both faster and cheaper
         - Notes:
             - A search by a weighted sum of the metrics finds only the Pareto paths on the convex hull of the front. This call finds them all
             - Of several paths with the same totals in the metrics of `metrics`, one is returned
-            - Each query point snaps to its closest node. When the straight line between the two points is not longer than the line from a point to its node, the result is this straight line alone, as in `get_shortest_path`
+            - Each query point snaps to its closest node.
+              Sometimes the straight line between the two points is not longer than the line from one of the points to its closest node.
+              The result is then this straight line alone, as in `get_shortest_path`
             - The search keeps several paths at each node, so it takes longer than `get_shortest_path` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the path. `max_paths` and `dominance_tolerance` bound a large front. `max_search_labels` bounds the memory of the search
-            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes. A path across a continent can then need more labels than `max_search_labels`. The search then returns the Pareto paths with the smallest totals of the first metric, and warns. For every Pareto path of such a route, call `create_reduction()` first, or load the network without the node mode `road`. A `dominance_tolerance` is not enough for such a route
-            - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto paths, with fewer labels. Of several paths with the same totals, it may return another one. When two totals differ only by the rounding of a sum, the reduced geograph and the network can return one path more or less, and with `max_paths` a path whose totals equal those of another one in the first metric. The first search after `create_reduction()`, or after a change of the metrics, builds the graph of the kept nodes once. A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
+            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes.
+              A label is a path from the origin to one node that the search keeps.
+              The count of labels grows with the length of the path.
+              When the search reaches `max_search_labels`, it returns the Pareto paths that it found so far, and warns.
+              A loaded network is already reduced, because its loader reduces it.
+              A network loaded without the node mode `road` makes fewer labels
+            - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto paths, with fewer labels.
+              Of several paths with the same totals, it may return another one.
+              The reduced geograph adds the weights of the edges of a route in another order than the network.
+              So a total can differ in its last digits, by the rounding of a sum.
+              When two totals differ only by this rounding, the reduced geograph and the network can return one path more or less.
+              With `max_paths`, they can also differ in one path whose total of the first metric equals the total of another path.
+              The first search after `create_reduction()`, or after a change of the metrics, builds the graph of the kept nodes once.
+              A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
+            - A reduction that does not store its routes to the boundary (`routes_to_the_boundary` of `create_reduction()`) makes the search walk the chain of each reduced end.
+              The search then makes more labels than on a reduction with stored routes, so `max_search_labels` can stop it with fewer paths
             - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*
 
         Required Arguments:
@@ -1098,7 +1126,7 @@ class GeoGraphRouting:
             *origin_node_distances.values(),
             *destination_node_distances.values(),
         ):
-            paths = [[]]
+            paths = [([], [])]
         else:
             origin_node_ids = sorted(origin_node_distances)
             destination_node_ids = sorted(destination_node_distances)
@@ -1185,8 +1213,9 @@ class GeoGraphRouting:
                 output_path=output_path,
                 output_legs=output_legs,
                 get_intermediate_nodes=get_intermediate_nodes,
+                edge_ids=edge_ids,
             )
-            for path in paths
+            for path, edge_ids in paths
         ]
 
     def _search_pareto_paths(
@@ -1199,8 +1228,8 @@ class GeoGraphRouting:
         max_paths: int,
         dominance_tolerance: float,
         max_search_labels: int,
-    ) -> tuple[list[list[int]], float]:
-        """Return the node ids of each Pareto path from a node of
+    ) -> tuple[list[tuple[list[int], list[int]]], float]:
+        """Return (node ids, edge ids) of each Pareto path from a node of
         `origin_node_ids` to a node of `destination_node_ids`, and
         `first_key_at_stop` of the search. `reduction_with_weights` is what
         `_get_reduction_with_weights` returned for `metrics`. A reduced geograph
@@ -1232,12 +1261,17 @@ class GeoGraphRouting:
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels,
             )
-            return [node_ids for node_ids, _ in found_paths], first_key_at_stop
+            return found_paths, first_key_at_stop
+        metric_weights = [
+            self._read_metric_weights(metric) for metric in metrics
+        ]
         found_paths, first_key_at_stop = find_pareto_paths_on_reduction(
             kept_node_graph,
             reduction,
             weights,
             inverse_weights,
+            self._read_edge_arrays()[:2],
+            metric_weights,
             origin_node_ids,
             destination_node_ids,
             max_paths=max_paths,
@@ -1250,12 +1284,11 @@ class GeoGraphRouting:
         # bit, and two paths can then both stay. A path is dropped when another
         # path is not above it in any metric: of two paths with the same
         # totals, the first one stays.
-        metric_weights = [
-            self._read_metric_weights(metric) for metric in metrics
-        ]
+        edge_ids_of_paths = []
         totals_of_paths = []
         for path in found_paths:
-            edge_ids = self._find_path_edge_ids(path)
+            edge_ids = self._find_edge_ids_of_path(path)
+            edge_ids_of_paths.append(edge_ids)
             totals_of_paths.append(
                 tuple(
                     _add_path_weights(weights, edge_ids)
@@ -1263,9 +1296,9 @@ class GeoGraphRouting:
                 )
             )
         kept_paths = [
-            (totals, path)
-            for path_id, (path, totals) in enumerate(
-                zip(found_paths, totals_of_paths)
+            (totals, path, edge_ids)
+            for path_id, (path, edge_ids, totals) in enumerate(
+                zip(found_paths, edge_ids_of_paths, totals_of_paths)
             )
             if not any(
                 other_id != path_id
@@ -1275,7 +1308,9 @@ class GeoGraphRouting:
             )
         ]
         kept_paths.sort(key=itemgetter(0))
-        return [path for _, path in kept_paths], first_key_at_stop
+        return [
+            (path, edge_ids) for _, path, edge_ids in kept_paths
+        ], first_key_at_stop
 
     def _check_pareto_arguments(
         self,
