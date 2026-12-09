@@ -81,7 +81,7 @@ class GeoGraphEdges:
 
     def _set_edge_arrays(
         self,
-        edge_arrays: tuple[array | memoryview, ...],
+        edge_arrays: tuple[array | memoryview, ...] | None,
         edge_class_ids: array | memoryview | None = None,
         edge_is_bridge_or_tunnel: array | None = None,
         elevations: tuple | None = None,
