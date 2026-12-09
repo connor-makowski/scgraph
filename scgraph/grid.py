@@ -321,8 +321,8 @@ class GridGraph:
         for block in self.blocks:
             # Clear out all connections leaving from the blocked cell
             try:
-                bx, by = block
-                graph_matrix[by][bx] = {}
+                x_block, y_block = block
+                graph_matrix[y_block][x_block] = {}
             except ValueError:
                 raise ValueError(
                     "Each entry of blocks must be an (x, y) pair of "
@@ -342,8 +342,8 @@ class GridGraph:
             # Our delta offsets dictionary essentially tells us which relative cells would be blocked by the moving shape
             for delta, offsets in delta_offsets.items():
                 for offset in offsets:
-                    x_cell = bx - offset[0]
-                    y_cell = by - offset[1]
+                    x_cell = x_block - offset[0]
+                    y_cell = y_block - offset[1]
                     if 0 <= x_cell < self.x_size and 0 <= y_cell < self.y_size:
                         x_move_to = x_cell + delta[0]
                         y_move_to = y_cell + delta[1]
