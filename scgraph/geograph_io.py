@@ -893,6 +893,7 @@ class GeoGraphIO:
         lazy: bool = False,
         *,
         node_modes: list[str] | None = None,
+        load_elevation_metrics: bool = False,
     ) -> "GeoGraph":
         """
         Function:
@@ -932,10 +933,16 @@ class GeoGraphIO:
             - What: The names of the node modes to load (see `node_modes`): only their nodes and the edges between them, in the order of the file; the file's metadata (sources, attribution, as `scgraph_info` gives it) stays the whole file's
             - Note: The attributes `node_modes` and `node_mode_table` of the loaded geograph describe every node mode of the file, whatever this parameter keeps, because `node_mode_ids` are positions in them
             - Default: None (every node mode)
+        - `load_elevation_metrics`
+            - Type: bool
+            - What: Whether to create `elevation_gain` and `elevation_loss` from the elevations stored in the file right after loading. Raises a `TypeError` for a non-bool value and a `ValueError` if the file holds no elevations
+            - Default: False
         """
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         check_is_not_string(node_modes, "node_modes")
+        if not isinstance(load_elevation_metrics, bool):
+            raise TypeError("load_elevation_metrics must be a bool.")
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_scgraph(
@@ -943,6 +950,7 @@ class GeoGraphIO:
                     reduce_iterations=reduce_iterations,
                     lazy=False,
                     node_modes=node_modes,
+                    load_elevation_metrics=load_elevation_metrics,
                 )
             )
         filename = os.fspath(filename)
@@ -1037,6 +1045,13 @@ class GeoGraphIO:
         }
         geograph.scgraph_file = filename
         geograph._length_description = metadata["metrics"][0].get("description")
+        if load_elevation_metrics:
+            if geograph._elevations is None:
+                raise ValueError(
+                    f"{filename}: this network file holds no elevations, so "
+                    "`load_elevation_metrics=True` cannot create the elevation metrics"
+                )
+            geograph.create_elevation_metrics()
         geograph.create_reduction(reduce_iterations, lazy=True)
         # Every route snaps its points (node ids depend on how the file was sorted): the
         # index is built now, not at the first query (an empty network has none)
