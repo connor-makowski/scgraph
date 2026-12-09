@@ -184,9 +184,6 @@ def test_star_triangle_reduces_a_node_that_adds_no_more_edges_than_it_removes(
     ] == reduced_ids
 
 
-# The star-mesh reduction rule reduces a node when the missing edges between
-# its neighbors are not more than its own edges. Node 0 has edges both ways
-# with nodes 1, 2, 3 and 4, and the graph also has the edges 1-2 and 3-4, both
 _FIVE_NODE_STAR_MESH_GRAPH = [
     {1: 1, 2: 1, 3: 1, 4: 1},
     {0: 1, 2: 1},
@@ -205,6 +202,9 @@ def _line(node_count):
     ]
 
 
+# The star-mesh reduction rule reduces a node when the missing edges between
+# its neighbors are not more than its own edges. Node 0 has edges both ways
+# with nodes 1, 2, 3 and 4, and the graph also has the edges 1-2 and 3-4, both
 # ways. Without node 0, 8 edges leave the graph. Its neighbors make 12 pairs,
 # and 4 of them have an edge, so 8 edges are missing. So the star-mesh rule
 # reduces node 0. The star-triangle rule counts the 12 pairs, and keeps it.

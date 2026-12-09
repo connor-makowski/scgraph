@@ -551,19 +551,19 @@ def test_the_pure_python_graph_warns_that_searched_routes_change_nothing():
 
 
 # SCGRAPH_MAX_THREADS limits the threads of the C++ kernels. A wrong value
-# leaves the graph with the reduction that it read before.
+# leaves the graph with the reduction that it read before. On a 4-node clique,
+# `pass_through` keeps every node while `star_mesh` reduces nodes.
 @needs_the_cpp_extension
 def test_create_reduction_refuses_scgraph_max_threads_below_one(monkeypatch):
-    graph = CppGraph(_GRAPH)
-    graph.create_reduction()
-    reduced_before = list(graph.reduced_graph)
-    is_reduced_before = list(graph.is_reduced)
+    clique = [{v: 1.0 for v in range(4) if v != u} for u in range(4)]
+    graph = CppGraph(clique)
+    graph.create_reduction(reduction_rule="pass_through")
+    assert list(graph.is_reduced) == [False, False, False, False]
     monkeypatch.setenv("SCGRAPH_MAX_THREADS", "0")
 
     with pytest.raises(ValueError, match="SCGRAPH_MAX_THREADS"):
         graph.create_reduction(reduction_rule="star_mesh")
-    assert list(graph.reduced_graph) == reduced_before
-    assert list(graph.is_reduced) == is_reduced_before
+    assert list(graph.is_reduced) == [False, False, False, False]
 
 
 @pytest.mark.parametrize(
