@@ -98,8 +98,8 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
         for (const int32_t reduced_node_id : reduced_node_ids) {
             added_node_id_of_each_reduced_node[reduced_node_id] = add_node(reduced_node_id);
         }
-        const auto is_in_the_chain = [&](int32_t id) {
-            return reduction.node_is_reduced[id] && reduction.node_chain_ids[id] == chain_id;
+        const auto is_in_the_chain = [&](int32_t node_id) {
+            return reduction.node_is_reduced[node_id] && reduction.node_chain_ids[node_id] == chain_id;
         };
         // A route from a reduced origin leaves the chain at a kept node. A route to a reduced
         // destination enters the chain from a kept node.

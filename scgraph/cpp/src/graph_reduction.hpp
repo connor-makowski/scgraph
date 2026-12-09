@@ -38,9 +38,9 @@
 //
 // HOW THE DATA IS STORED
 //   A reduction (GraphReduction) holds flat arrays of a fixed type and a few numbers. It is
-//   never changed. A later change can write these arrays to a file and map the file, so an
-//   array holds node ids and edge ids only, and the reduction reads each array in place,
-//   through an owner that keeps the memory alive.
+//   never changed. An array holds node ids and edge ids only, so a later change can write the
+//   arrays to a file and map it. The reduction reads each array in place through an owner that
+//   keeps the memory alive.
 //   - node_is_reduced (uint8, one for each node): 1 for a reduced node.
 //   - node_chain_ids (int32, one for each node): a "chain" is a group of reduced nodes
 //     joined by edges. The array gives the chain of a reduced node, and -1 for a kept node.
@@ -221,10 +221,11 @@
 //     that no other route dominates. WHY THE RESULT IS RIGHT gives the reasons.
 //   - The search of a query finds the routes to the boundary that the missing rows would hold.
 //     So a query gives the same lengths with both forms, and the same Pareto paths.
-//   - This form adds the weights of a contracted edge from its origin. The form with routes
-//     adds them from the other kept node. So the two forms can differ in the last bit of a
-//     weight. Of two routes whose weights differ only in this bit, each form can keep another
-//     route.
+//   - With one metric, this form adds the weights of a contracted edge from its destination
+//     (same order as reduced_graph with stored routes, opposite of reduced_inverse_graph). With
+//     several metrics, it adds them from its origin (opposite of reduced_graph with stored
+//     routes). So the two forms can differ in the last bit of a weight. Of two routes whose
+//     weights differ only in this bit, each form can keep another route.
 //   - The rows do not depend on the count of threads, or on the thread that ran a task. A
 //     thread writes the routes of its tasks to its own list of edges. Step 3 orders the edges
 //     of a row by their kept node, then by their weights, then by their nearest hidden node. An
@@ -369,7 +370,8 @@ struct GraphReduction {
     std::span<const int32_t> inbound_node_ids_of_all_chains;
     // max_edge_count_of_node_to_remove_beaten_edges is the limit with which
     // build_graph_reduction removed the beaten edges (BEATEN EDGES), 0 when it removed none, and
-    // std::nullopt for no limit. The second reduction of a level reads it (graph_reducer.hpp).
+    // std::nullopt for no limit. The reduction with routes to the boundary of a level reads it
+    // (graph_reducer.hpp).
     std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges = 0;
 
     // This function returns false when the rows of the reduced nodes are empty. The reduction
@@ -385,9 +387,9 @@ struct GraphEdgeArrays {
 };
 
 // Appends the hidden nodes of the edge `edge_id` of `reduced_graph` to `node_ids`, in the order
-// of its route from the node of its row. Without edge_next_expanded_edge_ids (one metric), the
-// row of a hidden node holds one edge to each kept node, and the edge to the kept node of
-// `edge_id` stands for the rest of the route.
+// of its route from the node of its row. The reduction must store routes to the boundary.
+// Without edge_next_expanded_edge_ids (one metric), the row of a hidden node holds one edge to
+// each kept node, and the edge to the kept node of `edge_id` stands for the rest of the route.
 void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_id, std::vector<int32_t>& node_ids);
 
 // The largest and the median finite weight of `weights`, 0 for each when no weight is finite.
@@ -441,8 +443,11 @@ bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_c
 // reduced node. Infinity closes an edge. With one metric, a weight can be negative. The caller
 // gives one metric or more, and arrays of a graph. Throws std::invalid_argument for a negative
 // weight with several metrics. Throws
-// NegativeCycleException (graph_utils.hpp) when a search meets a cycle of negative length. The
-// nodes of such a cycle are all reduced, or all reduced but one.
+// NegativeCycleException (graph_utils.hpp) when a search finds a cycle of negative length. The
+// nodes of such a cycle are all reduced, or all reduced but one. The overload below describes
+// `routes_to_the_boundary`, `is_first_of_two_levels`,
+// `max_edge_count_of_node_to_remove_beaten_edges`, and the error for SEARCHED with a negative
+// weight.
 std::shared_ptr<GraphReduction> build_graph_reduction(
     const GraphEdgeArrays& edges, std::span<const uint8_t> node_is_reduced,
     RoutesToTheBoundary routes_to_the_boundary = RoutesToTheBoundary::STORED, bool is_first_of_two_levels = false,

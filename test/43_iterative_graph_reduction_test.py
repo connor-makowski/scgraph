@@ -31,12 +31,13 @@ def _build_iterative_reducible_graph():
     return graph
 
 
-# `iterations` counts the passes of each of the two stages of reduce(). Nodes 0
-# to 3 have edges both ways: 0-1, 0-2, 0-3, 1-2 and 1-3. Node 4 has edges both
-# ways with node 3 only, and node 5 with node 2 only. With one pass of each
-# stage, stage 1 hides nodes 4 and 5. Nodes 2 and 3 then have two neighbors, 0
-# and 1, and stage 2 hides them. Node 0 then has one neighbor, node 1, but its
-# id is lower: only a second pass hides it. Node 1 then has no neighbor left.
+# `iterations` counts the passes of each of the two stages of
+# create_reduction(). Nodes 0 to 3 have edges both ways: 0-1, 0-2, 0-3, 1-2 and
+# 1-3. Node 4 has edges both ways with node 3 only, and node 5 with node 2 only.
+# With one pass of each stage, stage 1 hides nodes 4 and 5. Nodes 2 and 3 then
+# have two neighbors, 0 and 1, and stage 2 hides them. Node 0 then has one
+# neighbor, node 1, but its id is lower: only a second pass hides it. Node 1
+# then has no neighbor left.
 def test_reduce_iterations_python():
     g = PyGraph(
         [
@@ -50,19 +51,19 @@ def test_reduce_iterations_python():
     )
 
     # iterations = 0 -> no reduction
-    g.reduce(0)
+    g.create_reduction(0)
     assert g.reduced_graph is None
 
     # iterations = 1 -> one pass of each stage
-    g.reduce(1, reduction_rule="pass_through")
+    g.create_reduction(1, reduction_rule="pass_through")
     assert [u for u in range(6) if g.is_reduced[u]] == [2, 3, 4, 5]
 
     # iterations = 2 -> the second pass reduces node 0
-    g.reduce(2, reduction_rule="pass_through")
+    g.create_reduction(2, reduction_rule="pass_through")
     assert [u for u in range(6) if g.is_reduced[u]] == [0, 2, 3, 4, 5]
 
     # iterations = -1 -> convergence (same as 2 here)
-    g.reduce(-1, reduction_rule="pass_through")
+    g.create_reduction(-1, reduction_rule="pass_through")
     assert [u for u in range(6) if g.is_reduced[u]] == [0, 2, 3, 4, 5]
 
     # Query works across multi-iteration reduction
@@ -77,8 +78,8 @@ def test_reduce_iterations_parity():
     cpp_g = CppGraph(_build_iterative_reducible_graph())
 
     for iters in [0, 1, 2, -1]:
-        py_g.reduce(iters)
-        cpp_g.reduce(iters)
+        py_g.create_reduction(iters)
+        cpp_g.create_reduction(iters)
 
         assert py_g.is_reduced == cpp_g.is_reduced
         assert py_g.reduced_node_chain_ids == cpp_g.reduced_node_chain_ids
@@ -105,7 +106,7 @@ def _build_random_graph(rng):
 
 def _find_kept_nodes_reached(node, adjacency, is_reduced):
     # The kept nodes that a walk from `node` reaches through reduced nodes
-    # only. A kept node is a node that reduce() did not reduce.
+    # only. A kept node is a node that create_reduction() did not reduce.
     found, stack, seen = set(), [node], {node}
     while stack:
         for v in adjacency[stack.pop()]:
@@ -119,11 +120,12 @@ def _find_kept_nodes_reached(node, adjacency, is_reduced):
 
 
 def _is_pass_through(node, graph, is_reduced):
-    # A pass-through node only carries traffic between its neighbors: reduce()
-    # can replace it by direct links. Its neighbors are the kept nodes next to
-    # it once the reduced nodes are hidden. The node is entered from some
-    # neighbor. It leaves towards one neighbor only (a one-way chain), or
-    # towards two neighbors that are also all its entries (a two-way chain).
+    # A pass-through node only carries traffic between its neighbors:
+    # create_reduction() can replace it by direct links. Its neighbors are the
+    # kept nodes next to it once the reduced nodes are hidden. The node is
+    # entered from some neighbor. It leaves towards one neighbor only (a one-way
+    # chain), or towards two neighbors that are also all its entries (a two-way
+    # chain).
     inverse = [{} for _ in graph]
     for u, row in enumerate(graph):
         for v in row:
@@ -135,14 +137,14 @@ def _is_pass_through(node, graph, is_reduced):
     return bool(entries) and (is_one_way_chain or is_two_way_chain)
 
 
-# By default, reduce() repeats its passes until no pass reduces a node. The
-# 200 random graphs are small enough to print when the test fails.
+# By default, create_reduction() repeats its passes until no pass reduces a
+# node. The 200 random graphs are small enough to print when the test fails.
 def test_reduce_by_default_leaves_no_pass_through_node(graph_class):
     rng = random.Random(0)
     for _ in range(200):
         graph = _build_random_graph(rng)
         g = graph_class(deepcopy(graph))
-        g.reduce()
+        g.create_reduction()
         kept_nodes = [u for u in range(len(graph)) if not g.is_reduced[u]]
         assert [
             u for u in kept_nodes if _is_pass_through(u, graph, g.is_reduced)
@@ -177,11 +179,29 @@ def test_star_triangle_reduces_a_node_that_adds_no_more_edges_than_it_removes(
         ]
     )
 
-    graph.reduce(iterations, reduction_rule="star_triangle")
+    graph.create_reduction(iterations, reduction_rule="star_triangle")
 
     assert [
         node_id for node_id in range(8) if graph.is_reduced[node_id]
     ] == reduced_ids
+
+
+_FIVE_NODE_STAR_MESH_GRAPH = [
+    {1: 1, 2: 1, 3: 1, 4: 1},
+    {0: 1, 2: 1},
+    {0: 1, 1: 1},
+    {0: 1, 4: 1},
+    {0: 1, 3: 1},
+]
+
+
+def _line(node_count):
+    # This graph is a line of nodes. An edge of weight 1 joins two neighbors
+    # both ways.
+    return [
+        {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
+        for u in range(node_count)
+    ]
 
 
 # The star-mesh reduction rule reduces a node when the missing edges between
@@ -193,17 +213,9 @@ def test_star_triangle_reduces_a_node_that_adds_no_more_edges_than_it_removes(
 def test_star_mesh_counts_only_the_missing_edges_between_the_neighbors(
     graph_class,
 ):
-    graph = graph_class(
-        [
-            {1: 1, 2: 1, 3: 1, 4: 1},
-            {0: 1, 2: 1},
-            {0: 1, 1: 1},
-            {0: 1, 4: 1},
-            {0: 1, 3: 1},
-        ]
-    )
+    graph = graph_class([dict(row) for row in _FIVE_NODE_STAR_MESH_GRAPH])
 
-    graph.reduce(1, reduction_rule="star_mesh")
+    graph.create_reduction(1, reduction_rule="star_mesh")
 
     assert graph.is_reduced[0] is True
 
@@ -220,18 +232,10 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
         array("i", [1, 1, 2, 3, 4, 0, 2, 0, 1, 0, 4, 0, 3]),
         array("d", [1.0] * 13),
     )
-    graph = graph_class(
-        [
-            {1: 1, 2: 1, 3: 1, 4: 1},
-            {0: 1, 2: 1},
-            {0: 1, 1: 1},
-            {0: 1, 4: 1},
-            {0: 1, 3: 1},
-        ]
-    )
+    graph = graph_class([dict(row) for row in _FIVE_NODE_STAR_MESH_GRAPH])
 
-    graph_listing_node_1_twice.reduce(reduction_rule="star_mesh")
-    graph.reduce(reduction_rule="star_mesh")
+    graph_listing_node_1_twice.create_reduction(reduction_rule="star_mesh")
+    graph.create_reduction(reduction_rule="star_mesh")
 
     assert graph_listing_node_1_twice.is_reduced == graph.is_reduced
 
@@ -242,12 +246,12 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
 # nodes, so it crosses windows of 4,096 node ids of the star-mesh rule. The
 # chains of two windows meet in stage 2, and the limit holds there too.
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
-def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
-    graph = graph_class(
-        [{v: 1 for v in (u - 1, u + 1) if 0 <= v < 9000} for u in range(9000)]
-    )
+def test_create_reduction_limits_a_chain_to_256_nodes(
+    graph_class, reduction_rule
+):
+    graph = graph_class(_line(9000))
 
-    graph.reduce(reduction_rule=reduction_rule)
+    graph.create_reduction(reduction_rule=reduction_rule)
 
     chain_node_counts = Counter(graph.reduced_node_chain_ids)
     del chain_node_counts[None]
@@ -257,14 +261,14 @@ def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
 # With max_node_count_of_chain=None, a chain has no limit. On the line of the
 # test above, each reduction rule then makes a chain of more than 256 nodes.
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
-def test_reduce_with_no_limit_makes_a_chain_of_more_than_256_nodes(
+def test_create_reduction_with_no_limit_makes_a_chain_of_more_than_256_nodes(
     graph_class, reduction_rule
 ):
-    graph = graph_class(
-        [{v: 1 for v in (u - 1, u + 1) if 0 <= v < 9000} for u in range(9000)]
-    )
+    graph = graph_class(_line(9000))
 
-    graph.reduce(reduction_rule=reduction_rule, max_node_count_of_chain=None)
+    graph.create_reduction(
+        reduction_rule=reduction_rule, max_node_count_of_chain=None
+    )
 
     chain_node_counts = Counter(graph.reduced_node_chain_ids)
     del chain_node_counts[None]
@@ -290,28 +294,21 @@ def _grid_with_random_one_way_edges():
 
 
 # The marks of each reduction rule do not depend on the count of threads. With
-# the C++ extension, reduce() marks the nodes of windows of 4,096 node ids on
-# several threads at the same time.
+# the C++ extension, create_reduction() marks the nodes of windows of 4,096 node
+# ids on several threads at the same time.
 @needs_the_cpp_extension
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
-def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
+def test_create_reduction_marks_the_same_nodes_on_one_thread(
+    monkeypatch, reduction_rule
+):
     graph_on_all_threads = CppGraph(_grid_with_random_one_way_edges())
     graph_on_one_thread = CppGraph(_grid_with_random_one_way_edges())
 
-    graph_on_all_threads.reduce(reduction_rule=reduction_rule)
+    graph_on_all_threads.create_reduction(reduction_rule=reduction_rule)
     monkeypatch.setenv("SCGRAPH_MAX_THREADS", "1")
-    graph_on_one_thread.reduce(reduction_rule=reduction_rule)
+    graph_on_one_thread.create_reduction(reduction_rule=reduction_rule)
 
     assert graph_on_one_thread.is_reduced == graph_on_all_threads.is_reduced
-
-
-def _line(node_count):
-    # This graph is a line of nodes. An edge of weight 1 joins two neighbors
-    # both ways.
-    return [
-        {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
-        for u in range(node_count)
-    ]
 
 
 def _reduce_a_graph(node_count, **settings):
@@ -335,10 +332,10 @@ def _reduce_a_geograph(node_count, **settings):
 # chains of 1 node, each level keeps one node in two. The largest chain has 1
 # node, so a level with "auto" searches its routes from 140 kept nodes up. The
 # id of a case gives its arithmetic. The case of a geograph shows that the
-# geograph passes the fact "two levels" to the kernel.
+# geograph tells the kernel that the reduction has two levels.
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
-    "reduce, node_count, settings, kept_node_counts_and_forms",
+    "build_reduction_statistics, node_count, settings, kept_node_counts_and_forms",
     [
         pytest.param(
             _reduce_a_graph,
@@ -388,9 +385,9 @@ def _reduce_a_geograph(node_count, **settings):
     ],
 )
 def test_routes_to_the_boundary_chooses_the_form_of_each_level(
-    reduce, node_count, settings, kept_node_counts_and_forms
+    build_reduction_statistics, node_count, settings, kept_node_counts_and_forms
 ):
-    table = reduce(node_count, **settings)
+    table = build_reduction_statistics(node_count, **settings)
 
     assert [
         (row["kept_node_count"], row["routes_to_the_boundary"]) for row in table

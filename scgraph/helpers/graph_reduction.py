@@ -415,9 +415,8 @@ def _build_reduced_graph(
     if metric_count == 1:
         edge_next_expanded_edge_ids = array("i")
     else:
-        # A record holds the position, in the row of the nearest hidden node,
-        # of the edge that is expanded next: the first edge of a row has the
-        # position 0
+        # Each record holds an edge id in the row of the nearest hidden node.
+        # That edge is expanded next, and the first edge of a row has the id 0.
         edge_next_expanded_edge_ids = array(
             "i",
             [
@@ -425,9 +424,9 @@ def _build_reduced_graph(
                     -1
                     if hidden_node_id == -1
                     else node_first_edge_ids[hidden_node_id]
-                    + next_expanded_edge_row_position
+                    + next_expanded_edge_in_row_id
                 )
-                for hidden_node_id, next_expanded_edge_row_position in zip(
+                for hidden_node_id, next_expanded_edge_in_row_id in zip(
                     edge_nearest_hidden_node_ids, records[2::record_length]
                 )
             ],
@@ -478,8 +477,8 @@ def _remove_beaten_edges_from_reduction(
         edge_id_from_u_to_each_node = {
             edge_destination_node_ids[edge_id]: edge_id for edge_id in row
         }
-        # 2. Compare each route of two edges from u with the edge from u to
-        # its end.
+        # 2. Compare each route of two edges from u with the edge from u to its
+        # end.
         for first_edge_id in row:
             k = edge_destination_node_ids[first_edge_id]
             row_of_k = range(node_first_edge_ids[k], node_first_edge_ids[k + 1])
@@ -630,8 +629,8 @@ def _search_with_labels(
 ) -> None:
     # The same searches for two metrics or more: a search keeps, for each node,
     # every label that no other label of the node dominates. A record holds the
-    # kept node of the search, the nearest hidden node or -1, the position of
-    # the next edge in the row of the hidden node, and the weight of each metric.
+    # kept node of the search, the nearest hidden node or -1, the id of the
+    # next edge in the row of the hidden node, and the weight of each metric.
     zero_weights = (0.0,) * (record_length - 3)
     for kept_node_id, is_reduced in enumerate(node_is_reduced):
         if is_reduced:
@@ -639,7 +638,7 @@ def _search_with_labels(
         # The labels of this search, by label id. The label 0 is the kept node.
         label_predecessor_ids = [-1]
         label_node_ids = [kept_node_id]
-        label_row_positions = [-1]
+        label_edge_in_row_ids = [-1]
         # The weights after the first one of the permanent labels of each node
         permanent_weights = {}
         queue = [(zero_weights, kept_node_id, 0)]
@@ -655,14 +654,14 @@ def _search_with_labels(
             if label_id != 0:
                 predecessor_id = label_predecessor_ids[label_id]
                 row = rows[node_id]
-                label_row_positions[label_id] = len(row) // record_length
+                label_edge_in_row_ids[label_id] = len(row) // record_length
                 if predecessor_id == 0:
                     row += (kept_node_id, -1, -1, *label_weights)
                 else:
                     row += (
                         kept_node_id,
                         label_node_ids[predecessor_id],
-                        label_row_positions[predecessor_id],
+                        label_edge_in_row_ids[predecessor_id],
                         *label_weights,
                     )
                 if not node_is_reduced[node_id]:
@@ -679,7 +678,7 @@ def _search_with_labels(
                 )
                 label_node_ids.append(next_node_id)
                 label_predecessor_ids.append(label_id)
-                label_row_positions.append(-1)
+                label_edge_in_row_ids.append(-1)
 
 
 def _is_dominated(

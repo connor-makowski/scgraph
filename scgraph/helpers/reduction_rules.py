@@ -12,7 +12,6 @@ each test and rule with examples. Read it first. This module is internal.
 
 from collections.abc import Callable
 from functools import partial
-from typing import NamedTuple
 
 from scgraph.helpers.node_marking import NeighborsInTheReducedGraph
 
@@ -54,7 +53,8 @@ def has_no_more_new_edges_than_edges(
 ) -> bool:
     """
     Tell whether the new edges between the neighbors of a node are not more
-    than its own edges: the test of the star-triangle reduction rule. Example:
+    than its own edges. This function is the test of the star-triangle
+    reduction rule. Example:
     a node with edges both ways to three other nodes gets 3 * 3 - 3 = 6 new
     edges for 6 edges of its own, so it passes. A node with edges both ways to
     four other nodes gets 12 new edges for 8, so it stays.
@@ -88,7 +88,8 @@ def has_no_more_missing_edges_than_edges(
 ) -> bool:
     """
     Tell whether the missing edges between the neighbors of a node are not
-    more than its own edges: the test of the star-mesh reduction rule. A
+    more than its own edges. This function is the test of the star-mesh
+    reduction rule. A
     missing edge is a pair of an in-neighbor and an out-neighbor of the node,
     two different nodes, with no edge yet. Example: a node has edges both ways
     with four other nodes, and two pairs of these nodes are joined both ways.
@@ -121,12 +122,15 @@ def has_no_more_missing_edges_than_edges(
     ):
         return False
     missing = 0
-    for in_id in in_neighbor_ids:
-        out_neighbor_ids_of_in_id = (
-            neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id)
+    for in_neighbor_id in in_neighbor_ids:
+        out_neighbor_ids_of_in_neighbor = (
+            neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_neighbor_id)
         )
-        for out_id in out_neighbor_ids:
-            if out_id != in_id and out_id not in out_neighbor_ids_of_in_id:
+        for out_neighbor_id in out_neighbor_ids:
+            if (
+                out_neighbor_id != in_neighbor_id
+                and out_neighbor_id not in out_neighbor_ids_of_in_neighbor
+            ):
                 missing += 1
                 if missing > removed:
                     return False
@@ -140,8 +144,8 @@ def has_no_more_extra_edges_than(
 ) -> bool:
     """
     Tell whether a node has no more than `max_extra_edge_count` extra edges.
-    A missing edge goes from one neighbor of the node to another neighbor,
-    where the graph has no such edge. The extra edges of a node are its
+    A missing edge goes from an in-neighbor of the node to a different
+    out-neighbor, where the graph has no such edge. The extra edges of a node are its
     missing edges minus its own edges. It is a test of the second level
     (`scgraph/graph_reducer.py`, THE SECOND LEVEL). Unlike the star-mesh
     test, this test has no limit on the count of neighbors. Example: a node has
@@ -171,12 +175,15 @@ def has_no_more_extra_edges_than(
     if len(in_neighbor_ids) * len(out_neighbor_ids) <= max_missing:
         return True
     missing = 0
-    for in_id in in_neighbor_ids:
-        out_neighbor_ids_of_in_id = (
-            neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id)
+    for in_neighbor_id in in_neighbor_ids:
+        out_neighbor_ids_of_in_neighbor = (
+            neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_neighbor_id)
         )
-        for out_id in out_neighbor_ids:
-            if out_id != in_id and out_id not in out_neighbor_ids_of_in_id:
+        for out_neighbor_id in out_neighbor_ids:
+            if (
+                out_neighbor_id != in_neighbor_id
+                and out_neighbor_id not in out_neighbor_ids_of_in_neighbor
+            ):
                 missing += 1
                 if missing > max_missing:
                     return False
@@ -206,22 +213,12 @@ def has_neighbor(
 
 ReductionTest = Callable[[int, NeighborsInTheReducedGraph], bool]
 
-
-class ReductionRule(NamedTuple):
-    """The node tests of one reduction rule, for the first level."""
-
-    name: str
-    first_level_tests: tuple[ReductionTest, ...]
-
-
-# Every reduction rule that `Graph.create_reduction` accepts.
-REDUCTION_RULES: dict[str, ReductionRule] = {
-    rule.name: rule
-    for rule in (
-        ReductionRule("star_triangle", (has_no_more_new_edges_than_edges,)),
-        ReductionRule("star_mesh", (has_no_more_missing_edges_than_edges,)),
-        ReductionRule("pass_through", (is_pass_through_node,)),
-    )
+# Every reduction rule that `Graph.create_reduction` accepts, mapped to its
+# node test for the first level.
+REDUCTION_RULES: dict[str, ReductionTest] = {
+    "star_triangle": has_no_more_new_edges_than_edges,
+    "star_mesh": has_no_more_missing_edges_than_edges,
+    "pass_through": is_pass_through_node,
 }
 
 # The tests of the second level, for `level_count=2`, in the order of their runs.

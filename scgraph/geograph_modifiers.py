@@ -439,7 +439,7 @@ class GeoGraphModifiers:
         - This is useful for combining multiple geographs into one
         - This modifies the current geograph in place
         - The edges of both geographs keep their classes; a class of the other geograph is added to `classes`, unless a class has its name
-        - As each edit of the network, the merge invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a formula (see `add_edge`). This applies to both geographs, because the merge adds connection nodes to the other geograph and then removes them
+        - As each edit of the network, the merge invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`). This applies to both geographs, because the merge adds connection nodes to the other geograph and then removes them
 
         Required Arguments:
 

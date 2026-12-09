@@ -8,7 +8,10 @@ GeoJSON, graphjson, `.scgraph` files, OpenStreetMap files and OSMnx graphs.
 from scgraph.utils import check_is_not_string, get_line_path
 from scgraph.deprecations import warn_deprecated_parameter
 from scgraph.step_logs import log_step
-from scgraph.graph_utils import check_loader_arguments
+from scgraph.graph_utils import (
+    check_load_elevation_metrics,
+    check_loader_arguments,
+)
 from scgraph.helpers.geojson import parse_geojson, simplify_geojson
 from scgraph.helpers.polylines import build_graph_from_polylines
 from scgraph.helpers.hilbert import get_hilbert_order
@@ -945,8 +948,7 @@ class GeoGraphIO:
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         check_is_not_string(node_modes, "node_modes")
-        if not isinstance(load_elevation_metrics, bool):
-            raise TypeError("load_elevation_metrics must be a bool.")
+        check_load_elevation_metrics(load_elevation_metrics)
         check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             return LazyGeoGraph(

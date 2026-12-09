@@ -54,7 +54,7 @@ def test_merge_and_route():
         default_node_addition_circuity=freeway.default_node_addition_circuity,
         geograph_units=freeway.geograph_units,
     )
-    rebuilt.reduce()
+    rebuilt.create_reduction()
     assert freeway_result == rebuilt.get_shortest_path(
         origin_node=_ATLANTA, destination_node=_LONDON
     )
@@ -64,7 +64,8 @@ def test_merge_and_route():
 
 def _chain_of_four_nodes(start_longitude):
     """Four nodes in a row on the equator, one degree (111.2 km) apart, the
-    first at `start_longitude`. reduce() contracts the two middle nodes."""
+    first at `start_longitude`. create_reduction() contracts the two middle
+    nodes."""
     nodes = [[0, start_longitude + i] for i in range(4)]
     graph = [{1: 111.2}, {0: 111.2, 2: 111.2}, {1: 111.2, 3: 111.2}, {2: 111.2}]
     return GeoGraph(nodes=nodes, graph=graph)
@@ -72,7 +73,7 @@ def _chain_of_four_nodes(start_longitude):
 
 # In the two tests below, the expected geograph is the merge of the same two
 # chains when neither is reduced. The merges have no connection nodes, because
-# adding a node already undoes reduce().
+# adding a node already undoes create_reduction().
 
 
 def test_reduced_geograph_receives_a_merge_as_if_it_was_not_reduced():
@@ -81,7 +82,7 @@ def test_reduced_geograph_receives_a_merge_as_if_it_was_not_reduced():
         _chain_of_four_nodes(10), connection_nodes=[]
     )
     reduced = _chain_of_four_nodes(0)
-    reduced.reduce()
+    reduced.create_reduction()
 
     reduced.merge_with_other_geograph(
         _chain_of_four_nodes(10), connection_nodes=[]
@@ -98,7 +99,7 @@ def test_reduced_geograph_is_merged_into_another_as_if_it_was_not_reduced():
     )
     current = _chain_of_four_nodes(0)
     reduced_other = _chain_of_four_nodes(10)
-    reduced_other.reduce()
+    reduced_other.create_reduction()
 
     current.merge_with_other_geograph(reduced_other, connection_nodes=[])
 

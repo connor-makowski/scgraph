@@ -902,13 +902,6 @@ REFUSED_METRICS = {
         {"weight_per_km": 2.0, "weight_at_hub": {"port": {"open_sea": 30.0}}},
         "open_sea",
     ),
-    "a hub weight that is not a number": (
-        {
-            "weight_per_km": 2.0,
-            "weight_at_hub": {"port": {"sea": (10.0, 20.0)}},
-        },
-        "must be a number",
-    ),
     # The sea connector of 5 km keeps a weight above zero: only the hub
     # weight breaks the rule.
     "a hub weight below zero": (
@@ -955,10 +948,9 @@ REFUSED_METRICS = {
         "coefficient of 'minutes'",
     ),
     # The call gives a weight below zero or not a number: to every edge, to
-    # the motorway, to the edge from the junction to the east town. The error
-    # names the first such edge. The first edge of the west town, the node
-    # 0, may go to any of its neighbours.
-    "a weight per km below zero": ({"weight_per_km": -2.0}, "from node 0 to"),
+    # the motorway, to the edge from the junction to the east town. A bad
+    # `weight_per_km` names the argument; a bad edge weight names the edge.
+    "a weight per km below zero": ({"weight_per_km": -2.0}, "weight_per_km"),
     "a function that gives a toll below zero": (
         {"edge_weight_fn": _get_negative_toll, "off_graph_weight_per_km": 0.0},
         "node 0 to node 2",
@@ -1001,6 +993,15 @@ def test_create_metric_refuses_a_call_that_breaks_one_of_its_rules(
 ):
     with pytest.raises(ValueError, match=cause):
         network_with_minutes.create_metric("fare", **arguments)
+
+
+def test_create_metric_refuses_non_numeric_hub_weight(network_with_minutes):
+    with pytest.raises(TypeError, match="must be a number"):
+        network_with_minutes.create_metric(
+            "fare",
+            weight_per_km=2.0,
+            weight_at_hub={"port": {"sea": (10.0, 20.0)}},
+        )
 
 
 def test_a_weight_per_km_is_refused_on_a_geograph_in_miles():
@@ -1090,7 +1091,7 @@ def test_an_edit_made_on_the_graph_object_recomputes_created_metrics_lazily(
     network_with_minutes,
 ):
     # Replace the length of an existing primary road edge directly on
-    # `graph_object`: `minutes` keeps its recipe and recomputes lazily.
+    # `graph_object`: `minutes` keeps its definition and recomputes lazily.
     network_with_minutes.graph_object.add_edge(WEST_TOWN, JUNCTION, 80.0)
 
     assert network_with_minutes.metrics == ["length", "minutes"]

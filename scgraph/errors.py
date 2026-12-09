@@ -9,9 +9,7 @@ Dijkstra, A*, bidirectional Dijkstra and BMSSP searches raise when they reach no
 destination. The searches with a hierarchy give their own message.
 """
 
-NOT_CONNECTED_MESSAGE = (
-    "Something went wrong, the origin and destination nodes are not connected."
-)
+NOT_CONNECTED_MESSAGE = "The origin and destination nodes are not connected."
 
 try:
     from scgraph.cpp import PathNotFoundError

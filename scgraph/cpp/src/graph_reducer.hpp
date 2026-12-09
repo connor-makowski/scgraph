@@ -1,7 +1,6 @@
 #pragma once
 #include <vector>
 #include <unordered_map>
-#include <set>
 #include <variant>
 #include <string>
 #include <optional>
@@ -74,22 +73,22 @@ protected:
     // search in a chain (searches_in_chain.hpp). Two calls run such a search:
     // - find_routes_to_the_boundary gives the routes to the boundary of a reduced origin or
     //   destination;
-    // - hidden_nodes gives the hidden nodes of an edge, with find_hidden_nodes_between.
+    // - find_hidden_nodes gives the hidden nodes of an edge, with find_hidden_nodes_between.
     // Two readers use the routes to the boundary of all the reduced nodes. They are the
     // connections of the reduced graphs (reduced_graph_connections), and the hierarchies. These
     // readers call get_or_build_reduction_with_routes_to_the_boundary. At its first call, the
-    // kernel makes a second reduction from the same marks, with the routes to the boundary of
-    // every reduced node. The graph keeps the second reduction in
+    // kernel makes a reduction with routes to the boundary from the same marks, for every
+    // reduced node. The graph keeps this reduction in
     // reduction_with_routes_to_the_boundary_ until reset_cache(). The graph then contains two
     // reductions. It uses more memory than a graph with one reduction with routes to the
     // boundary. On a reduction without routes to the boundary, a hierarchy is built on the
-    // second reduction. The path of a hierarchy query then takes its hidden nodes from the
-    // second reduction too (expand_path).
+    // reduction with routes to the boundary. The path of a hierarchy query then takes its hidden
+    // nodes from this reduction too (expand_path).
     // Example: a graph has the edges 0->2 of weight 1, 2->3 of weight 2 and 3->1 of weight 4.
     // Nodes 2 and 3 are reduced, and the reduction has no routes to the boundary. The reduction
     // holds the edge 0->1 of weight 7, whose nearest hidden node is 2. The search from node 2
     // to node 1 inside the chain returns the nodes between its two ends, here node 3.
-    // hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
+    // find_hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
     mutable std::shared_ptr<GraphReduction> reduction_with_routes_to_the_boundary_;
 
     // change_count_ grows at each call of drop_reduction(). Every edit, reset_cache(),
@@ -171,7 +170,7 @@ public:
     // hidden nodes of the route that the hierarchy used.
     std::vector<int> expand_path(const std::vector<int>& path, const GraphReduction& reduction) const;
     // The hidden nodes of an edge of reduced_graph (of reduced_inverse_graph if `inverse`), in
-    // the order of the route
+    // the order of the route. The reduction must store routes to the boundary.
     std::vector<int> hidden_nodes_of_edge(int32_t edge_id, bool inverse) const;
     // This method returns the hidden nodes of the edge from `node_id` to the kept node
     // `kept_node_id`. It returns no node when the reduction has no such edge. When `inverse` is
@@ -179,7 +178,7 @@ public:
     // node to `node_id`. When several edges join the two nodes, the method uses the edge with the
     // smallest weight. `reduction` is the argument of expand_path. On a reduction without routes
     // to the boundary, a search inside a chain gives the hidden nodes.
-    std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse, const GraphReduction& reduction) const;
+    std::vector<int> find_hidden_nodes(int node_id, int kept_node_id, bool inverse, const GraphReduction& reduction) const;
 
     // Getters for python bindings
     bool get_has_reduced_graph() const { return reduction_ != nullptr; }
@@ -243,7 +242,8 @@ public:
     // Disables the reduction and clears any built reduction and dependent caches.
     void remove_reduction();
 
-    // Builds the configured reduction if it is missing. Fast inline no-op on the hot path.
+    // Builds the configured reduction if it is not yet built. Returns at once when the
+    // reduction is already built or not configured.
     void ensure_reduction() {
         if (reduction_ || !reduction_settings_) {
             return;

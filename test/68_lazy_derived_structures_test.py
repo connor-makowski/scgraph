@@ -1,8 +1,10 @@
+"""Tests of lazy derived structures: reductions, metrics, hierarchies,
+`prepare()`, and `reset_cache()` on `Graph` and `GeoGraph`."""
+
+import gc
 import logging
-import math
 import shutil
-import subprocess
-import sys
+import weakref
 
 import pytest
 
@@ -51,7 +53,7 @@ _PRISM_GRAPH = [
     {0: 5.0, 5: 5.0},
 ]
 _PRISM_ORIGIN = {"latitude": 0.0, "longitude": 0.0}
-_PRISM_DEST = {"latitude": 0.1, "longitude": 0.2}
+_PRISM_DESTINATION = {"latitude": 0.1, "longitude": 0.2}
 
 # Small road + rail network:
 # 0 --primary(20 km)-- 1 --primary(20 km)-- 2
@@ -75,24 +77,28 @@ _GEO_EDGE_CLASSES = [
     {1: "primary", 2: "primary"},
 ]
 _GEO_ORIGIN = {"latitude": 0.0, "longitude": 0.0}
-_GEO_DEST = {"latitude": 0.0, "longitude": 0.4}
+_GEO_DESTINATION = {"latitude": 0.0, "longitude": 0.4}
 
-# Hierarchy API tuples shared across CH and TNR tests.
+# Hierarchy API specs shared across CH and TNR tests.
 _HIERARCHIES = [
     pytest.param(
-        "create_contraction_hierarchy",
-        "remove_contraction_hierarchy",
-        "contraction_hierarchy",
-        {},
-        {"settled_limit": 10},
+        {
+            "create": "create_contraction_hierarchy",
+            "remove": "remove_contraction_hierarchy",
+            "search": "contraction_hierarchy",
+            "base": {},
+            "changed": {"settled_limit": 10},
+        },
         id="ch",
     ),
     pytest.param(
-        "create_tnr_hierarchy",
-        "remove_tnr_hierarchy",
-        "tnr",
-        {"num_transit_nodes": 2},
-        {"num_transit_nodes": 3},
+        {
+            "create": "create_tnr_hierarchy",
+            "remove": "remove_tnr_hierarchy",
+            "search": "tnr",
+            "base": {"num_transit_nodes": 2},
+            "changed": {"num_transit_nodes": 3},
+        },
         id="tnr",
     ),
 ]
@@ -102,7 +108,7 @@ def _copy_graph(rows):
     return [dict(row) for row in rows]
 
 
-def _make_geograph():
+def _build_geograph():
     return GeoGraph(
         graph=_copy_graph(_GEO_GRAPH),
         nodes=[list(point) for point in _GEO_NODES],
@@ -111,7 +117,7 @@ def _make_geograph():
     )
 
 
-def _make_prism_geograph():
+def _build_prism_geograph():
     return GeoGraph(
         graph=_copy_graph(_PRISM_GRAPH),
         nodes=[list(point) for point in _PRISM_NODES],
@@ -136,7 +142,7 @@ def _count_log_steps(caplog, step_name):
 
 
 # ---------------------------------------------------------------------------
-# A. Hierarchies stay exact after graph edits
+# Hierarchies stay exact after graph edits
 # ---------------------------------------------------------------------------
 
 
@@ -218,7 +224,7 @@ def test_graph_ch_and_tnr_raise_path_not_found_for_unreachable_added_node(
 
 
 # ---------------------------------------------------------------------------
-# B. Graph: reductions, hierarchies, reset_cache(), prepare(), GC and parity
+# Graph: reductions, hierarchies, reset_cache(), prepare(), GC and parity
 # ---------------------------------------------------------------------------
 
 
@@ -256,17 +262,6 @@ def test_graph_remove_reduction_stops_rebuilds(graph_class):
 
     graph.prepare()
     graph.dijkstra(0, 5)
-    assert graph.reduced_graph is None
-
-
-def test_graph_reduce_emits_deprecation_warnings(graph_class):
-    graph = graph_class(_copy_graph(_CHAIN_GRAPH))
-    with pytest.warns(DeprecationWarning, match="create_reduction"):
-        graph.reduce()
-    assert graph.reduced_graph is not None
-
-    with pytest.warns(DeprecationWarning, match="remove_reduction"):
-        graph.reduce(0)
     assert graph.reduced_graph is None
 
 
@@ -328,19 +323,16 @@ def test_graph_failed_lazy_reduction_forgets_settings(graph_class):
     assert graph.reduced_graph is None
 
 
-@pytest.mark.parametrize(
-    "create_method, _remove, search_method, base_kwargs, _changed",
-    _HIERARCHIES,
-)
+@pytest.mark.parametrize("hierarchy", _HIERARCHIES)
 def test_graph_hierarchy_lazy_build_and_bound_method_reuse(
-    graph_class, create_method, _remove, search_method, base_kwargs, _changed
+    graph_class, hierarchy
 ):
     counter = _CountingHeuristic()
     graph = graph_class(_copy_graph(_SMALL_GRAPH))
 
     assert (
-        getattr(graph, create_method)(
-            heuristic_fn=counter.score, lazy=True, **base_kwargs
+        getattr(graph, hierarchy["create"])(
+            heuristic_fn=counter.score, lazy=True, **hierarchy["base"]
         )
         is None
     )
@@ -349,50 +341,46 @@ def test_graph_hierarchy_lazy_build_and_bound_method_reuse(
     graph.prepare(["hierarchy"])
     after_prepare = len(counter.calls)
     assert after_prepare > 0
-    assert getattr(graph, search_method)(0, 5) == graph.dijkstra(0, 5)
+    assert getattr(graph, hierarchy["search"])(0, 5) == graph.dijkstra(0, 5)
     assert len(counter.calls) == after_prepare
 
     # Bound method equality reuses the built hierarchy in both C++ and Python.
-    getattr(graph, create_method)(heuristic_fn=counter.score, **base_kwargs)
+    getattr(graph, hierarchy["create"])(
+        heuristic_fn=counter.score, **hierarchy["base"]
+    )
     assert len(counter.calls) == after_prepare
 
 
-@pytest.mark.parametrize(
-    "create_method, _remove, _search, base_kwargs, changed_kwargs",
-    _HIERARCHIES,
-)
-def test_graph_hierarchy_rebuilds_when_options_change(
-    graph_class, create_method, _remove, _search, base_kwargs, changed_kwargs
-):
+@pytest.mark.parametrize("hierarchy", _HIERARCHIES)
+def test_graph_hierarchy_rebuilds_when_options_change(graph_class, hierarchy):
     counter = _CountingHeuristic()
     graph = graph_class(_copy_graph(_SMALL_GRAPH))
 
-    first = getattr(graph, create_method)(
-        heuristic_fn=counter.score, **base_kwargs
+    first = getattr(graph, hierarchy["create"])(
+        heuristic_fn=counter.score, **hierarchy["base"]
     )
     after_first = len(counter.calls)
 
-    rebuilt = getattr(graph, create_method)(
-        heuristic_fn=counter.score, **changed_kwargs
+    rebuilt = getattr(graph, hierarchy["create"])(
+        heuristic_fn=counter.score, **hierarchy["changed"]
     )
     assert rebuilt is not first
     assert len(counter.calls) > after_first
 
 
-@pytest.mark.parametrize(
-    "create_method, _remove, search_method, base_kwargs, _changed",
-    _HIERARCHIES,
-)
+@pytest.mark.parametrize("hierarchy", _HIERARCHIES)
 def test_graph_hierarchy_rebuilds_lazily_after_edit_and_reset_cache(
-    graph_class, create_method, _remove, search_method, base_kwargs, _changed
+    graph_class, hierarchy
 ):
     counter = _CountingHeuristic()
     graph = graph_class(_copy_graph(_SMALL_GRAPH))
-    getattr(graph, create_method)(heuristic_fn=counter.score, **base_kwargs)
+    getattr(graph, hierarchy["create"])(
+        heuristic_fn=counter.score, **hierarchy["base"]
+    )
     after_build = len(counter.calls)
 
     graph.add_edge(0, 5, 2.0, symmetric=True)
-    assert getattr(graph, search_method)(0, 5) == {
+    assert getattr(graph, hierarchy["search"])(0, 5) == {
         "path": [0, 5],
         "length": 2.0,
     }
@@ -404,19 +392,16 @@ def test_graph_hierarchy_rebuilds_lazily_after_edit_and_reset_cache(
     assert len(counter.calls) > after_edit
 
 
-@pytest.mark.parametrize(
-    "create_method, remove_method, _search, base_kwargs, _changed",
-    _HIERARCHIES,
-)
-def test_graph_remove_hierarchy_forgets_settings(
-    graph_class, create_method, remove_method, _search, base_kwargs, _changed
-):
+@pytest.mark.parametrize("hierarchy", _HIERARCHIES)
+def test_graph_remove_hierarchy_forgets_settings(graph_class, hierarchy):
     counter = _CountingHeuristic()
     graph = graph_class(_copy_graph(_SMALL_GRAPH))
-    getattr(graph, create_method)(heuristic_fn=counter.score, **base_kwargs)
+    getattr(graph, hierarchy["create"])(
+        heuristic_fn=counter.score, **hierarchy["base"]
+    )
     after_build = len(counter.calls)
 
-    getattr(graph, remove_method)()
+    getattr(graph, hierarchy["remove"])()
     graph.prepare(["hierarchy"])
     assert len(counter.calls) == after_build
 
@@ -430,11 +415,9 @@ def test_graph_remove_hierarchy_forgets_settings(
         ("create_contraction_hierarchy", {"settled_limit": True}, TypeError),
         ("create_contraction_hierarchy", {"settled_limit": -1}, ValueError),
         ("create_tnr_hierarchy", {"heuristic_fn": 123}, TypeError),
-        ("create_tnr_hierarchy", {"settled_limit": "bad"}, TypeError),
         ("create_tnr_hierarchy", {"num_transit_nodes": "bad"}, TypeError),
         ("create_tnr_hierarchy", {"num_transit_nodes": True}, TypeError),
         ("create_tnr_hierarchy", {"num_transit_nodes": -1}, ValueError),
-        ("create_tnr_hierarchy", {"settled_limit": -1}, ValueError),
     ],
 )
 def test_graph_hierarchy_refuses_invalid_options(
@@ -449,7 +432,6 @@ def test_graph_hierarchy_refuses_invalid_options(
     "kwargs, error_type",
     [
         ({"heuristic_fn": 123}, TypeError),
-        ({"settled_limit": "bad"}, TypeError),
         ({"settled_limit": -1}, ValueError),
     ],
 )
@@ -462,7 +444,6 @@ def test_ch_class_refuses_invalid_options(ch_class, kwargs, error_type):
     "kwargs, error_type",
     [
         ({"heuristic_fn": 123}, TypeError),
-        ({"settled_limit": -1}, ValueError),
         ({"num_transit_nodes": "bad"}, TypeError),
         ({"num_transit_nodes": -1}, ValueError),
     ],
@@ -474,29 +455,30 @@ def test_tnr_class_refuses_invalid_options(tnr_class, kwargs, error_type):
 
 @needs_the_cpp_extension
 def test_cpp_graph_with_cyclic_heuristic_closure_is_garbage_collected():
-    script = (
-        "import gc\n"
-        "from scgraph import Graph\n"
-        "def make_cycle():\n"
-        "    g = Graph([{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}])\n"
-        "    g.create_contraction_hierarchy(\n"
-        "        heuristic_fn=lambda ch, n: float(n + len(g.graph)), lazy=True\n"
-        "    )\n"
-        "    g.create_tnr_hierarchy(\n"
-        "        num_transit_nodes=1,\n"
-        "        heuristic_fn=lambda ch, n: float(n + len(g.graph)),\n"
-        "        lazy=False,\n"
-        "    )\n"
-        "make_cycle()\n"
-        "gc.collect()\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "leaked" not in result.stderr
+    class _Sentinel:
+        pass
+
+    def make_cycle():
+        sentinel = _Sentinel()
+        graph = Graph([{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}])
+        graph.create_contraction_hierarchy(
+            heuristic_fn=lambda _ch, n: float(
+                n + len(graph.graph) + (0 if sentinel else 1)
+            ),
+            lazy=True,
+        )
+        graph.create_tnr_hierarchy(
+            num_transit_nodes=1,
+            heuristic_fn=lambda _ch, n: float(
+                n + len(graph.graph) + (0 if sentinel else 1)
+            ),
+            lazy=False,
+        )
+        return weakref.ref(sentinel)
+
+    ref = make_cycle()
+    gc.collect()
+    assert ref() is None
 
 
 def test_graph_prepare_respects_targets_and_dependency_order(graph_class):
@@ -536,7 +518,7 @@ def test_graph_prepare_refuses_invalid_targets(
         graph.prepare(bad_targets)
 
 
-def test_graph_reset_cache_empty_targets_keeps_all_caches(graph_class):
+def _build_cached_graph(graph_class):
     ch_counter = _CountingHeuristic()
     tnr_counter = _CountingHeuristic()
     graph = graph_class(_copy_graph(_PRISM_GRAPH))
@@ -545,7 +527,12 @@ def test_graph_reset_cache_empty_targets_keeps_all_caches(graph_class):
     graph.create_tnr_hierarchy(
         num_transit_nodes=2, heuristic_fn=tnr_counter.score
     )
-    graph.cached_shortest_path(0, 5)
+    expected = graph.cached_shortest_path(0, 5)
+    return graph, ch_counter, tnr_counter, expected
+
+
+def test_graph_reset_cache_empty_targets_keeps_all_caches(graph_class):
+    graph, ch_counter, tnr_counter, _ = _build_cached_graph(graph_class)
     calls_before = (len(ch_counter.calls), len(tnr_counter.calls))
 
     graph.reset_cache([])
@@ -559,15 +546,7 @@ def test_graph_reset_cache_empty_targets_keeps_all_caches(graph_class):
 def test_graph_reset_cache_shortest_path_trees_keeps_reduction_and_hierarchies(
     graph_class,
 ):
-    ch_counter = _CountingHeuristic()
-    tnr_counter = _CountingHeuristic()
-    graph = graph_class(_copy_graph(_PRISM_GRAPH))
-    graph.create_reduction(reduction_rule="pass_through")
-    graph.create_contraction_hierarchy(heuristic_fn=ch_counter.score)
-    graph.create_tnr_hierarchy(
-        num_transit_nodes=2, heuristic_fn=tnr_counter.score
-    )
-    expected = graph.cached_shortest_path(0, 5)
+    graph, ch_counter, tnr_counter, expected = _build_cached_graph(graph_class)
     calls_before = (len(ch_counter.calls), len(tnr_counter.calls))
 
     graph.reset_cache(["shortest_path_trees"])
@@ -581,15 +560,7 @@ def test_graph_reset_cache_shortest_path_trees_keeps_reduction_and_hierarchies(
 
 
 def test_graph_reset_cache_hierarchy_keeps_reduction_and_trees(graph_class):
-    ch_counter = _CountingHeuristic()
-    tnr_counter = _CountingHeuristic()
-    graph = graph_class(_copy_graph(_PRISM_GRAPH))
-    graph.create_reduction(reduction_rule="pass_through")
-    graph.create_contraction_hierarchy(heuristic_fn=ch_counter.score)
-    graph.create_tnr_hierarchy(
-        num_transit_nodes=2, heuristic_fn=tnr_counter.score
-    )
-    expected = graph.cached_shortest_path(0, 5)
+    graph, ch_counter, tnr_counter, expected = _build_cached_graph(graph_class)
     calls_before = (len(ch_counter.calls), len(tnr_counter.calls))
 
     graph.reset_cache(["hierarchy"])
@@ -606,12 +577,8 @@ def test_graph_reset_cache_hierarchy_keeps_reduction_and_trees(graph_class):
 def test_graph_reset_cache_reduction_cascades_to_hierarchy_and_trees(
     graph_class,
 ):
-    ch_counter = _CountingHeuristic()
-    graph = graph_class(_copy_graph(_PRISM_GRAPH))
-    graph.create_reduction(reduction_rule="pass_through")
-    graph.create_contraction_hierarchy(heuristic_fn=ch_counter.score)
-    expected = graph.cached_shortest_path(0, 5)
-    calls_before = len(ch_counter.calls)
+    graph, ch_counter, tnr_counter, expected = _build_cached_graph(graph_class)
+    calls_before = (len(ch_counter.calls), len(tnr_counter.calls))
 
     graph.reset_cache(["reduction"])
     assert graph.reduced_graph is None
@@ -619,8 +586,10 @@ def test_graph_reset_cache_reduction_cascades_to_hierarchy_and_trees(
 
     graph.prepare()
     assert graph.reduced_graph is not None
-    assert len(ch_counter.calls) > calls_before
+    assert len(ch_counter.calls) > calls_before[0]
+    assert len(tnr_counter.calls) > calls_before[1]
     assert graph.contraction_hierarchy(0, 5) == expected
+    assert graph.tnr(0, 5) == expected
 
 
 @pytest.mark.parametrize(
@@ -679,17 +648,18 @@ def test_registered_graph_algorithm_triggers_lazy_reduction_on_active_graph():
         assert graph.reduced_graph is not None
         assert result == {"path": [0, 1, 2, 3, 4, 5], "length": 5.0}
     finally:
-        if hasattr(Graph, algo_name):
-            delattr(Graph, algo_name)
+        for graph_cls in {Graph, PythonGraph}:
+            if hasattr(graph_cls, algo_name):
+                delattr(graph_cls, algo_name)
 
 
 # ---------------------------------------------------------------------------
-# C. GeoGraph: reductions, lazy metrics, edits, hierarchies, prepare, reset
+# GeoGraph: reductions, lazy metrics, edits, hierarchies, prepare, reset
 # ---------------------------------------------------------------------------
 
 
-def test_geograph_create_and_remove_reduction_and_deprecated_reduce():
-    geograph = _make_geograph()
+def test_geograph_create_and_remove_reduction():
+    geograph = _build_geograph()
     geograph.create_reduction(lazy=True)
     assert geograph.graph_object.reduced_graph is None
 
@@ -700,17 +670,9 @@ def test_geograph_create_and_remove_reduction_and_deprecated_reduce():
     geograph.prepare()
     assert geograph.graph_object.reduced_graph is None
 
-    with pytest.warns(DeprecationWarning, match="create_reduction"):
-        geograph.reduce()
-    assert geograph.graph_object.reduced_graph is not None
-
-    with pytest.warns(DeprecationWarning, match="remove_reduction"):
-        geograph.reduce(0)
-    assert geograph.graph_object.reduced_graph is None
-
 
 def test_geograph_create_metric_lazy_defers_computation():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     calls = []
 
     def weight_fn(edge):
@@ -742,27 +704,6 @@ def test_geograph_create_metric_lazy_defers_computation():
             ValueError,
             "off_graph_weight_per_km",
         ),
-        (
-            {"weight_per_km": -1.0, "off_graph_weight_per_km": 1.0},
-            ValueError,
-            "zero or more",
-        ),
-        (
-            {
-                "weight_per_km": {"road": -1.0, "rail": 1.0},
-                "off_graph_weight_per_km": 1.0,
-            },
-            ValueError,
-            "zero or more",
-        ),
-        (
-            {
-                "weight_per_km": 1.0,
-                "class_weight_per_km": {"primary": math.nan},
-            },
-            ValueError,
-            "zero or more",
-        ),
         ({"weighted_sum_of": {"missing": 1.0}}, ValueError, "unknown metric"),
         (
             {"weight_per_km": 1.0, "edge_weights": {(0, 1): -5.0}},
@@ -779,14 +720,14 @@ def test_geograph_create_metric_lazy_defers_computation():
 def test_geograph_create_metric_lazy_refuses_invalid_arguments(
     kwargs, error_type, pattern
 ):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     with pytest.raises(error_type, match=pattern):
         geograph.create_metric("invalid", lazy=True, **kwargs)
     assert geograph.metrics == ["length"]
 
 
 def test_geograph_created_metrics_recompute_in_dependency_order_after_edits():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric(
         "hours",
         weight_per_km={"road": 1 / 50.0, "rail": 1 / 100.0, None: 1 / 25.0},
@@ -810,7 +751,7 @@ def test_geograph_created_metrics_recompute_in_dependency_order_after_edits():
     geograph.add_edge(0, 2, 10.0, symmetric=True, edge_class="primary")
 
     route = geograph.get_shortest_path(
-        _GEO_ORIGIN, _GEO_DEST, metric="second_fn", output_path=True
+        _GEO_ORIGIN, _GEO_DESTINATION, metric="second_fn", output_path=True
     )
     assert route["path"] == [0, 2]
     assert route["metric_totals"]["hours"] == pytest.approx(0.2)
@@ -820,7 +761,7 @@ def test_geograph_created_metrics_recompute_in_dependency_order_after_edits():
 
 
 def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("cost", weight_per_km=2.0)
 
     node_id = geograph.add_coord_node(
@@ -838,7 +779,7 @@ def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node
 
     geograph.remove_node()
     route_after_remove = geograph.get_shortest_path(
-        _GEO_ORIGIN, _GEO_DEST, metric="cost"
+        _GEO_ORIGIN, _GEO_DESTINATION, metric="cost"
     )
     assert route_after_remove["metric_totals"]["cost"] == pytest.approx(
         route_after_remove["length"] * 2.0
@@ -846,7 +787,7 @@ def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node
 
 
 def test_geograph_recomputing_metric_with_deleted_edge_weight_raises():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric(
         "tolled", weight_per_km=1.0, edge_weights={(0, 1): 99.0}
     )
@@ -857,7 +798,7 @@ def test_geograph_recomputing_metric_with_deleted_edge_weight_raises():
 
 
 def test_geograph_recomputing_metric_after_removing_node_with_edge_weight_raises():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric(
         "tolled", weight_per_km=1.0, edge_weights={(1, 3): 50.0}
     )
@@ -867,8 +808,8 @@ def test_geograph_recomputing_metric_after_removing_node_with_edge_weight_raises
         geograph.prepare(["metrics"])
 
 
-def test_geograph_noop_edits_do_not_invalidate_caches_or_hierarchies(caplog):
-    geograph = _make_geograph()
+def test_geograph_no_op_edits_keep_caches_and_hierarchies(caplog):
+    geograph = _build_geograph()
     metric_calls = []
     ch_counter = _CountingHeuristic()
     geograph.create_metric(
@@ -891,13 +832,14 @@ def test_geograph_noop_edits_do_not_invalidate_caches_or_hierarchies(caplog):
 
     assert len(metric_calls) == initial_metric_calls
     assert len(ch_counter.calls) == initial_ch_calls
+    # No public attribute records whether a reduction was rebuilt.
     assert _count_log_steps(caplog, "reduce the graph") == 0
 
 
 def test_geograph_edit_removes_raw_metric_and_dependent_sum_and_fn_only(
     tmp_path,
 ):
-    source = _make_geograph()
+    source = _build_geograph()
     source.create_metric("saved_metric", weight_per_km=2.0)
     file_path = tmp_path / "mixed.scgraph"
     source.save_as_scgraph(file_path)
@@ -921,7 +863,7 @@ def test_geograph_edit_removes_raw_metric_and_dependent_sum_and_fn_only(
         loaded.add_edge(0, 3, 15.0, symmetric=True, edge_class="primary")
 
     assert loaded.metrics == ["length", "independent_fn"]
-    route = loaded.get_shortest_path(_GEO_ORIGIN, _GEO_DEST)
+    route = loaded.get_shortest_path(_GEO_ORIGIN, _GEO_DESTINATION)
     assert route["metric_totals"]["independent_fn"] == pytest.approx(
         route["length"] * 5.0
     )
@@ -931,7 +873,7 @@ def test_geograph_edit_removes_elevation_metrics_and_dependent_fuel_fn(
     tmp_path,
 ):
     write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_elevation_metrics(cache_dir=tmp_path)
     geograph.create_metric(
         "litres",
@@ -948,12 +890,14 @@ def test_geograph_edit_removes_elevation_metrics_and_dependent_fuel_fn(
         geograph.add_edge(0, 3, 15.0, symmetric=True, edge_class="primary")
 
     assert geograph.metrics == ["length"]
-    assert geograph.get_shortest_path(_GEO_ORIGIN, _GEO_DEST)["length"] > 0
+    assert (
+        geograph.get_shortest_path(_GEO_ORIGIN, _GEO_DESTINATION)["length"] > 0
+    )
 
 
 @pytest.mark.parametrize("lazy", [False, True])
 def test_replacing_metric_with_self_referencing_sum_detaches_cleanly(lazy):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_reduction()
     geograph.create_metric("a", weight_per_km=1.0)
 
@@ -972,7 +916,7 @@ def test_replacing_metric_with_self_referencing_sum_detaches_cleanly(lazy):
 
 
 def test_replacing_metric_detaches_dependent_sum_and_fn_across_reset_cache():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("hours", weight_per_km=1.0)
     geograph.create_metric("cost", weighted_sum_of={"hours": 3.0}, lazy=True)
     geograph.create_metric(
@@ -1000,7 +944,7 @@ def test_replacing_metric_detaches_dependent_sum_and_fn_across_reset_cache():
 
 
 def test_removing_metric_detaches_dependent_fn_across_reset_cache():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("hours", weight_per_km=1.0)
     geograph.create_metric(
         "fuel",
@@ -1016,7 +960,7 @@ def test_removing_metric_detaches_dependent_fn_across_reset_cache():
 
 
 def test_mutual_edge_weight_fn_replacement_has_no_cycle_after_reset_cache():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric(
         "a", edge_weight_fn=lambda e: e["length"], off_graph_weight_per_km=1.0
     )
@@ -1038,11 +982,14 @@ def test_mutual_edge_weight_fn_replacement_has_no_cycle_after_reset_cache():
     assert edge["metric_weights"]["a"] == pytest.approx(120.0)
 
 
-def test_remove_metric_refuses_length_and_clears_metric_hierarchies():
-    geograph = _make_geograph()
+def test_remove_metric_refuses_length():
+    geograph = _build_geograph()
     with pytest.raises(ValueError, match="length"):
         geograph.remove_metric("length")
 
+
+def test_remove_metric_clears_metric_hierarchies():
+    geograph = _build_geograph()
     counter = _CountingHeuristic()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.create_contraction_hierarchy(
@@ -1050,23 +997,24 @@ def test_remove_metric_refuses_length_and_clears_metric_hierarchies():
     )
     geograph.remove_metric("cost")
 
-    # Recreating `cost` does not revive the removed hierarchy settings.
+    # Creating `cost` again does not restore the removed hierarchy settings.
     geograph.create_metric("cost", weight_per_km=3.0)
     geograph.prepare(["hierarchy"])
     assert counter.calls == []
 
 
 def test_geograph_merge_keeps_created_metrics_and_implicit_length_hierarchy():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
-        _GEO_ORIGIN, _GEO_DEST, algorithm_fn="contraction_hierarchy"
+        _GEO_ORIGIN, _GEO_DESTINATION, algorithm_fn="contraction_hierarchy"
     )
     other = GeoGraph(graph=[{1: 5.0}, {0: 5.0}], nodes=[[0.0, 0.5], [0.0, 0.6]])
 
     geograph.merge_with_other_geograph(other, connection_nodes=[[0.0, 0.45]])
     geograph.prepare(["hierarchy"])
 
+    # Implicit CH uses the default heuristic, so no public property proves it was built.
     assert geograph.graph_object._ch_graph is not None
     route = geograph.get_shortest_path(
         _GEO_ORIGIN, {"latitude": 0.0, "longitude": 0.6}, metric="cost"
@@ -1076,24 +1024,19 @@ def test_geograph_merge_keeps_created_metrics_and_implicit_length_hierarchy():
     )
 
 
-@pytest.mark.parametrize(
-    "create_method, _remove, algorithm_fn, base_kwargs, _changed",
-    _HIERARCHIES,
-)
-def test_geograph_per_metric_hierarchy_lazy_build_and_query_reuse(
-    create_method, _remove, algorithm_fn, base_kwargs, _changed
-):
+@pytest.mark.parametrize("hierarchy", _HIERARCHIES)
+def test_geograph_per_metric_hierarchy_lazy_build_and_query_reuse(hierarchy):
     counter = _CountingHeuristic()
-    geograph = _make_prism_geograph()
+    geograph = _build_prism_geograph()
     geograph.create_reduction(reduction_rule="pass_through", lazy=True)
     geograph.create_metric("hours", weight_per_km=1 / 50.0)
 
     assert (
-        getattr(geograph, create_method)(
+        getattr(geograph, hierarchy["create"])(
             metric="hours",
             heuristic_fn=counter.score,
             lazy=True,
-            **base_kwargs,
+            **hierarchy["base"],
         )
         is None
     )
@@ -1103,26 +1046,29 @@ def test_geograph_per_metric_hierarchy_lazy_build_and_query_reuse(
     after_prepare = len(counter.calls)
     assert after_prepare > 0
     assert geograph.get_shortest_path(
-        _PRISM_ORIGIN, _PRISM_DEST, metric="hours", algorithm_fn=algorithm_fn
+        _PRISM_ORIGIN,
+        _PRISM_DESTINATION,
+        metric="hours",
+        algorithm_fn=hierarchy["search"],
     ) == geograph.get_shortest_path(
-        _PRISM_ORIGIN, _PRISM_DEST, metric="hours", algorithm_fn="dijkstra"
+        _PRISM_ORIGIN,
+        _PRISM_DESTINATION,
+        metric="hours",
+        algorithm_fn="dijkstra",
     )
     assert len(counter.calls) == after_prepare
 
 
-@pytest.mark.parametrize(
-    "create_method, _remove, algorithm_fn, base_kwargs, _changed",
-    _HIERARCHIES,
-)
+@pytest.mark.parametrize("hierarchy", _HIERARCHIES)
 def test_geograph_per_metric_hierarchy_survives_reduction_rebuild_and_edits(
-    create_method, _remove, algorithm_fn, base_kwargs, _changed
+    hierarchy,
 ):
     counter = _CountingHeuristic()
-    geograph = _make_prism_geograph()
+    geograph = _build_prism_geograph()
     geograph.create_reduction(reduction_rule="pass_through", lazy=True)
     geograph.create_metric("hours", weight_per_km=1 / 50.0)
-    getattr(geograph, create_method)(
-        metric="hours", heuristic_fn=counter.score, **base_kwargs
+    getattr(geograph, hierarchy["create"])(
+        metric="hours", heuristic_fn=counter.score, **hierarchy["base"]
     )
     after_build = len(counter.calls)
 
@@ -1134,25 +1080,28 @@ def test_geograph_per_metric_hierarchy_survives_reduction_rebuild_and_edits(
 
     geograph.add_edge(0, 5, 2.0, symmetric=True)
     assert geograph.get_shortest_path(
-        _PRISM_ORIGIN, _PRISM_DEST, metric="hours", algorithm_fn=algorithm_fn
+        _PRISM_ORIGIN,
+        _PRISM_DESTINATION,
+        metric="hours",
+        algorithm_fn=hierarchy["search"],
     ) == geograph.get_shortest_path(
-        _PRISM_ORIGIN, _PRISM_DEST, metric="hours", algorithm_fn="dijkstra"
+        _PRISM_ORIGIN,
+        _PRISM_DESTINATION,
+        metric="hours",
+        algorithm_fn="dijkstra",
     )
     assert len(counter.calls) > after_reduction
 
 
-@pytest.mark.parametrize(
-    "create_method, remove_method, _algo, base_kwargs, _changed",
-    _HIERARCHIES,
-)
+@pytest.mark.parametrize("hierarchy", _HIERARCHIES)
 def test_geograph_per_metric_hierarchy_survives_reset_cache_until_removed(
-    create_method, remove_method, _algo, base_kwargs, _changed
+    hierarchy,
 ):
     counter = _CountingHeuristic()
-    geograph = _make_prism_geograph()
+    geograph = _build_prism_geograph()
     geograph.create_metric("hours", weight_per_km=1 / 50.0)
-    getattr(geograph, create_method)(
-        metric="hours", heuristic_fn=counter.score, **base_kwargs
+    getattr(geograph, hierarchy["create"])(
+        metric="hours", heuristic_fn=counter.score, **hierarchy["base"]
     )
     after_build = len(counter.calls)
 
@@ -1161,7 +1110,7 @@ def test_geograph_per_metric_hierarchy_survives_reset_cache_until_removed(
     after_reset = len(counter.calls)
     assert after_reset > after_build
 
-    getattr(geograph, remove_method)(metric="hours")
+    getattr(geograph, hierarchy["remove"])(metric="hours")
     geograph.prepare(["hierarchy"])
     assert len(counter.calls) == after_reset
 
@@ -1180,19 +1129,25 @@ def test_geograph_per_metric_hierarchy_survives_reset_cache_until_removed(
 def test_geograph_hierarchy_refuses_invalid_options_before_metric_graph_exists(
     method, kwargs, error_type
 ):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("cost", weight_per_km=2.0, lazy=True)
     with pytest.raises(error_type):
         getattr(geograph, method)(metric="cost", lazy=True, **kwargs)
 
 
 def test_geograph_failed_lazy_ch_forgets_ch_without_dropping_sibling_tnr():
-    geograph = _make_geograph()
+    tnr_counter = _CountingHeuristic()
+    geograph = _build_geograph()
     geograph.create_metric("m", weight_per_km=1.0)
     geograph.create_contraction_hierarchy(
         metric="m", heuristic_fn=lambda _ch, _n: 1 / 0, lazy=True
     )
-    geograph.create_tnr_hierarchy(metric="m", num_transit_nodes=1, lazy=True)
+    geograph.create_tnr_hierarchy(
+        metric="m",
+        num_transit_nodes=1,
+        heuristic_fn=tnr_counter.score,
+        lazy=True,
+    )
 
     with pytest.raises(ZeroDivisionError):
         geograph.prepare(["hierarchy"])
@@ -1200,33 +1155,38 @@ def test_geograph_failed_lazy_ch_forgets_ch_without_dropping_sibling_tnr():
     # CH settings were dropped on failure; TNR settings survive edit + prepare.
     geograph.add_edge(0, 3, 5.0, symmetric=True, edge_class="primary")
     geograph.prepare(["hierarchy"])
-    metric_graph = geograph.get_graph_object("m")
-    assert metric_graph._ch_graph is None
-    assert metric_graph._tnr_graph is not None
+    assert len(tnr_counter.calls) > 0
+    # No public property reports that CH stayed unbuilt after its failure.
+    assert geograph.get_graph_object("m")._ch_graph is None
 
 
-def test_geograph_failed_eager_ch_on_negative_cycle_does_not_leak_settings():
+def test_geograph_failed_immediate_ch_on_negative_cycle_forgets_settings():
+    counter = _CountingHeuristic()
     geograph = GeoGraph(
         graph=[{1: 1.0}, {0: 1.0}], nodes=[[0.0, 0.0], [0.0, 0.1]]
     )
     geograph.create_reduction(lazy=True)
-    # Pre-configuring lazily puts settings on `graph_object`; an eager failure
-    # must clear both the geograph and `graph_object`.
-    geograph.create_contraction_hierarchy(metric="length", lazy=True)
+    # Configuring with lazy=True records settings on `graph_object`. A failed
+    # immediate build must clear both the geograph and `graph_object`.
+    geograph.create_contraction_hierarchy(
+        metric="length", heuristic_fn=counter.score, lazy=True
+    )
     geograph.add_edge(0, 1, -2.0)
 
     with pytest.raises(NegativeCycleError):
-        geograph.create_contraction_hierarchy(metric="length", lazy=False)
+        geograph.create_contraction_hierarchy(
+            metric="length", heuristic_fn=counter.score, lazy=False
+        )
 
     geograph.add_edge(0, 1, 1.0)
     geograph.prepare(["hierarchy"])
-    assert geograph.graph_object._ch_graph is None
+    assert counter.calls == []
 
 
 def test_geograph_prepare_builds_only_requested_targets(caplog):
     metric_calls = []
     ch_counter = _CountingHeuristic()
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_reduction(lazy=True)
     geograph.create_metric(
         "cost",
@@ -1241,25 +1201,24 @@ def test_geograph_prepare_builds_only_requested_targets(caplog):
     with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
         geograph.prepare(["metrics"])
         assert len(metric_calls) > 0
-        assert _count_log_steps(caplog, "reduce the graph") == 0
+        assert geograph.graph_object.reduced_graph is None
+        # Reading `.snap_index` triggers a build, so the log checks it stayed unbuilt.
         assert _count_log_steps(caplog, "build the snapping index") == 0
         assert ch_counter.calls == []
 
         geograph.prepare(["snap_index"])
         assert _count_log_steps(caplog, "build the snapping index") == 1
-        assert _count_log_steps(caplog, "reduce the graph") == 0
+        assert geograph.graph_object.reduced_graph is None
 
         geograph.prepare(["reduction"])
-        assert _count_log_steps(caplog, "reduce the graph") == 1
+        assert geograph.graph_object.reduced_graph is not None
         assert ch_counter.calls == []
 
 
-def test_geograph_prepare_hierarchy_prepares_metrics_and_reduction_first(
-    caplog,
-):
+def test_geograph_prepare_hierarchy_prepares_metrics_and_reduction_first():
     metric_calls = []
     ch_counter = _CountingHeuristic()
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_reduction(lazy=True)
     geograph.create_metric(
         "cost",
@@ -1271,11 +1230,10 @@ def test_geograph_prepare_hierarchy_prepares_metrics_and_reduction_first(
         metric="cost", heuristic_fn=ch_counter.score, lazy=True
     )
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
-        geograph.prepare(["hierarchy"])
+    geograph.prepare(["hierarchy"])
 
     assert len(metric_calls) > 0
-    assert _count_log_steps(caplog, "reduce the graph") == 1
+    assert geograph.graph_object.reduced_graph is not None
     assert len(ch_counter.calls) > 0
 
 
@@ -1288,7 +1246,7 @@ def test_geograph_prepare_hierarchy_prepares_metrics_and_reduction_first(
     ],
 )
 def test_geograph_prepare_refuses_invalid_targets(bad_targets, error_type):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     with pytest.raises(error_type):
         geograph.prepare(bad_targets)
 
@@ -1297,7 +1255,7 @@ def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
     tmp_path, monkeypatch, caplog
 ):
     write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
-    source = _make_geograph()
+    source = _build_geograph()
     source.create_metric("file_metric", weight_per_km=3.0)
     source.create_elevation_metrics(cache_dir=tmp_path)
     file_path = tmp_path / "full.scgraph"
@@ -1336,7 +1294,7 @@ def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
     ] == pytest.approx(loaded.get_path_edges([0, 1])[0]["length"] * 3.0)
 
 
-def _make_fully_cached_geograph():
+def _build_fully_cached_geograph():
     metric_calls = []
     length_ch_counter = _CountingHeuristic()
     cost_ch_counter = _CountingHeuristic()
@@ -1359,14 +1317,14 @@ def _make_fully_cached_geograph():
     geograph.prepare()
     geograph.get_shortest_path(
         _PRISM_ORIGIN,
-        _PRISM_DEST,
+        _PRISM_DESTINATION,
         metric="length",
         algorithm_fn="cached_shortest_path",
         node_addition_type="closest",
     )
     geograph.get_shortest_path(
         _PRISM_ORIGIN,
-        _PRISM_DEST,
+        _PRISM_DESTINATION,
         metric="cost",
         algorithm_fn="cached_shortest_path",
         node_addition_type="closest",
@@ -1377,7 +1335,7 @@ def _make_fully_cached_geograph():
 
 
 def test_geograph_reset_cache_empty_targets_keeps_all_caches(caplog):
-    geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
+    geograph, metric_calls, length_ch, cost_ch = _build_fully_cached_geograph()
     counts_before = (
         len(metric_calls),
         len(length_ch.calls),
@@ -1402,7 +1360,7 @@ def test_geograph_reset_cache_empty_targets_keeps_all_caches(caplog):
 
 
 def test_geograph_reset_cache_snap_index_keeps_other_caches(caplog):
-    geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
+    geograph, metric_calls, length_ch, cost_ch = _build_fully_cached_geograph()
     counts_before = (
         len(metric_calls),
         len(length_ch.calls),
@@ -1429,7 +1387,7 @@ def test_geograph_reset_cache_snap_index_keeps_other_caches(caplog):
 def test_geograph_reset_cache_shortest_path_trees_clears_all_metrics_trees_only(
     caplog,
 ):
-    geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
+    geograph, metric_calls, length_ch, cost_ch = _build_fully_cached_geograph()
     counts_before = (
         len(metric_calls),
         len(length_ch.calls),
@@ -1458,7 +1416,7 @@ def test_geograph_reset_cache_shortest_path_trees_clears_all_metrics_trees_only(
 def test_geograph_reset_cache_hierarchy_clears_all_metrics_hierarchies_only(
     caplog,
 ):
-    geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
+    geograph, metric_calls, length_ch, cost_ch = _build_fully_cached_geograph()
     counts_before = (
         len(metric_calls),
         len(length_ch.calls),
@@ -1483,7 +1441,7 @@ def test_geograph_reset_cache_hierarchy_clears_all_metrics_hierarchies_only(
 def test_geograph_reset_cache_reduction_cascades_but_keeps_metrics_and_snap_index(
     caplog,
 ):
-    geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
+    geograph, metric_calls, length_ch, cost_ch = _build_fully_cached_geograph()
     counts_before = (
         len(metric_calls),
         len(length_ch.calls),
@@ -1534,7 +1492,7 @@ def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data
     loaded.prepare()
     loaded.get_shortest_path(
         _PRISM_ORIGIN,
-        _PRISM_DEST,
+        _PRISM_DESTINATION,
         metric="length",
         algorithm_fn="cached_shortest_path",
         node_addition_type="closest",
@@ -1573,7 +1531,7 @@ def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data
 def test_geograph_reset_cache_refuses_invalid_targets_without_clearing(
     bad_targets, error_type
 ):
-    geograph, _, _, _ = _make_fully_cached_geograph()
+    geograph, _, _, _ = _build_fully_cached_geograph()
 
     with pytest.raises(error_type):
         geograph.reset_cache(bad_targets)
@@ -1583,23 +1541,61 @@ def test_geograph_reset_cache_refuses_invalid_targets_without_clearing(
 
 
 def test_geograph_implicit_hierarchy_query_on_metric_is_rebuilt_by_prepare():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
         _GEO_ORIGIN,
-        _GEO_DEST,
+        _GEO_DESTINATION,
         metric="cost",
         algorithm_fn="contraction_hierarchy",
     )
 
     geograph.reset_cache()
     geograph.prepare(["hierarchy"])
+    # Implicit CH uses the default heuristic, so no public property proves it was built.
     assert geograph.get_graph_object("cost")._ch_graph is not None
+
+
+def test_geograph_callable_hierarchy_query_on_metric_is_rebuilt_by_prepare():
+    @Graph.algorithm
+    def _custom_ch(self, origin_id, destination_id):
+        return self.contraction_hierarchy(origin_id, destination_id)
+
+    geograph = _build_geograph()
+    geograph.create_metric("cost", weight_per_km=2.0)
+    geograph.get_shortest_path(
+        _GEO_ORIGIN,
+        _GEO_DESTINATION,
+        metric="cost",
+        algorithm_fn=_custom_ch,
+    )
+
+    geograph.reset_cache()
+    geograph.prepare(["hierarchy"])
+    # Implicit CH uses the default heuristic, so no public property proves it was built.
+    assert geograph.get_graph_object("cost")._ch_graph is not None
+
+
+def test_geograph_query_does_not_overwrite_graph_object_ch_settings():
+    geograph = _build_geograph()
+    counter = _CountingHeuristic()
+    geograph.graph_object.create_contraction_hierarchy(
+        heuristic_fn=counter.score, settled_limit=7
+    )
+    geograph.get_shortest_path(
+        _GEO_ORIGIN, _GEO_DESTINATION, algorithm_fn="contraction_hierarchy"
+    )
+    geograph.graph_object.remove_contraction_hierarchy()
+    other = GeoGraph(graph=[{1: 5.0}, {0: 5.0}], nodes=[[0.0, 0.5], [0.0, 0.6]])
+    geograph.merge_with_other_geograph(other, connection_nodes=[[0.0, 0.45]])
+    geograph.prepare(["hierarchy"])
+    # No public property reports that CH stayed unbuilt after removal and merge.
+    assert geograph.graph_object._ch_graph is None
 
 
 @pytest.mark.parametrize("lazy", [False, True])
 def test_replacing_metric_with_self_referencing_fn_detaches_cleanly(lazy):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("a", weight_per_km=1.0)
 
     geograph.create_metric(
@@ -1615,7 +1611,7 @@ def test_replacing_metric_with_self_referencing_fn_detaches_cleanly(lazy):
 
 
 def test_edge_weight_fn_keys_and_pop_track_metric_dependencies():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("a", weight_per_km=1.0)
     geograph.create_metric(
         "uses_keys",

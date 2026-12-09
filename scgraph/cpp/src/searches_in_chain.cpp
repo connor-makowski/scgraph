@@ -12,14 +12,16 @@ using ReducedNodeToVisit = std::pair<double, int32_t>;
 using ReducedNodesToVisit =
     std::priority_queue<ReducedNodeToVisit, std::vector<ReducedNodeToVisit>, std::greater<ReducedNodeToVisit>>;
 
-}  // namespace
-
+// This function returns the index of the reduced node `node_id` in `reduced_node_ids_of_the_chain`.
+// `reduced_node_ids_of_the_chain` lists the reduced nodes of its chain.
 int32_t find_index_in_the_reduced_node_ids_of_the_chain(
     std::span<const int32_t> reduced_node_ids_of_the_chain, int32_t node_id) {
     const auto found = std::lower_bound(reduced_node_ids_of_the_chain.begin(),
                                         reduced_node_ids_of_the_chain.end(), node_id);
     return static_cast<int32_t>(found - reduced_node_ids_of_the_chain.begin());
 }
+
+}  // namespace
 
 void find_contracted_edges_of_the_chain(
     const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges, const GraphReduction& reduction,
@@ -207,11 +209,10 @@ std::vector<RouteToTheBoundary> find_routes_to_the_boundary(
 
     // This is one Dijkstra search from the node, inside its chain. It keeps for each reduced node
     // and each kept node its distance, and the index of the reduced node before it in the search.
-    // This index is -1 when the node itself is before it.
     // By index: the distance between the node and each reduced node.
     std::vector<double> distances(reduced_node_ids.size(), infinity);
-    // By index: the index of the reduced node before each reduced node in the search, -1 when the
-    // node itself is before it.
+    // By index: the index of the reduced node before each reduced node in the search, -1 when
+    // unreached (or for the starting node itself), and `node_index` for a neighbor of the start.
     std::vector<int32_t> previous_indexes(reduced_node_ids.size(), -1);
     // By kept_index: the distance between the node and each kept node.
     std::vector<double> kept_distances(kept_node_ids.size(), infinity);
@@ -411,8 +412,11 @@ std::vector<int32_t> find_hidden_nodes_of_contracted_edge(const GraphEdgeArrays&
         throw std::logic_error("no route of chain " + std::to_string(chain_id) + " joins the ends of a contracted edge");
     }
     std::vector<int32_t> hidden_node_ids;
-    for (size_t position = 1; position + 1 < closest_path->first.size(); ++position) {
-        hidden_node_ids.push_back(reduced_node_ids[closest_path->first[position]]);
+    if (closest_path->first.size() > 2) {
+        for (const int32_t chain_node_id :
+             std::span(closest_path->first).subspan(1, closest_path->first.size() - 2)) {
+            hidden_node_ids.push_back(reduced_node_ids[chain_node_id]);
+        }
     }
     return hidden_node_ids;
 }

@@ -12,7 +12,7 @@ def test_graph_reduction():
         {},  # 3: non-reduced
     ]
     g = Graph(g_data)
-    g.reduce(reduction_rule="pass_through")
+    g.create_reduction(reduction_rule="pass_through")
     assert g.is_reduced == [False, True, True, False]
     assert g.reduced_graph[0] == {3: 18.0}
     assert g.reduced_graph_connections[0] == {3: [1, 2]}
@@ -34,7 +34,7 @@ def test_graph_reduction_endpoints():
         {},
     ]
     g = Graph(g_data)
-    g.reduce()
+    g.create_reduction()
 
     # 1 is reduced origin node
     res1 = g.dijkstra(1, 3)
@@ -58,7 +58,7 @@ def test_split_rejoin_path():
         {},
     ]
     g = Graph(g_data)
-    g.reduce()
+    g.create_reduction()
 
     # If origin is 0 and destination is 5, it should use the shorter path via 2
     res_0_5 = g.dijkstra(0, 5)
@@ -79,7 +79,7 @@ def test_reduction_cache_clearing():
         {},
     ]
     g = Graph(g_data)
-    g.reduce()
+    g.create_reduction()
     assert getattr(g, "reduced_graph", None) is not None
     g.add_edge(0, 3, 50)
     assert getattr(g, "reduced_graph", None) is None
@@ -103,7 +103,7 @@ def test_a_reduced_graph_returns_the_paths_of_the_graph(us_freeway):
         pairs.append((org, dest))
     orig_results = [graph.dijkstra(org, dest) for org, dest in pairs]
 
-    graph.reduce()
+    graph.create_reduction()
 
     for (org, dest), p_orig in zip(pairs, orig_results):
         p_red = graph.dijkstra(org, dest)
@@ -111,12 +111,12 @@ def test_a_reduced_graph_returns_the_paths_of_the_graph(us_freeway):
         assert p_orig["path"] == p_red["path"]
 
 
-# The pure-Python reduce() stops the garbage collector while it works.
+# The pure-Python create_reduction() stops the garbage collector while it works.
 # Afterwards the collector must run again if it ran before. It must stay
 # stopped if the caller had stopped it.
 def test_reduce_leaves_garbage_collection_enabled(graph_class):
     graph = graph_class([{1: 1}, {0: 1, 2: 1}, {1: 1}])
-    graph.reduce(-1)
+    graph.create_reduction(-1)
     assert gc.isenabled()
 
 
@@ -124,7 +124,7 @@ def test_reduce_leaves_garbage_collection_disabled(graph_class):
     graph = graph_class([{1: 1}, {0: 1, 2: 1}, {1: 1}])
     gc.disable()
     try:
-        graph.reduce(-1)
+        graph.create_reduction(-1)
         assert not gc.isenabled()
     finally:
         gc.enable()

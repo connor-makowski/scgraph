@@ -83,10 +83,11 @@ each level, and the docstring of `create_reduction()` gives the rule of `"auto"`
 on a level without these routes finds them with a search in the chain. Its results have
 the same lengths. `reduced_graph` and `reduced_inverse_graph` always give the routes. On
 a level without them, the C++ extension finds the routes of a reduced node at the read of
-its row. The connections and a hierarchy read a second reduction that holds the routes.
-Their first read builds it. The graph keeps it until `reset_cache()`, so it then uses
-more memory. The pure-Python version always stores the
-routes. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction without them.
+its row. A hierarchy or a first read of `reduced_graph_connections` or
+`reduced_inverse_graph_connections` builds a reduction with stored routes. The graph
+keeps it until `reset_cache()`, so it then uses more memory. The pure-Python version
+always stores the routes. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction
+without them.
 
 HOW A RUN GOES
 
@@ -222,7 +223,6 @@ from itertools import islice
 from operator import sub
 from typing import TYPE_CHECKING
 
-from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
 from scgraph.graph_utils import (
     SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON,
@@ -252,6 +252,10 @@ from scgraph.helpers.reduction_rules import (
 if TYPE_CHECKING:  # annotations only
     from scgraph.contraction_hierarchies import CHGraph
 
+# The names that `algorithm(name=...)` put on `Graph`. A name in this set can be
+# registered again; another name that `Graph` has is a built-in attribute.
+_REGISTERED_ALGORITHM_NAMES: set[str] = set()
+
 
 def algorithm(
     func: Callable | None = None,
@@ -269,10 +273,14 @@ def algorithm(
       A bidirectional algorithm also reads `self.search_inverse_graph`, the inverse of `self.search_graph`.
     - Can be used as a method decorator `@Graph.algorithm` or `@Graph.algorithm(bidirectional=True)`.
     - Can register external algorithms onto Graph via `@Graph.algorithm(name="custom_algo")`.
+      A `name` that is a built-in attribute of `Graph`, such as `dijkstra`, raises a ValueError.
+      A name registered again gets the new function, so a notebook cell can run twice.
     - Reads the origin and the destination from the parameters `origin_id` and `destination_id`, or from the first two positions. Other names skip the handling of the reduced graph.
     - After `create_reduction(level_count=2)`, a decorated algorithm can get another `Graph` as `self`: the graph of the second level.
     - An algorithm that reads data of the graph on which the user called it, such as cached trees, sets `uses_caller_graph=True`.
       It then always gets this graph as `self`, and searches the first level.
+    - An algorithm that needs extra state takes it as keyword arguments, or keeps it on a subclass of `Graph` and sets `uses_caller_graph=True`.
+      The C++ `Graph` accepts no new attribute on an instance, and the graph of the second level is a plain `Graph`.
     """
 
     def decorator(fn):
@@ -302,7 +310,16 @@ def algorithm(
 
             # With the C++ extension, `scgraph.Graph` is the C++ class, and the
             # pure-Python class stays in `scgraph.graph`: both get the method.
-            for graph_class in {scgraph.graph.Graph, scgraph.Graph}:
+            graph_classes = {scgraph.graph.Graph, scgraph.Graph}
+            if name not in _REGISTERED_ALGORITHM_NAMES and any(
+                hasattr(graph_class, name) for graph_class in graph_classes
+            ):
+                raise ValueError(
+                    "name must not be the name of a built-in attribute of "
+                    f"Graph, not {name!r}"
+                )
+            _REGISTERED_ALGORITHM_NAMES.add(name)
+            for graph_class in graph_classes:
                 setattr(graph_class, name, wrapper)
 
         return wrapper
@@ -660,7 +677,7 @@ class GraphReducer:
         - `reduced_graph`, `reduced_inverse_graph`, their connections, `reduced_node_chain_ids` and `is_reduced` describe the first level. `reduction_level_statistics` describes each level.
         - Every setting gives the same route lengths. With another value of a setting, a search can return another route of the same length.
         - With the C++ extension, `bellman_ford` and `dijkstra_negative` accept a negative weight. In pure Python, a weight must not be negative.
-        - The build raises `NegativeCycleError` when it meets a cycle of negative length through reduced nodes. A failed build removes the settings.
+        - The build raises `NegativeCycleError` when it finds a cycle of negative length through reduced nodes. A failed build removes the settings.
 
         Optional Arguments:
 
@@ -704,7 +721,7 @@ class GraphReducer:
               - A geograph with metrics other than `length` is an exception. `get_pareto_paths` searches the kept nodes of its first level, so this level follows the rule of another level. `["stored", "auto"]` stores the routes of its first level, for a faster search by one metric.
               - Another level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. The rule counts only the kept nodes that have an edge.
               - Example: a level keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so the level stores its routes.
-              - A level with a negative weight stores its routes. With the C++ extension, `"searched"` then raises a `ValueError`.
+              - With `"auto"`, a level with a negative weight stores its routes. With the C++ extension, `"searched"` raises a `ValueError` on such a level.
               - On a level without stored routes, a hierarchy or a read of `reduced_graph_connections` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
               - The pure-Python build stores the routes of every level, so `"searched"` gives a `UserWarning`.
             - Default: "auto"
@@ -718,7 +735,7 @@ class GraphReducer:
               - Give one value for every level, or a list with one value for each level, such as `[0, None]`.
               - `"auto"`: 0 at the first level, and 256 at the second level. At the first level, the step makes the build longer and no search faster.
               - Choose a larger value, or `None`, when the searches matter more than the build.
-              - Read `reduction_level_statistics` first. When `edge_count / kept_node_count` of the second level is above the limit, most kept nodes pass the limit, and the level keeps its beaten edges.
+              - Read `reduction_level_statistics` first. When `stored_edge_count / (2 * kept_node_count)` of the second level is above the limit, most kept nodes have more edges than the limit, and the level keeps its beaten edges.
               - The step needs one metric and weights that are not negative.
               - With several metrics or a negative weight, the step does not run, whatever the value. `reduction_level_statistics` then shows the same `stored_edge_count` for every value.
             - Default: "auto"
@@ -735,8 +752,8 @@ class GraphReducer:
 
         - `TypeError`: An argument has the wrong type. The message names the argument and the value.
         - `ValueError`: An argument has a value that it does not accept. The message gives the values accepted.
-        - `ValueError`: With the C++ extension, `SCGRAPH_MAX_THREADS` is not a whole number of 1 or more, or `"searched"` meets a negative weight.
-        - `NegativeCycleError`: The build met a cycle of negative length through reduced nodes (when `lazy=False`).
+        - `ValueError`: With the C++ extension, `SCGRAPH_MAX_THREADS` is not a whole number of 1 or more, or `"searched"` is used on a graph with a negative weight.
+        - `NegativeCycleError`: The build found a cycle of negative length through reduced nodes (when `lazy=False`).
         """
         # Check the arguments before any change of the graph.
         new_settings = read_reduction_settings(
@@ -777,34 +794,6 @@ class GraphReducer:
         if had_reduction:
             self.reset_cache()
 
-    def reduce(
-        self,
-        iterations: int = -1,
-        *,
-        reduction_rule: str = "star_mesh",
-        max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
-        lazy: bool = False,
-    ) -> None:
-        """
-        Function:
-
-        - Deprecated alias for `create_reduction()` and `remove_reduction()`.
-        - Release 5.0 removes this method. Call `create_reduction()` to reduce a graph, or `remove_reduction()` in place of `reduce(iterations=0)`.
-        """
-        replacement = (
-            "Call `remove_reduction()` instead. Release 5.0 removes `reduce`."
-            if iterations == 0
-            else "Call `create_reduction()` instead. Release 5.0 removes `reduce`."
-        )
-        warn_deprecated("`Graph.reduce`", instead=replacement)
-        self.create_reduction(
-            iterations,
-            reduction_rule=reduction_rule,
-            max_node_count_of_chain=max_node_count_of_chain,
-            lazy=lazy,
-        )
-
-    @_without_gc
     def _add_second_level(
         self,
         iterations: int,
@@ -822,7 +811,8 @@ class GraphReducer:
         does.
 
         Args:
-            iterations: The largest count of passes of each stage.
+            iterations: The largest count of passes of each stage and of each
+                later test.
             max_node_count_of_chain: The largest node count of a chain of the
                 second level.
             routes_to_the_boundary: The setting of the second level. Only the C++
@@ -831,8 +821,8 @@ class GraphReducer:
                 removal of the beaten edges of the second level, an int or None.
 
         Raises:
-            NegativeCycleError: A search of the reduction of the second level met
-                a cycle of negative length.
+            NegativeCycleError: A search of the reduction of the second level
+                found a cycle of negative length.
         """
         if self._reduction is None or not should_add_second_level(
             self._reduction.kept_node_count, max_node_count_of_chain
@@ -872,8 +862,8 @@ class GraphReducer:
 
         Raises:
             ValueError: `node_is_reduced` does not have one mark per node.
-            NegativeCycleError: A search of the reduction of the second level met
-                a cycle of negative length.
+            NegativeCycleError: A search of the reduction of the second level
+                found a cycle of negative length.
         """
         if len(node_is_reduced) != len(self._graph):
             raise ValueError("expected one mark per node")
@@ -1000,7 +990,7 @@ class GraphReducer:
         `GeoGraph` builds one from the marks. The arguments are settings of
         `create_reduction()` that `read_reduction_settings` accepted.
         """
-        rule = REDUCTION_RULES[reduction_rule]
+        node_test = REDUCTION_RULES[reduction_rule]
         self._ensure_inverse_graph()
         return bytes(
             mark_reduced_nodes(
@@ -1008,7 +998,7 @@ class GraphReducer:
                 self._inverse_graph,
                 iterations,
                 max_node_count_of_chain,
-                rule.first_level_tests,
+                (node_test,),
             )
         )
 

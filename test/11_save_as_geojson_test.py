@@ -31,7 +31,7 @@ def tmp_graph(tmp_path):
 def test_save_load_geojson(tmp_graph, reduce):
     geo, tmp = tmp_graph
     if reduce:
-        geo.reduce()
+        geo.create_reduction()
     geojson_path = str(tmp / "test.geojson")
     geo.save_as_geojson(geojson_path)
     loaded = GeoGraph.load_from_geojson(geojson_path, silent=True)
@@ -67,7 +67,7 @@ def test_save_as_geojson_writes_a_node_added_to_a_geograph_with_shapes(
 def test_save_load_graphjson(tmp_graph, reduce):
     geo, tmp = tmp_graph
     if reduce:
-        geo.reduce()
+        geo.create_reduction()
     graphjson_path = str(tmp / "test.graphjson")
     geo.save_as_graphjson(graphjson_path)
     loaded = GeoGraph.load_from_graphjson(graphjson_path)

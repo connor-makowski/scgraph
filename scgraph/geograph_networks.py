@@ -51,7 +51,10 @@ from scgraph import network_release as pinned_network_release
 from scgraph.files import is_offline
 from scgraph.utils import check_is_not_string, resolve_cache_dir
 from scgraph.step_logs import log_step
-from scgraph.graph_utils import check_loader_arguments
+from scgraph.graph_utils import (
+    check_load_elevation_metrics,
+    check_loader_arguments,
+)
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph.geograph import GeoGraph
@@ -347,8 +350,8 @@ class GeoGraphNetworks:
 
         - `name`
             - Type: str
-            - What: The name of the built-in geograph to load
-            - Examples: 'marnet', 'north_america_rail', 'oak_ridge_maritime', 'us_freeway'
+            - What: The name of the released or built-in geograph to load
+            - Examples: 'europe', 'world_sea', 'north_america', 'world_multimodal'
 
         Optional Arguments:
 
@@ -411,8 +414,7 @@ class GeoGraphNetworks:
 
         check_loader_arguments(reduce_iterations, lazy)
         check_is_not_string(node_modes, "node_modes")
-        if not isinstance(load_elevation_metrics, bool):
-            raise TypeError("load_elevation_metrics must be a bool.")
+        check_load_elevation_metrics(load_elevation_metrics)
         # The warnings come from this call, also for a lazy load that reads the network
         # later.
         built_in_geographs.warn_deprecated_load(name, geograph_url)
@@ -827,10 +829,7 @@ class GeoGraphNetworks:
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         check_is_not_string(node_modes, "node_modes")
-        if load_elevation_metrics is not None and not isinstance(
-            load_elevation_metrics, bool
-        ):
-            raise TypeError("load_elevation_metrics must be a bool or None.")
+        check_load_elevation_metrics(load_elevation_metrics, allow_none=True)
         check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             options_copy = dict(options) if options is not None else None

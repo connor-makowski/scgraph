@@ -145,11 +145,6 @@ inline std::span<const int32_t> get_nodes_of_the_chain(
     return node_ids_of_all_chains.subspan(first_index, end_index - first_index);
 }
 
-// This function returns the index of the reduced node `node_id` in `reduced_node_ids_of_the_chain`.
-// `reduced_node_ids_of_the_chain` lists the reduced nodes of its chain.
-int32_t find_index_in_the_reduced_node_ids_of_the_chain(
-    std::span<const int32_t> reduced_node_ids_of_the_chain, int32_t node_id);
-
 // This function adds to `contracted_edges` the contracted edges of the chain `chain_id`: one
 // shortest route from each inbound node to each outbound node.
 // `index_of_each_node_in_the_reduced_node_ids_of_its_chain` gives the index of each reduced node in

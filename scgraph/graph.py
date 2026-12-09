@@ -132,17 +132,18 @@ from scgraph.errors import (
     PathNotFoundError,
 )
 from scgraph.graph_utils import (
-    CHHierarchySettings,
+    CHSettings,
     GRAPH_PREPARE_TARGETS,
     GRAPH_RESET_CACHE_TARGETS,
-    TNRHierarchySettings,
+    TNRSettings,
     _last_search_in_thread,
     GraphUtils,
     GraphModifiers,
+    check_hierarchy_options,
     normalize_node_input,
-    parse_target_names,
+    read_target_names,
 )
-from scgraph.contraction_hierarchies import CHGraph, check_hierarchy_options
+from scgraph.contraction_hierarchies import CHGraph
 from scgraph.transit_node_routing import TNRGraph
 from bmsspy import Bmssp
 from scgraph.graph_reducer import GraphReducer, algorithm
@@ -1222,6 +1223,10 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         return self._get_search_result(best_dest_node, best_dist, predecessor)
 
+    # Mark search entry points that handle reduction directly instead of
+    # using `@algorithm`, so `list_graph_algorithms` finds every algorithm.
+    a_star._is_graph_algorithm = True
+
     def _a_star_great_circle(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1572,7 +1577,7 @@ class GraphAlgorithms:
 
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning a score, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
             - Default: None
         - `ch_graph_kwargs`:
             - Type: dict | None
@@ -1602,12 +1607,12 @@ class GraphAlgorithms:
                 instead="It has no effect. Pass `settled_limit` and "
                 "`heuristic_fn`.",
             )
-        check_hierarchy_options(
+        settled_limit, _ = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
             lazy=lazy,
         )
-        new_settings = CHHierarchySettings(
+        new_settings = CHSettings(
             heuristic_fn=heuristic_fn,
             settled_limit=settled_limit,
         )
@@ -1662,7 +1667,7 @@ class GraphAlgorithms:
             - Default: 50
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning a score, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
             - Default: None
         - `lazy`:
             - Type: bool
@@ -1684,13 +1689,15 @@ class GraphAlgorithms:
                 instead="It has no effect. Pass `settled_limit` and "
                 "`heuristic_fn`.",
             )
-        check_hierarchy_options(
+        settled_limit, normalized_transit = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
             num_transit_nodes=num_transit_nodes,
             lazy=lazy,
         )
-        new_settings = TNRHierarchySettings(
+        assert normalized_transit is not None
+        num_transit_nodes = normalized_transit
+        new_settings = TNRSettings(
             num_transit_nodes=num_transit_nodes,
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
@@ -1749,13 +1756,15 @@ class GraphAlgorithms:
             )
         if self._tnr_graph is None:
             if self._tnr_settings is None:
-                self._tnr_settings = TNRHierarchySettings()
+                self._tnr_settings = TNRSettings()
             self._build_tnr_hierarchy()
         res = self._tnr_graph.search(
             origin_id, destination_id, length_only=length_only
         )
         res["path"] = self.expand_path(res["path"])
         return res
+
+    tnr._is_graph_algorithm = True
 
     def contraction_hierarchy(
         self,
@@ -1790,13 +1799,15 @@ class GraphAlgorithms:
             )
         if self._ch_graph is None:
             if self._ch_settings is None:
-                self._ch_settings = CHHierarchySettings()
+                self._ch_settings = CHSettings()
             self._build_ch_hierarchy()
         res = self._ch_graph.search(
             origin_id, destination_id, length_only=length_only
         )
         res["path"] = self.expand_path(res["path"])
         return res
+
+    contraction_hierarchy._is_graph_algorithm = True
 
 
 class Graph(
@@ -1959,7 +1970,7 @@ class Graph(
         """
         Function:
 
-        - Build configured derived structures that are missing or stale.
+        - Build configured derived structures that are not yet built.
         - Builds only structures configured with `create_reduction()`, `create_contraction_hierarchy()`, or `create_tnr_hierarchy()` (or created implicitly by a prior `contraction_hierarchy()` or `tnr()` search).
         - Leaves already built structures unchanged. Preparing `"hierarchy"` prepares `"reduction"` first when a reduction is configured.
 
@@ -1979,7 +1990,7 @@ class Graph(
         - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
         - `ValueError`: `targets` contains an unknown target name
         """
-        selected = parse_target_names(targets, GRAPH_PREPARE_TARGETS)
+        selected = read_target_names(targets, GRAPH_PREPARE_TARGETS)
         if not selected:
             return
         if "reduction" in selected or "hierarchy" in selected:
@@ -1995,7 +2006,7 @@ class Graph(
         Function:
 
         - Clear built caches in memory while keeping configured settings.
-        - With `targets=None`, frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, bucket bounds, and the BMSSP graph.
+        - With `targets=None`, frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, the largest edge weight and the bucket width, and the BMSSP graph.
         - With a target subset, clears only the selected caches and any caches that depend on them. Clearing `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`.
         - Keeps settings from `create_reduction()`, `create_contraction_hierarchy()`, and `create_tnr_hierarchy()`, so the next search or `prepare()` rebuilds them lazily.
 
@@ -2015,21 +2026,14 @@ class Graph(
         - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
         - `ValueError`: `targets` contains an unknown target name
         """
+        selected = read_target_names(targets, GRAPH_RESET_CACHE_TARGETS)
+        if not selected:
+            return
         if targets is None:
-            super().reset_cache()
-            # Built hierarchies, BMSSP graph, and bucket weight bounds are rebuilt
-            # lazily from their saved settings on the next search or `prepare()`.
-            self._ch_graph = self._tnr_graph = self._bmssp_graph = None
-            self._finite_weights = None
             # A search on a reduced graph does not read the inverse graph, and a
             # search that needs it builds it again, as in the C++ build. Its
             # memory is free when the kernel of a reduction of several metrics runs.
             self._inverse_graph = None
-            self._drop_reduction()
-            return
-        selected = parse_target_names(targets, GRAPH_RESET_CACHE_TARGETS)
-        if not selected:
-            return
         if "reduction" in selected:
             self._drop_reduction()
             self._bmssp_graph = None

@@ -14,8 +14,11 @@ each hierarchy with the same parameters.
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from scgraph.contraction_hierarchies import check_hierarchy_options
-from scgraph.graph_utils import CHHierarchySettings, TNRHierarchySettings
+from scgraph.graph_utils import (
+    CHSettings,
+    TNRSettings,
+    check_hierarchy_options,
+)
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph import CHGraph, Graph, TNRGraph
@@ -47,7 +50,7 @@ class GeoGraphHierarchies:
             - Default: None
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning a score, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
             - Default: None
         - `settled_limit`:
             - Type: int
@@ -67,14 +70,14 @@ class GeoGraphHierarchies:
         - `TypeError`: `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
         - `ValueError`: `metric` is unknown, `settled_limit` is below 0, or the metric has a negative or NaN weight (when `lazy=False`)
         """
-        check_hierarchy_options(
+        settled_limit, _ = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
             lazy=lazy,
         )
         metric_name = self.default_metric if metric is None else metric
         metric_record = self._read_metric(metric_name, compute_weights=False)
-        settings = CHHierarchySettings(
+        settings = CHSettings(
             heuristic_fn=heuristic_fn,
             settled_limit=settled_limit,
         )
@@ -164,15 +167,17 @@ class GeoGraphHierarchies:
         - `TypeError`: `num_transit_nodes`, `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
         - `ValueError`: `metric` is unknown, `num_transit_nodes` or `settled_limit` is below 0, or the metric has a negative or NaN weight (when `lazy=False`)
         """
-        check_hierarchy_options(
+        settled_limit, normalized_transit = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
             num_transit_nodes=num_transit_nodes,
             lazy=lazy,
         )
+        assert normalized_transit is not None
+        num_transit_nodes = normalized_transit
         metric_name = self.default_metric if metric is None else metric
         metric_record = self._read_metric(metric_name, compute_weights=False)
-        settings = TNRHierarchySettings(
+        settings = TNRSettings(
             num_transit_nodes=num_transit_nodes,
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
@@ -253,23 +258,28 @@ class GeoGraphHierarchies:
         self._tnr_settings_of_metrics.pop(metric_name, None)
 
     def _store_implicit_hierarchy_settings(
-        self, algorithm_name: str, metric_name: str, graph: "Graph"
+        self,
+        metric_name: str,
+        graph: "Graph",
+        had_ch_settings: bool,
+        had_tnr_settings: bool,
     ) -> None:
-        # When a query invokes CH or TNR directly, record the default settings
-        # on the geograph so `prepare(["hierarchy"])`, edits, and merges keep
-        # them for both `length` and custom metrics.
+        # When a query implicitly creates CH or TNR settings on `graph`, record
+        # those default settings on the geograph so `prepare(["hierarchy"])`,
+        # edits, and merges keep them for both `length` and custom metrics.
+        # Settings already configured on `graph` stay untouched.
         if (
-            algorithm_name == "contraction_hierarchy"
+            not had_ch_settings
+            and graph._has_ch_settings
             and metric_name not in self._ch_settings_of_metrics
-            and graph._ch_graph is not None
         ):
-            self._ch_settings_of_metrics[metric_name] = CHHierarchySettings()
-        elif (
-            algorithm_name == "tnr"
+            self._ch_settings_of_metrics[metric_name] = CHSettings()
+        if (
+            not had_tnr_settings
+            and graph._has_tnr_settings
             and metric_name not in self._tnr_settings_of_metrics
-            and graph._tnr_graph is not None
         ):
-            self._tnr_settings_of_metrics[metric_name] = TNRHierarchySettings()
+            self._tnr_settings_of_metrics[metric_name] = TNRSettings()
 
     def _prepare_hierarchies(self) -> None:
         # Sync direct edits on `graph_object` first so removed raw metrics drop

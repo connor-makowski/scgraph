@@ -17,7 +17,11 @@ from scgraph.utils import (
 )
 from scgraph.deprecations import warn_deprecated, warn_deprecated_parameter
 from scgraph import array_views
+import difflib
+import inspect
 import logging
+import numbers
+import operator
 import warnings
 import types
 from array import array
@@ -28,6 +32,7 @@ from math import inf, isfinite
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
 from scgraph.errors import PathNotFoundError
+from scgraph.graph_utils import list_graph_algorithms
 from scgraph.node_snapping import get_connected_node_distances
 from scgraph.turn_restrictions import (
     find_route_end_at_junction,
@@ -98,6 +103,37 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
         )
         leg["path"].append(edge["destination_id"])
     return legs
+
+
+def _read_query_point(point: object, name: str) -> list[float]:
+    # Read `latitude` and `longitude` via `.get` so any mapping accepted in
+    # 3.6.0 works, while raising a clear TypeError or ValueError on bad inputs.
+    try:
+        latitude = point.get("latitude")  # type: ignore[attr-defined]
+        longitude = point.get("longitude")  # type: ignore[attr-defined]
+    except AttributeError:
+        raise TypeError(
+            f"{name} must be a mapping with 'latitude' and 'longitude' keys, "
+            f"not {type(point).__name__} ({point!r})."
+        ) from None
+    if latitude is None or longitude is None:
+        raise ValueError(
+            f"{name} must contain 'latitude' and 'longitude' keys: "
+            f"got {point!r}."
+        )
+    if (
+        isinstance(latitude, bool)
+        or isinstance(longitude, bool)
+        or not isinstance(latitude, numbers.Real)
+        or not isinstance(longitude, numbers.Real)
+        or not isfinite(latitude)
+        or not isfinite(longitude)
+    ):
+        raise ValueError(
+            f"{name} latitude and longitude must be finite numbers: "
+            f"got latitude={latitude!r}, longitude={longitude!r}."
+        )
+    return [float(latitude), float(longitude)]
 
 
 class GeoGraphUtils:
@@ -613,23 +649,23 @@ class GeoGraphRouting:
                 - 'bellman_ford' -> GraphAlgorithms.bellman_ford
                     - Bellman-Ford algorithm; supports negative weights but slower than dijkstra
                 - 'bmssp' -> GraphAlgorithms.bmssp
-                    - BMSSP algorithm; not actually faster in practice than dijkstra but included for completeness
+                    - BMSSP algorithm (Bounded Multi-Source Shortest Path)
                 - 'cached_shortest_path' -> GraphAlgorithms.cached_shortest_path
                     - Computes and caches the full shortest path tree from the origin on the first call;
                       subsequent calls from the same origin node are near-instant
                     - Only the origin graph node is cached (not the off-graph origin point)
-                    - Note: Requires that both node_addition_type and destination_node_addition_type are 'kdclosest'
+                    - Note: Requires that both node_addition_type and destination_node_addition_type are 'closest'
                 - 'contraction_hierarchy' -> GraphAlgorithms.contraction_hierarchy
                     - Bidirectional Dijkstra on a preprocessed Contraction Hierarchy graph
                     - Uses one-time preprocessing per metric via `create_contraction_hierarchy()`
                       (called automatically on first use if not already configured)
                     - Very fast for arbitrary origin-destination queries on large graphs
-                    - Note: Requires that both node_addition_type and destination_node_addition_type are 'kdclosest'
+                    - Note: Requires that both node_addition_type and destination_node_addition_type are 'closest'
                 - 'tnr' -> TNRGraph.search
                     - Transit Node Routing; extremely fast for global queries on large graphs
                     - Uses one-time preprocessing per metric via `create_tnr_hierarchy()`
                       (called automatically on first use if not already configured)
-                    - Note: Requires that both node_addition_type and destination_node_addition_type are 'kdclosest'
+                    - Note: Requires that both node_addition_type and destination_node_addition_type are 'closest'
                 - Any callable that accepts:
                     - `graph`: The graph (list[dict[int, int | float]]) to perform the shortest path on
                     - `origin_id`: The id of the origin node
@@ -652,8 +688,8 @@ class GeoGraphRouting:
             - What: The snapping strategy used to connect off-graph origin and destination coordinates to the network
             - Default: 'closest'
             - Options:
-                - 'kdclosest' / 'closest': Snap to the single closest node using `snap_index`
-                - 'kdquadrant' / 'quadrant': Snap to the closest node in each spatial quadrant (up to 4 candidates)
+                - 'closest' (deprecated alias: 'kdclosest'): Snap to the single closest node using `snap_index`
+                - 'quadrant' (deprecated alias: 'kdquadrant'): Snap to the closest node in each spatial quadrant (up to 4 candidates)
                 - 'all': Snap to all nodes within the spatial bounding box
         - `node_addition_circuity`
             - Type: int | float
@@ -696,8 +732,8 @@ class GeoGraphRouting:
             - What: The method to use when adding the destination node to the graph
             - Default: 'closest'
             - Options:
-                - 'kdclosest' / 'closest': Add the closest node with the snapping index (`snap_index`)
-                - 'kdquadrant' / 'quadrant': Add the closest node in each quadrant with the snapping index (`snap_index`)
+                - 'closest' (deprecated alias: 'kdclosest'): Add the closest node with the snapping index (`snap_index`)
+                - 'quadrant' (deprecated alias: 'kdquadrant'): Add the closest node in each quadrant with the snapping index (`snap_index`)
                 - 'all': Add the node to all points in the graph within the bounding box
         - `silent`
             - Deprecated and without effect. scgraph reports its messages through `logging`.
@@ -737,13 +773,19 @@ class GeoGraphRouting:
             - Default: False
         - `**kwargs`
             - Additional keyword arguments. The call ignores them, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
+            - When a keyword is close to the name of a parameter, the warning also names this parameter.
         """
         warn_deprecated_parameter("silent", silent)
         for name in kwargs:
+            # A keyword close to a parameter name is most likely a typo of it
+            close_names = difflib.get_close_matches(
+                name, inspect.signature(self.get_shortest_path).parameters, n=1
+            )
+            hint = f" Did you mean {close_names[0]!r}?" if close_names else ""
             warn_deprecated(
                 f"The keyword `{name}`",
                 instead="get_shortest_path ignores it. Release 5.0 will "
-                "raise a TypeError for it.",
+                f"raise a TypeError for it.{hint}",
             )
         algorithm_name = (
             algorithm_fn if isinstance(algorithm_fn, str) else "custom"
@@ -773,6 +815,9 @@ class GeoGraphRouting:
             destination_node_addition_type
         )
         snap_index = self._snap_indexes.get_index(self, snap_to_node_modes)
+        # Parse origin and destination before any snap or bound calculation
+        origin = _read_query_point(origin_node, "origin_node")
+        destination = _read_query_point(destination_node, "destination_node")
         # If auto lat lon bounds are needed, then calculate them.
         if "all" in [node_addition_type, destination_node_addition_type]:
             if node_addition_lat_lon_bound == "auto":
@@ -781,16 +826,6 @@ class GeoGraphRouting:
                     * 1.01,
                     auto_lat_lon_bound_max,
                 )
-        # Parse origin and destination
-        origin = [origin_node.get("latitude"), origin_node.get("longitude")]
-        destination = [
-            destination_node.get("latitude"),
-            destination_node.get("longitude"),
-        ]
-        if len(origin) < 1 or len(destination) < 1:
-            raise ValueError(
-                "Origin and destination must have valid latitude and longitude"
-            )
         # Get the node addition direct distance between origin and destination
         direct_length = haversine(
             origin,
@@ -836,6 +871,8 @@ class GeoGraphRouting:
         if is_direct:
             output = {"path": [], "length": direct_length * circuity_ratio}
         else:
+            had_ch_settings = graph_object._has_ch_settings
+            had_tnr_settings = graph_object._has_tnr_settings
             try:
                 output = self._find_route(
                     search_function,
@@ -846,7 +883,7 @@ class GeoGraphRouting:
                 )
             finally:
                 self._store_implicit_hierarchy_settings(
-                    algorithm_name, metric, graph_object
+                    metric, graph_object, had_ch_settings, had_tnr_settings
                 )
             if circuity_ratio != 1.0:
                 path = output.get("path")
@@ -1096,18 +1133,16 @@ class GeoGraphRouting:
         - `PathNotFoundError`: No path joins the two points with edges that are open in every metric of `metrics`
         - `MemoryError`: The search made more than `max_search_labels` labels before it found a path
         """
-        self._check_pareto_arguments(
+        max_paths, max_search_labels = self._check_pareto_arguments(
             metrics, max_paths, dominance_tolerance, max_search_labels
         )
+        origin = _read_query_point(origin_node, "origin_node")
+        destination = _read_query_point(destination_node, "destination_node")
         if get_intermediate_nodes is None:
             get_intermediate_nodes = self.default_get_intermediate_nodes
         if off_graph_circuity is None:
             off_graph_circuity = self.default_off_graph_circuity
         snap_index = self._snap_indexes.get_index(self, snap_to_node_modes)
-        origin, destination = (
-            [point.get("latitude"), point.get("longitude")]
-            for point in (origin_node, destination_node)
-        )
         # Each point snaps to its closest node. With turn restrictions, a path may
         # start or end at each node of the junction of this node
         origin_node_distances, destination_node_distances = (
@@ -1318,7 +1353,7 @@ class GeoGraphRouting:
         max_paths: int | None,
         dominance_tolerance: float,
         max_search_labels: int | None,
-    ) -> None:
+    ) -> tuple[int | None, int | None]:
         """Raise the error that names a wrong argument of `get_pareto_paths`."""
         check_is_not_string(metrics, "metrics")
         if len(metrics) < 2 or len(set(metrics)) != len(metrics):
@@ -1329,19 +1364,42 @@ class GeoGraphRouting:
         # An unknown name raises the ValueError of a query by this metric
         for metric in metrics:
             self._read_metric(metric)
+        normalized_limits: list[int | None] = []
         for name, value in (
             ("max_paths", max_paths),
             ("max_search_labels", max_search_labels),
         ):
-            if value is not None and value < 1:
+            if value is None:
+                normalized_limits.append(None)
+                continue
+            if isinstance(value, bool):
+                raise TypeError(
+                    f"{name} must be None or an integer, not {value!r}"
+                )
+            try:
+                limit = operator.index(value)
+            except TypeError:
+                raise TypeError(
+                    f"{name} must be None or an integer, not {value!r}"
+                ) from None
+            if limit < 1:
                 raise ValueError(
                     f"{name} must be None or 1 or more: got {value!r}"
                 )
+            normalized_limits.append(limit)
+        if isinstance(dominance_tolerance, bool) or not isinstance(
+            dominance_tolerance, numbers.Real
+        ):
+            raise TypeError(
+                "dominance_tolerance must be a finite number of 0 or more, "
+                f"not {dominance_tolerance!r}"
+            )
         if not (isfinite(dominance_tolerance) and dominance_tolerance >= 0):
             raise ValueError(
                 "dominance_tolerance must be a finite number of 0 or more: "
                 f"got {dominance_tolerance!r}"
             )
+        return normalized_limits[0], normalized_limits[1]
 
     def _build_search_function(
         self,
@@ -1361,7 +1419,10 @@ class GeoGraphRouting:
             algorithm_kwargs["graph"] = graph_object.graph
             return algorithm_fn
         if not isinstance(algorithm_fn, str):
-            raise ValueError("algorithm_fn must be a string or callable")
+            raise ValueError(
+                "algorithm_fn must be a string or callable, "
+                f"not {type(algorithm_fn).__name__} ({algorithm_fn!r})."
+            )
         heuristic_fn = algorithm_kwargs.get("heuristic_fn")
         # The methods `haversine` and `cheap_ruler` of scgraph, for this
         # geograph: each gives a length between two of its nodes. The function
@@ -1392,7 +1453,10 @@ class GeoGraphRouting:
                 radius=radius,
             )
         if not hasattr(graph_object, algorithm_fn):
-            raise ValueError("algorithm_fn must be a string or callable")
+            raise ValueError(
+                f"Unknown algorithm_fn {algorithm_fn!r}. Expected a callable "
+                f"or one of {list_graph_algorithms(graph_object)}."
+            )
         if algorithm_fn == "a_star" and heuristic_fn == cheap_ruler_of_scgraph:
             # `cheap_ruler` gives a length. The bound of the metric is this
             # length times `min_weight_per_length_unit`, as for `haversine`.

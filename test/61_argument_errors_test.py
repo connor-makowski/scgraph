@@ -5,10 +5,11 @@ import numbers
 import re
 import warnings
 from array import array
+from decimal import Decimal
 
 import pytest
 
-from scgraph import GeoGraph
+from scgraph import GeoGraph, GridGraph
 from scgraph.graph import Graph as PyGraph
 from scgraph.helpers.geojson import simplify_geojson
 
@@ -152,6 +153,15 @@ def test_get_shortest_path_warns_for_a_keyword_that_it_does_not_take(geograph):
             origin_node={"latitude": 0, "longitude": 0},
             destination_node={"latitude": 0, "longitude": 2},
             metrics=["length"],
+        )
+
+
+def test_the_warning_of_a_misspelled_keyword_names_the_parameter(geograph):
+    with pytest.warns(DeprecationWarning, match="Did you mean 'output_units'"):
+        geograph.get_shortest_path(
+            origin_node={"latitude": 0, "longitude": 0},
+            destination_node={"latitude": 0, "longitude": 2},
+            output_unit="mi",
         )
 
 
@@ -431,6 +441,14 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
         ({_LIMIT: True}, f"{_LIMIT} must be an int, None or 'auto', not True"),
         ({_LIMIT: 1.5}, f"{_LIMIT} must be an int, None or 'auto', not 1.5"),
         ({_LIMIT: "all"}, "must be an int, None or 'auto', not 'all'"),
+        (
+            {"max_node_count_of_chain": True},
+            "max_node_count_of_chain must be an int or None, not True",
+        ),
+        (
+            {"max_node_count_of_chain": 1.5},
+            "max_node_count_of_chain must be an int or None, not 1.5",
+        ),
     ],
 )
 def test_create_reduction_refuses_a_setting_of_the_wrong_type(
@@ -471,43 +489,43 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
 # limit, the second level would reduce every node that the first level keeps,
 # and no search would read the second level.
 @pytest.mark.parametrize(
-    "graph, settings, message",
+    "settings, message",
     [
-        (_GRAPH, {"reduction_rule": "contraction"}, "not 'contraction'"),
-        (_GRAPH, {"level_count": 0}, "level_count must be 1 or 2, not 0"),
-        (_GRAPH, {"level_count": 3}, "level_count must be 1 or 2, not 3"),
+        ({"reduction_rule": "contraction"}, "not 'contraction'"),
+        ({"level_count": 0}, "level_count must be 1 or 2, not 0"),
+        ({"level_count": 3}, "level_count must be 1 or 2, not 3"),
         (
-            _GRAPH,
+            {"max_node_count_of_chain": 0},
+            "max_node_count_of_chain must be 1 or more, not 0",
+        ),
+        (
             {"level_count": 2, "max_node_count_of_chain": None},
             "max_node_count_of_chain must be an int with level_count=2",
         ),
         (
-            _GRAPH,
             {"routes_to_the_boundary": "sometimes"},
             "must be 'auto', 'stored' or 'searched', not 'sometimes'",
         ),
         (
-            _GRAPH,
             {"routes_to_the_boundary": ["searched", "stored"]},
             "routes_to_the_boundary has 2 values, and level_count is 1",
         ),
         (
-            _GRAPH,
             {
                 "level_count": 2,
                 "routes_to_the_boundary": ["stored", "sometimes"],
             },
             "for each level, not 'sometimes' for the second level",
         ),
-        (_GRAPH, {_LIMIT: -1}, f"{_LIMIT} must be 0 or more, not -1"),
-        (_GRAPH, {_LIMIT: [0, None]}, "has 2 values, and level_count is 1"),
-        (_GRAPH, {"level_count": 2, _LIMIT: [0, -1]}, "second level, not -1"),
+        ({_LIMIT: -1}, f"{_LIMIT} must be 0 or more, not -1"),
+        ({_LIMIT: [0, None]}, "has 2 values, and level_count is 1"),
+        ({"level_count": 2, _LIMIT: [0, -1]}, "second level, not -1"),
     ],
 )
 def test_create_reduction_refuses_a_value_that_a_setting_does_not_accept(
-    graph_class, graph, settings, message
+    graph_class, settings, message
 ):
-    graph = graph_class(graph)
+    graph = graph_class(_GRAPH)
 
     with pytest.raises(ValueError, match=message):
         graph.create_reduction(**settings)
@@ -542,42 +560,20 @@ def test_the_pure_python_graph_warns_that_searched_routes_change_nothing():
     ]
 
 
-# Both builds give the same message. A bool is not a count of nodes.
-@pytest.mark.parametrize("max_node_count_of_chain", [True, 1.5])
-def test_reduce_refuses_a_chain_limit_that_is_not_an_integer(
-    graph_class, max_node_count_of_chain
-):
-    graph = graph_class(_GRAPH)
-
-    with pytest.raises(
-        TypeError,
-        match="max_node_count_of_chain must be an int or None, not"
-        f" {max_node_count_of_chain!r}",
-    ):
-        graph.create_reduction(max_node_count_of_chain=max_node_count_of_chain)
-
-
-def test_reduce_refuses_a_chain_limit_below_one(graph_class):
-    graph = graph_class(_GRAPH)
-
-    with pytest.raises(
-        ValueError, match="max_node_count_of_chain must be 1 or more, not 0"
-    ):
-        graph.create_reduction(max_node_count_of_chain=0)
-
-
 # SCGRAPH_MAX_THREADS limits the threads of the C++ kernels. A wrong value
-# leaves the graph with the reduction that it read before.
+# leaves the graph with the reduction that it read before. On a 4-node clique,
+# `pass_through` keeps every node while `star_mesh` reduces nodes.
 @needs_the_cpp_extension
-def test_reduce_refuses_scgraph_max_threads_below_one(monkeypatch):
-    graph = CppGraph(_GRAPH)
-    graph.create_reduction()
-    reduction = graph._reduction
+def test_create_reduction_refuses_scgraph_max_threads_below_one(monkeypatch):
+    clique = [{v: 1.0 for v in range(4) if v != u} for u in range(4)]
+    graph = CppGraph(clique)
+    graph.create_reduction(reduction_rule="pass_through")
+    assert list(graph.is_reduced) == [False, False, False, False]
     monkeypatch.setenv("SCGRAPH_MAX_THREADS", "0")
 
     with pytest.raises(ValueError, match="SCGRAPH_MAX_THREADS"):
         graph.create_reduction(reduction_rule="star_mesh")
-    assert graph._reduction is reduction
+    assert list(graph.is_reduced) == [False, False, False, False]
 
 
 @pytest.mark.parametrize(
@@ -622,3 +618,219 @@ def test_add_edge_refuses_a_nan_distance(graph_class):
 
     with pytest.raises(ValueError):
         graph.add_edge(0, 2, float("nan"))
+
+
+def test_ch_hierarchy_refuses_settled_limit_above_int32_max(ch_class):
+    with pytest.raises(ValueError, match="settled_limit"):
+        ch_class(_GRAPH, settled_limit=10**30)
+
+
+def test_tnr_hierarchy_refuses_num_transit_nodes_above_int32_max(tnr_class):
+    with pytest.raises(ValueError, match="num_transit_nodes"):
+        tnr_class(_GRAPH, num_transit_nodes=10**30)
+
+
+def test_hierarchy_options_accept_index_integers(ch_class, tnr_class):
+    ch = ch_class(_GRAPH, settled_limit=_NodeId(10))
+    tnr = tnr_class(
+        _GRAPH, settled_limit=_NodeId(10), num_transit_nodes=_NodeId(2)
+    )
+
+    assert ch.get_shortest_path(0, 2)["length"] == 2.0
+    assert tnr.get_shortest_path(0, 2)["length"] == 2.0
+
+
+@pytest.mark.parametrize(
+    "method, kwargs, error_type, match",
+    [
+        (
+            "create_contraction_hierarchy",
+            {"settled_limit": None},
+            TypeError,
+            "settled_limit",
+        ),
+        (
+            "create_tnr_hierarchy",
+            {"num_transit_nodes": None},
+            TypeError,
+            "num_transit_nodes",
+        ),
+        (
+            "create_contraction_hierarchy",
+            {"lazy": 1},
+            TypeError,
+            "lazy",
+        ),
+        (
+            "create_tnr_hierarchy",
+            {"lazy": "yes"},
+            TypeError,
+            "lazy",
+        ),
+    ],
+)
+def test_graph_hierarchy_methods_refuse_wrong_option_types(
+    graph_class, method, kwargs, error_type, match
+):
+    graph = graph_class(_GRAPH)
+
+    with pytest.raises(error_type, match=match):
+        getattr(graph, method)(**kwargs)
+
+
+def test_unknown_algorithm_fn_lists_valid_names(geograph):
+    with pytest.raises(ValueError, match="dijkstra"):
+        geograph.get_shortest_path(
+            origin_node={"latitude": 0, "longitude": 0},
+            destination_node={"latitude": 0, "longitude": 2},
+            algorithm_fn="no_such_algo",
+        )
+
+
+def test_grid_unknown_algorithm_fn_lists_valid_names():
+    grid = GridGraph(x_size=4, y_size=4, blocks=[])
+
+    with pytest.raises(ValueError, match="dijkstra"):
+        grid.get_shortest_path(
+            origin_node=(1, 1),
+            destination_node=(2, 2),
+            algorithm_fn="no_such_algo",
+        )
+
+
+@pytest.mark.parametrize(
+    "point, error_type",
+    [
+        ((0, 0), TypeError),
+        ({"lat": 0, "lon": 0}, ValueError),
+        ({"latitude": "0", "longitude": 0}, ValueError),
+        ({"latitude": float("nan"), "longitude": 0}, ValueError),
+    ],
+)
+def test_get_shortest_path_refuses_bad_origin_node(geograph, point, error_type):
+    with pytest.raises(error_type, match="origin_node"):
+        geograph.get_shortest_path(
+            origin_node=point,
+            destination_node={"latitude": 0, "longitude": 2},
+        )
+
+
+def test_get_shortest_path_accepts_custom_mapping_with_get(geograph):
+    class _Point:
+        def __init__(self, lat, lon):
+            self._data = {"latitude": lat, "longitude": lon}
+
+        def get(self, key):
+            return self._data.get(key)
+
+    result = geograph.get_shortest_path(
+        origin_node=_Point(0, 0), destination_node=_Point(0, 2)
+    )
+    assert result["length"] == pytest.approx(2.0)
+
+
+def test_get_pareto_paths_refuses_bad_origin_node(geograph):
+    geograph.create_metric("cost", weight_per_km=2.0)
+
+    with pytest.raises(TypeError, match="origin_node"):
+        geograph.get_pareto_paths(
+            origin_node=(0, 0),
+            destination_node={"latitude": 0, "longitude": 2},
+            metrics=["length", "cost"],
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs, error_type, match",
+    [
+        ({"weight_per_km": "1"}, TypeError, "weight_per_km"),
+        ({"weight_per_km": True}, TypeError, "weight_per_km"),
+        ({"weight_per_km": -1.0}, ValueError, "weight_per_km"),
+        ({"weighted_sum_of": ["length"]}, TypeError, "weighted_sum_of"),
+        (
+            {"weight_per_km": 1.0, "weight_at_hub": {"port": ["road"]}},
+            TypeError,
+            "weight_at_hub",
+        ),
+    ],
+)
+def test_create_metric_refuses_wrong_weight_and_mapping_arguments(
+    geograph, kwargs, error_type, match
+):
+    with pytest.raises(error_type, match=match):
+        geograph.create_metric("hours", **kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"max_paths": "3"}, "max_paths"),
+        ({"max_paths": True}, "max_paths"),
+        ({"max_search_labels": "10"}, "max_search_labels"),
+        ({"dominance_tolerance": "0.1"}, "dominance_tolerance"),
+        ({"dominance_tolerance": True}, "dominance_tolerance"),
+    ],
+)
+def test_get_pareto_paths_refuses_non_numeric_limits(geograph, kwargs, match):
+    geograph.create_metric("cost", weight_per_km=2.0)
+
+    with pytest.raises(TypeError, match=match):
+        geograph.get_pareto_paths(
+            origin_node={"latitude": 0, "longitude": 0},
+            destination_node={"latitude": 0, "longitude": 2},
+            metrics=["length", "cost"],
+            **kwargs,
+        )
+
+
+def test_get_pareto_paths_accepts_index_integer_limits(geograph):
+    geograph.create_metric("cost", weight_per_km=2.0)
+
+    paths = geograph.get_pareto_paths(
+        origin_node={"latitude": 0, "longitude": 0},
+        destination_node={"latitude": 0, "longitude": 2},
+        metrics=["length", "cost"],
+        max_paths=_NodeId(2),
+        max_search_labels=_NodeId(100),
+    )
+    assert len(paths) >= 1
+
+
+@pytest.mark.parametrize(
+    "args, error_type, match",
+    [
+        (("3", 3, []), TypeError, "x_size"),
+        ((True, 3, []), TypeError, "x_size"),
+        ((3, "3", []), TypeError, "y_size"),
+        ((3, 3, [(5, 5)]), ValueError, "blocks"),
+        ((3, 3, [(5,)]), ValueError, r"\(x, y\)"),
+    ],
+)
+def test_gridgraph_refuses_bad_size_or_out_of_bounds_blocks(
+    args, error_type, match
+):
+    with pytest.raises(error_type, match=match):
+        GridGraph(*args)
+
+
+def test_gridgraph_accepts_index_integer_sizes():
+    grid = GridGraph(x_size=_NodeId(4), y_size=_NodeId(4), blocks=[])
+
+    assert grid.x_size == 4
+    assert grid.y_size == 4
+
+
+def test_ch_hierarchy_refuses_non_numeric_heuristic_return(ch_class):
+    with pytest.raises(TypeError, match="heuristic_fn"):
+        ch_class([{}], heuristic_fn=lambda g, n: None)
+
+
+def test_tnr_hierarchy_refuses_non_numeric_heuristic_return(tnr_class):
+    with pytest.raises(TypeError, match="heuristic_fn"):
+        tnr_class(_GRAPH, heuristic_fn=lambda g, n: "bad")
+
+
+def test_ch_hierarchy_accepts_decimal_heuristic_return(ch_class):
+    ch = ch_class(_GRAPH, heuristic_fn=lambda g, n: Decimal(1))
+
+    assert ch.get_shortest_path(0, 2)["length"] == 2.0

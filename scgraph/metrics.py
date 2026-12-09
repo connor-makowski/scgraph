@@ -36,15 +36,15 @@ names. A "kernel" is a loop over all the edges, in C++ and in pure Python.
 
 THE RULE: RECOMPUTABLE AND RAW METRICS
 
-A metric created by `create_metric` keeps its `MetricRecipe`: the saved
+A metric created by `create_metric` keeps its `MetricDefinition`: the saved
 arguments of the call. After an edit of the network or `reset_cache()`, the
 geograph drops the computed weights of such a metric and computes them again
-lazily from its recipe at the next read or `prepare()`. A metric loaded from a
+lazily from its definition at the next read or `prepare()`. A metric loaded from a
 network file or from OSMnx, or made by `create_elevation_metrics`, has no
-recipe: an edit removes it with a `UserWarning`, along with any `weighted_sum_of`
+definition: an edit removes it with a `UserWarning`, along with any `weighted_sum_of`
 or `edge_weight_fn` metric that depends on it. A metric that is created again
 changes no other metric: a `weighted_sum_of` or `edge_weight_fn` metric that
-reads it keeps its previous weights and drops its recipe.
+reads it keeps its previous weights and drops its definition.
 
 EXAMPLE
 
@@ -63,6 +63,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import compress
 from math import inf, isfinite, nan
+import numbers
 from operator import truediv
 from typing import TYPE_CHECKING
 
@@ -84,10 +85,10 @@ if TYPE_CHECKING:  # Only for an annotation
 
 
 @dataclass(frozen=True)
-class MetricRecipe:
+class MetricDefinition:
     """Saved definition of a metric created by `GeoGraph.create_metric`.
 
-    A geograph keeps this recipe so it can compute the edge weights again after
+    A geograph keeps this definition so it can compute the edge weights again after
     an edit, after `reset_cache()`, or at the first read after
     `create_metric(..., lazy=True)`. Mapping arguments are stored as copies so
     later edits to caller dicts do not change the metric.
@@ -115,7 +116,7 @@ class Metric:
     description: str | None
     # The float64 weight of each edge, by edge id. Never changed in place: the
     # graph of the metric reads this array. None for `length` (whose weights
-    # are the lengths of `graph_object`), and None for a metric with a `recipe`
+    # are the lengths of `graph_object`), and None for a metric with a `definition`
     # whose weights have not been computed yet or were invalidated.
     weights: array | memoryview | None
     # The weight of 1 km of an off-graph leg
@@ -136,7 +137,7 @@ class Metric:
     # Saved arguments of `create_metric` so the weights can be recomputed lazily
     # after an edit, `reset_cache()`, or `create_metric(..., lazy=True)`. None
     # for raw metrics loaded from a file, OSMnx, or `create_elevation_metrics`.
-    recipe: MetricRecipe | None = None
+    definition: MetricDefinition | None = None
     # Metric names actually read from `edge["metric_weights"]` when an
     # `edge_weight_fn` metric was computed. None before its first evaluation on
     # a non-empty graph, or for metrics not defined by `edge_weight_fn`.
@@ -272,18 +273,15 @@ def resolve_weights_per_km(
         weight_per_km_of_edge_mode = dict.fromkeys(
             [*edge_modes, None], weight_per_km
         )
-    if edge_class_ids is None:
-        if isinstance(weight_per_km, dict):
-            for edge_mode, weight in weight_per_km.items():
-                _check_weight_per_km_value(
-                    f"weight_per_km[{edge_mode!r}]", weight
-                )
-        else:
-            _check_weight_per_km_value("weight_per_km", weight_per_km)
-        for class_name, weight in class_weight_per_km.items():
-            _check_weight_per_km_value(
-                f"class_weight_per_km[{class_name!r}]", weight
-            )
+    if isinstance(weight_per_km, dict):
+        for edge_mode, weight in weight_per_km.items():
+            _check_weight_per_km_value(f"weight_per_km[{edge_mode!r}]", weight)
+    else:
+        _check_weight_per_km_value("weight_per_km", weight_per_km)
+    for class_name, weight in class_weight_per_km.items():
+        _check_weight_per_km_value(
+            f"class_weight_per_km[{class_name!r}]", weight
+        )
     count_edges_of_class_id = (
         bytes(edge_class_ids).count
         if edge_class_ids is not None
@@ -328,8 +326,14 @@ def resolve_weights_per_km(
             if edge_mode not in weights_of_hub:
                 continue
             weight = weights_of_hub[edge_mode]
-            # `not >=` also refuses a value that is not a number.
-            if not isinstance(weight, (int, float)) or not weight >= 0:
+            if isinstance(weight, bool) or not isinstance(weight, numbers.Real):
+                raise TypeError(
+                    f"weight_at_hub[{hub_mode!r}][{edge_mode!r}] must be a "
+                    "number of zero or more, added to an edge that enters the "
+                    f"hub or leaves it: got {weight!r}"
+                )
+            # `not >=` also refuses NaN.
+            if not weight >= 0:
                 raise ValueError(
                     f"weight_at_hub[{hub_mode!r}][{edge_mode!r}] must be a "
                     "number of zero or more, added to an edge that enters the "
@@ -487,14 +491,14 @@ def compute_weights_from_function(
 
 
 def _check_weight_per_km_value(label: str, weight: object) -> None:
-    # `not >=` also refuses NaN; bool is rejected so True/False are not weights.
     if weight is None:
         return
-    if (
-        isinstance(weight, bool)
-        or not isinstance(weight, (int, float))
-        or not weight >= 0
-    ):
+    if isinstance(weight, bool) or not isinstance(weight, numbers.Real):
+        raise TypeError(
+            f"{label} must be a number of zero or more, or None: got {weight!r}"
+        )
+    # `not >=` also refuses NaN.
+    if not weight >= 0:
         raise ValueError(
             f"{label} must be a number of zero or more, or None: got {weight!r}"
         )

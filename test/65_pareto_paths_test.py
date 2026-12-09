@@ -31,12 +31,12 @@ ORIGIN = {"latitude": 0, "longitude": 0}  # the point of node 0
 DESTINATION = {"latitude": 1, "longitude": 1}  # the point of node 3
 
 
-# The three states of the example network in the tests below. reduce() with
-# iterations=0 leaves the geograph as it is. The star-triangle rule reduces the
-# nodes 0, 1 and 2, and the pass through reduces the nodes 1 and 2. On a reduced
-# geograph, the paths A, B and C are then three edges from node 0 to node 3,
-# two of them parallel edges: in the row of the reduced origin, or in the row
-# of the kept node 0.
+# The three states of the example network in the tests below. create_reduction()
+# with iterations=0 leaves the geograph as it is. The star-triangle rule reduces
+# the nodes 0, 1 and 2, and the pass through reduces the nodes 1 and 2. On a
+# reduced geograph, the paths A, B and C are then three edges from node 0 to
+# node 3, two of them parallel edges: in the row of the reduced origin, or in
+# the row of the kept node 0.
 REDUCTIONS = pytest.mark.parametrize(
     "iterations, reduction_rule",
     [(0, "star_triangle"), (-1, "star_triangle"), (-1, "pass_through")],

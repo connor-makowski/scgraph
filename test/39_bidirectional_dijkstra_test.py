@@ -104,9 +104,9 @@ def test_bidirectional_dijkstra_on_us_freeway(built_in):
         assert abs(g.get_path_weight(bi_res["path"]) - d_res["length"]) < 1e-5
 
 
-# A search from both ends, and reduce(), read the inverse graph. The tests below
-# change a graph after its inverse graph is built. The changed graph must then
-# answer as a graph built from scratch with the same links.
+# A search from both ends, and create_reduction(), read the inverse graph. The
+# tests below change a graph after its inverse graph is built. The changed graph
+# must then answer as a graph built from scratch with the same links.
 def _build_graph_with_its_inverse(graph_class):
     # The links are one-way: the inverse graph differs from the graph. Each
     # change made by a test below changes a shortest path and keeps every
@@ -154,8 +154,8 @@ def test_reduce_forgets_a_removed_edge(graph_class):
     graph = _build_graph_with_its_inverse(graph_class)
     graph.remove_edge(3, 2)
     rebuilt = graph_class(deepcopy(graph.graph))
-    graph.reduce()
-    rebuilt.reduce()
+    graph.create_reduction()
+    rebuilt.create_reduction()
     assert _search_every_pair(graph, "dijkstra") == _search_every_pair(
         rebuilt, "dijkstra"
     )

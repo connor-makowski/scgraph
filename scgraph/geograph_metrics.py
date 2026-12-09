@@ -12,7 +12,7 @@ from dataclasses import replace
 from scgraph.utils import get_units_per_km
 from scgraph.metrics import (
     Metric,
-    MetricRecipe,
+    MetricDefinition,
     parse_off_graph_weight_per_km,
     compute_weights_from_weighted_sum,
     compute_weights_from_function,
@@ -40,7 +40,7 @@ import warnings
 import re
 from array import array
 from bisect import bisect_right
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from scgraph import Graph
 
 try:
@@ -204,26 +204,26 @@ class GeoGraphMetrics:
     """The metrics of a `GeoGraph`."""
 
     def _get_metric_dependencies(self, record: Metric) -> Iterable[str]:
-        # Metric names that `record` depends on when recomputing from its recipe.
-        if record.recipe is None:
+        # Metric names that `record` depends on when recomputing from its definition.
+        if record.definition is None:
             return ()
-        if record.recipe.weighted_sum_of is not None:
-            return record.recipe.weighted_sum_of
-        if record.recipe.edge_weight_fn is not None:
+        if record.definition.weighted_sum_of is not None:
+            return record.definition.weighted_sum_of
+        if record.definition.edge_weight_fn is not None:
             if record.used_metrics is not None:
                 return record.used_metrics
-            return record.recipe.available_metrics or ()
+            return record.definition.available_metrics or ()
         return ()
 
     def _find_non_recomputable_metric_names(self) -> list[str]:
         # Metrics that cannot be recomputed after a graph edit: raw metrics
-        # without a recipe (loaded from a file, OSMnx, or elevation), plus any
+        # without a definition (loaded from a file, OSMnx, or elevation), plus any
         # `weighted_sum_of` or `edge_weight_fn` metric that transitively
         # depends on one of them.
         non_recomputable = {
             name
             for name, record in self._metrics.items()
-            if record.recipe is None
+            if record.definition is None
         }
         changed = True
         while changed:
@@ -243,17 +243,12 @@ class GeoGraphMetrics:
         # Handle a graph edit in O(1):
         # 1. Drop the reduction and cached edge arrays / elevations, because
         #    edge ids and topology changed.
-        # 2. Remove raw metrics without a recipe (and sums depending on them),
+        # 2. Remove raw metrics without a definition (and sums depending on them),
         #    emitting one UserWarning with their names.
         # 3. Clear computed weights of recomputable metrics, keeping their
-        #    recipes so the next read or `prepare()` computes them lazily.
+        #    definitions so the next read or `prepare()` computes them lazily.
         self._drop_reduction()
-        self._edge_arrays = None
-        self._edge_class_ids = None
-        self._edge_is_bridge_or_tunnel = None
-        self._elevations = None
-        self._edge_arrays_graph = self.graph_object
-        self._edge_arrays_edit_count = self.graph_object._edit_count
+        self._set_edge_arrays(None)
         if not self._metrics:
             return
         removed_names = self._find_non_recomputable_metric_names()
@@ -263,7 +258,6 @@ class GeoGraphMetrics:
         for metric_record in self._metrics.values():
             metric_record.weights = None
             metric_record.min_weight_per_length_unit = None
-            metric_record.graph_object = None
         if removed_names:
             warnings.warn(
                 "An edit of the network removed its metrics "
@@ -279,10 +273,10 @@ class GeoGraphMetrics:
         for metric_record in self._metrics.values():
             metric_record.graph_object = None
 
-    def _compute_weights_for_recipe(
+    def _compute_weights_from_definition(
         self,
         name: str,
-        recipe: MetricRecipe,
+        definition: MetricDefinition,
         computing: frozenset[str] = frozenset(),
     ) -> tuple[array | memoryview, float, frozenset[str] | None]:
         # Compute the edge weights, resolved `off_graph_weight_per_km`, and
@@ -291,22 +285,22 @@ class GeoGraphMetrics:
             self._read_edge_arrays(check_edge_count=True)
         )
         used_metrics: frozenset[str] | None = None
-        if recipe.edge_weight_fn is not None:
+        if definition.edge_weight_fn is not None:
             accessed_metrics: set[str] = set()
             weights = compute_weights_from_function(
-                recipe.edge_weight_fn,
+                definition.edge_weight_fn,
                 self._iter_edge_dicts(
                     self._iter_edges(),
-                    include_metrics=recipe.available_metrics,
+                    include_metrics=definition.available_metrics,
                     computing=computing,
                 ),
                 used_metrics=accessed_metrics,
             )
             if len(weights) > 0:
                 used_metrics = frozenset(accessed_metrics)
-            off_graph_weight_per_km = recipe.off_graph_weight_per_km
-        elif recipe.weighted_sum_of is not None:
-            for summed_name in recipe.weighted_sum_of:
+            off_graph_weight_per_km = definition.off_graph_weight_per_km
+        elif definition.weighted_sum_of is not None:
+            for summed_name in definition.weighted_sum_of:
                 if summed_name != "length" and summed_name in self._metrics:
                     self._ensure_metric_weights(
                         self._metrics[summed_name], computing=computing
@@ -314,13 +308,14 @@ class GeoGraphMetrics:
             length = replace(self._read_metric("length"), weights=lengths)
             weights, summed_off_graph_weight_per_km = (
                 compute_weights_from_weighted_sum(
-                    recipe.weighted_sum_of, {"length": length, **self._metrics}
+                    definition.weighted_sum_of,
+                    {"length": length, **self._metrics},
                 )
             )
             off_graph_weight_per_km = (
                 summed_off_graph_weight_per_km
-                if recipe.off_graph_weight_per_km is None
-                else recipe.off_graph_weight_per_km
+                if definition.off_graph_weight_per_km is None
+                else definition.off_graph_weight_per_km
             )
         else:
             edge_class_ids = self._read_edge_class_ids()
@@ -334,10 +329,10 @@ class GeoGraphMetrics:
                 )
             class_weights_per_km, hub_weights, off_graph_weight_per_km = (
                 resolve_weights_per_km(
-                    recipe.weight_per_km,
-                    recipe.class_weight_per_km,
-                    recipe.weight_at_hub,
-                    recipe.off_graph_weight_per_km,
+                    definition.weight_per_km,
+                    definition.class_weight_per_km,
+                    definition.weight_at_hub,
+                    definition.off_graph_weight_per_km,
                     self.class_table,
                     self.node_mode_table,
                     edge_class_ids,
@@ -352,14 +347,14 @@ class GeoGraphMetrics:
                 class_weights_per_km,
                 hub_weights,
             )
-        if recipe.edge_weights:
+        if definition.edge_weights:
             weights = copy_with_edge_weights(
                 weights,
-                recipe.edge_weights,
+                definition.edge_weights,
                 node_first_edge_ids,
                 edge_destination_node_ids,
             )
-        if recipe.edge_weight_fn is not None or recipe.edge_weights:
+        if definition.edge_weight_fn is not None or definition.edge_weights:
             # The kernel of weights per km checks its weights. A sum of checked
             # weights with positive coefficients needs no check.
             check_weights(
@@ -376,14 +371,17 @@ class GeoGraphMetrics:
         metric_record: Metric,
         computing: frozenset[str] = frozenset(),
     ) -> None:
-        # Ensure `metric_record.weights` is computed from its recipe when missing.
-        if metric_record.weights is not None or metric_record.recipe is None:
+        # Ensure `metric_record.weights` is computed from its definition when missing.
+        if (
+            metric_record.weights is not None
+            or metric_record.definition is None
+        ):
             return
         next_computing = computing | {metric_record.name}
         weights, off_graph_weight_per_km, used_metrics = (
-            self._compute_weights_for_recipe(
+            self._compute_weights_from_definition(
                 metric_record.name,
-                metric_record.recipe,
+                metric_record.definition,
                 computing=next_computing,
             )
         )
@@ -506,8 +504,9 @@ class GeoGraphMetrics:
 
         - Create a metric: one weight for each edge, under a name. `get_shortest_path(metric=name)` then finds the route with the smallest total of these weights
         - Every optional argument is None by default. A call gives exactly one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`. A weight is a number of zero or more. None in place of a weight closes its edges: no route by this metric takes them. An edge mode is the kind of transport of an edge: `road`, `rail`, `sea` or `air`
-        - By default (`lazy=False`), the weights are computed at the call. With `lazy=True`, argument types, metric names, class/mode keys, and `off_graph_weight_per_km` are checked at the call; edge-dependent checks and weight computation run at `prepare()` or the next read. A metric of the same name is replaced, and no other metric changes
-        - The geograph keeps the definition of the metric across edits and `reset_cache()`. After an edit, the weights are cleared in O(1) and computed again lazily at `prepare()` or the next read. If an edge named in `edge_weights` was removed, recomputation raises `ValueError`. A metric that reads another metric (`weighted_sum_of` or `edge_weight_fn`) keeps its previous weights and detaches its definition if that metric is replaced or removed, and is removed on edit if it depends on a raw metric without a definition
+        - By default (`lazy=False`), the call computes the weights at once. With `lazy=True`, the call checks argument types, metric names, class and mode keys, and `off_graph_weight_per_km`, and defers edge checks and weight computation until `prepare()` or the next read. A metric of the same name is replaced, and no other metric changes
+        - The geograph keeps the definition of the metric across edits and `reset_cache()`. After an edit, the geograph drops the weights in O(1) and computes them again lazily at `prepare()` or the next read. If an edge named in `edge_weights` was removed, recomputation raises `ValueError`.
+        - A metric made with `weighted_sum_of` or `edge_weight_fn` keeps its previous weights and drops its definition when a metric that it reads is replaced or removed. An edit removes it if it depends on a raw metric without a definition
         - On a reduced geograph, the next query or `prepare()` builds the reduction again for the new metric, unless it is a weighted sum of metrics (see `create_reduction`)
         - Example: `geograph.create_metric("hours", weight_per_km={"road": 1 / 60, "rail": 1 / 40}, off_graph_weight_per_km=1 / 30, class_weight_per_km={"motorway": 1 / 90}, weight_at_hub={"rail_terminal": {"rail": 4}}, units="h")`
 
@@ -531,10 +530,11 @@ class GeoGraphMetrics:
         - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
         - `units`: The units of the weights, as free text
         - `description`: Where the weights come from, as free text; the text of this call when None
-        - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. If `False`, compute them now.
+        - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.
 
         Raises:
 
+        - `TypeError`: `lazy` is not a bool, or `edge_weight_fn` is not callable
         - `ValueError`: An argument breaks a rule above. The message names the argument, or the two nodes of the first edge with a weight below zero or not a number
         """
         self._sync_graph_edits()
@@ -550,6 +550,21 @@ class GeoGraphMetrics:
         self._check_edge_weight_fn_arguments(
             edge_weight_fn, off_graph_weight_per_km
         )
+        for arg_name, arg_value in (
+            ("class_weight_per_km", class_weight_per_km),
+            ("weight_at_hub", weight_at_hub),
+            ("weighted_sum_of", weighted_sum_of),
+            ("edge_weights", edge_weights),
+        ):
+            if arg_value is not None and not isinstance(arg_value, Mapping):
+                raise TypeError(f"{arg_name} must be a dict, not {arg_value!r}")
+        if weight_at_hub is not None:
+            for hub, modes in weight_at_hub.items():
+                if not isinstance(modes, Mapping):
+                    raise TypeError(
+                        f"weight_at_hub[{hub!r}] must be a dict, "
+                        f"not {modes!r}"
+                    )
         description = description or build_default_description(
             weight_per_km=weight_per_km,
             class_weight_per_km=class_weight_per_km,
@@ -570,7 +585,7 @@ class GeoGraphMetrics:
         available_metrics = (
             tuple(self._metrics) if edge_weight_fn is not None else None
         )
-        recipe = MetricRecipe(
+        definition = MetricDefinition(
             weight_per_km=(
                 dict(weight_per_km)
                 if isinstance(weight_per_km, dict)
@@ -599,32 +614,32 @@ class GeoGraphMetrics:
         used_metrics: frozenset[str] | None = None
         if lazy and not replaces_self_in_sum and not replaces_self_with_fn:
             resolved_off_graph_weight_per_km = (
-                self._validate_lazy_metric_recipe(name, recipe)
+                self._validate_lazy_metric_definition(name, definition)
             )
             weights = None
         else:
             weights, resolved_off_graph_weight_per_km, used_metrics = (
-                self._compute_weights_for_recipe(name, recipe)
+                self._compute_weights_from_definition(name, definition)
             )
         # Replacing a metric with a definition that reads its own prior weights
         # detaches the new metric, because the prior version no longer exists.
         if replaces_self_in_sum or (
             used_metrics is not None and name in used_metrics
         ):
-            stored_recipe = None
+            stored_definition = None
             plain_sum_of = None
         else:
             if (
-                recipe.available_metrics is not None
-                and name in recipe.available_metrics
+                definition.available_metrics is not None
+                and name in definition.available_metrics
             ):
-                recipe = replace(
-                    recipe,
+                definition = replace(
+                    definition,
                     available_metrics=tuple(
-                        m for m in recipe.available_metrics if m != name
+                        m for m in definition.available_metrics if m != name
                     ),
                 )
-            stored_recipe = recipe
+            stored_definition = definition
             plain_sum_of = (
                 None
                 if weighted_sum_of is None or edge_weights
@@ -641,18 +656,20 @@ class GeoGraphMetrics:
             weights,
             resolved_off_graph_weight_per_km,
             plain_sum_of=plain_sum_of,
-            recipe=stored_recipe,
-            used_metrics=used_metrics if stored_recipe is not None else None,
+            definition=stored_definition,
+            used_metrics=(
+                used_metrics if stored_definition is not None else None
+            ),
         )
 
-    def _validate_lazy_metric_recipe(
-        self, name: str, recipe: MetricRecipe
+    def _validate_lazy_metric_definition(
+        self, name: str, definition: MetricDefinition
     ) -> float:
-        # Validate recipe arguments and resolve `off_graph_weight_per_km`
+        # Validate definition arguments and resolve `off_graph_weight_per_km`
         # without reading edge arrays, so `create_metric(..., lazy=True)` fails
         # fast on invalid settings and keeps `metric_table` accurate.
-        if recipe.edge_weights is not None:
-            for edge, weight in recipe.edge_weights.items():
+        if definition.edge_weights is not None:
+            for edge, weight in definition.edge_weights.items():
                 if not (isinstance(edge, tuple) and len(edge) == 2):
                     raise ValueError(
                         "edge_weights keys must be (origin_id, destination_id) "
@@ -665,30 +682,30 @@ class GeoGraphMetrics:
                             f"edge_weights weight for {edge!r} must be zero "
                             f"or more: got {weight!r}"
                         )
-        if recipe.weighted_sum_of is not None:
+        if definition.weighted_sum_of is not None:
             summed_off_graph = resolve_weighted_sum_off_graph_weight(
-                recipe.weighted_sum_of,
+                definition.weighted_sum_of,
                 {"length": self._read_metric("length"), **self._metrics},
             )
             off_graph = (
                 summed_off_graph
-                if recipe.off_graph_weight_per_km is None
-                else recipe.off_graph_weight_per_km
+                if definition.off_graph_weight_per_km is None
+                else definition.off_graph_weight_per_km
             )
             return parse_off_graph_weight_per_km(name, off_graph)
-        if recipe.weight_per_km is not None:
+        if definition.weight_per_km is not None:
             _, _, off_graph = resolve_weights_per_km(
-                recipe.weight_per_km,
-                recipe.class_weight_per_km,
-                recipe.weight_at_hub,
-                recipe.off_graph_weight_per_km,
+                definition.weight_per_km,
+                definition.class_weight_per_km,
+                definition.weight_at_hub,
+                definition.off_graph_weight_per_km,
                 self.class_table,
                 self.node_mode_table,
                 edge_class_ids=None,
             )
             return parse_off_graph_weight_per_km(name, off_graph)
         return parse_off_graph_weight_per_km(
-            name, recipe.off_graph_weight_per_km
+            name, definition.off_graph_weight_per_km
         )
 
     def _check_metric_name(self, name: str) -> None:
@@ -782,44 +799,19 @@ class GeoGraphMetrics:
 
     def _detach_dependent_metrics(self, name: str) -> None:
         # A metric that reads `name` (via `weighted_sum_of` or `edge_weight_fn`)
-        # keeps its prior weights when `name` is replaced or removed. Materialize
-        # any lazy dependent first, then drop its `plain_sum_of` and `recipe`.
+        # keeps its prior weights when `name` is replaced or removed. Compute
+        # any lazy dependent first, then drop its `plain_sum_of` and `definition`.
         for metric_record in self._metrics.values():
             if metric_record.name == name:
                 continue
-            summed = (
-                metric_record.recipe.weighted_sum_of
-                if metric_record.recipe is not None
-                else metric_record.plain_sum_of
-            )
-            if summed and name in summed:
-                if metric_record.weights is None:
-                    self._ensure_metric_weights(metric_record)
-                metric_record.plain_sum_of = None
-                metric_record.recipe = None
+            if name not in self._get_metric_dependencies(metric_record):
                 continue
-            if (
-                metric_record.recipe is not None
-                and metric_record.recipe.edge_weight_fn is not None
-            ):
-                if (
-                    metric_record.used_metrics is None
-                    and metric_record.recipe.available_metrics
-                    and name in metric_record.recipe.available_metrics
-                ):
-                    self._ensure_metric_weights(metric_record)
-                if (
-                    metric_record.used_metrics is None
-                    and metric_record.recipe.available_metrics
-                    and name in metric_record.recipe.available_metrics
-                ) or (
-                    metric_record.used_metrics is not None
-                    and name in metric_record.used_metrics
-                ):
-                    if metric_record.weights is None:
-                        self._ensure_metric_weights(metric_record)
-                    metric_record.recipe = None
-                    metric_record.used_metrics = None
+            if metric_record.weights is None:
+                self._ensure_metric_weights(metric_record)
+            if name in self._get_metric_dependencies(metric_record):
+                metric_record.plain_sum_of = None
+                metric_record.definition = None
+                metric_record.used_metrics = None
 
     def create_elevation_metrics(
         self,

@@ -51,7 +51,7 @@ def test_chain_ids(graph_class):
     assert g.reduced_node_chain_ids is None
     assert g.is_same_chain(1, 2) is False
 
-    g.reduce(reduction_rule="pass_through")
+    g.create_reduction(reduction_rule="pass_through")
 
     assert g.reduced_node_chain_ids is not None
     chain_ids = g.reduced_node_chain_ids
