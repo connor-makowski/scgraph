@@ -15,8 +15,15 @@ from scgraph.graph_utils import (
 from scgraph.helpers.geojson import parse_geojson, simplify_geojson
 from scgraph.helpers.polylines import build_graph_from_polylines
 from scgraph.helpers.hilbert import get_hilbert_order
-from scgraph.helpers.osm import MAX_KM_BETWEEN_NODES, resolve_classes
-from scgraph.helpers.osm_access import resolve_vehicle_limits
+from scgraph.helpers.osm import (
+    MAX_KM_BETWEEN_NODES,
+    resolve_classes,
+    warn_of_closed_classes,
+)
+from scgraph.helpers.osm_traveler_rules import (
+    check_traveler,
+    resolve_vehicle_limits,
+)
 from scgraph.edge_classes import CLASS_TABLE
 from scgraph.metrics import Metric, check_weights
 from scgraph.coordinates import (
@@ -591,7 +598,7 @@ class GeoGraphIO:
         - A route makes no turn that a turn restriction of the file forbids to the traveler (`load_turn_restrictions`)
         - Some junctions then have more than one node, with the same point and the same external id. `scgraph/turn_restrictions.py` explains these nodes
         - Conditional turn restrictions and a turn restriction on a ferry are not read
-        - The load builds its graph with `scgraph.helpers.osm` and `scgraph.network_assembly`, as the OpenStreetMap pipelines do, on one node mode: it reads and cuts the ways, builds the graph, keeps the strongly connected components (`min_component_nodes`) and orders the nodes. It neither contracts chains nor simplifies shapes
+        - The load builds its graph with `scgraph.helpers.osm` and `scgraph.network_assembly`, as the OpenStreetMap pipelines do, on one node mode. The pipelines of the released networks read no access tag on a road: they keep every main road: it reads and cuts the ways, builds the graph, keeps the strongly connected components (`min_component_nodes`) and orders the nodes. It neither contracts chains nor simplifies shapes
         - Memory: about 24 bytes for each node of the kept ways, and at most 64 MiB to read the file, whatever its size (`scgraph.helpers.osm_id_filter`)
 
         Required Arguments:
@@ -621,7 +628,6 @@ class GeoGraphIO:
             - Note: When `select` gives a direction alone for every way, the geograph has no classes. `select` gives a class to every way that it keeps, or to none
             - Example: `lambda tags: 0 if tags.get("waterway") in ("river", "canal") else None`, with `tag_keys=("waterway",)`, for rivers and canals, both ways
             - Note: Called for each way in two passes over the file: it must give the same answer each time
-            - Note: With `select`, the traveler chooses only the turn restrictions that are read
         - `tag_keys`
             - Type: tuple[str, ...]
             - What: With `select`: a way reaches `select` only if it has one of these tag keys at least. osmium leaves out the other ways before Python sees them, which is faster. With an empty tuple, every way reaches `select`
@@ -658,12 +664,14 @@ class GeoGraphIO:
             - Note: The turn restrictions are read in one more pass over the file
         - `traveler`
             - Type: str
-            - What: Who follows the routes of the network: `"car"`, `"truck"`, `"bike"` or `"walker"`. The load reads the tags of each way for this traveler, as `scgraph.helpers.osm_access` explains
-                - Access: a tag such as `access=private`, `hgv=no` or `bicycle=no` closes a way. A bike takes a footway only where a tag such as `bicycle=yes` opens it
+            - What: Who follows the routes of the network: `"car"`, `"truck"`, `"bike"` or `"walker"`. The load reads the tags of each way for this traveler. The docstring of `scgraph.helpers.osm_traveler_rules` gives each rule with its tags
+                - Access: a tag such as `access=private`, `hgv=no` or `bicycle=no` closes a way. The most exact tag decides: `access=private` with `foot=yes` is open to a walker. A way for local traffic (`destination`) stays open. A bike takes a footway only where a tag such as `bicycle=yes` opens it, and a car takes no footway, cycleway or path without such a tag
                 - Directions: a car, a truck and a bike follow the one-way streets. A bike goes both ways where `oneway:bicycle=no`. A walker goes both ways on every way
                 - Turn restrictions: a car, a truck and a bike follow their own. A walker follows none
             - Default: `"car"`
             - Note: The traveler has no effect on railway lines
+            - Note: With `select`, the caller decides the open ways and their directions, and the traveler chooses the turn restrictions only
+            - Note: When `classes` names a class that is closed to the traveler without a tag, such as `cycleway` for a car, the load warns: the named list of a bike needs `traveler="bike"`
         - `vehicle_height_meters`
             - Type: float | None
             - What: The height of the vehicle, in meters. A way with a lower `maxheight` is left out. `maxheight=13'9"` is read as 4.19 m
@@ -701,9 +709,7 @@ class GeoGraphIO:
             raise ValueError(
                 "tag_keys is read with select only: remove tag_keys, or give select"
             )
-        vehicle_height_meters, vehicle_weight_tonnes = resolve_vehicle_limits(
-            traveler, vehicle_height_meters, vehicle_weight_tonnes
-        )
+        check_traveler(traveler)
         if select is not None and (
             vehicle_height_meters is not None
             or vehicle_weight_tonnes is not None
@@ -711,12 +717,17 @@ class GeoGraphIO:
             raise ValueError(
                 "The vehicle limits are read with classes, not with select"
             )
+        vehicle_height_meters, vehicle_weight_tonnes = resolve_vehicle_limits(
+            traveler, vehicle_height_meters, vehicle_weight_tonnes
+        )
         if select is None:
             # A wrong name is refused now, and not at the first use of a lazy load.
             # The names are read once, here, so `classes` may be an iterator.
             class_names, edge_mode = resolve_classes(classes, traveler)
             if classes is not None:
                 classes = class_names
+                if edge_mode == "road":
+                    warn_of_closed_classes(class_names, traveler)
         check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             return LazyGeoGraph(

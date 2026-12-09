@@ -1,17 +1,18 @@
-"""Decide which ways of an OpenStreetMap file a traveler may use, and in which
-directions, for `GeoGraph.load_from_osm`.
+"""The rules of a traveler on the ways of an OpenStreetMap file, for
+`GeoGraph.load_from_osm`: which ways the traveler may use, in which directions,
+and which turn restrictions the traveler follows.
 
 WHAT IT ANSWERS
 
 A **traveler** is `car`, `truck`, `bike` or `walker`. A way of OpenStreetMap is
 a line of a road or of a path, with tags. The class of a way is its `highway`
 value, or its `route` value for a ferry. `scgraph.helpers.osm` keeps the ways of
-some classes, and asks this module three questions about each of them:
+some classes, and calls three functions of this module:
 
-- `is_closed_to`: may the traveler use the way?
-- `get_way_direction`: in which directions may the traveler follow the way?
-- `get_turn_restriction_kind`: which turn restriction of a relation holds for
-  the traveler?
+- `is_closed_to` says whether a way is closed to the traveler (rules 1 and 3).
+- `get_way_direction` gives the directions of a way for the traveler (rule 2).
+- `get_turn_restriction_kind` says what a relation forbids to the traveler
+  (rule 4).
 
 THE ACCESS KEYS
 
@@ -27,14 +28,16 @@ the access keys of each traveler, from the most exact to the most general:
 
 RULE 1: A CLOSED WAY
 
-The first access key that the way has decides. The way is closed when the value
-is one of `CLOSING_VALUES`, such as `no` or `private`. Another value keeps the
-way open, such as `destination` or `delivery`. A trip may start or end on such a
-way, and the load does not know the trip.
+The first access key that the way has decides. These values close the way:
+`no`, `private`, `agricultural`, `forestry`, `military` and `use_sidepath`
+(`CLOSING_VALUES`). A value with several parts, such as `agricultural;forestry`,
+closes the way when each part does. Any other value keeps the way open: `yes`,
+`designated`, `destination`, `delivery`, `customers`. A trip may start or end on
+a way for local traffic, and the load cannot tell such a trip from another.
 
 When the way has none of the access keys, it is open, unless its class is in
-`CLASSES_CLOSED_WITHOUT_A_TAG`. For example, a footway is closed to a bike
-without a tag. A footway with `bicycle=yes` is open to a bike.
+`CLASSES_CLOSED_WITHOUT_AN_ACCESS_KEY`. For example, a footway without an access
+key is closed to a bike. A footway with `bicycle=yes` is open to a bike.
 
 Examples:
 
@@ -47,10 +50,9 @@ Examples:
 RULE 2: THE DIRECTIONS
 
 A car and a truck follow the tag `oneway`. A motorway and a roundabout are one
-way without this tag. A bike follows the same rule, except on a way with
-`oneway:bicycle=no`, or with a `cycleway` value that starts with `opposite`. A
-bike follows these ways in both directions. A walker follows every way in both
-directions.
+way without this tag. A bike follows the same rule, with one exception: a bike
+goes both ways on a way with `oneway:bicycle=no`, or with a `cycleway` value
+that starts with `opposite`. A walker goes both ways on every way.
 
 Examples: a street with `oneway=yes` is one way for a car and for a bike, and
 two-way for a walker. A street with `oneway=yes, oneway:bicycle=no` is two-way
@@ -59,17 +61,18 @@ for a bike.
 RULE 3: THE LIMITS OF A VEHICLE
 
 A load may give the height of the vehicle in meters, and its weight in tonnes.
-They hold for a car and a truck. A way is closed when a tag of `HEIGHT_KEYS`
-holds a lower height, or a tag of `WEIGHT_KEYS` a lower weight. A value is read
-in these forms:
+They hold for a car and a truck. A way is closed when a tag of
+`HEIGHT_LIMIT_KEYS` holds a height lower than the vehicle, or a tag of
+`WEIGHT_LIMIT_KEYS` a lower weight. A way with the height or the weight of the
+vehicle stays open. A value is read in these forms:
 
-| Value | Unit | Example |
-|---|---|---|
-| A number, or a number and `m` | meters | `3.8`, `3.8 m` |
-| Feet and inches | 0.3048 m each foot, 0.0254 m each inch | `13'9"` is 4.19 m |
-| A number, or a number and `t` | tonnes | `7.5`, `7.5 t` |
-| A number and `st` | short tons, 0.90718474 t each | `2.5 st` is 2.27 t |
-| A number and `lbs` | pounds, 0.00045359237 t each | `5000 lbs` is 2.27 t |
+| Limit | Value | Unit | Example |
+|---|---|---|---|
+| Height | A number, or a number and `m` | meters | `3.8`, `3.8 m` |
+| Height | Feet and inches | 0.3048 m per foot, 0.0254 m per inch | `13'9"` is 4.19 m |
+| Weight | A number, or a number and `t` | tonnes | `7.5`, `7.5 t` |
+| Weight | A number and `st` | short tons, 0.90718474 t each | `2.5 st` is 2.27 t |
+| Weight | A number and `lbs` | pounds, 0.00045359237 t each | `5000 lbs` is 2.27 t |
 
 Another value, such as `default` or `none`, gives no limit. Example:
 `maxheight=13'9"` closes the way to a vehicle 4.2 m high, and keeps it open to a
@@ -78,10 +81,12 @@ vehicle 4 m high.
 RULE 4: THE TURN RESTRICTIONS
 
 A turn restriction is a relation of the file (docstring of
-`scgraph.helpers.osm`). Its kind is the value of its tag `restriction:<key>`,
-for the first key of `TURN_RESTRICTION_KEYS` that the relation has, and else of
-its tag `restriction`. A relation does not hold for the traveler when its tag
-`except` names one of these keys. A walker follows no turn restriction.
+`scgraph.helpers.osm`). Its **kind** says what it forbids, such as
+`no_left_turn`. `TURN_RESTRICTION_KEYS` gives the keys that name a traveler in a
+relation. The kind for the traveler is the value of the tag `restriction:<key>`,
+for the first of these keys that the relation has. Without such a tag, it is the
+value of the tag `restriction`. A relation does not hold for the traveler when
+its tag `except` names one of these keys. A walker follows no turn restriction.
 
 Examples: for a truck, `restriction:hgv=no_left_turn` forbids the left turn. For
 a bike, a relation with `except=bicycle` forbids nothing.
@@ -108,9 +113,12 @@ CLOSING_VALUES = frozenset(
     ("no", "private", "agricultural", "forestry", "military", "use_sidepath")
 )
 # The classes closed to a traveler when the way has none of its access keys
-CLASSES_CLOSED_WITHOUT_A_TAG = {
-    "car": frozenset(("cycleway", "footway", "pedestrian", "path", "steps")),
-    "truck": frozenset(("cycleway", "footway", "pedestrian", "path", "steps")),
+_NOT_FOR_MOTOR_VEHICLES = frozenset(
+    ("cycleway", "footway", "pedestrian", "path", "steps")
+)
+CLASSES_CLOSED_WITHOUT_AN_ACCESS_KEY = {
+    "car": _NOT_FOR_MOTOR_VEHICLES,
+    "truck": _NOT_FOR_MOTOR_VEHICLES,
     "bike": frozenset(
         (
             "motorway",
@@ -125,19 +133,32 @@ CLASSES_CLOSED_WITHOUT_A_TAG = {
         ("motorway", "motorway_link", "cycleway", "shuttle_train")
     ),
 }
-# The tag keys of the limits of each traveler. A bike and a walker have none.
-HEIGHT_KEYS = {"car": ("maxheight",), "truck": ("maxheight",)}
-_WEIGHT_KEYS_OF_A_CAR = ("maxweight", "maxweightrating")
-WEIGHT_KEYS = {
-    "car": _WEIGHT_KEYS_OF_A_CAR,
-    "truck": _WEIGHT_KEYS_OF_A_CAR + ("maxweight:hgv", "maxweightrating:hgv"),
+# The tag keys of the limits that each traveler reads. A bike and a walker read
+# none.
+HEIGHT_LIMIT_KEYS = {
+    "car": ("maxheight",),
+    "truck": ("maxheight",),
+    "bike": (),
+    "walker": (),
 }
-# The keys that name the traveler in a turn restriction: its access keys without
-# `access`, which names no vehicle. A walker follows no turn restriction.
+_WEIGHT_LIMIT_KEYS_OF_A_CAR = ("maxweight", "maxweightrating")
+WEIGHT_LIMIT_KEYS = {
+    "car": _WEIGHT_LIMIT_KEYS_OF_A_CAR,
+    "truck": (
+        *_WEIGHT_LIMIT_KEYS_OF_A_CAR,
+        "maxweight:hgv",
+        "maxweightrating:hgv",
+    ),
+    "bike": (),
+    "walker": (),
+}
+# The keys that name each traveler in a turn restriction: its access keys
+# without `access`, which names no traveler. A walker follows no turn
+# restriction.
 TURN_RESTRICTION_KEYS = {
-    "car": ACCESS_KEYS["car"][:-1],
-    "truck": ACCESS_KEYS["truck"][:-1],
-    "bike": ACCESS_KEYS["bike"][:-1],
+    "car": ("motorcar", "motor_vehicle", "vehicle"),
+    "truck": ("hgv", "motor_vehicle", "vehicle"),
+    "bike": ("bicycle", "vehicle"),
     "walker": (),
 }
 
@@ -148,13 +169,21 @@ _METERS_IN_UNIT = {"": 1, "m": 1}
 _TONNES_IN_UNIT = {"": 1, "t": 1, "st": 0.90718474, "lbs": 0.00045359237}
 
 
+def check_traveler(traveler: str) -> None:
+    """Raise a ValueError when the traveler is not one of `TRAVELERS`."""
+    if traveler not in ACCESS_KEYS:
+        raise ValueError(
+            f"traveler is one of {', '.join(TRAVELERS)}: got {traveler!r}"
+        )
+
+
 def resolve_vehicle_limits(
     traveler: str,
     vehicle_height_meters: float | None,
     vehicle_weight_tonnes: float | None,
 ) -> tuple[float | None, float | None]:
-    """Return the height and the weight of the vehicle that hold for the
-    traveler.
+    """Return the height and the weight of the vehicle that the load reads for
+    the traveler.
 
     A bike and a walker read no limit. The function warns when a limit is given
     for them, and returns None in its place.
@@ -165,17 +194,12 @@ def resolve_vehicle_limits(
         vehicle_weight_tonnes: The weight of the vehicle, in tonnes, or None.
 
     Returns:
-        The height and the weight as floats, or None for a limit that does not
-        hold.
+        The height and the weight as floats. None stands for a limit that the
+        load does not read.
 
     Raises:
-        ValueError: The traveler is not one of `TRAVELERS`, or a limit is not a
-            number above 0.
+        ValueError: A limit is not a number above 0.
     """
-    if traveler not in ACCESS_KEYS:
-        raise ValueError(
-            f"traveler is one of {', '.join(TRAVELERS)}: got {traveler!r}"
-        )
     limits = {
         "vehicle_height_meters": vehicle_height_meters,
         "vehicle_weight_tonnes": vehicle_weight_tonnes,
@@ -184,21 +208,18 @@ def resolve_vehicle_limits(
         is_number = isinstance(value, Real) and not isinstance(value, bool)
         if value is not None and not (is_number and value > 0):
             raise ValueError(f"{name} is a number above 0: got {value!r}")
-    if traveler not in HEIGHT_KEYS:
-        if (
-            vehicle_height_meters is not None
-            or vehicle_weight_tonnes is not None
-        ):
+    if not HEIGHT_LIMIT_KEYS[traveler]:
+        if any(value is not None for value in limits.values()):
             warnings.warn(
-                "vehicle_height_meters and vehicle_weight_tonnes have no "
-                f"effect for a {traveler}: the load reads no limit for a "
-                f"{traveler}",
+                f"The load reads no height and no weight limit for a {traveler}: "
+                "vehicle_height_meters and vehicle_weight_tonnes have no effect",
                 stacklevel=3,
             )
         return None, None
-    return tuple(
+    height, weight = (
         None if value is None else float(value) for value in limits.values()
     )
+    return height, weight
 
 
 def is_closed_to(
@@ -221,18 +242,34 @@ def is_closed_to(
         vehicle_weight_tonnes: The weight of the vehicle, in tonnes, or None to
             read no weight limit.
     """
-    access = next(
-        (tags[key] for key in ACCESS_KEYS[traveler] if key in tags), None
-    )
-    if access is None:
-        if class_name in CLASSES_CLOSED_WITHOUT_A_TAG[traveler]:
+    for key in ACCESS_KEYS[traveler]:
+        access = tags.get(key)
+        if access is not None:
+            # Mappers write `agricultural;forestry` for two kinds of traffic
+            if access in CLOSING_VALUES or all(
+                part.strip() in CLOSING_VALUES for part in access.split(";")
+            ):
+                return True
+            break
+    else:
+        if class_name in CLASSES_CLOSED_WITHOUT_AN_ACCESS_KEY[traveler]:
             return True
-    elif access in CLOSING_VALUES:
-        return True
-    return _is_below_the_vehicle(
-        tags, HEIGHT_KEYS.get(traveler, ()), _read_meters, vehicle_height_meters
-    ) or _is_below_the_vehicle(
-        tags, WEIGHT_KEYS.get(traveler, ()), _read_tonnes, vehicle_weight_tonnes
+    return (
+        vehicle_height_meters is not None
+        and _has_limit_below(
+            tags,
+            HEIGHT_LIMIT_KEYS[traveler],
+            _read_meters,
+            vehicle_height_meters,
+        )
+    ) or (
+        vehicle_weight_tonnes is not None
+        and _has_limit_below(
+            tags,
+            WEIGHT_LIMIT_KEYS[traveler],
+            _read_tonnes,
+            vehicle_weight_tonnes,
+        )
     )
 
 
@@ -254,10 +291,11 @@ def get_way_direction(tags: "osmium.osm.TagList", traveler: str = "car") -> int:
         or tags.get("cycleway", "").startswith("opposite")
     ):
         return 0
-    if tags.get("oneway") in _ONE_WAY:
-        return _ONE_WAY[tags["oneway"]]
+    oneway = tags.get("oneway")
+    if oneway in _ONE_WAY:
+        return _ONE_WAY[oneway]
     # One way without a tag in OSM: motorways and roundabouts
-    if tags.get("oneway") is None and (
+    if oneway is None and (
         tags.get("highway") == "motorway"
         or tags.get("junction") in ("roundabout", "circular")
     ):
@@ -280,21 +318,20 @@ def get_turn_restriction_kind(
     if not keys or excepted.intersection(keys):
         return None
     for key in keys:
-        if tags.get(f"restriction:{key}") is not None:
-            return tags.get(f"restriction:{key}")
+        kind = tags.get(f"restriction:{key}")
+        if kind is not None:
+            return kind
     return tags.get("restriction")
 
 
-def _is_below_the_vehicle(tags, keys, read_value, vehicle_value):
-    """Return True when one of the tag keys holds a value below the value of the
-    vehicle."""
-    if vehicle_value is None:
-        return False
-    way_values = (read_value(tags.get(key)) for key in keys)
-    return any(
-        way_value is not None and way_value < vehicle_value
-        for way_value in way_values
-    )
+def _has_limit_below(tags, limit_keys, read_limit, vehicle_value):
+    """Return True when one of the limit keys of the way holds a limit below the
+    value of the vehicle."""
+    for key in limit_keys:
+        limit = read_limit(tags.get(key))
+        if limit is not None and limit < vehicle_value:
+            return True
+    return False
 
 
 def _read_number(value, factor_of_unit):

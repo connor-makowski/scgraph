@@ -64,7 +64,10 @@ SOURCES AND LIMITS
 
 from scgraph.geograph import GeoGraph
 from scgraph.helpers.osm import resolve_classes
-from scgraph.helpers.osm_access import resolve_vehicle_limits
+from scgraph.helpers.osm_traveler_rules import (
+    check_traveler,
+    resolve_vehicle_limits,
+)
 from scgraph.pipelines.steps import step1_osm_sources
 
 PIPELINE_VERSION = 2
@@ -123,6 +126,7 @@ def resolve_options(options: dict) -> dict:
         if not isinstance(options.get(name, True), bool):
             raise ValueError(f"{name} is true or false: got {options[name]!r}")
     traveler = options.get("traveler", "car")
+    check_traveler(traveler)
     height, weight = resolve_vehicle_limits(
         traveler,
         options.get("vehicle_height_meters"),

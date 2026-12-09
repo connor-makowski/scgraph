@@ -32,7 +32,7 @@ A select function may return the direction with the class of the way (docstring 
 The module holds the select functions of the main roads, of the vehicle ferries and
 of the railway lines, for the pipelines. `build_selects_for_classes` builds the select
 functions of `load_from_osm(classes=...)`, from a list of class names and a traveler.
-`scgraph.helpers.osm_access` gives the rules of each traveler: the ways that are
+`scgraph.helpers.osm_traveler_rules` gives the rules of each traveler: the ways that are
 closed to the traveler, and the directions of the other ways.
 
 HOW A FILE IS READ
@@ -75,15 +75,16 @@ starts with `only_`, such as `only_straight_on`, forbids every other turn from t
 `read_turn_restrictions` reads the turn restrictions of one traveler, a car by
 default. A walker follows none. The tag `except` of a relation lists the vehicles
 that may make the turn, with `;` between them. A tag such as `restriction:hgv` gives
-the kind of the relation for one kind of vehicle. `scgraph.helpers.osm_access` gives
+the kind of the relation for one kind of vehicle. `scgraph.helpers.osm_traveler_rules` gives
 the rule of each traveler.
 
 `read_turn_restrictions` reads a relation when all of these are true:
 
 1. Its kind for the traveler starts with `no_` or `only_`. So a relation that holds
    for some hours only (`restriction:conditional`) is not read.
-2. Its tag `except` does not name the traveler. Example: `except=psv; motorcar`
-   excepts buses and cars, so the relation is not read for a car.
+2. Its tag `except` does not name a key of the traveler, such as `motorcar` for a
+   car. Example: `except=psv; motorcar` excepts buses and cars, so the relation is
+   not read for a car.
 3. It has one `from` way, one `to` way, and one `via` node or some `via` ways.
 
 Example: a relation with `restriction=no_left_turn` has the way 10 as `from`, the
@@ -163,6 +164,7 @@ nodes would be a junction, and the way would be cut at every node.
 import difflib
 import gc
 import logging
+import warnings
 import math
 import os
 from array import array
@@ -177,7 +179,8 @@ from typing import TYPE_CHECKING
 from scgraph.coordinates import decode_coordinate
 from scgraph.edge_classes import CLASS_IDS, CLASS_TABLE
 from scgraph.helpers.near_nodes import NearNodes
-from scgraph.helpers.osm_access import (
+from scgraph.helpers.osm_traveler_rules import (
+    CLASSES_CLOSED_WITHOUT_AN_ACCESS_KEY,
     TURN_RESTRICTION_KEYS,
     get_turn_restriction_kind,
     get_way_direction,
@@ -230,7 +233,7 @@ logger = logging.getLogger("scgraph.pipelines")
 # that is there twice.
 #
 # A named list names ways. The traveler of the load says which of these ways are
-# open (`scgraph.helpers.osm_access`). The quoted definitions come from two pages of
+# open (`scgraph.helpers.osm_traveler_rules`). The quoted definitions come from two pages of
 # the OpenStreetMap wiki, `Key:highway` and `Tag:highway=unclassified`
 # (https://wiki.openstreetmap.org/wiki/Key:highway).
 #
@@ -251,9 +254,9 @@ LOCAL_STREETS = ("unclassified", "residential", "living_street")
 CYCLEWAYS = ("cycleway",)
 # The ways made for walkers, and the paths without a stated user
 FOOTWAYS = ("footway", "pedestrian", "path", "steps")
-# The ferries and the shuttle trains; the traveler says which are open. Their
-# `route` values are their classes. Give them together with classes of roads: a
-# ferry joins two road nodes.
+# The ferries, and the shuttle trains that carry vehicles as in the Channel Tunnel.
+# The traveler of the load says which are open. Their `route` values are their
+# classes. Give them together with classes of roads: a ferry joins two road nodes.
 FERRIES = ("ferry", "shuttle_train")
 # The high-speed lines and the main lines. One load reads roads and ferries, or
 # railway lines.
@@ -449,8 +452,8 @@ def resolve_classes(
         classes: A list of names, or None for the classes of the traveler in
             `DEFAULT_CLASSES`. A name is a class of `CLASS_TABLE` or a value of
             `HIGHWAY_VALUES`.
-        traveler: One of `scgraph.helpers.osm_access.TRAVELERS`, as
-            `resolve_vehicle_limits` checks it.
+        traveler: One of `scgraph.helpers.osm_traveler_rules.TRAVELERS`, as
+            `check_traveler` checks it.
 
     Returns:
         The sorted names, and their edge mode: `rail` for railway lines, and `road`
@@ -506,6 +509,31 @@ def resolve_classes(
     return class_names, edge_modes.pop()
 
 
+def warn_of_closed_classes(class_names: Iterable[str], traveler: str) -> None:
+    """Warn when a caller names classes that are closed to the traveler.
+
+    Such a class is closed without an access key
+    (`CLASSES_CLOSED_WITHOUT_AN_ACCESS_KEY`), and it is not a default class of the
+    traveler. The load keeps its ways only where a tag opens them. So the named
+    list of another traveler gives a network without most of its ways.
+
+    Example: `STREETS_FOR_BIKES` with the traveler `car` warns of `cycleway`,
+    `footway`, `path` and `pedestrian`.
+    """
+    closed = sorted(
+        set(class_names)
+        & CLASSES_CLOSED_WITHOUT_AN_ACCESS_KEY[traveler]
+        - set(DEFAULT_CLASSES[traveler])
+    )
+    if closed:
+        warnings.warn(
+            f"The classes {closed} are closed to a {traveler}: the load keeps "
+            "their ways only where a tag opens them. For another traveler, pass "
+            "traveler='truck', 'bike' or 'walker'",
+            stacklevel=3,
+        )
+
+
 def build_selects_for_classes(
     class_names: Iterable[str],
     edge_mode: str,
@@ -519,7 +547,7 @@ def build_selects_for_classes(
     The class of a road is its `highway` value: `residential` or `service` as well
     as `motorway`. The class of a ferry is its `route` value. The select functions
     keep a way of these classes unless it is closed to the traveler, and give its
-    direction for the traveler (`scgraph.helpers.osm_access`). A railway line gets
+    direction for the traveler (`scgraph.helpers.osm_traveler_rules`). A railway line gets
     its class from `select_rail_with_class`. The traveler has no effect on railway
     lines.
 
@@ -535,7 +563,7 @@ def build_selects_for_classes(
             them.
         edge_mode: The edge mode of these classes: `rail` for railway lines, and
             `road` for roads and ferries.
-        traveler: One of `scgraph.helpers.osm_access.TRAVELERS`.
+        traveler: One of `scgraph.helpers.osm_traveler_rules.TRAVELERS`.
         vehicle_height_meters: The height of the vehicle in meters, or None.
         vehicle_weight_tonnes: The weight of the vehicle in tonnes, or None.
 
@@ -1049,7 +1077,7 @@ def read_turn_restrictions(
     Args:
         source: The path of an OSM file, or a source object, as `locate_ways`
             takes. The function calls `source.stream(osmium.osm.RELATION)` once.
-        traveler: One of `scgraph.helpers.osm_access.TRAVELERS`. A walker follows
+        traveler: One of `scgraph.helpers.osm_traveler_rules.TRAVELERS`. A walker follows
             no turn restriction, so the function reads no file for a walker.
 
     Returns:

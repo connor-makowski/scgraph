@@ -343,7 +343,10 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
 
 
 # A lazy load checks the names of `classes` at the call, and reads no file. A load
-# of `FERRIES` alone is refused, so the last case joins it to roads.
+# of `FERRIES` alone is refused, so the last case joins it to roads. Some lists
+# serve another traveler than the default car: the warning of that case has its
+# own test.
+@pytest.mark.filterwarnings("ignore:The classes .* are closed to a car")
 @pytest.mark.parametrize(
     "named_list",
     [
@@ -575,9 +578,10 @@ def test_a_way_lower_than_the_vehicle_is_left_out(tmp_path, max_height):
     assert edges == {(2, 3), (3, 2)}
 
 
-# 13 feet and 9 inches are 4.19 m: higher than 4 m. `default` is not a height.
-@pytest.mark.parametrize("max_height", ["13'9&quot;", "default"])
-def test_a_way_higher_than_the_vehicle_is_kept(tmp_path, max_height):
+# 13 feet and 9 inches are 4.19 m: higher than 4 m. A way as high as the vehicle
+# stays open. `default` is not a height.
+@pytest.mark.parametrize("max_height", ["13'9&quot;", "4", "default"])
+def test_a_way_as_high_as_the_vehicle_or_higher_is_kept(tmp_path, max_height):
     bridge = {"highway": "primary", "maxheight": max_height}
     edges = _edges_of_streets(tmp_path, [bridge], vehicle_height_meters=4.0)
     assert edges == {(1, 2), (2, 1)}
@@ -640,6 +644,13 @@ def test_an_unknown_traveler_is_refused_at_the_call(osm_file):
         GeoGraph.load_from_osm(osm_file, traveler="horse", lazy=True)
 
 
+# A car takes a cycleway only where a tag opens it. So the named list of a bike,
+# loaded without `traveler="bike"`, would lose its cycleways without a word.
+def test_classes_closed_to_the_traveler_warn(osm_file):
+    with pytest.warns(UserWarning, match="cycleway.*closed to a car"):
+        GeoGraph.load_from_osm(osm_file, classes=STREETS_FOR_BIKES, lazy=True)
+
+
 def test_a_height_given_for_a_walker_warns_that_it_has_no_effect(osm_file):
     with pytest.warns(UserWarning, match="no effect"):
         GeoGraph.load_from_osm(
@@ -688,14 +699,14 @@ def test_a_wrong_classes_or_tag_keys_is_refused_at_the_call(
 
 
 def test_the_load_logs_the_classes_that_have_no_edge(osm_file, caplog):
-    # The roads of the file are primary roads: it has no cycleway
+    # The file has primary roads and no secondary road
     with caplog.at_level(logging.INFO, logger="scgraph"):
-        GeoGraph.load_from_osm(osm_file, classes=["primary", "cycleway"])
+        GeoGraph.load_from_osm(osm_file, classes=["primary", "secondary"])
 
     assert [
         record.levelname
         for record in caplog.records
-        if "cycleway" in record.getMessage()
+        if "secondary" in record.getMessage()
     ] == ["INFO"]
 
 

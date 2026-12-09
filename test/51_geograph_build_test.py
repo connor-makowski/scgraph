@@ -1439,10 +1439,10 @@ def test_a_failed_build_with_options_keeps_its_downloaded_extract(
     source, tmp_path
 ):
     pytest.importorskip("osmium")
-    # The strait has no cycleway and no footway: `build` keeps no way and
+    # The strait has no secondary and no tertiary road: `build` keeps no way and
     # fails, after the download. The classes are a tuple, which the record of a
     # build stores as a list.
-    options = _strait_options(source, ("cycleway", "footway"))
+    options = _strait_options(source, ("secondary", "tertiary"))
     with pytest.raises(ValueError, match="No way of"):
         GeoGraph.build_geograph(
             "osm_extract_ways", options=options, cache_dir=tmp_path

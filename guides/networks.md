@@ -298,7 +298,7 @@ michigan_waterways = GeoGraph.load_from_osm(
 | The ways | Named list | The classes that it holds |
 |---|---|---|
 | The motorways | `MOTORWAYS` | `motorway` and its link |
-| The roads between large towns: the default without the ferries | `MAIN_ROADS` | `motorway`, `trunk`, `primary` and their links |
+| The roads between large towns: the default of a car and of a truck, without the ferries | `MAIN_ROADS` | `motorway`, `trunk`, `primary` and their links |
 | The roads between towns and villages | `REGIONAL_ROADS` | `secondary`, `tertiary` and their links |
 | The streets of a town | `LOCAL_STREETS` | `unclassified`, `residential`, `living_street` |
 | The cycleways | `CYCLEWAYS` | `cycleway` |
@@ -315,19 +315,16 @@ michigan_waterways = GeoGraph.load_from_osm(
 | A bicycle: no motorway and no trunk road. The default classes of a bike | `"bike"` | `STREETS_FOR_BIKES` | `primary` and its link, `REGIONAL_ROADS`, `LOCAL_STREETS`, `CYCLEWAYS`, `path`, `footway`, `pedestrian` |
 | A walker: no motorway and no trunk road. The default classes of a walker | `"walker"` | `STREETS_FOR_WALKERS` | `primary` and its link, `REGIONAL_ROADS`, `LOCAL_STREETS`, `FOOTWAYS`, `CYCLEWAYS` |
 
-None of the five named lists of the second table holds the ferries. For a region with islands, `classes=ROADS_BETWEEN_TOWNS + FERRIES` adds them. Without `classes`, the load keeps the default classes of the traveler and the ferries. For a car and a truck, the default classes are `MAIN_ROADS`.
+None of the five named lists of the second table holds the ferries. For a region with islands, `classes=ROADS_BETWEEN_TOWNS + FERRIES` adds them. Without `classes`, the load keeps the default classes of the traveler, and the ferries: `MAIN_ROADS` for a car and a truck, `STREETS_FOR_BIKES` for a bike, `STREETS_FOR_WALKERS` for a walker.
 
-`classes` says which kinds of ways the network keeps. `traveler` says which of these ways are open, and in which directions. The load reads these tags for each traveler. The docstring of `scgraph/helpers/osm_access.py` gives the rules, with examples.
+`classes` says which classes of ways the network keeps. `traveler` says which of these ways are open, and in which directions. The load reads four things for the traveler:
 
-| | `"car"` | `"truck"` | `"bike"` | `"walker"` |
-|---|---|---|---|---|
-| Access keys, from the most exact | `motorcar`, `motor_vehicle`, `vehicle`, `access` | `hgv`, `motor_vehicle`, `vehicle`, `access` | `bicycle`, `vehicle`, `access` | `foot`, `access` |
-| Ways closed without an access key | `cycleway`, `footway`, `pedestrian`, `path`, `steps` | as a car | `motorway` and its link, `footway`, `pedestrian`, `steps`, `shuttle_train` | `motorway` and its link, `cycleway`, `shuttle_train` |
-| Directions | `oneway`, motorways and roundabouts | as a car | as a car, except where `oneway:bicycle=no` | both ways on every way |
-| Limits | `maxheight`, `maxweight` | `maxheight`, `maxweight`, `maxweight:hgv` | none | none |
-| Turn restrictions | `restriction`, `restriction:motorcar` | `restriction`, `restriction:hgv` | `restriction`, `restriction:bicycle` | none |
+- **Access.** A tag closes a way to the traveler that it names: `access=private`, `motor_vehicle=no`, `hgv=no`, `bicycle=no`, `foot=no`. The most exact tag decides, so a way with `access=private` and `foot=yes` is open to a walker. A way for local traffic (`destination`, `delivery`, `customers`) stays open, because a trip may start or end there. Some classes are closed to a traveler unless a tag opens them: a footway to a bike, a cycleway to a walker, a motorway to both, and a footway, a cycleway or a path to a car and a truck.
+- **Directions.** A car, a truck and a bike follow the one-way streets. A bike goes both ways on a one-way street with `oneway:bicycle=no`. A walker goes both ways on every way.
+- **Limits.** `vehicle_height_meters` and `vehicle_weight_tonnes` give the height and the weight of a car or of a truck. A way with a lower `maxheight` or `maxweight` is left out. Without them, the load reads no limit.
+- **Turn restrictions.** A car, a truck and a bike each follow their own. A walker follows none.
 
-The first access key that a way has decides. A value such as `no` or `private` closes the way, and another value such as `destination` keeps it open. `vehicle_height_meters` and `vehicle_weight_tonnes` give the limits of a car or of a truck:
+The docstring of `scgraph/helpers/osm_traveler_rules.py` gives each rule with its tags and its examples. With `select`, the caller decides the open ways and their directions, and the traveler chooses the turn restrictions only.
 
 ```py
 from scgraph.helpers.osm import STREETS_FOR_TRUCKS
@@ -338,7 +335,7 @@ by_truck = GeoGraph.load_from_osm(
 )
 ```
 
-The load keeps the largest connected part of the network. So a join such as `LOCAL_STREETS + CYCLEWAYS`, without the larger roads that join the parts of a city, keeps a small part of the city. `min_component_nodes=0` keeps every part.
+The load keeps the largest part of the network in which every node can reach every other node. A join such as `LOCAL_STREETS + CYCLEWAYS` leaves out the larger roads that join the districts of a city, so it keeps a small part of the city. `min_component_nodes=0` keeps every part.
 
 A name that is not a class raises a `ValueError` before the file is read, with the closest name. A `select` that returns directions alone, as the example of the waterways above, gives a geograph without classes.
 
