@@ -274,6 +274,8 @@ def algorithm(
     - After `create_reduction(level_count=2)`, a decorated algorithm can get another `Graph` as `self`: the graph of the second level.
     - An algorithm that reads data of the graph on which the user called it, such as cached trees, sets `uses_caller_graph=True`.
       It then always gets this graph as `self`, and searches the first level.
+    - An algorithm that needs extra state takes it as keyword arguments, or keeps it on a subclass of `Graph` and sets `uses_caller_graph=True`.
+      The C++ `Graph` accepts no new attribute on an instance, and the graph of the second level is a plain `Graph`.
     """
 
     def decorator(fn):
