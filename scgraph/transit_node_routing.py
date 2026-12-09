@@ -69,8 +69,9 @@ import json
 from heapq import heappush, heappop, heapify
 from collections.abc import Callable
 from scgraph.contraction_hierarchies import CHGraph
+from scgraph.graph_utils import check_hierarchy_options
 from scgraph.errors import PathNotFoundError
-from scgraph.graph_utils import normalize_node_input
+from scgraph.graph_utils import check_node_input, normalize_node_input
 
 
 class TNRGraphIO:
@@ -169,8 +170,6 @@ class TNRGraphPreprocessing:
         - Perform a restricted upward CH search to find the first transit nodes encountered
         """
         access_nodes = {}
-        if node_id >= len(distances):
-            distances.extend([float("inf")] * (node_id - len(distances) + 1))
         distances[node_id] = 0.0
         visited.append(node_id)
         open_leaves = [(0, node_id)]
@@ -184,23 +183,14 @@ class TNRGraphPreprocessing:
                 continue
 
             # If we hit a transit node, we stop searching this branch
-            if current_id < self.nodes_count and transit_nodes_bool[current_id]:
+            if transit_nodes_bool[current_id]:
                 if dist < access_nodes.get(current_id, _inf):
                     access_nodes[current_id] = dist
                 continue
 
             # Check neighbors in the upward graph
-            neighbors = (
-                self.original_graph[current_id]
-                if current_id >= self.nodes_count
-                else graph[current_id]
-            )
-            for neighbor_id, weight in neighbors.items():
+            for neighbor_id, weight in graph[current_id].items():
                 new_dist = dist + weight
-                if neighbor_id >= len(distances):
-                    distances.extend(
-                        [float("inf")] * (neighbor_id - len(distances) + 1)
-                    )
                 if new_dist < distances[neighbor_id]:
                     if distances[neighbor_id] == _inf:
                         visited.append(neighbor_id)
@@ -332,17 +322,9 @@ class TNRGraphAlgorithms:
                     continue
                 if current_id in self.transit_nodes:
                     continue
-                is_added = current_id >= self.nodes_count
-                edges = (
-                    self.original_graph[current_id]
-                    if is_added
-                    else self.forward_graph[current_id]
-                )
-                for neighbor_id, weight in edges.items():
-                    # An added node follows only the edges to other added nodes:
-                    # the routes into the hierarchy go through its access nodes.
-                    if is_added and neighbor_id < self.nodes_count:
-                        continue
+                for neighbor_id, weight in self.forward_graph[
+                    current_id
+                ].items():
                     new_dist = current_distance + weight
                     if new_dist < forward_distances.get(neighbor_id, inf):
                         forward_distances[neighbor_id] = new_dist
@@ -368,17 +350,9 @@ class TNRGraphAlgorithms:
                     continue
                 if current_id in self.transit_nodes:
                     continue
-                is_added = current_id >= self.nodes_count
-                edges = (
-                    self.original_graph[current_id]
-                    if is_added
-                    else self.backward_graph[current_id]
-                )
-                for neighbor_id, weight in edges.items():
-                    # An added node follows only the edges to other added nodes:
-                    # the routes into the hierarchy go through its access nodes.
-                    if is_added and neighbor_id < self.nodes_count:
-                        continue
+                for neighbor_id, weight in self.backward_graph[
+                    current_id
+                ].items():
                     new_dist = current_distance + weight
                     if new_dist < backward_distances.get(neighbor_id, inf):
                         backward_distances[neighbor_id] = new_dist
@@ -427,33 +401,22 @@ class TNRGraphAlgorithms:
         - `ValueError`: A node id is not in the graph, a set or a dict is empty, or a distance is negative or NaN
         - `PathNotFoundError`: No path joins the origin to the destination, also with `length_only=True`
         """
-        origin_dict, destination_dict = self._input_check(
-            origin_id, destination_id
+        origin_dict = check_node_input(origin_id, self.nodes_count, "Origin")
+        destination_dict = check_node_input(
+            destination_id, self.nodes_count, "Destination"
         )
 
         # Access Nodes for origin/destination
         f_access = {}
         for s, d_s in origin_dict.items():
-            if s < self.nodes_count:
-                s_access = self.forward_access_nodes[s]
-            else:
-                s_access = self._compute_access_nodes(
-                    s, True, [float("inf")] * self.nodes_count, []
-                )
-            for t_f, d_f in s_access.items():
+            for t_f, d_f in self.forward_access_nodes[s].items():
                 tot = d_s + d_f
                 if tot < f_access.get(t_f, float("inf")):
                     f_access[t_f] = tot
 
         b_access = {}
         for t, d_t in destination_dict.items():
-            if t < self.nodes_count:
-                t_access = self.backward_access_nodes[t]
-            else:
-                t_access = self._compute_access_nodes(
-                    t, False, [float("inf")] * self.nodes_count, []
-                )
-            for t_b, d_b in t_access.items():
+            for t_b, d_b in self.backward_access_nodes[t].items():
                 tot = d_t + d_b
                 if tot < b_access.get(t_b, float("inf")):
                     b_access[t_b] = tot
@@ -507,13 +470,21 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
     ):
         """
         Function:
-        - Create a Transit Node Routing Graph object
+
+        - Create a read-only Transit Node Routing Graph object. Edit a `Graph` or `GeoGraph` instead when the graph changes
 
         Optional Arguments:
+
         - `graph`: Original graph adjacency list
-        - `num_transit_nodes`: Number of top-ranked nodes to use as transit nodes
+        - `num_transit_nodes`: Number of top-ranked nodes to use as transit nodes (0 or more)
+        - `settled_limit`: Maximum settled nodes per witness search (0 or more)
         - `heuristic_fn`: A function that takes (graph, node_id) and returns a heuristic value for node ordering. Default: None (uses `default_heuristic`)
         - `kwargs`: Used when loading from saved state
+
+        Raises:
+
+        - `TypeError`: An option has a wrong type
+        - `ValueError`: `num_transit_nodes` or `settled_limit` is below 0, a weight is negative or NaN, or a saved-state array length does not match `nodes_count`
         """
         if "transit_nodes" in kwargs:
             # Loading from saved state
@@ -553,12 +524,13 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
                     "forward_access_nodes and backward_access_nodes must each"
                     " have nodes_count entries."
                 )
-            # A search from a node added after the load reads these flags
-            self.transit_nodes_bool = [
-                node_id in self.transit_nodes
-                for node_id in range(self.nodes_count)
-            ]
         else:
+            settled_limit, num_transit_nodes = check_hierarchy_options(
+                settled_limit=settled_limit,
+                heuristic_fn=heuristic_fn,
+                num_transit_nodes=num_transit_nodes,
+            )
+            assert num_transit_nodes is not None
             # Preprocess from original graph
             super().__init__(
                 settled_limit=settled_limit,

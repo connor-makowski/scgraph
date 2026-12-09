@@ -45,7 +45,7 @@ if __name__ == "__main__":
     print(f"Time taken: {time.perf_counter() - now:.2f} seconds")
 
     now = time.perf_counter()
-    geograph.graph_object.reduce()
+    geograph.graph_object.create_reduction()
     print(
         f"Time taken to reduce graph: {time.perf_counter() - now:.2f} seconds"
     )

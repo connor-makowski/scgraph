@@ -902,13 +902,6 @@ REFUSED_METRICS = {
         {"weight_per_km": 2.0, "weight_at_hub": {"port": {"open_sea": 30.0}}},
         "open_sea",
     ),
-    "a hub weight that is not a number": (
-        {
-            "weight_per_km": 2.0,
-            "weight_at_hub": {"port": {"sea": (10.0, 20.0)}},
-        },
-        "must be a number",
-    ),
     # The sea connector of 5 km keeps a weight above zero: only the hub
     # weight breaks the rule.
     "a hub weight below zero": (
@@ -955,10 +948,9 @@ REFUSED_METRICS = {
         "coefficient of 'minutes'",
     ),
     # The call gives a weight below zero or not a number: to every edge, to
-    # the motorway, to the edge from the junction to the east town. The error
-    # names the first such edge. The first edge of the west town, the node
-    # 0, may go to any of its neighbours.
-    "a weight per km below zero": ({"weight_per_km": -2.0}, "from node 0 to"),
+    # the motorway, to the edge from the junction to the east town. A bad
+    # `weight_per_km` names the argument; a bad edge weight names the edge.
+    "a weight per km below zero": ({"weight_per_km": -2.0}, "weight_per_km"),
     "a function that gives a toll below zero": (
         {"edge_weight_fn": _get_negative_toll, "off_graph_weight_per_km": 0.0},
         "node 0 to node 2",
@@ -1001,6 +993,15 @@ def test_create_metric_refuses_a_call_that_breaks_one_of_its_rules(
 ):
     with pytest.raises(ValueError, match=cause):
         network_with_minutes.create_metric("fare", **arguments)
+
+
+def test_create_metric_refuses_non_numeric_hub_weight(network_with_minutes):
+    with pytest.raises(TypeError, match="must be a number"):
+        network_with_minutes.create_metric(
+            "fare",
+            weight_per_km=2.0,
+            weight_at_hub={"port": {"sea": (10.0, 20.0)}},
+        )
 
 
 def test_a_weight_per_km_is_refused_on_a_geograph_in_miles():
@@ -1074,15 +1075,30 @@ def test_an_edit_removes_the_metrics_and_warns_with_their_names(
     ]
 
 
-def test_an_edit_made_on_the_graph_object_removes_the_metrics_at_their_next_read(
+def test_an_edit_made_on_the_graph_object_removes_raw_metrics_at_their_next_read(
+    network_read_with_minutes,
+):
+    network_read_with_minutes.graph_object.add_edge(WEST_TOWN, PORT, 85.0)
+
+    # The geograph detects the edit when it reads its metrics and removes raw
+    # metrics loaded from the file.
+    with pytest.warns(UserWarning, match="'minutes'.*create_metric"):
+        metric_table = network_read_with_minutes.metric_table
+    assert metric_table == [{"name": "length", "units": "km"}]
+
+
+def test_an_edit_made_on_the_graph_object_recomputes_created_metrics_lazily(
     network_with_minutes,
 ):
-    network_with_minutes.graph_object.add_edge(WEST_TOWN, PORT, 85.0)
+    # Replace the length of an existing primary road edge directly on
+    # `graph_object`: `minutes` keeps its definition and recomputes lazily.
+    network_with_minutes.graph_object.add_edge(WEST_TOWN, JUNCTION, 80.0)
 
-    # The geograph detects the edit when it reads its metrics.
-    with pytest.warns(UserWarning, match="'minutes'.*create_metric"):
-        metric_table = network_with_minutes.metric_table
-    assert metric_table == [{"name": "length", "units": "km"}]
+    assert network_with_minutes.metrics == ["length", "minutes"]
+    # The primary road from WEST_TOWN to JUNCTION is now 80 km -> 120 minutes.
+    assert _get_weight_of_each_edge(network_with_minutes, "minutes")[
+        (WEST_TOWN, JUNCTION)
+    ] == pytest.approx(120.0)
 
 
 def test_create_metric_refuses_an_edge_written_into_the_graph_list():
@@ -1103,22 +1119,36 @@ def test_create_metric_refuses_an_edge_written_into_the_graph_list():
         network.create_metric("hours", weight_per_km=0.025)
 
 
-def test_a_metric_created_again_after_an_edit_has_a_weight_for_the_new_edge(
+def test_a_created_metric_recomputes_its_weight_for_a_new_edge(
     network_with_minutes,
 ):
-    with pytest.warns(UserWarning, match="minutes"):
-        network_with_minutes.add_edge(
-            WEST_TOWN, PORT, 80.0, symmetric=True, edge_class="primary"
-        )
+    network_with_minutes.add_edge(
+        WEST_TOWN, PORT, 80.0, symmetric=True, edge_class="primary"
+    )
 
-    network_with_minutes.create_metric("minutes", **MINUTES)
-
-    # The new primary road of 80 km takes 120 minutes.
+    # The new primary road of 80 km takes 120 minutes, recomputed lazily.
     assert _get_weight_of_each_edge(network_with_minutes, "minutes") == {
         **MINUTES_OF_EACH_EDGE,
         (WEST_TOWN, PORT): 120.0,
         (PORT, WEST_TOWN): 120.0,
     }
+
+
+def test_a_raw_metric_created_again_after_an_edit_has_a_weight_for_the_new_edge(
+    network_read_with_minutes,
+):
+    with pytest.warns(UserWarning, match="minutes"):
+        network_read_with_minutes.add_edge(
+            0, 1, 80.0, symmetric=True, edge_class="primary"
+        )
+    assert network_read_with_minutes.metrics == ["length"]
+
+    network_read_with_minutes.create_metric("minutes", **MINUTES)
+
+    # The new primary road of 80 km takes 120 minutes in both directions.
+    weights = _get_weight_of_each_edge(network_read_with_minutes, "minutes")
+    assert weights[(0, 1)] == pytest.approx(120.0)
+    assert weights[(1, 0)] == pytest.approx(120.0)
 
 
 # Queries by a metric
@@ -1409,7 +1439,7 @@ def test_reduce_reduces_the_graph_of_each_metric_and_keeps_its_routes(
         WEST_POINT, EAST_POINT, metric="minutes"
     )
 
-    network_with_minutes.reduce()
+    network_with_minutes.create_reduction()
 
     minutes_graph = network_with_minutes.get_graph_object("minutes")
     cost_graph = network_with_minutes.get_graph_object("cost")
@@ -1423,7 +1453,17 @@ def test_reduce_reduces_the_graph_of_each_metric_and_keeps_its_routes(
     )
 
 
-def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that_is_not_reduced():
+# With two levels and chains of 1 node, the first level keeps the two hubs,
+# and the second level reduces one of them. The graph of the minutes then builds
+# its own second level, with its own weights.
+@pytest.mark.parametrize(
+    "settings",
+    [{}, {"level_count": 2, "max_node_count_of_chain": 1}],
+    ids=["one level", "two levels"],
+)
+def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
+    settings,
+):
     # Two hubs on the equator, one degree apart, each with two more neighbors.
     # A road joins them through node 2 (2 × 60 km), and a motorway through
     # node 3 (2 × 80 km). The default reduction rule keeps the east hub alone,
@@ -1449,7 +1489,7 @@ def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that
     # 1 minute for each km, and 40 minutes for each edge of the motorway
     motorway = {(0, 3): 40.0, (3, 0): 40.0, (3, 1): 40.0, (1, 3): 40.0}
     hubs.create_metric("minutes", weight_per_km=1.0, edge_weights=motorway)
-    hubs.reduce()
+    hubs.create_reduction(**settings)
 
     route = hubs.get_shortest_path(
         {"latitude": 0, "longitude": 0},
@@ -1471,7 +1511,7 @@ def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that
 def test_a_metric_created_after_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
     network,
 ):
-    network.reduce(reduction_rule="pass_through")
+    network.create_reduction(reduction_rule="pass_through")
     network.create_metric("minutes", **MINUTES)
 
     route = network.get_shortest_path(WEST_POINT, EAST_POINT, metric="minutes")
@@ -1486,7 +1526,7 @@ def test_a_metric_created_after_reduce_gives_the_total_of_the_geograph_that_is_n
 def test_a_metric_created_again_after_reduce_gives_the_total_of_its_new_weights(
     network_with_minutes,
 ):
-    network_with_minutes.reduce(reduction_rule="pass_through")
+    network_with_minutes.create_reduction(reduction_rule="pass_through")
     # This query builds the graph of the old minutes, which reads the reduction
     network_with_minutes.get_shortest_path(
         WEST_POINT, EAST_POINT, metric="minutes"
@@ -1507,7 +1547,7 @@ def test_a_metric_created_again_after_reduce_gives_the_total_of_its_new_weights(
 def test_a_sum_created_after_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
     network_with_minutes,
 ):
-    network_with_minutes.reduce(reduction_rule="pass_through")
+    network_with_minutes.create_reduction(reduction_rule="pass_through")
     network_with_minutes.create_metric(
         "cost", weighted_sum_of={"minutes": 0.1, "length": 1}
     )
@@ -1527,7 +1567,7 @@ def test_a_sum_created_after_reduce_gives_the_total_of_the_geograph_that_is_not_
 def test_a_sum_keeps_its_weights_on_a_reduced_geograph_when_one_of_its_metrics_is_created_again(
     network_with_minutes,
 ):
-    network_with_minutes.reduce(reduction_rule="pass_through")
+    network_with_minutes.create_reduction(reduction_rule="pass_through")
     network_with_minutes.create_metric(
         "cost", weighted_sum_of={"minutes": 2, "length": 0.5}
     )

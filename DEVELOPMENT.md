@@ -30,7 +30,7 @@ scgraph/
   utils.py             # Public: the distance functions (haversine, cheap_ruler, distance_converter) and has_cpp
   errors.py, files.py, geograph_cache.py, coordinates.py, node_modes.py, deprecations.py, step_logs.py  # Internal modules
   pipelines/           # Buildable networks, hub tables (data/), and build steps (steps/); runner: network_builder.py; guide: README.md
-  helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction), plus GeoJSON, polyline, OSM, elevation and simplification helpers
+  helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction, reduction rules and their passes, node counts of chains), plus GeoJSON, polyline, OSM, elevation and simplification helpers
   cpp/
     src/               # C++20 graph classes and kernels (mirroring Python classes and helpers/); pipelines/ (land_mask)
     bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp
@@ -47,7 +47,7 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 | `uv run pytest` / `uv run pytest test/NN_*.py` | Run all tests in the local venv or a specific test file |
 | `uv run nox` | Run tests (C++ then no-C++) across Python 3.11–3.14 and PyPy 3.11 (no-C++ only), and the lint session |
 | `uv run nox -s tests-3.14` | Run both build variants on a single Python version |
-| `uv run utils/bench.py` | Run timing benchmarks (<30s) and write `benchmark.md`. Sections in its docstring: `load`, `reduce`, `query`, `grid`, `hierarchy`, `misc`, `snap` |
+| `uv run utils/bench.py` | Run timing benchmarks (about 40 s) and write `benchmark.md`. Sections in its docstring: `load`, `prepare`, `query`, `grid`, `misc`, `snap`, and `synthetic` with `--only` |
 | `python3 utils/compare_versions.py BASE HEAD` | Benchmark two git refs side by side; options in `--help` |
 | `uv run utils/prettify.py` | Remove unused imports (ruff), format (black) |
 | `uv run nox -s lint` | Check `scgraph` and `test` with ruff, the types of `scgraph` with pyrefly, and the imports of `scgraph` with `utils/check_import_layers.py`. `.github/workflows/tests.yml` runs this session and `tests-3.12` on every pull request |
@@ -60,10 +60,10 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 
 | Class | File | Role |
 |---|---|---|
-| `Graph` | `graph.py` | A graph of node ids: the algorithms, `reduce()`, the decorator `@Graph.algorithm`, the shortest path trees |
-| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`star_triangle_graph_reducer.py`, `pass_through_graph_reducer.py`), reads the reduction that the kernel builds (`helpers/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
+| `Graph` | `graph.py` | A graph of node ids: the algorithms, `create_reduction()`, the decorator `@Graph.algorithm`, the shortest path trees |
+| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`helpers/node_marking.py` runs the test of the rule from `helpers/reduction_rules.py`), reads the reduction that the kernel builds (`helpers/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
 | `GeoGraph`, `LazyGeoGraph` | `geograph.py`, `geograph_*.py`, `node_snapping.py` | A `Graph` (attribute `graph_object`) with a point for each node: snapping, loaders and savers, cache, network builds. It also holds the class of each edge (`edge_classes.py`) and the metrics (`metrics.py`), with one `Graph` for each metric (`get_graph_object`) |
-| `CHGraph`, `TNRGraph` | `contraction_hierarchies.py`, `transit_node_routing.py` | Hierarchies built once for fast queries (ARCHITECTURE.md §2, *Trees and Hierarchies*) |
+| `CHGraph`, `TNRGraph` | `contraction_hierarchies.py`, `transit_node_routing.py` | Read-only hierarchies built once for fast queries (ARCHITECTURE.md §2, *Trees and Hierarchies*) |
 | `GridGraph` | `grid.py` | A 2D grid with obstacles, with 4 or 8 directions |
 | `GraphUtils`, `GraphModifiers` | `graph_utils.py` | Input validation and path reconstruction; adding and removing nodes and edges |
 
@@ -74,6 +74,7 @@ Each class has a C++ version in `scgraph/cpp/src/` when the extension is built, 
 Located in `scgraph/cpp/`, compiled via scikit-build-core + nanobind:
 - The pure Python implementations in the `.py` files serve as the fallback. `utils/compare_versions.py --backends cpp,python` measures both builds
 - Skip C++ build: `SCGRAPH_NO_BUILD=1`. Fail if it cannot be compiled: `SCGRAPH_REQUIRE_CPP=1`. Check the installed build: `scgraph.utils.has_cpp()`. A test run with `SCGRAPH_REQUIRE_PYTHON=1` fails if the extension is installed
+- A kernel shares its independent tasks between threads with `run_tasks_on_threads` (`cpp/src/tasks_on_threads.hpp`). Its result must not depend on the count of threads
 - C++20 standard, compiled with `-O3 -DNDEBUG -fno-math-errno -fomit-frame-pointer` (`/O2 /DNDEBUG` with MSVC)
 - The C++ build is installed as a copy: after a change, run `uv sync --extra dev --reinstall-package scgraph` before a test run
 
@@ -103,12 +104,15 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 
 - **Line length**: 80 characters (black config in `pyproject.toml`). **Python version**: 3.11+ (use `X | Y` union syntax, `match`, etc.)
 - **Formatting and checks**: Always run `uv run utils/prettify.py` then `uv run nox -s lint` before committing. A finding of `ruff`, `pyrefly` or `utils/check_import_layers.py` blocks a PR. The rules and their reasons are in `pyproject.toml`.
-- **Names**: A function name starts with a verb (`build_`, `find_`, `select_`, `read_`, `get_`). A function that returns a boolean starts with `is_`, `has_`, `can_` or `should_`.
+- **Names**: A function name starts with a verb (`build_`, `find_`, `select_`, `read_`, `get_`). A function that returns a boolean starts with `is_`, `has_`, `can_` or `should_`. A function that acts and tells whether it could act starts with `try_to_` (`try_to_join_node_to_chains_of_its_neighbors`).
   - A parameter says what it holds, with its unit (`max_km_between_nodes`), and keeps that name in every function and in the C++ binding. A plural noun (`node_modes`, `classes`, `metrics`) is a list of names, as a parameter and as an attribute. The full description is a list of rows, each a dict that starts with `name`: the name of such a list ends with `_table` (`node_mode_table`), and the constructor and the attribute use the same name. An object is passed only for a thing without a name, such as a pipeline module.
   - Internal names: `_name` in Python, `name_` for C++ members. A test helper that only returns data may be named for that data (`_small_graph`).
-- **Ids**: A name that holds an id ends with `_id`, and a collection of ids ends with `_ids` (`origin_id`, `node_mode_ids`). No other word names a position: not `index`, `idx`, `row` or `position`.
+  - A name of several nouns says how they relate. `of` means that the second thing has the first: a chain has a node count, so `node_count_of_chain`. Another relation takes its own word: `in`, `to`, `from`, `for`, `by`, `with`, `between` (`routes_to_the_boundary`, `searches_in_chain`, `count_common_ids_with`). Two nouns side by side are enough when the first is the object or the kind of the second (`node_marking`, `chain_limit`). A call reads as a phrase: when an argument is the second thing of the relation, the name ends with the word (`in_neighbor_ids_of(node_id)`, `copy_ids_to(destination)`).
+  - A class that does a work is named for the work (`NodeMarking`). A plural noun names a class only when the class holds these things (`NodeCountsOfChains`).
+- **Ids and indexes**: An id names a thing of the network: a node, an edge, a chain. A name that holds an id ends with `_id`, and a collection of ids ends with `_ids` (`origin_id`, `node_mode_ids`).
   - The id of a thing is its position in the list of the geograph or of the graph that holds it: a node in `nodes`, a node mode in `node_mode_table`, a class in `class_table`, an edge in the arrays of the edges.
   - An id from outside the network is an external id (`external_node_ids`).
+  - An index is a place in one array of the code, with no meaning outside the module that holds this array. Its name says `index` and names the array (`index_of_each_node_in_the_reduced_node_ids_of_its_chain`). No other word names a place: not `idx`, `row`, `position` or `offset`.
 - **Types**: Public functions annotate their parameters and their return, with built-in types and `X | Y`. Each kind of value has one form. A number parameter is `float`. A returned length, or a weight inside a graph, is `int | float`. A point is one `[latitude, longitude]` pair, typed `Sequence[float]`. Its latitude and its longitude are its coordinates. A path is `str | os.PathLike`. A buffer of a C++ kernel (memory that Python and C++ both read) is `array | memoryview`. A function is `Callable` (from `collections.abc`). A default of `None` adds `| None`. A value of any type is `object`. A type of an optional dependency is written as a string.
 - **Docstrings and comments**: A docstring gives a summary, the parameters and the return. It adds the unit and the constraints, not the type. A new function uses the sections `Args:`, `Returns:` and `Raises:`. A method added to a class of release 3.6.0 keeps the layout of that class, and the docstrings of 3.6.0 stay as they are. A comment gives a reason, in full sentences. It does not tell the history of a change or name an issue.
 - **Algorithms**: A file with a new or rewritten algorithm explains it before the code, for a reader who has not seen the issue or the PR. The explanation says what the algorithm answers, how the data is stored, how a run goes and why the result is right. Each of these parts has an example with real values, and the names use the words of the explanation. Model: `scgraph/cpp/src/snap_index.hpp`.
@@ -135,10 +139,10 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
   - A change to the public API edits its docstring and its guide in the same PR.
   - The docstring of `scgraph/__init__.py` includes the README, the guides and `MIGRATING.md`. So the documentation site shows them on the page of the package.
 - `dev` has no users. A file or a name that exists only on `dev` gets no migration code. What release 3.6.0 wrote or exposed must keep working. A parameter of 3.6.0 that loses its effect stays in the signature with the default `None`, and a call that passes it gets a `DeprecationWarning`. Release 4.0 made the breaking changes of `MIGRATING.md`. What 4.0 deprecates is removed in 5.0 at the earliest. `deprecations.warn_deprecated_parameter` gives this warning for a parameter that logging replaces.
-- A PR that changes runtime code (`scgraph/`) includes a before → after from `utils/compare_versions.py` on the sections it touches, against its target branch (`--backends cpp,python` if pure-Python code changed). A PR that changes `scgraph/cpp/src/graph.cpp` runs every section: the compiler can make a search slower though its code did not change. A row of the C++ build that gets slower is a fault to correct before the merge.
-- `Closes #N` only links and closes issues for PRs into `main`. For a PR into `dev`, also link the issue by hand (the *Development* section at the right of the PR page, or `gh api graphql` with the `addCloseIssueReferences` mutation): the issue then shows the PR but stays open.
+- A PR that changes runtime code in `scgraph/` includes a before → after from `utils/compare_versions.py`. It compares the PR with its target branch, on each benchmark section that runs the changed code. If the PR changes pure-Python code, the run passes `--backends cpp,python`. A PR that changes `scgraph/cpp/src/graph.cpp` runs every section. The reason is that the compiler can make a search slower even when the code of the search did not change. The built-in networks keep some numbers small, such as the neighbors of a node, the one-way edges and the count of Pareto paths. When the cost of a change grows with such a number, the before → after includes the section `synthetic`. The PR adds a graph to it if no graph makes this number large. A row of the C++ build that gets slower is a fault to correct before the merge.
+- `Closes #N` only links and closes issues for PRs into `main`. For a PR into `dev`, also link the issue by hand. Use the *Development* section at the right of the PR page, or the `addCloseIssueReferences` mutation of `gh api graphql`. The issue then shows the PR but stays open.
 - After merging into `dev`, add the `merged in dev` label and the "Next release" milestone to the issue; it is closed when `dev` is merged into `main` (list it with `Closes #N` in that PR). Only the owner merges `dev` into `main` and releases.
-- **Network releases**: A network release publishes built networks as the assets of a GitHub release. Only a maintainer pushes its tag, `networks-YYYY.MM.DD` on a commit of `dev` (`-dev.N` for a development release, which is a test release). The guide `scgraph/pipelines/README.md`, Part 3, gives the procedure: the run, the draft, the publication, and `utils/pin_network_release.py`, which pins a network release: it writes into scgraph which release `load_geograph` loads. A release of scgraph pins a network release that is not a development release.
+- **Network releases**: A network release publishes built networks as the assets of a GitHub release. Only a maintainer pushes its tag, `networks-YYYY.MM.DD` on a commit of `dev` (`-dev.N` for a development release, which is a test release). Part 3 of the guide `scgraph/pipelines/README.md` gives the procedure: the run, the draft, the publication and the pin. `utils/pin_network_release.py` pins a network release. It writes into scgraph which release `load_geograph` loads. A release of scgraph pins a network release that is not a development release.
 
 ## Release Checklist (owner only — do not execute)
 

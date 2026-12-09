@@ -23,7 +23,7 @@ HOW THE DATA IS STORED
 node `v`. Every node from 0 to n - 1 has a dict, even a node without edges.
 `inverse_graph[v][u]` is the weight of the same edge, read from its head. It is built
 at its first read. The searches read `search_graph` and `search_inverse_graph`. These
-are `graph` and `inverse_graph`, or the reduced graph after `reduce()`
+are `graph` and `inverse_graph`, or the reduced graph after `create_reduction()`
 (`graph_reducer.py`). Example: the graph above has the `inverse_graph`
 `[{}, {0: 4, 2: 2}, {0: 1}, {1: 1, 2: 5}]`.
 
@@ -77,7 +77,7 @@ distances (`graph_reducer.py`). `heuristic_fn` still receives the destination no
 the call: the caller wrote it for these nodes, not for the boundary nodes. Example: a
 graph of 8 nodes, where every edge goes both ways. The edges 0 - 1 and 1 - 3 weigh 1,
 the edges 0 - 2 and 2 - 3 weigh 1.5, and the tail 3 - 4 - 5 weighs 1 + 1. Nodes 6 and 7
-are joined to nodes 0 to 3 by edges of weight 9, so `reduce()` hides only nodes 4 and 5.
+are joined to nodes 0 to 3 by edges of weight 9, so `create_reduction()` hides only nodes 4 and 5.
 `heuristic_fn` gives 2.9 at node 1 and 0 elsewhere. The call
 `a_star(origin_id=0, destination_id=5)` searches toward `{3: 2}`, so the smallest exit
 distance is 2. Node 1 gets the heuristic 2.9, and every other node gets 2.
@@ -121,7 +121,7 @@ weight -2 on the edge from node 2 to node 1, both return `[0, 2, 1, 3]` and the 
 """
 
 from array import array
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from heapq import heappop, heappush
 from math import asin, ceil, cos, isfinite, sin, sqrt
 from scgraph.array_checks import is_sorted_from_zero
@@ -132,10 +132,16 @@ from scgraph.errors import (
     PathNotFoundError,
 )
 from scgraph.graph_utils import (
+    CHSettings,
+    GRAPH_PREPARE_TARGETS,
+    GRAPH_RESET_CACHE_TARGETS,
+    TNRSettings,
     _last_search_in_thread,
     GraphUtils,
     GraphModifiers,
+    check_hierarchy_options,
     normalize_node_input,
+    read_target_names,
 )
 from scgraph.contraction_hierarchies import CHGraph
 from scgraph.transit_node_routing import TNRGraph
@@ -1217,6 +1223,10 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         return self._get_search_result(best_dest_node, best_dist, predecessor)
 
+    # Mark search entry points that handle reduction directly instead of
+    # using `@algorithm`, so `list_graph_algorithms` finds every algorithm.
+    a_star._is_graph_algorithm = True
+
     def _a_star_great_circle(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1426,7 +1436,7 @@ class GraphAlgorithms:
             "length": output["length"],
         }
 
-    @algorithm
+    @algorithm(uses_caller_graph=True)
     def cached_shortest_path(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1438,7 +1448,7 @@ class GraphAlgorithms:
 
         - Get the shortest path between two nodes in the graph attempting to use a cached shortest path tree if available
         - If a cached shortest path tree is not available, it will compute the shortest path tree and cache it for future use if specified by `cache`
-        - Builds each tree with Dijkstra on the searched graph and reads it with get_tree_path: after `reduce()`, the cached trees are those of the reduced graph (`inf` on reduced nodes), in both builds
+        - Builds each tree with Dijkstra on the searched graph and reads it with get_tree_path: after `create_reduction()`, the cached trees are those of the reduced graph (`inf` on reduced nodes), in both builds
         - Stores cached shortest path trees in a list (self._cache) where the index corresponds to the origin node id
         - Note: If you modify this graph after caching shortest path trees, the cached trees may become invalid
 
@@ -1500,38 +1510,96 @@ class GraphAlgorithms:
             res["path"] = []
         return res
 
+    def _build_ch_hierarchy(self) -> CHGraph:
+        """Build the CH hierarchy from `_ch_settings`, after ensuring any
+        configured reduction is ready."""
+        self._ensure_reduction()
+        settings = self._ch_settings
+        try:
+            self._ch_graph = CHGraph(
+                graph=self.search_graph,
+                inverse_graph=self.search_inverse_graph,
+                settled_limit=settings.settled_limit,
+                heuristic_fn=self.wrap_heuristic(settings.heuristic_fn),
+            )
+        except Exception:
+            self._ch_settings = None
+            self._ch_graph = None
+            raise
+        return self._ch_graph
+
+    def _build_tnr_hierarchy(self) -> TNRGraph:
+        """Build the TNR hierarchy from `_tnr_settings`, after ensuring any
+        configured reduction is ready."""
+        self._ensure_reduction()
+        settings = self._tnr_settings
+        try:
+            self._tnr_graph = TNRGraph(
+                graph=self.search_graph,
+                inverse_graph=self.search_inverse_graph,
+                settled_limit=settings.settled_limit,
+                num_transit_nodes=self._limit_transit_nodes(
+                    settings.num_transit_nodes
+                ),
+                heuristic_fn=self.wrap_heuristic(settings.heuristic_fn),
+            )
+        except Exception:
+            self._tnr_settings = None
+            self._tnr_graph = None
+            raise
+        return self._tnr_graph
+
+    @property
+    def _has_ch_settings(self) -> bool:
+        return self._ch_settings is not None
+
+    @property
+    def _has_tnr_settings(self) -> bool:
+        return self._tnr_settings is not None
+
     def create_contraction_hierarchy(
         self,
         *,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         ch_graph_kwargs: dict | None = None,
         settled_limit: int = 50,
-    ) -> CHGraph:
+        lazy: bool = False,
+    ) -> CHGraph | None:
         """
         Function:
 
-        - Create a Contraction Hierarchies (CH) graph from the current Graph object
-        - The CH graph is stored as an instance variable `self._ch_graph`
+        - Configure and optionally build a Contraction Hierarchies (CH) hierarchy for this graph.
+        - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `contraction_hierarchy()` search or `prepare()` builds the hierarchy again with the same settings.
+        - Call `remove_contraction_hierarchy()` to drop the hierarchy and forget its settings.
+        - Calling this method again with the same settings keeps an existing hierarchy.
 
         Optional Arguments:
 
         - `heuristic_fn`:
-            - Type: function or None
-            - What: A heuristic function for CH preprocessing
-            - Default: None (uses default heuristic)
-
+            - Type: Callable | None
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - Default: None
         - `ch_graph_kwargs`:
-            - Type: dict or None
-            - What: Deprecated, with no effect. Pass `settled_limit` and `heuristic_fn`
-
+            - Type: dict | None
+            - What: Deprecated and without effect. Pass `settled_limit` and `heuristic_fn`
+            - Default: None
         - `settled_limit`:
             - Type: int
-            - What: The settled count limit for witness search
+            - What: Maximum settled nodes per witness search (0 or more)
             - Default: 50
+        - `lazy`:
+            - Type: bool
+            - What: If True, record the settings without building and return None. If False, build now and return the `CHGraph`
+            - Default: False
+
+        Returns:
+
+        - The built `CHGraph`, or None when `lazy=True`.
 
         Raises:
 
-        - `ValueError`: The graph has a negative or NaN weight. A hierarchy needs weights of 0 or more
+        - `TypeError`: `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
+        - `ValueError`: `settled_limit` is below 0, or the graph has a negative or NaN weight (when `lazy=False`)
         """
         if ch_graph_kwargs is not None:
             warn_deprecated(
@@ -1539,14 +1607,32 @@ class GraphAlgorithms:
                 instead="It has no effect. Pass `settled_limit` and "
                 "`heuristic_fn`.",
             )
+        settled_limit, _ = check_hierarchy_options(
+            settled_limit=settled_limit,
+            heuristic_fn=heuristic_fn,
+            lazy=lazy,
+        )
+        new_settings = CHSettings(
+            heuristic_fn=heuristic_fn,
+            settled_limit=settled_limit,
+        )
+        if self._ch_settings != new_settings:
+            self._ch_settings = new_settings
+            self._ch_graph = None
+        if lazy:
+            return None
         if self._ch_graph is None:
-            self._ch_graph = CHGraph(
-                graph=self.search_graph,
-                inverse_graph=self.search_inverse_graph,
-                settled_limit=settled_limit,
-                heuristic_fn=self.wrap_heuristic(heuristic_fn),
-            )
+            return self._build_ch_hierarchy()
         return self._ch_graph
+
+    def remove_contraction_hierarchy(self) -> None:
+        """
+        Function:
+
+        - Drop the CH hierarchy of this graph and forget its settings.
+        """
+        self._ch_settings = None
+        self._ch_graph = None
 
     def create_tnr_hierarchy(
         self,
@@ -1555,38 +1641,47 @@ class GraphAlgorithms:
         tnr_graph_kwargs: dict | None = None,
         settled_limit: int = 50,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
-    ) -> TNRGraph:
+        lazy: bool = False,
+    ) -> TNRGraph | None:
         """
         Function:
 
-        - Create a Transit Node Routing (TNR) graph from the current Graph object
-        - The TNR graph is stored as an instance variable `self._tnr_graph`
+        - Configure and optionally build a Transit Node Routing (TNR) hierarchy for this graph.
+        - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `tnr()` search or `prepare()` builds the hierarchy again with the same settings.
+        - Call `remove_tnr_hierarchy()` to drop the hierarchy and forget its settings.
+        - Calling this method again with the same settings keeps an existing hierarchy.
 
         Optional Arguments:
 
         - `num_transit_nodes`:
             - Type: int
-            - What: The number of transit nodes to use
-                - On a reduced graph, at most the number of nodes left
+            - What: Number of top-ranked transit nodes (0 or more). On a reduced graph, capped at the count of kept nodes
             - Default: 100
-
         - `tnr_graph_kwargs`:
-            - Type: dict or None
-            - What: Deprecated, with no effect. Pass `settled_limit` and `heuristic_fn`
-
+            - Type: dict | None
+            - What: Deprecated and without effect. Pass `settled_limit` and `heuristic_fn`
+            - Default: None
         - `settled_limit`:
             - Type: int
-            - What: The settled count limit for witness search
+            - What: Maximum settled nodes per witness search (0 or more)
             - Default: 50
-
         - `heuristic_fn`:
-            - Type: function or None
-            - What: A heuristic function for TNR/CH preprocessing
+            - Type: Callable | None
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
             - Default: None
+        - `lazy`:
+            - Type: bool
+            - What: If True, record the settings without building and return None. If False, build now and return the `TNRGraph`
+            - Default: False
+
+        Returns:
+
+        - The built `TNRGraph`, or None when `lazy=True`.
 
         Raises:
 
-        - `ValueError`: The graph has a negative or NaN weight. A hierarchy needs weights of 0 or more
+        - `TypeError`: `num_transit_nodes`, `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
+        - `ValueError`: `num_transit_nodes` or `settled_limit` is below 0, or the graph has a negative or NaN weight (when `lazy=False`)
         """
         if tnr_graph_kwargs is not None:
             warn_deprecated(
@@ -1594,15 +1689,36 @@ class GraphAlgorithms:
                 instead="It has no effect. Pass `settled_limit` and "
                 "`heuristic_fn`.",
             )
+        settled_limit, normalized_transit = check_hierarchy_options(
+            settled_limit=settled_limit,
+            heuristic_fn=heuristic_fn,
+            num_transit_nodes=num_transit_nodes,
+            lazy=lazy,
+        )
+        assert normalized_transit is not None
+        num_transit_nodes = normalized_transit
+        new_settings = TNRSettings(
+            num_transit_nodes=num_transit_nodes,
+            settled_limit=settled_limit,
+            heuristic_fn=heuristic_fn,
+        )
+        if self._tnr_settings != new_settings:
+            self._tnr_settings = new_settings
+            self._tnr_graph = None
+        if lazy:
+            return None
         if self._tnr_graph is None:
-            self._tnr_graph = TNRGraph(
-                graph=self.search_graph,
-                inverse_graph=self.search_inverse_graph,
-                settled_limit=settled_limit,
-                num_transit_nodes=self._limit_transit_nodes(num_transit_nodes),
-                heuristic_fn=self.wrap_heuristic(heuristic_fn),
-            )
+            return self._build_tnr_hierarchy()
         return self._tnr_graph
+
+    def remove_tnr_hierarchy(self) -> None:
+        """
+        Function:
+
+        - Drop the TNR hierarchy of this graph and forget its settings.
+        """
+        self._tnr_settings = None
+        self._tnr_graph = None
 
     def tnr(
         self,
@@ -1633,16 +1749,22 @@ class GraphAlgorithms:
             - Default: False
         """
         self._input_check(origin_id=origin_id, destination_id=destination_id)
+        self._ensure_reduction()
         if self.is_same_chain(origin_id, destination_id):
             return self._dijkstra_on_same_chain(
                 origin_id, destination_id, length_only
             )
-        self.create_tnr_hierarchy()
+        if self._tnr_graph is None:
+            if self._tnr_settings is None:
+                self._tnr_settings = TNRSettings()
+            self._build_tnr_hierarchy()
         res = self._tnr_graph.search(
             origin_id, destination_id, length_only=length_only
         )
         res["path"] = self.expand_path(res["path"])
         return res
+
+    tnr._is_graph_algorithm = True
 
     def contraction_hierarchy(
         self,
@@ -1670,16 +1792,22 @@ class GraphAlgorithms:
         - A dictionary with 'path' and 'length' keys containing the shortest path and its length
         """
         self._input_check(origin_id=origin_id, destination_id=destination_id)
+        self._ensure_reduction()
         if self.is_same_chain(origin_id, destination_id):
             return self._dijkstra_on_same_chain(
                 origin_id, destination_id, length_only
             )
-        self.create_contraction_hierarchy()
+        if self._ch_graph is None:
+            if self._ch_settings is None:
+                self._ch_settings = CHSettings()
+            self._build_ch_hierarchy()
         res = self._ch_graph.search(
             origin_id, destination_id, length_only=length_only
         )
         res["path"] = self.expand_path(res["path"])
         return res
+
+    contraction_hierarchy._is_graph_algorithm = True
 
 
 class Graph(
@@ -1757,6 +1885,9 @@ class Graph(
             - Default: False
         """
         self.graph = graph
+        self._reduction_settings = None
+        self._ch_settings = None
+        self._tnr_settings = None
         self.reset_cache()
         if validate:
             self.validate()
@@ -1835,14 +1966,79 @@ class Graph(
         """
         return getattr(_last_search_in_thread, "node_scans", None)
 
-    def reset_cache(self) -> None:
-        super().reset_cache()
-        # The hierarchies, the graph of `bmssp` and the largest and the median
-        # finite weights: each one is built again at its first use
-        self._ch_graph = self._tnr_graph = self._bmssp_graph = None
-        self._finite_weights = None
-        # A search on a reduced graph does not read the inverse graph, and a
-        # search that needs it builds it again, as in the C++ build. Its
-        # memory is free when the kernel of a reduction of several metrics runs.
-        self._inverse_graph = None
-        self._drop_reduction()
+    def prepare(self, targets: Iterable[str] | None = None) -> None:
+        """
+        Function:
+
+        - Build configured derived structures that are not yet built.
+        - Builds only structures configured with `create_reduction()`, `create_contraction_hierarchy()`, or `create_tnr_hierarchy()` (or created implicitly by a prior `contraction_hierarchy()` or `tnr()` search).
+        - Leaves already built structures unchanged. Preparing `"hierarchy"` prepares `"reduction"` first when a reduction is configured.
+
+        Optional Arguments:
+
+        - `targets`:
+            - Type: Iterable[str] | None
+            - What: Names of the structures to prepare, from `{"reduction", "hierarchy"}`. None prepares all configured structures
+            - Default: None
+
+        Returns:
+
+        - None
+
+        Raises:
+
+        - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
+        - `ValueError`: `targets` contains an unknown target name
+        """
+        selected = read_target_names(targets, GRAPH_PREPARE_TARGETS)
+        if not selected:
+            return
+        if "reduction" in selected or "hierarchy" in selected:
+            self._ensure_reduction()
+        if "hierarchy" in selected:
+            if self._ch_settings is not None and self._ch_graph is None:
+                self._build_ch_hierarchy()
+            if self._tnr_settings is not None and self._tnr_graph is None:
+                self._build_tnr_hierarchy()
+
+    def reset_cache(self, targets: Iterable[str] | None = None) -> None:
+        """
+        Function:
+
+        - Clear built caches in memory while keeping configured settings.
+        - With `targets=None`, frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, the largest edge weight and the bucket width, and the BMSSP graph.
+        - With a target subset, clears only the selected caches and any caches that depend on them. Clearing `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`.
+        - Keeps settings from `create_reduction()`, `create_contraction_hierarchy()`, and `create_tnr_hierarchy()`, so the next search or `prepare()` rebuilds them lazily.
+
+        Optional Arguments:
+
+        - `targets`:
+            - Type: Iterable[str] | None
+            - What: Names of the caches to clear, from `{"reduction", "hierarchy", "shortest_path_trees"}`. None clears all built caches
+            - Default: None
+
+        Returns:
+
+        - None
+
+        Raises:
+
+        - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
+        - `ValueError`: `targets` contains an unknown target name
+        """
+        selected = read_target_names(targets, GRAPH_RESET_CACHE_TARGETS)
+        if not selected:
+            return
+        if targets is None:
+            # A search on a reduced graph does not read the inverse graph, and a
+            # search that needs it builds it again, as in the C++ build. Its
+            # memory is free when the kernel of a reduction of several metrics runs.
+            self._inverse_graph = None
+        if "reduction" in selected:
+            self._drop_reduction()
+            self._bmssp_graph = None
+            self._finite_weights = None
+        if "hierarchy" in selected or "reduction" in selected:
+            self._ch_graph = self._tnr_graph = None
+        if "shortest_path_trees" in selected or "reduction" in selected:
+            super().reset_cache()

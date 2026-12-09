@@ -455,12 +455,12 @@ def main():
         metavar="SECTIONS",
         help="sections a change touches, comma-separated: "
         + ", ".join(SECTIONS)
-        + " (default: all)",
+        + " (default: every section but synthetic)",
     )
     parser.add_argument(
         "--networks",
         metavar="NAMES",
-        help="networks for load, reduce and query, comma-separated (default: all"
+        help="networks for load, prepare and query, comma-separated (default: all"
         " five; see bench.py --help)",
     )
     parser.add_argument(

@@ -4,52 +4,87 @@ Unified benchmark suite for scgraph.
 
 Two uses of one script:
 
-1. Snapshot: with no argument, runs every section once (<30s with C++) and writes
-   benchmark.md at the repository root.
+1. Snapshot, a table of the times of one version. With no argument, the script runs
+   every section but synthetic once (about 40 s with C++). It writes benchmark.md at
+   the repository root.
 
        uv run utils/bench.py
 
-2. Before/after deltas (a PR, or dev against the release): utils/compare_versions.py
-   builds the environment of each version, runs this script several times alternating
-   the versions, then compares and writes a report.
+2. Before/after deltas, the changes of time between two versions. Examples are a PR
+   against its target branch, or dev against the last release of scgraph.
+   utils/compare_versions.py builds the environment of each version, runs this script
+   several times alternating the versions, then compares and writes a report.
 
-       python3 utils/compare_versions.py origin/dev my-branch --only reduce
+       python3 utils/compare_versions.py origin/dev my-branch --only prepare
 
-   By hand, each environment holds one version installed from its checkout with the
-   lockfile's versions (`uv sync --no-editable`; C++ build: SCGRAPH_REQUIRE_CPP=1,
-   pure-Python build: SCGRAPH_NO_BUILD=1) and its own SCGRAPH_CACHE_DIR; run once per
-   environment untimed, with a scratch --json (without it a full run overwrites
-   benchmark.md), then --json runs alternating the versions, then
+   By hand, give each version its own environment and its own SCGRAPH_CACHE_DIR.
+   Install the version from its checkout with the versions of the lockfile
+   (`uv sync --no-editable`). Set SCGRAPH_REQUIRE_CPP=1 for the C++ build, or
+   SCGRAPH_NO_BUILD=1 for the pure-Python build. Run the script once in each
+   environment with a scratch --json file, and do not use the times of this run.
+   Without --json, a full run overwrites benchmark.md. Then run the script with
+   --json in each environment several times, alternating the versions. At the end, run
    `python utils/bench.py --compare "base-*.json" "head-*.json"`.
 
-   --compare first reports the rows whose best time and median time over the runs
-   of each side both move beyond x1.15 in the same direction; it also lists any
-   difference in route lengths, node counts or failures. Memory rows (Linux) use the
-   median of the runs and are reported beyond x1.05 and 5 MiB. It then prints the
-   tables of benchmark.md with both versions side by side: the change in bold where
-   the rule sees one, ≈ elsewhere (without reduce's Added memory, mostly noise, and
-   the CH/TNR speed-up columns, which are ratios already). A surprising row is simply
+   --compare first reports the rows that change. A time row changes when its best
+   time and its median time over the runs both move beyond x1.15 in the same
+   direction. x1.15 is a ratio of 1.15 between the times of the two versions.
+   --compare also lists any difference in route lengths, node counts or failures.
+   Memory rows (Linux) use the median of the runs and are reported beyond x1.05 and
+   5 MiB. --compare then prints the tables of benchmark.md with both versions side by
+   side. A cell shows the change in bold where the rule finds one, and ≈ elsewhere.
+   These tables leave out the Added memory of the prepare section, which is mostly
+   noise. The first version may not have a state: release 3.6.0 has the
+   pass-through rule only. In the tables, a row
+   of such a state is compared with the `Pass-Through (Full)` row of the first
+   version, and its cell is marked ¹. A surprising row is simply
    re-run.
 
 Subsets (--only) and the changes that need them:
     load       load_geograph as each version does it (snap index included), first query,
                and the time to a reduced geograph (Load with Reduction)
                (loaders, file formats, graph construction, snapping index)
-    reduce     reduce() to each reduced state: time and results (graph_reducer and
-               its two reduction rules)
-    query      get_shortest_path per algorithm, and get_pareto_paths on us_freeway,
-               in each state (graph.py, geograph.py queries, cpp/src/graph*,
-               cpp/src/pareto_paths.hpp)
+    prepare    what a network builds once before its queries, in each state: the
+               reduction (time and results), then a contraction hierarchy (CH) and
+               a hierarchy with transit nodes (TNR) (graph_reducer and its
+               reduction rules, contraction_hierarchies.py,
+               transit_node_routing.py)
+    query      get_shortest_path per algorithm, CH and TNR included, and
+               get_pareto_paths on us_freeway, in each state (graph.py, geograph.py
+               queries, cpp/src/graph*, cpp/src/pareto_paths.hpp)
     grid       GridGraph (grid.py, bucket algorithms)
-    hierarchy  contraction hierarchies and TNR, in each reduction state
     misc       distance matrix, cached shortest path, a metric and a query by it,
                Visvalingam
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
                and 1,000 queries of three kinds (cpp/src/snap_index.*,
                cpp/src/float4.hpp, helpers/snap_index.py, helpers/hilbert.py)
+    synthetic  graphs that make large a number that the built-in networks keep
+               small, such as the neighbors of a node or the Pareto paths: the
+               reductions, CH Prep, 200 searches and get_pareto_paths (a cost
+               that grows with such a number). It runs only with --only
+               synthetic, alone or beside other sections. The run with no
+               argument writes benchmark.md and stays short, so it omits this
+               section. The section serves the comparison of two versions.
 
-The Pareto paths of the query section are a frozen scenario: a later version must
-find the same front on it, so that a change of time is a change of the code. The
+The prepare and query sections compare the hierarchies with the other algorithms:
+the same network, the same state and the same pairs of points. CH Prep and TNR Prep
+are the times of create_contraction_hierarchy and of create_tnr_hierarchy with their
+default settings, after the reduction of the row. The columns CH and TNR of the
+query section then search these hierarchies. marnet and us_freeway get these
+columns. On world_highways_and_marnet, CH Prep takes minutes, and TNR Prep needs
+more than 2 GiB. So the hierarchies of a large road network are measured on Western
+Europe, the part of this network inside WESTERN_EUROPE_BOX. The part keeps the nodes
+of the box and the edges between them, then its largest connected part: about
+110,000 nodes. Its first state is Star-Mesh (Full), or Pass-Through (Full) in a
+version without the star-mesh rule. Its second state is Star-Mesh, 2 Levels (Full),
+without the hierarchy columns: a second build would take as long as the first, and
+a hierarchy searches the first level, so its times are those of the first state. The part is measured with the C++ build, when
+world_highways_and_marnet is among the networks. It has no route between
+continents, and its times do not predict the times of the whole network.
+
+The Pareto paths of the query section use a frozen scenario, a fixed set of inputs
+that no version changes. A later version must find the same front on it. So a change
+of time is a change of the code. The
 network is us_freeway, whose file never changes. The metrics are "hours" (100 km/h
 on every edge, as in the misc section) and "tolls" (0.1 for each km of an edge whose
 two nodes lie in a toll zone). The toll zones are the squares of 4 degrees of
@@ -60,6 +95,13 @@ builds the reduction for the two metrics. Its checks are the count of paths and 
 totals of the first and the last path; they are equal in the three states. A version
 without get_pareto_paths, or whose create_metric has no edge_weight_fn, gets no row.
 
+The synthetic section builds each graph in this script, with fixed random seeds.
+The docstring of each builder names the number that the graph makes large. Each
+operation runs once on a new graph. A reduction row counts the kept nodes of the
+first level. The checks are the sum of the lengths of the searches and the count
+of Pareto paths. To add a graph, write its builder and add a row to
+SYNTHETIC_GRAPHS.
+
 Every time is in ms from one perf_counter reading, or a mean over the pairs of a row
 (the cached tree hit: over 100 calls); one untimed call per algorithm warms up each row.
 A query row of the snap section times 200 queries after an untimed pass over them, and
@@ -68,26 +110,37 @@ a reference, given with the version of the package, and its times change only wi
 Load times read the file from the OS cache (warm). 3.6.0 (a GeoKDTree) and later
 versions (since #157) build the snapping index while loading; "Index in Load" estimates
 that part of Load by a second build, timed alone after the first query. Memory (Linux
-only): "Peak" is the peak RSS of the process during load and first query, "Added" the
-peak during reduce(), or during the build of a snapping index, minus the RSS before it
-(the peak is reset through /proc/self/clear_refs). Before an index build, the script
-asks glibc to give its free memory back (malloc_trim), so that the build cannot reuse
-it; Python's own free blocks stay. OrderedSnapIndex is built as a load builds it, from the
+only): "Peak" is the peak RSS of the process during load and first query. In the
+prepare section, "Peak" is the peak RSS of a new process that loads the network and
+builds the state of the row: it is the memory that this state needs, interpreter
+included. Western Europe has no such value, because its process also holds the whole
+network. "Added" is the
+peak during the reduction, or during the build of a snapping index, minus the RSS before it.
+Before such a step, the script resets the peak to the current RSS through
+/proc/self/clear_refs. Before an index build, the script calls malloc_trim, the glibc
+function that gives free memory back to the system. So the build cannot reuse this
+memory. Python's own free blocks stay. OrderedSnapIndex is built as a load builds it, from the
 coordinates of the network, and GeoKDTree from plain lists, as in 3.6.0. Rows run in
 sequence in one process, so a row's time and memory depend on the rows before it:
 compare runs of the same --only and --networks. Reduction states are explicit:
 
     Not Reduced             no reduction (the loads pass reduce_iterations=0)
     Pass-Through (Full)     the reduction rule of the pass-through nodes
-    Star-Triangle (Full)  the star-triangle reduction rule
+    Star-Triangle (Full)    the star-triangle reduction rule
+    Star-Mesh (Full)        the star-mesh reduction rule
+    Star-Mesh, 2 Levels (Full)  the star-mesh reduction rule, with level_count=2
 
 "Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
-A state of n passes would be named "Pass-Through (n Pass)". A version without the
-parameter `reduction_rule` of reduce() has the first two states only, and gets no row
-for the third. No row depends on the version's reduction default:
+A state of n passes would be named "Pass-Through (n Pass)". A geograph builds its
+reduction and its hierarchies with its own methods where the version has them: a
+reduction made on its `graph_object` is built again at the first query, and this
+build drops the hierarchies. A version without the
+parameter `reduction_rule` of reduce() has the first two states only. A version gets no
+row for a reduction rule that it does not have. No row depends on the version's reduction default:
 "Load with Reduction" is the time of load_geograph with reduce_iterations=-1, then of
-reduce(lazy=False), which builds the reduction that the load asked for. A version without
-the parameter `lazy` builds it in the load. Both reduce with the default reduction rule of
+create_reduction(lazy=False), which builds the reduction that the load asked for. A version
+without create_reduction() calls reduce(lazy=False). A version without the parameter `lazy`
+builds it in the load. Both reduce with the default reduction rule of
 the version.
 """
 
@@ -98,16 +151,21 @@ import json
 import math
 import os
 import platform
+import random
 import subprocess
 import statistics
 import sys
 import time
 from datetime import datetime, timezone
+from functools import partial
 from importlib import metadata
 from pathlib import Path
 
 BENCHMARK_MD_PATH = Path(__file__).resolve().parent.parent / "benchmark.md"
-SECTIONS = ["load", "reduce", "query", "grid", "hierarchy", "misc", "snap"]
+SECTIONS = "load prepare query grid misc snap synthetic".split()
+# The run with no --only skips the synthetic section, so that it stays at about
+# 40 seconds with C++
+DEFAULT_SECTIONS = [section for section in SECTIONS if section != "synthetic"]
 # Passed explicitly: 3.6.0 reads only its cache_dir argument, not the variable
 CACHE_DIR = os.environ.get("SCGRAPH_CACHE_DIR")
 NETWORKS = [
@@ -119,7 +177,7 @@ NETWORKS = [
 ]
 # Fixed (latitude, longitude) pairs, nodes of the built-in networks: the same nodes
 # in any numbering. QUERY_PAIRS: query section (its first pair also times the first
-# query); FIRST_PAIRS: first query of the other networks; HIERARCHY_PAIRS: section 5.
+# query); FIRST_PAIRS: first query of the other networks.
 QUERY_PAIRS = {
     "marnet": [
         ((43.5148, 37.2408), (39.5276, 49.6551)),
@@ -147,32 +205,18 @@ FIRST_PAIRS = {
     "oak_ridge_maritime": ((51.3, 179.5), (43.7258, -69.7537)),
     "north_america_rail": ((42.652, -112.191), (29.715, -95.333)),
 }
-HIERARCHY_PAIRS = {
-    "marnet": [
-        ((37.9027, 12.3641), (52.8569, 1.7064)),
-        ((-53.0907, -73.4436), (29.385, -89.5885)),
-        ((7.5167, -117.4664), (-6.3133, -146.2597)),
-        ((63.3996, 7.3788), (44.1888, -7.2684)),
-        ((10.0, 103.7407), (-19.0009, 41.8471)),
-        ((42.1021, 19.0579), (57.7286, -39.3167)),
-        ((-2.512, -92.4763), (-35.1023, -15.3071)),
-        ((63.0298, -1.7065), (36.7, 31.0)),
-        ((-12.5384, -137.5827), (2.5118, -42.4761)),
-        ((-12.7045, 114.9835), (-5.0572, -115.0001)),
-    ],
-    "us_freeway": [
-        ((35.276, -107.984), (43.129, -77.635)),
-        ((21.364, -157.781), (48.75, -111.862)),
-        ((39.477, -91.3), (38.619, -90.264)),
-        ((33.602, -101.845), (30.217, -82.707)),
-        ((40.751, -111.911), (44.776, -91.527)),
-        ((38.579, -112.331), (37.039, -113.598)),
-        ((35.625, -80.861), (42.861, -71.334)),
-        ((32.092, -81.131), (42.605, -83.174)),
-        ((34.156, -118.243), (34.266, -118.472)),
-        ((42.153, -87.874), (44.041, -106.638)),
-    ],
-}
+# Western Europe, a part of world_highways_and_marnet for the hierarchy columns
+# (see the docstring): its name in the tables, the box of its nodes (south, north,
+# west and east bounds in degrees), and its pairs, nodes closest to ten cities
+WESTERN_EUROPE = "world_highways_and_marnet, Western Europe"
+WESTERN_EUROPE_BOX = (36, 60, -10, 20)
+WESTERN_EUROPE_PAIRS = [
+    ((38.717, -9.136), (52.522, 13.409)),  # Lisbon to Berlin
+    ((37.389, -5.984), (59.333333, 18.05)),  # Seville to Stockholm
+    ((55.857, -4.244), (40.846, 14.266)),  # Glasgow to Naples
+    ((48.383333, -4.5), (48.201, 16.368)),  # Brest to Vienna
+    ((51.508, -0.131), (41.908, 12.503)),  # London to Rome
+]
 ALGORITHMS = [
     ("dijkstra", "Dijkstra"),
     ("bidirectional_dijkstra", "BiDijkstra"),
@@ -181,13 +225,34 @@ ALGORITHMS = [
     ("bidirectional_buckets", "BiBuckets"),
     ("bmssp", "BMSSP"),
 ]
-# A state of a network: its name, then the iterations and the reduction rule of its
-# reduce()
-REDUCTION_STATES = [
-    ("Not Reduced", 0, None),
-    ("Pass-Through (Full)", -1, "pass_through"),
-    ("Star-Triangle (Full)", -1, "star_triangle"),
+# A hierarchy: the name of its algorithm, its column, and the method that builds
+# it. Each is built with its default settings, as a user who sets nothing gets it
+# (create_tnr_hierarchy: 100 transit nodes).
+HIERARCHIES = [
+    ("contraction_hierarchy", "CH", "create_contraction_hierarchy"),
+    ("tnr", "TNR", "create_tnr_hierarchy"),
 ]
+# The built-in networks whose rows have the hierarchy columns
+HIERARCHY_NETWORKS = ["marnet", "us_freeway"]
+# A state of a network: its name, then the iterations, the reduction rule and the
+# count of levels of its reduction
+REDUCTION_STATES = [
+    ("Not Reduced", 0, None, 1),
+    ("Pass-Through (Full)", -1, "pass_through", 1),
+    ("Star-Triangle (Full)", -1, "star_triangle", 1),
+    ("Star-Mesh (Full)", -1, "star_mesh", 1),
+    ("Star-Mesh, 2 Levels (Full)", -1, "star_mesh", 2),
+]
+
+# The state that a comparison reads in its first version, for a state that this
+# version does not have. Release 3.6.0 has the pass-through rule only, so a row of
+# another reduction rule is compared with its `Pass-Through (Full)` row. A row with
+# two levels is compared with the row of its reduction rule with one level.
+REFERENCE_STATE_OF_MISSING_STATE = {
+    "Star-Triangle (Full)": "Pass-Through (Full)",
+    "Star-Mesh (Full)": "Pass-Through (Full)",
+    "Star-Mesh, 2 Levels (Full)": "Star-Mesh (Full)",
+}
 # The frozen scenario of the Pareto paths (see the docstring): the network, the
 # metric "hours" (also created by the misc section), the width in degrees of the
 # square cells of the toll zones, and the toll for 1 km in a toll zone
@@ -293,7 +358,8 @@ def mean_time(results, section, row, column, calls, key):
 
 def summarize(out):
     """What a call returns that must not change between versions: a length, or for a
-    list of Pareto paths their count and the totals of the first and the last."""
+    list of Pareto paths their count and the totals of the first and the last.
+    """
     if isinstance(out, list):
         totals = [
             [round_length(path["metric_totals"][m]) for m in PARETO_METRICS]
@@ -313,21 +379,252 @@ def point(coordinates):
     return {"latitude": coordinates[0], "longitude": coordinates[1]}
 
 
-def time_reduce(graph_object, iterations, reduction_rule):
-    """The time of reduce() in ms, or None for a reduction rule that the version does
-    not have."""
+def get_reduction_method(graph_object):
+    """The method that reduces a graph or a geograph in the version: create_reduction(),
+    or reduce() in a version without create_reduction(), such as 3.6.0. Both take
+    `iterations` first."""
+    return getattr(graph_object, "create_reduction", None) or graph_object.reduce
+
+
+def time_reduce(graph_object, iterations, reduction_rule, level_count):
+    """The time of the reduction in ms, or None for a reduction rule or a count of
+    levels that the version does not have. A reduction with one level calls the method
+    of get_reduction_method(), which every version has."""
+    if level_count != 1:
+        try:
+            return timed(
+                graph_object.create_reduction,
+                iterations=iterations,
+                reduction_rule=reduction_rule,
+                level_count=level_count,
+            )[0]
+        except (AttributeError, TypeError):
+            # The version has no create_reduction(), or no parameter `level_count`
+            return None
+    reduction_method = get_reduction_method(graph_object)
     try:
         return timed(
-            graph_object.reduce,
+            reduction_method,
             iterations=iterations,
             reduction_rule=reduction_rule,
         )[0]
+    except ValueError:
+        # The version has the parameter, and not this reduction rule
+        return None
     except TypeError:
         # A version without the parameter `reduction_rule` has the reduction rule of
         # the pass-through nodes only
         if reduction_rule != "pass_through":
             return None
-        return timed(graph_object.reduce, iterations=iterations)[0]
+        return timed(reduction_method, iterations=iterations)[0]
+
+
+def time_geograph_reduction(geo, iterations, reduction_rule, level_count):
+    """The time in ms of the reduction that a geograph builds, or None for a
+    reduction rule or a count of levels that the version does not have. A version
+    without GeoGraph.create_reduction() reduces with GeoGraph.reduce(), which takes
+    the arguments of Graph.reduce()."""
+    if not hasattr(geo, "create_reduction"):
+        return time_reduce(geo, iterations, reduction_rule, level_count)
+    settings = {"iterations": iterations, "reduction_rule": reduction_rule}
+    if level_count != 1:
+        settings["level_count"] = level_count
+    try:
+        return timed(geo.create_reduction, **settings)[0]
+    except (TypeError, ValueError):
+        # The version has no parameter `level_count`, or not this reduction rule
+        return None
+
+
+def read_peak_of_state(net, state_name):
+    """Return the peak RSS in MiB of a new process that loads a built-in network
+    and builds one reduction state, or None where the peak cannot be read. The
+    process of the benchmark cannot give this value: it builds the states one
+    after the other, and a reduction takes the memory that the reduction before
+    it freed."""
+    if memory_read() is None:
+        return None
+    isolated = ["-I"] if sys.flags.isolated else []
+    done = subprocess.run(
+        [
+            sys.executable,
+            *isolated,
+            __file__,
+            "--peak-of-state",
+            net,
+            state_name,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    return float(done.stdout) if done.returncode == 0 else None
+
+
+def print_peak_of_state(net, state_name):
+    """The work of the process that read_peak_of_state starts: load the network,
+    build the state, print the peak RSS of this process."""
+    from scgraph import GeoGraph
+
+    geo = GeoGraph.load_geograph(net, cache_dir=CACHE_DIR, reduce_iterations=0)
+    state = next(state for state in REDUCTION_STATES if state[0] == state_name)
+    time_geograph_reduction(geo, *state[1:])
+    print(memory_read())
+
+
+def bench_reduction_state(
+    results, net, geo, state, pairs, should_build_hierarchies
+):
+    """Write the rows of one state of a geograph in the prepare and query sections.
+    The geograph builds the reduction of the state, then its hierarchies if
+    `should_build_hierarchies`. The queries run between `pairs`, and a network without
+    pairs gets no query row. Return False when the version does not have the
+    state."""
+    name, iterations, reduction_rule, level_count = state
+    row = [net, name]
+    node_count = len(geo.nodes)
+    kept_nodes = node_count
+    if iterations:
+        before = memory_mark()
+        ms = time_geograph_reduction(
+            geo, iterations, reduction_rule, level_count
+        )
+        if ms is None:
+            return False
+        added = memory_read() - before if before is not None else None
+        kept_nodes, kept_edges = reduced_counts(geo.graph_object)
+    elif should_build_hierarchies:
+        kept_edges = sum(len(edges) for edges in geo.graph)
+    # The counts come first, so that every row starts with the same columns
+    if iterations or should_build_hierarchies:
+        results.cell("prepare", row, "Kept nodes", kept_nodes, "count")
+        if kept_edges is not None:
+            results.cell("prepare", row, "Kept edges", kept_edges, "count")
+        results.cell(
+            "prepare",
+            row,
+            "Node reduction %",
+            100 * (node_count - kept_nodes) / node_count,
+            "%",
+        )
+    if iterations:
+        results.cell("prepare", row, "Reduce", ms)
+        results.cell("prepare", row, "Added", added, unit="MiB")
+        if net in NETWORKS and "prepare" in results.sections:
+            peak = read_peak_of_state(net, name)
+            results.cell("prepare", row, "Peak", peak, unit="MiB")
+    if should_build_hierarchies:
+        for _, label, method_name in HIERARCHIES:
+            # Release 3.6.0 builds a hierarchy on the graph of the geograph
+            create = getattr(geo, method_name, None) or getattr(
+                geo.graph_object, method_name
+            )
+            results.cell("prepare", row, f"{label} Prep", timed(create)[0])
+    if not pairs or "query" not in results.sections:
+        return True
+    results.cell("query", row, "Kept nodes", kept_nodes, unit="count")
+    algorithms = ALGORITHMS + [
+        hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies
+    ]
+    for algorithm, label in algorithms:
+        # About 1 s per query on the world network: it would double the run
+        if algorithm == "bmssp" and net == "world_highways_and_marnet":
+            continue
+        mean_time(
+            results,
+            "query",
+            row,
+            label,
+            query_calls(geo, pairs, algorithm),
+            f"{net}|{name}|{algorithm}",
+        )
+    return True
+
+
+def build_western_europe():
+    """Return the geograph of WESTERN_EUROPE. Its nodes are the nodes of
+    world_highways_and_marnet inside WESTERN_EUROPE_BOX, and its edges are the
+    edges between them. Of this graph, the geograph keeps the largest connected
+    part, so that a route joins any two of its nodes."""
+    from scgraph import GeoGraph
+
+    world = GeoGraph.load_geograph(
+        "world_highways_and_marnet", cache_dir=CACHE_DIR, reduce_iterations=0
+    )
+    nodes, graph = world.nodes, world.graph
+    del world
+    south, north, west, east = WESTERN_EUROPE_BOX
+    # A node outside the box counts as seen, so that no part includes it
+    is_seen = [
+        not (south <= point[0] <= north and west <= point[1] <= east)
+        for point in nodes
+    ]
+    largest_part = []
+    for first_id in range(len(nodes)):
+        if is_seen[first_id]:
+            continue
+        is_seen[first_id] = True
+        part, stack = [first_id], [first_id]
+        while stack:
+            for neighbor_id in graph[stack.pop()]:
+                if not is_seen[neighbor_id]:
+                    is_seen[neighbor_id] = True
+                    part.append(neighbor_id)
+                    stack.append(neighbor_id)
+        if len(part) > len(largest_part):
+            largest_part = part
+    largest_part.sort()
+    part_id = {world_id: i for i, world_id in enumerate(largest_part)}
+    return GeoGraph(
+        graph=[
+            {
+                part_id[neighbor_id]: weight
+                for neighbor_id, weight in graph[world_id].items()
+                if neighbor_id in part_id
+            }
+            for world_id in largest_part
+        ],
+        nodes=[list(nodes[world_id]) for world_id in largest_part],
+    )
+
+
+def bench_grid_hierarchies(results):
+    """Section prepare: CH Prep and TNR Prep on an open grid. A grid has many paths
+    of equal length: the costly case for a hierarchy."""
+    from scgraph import Graph, GridGraph
+
+    print("  - 50x50 grid")
+    g = Graph(
+        GridGraph(
+            x_size=50, y_size=50, blocks=[], add_exterior_walls=True
+        ).graph
+    )
+    row = ["50x50 Open Grid", "Not Reduced"]
+    ms, _ = timed(g.create_contraction_hierarchy)
+    results.cell("prepare", row, "CH Prep", ms)
+    ms, _ = timed(g.create_tnr_hierarchy, num_transit_nodes=20)
+    results.cell("prepare", row, "TNR Prep", ms)
+
+
+def bench_western_europe(results):
+    """Sections prepare and query of WESTERN_EUROPE: one state with one level and
+    the hierarchies, then the state with two levels."""
+    geo = build_western_europe()
+    states = {state[0]: state for state in REDUCTION_STATES}
+
+    def bench(name, should_build_hierarchies):
+        return bench_reduction_state(
+            results,
+            WESTERN_EUROPE,
+            geo,
+            states[name],
+            WESTERN_EUROPE_PAIRS,
+            should_build_hierarchies,
+        )
+
+    # A version without the star-mesh rule has the pass-through rule
+    if not bench("Star-Mesh (Full)", True):
+        bench("Pass-Through (Full)", True)
+    bench("Star-Mesh, 2 Levels (Full)", False)
 
 
 def load_reduced_geograph(net):
@@ -336,7 +633,7 @@ def load_reduced_geograph(net):
 
     geo = GeoGraph.load_geograph(net, cache_dir=CACHE_DIR, reduce_iterations=-1)
     try:
-        geo.reduce(lazy=False)
+        get_reduction_method(geo)(lazy=False)
     except TypeError:
         # A version without the parameter `lazy` reduced the network in the load
         pass
@@ -344,6 +641,14 @@ def load_reduced_geograph(net):
 
 
 def reduced_counts(graph_object):
+    """
+    Return the counts of the nodes and of the edges that a search runs on.
+    With two levels, these are the kept nodes of the last level. No public
+    attribute gives the edges between them, so the count of edges is None.
+    """
+    levels = getattr(graph_object, "reduction_level_statistics", [])
+    if len(levels) > 1:
+        return levels[-1]["kept_node_count"], None
     is_red = graph_object.is_reduced
     rg = graph_object.reduced_graph
     nodes = sum(1 for r in is_red if not r)
@@ -362,7 +667,7 @@ def query_calls(geo, pairs, algorithm):
 
 
 def bench_networks(results, networks):
-    """Sections load, reduce and query, one network at a time (one copy in memory)."""
+    """Sections load, prepare and query, one network at a time (one copy in memory)."""
     from scgraph import GeoGraph
 
     sections = results.sections
@@ -416,58 +721,18 @@ def bench_networks(results, networks):
         )
         results.cell("load", [net], "Peak", peak, unit="MiB")
 
-        if "reduce" in sections or ("query" in sections and net in QUERY_PAIRS):
-            for state, iterations, reduction_rule in REDUCTION_STATES:
-                if iterations:
-                    before = memory_mark()
-                    ms = time_reduce(
-                        geo.graph_object, iterations, reduction_rule
-                    )
-                    if ms is None:
-                        continue
-                    added = (
-                        memory_read() - before if before is not None else None
-                    )
-                    nodes, red_edges = reduced_counts(geo.graph_object)
-                    row = [net, state]
-                    results.cell("reduce", row, "Reduce", ms)
-                    results.cell("reduce", row, "Added", added, unit="MiB")
-                    results.cell(
-                        "reduce", row, "Effective nodes", nodes, "count"
-                    )
-                    results.cell(
-                        "reduce", row, "Effective edges", red_edges, "count"
-                    )
-                    results.cell(
-                        "reduce",
-                        row,
-                        "Node reduction %",
-                        100 * (n - nodes) / n,
-                        "%",
-                    )
-                else:
-                    nodes = n
-                if net not in QUERY_PAIRS or "query" not in sections:
-                    continue
-                row = [net, state]
-                results.cell(
-                    "query", row, "Effective nodes", nodes, unit="count"
+        if "prepare" in sections or (
+            "query" in sections and net in QUERY_PAIRS
+        ):
+            for state in REDUCTION_STATES:
+                bench_reduction_state(
+                    results,
+                    net,
+                    geo,
+                    state,
+                    QUERY_PAIRS.get(net),
+                    net in HIERARCHY_NETWORKS,
                 )
-                for algorithm, label in ALGORITHMS:
-                    # About 1 s per query on the world network: it would double the run
-                    if (
-                        algorithm == "bmssp"
-                        and net == "world_highways_and_marnet"
-                    ):
-                        continue
-                    mean_time(
-                        results,
-                        "query",
-                        row,
-                        label,
-                        query_calls(geo, QUERY_PAIRS[net], algorithm),
-                        f"{net}|{state}|{algorithm}",
-                    )
         del geo
         gc.collect()
         if "load" in sections:
@@ -516,12 +781,17 @@ def bench_pareto_paths(results):
         )
     except TypeError:
         return
-    for state, iterations, reduction_rule in REDUCTION_STATES:
+    for state, iterations, reduction_rule, level_count in REDUCTION_STATES:
         if iterations:
-            if time_reduce(geo.graph_object, iterations, reduction_rule) is None:
+            if (
+                time_reduce(
+                    geo.graph_object, iterations, reduction_rule, level_count
+                )
+                is None
+            ):
                 continue
         else:
-            geo.graph_object.reduce(iterations=0)
+            get_reduction_method(geo.graph_object)(iterations=0)
         # The call that is not timed builds the reduction for the two metrics
         calls = [
             lambda u=u, v=v: geo.get_pareto_paths(
@@ -567,7 +837,7 @@ def bench_gridgraphs(results):
             shape=shape,
             add_exterior_walls=True,
         )
-        results.cell("grid", [name], "Nodes", len(grid.graph), unit="count")
+        results.cell("grid", [name], "Nodes", len(grid.nodes), unit="count")
         results.cell("grid", [name], "Creation", ms)
         orig, dest = {"x": 1, "y": 1}, {"x": size - 2, "y": size - 2}
         for label, kwargs in algorithms:
@@ -575,89 +845,6 @@ def bench_gridgraphs(results):
                 orig, dest, cache=False, **kw
             )
             mean_time(results, "grid", [name], label, [call], f"{name}|{label}")
-
-
-def bench_hierarchy(results):
-    from scgraph import GeoGraph, Graph
-
-    for net in ["marnet", "us_freeway"]:
-        geo = GeoGraph.load_geograph(
-            net, cache_dir=CACHE_DIR, reduce_iterations=0
-        )
-        adj = geo.graph
-        node_id = {(p[0], p[1]): i for i, p in enumerate(geo.nodes)}
-        pairs = [(node_id[u], node_id[v]) for u, v in HIERARCHY_PAIRS[net]]
-        del geo
-        dijkstra_not_reduced = None
-        for state, iterations, reduction_rule in REDUCTION_STATES:
-            g = Graph(adj)
-            if (
-                iterations
-                and time_reduce(g, iterations, reduction_rule) is None
-            ):
-                continue
-            print(f"  - {net} ({state})")
-            row = [net, state]
-            key = f"{net}|{state}"
-            mean_time(
-                results,
-                "hierarchy",
-                row,
-                "Dijkstra",
-                [lambda u=u, v=v: g.dijkstra(u, v) for u, v in pairs],
-                f"{key}|dijkstra",
-            )
-            ms, _ = timed(g.create_contraction_hierarchy)
-            results.cell("hierarchy", row, "CH Prep", ms)
-            mean_time(
-                results,
-                "hierarchy",
-                row,
-                "CH Query",
-                [
-                    lambda u=u, v=v: g.contraction_hierarchy(u, v)
-                    for u, v in pairs
-                ],
-                f"{key}|ch",
-            )
-            ms, _ = timed(g.create_tnr_hierarchy, num_transit_nodes=50)
-            results.cell("hierarchy", row, "TNR Prep", ms)
-            mean_time(
-                results,
-                "hierarchy",
-                row,
-                "TNR Query",
-                [lambda u=u, v=v: g.tnr(u, v) for u, v in pairs],
-                f"{key}|tnr",
-            )
-            cells = results.cells
-            dijkstra = cells.get(("hierarchy", tuple(row), "Dijkstra"), {})
-            if dijkstra_not_reduced is None:
-                dijkstra_not_reduced = dijkstra.get("value")
-            for query in ["CH", "TNR"]:
-                q = cells.get(("hierarchy", tuple(row), f"{query} Query"), {})
-                speedup = (
-                    dijkstra_not_reduced / q["value"]
-                    if dijkstra_not_reduced and q.get("value")
-                    else None
-                )
-                # Relative to the unreduced Dijkstra of the same network
-                results.cell("hierarchy", row, f"{query} Speedup", speedup, "x")
-
-    # A grid has many paths of equal length: the costly case for a hierarchy
-    from scgraph import GridGraph
-
-    print("  - 50x50 grid")
-    g = Graph(
-        GridGraph(
-            x_size=50, y_size=50, blocks=[], add_exterior_walls=True
-        ).graph
-    )
-    row = ["50x50 Open Grid", "Not Reduced"]
-    ms, _ = timed(g.create_contraction_hierarchy)
-    results.cell("hierarchy", row, "CH Prep", ms)
-    ms, _ = timed(g.create_tnr_hierarchy, num_transit_nodes=20)
-    results.cell("hierarchy", row, "TNR Prep", ms)
 
 
 def bench_misc(results):
@@ -756,7 +943,6 @@ def bench_misc(results):
 def bench_snap(results):
     """OrderedSnapIndex against GeoKDTree on one network: build, memory, three kinds of query."""
     import ctypes
-    import random
 
     from geokdtree import GeoKDTree
     from scgraph import GeoGraph
@@ -823,6 +1009,191 @@ def bench_snap(results):
             ms_per_1000 = ms / SNAP_QUERIES_PER_ROW * 1000
             results.cell("snap", row, label, ms_per_1000, failed=failed)
         results.check("snap", row[0], km["GeoKDTree"])
+
+
+def build_depot_with_ring(customer_count):
+    """A depot with customers on a ring makes large the degree of one node
+    whose neighbors are joined."""
+    graph = [{customer: 5.0 for customer in range(1, customer_count + 1)}]
+    for customer in range(1, customer_count + 1):
+        before = customer - 1 if customer > 1 else customer_count
+        after = customer + 1 if customer < customer_count else 1
+        graph.append({0: 5.0, before: 1.0, after: 1.0})
+    return graph
+
+
+def build_depots_and_customers(depot_count, customer_count):
+    """Depots that each serve every customer make large the count of routes
+    of two edges between two depots."""
+    draw = random.Random(2).randint
+    graph = [{} for _ in range(depot_count + customer_count)]
+    for depot in range(depot_count):
+        for customer in range(depot_count, depot_count + customer_count):
+            weight = float(draw(1, 100))
+            graph[depot][customer] = graph[customer][depot] = weight
+    return graph
+
+
+def build_clique(node_count):
+    """A table of distances between sites, given as a graph, makes large the
+    degree of every node."""
+    draw = random.Random(1).randint
+    graph = [{} for _ in range(node_count)]
+    for u in range(node_count):
+        for v in range(u + 1, node_count):
+            graph[u][v] = graph[v][u] = float(draw(1, 100))
+    return graph
+
+
+def build_scale_free(node_count):
+    """A network of air routes makes large the degree of a few nodes among
+    many nodes of low degree."""
+    rng = random.Random(4)
+    graph = [{} for _ in range(node_count)]
+    # The list `ends` holds each node once for each of its edges. A new node
+    # takes its neighbors at random from `ends`. So a node with more edges has
+    # a higher chance to become a neighbor of the new node.
+    ends = []
+    for u in range(4):
+        for v in range(u + 1, 4):
+            graph[u][v] = graph[v][u] = 1.0
+            ends += [u, v]
+    for u in range(4, node_count):
+        for v in {rng.choice(ends) for _ in range(3)}:
+            graph[u][v] = graph[v][u] = float(rng.randint(1, 100))
+            ends += [u, v]
+    return graph
+
+
+def build_line(node_count):
+    """A pipeline makes large the node count of one chain and the edge count
+    of a route."""
+    graph = [{} for _ in range(node_count)]
+    for u in range(node_count - 1):
+        graph[u][u + 1] = graph[u + 1][u] = 1.0
+    return graph
+
+
+def build_ladder(leg_count):
+    """A transport in legs, each by a fast and dear mode or a slow and cheap
+    mode, makes large the count of Pareto paths.
+
+    Leg k saves 2 ** k hours by the fast mode, and saves 2 ** k euros by the
+    slow mode. So each of the 2 ** leg_count paths is a Pareto path. The
+    function returns the graph, the weights of the metrics "hours" and
+    "euros", and the point of each node.
+    """
+    graph, hours, euros, nodes = [{}], {}, {}, [[0.0, 0.0]]
+    for leg in range(leg_count):
+        start, fast, slow, end = 3 * leg, 3 * leg + 1, 3 * leg + 2, 3 * leg + 3
+        graph += [{}, {}, {}]
+        middle = leg * 0.01 + 0.005
+        nodes += [[0.01, middle], [-0.01, middle], [0.0, (leg + 1) * 0.01]]
+        for u, v, hour, euro in [
+            (start, fast, 0.0, float(2**leg)),
+            (fast, end, 0.0, 0.0),
+            (start, slow, float(2**leg), 0.0),
+            (slow, end, 0.0, 0.0),
+        ]:
+            graph[u][v] = graph[v][u] = 1.0
+            hours[(u, v)] = hours[(v, u)] = hour
+            euros[(u, v)] = euros[(v, u)] = euro
+    return graph, hours, euros, nodes
+
+
+# The operations of the synthetic section. A reduction has the name of its
+# state in REDUCTION_STATES.
+ONE_LEVEL, TWO_LEVELS = "Star-Mesh (Full)", "Star-Mesh, 2 Levels (Full)"
+REDUCTIONS = [ONE_LEVEL, TWO_LEVELS]
+CH_PREP = "CH Prep"
+SEARCH_COUNT = 200
+SEARCHES = f"{SEARCH_COUNT} Dijkstra Searches, {ONE_LEVEL}"
+# SYNTHETIC_GRAPHS lists the graphs of the synthetic section. Each row gives a
+# name, a builder, the one argument of the builder, and the operations. This
+# argument is the size of the graph, such as a node count or a customer count.
+# The sizes keep a run of the section in the C++ build to seconds.
+SYNTHETIC_GRAPHS = [
+    ("Depot with a ring", build_depot_with_ring, 40_000, REDUCTIONS),
+    ("Depot with a ring", build_depot_with_ring, 5_000, [CH_PREP]),
+    ("2 depots", partial(build_depots_and_customers, 2), 50_000, [ONE_LEVEL]),
+    ("20 depots", partial(build_depots_and_customers, 20), 2_500, REDUCTIONS),
+    ("Clique", build_clique, 300, REDUCTIONS),
+    ("Clique", build_clique, 100, [CH_PREP]),
+    ("Scale-free", build_scale_free, 5_000, [*REDUCTIONS, SEARCHES]),
+    ("Line", build_line, 200_000, [ONE_LEVEL, CH_PREP]),
+]
+LADDER_LEG_COUNT = 10
+
+
+def bench_synthetic(results):
+    """bench_synthetic times each operation of SYNTHETIC_GRAPHS once, each time
+    on a new graph. Then it times get_pareto_paths on the graph of
+    build_ladder."""
+    from scgraph import GeoGraph, Graph
+
+    states = {state[0]: state[1:] for state in REDUCTION_STATES}
+    for name, build, size, operations in SYNTHETIC_GRAPHS:
+        rows = build(size)
+        name = f"{name}, {len(rows):,} nodes"
+        print(f"  - {name}")
+        for operation in operations:
+            graph = Graph([dict(row) for row in rows])
+            if operation == CH_PREP:
+                ms = timed(graph.create_contraction_hierarchy)[0]
+            elif operation == SEARCHES:
+                ms = time_reduce(graph, *states[ONE_LEVEL])
+                if ms is not None:
+                    draw = random.Random(5).randrange
+                    pairs = [
+                        (draw(size), draw(size)) for _ in range(SEARCH_COUNT)
+                    ]
+                    ms, lengths = timed(
+                        list, (graph.dijkstra(u, v)["length"] for u, v in pairs)
+                    )
+                    key = f"{name}|{operation}"
+                    results.check("synthetic", key, round_length(sum(lengths)))
+            else:
+                ms = time_reduce(graph, *states[operation])
+            if ms is None:
+                continue
+            row = [name, operation]
+            results.cell("synthetic", row, "Time", ms)
+            if operation in states:
+                kept = reduced_counts(graph)[0]
+                results.cell("synthetic", row, "Kept nodes", kept, "count")
+
+    name = f"Ladder, {LADDER_LEG_COUNT} legs"
+    print(f"  - {name}")
+    graph, hours, euros, nodes = build_ladder(LADDER_LEG_COUNT)
+    geograph = GeoGraph(graph=graph, nodes=nodes)
+    # A version without get_pareto_paths, or without `edge_weights`, gets no row
+    if not hasattr(type(geograph), "get_pareto_paths"):
+        return
+    try:
+        geograph.create_metric("hours", weight_per_km=1, edge_weights=hours)
+        geograph.create_metric("euros", weight_per_km=1, edge_weights=euros)
+    except TypeError:
+        return
+
+    def time_pareto_paths(operation):
+        def find_pareto_paths():
+            return geograph.get_pareto_paths(
+                point(nodes[0]), point(nodes[-1]), ["hours", "euros"]
+            )
+
+        # The call that is not timed builds what the first search builds
+        find_pareto_paths()
+        ms, paths = timed(find_pareto_paths)
+        results.cell("synthetic", [name, operation], "Time", ms)
+        results.check("synthetic", f"{name}|{operation}", len(paths))
+
+    time_pareto_paths("Pareto Paths, Not Reduced")
+    # A version without create_reduction gets no row with a reduction
+    if not hasattr(type(geograph), "create_reduction"):
+        return
+    ms = timed(geograph.create_reduction)[0]
+    results.cell("synthetic", [name, f"{ONE_LEVEL}, 2 Metrics"], "Time", ms)
+    time_pareto_paths(f"Pareto Paths, {ONE_LEVEL}")
 
 
 def cpu_model():
@@ -901,13 +1272,9 @@ def fmt(value, unit):
 
 TABLES = {
     "load": ("Built-in GeoGraph Loading", ["Network"]),
-    "reduce": ("Graph Reduction", ["Network", "State"]),
+    "prepare": ("Graph Preparation", ["Network", "State"]),
     "query": ("Shortest Path Queries on GeoGraphs", ["Graph", "State"]),
     "grid": ("GridGraph Pathfinding & Obstacles", ["Configuration"]),
-    "hierarchy": (
-        "Hierarchical Preprocessing & Routing (CH & TNR)",
-        ["Graph", "State"],
-    ),
     "misc": (
         "Specialized Features & Operations",
         ["Feature / Operation", "Input"],
@@ -916,6 +1283,7 @@ TABLES = {
         f"Snapping Index against GeoKDTree on {SNAP_NETWORK}",
         ["Measure"],
     ),
+    "synthetic": ("Synthetic Graphs", ["Graph", "Operation"]),
 }
 
 
@@ -936,7 +1304,9 @@ def snap_table(rows, geokdtree_version):
     """The snap table of one run: GeoKDTree as the reference, then OrderedSnapIndex and the
     factor between the two. A version without OrderedSnapIndex gets the reference alone.
     """
-    with_snap_index = any("OrderedSnapIndex" in values for values in rows.values())
+    with_snap_index = any(
+        "OrderedSnapIndex" in values for values in rows.values()
+    )
     headers = ["Measure", f"GeoKDTree {geokdtree_version}"]
     if with_snap_index:
         headers += ["OrderedSnapIndex", "OrderedSnapIndex against GeoKDTree"]
@@ -1010,21 +1380,32 @@ def run(sections, networks, json_path, commit):
     print("=" * 80)
     results = Results(sections)
     t0 = time.perf_counter()
-    if {"load", "reduce", "query"} & set(sections):
-        print("\nNetworks (load, reduce, query)...")
+    if {"load", "prepare", "query"} & set(sections):
+        print("\nNetworks (load, prepare, query)...")
         bench_networks(results, networks)
     if "grid" in sections:
         print("\nGridGraph...")
         bench_gridgraphs(results)
-    if "hierarchy" in sections:
-        print("\nCH & TNR...")
-        bench_hierarchy(results)
+    if "prepare" in sections:
+        print("\nHierarchies of a grid...")
+        bench_grid_hierarchies(results)
+    # Western Europe is a part of the world network. In pure Python, its TNR Prep
+    # alone takes minutes, so the C++ build alone measures it.
+    has_western_europe = (
+        "world_highways_and_marnet" in networks and env["backend"] == "C++"
+    )
+    if has_western_europe and {"prepare", "query"} & set(sections):
+        print("\nWestern Europe (prepare, query)...")
+        bench_western_europe(results)
     if "misc" in sections:
         print("\nSpecialized features...")
         bench_misc(results)
     if "snap" in sections:
         print("\nSnapping indexes...")
         bench_snap(results)
+    if "synthetic" in sections:
+        print("\nSynthetic graphs...")
+        bench_synthetic(results)
     if "query" in sections and PARETO_NETWORK in networks:
         print("\nPareto paths...")
         bench_pareto_paths(results)
@@ -1048,7 +1429,7 @@ def run(sections, networks, json_path, commit):
         Path(json_path).parent.mkdir(parents=True, exist_ok=True)
         Path(json_path).write_text(json.dumps(record, indent=1))
         print(f"Results written to {json_path}")
-    elif sections == SECTIONS and networks == NETWORKS:
+    elif sections == DEFAULT_SECTIONS and networks == NETWORKS:
         lines = [
             "# scgraph Benchmark Results",
             "",
@@ -1140,18 +1521,29 @@ def side_by_side(base, head, labels):
                     c["column"], (c["value"], c["unit"])
                 )
             elif c["unit"] in ("ms", "MiB") and (c["section"], c["column"]) != (
-                "reduce",
-                # Mostly noise below 5 MiB, about 0 after the first reduce()
+                "prepare",
+                # Mostly noise below 5 MiB, about 0 after the first reduction
                 "Added",
             ):
                 columns = rows.setdefault(key, [])
                 if (c["column"], c["unit"]) not in columns:
                     columns.append((c["column"], c["unit"]))
     lines = []
+    reference_states = set()
     for number, section in enumerate(SECTIONS, 1):
         keys = [k for k in rows if k[0] == section]
         if not keys:
             continue
+        # A row that only the first version has comes last in `rows`. The sort
+        # puts it back with the rows of its network, in the order of the states.
+        first_names = list(dict.fromkeys(key[1][0] for key in keys))
+        state_ranks = {state[0]: i for i, state in enumerate(REDUCTION_STATES)}
+        keys.sort(
+            key=lambda key: (
+                first_names.index(key[1][0]),
+                state_ranks.get(key[1][-1], 0),
+            )
+        )
         title, row_headers = TABLES[section]
         if section == "snap":
             lines += [f"## {number}. {title}", ""]
@@ -1190,8 +1582,23 @@ def side_by_side(base, head, labels):
             ]
             for column, unit in rows[key]:
                 cell = (section, row, column)
+                is_reference_state = False
                 if unit == "ms":
                     vb, vh = times_b.get(cell) or [], times_h.get(cell) or []
+                    # The first version does not have the state of this row:
+                    # its time is the time of the reference state. The first
+                    # version can lack this state too. The comparison then
+                    # reads the reference state of the reference state.
+                    reference_row = row
+                    while not vb:
+                        last_row, reference_row = reference_row, tuple(
+                            REFERENCE_STATE_OF_MISSING_STATE.get(part, part)
+                            for part in reference_row
+                        )
+                        if reference_row == last_row:
+                            break
+                        vb = times_b.get((section, reference_row, column)) or []
+                    is_reference_state = bool(vb) and reference_row != row
                     b, h = min(vb, default=None), min(vh, default=None)
                     if b and h:
                         text = (
@@ -1220,6 +1627,9 @@ def side_by_side(base, head, labels):
                     fmt(v, unit) if unit != "ms" or cell in times else "–"
                     for v, times in ((b, times_b), (h, times_h))
                 )
+                if is_reference_state:
+                    b_text = f"{fmt(b, unit)} ¹"
+                    reference_states.update(set(reference_row) - set(row))
                 lines.append(
                     "| "
                     + " | ".join(lead + measure + [b_text, h_text, text])
@@ -1227,6 +1637,13 @@ def side_by_side(base, head, labels):
                 )
                 lead = [""] * len(lead)
         lines.append("")
+    if reference_states:
+        names = " or ".join(f"`{state}`" for state in sorted(reference_states))
+        lines += [
+            f"¹ {labels[0]} does not have this state. The cell gives the time of"
+            f" its {names} row, and the Change column compares with this time.",
+            "",
+        ]
     totals = [
         statistics.median(r["total_s"] for r in runs) for runs in (base, head)
     ]
@@ -1264,7 +1681,9 @@ def snap_comparison(units, times, memory, labels, geokdtree_versions):
     lines = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
     for row, unit in units.items():
         reference = best(1, row, "GeoKDTree") or best(0, row, "GeoKDTree")
-        b, h = best(0, row, "OrderedSnapIndex"), best(1, row, "OrderedSnapIndex")
+        b, h = best(0, row, "OrderedSnapIndex"), best(
+            1, row, "OrderedSnapIndex"
+        )
         change = "–"
         if b and h and unit == "ms":
             cell = ("snap", row, "OrderedSnapIndex")
@@ -1419,12 +1838,16 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "--only", help="comma-separated sections: " + ",".join(SECTIONS)
+        "--only",
+        help="comma-separated sections: "
+        + ",".join(SECTIONS)
+        + " (default: every section but synthetic)",
     )
     parser.add_argument(
         "--networks",
-        help="comma-separated networks for load, reduce and query (hierarchy and"
-        " misc use marnet and us_freeway): " + ",".join(NETWORKS),
+        help="comma-separated networks for load, prepare and query (misc uses"
+        " marnet and us_freeway; the rows of Western Europe need"
+        " world_highways_and_marnet): " + ",".join(NETWORKS),
     )
     parser.add_argument("--json", help="write the measurements to this file")
     parser.add_argument(
@@ -1443,7 +1866,17 @@ def main():
         metavar=("BASE", "HEAD"),
         help="names of the two versions in the --compare tables (default: commits)",
     )
+    parser.add_argument(
+        "--peak-of-state",
+        nargs=2,
+        metavar=("NETWORK", "STATE"),
+        help="print the peak RSS of this process after it loads NETWORK and builds"
+        " STATE; the prepare section starts one such process for each row",
+    )
     args = parser.parse_args()
+    if args.peak_of_state:
+        print_peak_of_state(*args.peak_of_state)
+        return
     if args.compare:
         compare(*args.compare, labels=args.labels)
         return
@@ -1458,7 +1891,7 @@ def main():
         return [x for x in allowed if x in chosen]
 
     run(
-        pick(args.only, SECTIONS),
+        pick(args.only, SECTIONS) if args.only else DEFAULT_SECTIONS,
         pick(args.networks, NETWORKS),
         args.json,
         args.commit,

@@ -159,7 +159,7 @@ def test_reduced_bidirectional_buckets(graph_class):
         {},
     ]
     g = graph_class(data)
-    g.reduce()
+    g.create_reduction()
 
     # Same-chain query
     res_same_chain = g.bidirectional_buckets(1, 3)

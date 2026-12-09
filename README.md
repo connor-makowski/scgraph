@@ -23,6 +23,8 @@ pip install scgraph
 
 pip installs an optional C++ extension, which makes scgraph faster. Without the extension, scgraph uses its pure-Python code, with the same results.
 
+Check the build with `scgraph.utils.has_cpp()`. When the extension is missing, scgraph logs one warning at its import.
+
 To install the pure-Python code only, set `SCGRAPH_NO_BUILD=1` in the environment, then run `pip install --no-binary scgraph scgraph`.
 
 ## A First Route
@@ -52,7 +54,7 @@ print(route["length"])  # the km of the route
 | Routes by road only | a released network, which the maintainers build and publish in a **network release** (a set of networks under one tag), with `node_modes`. The **node mode** of a node is the kind of place where the node is, such as `road`, `sea` or `port` | `GeoGraph.load_geograph("europe", node_modes=["road"])` |
 | Routes by road and by sea | a released network, with `node_modes` and the ports that join them | `GeoGraph.load_geograph("europe", node_modes=["road", "sea", "port"])` |
 | Routes by time, by cost or by CO2 | a released network, with a **metric**: a weight for each edge other than its length | `geograph.create_metric("hours", weight_per_km=...)`, then `get_shortest_path(..., metric="hours")` |
-| Routes that climb less, or burn less fuel on slopes | any network, with two metrics: the metres that each edge climbs, and the metres that it descends | `geograph.create_elevation_metrics()`, then `get_shortest_path(..., metric="elevation_gain")` or a metric of fuel |
+| Routes that climb less, or burn less fuel on slopes | any network, with two metrics: the metres that each edge climbs, and the metres that it descends | `GeoGraph.load_geograph("europe", load_elevation_metrics=True)` or `geograph.create_elevation_metrics()`, then `get_shortest_path(..., metric="elevation_gain")` |
 | Every best trade-off between two metrics, such as time and CO2 | a released network, with two metrics or more | `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "co2"])` |
 | The same result later, on any machine | a released network, with the tag of its network release and the checksum `content_sha256` of its file (see the guide Networks) | `GeoGraph.load_geograph("europe", network_release=..., content_sha256=...)` |
 | Current data for one region | a network built on your machine (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_region_multimodal", region="europe/denmark")` |
@@ -179,9 +181,9 @@ The public names of scgraph are the names of the table below. They keep working 
 
 | For | Public names |
 |---|---|
-| Routes on a network | `scgraph.GeoGraph` and its methods, `scgraph.network_release.TAG` |
+| Routes on a network | `scgraph.GeoGraph`, its methods and its attribute `reduction_level_statistics`, `scgraph.network_release.TAG` |
 | Metrics, classes, node modes and edge modes of a network | The methods `create_metric`, `create_elevation_metrics`, `get_node_elevations`, `remove_metric`, `get_graph_object`, `get_nodes`, `get_edges` and `get_path_edges` of `scgraph.GeoGraph`, and its attributes `metrics`, `metric_table`, `default_metric`, `classes`, `class_table`, `node_modes` and `node_mode_table` |
-| Your own graph or grid | `scgraph.Graph`, `scgraph.CHGraph`, `scgraph.TNRGraph`, `scgraph.GridGraph`, `scgraph.PathNotFoundError`, `scgraph.NegativeCycleError` |
+| Your own graph or grid | `scgraph.Graph` and its attribute `reduction_level_statistics`, `scgraph.CHGraph`, `scgraph.TNRGraph`, `scgraph.GridGraph`, `scgraph.PathNotFoundError`, `scgraph.NegativeCycleError` |
 | Distances | `scgraph.utils`: `haversine`, `cheap_ruler`, `distance_converter`, `has_cpp` |
 | Lines and GeoJSON | `scgraph.helpers.geojson`, `scgraph.helpers.visvalingam`, `scgraph.helpers.douglas_peucker` |
 | Building a network | `scgraph.pipelines` (`BUILDABLE_NETWORKS`, `CLASS_TABLE`, `download_file`) and its four pipeline modules, each with its `SOURCE_TABLE`, `pipelines.network_builder` (the command `python -m scgraph.pipelines.network_builder`), `pipelines.derived_networks.derive_network_file`, `pipelines.steps.step1_osm_sources`, `pipelines.steps.step4_validation_cases`, `scgraph.helpers.osm` (`HIGHWAY_VALUES`, `get_way_direction`, `select_main_roads`, `select_main_roads_with_class`) |

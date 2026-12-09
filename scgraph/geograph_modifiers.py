@@ -35,7 +35,10 @@ class GeoGraphModifiers:
         Function:
 
         - Add an edge to the geograph. It replaces an edge that the geograph already has between the two nodes
-        - This method is an edit of the network, as each method that adds or removes a node or an edge. An edit removes the metrics other than `length`, and the geograph warns with their names (a `UserWarning`). Create them again with `create_metric` after the edits
+        - This method is an edit of the network, as each method that adds or removes a node or an edge.
+        - Metrics created by `create_metric()` keep their definition and recompute lazily at the next read or `prepare()`. If a metric names a removed edge in `edge_weights`, recomputing it raises a `ValueError`.
+        - Raw metrics without a definition (loaded from a network file or OSMnx, or created by `create_elevation_metrics()`), and any `weighted_sum_of` or `edge_weight_fn` metrics that depend on them, are removed on edit with a `UserWarning`.
+        - Built reductions and hierarchies are cleared in O(1) while keeping their configured settings, so they rebuild lazily on the next query or `prepare()`.
         - Example: `geograph.add_edge(0, 7, 85.0, symmetric=True, edge_class="primary")`
 
         Required Arguments:
@@ -54,19 +57,19 @@ class GeoGraphModifiers:
         - `ValueError`: The origin id or the destination id is not in the geograph, the distance is NaN, or `edge_class` is not a name of `classes`
         """
         self._edge_classes.check_class(edge_class)
+        edit_count_before = self.graph_object._edit_count
         self.graph_object.add_edge(
             origin_id=origin_id,
             destination_id=destination_id,
             distance=distance,
             symmetric=symmetric,
         )
-        new_edges = [(origin_id, destination_id)]
-        if symmetric:
-            new_edges.append((destination_id, origin_id))
-        self._edge_classes.set_class(new_edges, edge_class)
-        self._remove_metrics()
-        # `graph` may be a copy of the graph object. It is read again after a change.
-        self.graph = None
+        if self.graph_object._edit_count != edit_count_before:
+            new_edges = [(origin_id, destination_id)]
+            if symmetric:
+                new_edges.append((destination_id, origin_id))
+            self._edge_classes.set_class(new_edges, edge_class)
+            self._invalidate_metrics_on_edit()
 
     def remove_node(
         self, symmetric_node: bool = False
@@ -75,7 +78,7 @@ class GeoGraphModifiers:
         Function:
 
         - Remove the last node of the geograph: its edges, its point and its node mode
-        - As each edit of the network, it removes the metrics other than `length` (see `add_edge`)
+        - As each edit of the network, it invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`)
 
         Optional Arguments:
 
@@ -98,26 +101,45 @@ class GeoGraphModifiers:
         self.nodes.pop()
         self.external_node_ids.forget_removed_nodes()
         self._edge_classes.forget_node(len(self.nodes))
-        self._remove_metrics()
+        self._invalidate_metrics_on_edit()
         del self.node_mode_ids[len(self.nodes) :]
         self.snap_index = None
-        self.graph = None
         return removed_edges
 
     def remove_edge(
         self, origin_id: int, destination_id: int, symmetric: bool = False
     ) -> int | float | None:
+        """
+        Function:
+
+        - Remove an edge from the geograph and return its length, or None if absent.
+        - When the edge existed, invalidates cached metric weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`).
+        - If a metric created with `edge_weights` names the removed edge, its next recomputation raises a `ValueError`.
+
+        Required Arguments:
+
+        - `origin_id`, `destination_id`: The ids of the two nodes of the edge
+
+        Optional Arguments:
+
+        - `symmetric`: Whether to also remove the reverse edge (default False)
+
+        Returns:
+
+        - The length of the removed `(origin_id, destination_id)` edge, or None if that edge did not exist.
+        """
+        edit_count_before = self.graph_object._edit_count
         removed_weight = self.graph_object.remove_edge(
             origin_id=origin_id,
             destination_id=destination_id,
             symmetric=symmetric,
         )
-        removed_edges = [(origin_id, destination_id)]
-        if symmetric:
-            removed_edges.append((destination_id, origin_id))
-        self._edge_classes.forget_added_edges(removed_edges)
-        self._remove_metrics()
-        self.graph = None
+        if self.graph_object._edit_count != edit_count_before:
+            removed_edges = [(origin_id, destination_id)]
+            if symmetric:
+                removed_edges.append((destination_id, origin_id))
+            self._edge_classes.forget_added_edges(removed_edges)
+            self._invalidate_metrics_on_edit()
         return removed_weight
 
     def add_coord_edge(
@@ -135,7 +157,7 @@ class GeoGraphModifiers:
 
         - Add an edge to the graph between two nodes specified by their coordinates
         - Finds the closest nodes in the graph to the provided coordinates and adds an edge between them
-        - As each edit of the network, it removes the metrics other than `length` (see `add_edge`)
+        - As each edit of the network, it invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`)
 
         Required Arguments:
 
@@ -217,7 +239,7 @@ class GeoGraphModifiers:
         - Add a node to the network
         - Returns the id of the new node
         - Automatically updates the distance matrix to include distances to/from the new node (symmetric)
-        - As each edit of the network, it removes the metrics other than `length` (see `add_edge`)
+        - As each edit of the network, it invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`)
 
         Required Arguments:
 
@@ -319,11 +341,10 @@ class GeoGraphModifiers:
             ),
             edge_class,
         )
-        self._remove_metrics()
+        self._invalidate_metrics_on_edit()
         self.nodes.append(node)
         self.node_mode_ids.append(node_mode_id)
         self.snap_index = None
-        self.graph = None
         return new_node_id
 
     def _get_node_mode_id(self, name: str | None) -> int:
@@ -343,7 +364,7 @@ class GeoGraphModifiers:
         - Remove the last coord node that was appended to the graph
         - Assumes that this node has symmetric flows
             - EG: If node A has a distance of 10 to node B, then node B has a distance of 10 to node A
-        - As each edit of the network, it removes the metrics other than `length` (see `add_edge`)
+        - As each edit of the network, it invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`)
         - Raises a ValueError when the last node was not added by `add_coord_node`: the geograph had it at its creation or its load
         """
         if not self.external_node_ids.has_added_nodes():
@@ -365,7 +386,7 @@ class GeoGraphModifiers:
         Function:
 
         - Add an edge to the graph
-        - As each edit of the network, it removes the metrics other than `length` (see `add_edge`)
+        - As each edit of the network, it invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`)
 
         Required Arguments:
 
@@ -418,7 +439,7 @@ class GeoGraphModifiers:
         - This is useful for combining multiple geographs into one
         - This modifies the current geograph in place
         - The edges of both geographs keep their classes; a class of the other geograph is added to `classes`, unless a class has its name
-        - As each edit of the network, the merge removes the metrics other than `length` (see `add_edge`). It removes them from both geographs, because it adds the connection nodes to the other geograph and then removes them
+        - As each edit of the network, the merge invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`). This applies to both geographs, because the merge adds connection nodes to the other geograph and then removes them
 
         Required Arguments:
 
@@ -572,7 +593,7 @@ class GeoGraphModifiers:
         for idx, node in node_connection_mapper.items():
             node_connection_map[idx] = node
         # Re establish the graph object (To support C++ Graph Objects)
-        graph = self.graph_object.graph
+        graph = list(self.graph_object.graph)
         # Fill the current graph with empty dictionaries to match the length of the other graph
         graph.extend(
             [{} for _ in range(len(other_graph) - len(connection_nodes))]
@@ -584,3 +605,5 @@ class GeoGraphModifiers:
                     node_connection_map[destination_idx]
                 ] = distance
         self.graph_object = Graph(graph=graph)
+        self._apply_hierarchy_settings("length", self.graph_object)
+        self._invalidate_metrics_on_edit()

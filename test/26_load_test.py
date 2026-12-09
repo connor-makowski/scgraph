@@ -345,6 +345,17 @@ def test_scgraph_offline_forbids_the_download(tmp_path, monkeypatch, requested):
     assert requested == []
 
 
+# scgraph does not guess what another value means. `true` read as "not 1"
+# would leave the downloads on, with no message.
+def test_scgraph_offline_refuses_a_value_that_is_not_0_or_1(
+    tmp_path, monkeypatch, requested
+):
+    monkeypatch.setenv("SCGRAPH_OFFLINE", "true")
+    with pytest.raises(ValueError, match="must be 1 or 0, not 'true'"):
+        GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
+    assert requested == []
+
+
 def test_local_files_only_false_downloads_despite_scgraph_offline(
     tmp_path, monkeypatch, requested
 ):

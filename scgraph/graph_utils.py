@@ -1,15 +1,28 @@
 """Helpers shared by `Graph`, `CHGraph` and `TNRGraph`.
 
-`GraphUtils` holds the graph and its inverse, checks the inputs of a search, rebuilds a
-path from its predecessors, validates a graph and keeps the cache of shortest path
-trees. `GraphModifiers` adds and removes nodes and edges (`add_node`, `add_edge`,
-`remove_node`, `remove_edge`). `normalize_node_input` turns an origin or a destination
-into a dict of node ids and distances. `check_node_id`, `check_number` and
+`GraphUtils` holds the graph and its inverse, and checks the inputs of a search. It
+rebuilds a path from the predecessor of each node, the node before it on the path. It
+validates a graph, and keeps the cache of shortest path trees. A shortest path tree
+gives the shortest paths from one origin to every node. `GraphModifiers` adds and
+removes nodes and edges (`add_node`, `add_edge`, `remove_node`, `remove_edge`).
+`normalize_node_input` turns an origin or a destination into a dict of node ids and
+distances. `check_node_id`, `check_number` and
 `check_node_input` check a node id, a number and an origin or a destination.
+`read_reduction_settings` checks the arguments of `create_reduction()` for both
+builds. `check_hierarchy_options` checks the options of CH and TNR hierarchies
+for both builds. `ReductionSettings`, `CHSettings`, and `TNRSettings`
+hold saved reduction and hierarchy settings. `check_loader_arguments` checks
+the arguments of a loader that the reduction reads, and
+`check_load_elevation_metrics` checks its `load_elevation_metrics` argument.
+`read_target_names` checks the `targets` argument of `prepare()` and
+`reset_cache()`. `list_graph_algorithms` lists the public search algorithms of
+a `Graph`.
 """
 
 import threading
 from array import array
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Literal
 import math
 import numbers
@@ -17,6 +30,448 @@ import operator
 
 from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NegativeCycleError
+from scgraph.helpers.graph_reduction import RoutesToTheBoundary
+from scgraph.helpers.reduction_rules import REDUCTION_RULES
+from scgraph.helpers.node_counts_of_chains import (
+    DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+)
+
+# Valid target names for `prepare(targets=...)` and `reset_cache(targets=...)`.
+GRAPH_PREPARE_TARGETS = frozenset({"reduction", "hierarchy"})
+GRAPH_RESET_CACHE_TARGETS = frozenset(
+    {"reduction", "hierarchy", "shortest_path_trees"}
+)
+
+
+def list_graph_algorithms(graph_object: object) -> list[str]:
+    """Return the public shortest-path algorithm names available on `graph_object`.
+
+    Built from the methods marked with `_is_graph_algorithm` on
+    `scgraph.graph.Graph` and on `type(graph_object)` (including custom
+    algorithms registered with `@Graph.algorithm`).
+
+    Args:
+        graph_object: The `Graph` instance whose algorithms are inspected.
+
+    Returns:
+        Sorted list of algorithm method names available on `graph_object`.
+    """
+    from scgraph.graph import Graph as PythonGraph
+
+    names: set[str] = set()
+    for graph_class in (PythonGraph, type(graph_object)):
+        for name in dir(graph_class):
+            if not name.startswith("_") and getattr(
+                getattr(graph_class, name, None), "_is_graph_algorithm", False
+            ):
+                names.add(name)
+    return sorted(name for name in names if hasattr(graph_object, name))
+
+
+# AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL and AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL
+# give the value "auto" of `max_edge_count_of_node_to_remove_beaten_edges` at
+# each level. A beaten edge joins two kept nodes, and a route of two edges
+# through a third kept node is shorter than the edge
+# (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). At the first level, the
+# removal of the beaten edges makes the build longer and no search faster. No
+# kept node of the second level of the released networks marnet,
+# north_america_rail, oak_ridge_maritime, us_freeway, world_sea or
+# world_highways_and_marnet has more than 256 edges. So the limit keeps every
+# removal on these networks. With this limit, on any network, the time of the
+# step grows as the edge count.
+AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL = 0
+AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL = 256
+AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES = (
+    AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL,
+    AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL,
+)
+
+
+@dataclass(frozen=True)
+class ReductionSettings:
+    """Saved arguments of `create_reduction`, kept across edits and `reset_cache()`."""
+
+    iterations: int = -1
+    reduction_rule: str = "star_mesh"
+    level_count: int = 1
+    max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN
+    # One value for each level, in the order of the levels
+    routes_to_the_boundary_of_each_level: tuple[RoutesToTheBoundary, ...] = (
+        RoutesToTheBoundary.AUTO,
+    )
+    # The tuple holds one value for each level. It holds the number that "auto"
+    # gives, and not the string "auto".
+    max_edge_count_of_node_to_remove_beaten_edges_of_each_level: tuple[
+        int | None, ...
+    ] = (AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL,)
+
+
+@dataclass(frozen=True)
+class CHSettings:
+    """Saved arguments of `create_contraction_hierarchy`, kept across edits and `reset_cache()`."""
+
+    heuristic_fn: Callable | None = None
+    settled_limit: int = 50
+
+
+@dataclass(frozen=True)
+class TNRSettings:
+    """Saved arguments of `create_tnr_hierarchy`, kept across edits and `reset_cache()`."""
+
+    num_transit_nodes: int = 100
+    settled_limit: int = 50
+    heuristic_fn: Callable | None = None
+
+
+MAX_INT32 = 2**31 - 1
+_UNSET = object()
+
+
+def _read_hierarchy_count(value: object, name: str) -> int:
+    # Accept any integer implementing `__index__` (such as numpy integers),
+    # refuse bool, and enforce the 32-bit signed upper bound in both builds.
+    if isinstance(value, bool):
+        raise TypeError(f"{name} must be an integer, not {value!r}.")
+    try:
+        count = operator.index(value)
+    except TypeError:
+        raise TypeError(f"{name} must be an integer, not {value!r}.") from None
+    if count < 0 or count > MAX_INT32:
+        raise ValueError(
+            f"{name} must be between 0 and {MAX_INT32}, not {count}."
+        )
+    return count
+
+
+def check_hierarchy_options(
+    settled_limit: object = 50,
+    heuristic_fn: object = None,
+    lazy: object = False,
+    num_transit_nodes: object = _UNSET,
+) -> tuple[int, int | None]:
+    """Check CH and TNR hierarchy options for both builds and return counts.
+
+    Args:
+        settled_limit: Maximum settled nodes per witness search, between 0 and
+            2,147,483,647.
+        heuristic_fn: Optional callable returning a node's contraction
+            importance.
+        lazy: Whether building the hierarchy is deferred until first use.
+        num_transit_nodes: Optional number of transit nodes for TNR, between 0
+            and 2,147,483,647.
+
+    Returns:
+        `(settled_limit, num_transit_nodes)` as Python `int` values.
+        `num_transit_nodes` is `None` when not passed.
+
+    Raises:
+        TypeError: An option has the wrong type.
+        ValueError: `settled_limit` or `num_transit_nodes` is below 0 or above
+            2,147,483,647.
+    """
+    limit = _read_hierarchy_count(settled_limit, "settled_limit")
+    transit = (
+        None
+        if num_transit_nodes is _UNSET
+        else _read_hierarchy_count(num_transit_nodes, "num_transit_nodes")
+    )
+    if heuristic_fn is not None and not callable(heuristic_fn):
+        raise TypeError("heuristic_fn must be callable or None.")
+    if not isinstance(lazy, bool):
+        raise TypeError(f"lazy must be a bool, not {lazy!r}.")
+    return limit, transit
+
+
+# SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON is the warning of the pure-Python build
+# for the value "searched". The pure-Python `Graph` and `GeoGraph` give it at the
+# call of `create_reduction()`.
+SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON = (
+    "The pure-Python build stores the routes to the boundary of every level."
+    " The value 'searched' of routes_to_the_boundary changes nothing. Pass"
+    " 'auto' or 'stored'."
+)
+
+
+def _join_choices(choices: Iterable[object]) -> str:
+    # This function writes the values that an argument accepts, as 'a', 'b' or 'c'.
+    texts = [repr(str(choice)) for choice in choices]
+    return ", ".join(texts[:-1]) + " or " + texts[-1]
+
+
+def _read_count(value: object, name: str, accepted: str = "an int") -> int:
+    # A count is an `int`. A bool is an int in Python, but it is not a count.
+    if isinstance(value, bool):
+        raise TypeError(
+            f"{name} must be {accepted}, not {value!r}. A bool is not a count."
+        )
+    if not isinstance(value, int):
+        raise TypeError(f"{name} must be {accepted}, not {value!r}")
+    return value
+
+
+def _read_iterations(iterations: object, name: str = "iterations") -> int:
+    """
+    Check a count of passes of a reduction rule, and return it as an int.
+
+    Args:
+        iterations: -1 for passes until a pass marks no node, 0 for no
+            reduction, or a count of passes.
+        name: The name of the argument in the call of the user. A loader names
+            it `reduce_iterations`.
+
+    Returns:
+        The count, as an int.
+
+    Raises:
+        TypeError: The count is not an integer, or it is a bool.
+        ValueError: The count is below -1.
+    """
+    iterations = _read_count(iterations, name)
+    if iterations < -1:
+        raise ValueError(f"{name} must be -1 or more, not {iterations}")
+    return iterations
+
+
+def _read_routes_to_the_boundary(
+    routes_to_the_boundary: object, level_count: int
+) -> tuple[RoutesToTheBoundary, ...]:
+    # This function returns one value for each level, from one value or from a
+    # list or a tuple of values. The messages name the values of
+    # `RoutesToTheBoundary`.
+    is_one_value = isinstance(routes_to_the_boundary, str)
+    values = (
+        [routes_to_the_boundary] * level_count
+        if is_one_value
+        else routes_to_the_boundary
+    )
+    if not isinstance(values, (list, tuple)) or not all(
+        isinstance(value, str) for value in values
+    ):
+        raise TypeError(
+            "routes_to_the_boundary must be a str, or a list or a tuple of"
+            f" str, not {routes_to_the_boundary!r}"
+        )
+    if len(values) != level_count:
+        raise ValueError(
+            f"routes_to_the_boundary has {len(values)} values, and level_count"
+            f" is {level_count}. Give one value for every level, or one value"
+            " for each level: create_reduction(level_count=2,"
+            " routes_to_the_boundary=['searched', 'stored'])"
+        )
+    choices = _join_choices(RoutesToTheBoundary)
+    for level, value in zip(("first", "second"), values):
+        if value not in list(RoutesToTheBoundary):
+            raise ValueError(
+                f"routes_to_the_boundary must be {choices}, not {value!r}"
+                if is_one_value
+                else f"routes_to_the_boundary must be {choices} for each"
+                f" level, not {value!r} for the {level} level"
+            )
+    return tuple(RoutesToTheBoundary(value) for value in values)
+
+
+def _read_max_edge_count_of_node_to_remove_beaten_edges(
+    value: object, level_count: int
+) -> tuple[int | None, ...]:
+    # This function returns one limit for each level, an int or None, from one
+    # value or from a list or a tuple of values. It replaces "auto" by its
+    # value at each level.
+    name = "max_edge_count_of_node_to_remove_beaten_edges"
+    is_one_value = not isinstance(value, (list, tuple))
+    values = [value] * level_count if is_one_value else value
+    if len(values) != level_count:
+        raise ValueError(
+            f"{name} has {len(values)} values, and level_count is"
+            f" {level_count}. Give one value for every level, or one value for"
+            f" each level: create_reduction(level_count=2, {name}=[0, None])"
+        )
+    limits = []
+    for level_id, (level, item) in enumerate(zip(("first", "second"), values)):
+        where = "" if is_one_value else f" for the {level} level"
+        if isinstance(item, str) and item == "auto":
+            item = AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES[level_id]
+        elif item is not None:
+            item = _read_count(item, name + where, "an int, None or 'auto'")
+            if item < 0:
+                raise ValueError(f"{name} must be 0 or more{where}, not {item}")
+        limits.append(item)
+    return tuple(limits)
+
+
+def read_reduction_settings(
+    iterations: object,
+    reduction_rule: object,
+    level_count: object,
+    max_node_count_of_chain: object,
+    routes_to_the_boundary: object,
+    lazy: object,
+    max_edge_count_of_node_to_remove_beaten_edges: object = "auto",
+) -> ReductionSettings:
+    """
+    Check the arguments of `create_reduction()`, and return its settings.
+
+    The pure-Python `Graph`, `GeoGraph` and the C++ binding of `Graph` call this
+    function. So both builds raise the same errors, with the same messages.
+    A message names the argument, the value received and the values accepted.
+    `Graph.create_reduction` describes each argument.
+
+    Args:
+        iterations: The argument `iterations`.
+        reduction_rule: The argument `reduction_rule`.
+        level_count: The argument `level_count`.
+        max_node_count_of_chain: The argument `max_node_count_of_chain`.
+        routes_to_the_boundary: The argument `routes_to_the_boundary`.
+        lazy: The argument `lazy`. It is checked, and it is not a setting.
+        max_edge_count_of_node_to_remove_beaten_edges: The argument
+            `max_edge_count_of_node_to_remove_beaten_edges`.
+
+    Returns:
+        The settings, with the integers as `int`, and one value of
+        `routes_to_the_boundary` and one limit of the removal of the beaten
+        edges for each level.
+
+    Raises:
+        TypeError: An argument has the wrong type.
+        ValueError: An argument has a value that it does not accept.
+    """
+    iterations = _read_iterations(iterations)
+    if not isinstance(reduction_rule, str):
+        raise TypeError(f"reduction_rule must be a str, not {reduction_rule!r}")
+    if reduction_rule not in REDUCTION_RULES:
+        raise ValueError(
+            f"reduction_rule must be {_join_choices(REDUCTION_RULES)}, not"
+            f" {reduction_rule!r}"
+        )
+    level_count = _read_count(level_count, "level_count")
+    if level_count not in (1, 2):
+        raise ValueError(f"level_count must be 1 or 2, not {level_count}")
+    if max_node_count_of_chain is not None:
+        max_node_count_of_chain = _read_count(
+            max_node_count_of_chain, "max_node_count_of_chain", "an int or None"
+        )
+        if max_node_count_of_chain < 1:
+            raise ValueError(
+                "max_node_count_of_chain must be 1 or more, not"
+                f" {max_node_count_of_chain}"
+            )
+    elif level_count == 2:
+        # Without a chain limit, one chain can contain every kept node, and
+        # no search would read the reduced graph of the second level
+        # (`should_add_second_level` in `scgraph/helpers/reduction_rules.py`).
+        raise ValueError(
+            "max_node_count_of_chain must be an int with level_count=2, not"
+            " None"
+        )
+    routes_to_the_boundary_of_each_level = _read_routes_to_the_boundary(
+        routes_to_the_boundary, level_count
+    )
+    if not isinstance(lazy, bool):
+        raise TypeError(f"lazy must be a bool, not {lazy!r}")
+    return ReductionSettings(
+        iterations=iterations,
+        reduction_rule=reduction_rule,
+        level_count=level_count,
+        max_node_count_of_chain=max_node_count_of_chain,
+        routes_to_the_boundary_of_each_level=routes_to_the_boundary_of_each_level,
+        max_edge_count_of_node_to_remove_beaten_edges_of_each_level=(
+            _read_max_edge_count_of_node_to_remove_beaten_edges(
+                max_edge_count_of_node_to_remove_beaten_edges, level_count
+            )
+        ),
+    )
+
+
+def check_loader_arguments(reduce_iterations: object, lazy: object) -> None:
+    """
+    Check the arguments `reduce_iterations` and `lazy` of a loader. A loader
+    calls this function before it reads a file.
+
+    Args:
+        reduce_iterations: The argument `iterations` of the reduction that the
+            loader records.
+        lazy: True for a geograph that loads its network at its first use.
+
+    Raises:
+        TypeError: `reduce_iterations` is not an integer, or `lazy` is not a
+            bool.
+        ValueError: `reduce_iterations` is below -1.
+    """
+    _read_iterations(reduce_iterations, "reduce_iterations")
+    if not isinstance(lazy, bool):
+        raise TypeError(f"lazy must be a bool, not {lazy!r}")
+
+
+def check_load_elevation_metrics(
+    load_elevation_metrics: object, *, allow_none: bool = False
+) -> None:
+    """Check the `load_elevation_metrics` argument of a loader.
+
+    Args:
+        load_elevation_metrics: Whether the loader creates elevation metrics
+            from stored elevations.
+        allow_none: True when `load_elevation_metrics` also accepts None.
+
+    Raises:
+        TypeError: `load_elevation_metrics` has the wrong type.
+    """
+    if allow_none:
+        if load_elevation_metrics is not None and not isinstance(
+            load_elevation_metrics, bool
+        ):
+            raise TypeError(
+                "load_elevation_metrics must be a bool or None, "
+                f"not {load_elevation_metrics!r}"
+            )
+    elif not isinstance(load_elevation_metrics, bool):
+        raise TypeError(
+            "load_elevation_metrics must be a bool, "
+            f"not {load_elevation_metrics!r}"
+        )
+
+
+def read_target_names(
+    targets: Iterable[str] | None,
+    allowed_targets: frozenset[str],
+) -> frozenset[str]:
+    """Validate and normalize the `targets` argument of `prepare()` and `reset_cache()`.
+
+    Args:
+        targets: Target names to select, or None for all allowed targets.
+        allowed_targets: Target names supported by the caller.
+
+    Returns:
+        A frozenset of validated target names.
+
+    Raises:
+        TypeError: `targets` is a string, bytes, not iterable, or holds an item
+            that is not a string.
+        ValueError: `targets` holds a name outside `allowed_targets`.
+    """
+    if targets is None:
+        return allowed_targets
+    if isinstance(targets, (str, bytes, bytearray)):
+        raise TypeError(
+            "targets must be an iterable of target names, not a string or bytes"
+        )
+    try:
+        requested_targets = list(targets)
+    except TypeError:
+        raise TypeError(
+            "targets must be an iterable of target names or None, "
+            f"not {targets!r}"
+        ) from None
+    parsed = set()
+    for target in requested_targets:
+        if not isinstance(target, str):
+            raise TypeError(f"Each target must be a string, not {target!r}")
+        if target not in allowed_targets:
+            raise ValueError(
+                f"Unknown target {target!r}: expected one of "
+                f"{sorted(allowed_targets)}"
+            )
+        parsed.add(target)
+    return frozenset(parsed)
+
 
 # The number of node scans of the last search in each thread (see Graph._get_last_node_scans).
 # None means that no search counted its node scans since the last reset.
@@ -125,7 +580,7 @@ def check_node_input(
 class GraphUtils:
     @property
     def graph(self) -> list[dict[int, int | float]]:
-        """The graph as given (or as modified), also after `reduce()`."""
+        """The graph as given (or as modified), also after `create_reduction()`."""
         return getattr(self, "_graph", None)
 
     @graph.setter
@@ -185,7 +640,7 @@ class GraphUtils:
 
     @property
     def search_graph(self) -> list[dict[int, int | float]]:
-        """The graph searched by the algorithms: `reduced_graph` after `reduce()`, else
+        """The graph searched by the algorithms: `reduced_graph` after `create_reduction()`, else
         `graph`."""
         if getattr(self, "reduced_graph", None) is not None:
             return self.reduced_graph
@@ -194,7 +649,7 @@ class GraphUtils:
     @property
     def search_inverse_graph(self) -> list[dict[int, int | float]]:
         """The inverse searched by the bidirectional algorithms: `reduced_inverse_graph`
-        after `reduce()`, else `inverse_graph`."""
+        after `create_reduction()`, else `inverse_graph`."""
         if getattr(self, "reduced_inverse_graph", None) is not None:
             return self.reduced_inverse_graph
         return self.inverse_graph

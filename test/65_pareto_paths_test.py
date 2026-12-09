@@ -16,14 +16,14 @@ from scgraph.helpers.pareto_paths import find_pareto_paths
 
 # The network of the example of scgraph/cpp/src/pareto_paths.hpp: four nodes, and
 # each edge with its (hours, euros). From node 0 to node 3, the paths are
-# A = 0-1-3 (1, 10), B = 0-2-3 (6, 6), C = 0-3 (10, 1) and D = 0-1-2-3 (5.5, 10).
+# A = 0-1-3 (1, 10), B = 0-2-3 (6, 6), C = 0-3 (10, 1) and D = 0-1-2-3 (6, 10).
 # A dominates D. No weighted sum of hours and euros finds B: for any coefficient,
 # A or C has a smaller score.
 EDGES = {
     (0, 1): (0.5, 5),
     (0, 2): (3, 3),
     (0, 3): (10, 1),
-    (1, 2): (2, 2),
+    (1, 2): (2.5, 2),
     (1, 3): (0.5, 5),
     (2, 3): (3, 3),
 }
@@ -31,12 +31,12 @@ ORIGIN = {"latitude": 0, "longitude": 0}  # the point of node 0
 DESTINATION = {"latitude": 1, "longitude": 1}  # the point of node 3
 
 
-# The three states of the example network in the tests below. reduce() with
-# iterations=0 leaves the geograph as it is. The star-triangle rule reduces the
-# nodes 0, 1 and 2, and the pass through reduces the nodes 1 and 2. On a reduced
-# geograph, the paths A, B and C are then three edges from node 0 to node 3,
-# two of them parallel edges: in the row of the reduced origin, or in the row
-# of the kept node 0.
+# The three states of the example network in the tests below. create_reduction()
+# with iterations=0 leaves the geograph as it is. The star-triangle rule reduces
+# the nodes 0, 1 and 2, and the pass through reduces the nodes 1 and 2. On a
+# reduced geograph, the paths A, B and C are then three edges from node 0 to
+# node 3, two of them parallel edges: in the row of the reduced origin, or in
+# the row of the kept node 0.
 REDUCTIONS = pytest.mark.parametrize(
     "iterations, reduction_rule",
     [(0, "star_triangle"), (-1, "star_triangle"), (-1, "pass_through")],
@@ -44,19 +44,22 @@ REDUCTIONS = pytest.mark.parametrize(
 )
 
 
-def _example_geograph(edges_closed_in_euros=(), km_are_hours=False):
+def _example_geograph(
+    edges_closed_in_euros=(), km_are_hours=False, edges=EDGES
+):
     """The example network, with a length of 1 km for each edge, or as many km
     as hours with `km_are_hours`. An edge of `edges_closed_in_euros` gets an
-    infinite weight in the metric `euros`."""
+    infinite weight in the metric `euros`. `edges` replaces the edges of the
+    example, with the same four nodes."""
     graph = [{}, {}, {}, {}]
-    for origin_id, destination_id in EDGES:
+    for origin_id, destination_id in edges:
         graph[origin_id][destination_id] = (
-            EDGES[(origin_id, destination_id)][0] if km_are_hours else 1.0
+            edges[(origin_id, destination_id)][0] if km_are_hours else 1.0
         )
     geograph = GeoGraph(graph=graph, nodes=[[0, 0], [0, 1], [1, 0], [1, 1]])
     for metric_id, name in enumerate(["hours", "euros"]):
         edge_weights = {
-            edge: weights[metric_id] for edge, weights in EDGES.items()
+            edge: weights[metric_id] for edge, weights in edges.items()
         }
         if name == "euros":
             edge_weights.update(dict.fromkeys(edges_closed_in_euros, inf))
@@ -141,7 +144,9 @@ def test_pareto_paths_include_the_path_that_no_weighted_sum_finds(
     iterations, reduction_rule
 ):
     geograph = _example_geograph()
-    geograph.reduce(iterations=iterations, reduction_rule=reduction_rule)
+    geograph.create_reduction(
+        iterations=iterations, reduction_rule=reduction_rule
+    )
 
     results = geograph.get_pareto_paths(
         ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
@@ -175,19 +180,37 @@ def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
     assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
 
 
+def test_a_path_is_not_returned_when_another_has_the_same_first_total_and_a_smaller_second_total():
+    # The paths 0-1 and 0-2-1 both reach node 1 in 1 hour. The path 0-1 has
+    # 5 euros. The path 0-2-1 has 2 euros, so it dominates the path 0-1. The two
+    # paths have the same hours, so only their euros decide which path the search
+    # keeps. The path 0-1-3 (2 hours, 6 euros) must not be returned, because the
+    # path 0-2-1-3 (2 hours, 3 euros) dominates it.
+    edges = {(0, 1): (1, 5), (0, 2): (0.5, 1), (2, 1): (0.5, 1), (1, 3): (1, 1)}
+
+    results = _example_geograph(edges=edges).get_pareto_paths(
+        ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
+    )
+
+    assert _paths_and_totals(results) == [([0, 2, 1, 3], 2, 3)]
+
+
 def _example_search():
     return _example_geograph(), ORIGIN, DESTINATION
 
 
 def _reduced_grid_search():
     geograph, points = _grid_geograph()
-    geograph.reduce()
+    # `star_mesh`, the default, puts every node of this small grid but one in
+    # one chain, and the search then runs on the network
+    geograph.create_reduction(reduction_rule="star_triangle")
     return geograph, points["origin"], points["middle"]
 
 
-# The first case: the search on the example makes 7 labels: 6 after round 2, 7
-# after round 5 of the run in scgraph/cpp/src/pareto_paths.hpp. With a limit of 6
-# labels, it stops before it takes the label of B, whose first key is 6 hours.
+# In the first case, the search on the example makes 7 labels. The run in
+# scgraph/cpp/src/pareto_paths.hpp has made 6 labels after round 2 and 7 after
+# round 4. With a limit of 6 labels, the search stops before it takes the label
+# of B. The first key of this label, as pareto_paths.hpp defines it, is 6 hours.
 # The second case: the search on the reduced grid makes 40 labels. With a limit
 # of 30 labels, it stops before the second path, which has 13.5 hours.
 @pytest.mark.parametrize(
@@ -251,7 +274,9 @@ def test_no_path_with_open_edges_raises_path_not_found(
     # The edges into node 3 are closed in euros, and no edge enters node 0. The
     # star-triangle rule reduces node 0, which then has no route from a kept node.
     geograph = _example_geograph(edges_closed_in_euros=[(0, 3), (1, 3), (2, 3)])
-    geograph.reduce(iterations=iterations, reduction_rule=reduction_rule)
+    geograph.create_reduction(
+        iterations=iterations, reduction_rule=reduction_rule
+    )
 
     with pytest.raises(PathNotFoundError):
         geograph.get_pareto_paths(*points, ["hours", "euros"])
@@ -302,27 +327,44 @@ def test_length_is_a_metric_of_the_pareto_paths():
 @pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("reduction_rule", ["star_triangle", "pass_through"])
 @pytest.mark.parametrize(
-    "ends",
-    [("origin", "middle"), ("first", "last")],
-    ids=["two chains", "one chain"],
+    "ends, routes_to_the_boundary",
+    [
+        pytest.param(("origin", "middle"), "stored", id="two chains"),
+        pytest.param(("first", "last"), "stored", id="one chain"),
+        pytest.param(
+            ("origin", "middle"),
+            "searched",
+            marks=needs_the_cpp_extension,
+            id="two chains, searched routes",
+        ),
+    ],
 )
 def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
-    reduction_rule, ends
+    reduction_rule, ends, routes_to_the_boundary
 ):
     # Both reduction rules reduce the four named nodes. "origin" and "middle"
     # are in two chains: the search reads the reduction. The route into
     # "middle" passes a hidden node, which reduced_inverse_graph gives. One
-    # Pareto path takes the second road from hub 8 to hub 14, a parallel edge of
-    # the reduction. "first" and "last" are in one chain: the search runs on the
-    # network. The limit of 50 labels makes a search from "origin" to "middle"
-    # on the network stop: it makes 66 labels, and the search on the reduction
-    # makes 40 or 37. A stop warns, and the test turns a warning into an error.
+    # Pareto path takes the second road from hub 8 to hub 14. In the reduction,
+    # this road is a parallel edge. A parallel edge joins the same two nodes as
+    # another edge. "first" and "last" are in one chain: the search runs on the
+    # network. The search from "origin" to "middle" on the network makes 66
+    # labels, so the limit of 50 labels stops it. The search on the reduction
+    # makes 40 or 37 labels. A search that stops at the limit gives a warning,
+    # and the test turns a warning into an error.
+    # With "searched", the reduction stores no route to the boundary. The query
+    # adds the chain of each end, and a search in its chain gives the hidden
+    # nodes of each contracted edge of a path. The search from "first" to "last"
+    # runs on the network, so this case has no form with searched routes.
     geograph, points = _grid_geograph()
     origin, destination = (points[name] for name in ends)
     expected = geograph.get_pareto_paths(
         origin, destination, ["hours", "euros"], output_path=True
     )
-    geograph.reduce(reduction_rule=reduction_rule)
+    geograph.create_reduction(
+        reduction_rule=reduction_rule,
+        routes_to_the_boundary=routes_to_the_boundary,
+    )
 
     results = geograph.get_pareto_paths(
         origin,
@@ -342,7 +384,7 @@ def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
     # builds its reduction again, and the search must read the graph of the
     # kept nodes of the new reduction, not the one of the first search.
     geograph = _example_geograph()
-    geograph.reduce(reduction_rule="pass_through")
+    geograph.create_reduction(reduction_rule="pass_through")
     geograph.get_pareto_paths(ORIGIN, DESTINATION, ["hours", "euros"])
     geograph.create_metric(
         "tolls",
@@ -364,7 +406,7 @@ def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
             result["metric_totals"]["tolls"],
         )
         for result in results
-    ] == [([0, 1, 3], 1, 11), ([0, 1, 2, 3], 5.5, 3)]
+    ] == [([0, 1, 3], 1, 11), ([0, 1, 2, 3], 6, 3)]
 
 
 @pytest.mark.parametrize(
@@ -448,10 +490,10 @@ def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
         array("d", (km * generator.uniform(0.5, 1.5) for km in lengths))
         for _ in range(2)
     ]
-    # The marks of the star-triangle rule, from a graph of its own: the shared
-    # geograph stays as it is
+    # The marks of the default reduction rule, from a graph of its own: the
+    # shared geograph stays as it is
     graph = Graph(graph=[dict(row) for row in us_freeway.graph])
-    graph.reduce()
+    graph.create_reduction()
     marks = bytes(graph.is_reduced)
     nodes = us_freeway.nodes
     seattle, miami = [
@@ -462,18 +504,21 @@ def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
         for point in ([47.6, -122.33], [25.76, -80.19])
     ]
 
-    def find_paths(build, kernel):
+    def find_paths(build, kernel, routes_to_the_boundary="stored"):
         reduction = build.build_graph_reduction(
             node_first_edge_ids,
             edge_destination_node_ids,
             weights_of_metrics,
             marks,
+            routes_to_the_boundary,
         )
         paths, _ = kernel.find_pareto_paths_on_reduction(
             kernel.build_kept_node_graph(reduction),
             reduction,
             reduction.weights_of_metrics,
             reduction.inverse_weights_of_metrics,
+            (node_first_edge_ids, edge_destination_node_ids),
+            weights_of_metrics,
             [seattle],
             [miami],
             max_paths=0,
@@ -483,6 +528,29 @@ def test_both_builds_return_the_same_pareto_paths_on_a_reduction(us_freeway):
         return paths
 
     python_paths = find_paths(graph_reduction, kept_node_graph)
+    edge_ids = {
+        (node_id, edge_destination_node_ids[edge_id]): edge_id
+        for node_id in range(len(node_first_edge_ids) - 1)
+        for edge_id in range(
+            node_first_edge_ids[node_id], node_first_edge_ids[node_id + 1]
+        )
+    }
 
+    def find_totals(paths):
+        # A pair of nodes that no edge joins raises a KeyError
+        return [
+            sum(weights[edge_ids[pair]] for pair in zip(path, path[1:]))
+            for path in paths
+            for weights in weights_of_metrics
+        ]
+
+    # Without routes to the boundary, the query adds the chain of each end. A
+    # search in this chain gives the hidden nodes of each contracted edge of a
+    # path. The weights of two routes can differ only by the rounding of their
+    # sums. The search can then give another path. So the test compares the
+    # paths of "searched" by their totals.
     assert len(python_paths) > 2
     assert find_paths(cpp, cpp) == python_paths
+    assert find_totals(find_paths(cpp, cpp, "searched")) == pytest.approx(
+        find_totals(python_paths)
+    )

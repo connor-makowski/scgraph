@@ -19,10 +19,10 @@ LATTICE = [
 corner = 0
 center = 6 * SIDE + 6
 
-# Nodes 0, 1, 2, 3, 6 and 7 have degree 4 or more, so reduce() keeps them.
-# Nodes 4 and 5 form a tail that reduce() hides. Two routes go from node 0 to
-# node 3: 0 -> 1 -> 3 (length 2) and 0 -> 2 -> 3 (length 3). Then the tail
-# 3 -> 4 -> 5 has length 2.
+# Nodes 0, 1, 2, 3, 6 and 7 have degree 4 or more, so create_reduction() keeps
+# them. Nodes 4 and 5 form a tail that create_reduction() hides. Two routes go
+# from node 0 to node 3: 0 -> 1 -> 3 (length 2) and 0 -> 2 -> 3 (length 3). Then
+# the tail 3 -> 4 -> 5 has length 2.
 GRAPH_WITH_A_TAIL = [
     {1: 1.0, 2: 1.5, 6: 9.0, 7: 9.0},
     {0: 1.0, 3: 1.0, 6: 9.0, 7: 9.0, 2: 9.0},
@@ -100,7 +100,7 @@ def test_a_star_on_a_reduced_graph_returns_the_shortest_path_with_a_heuristic_to
     graph_class,
 ):
     graph_with_reduced_tail = graph_class(GRAPH_WITH_A_TAIL)
-    graph_with_reduced_tail.reduce()
+    graph_with_reduced_tail.create_reduction()
 
     # The distance left from node 1 to the destination 5 is 3.0, so 2.9 is a
     # lower bound. With the boundary node 3 in place of node 5, the heuristic

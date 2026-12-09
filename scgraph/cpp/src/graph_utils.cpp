@@ -226,15 +226,9 @@ const std::vector<std::unordered_map<int, double>> GraphUtils::get_graph() const
     return result;
 }
 
-std::vector<std::unordered_map<int, double>> GraphUtils::get_inverse_graph() {
+const CsrGraph& GraphUtils::get_inverse_graph() {
     ensure_inverse_graph();
-    std::vector<std::unordered_map<int, double>> result(inverse_graph.size());
-    for (size_t i = 0; i < inverse_graph.size(); ++i) {
-        for (const auto& [origin, dist] : inverse_graph[i]) {
-            result[i][origin] = dist;
-        }
-    }
-    return result;
+    return inverse_graph;
 }
 
 int GraphUtils::add_node(const std::vector<int32_t>& edge_destination_node_ids, const std::vector<double>& weights,

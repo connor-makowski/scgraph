@@ -32,7 +32,7 @@ def test_a_loader_reduces_its_network_by_default():
     loaded = GeoGraph.load_geograph("marnet")
 
     reference = GeoGraph.load_geograph("marnet", reduce_iterations=0)
-    reference.reduce()
+    reference.create_reduction()
     # `get_graph_object` gives the graph of a query, which reads the reduction
     assert (
         loaded.get_graph_object().reduced_graph
@@ -76,7 +76,7 @@ def test_reduce_builds_the_reduction_at_the_call_by_default(caplog):
     marnet = GeoGraph.load_geograph("marnet")
     marnet.create_metric("hours", weight_per_km=1 / 30)
     with caplog.at_level(logging.INFO, logger="scgraph"):
-        marnet.reduce()
+        marnet.create_reduction()
         builds_of_the_call = _read_builds_of_the_reduction(caplog)
         marnet.get_shortest_path(SHANGHAI, SAVANNAH, metric="hours")
 
@@ -99,7 +99,7 @@ def test_a_query_after_a_failed_build_runs_on_the_graph_that_is_not_reduced():
     geo = GeoGraph(graph=graph, nodes=nodes)
     start = {"latitude": 0, "longitude": 0}
     end = {"latitude": 0, "longitude": 0.7}
-    geo.reduce()
+    geo.create_reduction()
     geo.get_shortest_path(start, end)
     geo.create_metric(
         "hours",
@@ -132,9 +132,9 @@ def test_geograph_reduce_default_runs_until_convergence():
             {0: 1, 2: 1},
         ],
     )
-    geo.reduce()
+    geo.create_reduction()
     reference = GeoGraph(nodes=geo.nodes, graph=geo.graph_object.graph)
-    reference.reduce(iterations=-1)
+    reference.create_reduction(iterations=-1)
     assert list(geo.get_graph_object().is_reduced) == list(
         reference.get_graph_object().is_reduced
     )
@@ -252,7 +252,7 @@ def test_geograph_reduce_method():
             "marnet", cache_dir=tmp, reduce_iterations=0
         )
         assert getattr(geo.graph_object, "reduced_graph", None) is None
-        geo.reduce()
+        geo.create_reduction()
         assert (
             getattr(geo.get_graph_object(), "reduced_graph", None) is not None
         )

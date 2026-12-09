@@ -7,11 +7,14 @@ to a nearby cell that has moves, and runs a search of `Graph` (`dijkstra_buckets
 default). Users reach it through `scgraph.GridGraph`.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Literal
 from scgraph import Graph
+from scgraph.graph_utils import list_graph_algorithms
 from math import ceil
 import json
+import operator
 import os
 import pickle
 import zlib
@@ -78,10 +81,20 @@ class GridGraph:
                 - Cardinal directions are 1 unit away, diagonal directions are sqrt(2) units away
         """
         # Validate the inputs
-        if not (x_size > 0):
-            raise ValueError("x_size must be greater than 0")
-        if not (y_size > 0):
-            raise ValueError("y_size must be greater than 0")
+        sizes = []
+        for name, value in (("x_size", x_size), ("y_size", y_size)):
+            if isinstance(value, bool):
+                raise TypeError(f"{name} must be an integer, not {value!r}")
+            try:
+                size = operator.index(value)
+            except TypeError:
+                raise TypeError(
+                    f"{name} must be an integer, not {value!r}"
+                ) from None
+            if size <= 0:
+                raise ValueError(f"{name} must be greater than 0, not {size}")
+            sizes.append(size)
+        x_size, y_size = sizes
 
         self.x_size = x_size
         self.y_size = y_size
@@ -117,12 +130,22 @@ class GridGraph:
         else:
             self.conn_data = conn_data
 
-        self.graph = self._create_graph()
+        graph = self._create_graph()
         self.nodes = [
-            (idx % self.x_size, idx // self.x_size)
-            for idx in range(len(self.graph))
+            (idx % self.x_size, idx // self.x_size) for idx in range(len(graph))
         ]
-        self.graph_object = Graph(self.graph)
+        self.graph_object = Graph(graph)
+
+    @property
+    def graph(self) -> Sequence[dict[int, int | float]]:
+        """
+        The edges of each cell, as `graph_object.graph` gives them. Item i is a dict
+        {cell id: distance} of the edges from the cell i.
+        With the C++ extension, it is a read-only view (`scgraph/array_views.py`,
+        `NodeEdges`), and each distance is a float.
+        In pure Python, it is the list of the graph.
+        """
+        return self.graph_object.graph
 
     def get_idx(self, x: int, y: int) -> int:
         """
@@ -297,13 +320,30 @@ class GridGraph:
         # Loop over all the blocks and remove all connections that would be not possible based on the blocks
         for block in self.blocks:
             # Clear out all connections leaving from the blocked cell
-            graph_matrix[block[1]][block[0]] = {}
+            try:
+                x_block, y_block = block
+                graph_matrix[y_block][x_block] = {}
+            except ValueError:
+                raise ValueError(
+                    "Each entry of blocks must be an (x, y) pair of "
+                    f"integers, not {block!r}"
+                ) from None
+            except TypeError:
+                raise TypeError(
+                    "Each entry of blocks must be an (x, y) pair of "
+                    f"integers, not {block!r}"
+                ) from None
+            except IndexError:
+                raise ValueError(
+                    f"blocks entry {block!r} is outside the grid of "
+                    f"{self.x_size} x {self.y_size} cells"
+                ) from None
             # Clear out all connections that would be blocked by each movement given the blocked cell and the delta offsets
             # Our delta offsets dictionary essentially tells us which relative cells would be blocked by the moving shape
             for delta, offsets in delta_offsets.items():
                 for offset in offsets:
-                    x_cell = block[0] - offset[0]
-                    y_cell = block[1] - offset[1]
+                    x_cell = x_block - offset[0]
+                    y_cell = y_block - offset[1]
                     if 0 <= x_cell < self.x_size and 0 <= y_cell < self.y_size:
                         x_move_to = x_cell + delta[0]
                         y_move_to = y_cell + delta[1]
@@ -489,6 +529,8 @@ class GridGraph:
         - `algorithm_fn`
             - Type: str | callable
             - What: The algorithm to use for pathfinding
+            - A function of `@Graph.algorithm`, passed by its name or by itself, gets the attribute `graph_object` of the grid as `self`.
+            - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`. Its `graph` is the attribute `graph` of the grid.
             - Default: 'dijkstra_buckets'
             - Options:
                 - 'bidirectional_buckets' -> GraphAlgorithms.bidirectional_buckets
@@ -506,22 +548,19 @@ class GridGraph:
                 - 'bellman_ford' -> GraphAlgorithms.bellman_ford
                     - Bellman-Ford algorithm; supports negative weights but slower than dijkstra
                 - 'bmssp' -> GraphAlgorithms.bmssp
-                    - BMSSP algorithm; not actually faster in practice than dijkstra but included for completeness
+                    - BMSSP algorithm (Bounded Multi-Source Shortest Path)
                 - 'cached_shortest_path' -> GraphAlgorithms.cached_shortest_path
                     - Computes and caches the full shortest path tree from the origin on the first call;
                       subsequent calls from the same origin node are near-instant
                     - Only the origin graph node is cached (not the off-graph origin point)
-                    - Note: Requires that both node_addition_type and destination_node_addition_type are 'kdclosest'
                 - 'contraction_hierarchy' -> GraphAlgorithms.contraction_hierarchy
                     - Bidirectional Dijkstra on a preprocessed Contraction Hierarchy graph
                     - Requires one-time preprocessing via graph_object.create_contraction_hierarchy()
                       (called automatically on first use if not already done)
                     - Very fast for arbitrary origin-destination queries on large graphs
-                    - Note: Requires that both node_addition_type and destination_node_addition_type are 'kdclosest'
                 - 'tnr' -> TNRGraph.search
                     - Transit Node Routing; extremely fast for global queries on large graphs
                     - Requires preprocessing via TNRGraph initialization or create_tnr_hierarchy()
-                    - Note: Requires that both node_addition_type and destination_node_addition_type are 'kdclosest'
                 - Any callable that accepts:
                     - `graph`: The graph (list[dict[int, int | float]]) to perform the shortest path on
                     - `origin_id`: The id of the origin node
@@ -544,15 +583,25 @@ class GridGraph:
         algorithm_kwargs = (
             dict(algorithm_kwargs) if algorithm_kwargs is not None else dict()
         )
-        if callable(algorithm_fn):
+        if getattr(algorithm_fn, "_is_graph_algorithm", False):
+            # A function of `@Graph.algorithm` takes the graph as `self`.
+            algorithm_fn = partial(algorithm_fn, self.graph_object)
+        elif callable(algorithm_fn):
             algorithm_kwargs["graph"] = self.graph
         elif isinstance(algorithm_fn, str):
             if hasattr(self.graph_object, algorithm_fn):
                 algorithm_fn = getattr(self.graph_object, algorithm_fn)
             else:
-                raise ValueError("algorithm_fn must be a string or callable")
+                raise ValueError(
+                    f"Unknown algorithm_fn {algorithm_fn!r}. Expected a "
+                    f"callable or one of "
+                    f"{list_graph_algorithms(self.graph_object)}."
+                )
         else:
-            raise ValueError("algorithm_fn must be a string or callable")
+            raise ValueError(
+                "algorithm_fn must be a string or callable, "
+                f"not {type(algorithm_fn).__name__} ({algorithm_fn!r})."
+            )
 
         origin_id, origin_distance = self._get_closest_node_with_connections(
             **origin_node
@@ -774,9 +823,10 @@ class GridGraph:
         grid_graph = GridGraph(
             x_size=1, y_size=1, blocks=[], add_exterior_walls=False
         )
-        for key, value in import_data["graph_attributes"].items():
+        attributes = dict(import_data["graph_attributes"])
+        grid_graph.graph_object = Graph(attributes.pop("graph"))
+        for key, value in attributes.items():
             grid_graph.__setattr__(key, value)
 
-        grid_graph.graph_object = Graph(grid_graph.graph)
         grid_graph.graph_object.set_cache(import_data["graph_cache"])
         return grid_graph

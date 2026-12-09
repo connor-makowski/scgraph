@@ -480,3 +480,70 @@ def test_a_saved_geograph_gives_the_same_elevations_from_its_file(
         (0.5, 0.5): 0,
         (0.5, 0.9): 100,
     }
+
+
+def _save_valley_road_offline(tmp_path, monkeypatch):
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    road = _two_way_road([0.5, 0.5], [0.5, 0.9], shape=[[0.5, 0.2]])
+    road.create_elevation_metrics(cache_dir=tmp_path)
+    file_path = tmp_path / "road.scgraph"
+    road.save_as_scgraph(file_path)
+    shutil.rmtree(tmp_path / "elevation")
+    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+    return road, file_path
+
+
+def test_load_from_scgraph_creates_elevation_metrics_when_requested(
+    tmp_path, monkeypatch
+):
+    road, file_path = _save_valley_road_offline(tmp_path, monkeypatch)
+
+    loaded = GeoGraph.load_from_scgraph(
+        str(file_path), load_elevation_metrics=True
+    )
+
+    assert loaded.metrics == ["length", "elevation_gain", "elevation_loss"]
+    assert _weights_by_points(loaded) == _weights_by_points(road)
+
+
+def test_load_from_scgraph_lazy_forwards_load_elevation_metrics(
+    tmp_path, monkeypatch
+):
+    _, file_path = _save_valley_road_offline(tmp_path, monkeypatch)
+
+    loaded = GeoGraph.load_from_scgraph(
+        str(file_path), lazy=True, load_elevation_metrics=True
+    )
+
+    assert loaded.metrics == ["length", "elevation_gain", "elevation_loss"]
+
+
+def test_load_from_scgraph_refuses_load_elevation_metrics_without_elevations(
+    tmp_path,
+):
+    road = _two_way_road([0.5, 0.5], [0.5, 0.9])
+    file_path = tmp_path / "road_no_elevation.scgraph"
+    road.save_as_scgraph(file_path)
+
+    with pytest.raises(ValueError, match="no elevations"):
+        GeoGraph.load_from_scgraph(str(file_path), load_elevation_metrics=True)
+
+
+def test_load_geograph_refuses_load_elevation_metrics_for_built_in_network(
+    tmp_path,
+):
+    with pytest.raises(ValueError, match="network release"):
+        GeoGraph.load_geograph(
+            "marnet", cache_dir=tmp_path, load_elevation_metrics=True
+        )
+
+
+def test_loaders_refuse_non_bool_load_elevation_metrics(tmp_path):
+    with pytest.raises(TypeError, match="bool"):
+        GeoGraph.load_from_scgraph(
+            str(tmp_path / "x.scgraph"), load_elevation_metrics="yes"
+        )
+    with pytest.raises(TypeError, match="bool"):
+        GeoGraph.load_geograph("marnet", load_elevation_metrics=1)
+    with pytest.raises(TypeError, match="bool"):
+        GeoGraph.build_geograph("eurostat_sea_lanes", load_elevation_metrics=1)

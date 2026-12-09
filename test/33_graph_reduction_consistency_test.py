@@ -7,6 +7,9 @@ from copy import deepcopy
 import pytest
 from scgraph import NegativeCycleError, PathNotFoundError
 from scgraph.graph import Graph as PyGraph
+from scgraph.helpers.reduction_rules import REDUCTION_RULES
+
+from helpers import CppGraph, needs_the_cpp_extension
 
 
 def run_network_test(geograph_name, geograph):
@@ -42,7 +45,7 @@ def run_network_test(geograph_name, geograph):
         ]
 
     # 2. Reduce the graph ONCE for standard algorithms
-    g_large.reduce()
+    g_large.create_reduction()
 
     # 3. Run all algorithms on the REDUCED graph
     red_results = {}
@@ -76,7 +79,7 @@ def run_network_test(geograph_name, geograph):
     geograph.graph_object.reset_cache()
     dm_orig = geograph.distance_matrix(dm_nodes)
 
-    geograph.graph_object.reduce()
+    geograph.graph_object.create_reduction()
     dm_red = geograph.distance_matrix(dm_nodes)
 
     # Assert matrix equivalence
@@ -232,6 +235,21 @@ def _family_graphs(rng):
     ]
 
 
+def _grid(width, height, one_way_probability, rng):
+    # A grid of width by height nodes, with an edge between each pair of
+    # neighbors. Each direction of an edge gets a random weight from 1 to 5. An
+    # edge has one direction only with the probability `one_way_probability`.
+    graph = [dict() for _ in range(width * height)]
+    for u in range(width * height):
+        right = [u + 1] if (u + 1) % width else []
+        below = [u + width] if u + width < width * height else []
+        for v in right + below:
+            graph[u][v] = rng.randint(1, 5)
+            if rng.random() >= one_way_probability:
+                graph[v][u] = rng.randint(1, 5)
+    return graph
+
+
 def _fail_instead_of_looping(seconds):
     # A fault that makes a search loop fails the test instead of hanging it.
     # The looping thread keeps running until the test session ends (later tests
@@ -264,12 +282,12 @@ def _fail_instead_of_looping(seconds):
 
 
 def _assert_stored_paths_are_valid(graph, g):
-    # Every distance reduce() stores (reduced_graph[x][B], from a node x to a
-    # non-reduced node B; reduced_inverse_graph[x][A], from a non-reduced node
-    # A to x) is the length of an original path whose inner nodes, the hidden
-    # nodes stored with it, are all reduced. Searches cannot see an edge that
-    # crosses a non-reduced node: its length is right, but the reduced graph
-    # grows.
+    # Every distance create_reduction() stores (reduced_graph[x][B], from a node
+    # x to a non-reduced node B; reduced_inverse_graph[x][A], from a non-reduced
+    # node A to x) is the length of an original path whose inner nodes, the
+    # hidden nodes stored with it, are all reduced. Searches cannot see an edge
+    # that crosses a non-reduced node: its length is right, but the reduced
+    # graph grows.
     reduced = g.is_reduced
 
     def assert_path(path, length, boundary):
@@ -313,42 +331,55 @@ CHECKED_GRAPHS = (
 
 
 # A graph with two metrics, hours and kg: each edge has one weight for each.
-# Nodes 0, 1 and 7 are kept, and the other nodes are reduced. Three routes
-# through one reduced node join nodes 0 and 1: 1 hour and 5 kg through node 2,
-# 2 hours and 3 kg through node 3, 3 hours and 4 kg through node 4. One
-# reduction for both metrics keeps the first two, so a graph that reads the kg
-# must take another edge than a graph that reads the hours.
+# Nodes 0, 1 and 7 are kept, and the other nodes are reduced. Four routes join
+# node 0 to node 1:
+#   - through node 2, with 1 hour and 5 kg;
+#   - through node 3, with 2 hours and 3 kg;
+#   - through node 4, with 3 hours and 4 kg;
+#   - through nodes 5 and 6, with 6 hours and 1 kg.
+# One reduction for both metrics keeps every route but the third one. So a graph
+# that reads the kg takes another edge than a graph that reads the hours. The
+# fourth route is a contracted edge with two hidden nodes. The edge from node 7
+# to node 0 has an infinite length and 1 kg. It is closed for the hours and open
+# for the kg, so the reduction keeps it.
 TWO_METRIC_GRAPH = [
-    {2: (0.5, 2), 3: (1, 1), 4: (1, 2), 5: (4, 4)},
-    {2: (0.5, 3), 3: (1, 2), 4: (2, 2), 6: (1, 9), 7: (2, 1)},
+    {2: (0.5, 2), 3: (1, 1), 4: (1, 2), 5: (4, 0)},
+    {2: (0.5, 3), 3: (1, 2), 4: (2, 2), 6: (1, 0), 7: (2, 1)},
     {0: (0.5, 2), 1: (0.5, 3)},
     {0: (1, 1), 1: (1, 2)},
     {0: (1, 2), 1: (2, 2)},
-    {0: (4, 4), 6: (1, 1)},
-    {5: (1, 1), 1: (1, 9)},
-    {1: (2, 1), 8: (3, 0)},
+    {0: (4, 0), 6: (1, 1)},
+    {5: (1, 1), 1: (1, 0)},
+    {1: (2, 1), 8: (3, 0), 0: (float("inf"), 1)},
     {7: (3, 0)},
 ]
 TWO_METRIC_REDUCED_NODES = bytes([0, 0, 1, 1, 1, 1, 1, 0, 1])
+ROUTES_TO_THE_BOUNDARY_OF_EACH_BUILD = {
+    "python": ["stored"],
+    "cpp": ["stored", "searched"],
+}
 
 # A graph with negative weights and no cycle. The shortest route from node 0 to
-# node 2 goes through node 1, with the length -4. A search of reduce() takes
-# node 2 at -3 first, by the edge from node 0, then finds the shorter route.
+# node 2 goes through node 1, with the length -4. A search of create_reduction()
+# takes node 2 at -3 first, by the edge from node 0, then finds the shorter
+# route.
 NEGATIVE_WEIGHT_GRAPH = [{1: -1, 2: -3}, {2: -3}, {}, {}]
 
 # The graphs with a negative weight that the general test checks, for each build
-# and each search that accepts a negative weight. reduce() accepts a negative
-# weight with the C++ extension only (see its docstring).
+# and each search that accepts a negative weight. create_reduction() accepts a
+# negative weight with the C++ extension only (see its docstring).
 GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
     ("cpp", "bellman_ford"): [NEGATIVE_WEIGHT_GRAPH],
     ("cpp", "dijkstra_negative"): [NEGATIVE_WEIGHT_GRAPH],
 }
 
-# Five nodes joined to each other, both ways: both reduction rules keep them all.
+# In this graph, five nodes are joined to each other, both ways. `star_triangle`
+# and `pass_through` keep them all.
 _FIVE_KEPT_NODES = [{v: 1 for v in range(5) if v != u} for u in range(5)]
 
-# Nodes 0 and 1 are reduced, and the cycle 0, 1, 0 has the length -2.
-CYCLE_OF_REDUCED_NODES = [{1: 1, 2: 2}, {0: -3}, {}]
+# Each reduction rule reduces nodes 0, 1 and 2, and the cycle 0, 1, 0 has the
+# length -2.
+CYCLE_OF_REDUCED_NODES = [{1: 1, 2: 2}, {0: -3, 3: 2}, {0: 2}, {1: 2}]
 
 # Node 5 is reduced, and the cycle 0, 5, 0 has the length -2.
 CYCLE_THROUGH_ONE_KEPT_NODE = [
@@ -357,30 +388,101 @@ CYCLE_THROUGH_ONE_KEPT_NODE = [
     {0: -3},
 ]
 
-# The cycle 0, 1, 0 has the length -2, and node 5 is reduced.
+# The cycle 0, 1, 0 has the length -2, and node 5 is reduced. `star_triangle`
+# keeps the nodes 0 and 1 of the cycle. `star_mesh`, the default, reduces both,
+# and create_reduction() then finds the cycle.
 CYCLE_THROUGH_TWO_KEPT_NODES = [
     {**_FIVE_KEPT_NODES[0], 1: -3, 5: 1},
     *_FIVE_KEPT_NODES[1:],
     {0: 1},
 ]
 
-# One pass of reduce(), or passes until nothing changes.
+# The cycle 3, 1, 6, 4, 7, 3 has the length -3. With chains of 1 node, a second
+# level keeps nodes of this cycle. The removal of a beaten edge between them
+# could break the cycle (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES).
+CYCLE_THROUGH_KEPT_NODES_OF_A_SECOND_LEVEL = [
+    {1: 3, 4: 2, 7: -3},
+    {6: 1, 7: 1},
+    {0: 2, 1: 2, 6: -3},
+    {0: 0, 1: -2},
+    {2: -1, 3: 2, 7: -3},
+    {2: 2},
+    {3: 0, 4: -3, 5: 2},
+    {3: 4},
+]
+
+# One pass of create_reduction(), or passes until nothing changes.
 _ITERATIONS = [1, -1]
 
-# The reduction rules that mark the nodes that reduce() hides.
-_REDUCTION_RULES = ["star_triangle", "pass_through"]
+_REDUCTION_RULES = list(REDUCTION_RULES)
+
+# The graphs of the general test have fewer than 30 nodes, so the default limit
+# of 256 nodes of a chain cuts no chain. One graph in four is also reduced with
+# a limit of 2 nodes. A kept node can then have two chains as neighbors. The
+# other graphs would state the same requirement and double the time of the test.
+# With this limit, the star-mesh test keeps 8 nodes of the first grid and 11 of
+# the second. A second level then reduces the graph of these kept nodes
+# (`Graph.create_reduction`), and keeps 5 and 7 nodes. The other graphs keep 7
+# nodes or fewer, and 3 or fewer after a second level.
+GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES = CHECKED_GRAPHS[::4] + [
+    _grid(4, 4, 0.0, random.Random(0)),
+    _grid(5, 4, 0.3, random.Random(1)),
+]
+
+# The cases of settings of create_reduction() that the general test checks,
+# after the default settings: a name, the builds, the graphs and the settings.
+# A reduction with two levels needs a small chain limit on these small graphs.
+# With "searched", a reduction stores no routes to the boundary: a search then
+# finds the routes of a reduced node inside its chain
+# (scgraph/cpp/src/graph_reduction.hpp). The pure-Python build always stores
+# them, so it has no such case.
+_TWO_LEVELS = {"level_count": 2, "max_node_count_of_chain": 2}
+# In this grid of 4 x 4 nodes, every edge has the weight 0. Its second level keeps
+# 5 or 6 nodes, joined by edges of weight 0. The removal of the beaten edges of
+# a second level must keep an edge that a route ties, or these nodes lose their
+# routes (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES).
+GRID_OF_EDGES_OF_WEIGHT_0 = [
+    {v: 0 for v in row} for row in _grid(4, 4, 0.0, random.Random(0))
+]
+SETTINGS_CASES = [
+    (
+        "two levels, stored",
+        ("python", "cpp"),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES + [GRID_OF_EDGES_OF_WEIGHT_0],
+        {**_TWO_LEVELS, "routes_to_the_boundary": "stored"},
+    ),
+    (
+        "searched",
+        ("cpp",),
+        CHECKED_GRAPHS,
+        {"routes_to_the_boundary": "searched"},
+    ),
+    (
+        "two levels, searched",
+        ("cpp",),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
+        {**_TWO_LEVELS, "routes_to_the_boundary": "searched"},
+    ),
+    (
+        "two levels, searched then stored",
+        ("cpp",),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
+        {**_TWO_LEVELS, "routes_to_the_boundary": ["searched", "stored"]},
+    ),
+]
 
 
-# reduce() stores, for the searches, links that stand for paths through reduced
-# nodes. Each stored link must be a real path of the original graph.
+# create_reduction() stores, for the searches, links that stand for paths
+# through reduced nodes. Each stored link must be a real path of the original
+# graph.
 @pytest.mark.parametrize("iterations", _ITERATIONS)
 @_fail_instead_of_looping(seconds=20)
 def test_reduce_stores_only_paths_of_the_original_graph(
-    graph_class, iterations
+    build, graph_class, graph_reduction, iterations
 ):
-    for graph in CHECKED_GRAPHS:
-        g = graph_class(deepcopy(graph))
-        g.reduce(iterations)
+    for graph, g, _, _ in _list_reduced_graphs(
+        build, graph_class, graph_reduction, iterations, "dijkstra"
+    ):
         _assert_stored_paths_are_valid(graph, g)
 
 
@@ -397,7 +499,7 @@ def test_reduced_graph_still_shows_the_original_graph(graph_class, iterations):
         reference = graph_class(deepcopy(graph))
         g = graph_class(deepcopy(graph))
 
-        g.reduce(iterations)
+        g.create_reduction(iterations)
 
         assert g.graph == graph
         assert g.inverse_graph == inverse
@@ -411,34 +513,35 @@ def test_reduced_graph_still_shows_the_original_graph(graph_class, iterations):
 
 def test_get_on_a_reduced_graph_refuses_an_id_outside_the_graph(graph_class):
     g = graph_class([{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}])
-    g.reduce()
+    g.create_reduction()
 
     with pytest.raises(ValueError, match="is not in this graph"):
         g.get(-1)
 
 
 # A search on a reduced graph refuses a node id outside the graph, as a search
-# on the graph before reduce() does. In the line of three nodes, reduce() hides
-# node 1, and the id -2 would read node 1 from the end of a list.
+# on the graph before create_reduction() does. In the line of three nodes,
+# create_reduction() hides node 1, and the id -2 would read node 1 from the end
+# of a list.
 @pytest.mark.parametrize("origin_id, destination_id", [(0, 99), (-2, 0)])
 def test_a_search_on_a_reduced_graph_refuses_a_node_that_is_not_in_the_graph(
     graph_class, origin_id, destination_id
 ):
     g = graph_class([{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}])
-    g.reduce()
+    g.create_reduction()
 
     with pytest.raises(ValueError, match="is not in this graph"):
         g.bidirectional_dijkstra(origin_id, destination_id)
 
 
 # A search on a reduced graph refuses a list as an origin or a destination with
-# TypeError, as a search on the graph before reduce() does.
+# TypeError, as a search on the graph before create_reduction() does.
 @pytest.mark.parametrize("origin_id, destination_id", [([0], 2), (0, [2])])
 def test_a_search_on_a_reduced_graph_refuses_a_list_of_nodes(
     graph_class, origin_id, destination_id
 ):
     g = graph_class([{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}])
-    g.reduce()
+    g.create_reduction()
 
     with pytest.raises(TypeError):
         g.bidirectional_dijkstra(origin_id, destination_id)
@@ -453,7 +556,7 @@ def test_searches_on_a_reduced_graph_read_the_reduced_links(
     for graph in CHECKED_GRAPHS:
         g = graph_class(deepcopy(graph))
 
-        g.reduce(iterations)
+        g.create_reduction(iterations)
 
         assert g.search_graph == g.reduced_graph
         assert g.search_inverse_graph == g.reduced_inverse_graph
@@ -469,26 +572,75 @@ def _list_reduced_graphs(
         CHECKED_GRAPHS, _REDUCTION_RULES
     ):
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations, reduction_rule=reduction_rule)
+        g.create_reduction(iterations, reduction_rule=reduction_rule)
         yield graph, g, "dijkstra", reduction_rule
-    # One reduction for two metrics, read by a graph of each metric
-    reduction = graph_reduction.build_graph_reduction(
-        array("i", itertools.accumulate(map(len, TWO_METRIC_GRAPH), initial=0)),
-        array("i", itertools.chain.from_iterable(TWO_METRIC_GRAPH)),
-        [
-            array("d", [w[m] for row in TWO_METRIC_GRAPH for w in row.values()])
-            for m in range(2)
-        ],
-        TWO_METRIC_REDUCED_NODES,
-    )
-    for metric_id in range(2):
-        graph = [
-            {v: weights[metric_id] for v, weights in row.items()}
-            for row in TWO_METRIC_GRAPH
-        ]
+    for graph, reduction_rule in itertools.product(
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES, _REDUCTION_RULES
+    ):
         g = graph_class(deepcopy(graph))
-        g._reduce_with(reduction, metric_id)
-        yield graph, g, "dijkstra", f"metric {metric_id} of two"
+        g.create_reduction(
+            iterations,
+            reduction_rule=reduction_rule,
+            max_node_count_of_chain=2,
+        )
+        yield graph, g, "dijkstra", (reduction_rule, "chains of 2 nodes")
+    for name, builds, graphs, settings in SETTINGS_CASES:
+        for graph in graphs if build in builds else []:
+            g = graph_class(deepcopy(graph))
+            g.create_reduction(iterations, **settings)
+            yield graph, g, "dijkstra", name
+    # One reduction for two metrics, read by a graph of each metric. With the
+    # C++ extension, the reduction can also search its routes to the boundary.
+    for routes_to_the_boundary in ROUTES_TO_THE_BOUNDARY_OF_EACH_BUILD[build]:
+        reduction = graph_reduction.build_graph_reduction(
+            array(
+                "i", itertools.accumulate(map(len, TWO_METRIC_GRAPH), initial=0)
+            ),
+            array("i", itertools.chain.from_iterable(TWO_METRIC_GRAPH)),
+            [
+                array(
+                    "d",
+                    [w[m] for row in TWO_METRIC_GRAPH for w in row.values()],
+                )
+                for m in range(2)
+            ],
+            TWO_METRIC_REDUCED_NODES,
+            routes_to_the_boundary,
+        )
+        for metric_id in range(2):
+            graph = [
+                {v: weights[metric_id] for v, weights in row.items()}
+                for row in TWO_METRIC_GRAPH
+            ]
+            g = graph_class(deepcopy(graph))
+            g._reduce_with(reduction, metric_id)
+            yield graph, g, "dijkstra", (
+                f"metric {metric_id} of two",
+                routes_to_the_boundary,
+            )
+    # A second level on one reduction for two metrics, as in a geograph. The
+    # graph of the first metric runs the tests of the second level, and the
+    # graph of the second metric takes its marks.
+    grid = GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-1]
+    grid_of_second_metric = [{v: 6 - w for v, w in row.items()} for row in grid]
+    g = graph_class(deepcopy(grid))
+    reduction = graph_reduction.build_graph_reduction(
+        array("i", itertools.accumulate(map(len, grid), initial=0)),
+        array("i", itertools.chain.from_iterable(grid)),
+        [
+            array("d", [w for row in graph for w in row.values()])
+            for graph in (grid, grid_of_second_metric)
+        ],
+        bytes(g._mark_reduced_nodes(iterations, "star_mesh", 2)),
+    )
+    g._reduce_with(reduction, 0)
+    g._add_second_level(iterations, 2, "stored", None)
+    yield grid, g, "dijkstra", "second level, metric 0 of two"
+    second_level_marks = g._get_second_level_marks()
+    g = graph_class(deepcopy(grid_of_second_metric))
+    g._reduce_with(reduction, 1)
+    g._add_second_level_from_marks(second_level_marks, "stored", None)
+    yield grid_of_second_metric, g, "dijkstra", "second level, metric 1 of two"
     # Dijkstra's algorithm does not accept a negative weight, so the shortest
     # lengths of these graphs come from bellman_ford
     for graph, reduction_rule in itertools.product(
@@ -496,7 +648,7 @@ def _list_reduced_graphs(
         _REDUCTION_RULES,
     ):
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations, reduction_rule=reduction_rule)
+        g.create_reduction(iterations, reduction_rule=reduction_rule)
         yield graph, g, "bellman_ford", reduction_rule
 
 
@@ -541,6 +693,7 @@ def test_reduced_graph_matches_unreduced_graph(
                     (o, d),
                     ({o: 0.5}, {d: 0.25}),
                     (o, {d, (d + 1) % n}),
+                    ({o: 0.5, (o + 1) % n: 1.5}, d),
                 ):
                     case = (reduction_rule, graph, origin, destination)
                     if algorithm == "bmssp" and (
@@ -585,7 +738,57 @@ def test_reduced_graph_matches_unreduced_graph(
                     ), case
 
 
-# A search of reduce() on such a cycle would lower its distances without end.
+# With the C++ extension and routes_to_the_boundary="searched",
+# create_reduction() omits the routes to the boundary. The row of a reduced node
+# in the reduced graphs then comes from a search in its chain. The attributes
+# reduced_graph_connections and reduced_inverse_graph_connections are the
+# connections. They give the hidden nodes of each contracted edge. They come
+# from a second reduction with routes to the boundary, which the graph builds
+# from the same marks. In this graph, create_reduction() reduces nodes 0 and 1.
+# The route from node 0 through node 1 to node 2 has an infinite weight. A route
+# of infinite weight is closed, and no search takes it. The search in the chain
+# ignores this route, as a query does. The stored routes keep it, with the
+# weight infinity.
+@needs_the_cpp_extension
+def test_reduced_graphs_and_their_connections_are_the_same_without_routes_to_the_boundary():
+    graph = [{0: 3, 1: 3}, {2: float("inf")}, {2: 3, 1: 2, 0: 1}]
+    graph_without_routes_to_the_boundary = CppGraph(deepcopy(graph))
+    graph_without_routes_to_the_boundary.create_reduction(
+        routes_to_the_boundary="searched"
+    )
+    graph_with_routes_to_the_boundary = CppGraph(deepcopy(graph))
+    graph_with_routes_to_the_boundary.create_reduction(
+        routes_to_the_boundary="stored"
+    )
+
+    def read_attributes(graph):
+        # read_attributes returns the edges of reduced_graph that are not
+        # closed, the rows of reduced_inverse_graph, and the two attributes of
+        # the connections.
+        return [
+            [
+                {v: w for v, w in row.items() if w != float("inf")}
+                for row in graph.reduced_graph
+            ],
+            list(graph.reduced_inverse_graph),
+            graph.reduced_graph_connections,
+            graph.reduced_inverse_graph_connections,
+        ]
+
+    assert graph_with_routes_to_the_boundary.is_reduced == [True, True, False]
+    assert (
+        graph_without_routes_to_the_boundary.reduction_level_statistics[0][
+            "routes_to_the_boundary"
+        ]
+        == "searched"
+    )
+    assert read_attributes(graph_without_routes_to_the_boundary) == (
+        read_attributes(graph_with_routes_to_the_boundary)
+    )
+
+
+# A search of create_reduction() on such a cycle would lower its distances
+# without end.
 @pytest.mark.parametrize(
     "graph",
     [CYCLE_OF_REDUCED_NODES, CYCLE_THROUGH_ONE_KEPT_NODE],
@@ -599,17 +802,28 @@ def test_reduce_refuses_a_cycle_of_negative_length(
     g = graph_class(deepcopy(graph))
 
     with pytest.raises(NegativeCycleError):
-        g.reduce(reduction_rule=reduction_rule)
+        g.create_reduction(reduction_rule=reduction_rule)
 
 
-def test_a_cycle_of_negative_length_through_two_kept_nodes_stays_after_reduce(
-    graph_class,
+@pytest.mark.parametrize(
+    "graph, settings",
+    [
+        (CYCLE_THROUGH_TWO_KEPT_NODES, {"reduction_rule": "star_triangle"}),
+        (
+            CYCLE_THROUGH_KEPT_NODES_OF_A_SECOND_LEVEL,
+            {"level_count": 2, "max_node_count_of_chain": 1},
+        ),
+    ],
+    ids=["two kept nodes", "kept nodes of a second level"],
+)
+def test_a_cycle_of_negative_length_through_kept_nodes_stays_after_a_reduction(
+    graph_class, graph, settings
 ):
-    g = graph_class(deepcopy(CYCLE_THROUGH_TWO_KEPT_NODES))
-    g.reduce()
+    g = graph_class(deepcopy(graph))
+    g.create_reduction(**settings)
 
     with pytest.raises(NegativeCycleError):
-        g.bellman_ford(2, 3)
+        g.bellman_ford(3, 0)
 
 
 # With length_only=True, tnr reads its table of distances and builds no path.
@@ -621,7 +835,7 @@ def test_tnr_length_only_on_a_reduced_graph_gives_the_shortest_length(
     for graph in CHECKED_GRAPHS:
         reference = graph_class(deepcopy(graph))
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations)
+        g.create_reduction(iterations)
         n = len(graph)
         for o in range(n):
             for d in range(n):
@@ -655,7 +869,7 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
     for graph in CHECKED_GRAPHS:
         reference = graph_class(deepcopy(graph))
         g = graph_class(deepcopy(graph))
-        g.reduce(iterations)
+        g.create_reduction(iterations)
         searched_origins = set()
         for o in range(len(graph)):
             for d in range(len(graph)):
@@ -673,6 +887,25 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
                 for v, d in enumerate(full)
             ]
             assert cache[o]["distance_matrix"] == pytest.approx(expected), graph
+
+
+# The cached tree of a reduced origin holds the distance 0 for this origin, in
+# the two forms of a reduction: with and without the routes to the boundary.
+# The four nodes are in a line, 0-1-2-3, with edges of length 1 both ways. With
+# chains of 1 node, nodes 0 and 2 are reduced.
+@needs_the_cpp_extension
+@pytest.mark.parametrize("routes_to_the_boundary", ["stored", "searched"])
+def test_cached_tree_of_a_reduced_origin_holds_the_distance_of_the_origin(
+    routes_to_the_boundary,
+):
+    g = CppGraph([{1: 1}, {0: 1, 2: 1}, {1: 1, 3: 1}, {2: 1}])
+    g.create_reduction(
+        max_node_count_of_chain=1, routes_to_the_boundary=routes_to_the_boundary
+    )
+
+    g.cached_shortest_path(2, 3)
+
+    assert g.get_cache()[2]["distance_matrix"] == [float("inf"), 1, 0, 1]
 
 
 if __name__ == "__main__":

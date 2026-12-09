@@ -1,6 +1,9 @@
+import random
+
 import pytest
 
 from scgraph.graph import Graph as PyGraph
+from scgraph.helpers.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
 
@@ -51,7 +54,7 @@ def _build_complex_chain_graph(graph_class):
 
 def test_dual_sided_reduction(graph_class):
     g = _build_complex_chain_graph(graph_class)
-    g.reduce()
+    g.create_reduction()
     # The cases below start or end on reduced chain nodes
     assert all(g.is_reduced[u] for u in (1, 2, 4, 5))
 
@@ -134,22 +137,73 @@ def test_dual_sided_reduction(graph_class):
         ], f"{algo} multi-origin path mismatch"
 
 
-@needs_the_cpp_extension
-@pytest.mark.parametrize("reduction_rule", ["star_triangle", "pass_through"])
-def test_dual_sided_reduction_parity_marnet(marnet, reduction_rule):
-    py_g = PyGraph(marnet.graph)
-    cpp_g = CppGraph(marnet.graph)
+@pytest.fixture
+def marnet_rows(marnet):
+    return marnet.graph
 
-    py_g.reduce(reduction_rule=reduction_rule)
-    cpp_g.reduce(reduction_rule=reduction_rule)
+
+# graph_with_one_way_edges has a one-way ring through its 300 nodes, so every
+# node reaches every other node. Each node also has 3 one-way edges to random
+# nodes. The in-neighbors of a node are the nodes with an edge to it, and its
+# out-neighbors are the nodes that it has an edge to. In this graph, the
+# in-neighbors and the out-neighbors of a node differ. In marnet, the built-in
+# maritime network, every edge goes both ways, so they are the same nodes.
+@pytest.fixture
+def graph_with_one_way_edges():
+    rng = random.Random(41)
+    node_count = 300
+    rows = [{(node_id + 1) % node_count: 1.0} for node_id in range(node_count)]
+    for node_id, row in enumerate(rows):
+        for neighbor_id in rng.sample(range(node_count), 3):
+            if neighbor_id != node_id:
+                row[neighbor_id] = float(rng.randint(1, 20))
+    return rows
+
+
+# The default limit of a chain is 256 nodes. A limit of 4 nodes refuses the
+# marks of many more nodes. With two levels, the two builds also mark the same
+# nodes at the second level.
+@needs_the_cpp_extension
+@pytest.mark.parametrize(
+    "rows_name", ["marnet_rows", "graph_with_one_way_edges"]
+)
+@pytest.mark.parametrize("level_count", [1, 2])
+@pytest.mark.parametrize("max_node_count_of_chain", [256, 4])
+@pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
+def test_dual_sided_reduction_parity_marnet(
+    request, rows_name, reduction_rule, max_node_count_of_chain, level_count
+):
+    rows = request.getfixturevalue(rows_name)
+    py_g = PyGraph(rows)
+    cpp_g = CppGraph(rows)
+
+    py_g.create_reduction(
+        reduction_rule=reduction_rule,
+        level_count=level_count,
+        max_node_count_of_chain=max_node_count_of_chain,
+    )
+    cpp_g.create_reduction(
+        reduction_rule=reduction_rule,
+        level_count=level_count,
+        max_node_count_of_chain=max_node_count_of_chain,
+    )
 
     # Compare properties
+    assert py_g._get_second_level_marks() == cpp_g._get_second_level_marks()
     assert py_g.is_reduced == cpp_g.is_reduced
     assert py_g.reduced_node_chain_ids == cpp_g.reduced_node_chain_ids
-    assert py_g.reduced_graph == cpp_g.reduced_graph
-    assert py_g.reduced_inverse_graph == cpp_g.reduced_inverse_graph
+    # On a level that searches its routes, the C++ build finds the row of a
+    # reduced node by a search inside its chain. This search adds the weights in
+    # another order than the stored routes of the pure-Python build, so a weight
+    # can differ in its last digits.
+    assert py_g.reduced_graph == [
+        pytest.approx(row) for row in cpp_g.reduced_graph
+    ]
+    assert py_g.reduced_inverse_graph == [
+        pytest.approx(row) for row in cpp_g.reduced_inverse_graph
+    ]
 
-    # Compare query outputs for 20 pairs
+    # Compare query outputs for 6 pairs
     pairs = [
         (0, 5),
         (100, 7999),
@@ -158,7 +212,10 @@ def test_dual_sided_reduction_parity_marnet(marnet, reduction_rule):
         (50, 60),
         (500, 1500),
     ]
+    # The node ids are taken modulo the node count, so that they exist in
+    # each graph.
     for org, dest in pairs:
+        org, dest = org % len(rows), dest % len(rows)
         for algo in [
             "dijkstra",
             "bidirectional_dijkstra",
@@ -175,7 +232,7 @@ def test_dual_sided_reduction_thread_safety(marnet):
     import concurrent.futures
 
     py_g = PyGraph(marnet.graph)
-    py_g.reduce()
+    py_g.create_reduction()
 
     pairs = [
         (0, 5),
@@ -198,7 +255,7 @@ def test_dual_sided_reduction_thread_safety(marnet):
 
     if CppGraph is not None:
         cpp_g = CppGraph(marnet.graph)
-        cpp_g.reduce()
+        cpp_g.create_reduction()
 
         def run_cpp_query(pair):
             org, dest = pair

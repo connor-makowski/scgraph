@@ -4,19 +4,24 @@ for one metric or for several. This module is internal.
 `scgraph/cpp/src/graph_reduction.hpp` explains the reduction, its arrays and the steps
 of a run, with an example. Read it first.
 
-This version differs in three ways. It reads the edges as rows, one list of pairs for
+This version differs in four ways. It reads the edges as rows, one list of pairs for
 each node, the form in which the pure-Python `Graph` holds them. A search writes the
-edges of a row to a list of this row, so no sort is needed: the searches run in the
-order of the kept nodes, which is the order of a row. And a label holds its weights in
-its entry of the queue.
+edges of a row to a list of this row. No sort is needed, because the searches run in
+the order of the kept nodes, which is the order of a row. `graph_reduction.hpp`
+defines a label. Each label has one entry in the priority queue of its search, and
+this entry holds the weights of the label. And it always builds the routes to the
+boundary of every reduced node, because the pure-Python searches read them. It takes
+the arguments `routes_to_the_boundary` and `is_first_of_two_levels` of the C++
+kernel, and does not read them.
 """
 
 from array import array
 from bisect import bisect_left
 from heapq import heappop, heappush
 from collections.abc import Iterable, Sequence
+from enum import StrEnum
 from typing import NamedTuple
-from itertools import accumulate, chain
+from itertools import accumulate, chain, compress
 from math import isfinite
 from operator import add, le
 
@@ -26,6 +31,17 @@ from scgraph.errors import NegativeCycleError
 # to, weight of the edge). The weight is a number for one metric, and a tuple
 # with one number for each metric for several metrics.
 Rows = Sequence[Iterable[tuple[int, object]]]
+
+
+class RoutesToTheBoundary(StrEnum):
+    """The values of the setting `routes_to_the_boundary` of `create_reduction()`
+    for one level. `Graph.create_reduction` gives the meaning of each value. The
+    C++ kernel has the same three values (`scgraph/cpp/src/graph_reduction.hpp`).
+    """
+
+    AUTO = "auto"
+    STORED = "stored"
+    SEARCHED = "searched"
 
 
 class GraphReduction(NamedTuple):
@@ -72,6 +88,12 @@ class GraphReduction(NamedTuple):
     def node_count(self) -> int:
         """The count of nodes of the graph, kept or reduced."""
         return len(self.node_is_reduced)
+
+    @property
+    def has_routes_to_the_boundary(self) -> bool:
+        """True: the kernel of this module stores the routes to the boundary
+        of every reduced node."""
+        return True
 
     def with_metric_weights(
         self,
@@ -193,6 +215,8 @@ def build_graph_reduction(
     edge_destination_node_ids: array | memoryview,
     weights_of_metrics: list[array | memoryview],
     node_is_reduced: bytes | bytearray | memoryview,
+    routes_to_the_boundary: str = RoutesToTheBoundary.STORED,
+    is_first_of_two_levels: bool = False,
 ) -> GraphReduction:
     """
     Build the reduction of a graph, for one metric or more.
@@ -200,13 +224,18 @@ def build_graph_reduction(
     Args:
         node_first_edge_ids: The edges of the node `node_id` have the ids
             `node_first_edge_ids[node_id]` to
-            `node_first_edge_ids[node_id + 1] - 1` (int32).
+            `node_first_edge_ids[node_id + 1] - 1` (int32: 32-bit integers).
         edge_destination_node_ids: The node that each edge goes to (int32).
-        weights_of_metrics: For each metric, one at least, the weight of each
-            edge by edge id (float64). Infinity closes an edge. With one
-            metric, a weight can be negative.
-        node_is_reduced: One mark for each node: 1 for a node that a reduction
-            rule marked, 0 for a kept node.
+        weights_of_metrics: The weights of one metric or more. Each metric
+            gives the weight of each edge by edge id, as float64 numbers
+            (64-bit floats). A weight of infinity closes an edge, so no route
+            goes through it. With one metric, a weight can be negative.
+        node_is_reduced: One mark for each node. A mark is 1 for a node that
+            a reduction rule marked, and 0 for a kept node.
+        routes_to_the_boundary: The setting of the level. This kernel stores
+            the routes to the boundary with every value.
+        is_first_of_two_levels: True for the first level of a reduction with
+            two levels. This kernel does not read it.
 
     Returns:
         The reduction. `scgraph/cpp/src/graph_reduction.hpp` explains it.
@@ -248,7 +277,10 @@ def build_graph_reduction(
             inverse_rows[next_node_id].append((node_id, weight))
         first_edge_id = end
     return build_graph_reduction_from_rows(
-        rows, inverse_rows, node_is_reduced, metric_count
+        rows,
+        inverse_rows,
+        node_is_reduced,
+        metric_count,
     )
 
 
@@ -257,22 +289,28 @@ def build_graph_reduction_from_rows(
     inverse_rows: Rows,
     node_is_reduced: bytes | bytearray | memoryview | list[bool],
     metric_count: int,
+    max_edge_count_of_node_to_remove_beaten_edges: int | None = 0,
 ) -> GraphReduction:
     """
-    Build the reduction of a graph from its edges as rows, for a caller that
-    holds them in this form: the pure-Python `Graph`. The result is the one of
-    `build_graph_reduction`.
+    Build the reduction of a graph from its rows of edges.
+
+    The row of a node lists the edges that leave the node. The pure-Python
+    `Graph` holds its edges in this form. This function returns the same
+    reduction as `build_graph_reduction`.
 
     Args:
         rows: For each node, the pairs (node that the edge goes to, weight of
             the edge), in the order of the edge ids. The weight is a number
             for one metric, and a tuple with one number for each metric for
             several metrics.
-        inverse_rows: The same for the edges reversed: for each node, the
+        inverse_rows: The rows of the reversed edges. For each node, the
             pairs (node that the edge comes from, weight of the edge), in the
             order of the edge ids.
         node_is_reduced: One mark for each node, true for a reduced node.
         metric_count: The count of metrics.
+        max_edge_count_of_node_to_remove_beaten_edges: The limit of the
+            removal of the beaten edges, as the C++ kernel reads it. 0 removes
+            none, and None sets no limit.
     """
     node_is_reduced = bytes(node_is_reduced)
     node_chain_ids = _number_chains(rows, inverse_rows, node_is_reduced)
@@ -284,6 +322,22 @@ def build_graph_reduction_from_rows(
     reduced_inverse_graph = _build_reduced_graph(
         rows, node_is_reduced, metric_count
     )
+    # The removal of the beaten edges keeps every shortest length only with one
+    # metric and no negative weight (`scgraph/cpp/src/graph_reduction.hpp`,
+    # BEATEN EDGES).
+    if (
+        max_edge_count_of_node_to_remove_beaten_edges != 0
+        and metric_count == 1
+        and min(reduced_graph[4][0], default=0.0) >= 0
+    ):
+        reduced_graph, reduced_inverse_graph = (
+            _remove_beaten_edges_from_reduction(
+                node_is_reduced,
+                reduced_graph,
+                reduced_inverse_graph,
+                max_edge_count_of_node_to_remove_beaten_edges,
+            )
+        )
     largest_finite_weights, median_finite_weights = [], []
     for weights in reduced_graph[4]:
         largest_finite_weight, median_finite_weight = (
@@ -361,9 +415,8 @@ def _build_reduced_graph(
     if metric_count == 1:
         edge_next_expanded_edge_ids = array("i")
     else:
-        # A record holds the position, in the row of the nearest hidden node,
-        # of the edge that is expanded next: the first edge of a row has the
-        # position 0
+        # Each record holds an edge id in the row of the nearest hidden node.
+        # That edge is expanded next, and the first edge of a row has the id 0.
         edge_next_expanded_edge_ids = array(
             "i",
             [
@@ -371,9 +424,9 @@ def _build_reduced_graph(
                     -1
                     if hidden_node_id == -1
                     else node_first_edge_ids[hidden_node_id]
-                    + next_expanded_edge_row_position
+                    + next_expanded_edge_in_row_id
                 )
-                for hidden_node_id, next_expanded_edge_row_position in zip(
+                for hidden_node_id, next_expanded_edge_in_row_id in zip(
                     edge_nearest_hidden_node_ids, records[2::record_length]
                 )
             ],
@@ -392,6 +445,103 @@ def _build_reduced_graph(
             )
             for metric_id in range(metric_count)
         ],
+    )
+
+
+def _remove_beaten_edges_from_reduction(
+    node_is_reduced: bytes,
+    reduced_graph: tuple,
+    reduced_inverse_graph: tuple,
+    max_edge_count_of_node_to_remove_beaten_edges: int | None,
+) -> tuple[tuple, tuple]:
+    # This function returns the two reduced graphs of a reduction of one
+    # metric without their beaten edges, as `remove_beaten_edges_from_reduction`
+    # of the C++ kernel does. `scgraph/cpp/src/graph_reduction.hpp` explains the
+    # step, in BEATEN EDGES. The numbers of the comments are the steps of its
+    # part "How a run goes". A dictionary gives the edge from u to each node,
+    # in place of the array of the C++ kernel.
+    node_first_edge_ids, edge_destination_node_ids, _, _, (weights,) = (
+        reduced_graph
+    )
+    inverse_node_first_edge_ids, inverse_edge_destination_node_ids = (
+        reduced_inverse_graph[:2]
+    )
+    limit = max_edge_count_of_node_to_remove_beaten_edges
+    edge_is_beaten = bytearray(len(edge_destination_node_ids))
+    inverse_edge_is_beaten = bytearray(len(inverse_edge_destination_node_ids))
+    for u, is_reduced in enumerate(node_is_reduced):
+        if is_reduced:
+            continue
+        # 1. List the edges of the row of u by their end.
+        row = range(node_first_edge_ids[u], node_first_edge_ids[u + 1])
+        edge_id_from_u_to_each_node = {
+            edge_destination_node_ids[edge_id]: edge_id for edge_id in row
+        }
+        # 2. Compare each route of two edges from u with the edge from u to its
+        # end.
+        for first_edge_id in row:
+            k = edge_destination_node_ids[first_edge_id]
+            row_of_k = range(node_first_edge_ids[k], node_first_edge_ids[k + 1])
+            if limit is not None and len(row_of_k) > limit:
+                continue
+            for second_edge_id in row_of_k:
+                edge_id = edge_id_from_u_to_each_node.get(
+                    edge_destination_node_ids[second_edge_id], -1
+                )
+                if edge_id != -1 and (
+                    weights[first_edge_id] + weights[second_edge_id]
+                    < weights[edge_id]
+                ):
+                    edge_is_beaten[edge_id] = 1
+        # 3. Mark each beaten edge from u in the row of its end v in the
+        # reduced inverse graph.
+        for edge_id in compress(row, edge_is_beaten[row.start : row.stop]):
+            v = edge_destination_node_ids[edge_id]
+            inverse_edge_is_beaten[
+                bisect_left(
+                    inverse_edge_destination_node_ids,
+                    u,
+                    inverse_node_first_edge_ids[v],
+                    inverse_node_first_edge_ids[v + 1],
+                )
+            ] = 1
+    # 4. Remove the marked edges.
+    return (
+        _remove_marked_edges(reduced_graph, edge_is_beaten),
+        _remove_marked_edges(reduced_inverse_graph, inverse_edge_is_beaten),
+    )
+
+
+def _remove_marked_edges(
+    reduced_graph: tuple, edge_is_marked: bytearray
+) -> tuple:
+    # This function returns the arrays of a reduced graph of one metric
+    # without the edges with the mark 1. The other edges keep their order.
+    (
+        node_first_edge_ids,
+        edge_destination_node_ids,
+        edge_nearest_hidden_node_ids,
+        edge_next_expanded_edge_ids,
+        (weights,),
+    ) = reduced_graph
+    # `marked_edge_count_before_each_edge[edge_id]` is the count of marked
+    # edges with a smaller id. An edge that stays gets its id minus this count.
+    marked_edge_count_before_each_edge = list(
+        accumulate(edge_is_marked, initial=0)
+    )
+    edge_stays = [not is_marked for is_marked in edge_is_marked]
+    return (
+        array(
+            "i",
+            [
+                edge_id - marked_edge_count_before_each_edge[edge_id]
+                for edge_id in node_first_edge_ids
+            ],
+        ),
+        array("i", compress(edge_destination_node_ids, edge_stays)),
+        array("i", compress(edge_nearest_hidden_node_ids, edge_stays)),
+        edge_next_expanded_edge_ids,
+        [array("d", compress(weights, edge_stays))],
     )
 
 
@@ -463,7 +613,7 @@ def _check_route_has_no_negative_cycle(
     while True:
         if node_id == improved_node_id:
             raise NegativeCycleError(
-                "reduce() found a cycle of negative length at node"
+                "create_reduction() found a cycle of negative length at node"
                 f" {improved_node_id}"
             )
         if node_id == kept_node_id:
@@ -479,8 +629,8 @@ def _search_with_labels(
 ) -> None:
     # The same searches for two metrics or more: a search keeps, for each node,
     # every label that no other label of the node dominates. A record holds the
-    # kept node of the search, the nearest hidden node or -1, the position of
-    # the next edge in the row of the hidden node, and the weight of each metric.
+    # kept node of the search, the nearest hidden node or -1, the id of the
+    # next edge in the row of the hidden node, and the weight of each metric.
     zero_weights = (0.0,) * (record_length - 3)
     for kept_node_id, is_reduced in enumerate(node_is_reduced):
         if is_reduced:
@@ -488,7 +638,7 @@ def _search_with_labels(
         # The labels of this search, by label id. The label 0 is the kept node.
         label_predecessor_ids = [-1]
         label_node_ids = [kept_node_id]
-        label_row_positions = [-1]
+        label_edge_in_row_ids = [-1]
         # The weights after the first one of the permanent labels of each node
         permanent_weights = {}
         queue = [(zero_weights, kept_node_id, 0)]
@@ -504,14 +654,14 @@ def _search_with_labels(
             if label_id != 0:
                 predecessor_id = label_predecessor_ids[label_id]
                 row = rows[node_id]
-                label_row_positions[label_id] = len(row) // record_length
+                label_edge_in_row_ids[label_id] = len(row) // record_length
                 if predecessor_id == 0:
                     row += (kept_node_id, -1, -1, *label_weights)
                 else:
                     row += (
                         kept_node_id,
                         label_node_ids[predecessor_id],
-                        label_row_positions[predecessor_id],
+                        label_edge_in_row_ids[predecessor_id],
                         *label_weights,
                     )
                 if not node_is_reduced[node_id]:
@@ -528,7 +678,7 @@ def _search_with_labels(
                 )
                 label_node_ids.append(next_node_id)
                 label_predecessor_ids.append(label_id)
-                label_row_positions.append(-1)
+                label_edge_in_row_ids.append(-1)
 
 
 def _is_dominated(

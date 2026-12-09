@@ -5,8 +5,6 @@ from scgraph import PathNotFoundError
 
 from scgraph.graph import Graph as PythonGraph
 
-from helpers import CppGraph, CppTNRGraph, needs_the_cpp_extension
-
 # Adversarial contraction graph:
 # 1 -> 2 -> 3 (weight 1.5 + 1.5 = 3.0)
 # 1 -> 0 -> 4 -> 3 (weight 1.0 + 1.0 + 1.0 = 3.0)
@@ -155,7 +153,7 @@ def test_tnr_transit_count_edge_cases(tnr_class):
 
 
 # --- Dynamic Node Addition Test ---
-def test_dynamic_node_addition(graph_class, tnr_class):
+def test_dynamic_node_addition(graph_class):
     # Standard graph
     data = [
         {1: 5.0, 2: 1.0},
@@ -185,60 +183,55 @@ def test_dynamic_node_addition(graph_class, tnr_class):
     assert abs(res_ch_from["length"] - res_dijkstra["length"]) < 1e-9
     assert res_ch_to["path"] == res_dijkstra["path"]
 
-    # TNR Dynamic node addition test
+    # TNR dynamic node addition via Graph (rebuilds hierarchy lazily)
     data_tnr = [d.copy() for d in data]
-    tnr = tnr_class(graph=data_tnr, num_transit_nodes=2)
-    # Add dynamic node to TNR
-    new_tnr_node_id = tnr.add_node({0: 2.0, 5: 3.0}, symmetric=True)
+    g_tnr = graph_class(data_tnr)
+    g_tnr.create_tnr_hierarchy(num_transit_nodes=2)
+    new_tnr_node_id = g_tnr.add_node({0: 2.0, 5: 3.0}, symmetric=True)
     assert new_tnr_node_id == 6
 
-    res_tnr_to = tnr.get_shortest_path(6, 3)
-    res_tnr_from = tnr.get_shortest_path(3, 6)
+    res_tnr_to = g_tnr.tnr(6, 3)
+    res_tnr_from = g_tnr.tnr(3, 6)
 
     assert abs(res_tnr_to["length"] - res_dijkstra["length"]) < 1e-9
     assert abs(res_tnr_from["length"] - res_dijkstra["length"]) < 1e-9
     assert res_tnr_to["path"] == res_dijkstra["path"]
 
 
-# --- Query-Time Dynamic Node Addition on C++ hierarchy classes directly ---
-@needs_the_cpp_extension
-def test_cpp_hierarchy_query_time_add_node():
-    data = [
-        {1: 5.0, 2: 1.0},
-        {0: 5.0, 2: 2.0, 3: 1.0},
-        {0: 1.0, 1: 2.0, 3: 4.0, 4: 8.0},
-        {1: 1.0, 2: 4.0, 4: 3.0, 5: 6.0},
-        {2: 8.0, 3: 3.0},
-        {3: 6.0},
-    ]
+# --- CHGraph and TNRGraph are read-only ---
+_READ_ONLY_GRAPH = [
+    {1: 5.0, 2: 1.0},
+    {0: 5.0, 2: 2.0, 3: 1.0},
+    {0: 1.0, 1: 2.0, 3: 4.0, 4: 8.0},
+    {1: 1.0, 2: 4.0, 4: 3.0, 5: 6.0},
+    {2: 8.0, 3: 3.0},
+    {3: 6.0},
+]
+_FORBIDDEN_HIERARCHY_METHODS = (
+    "add_node",
+    "add_edge",
+    "remove_node",
+    "remove_edge",
+    "get_cache",
+    "reset_cache",
+    "validate",
+)
 
-    # Create C++ Graph and warm up CH
-    g = CppGraph(data)
-    ch = g.create_contraction_hierarchy()
 
-    # Add dynamic node to CH object directly at query-time (bypassing rebuilding contraction rank)
-    new_node_id = ch.add_node({0: 2.0, 5: 3.0}, True)
-    assert new_node_id == 6
+def test_ch_has_no_edit_or_graph_utils_methods(ch_class):
+    ch = ch_class(graph=[dict(row) for row in _READ_ONLY_GRAPH])
 
-    # Test CH directly
-    res_ch = ch.search(6, 3)
-    # Re-calculate correct dijkstra distance including new node
-    # Since CppGraph does not rebuild its internal graph structure automatically,
-    # we can rebuild to verify with dijkstra, or use known ground truth:
-    # 6 -> 0 (2.0) -> 2 (1.0) -> 1 (2.0) -> 3 (1.0) = 6.0
-    assert abs(res_ch["length"] - 6.0) < 1e-9
-    assert res_ch["path"] == [6, 0, 2, 1, 3]
+    for method in _FORBIDDEN_HIERARCHY_METHODS:
+        assert not hasattr(ch, method)
 
-    # Create C++ TNRGraph
-    tnr = CppTNRGraph(graph=data, num_transit_nodes=2)
-    # Add dynamic node to C++ TNR object directly
-    new_tnr_node_id = tnr.add_node({0: 2.0, 5: 3.0}, True)
-    assert new_tnr_node_id == 6
 
-    # Query TNR directly
-    res_tnr = tnr.get_shortest_path(6, 3)
-    assert abs(res_tnr["length"] - 6.0) < 1e-9
-    assert res_tnr["path"] == [6, 0, 2, 1, 3]
+def test_tnr_has_no_edit_or_graph_utils_methods(tnr_class):
+    tnr = tnr_class(
+        graph=[dict(row) for row in _READ_ONLY_GRAPH], num_transit_nodes=2
+    )
+
+    for method in _FORBIDDEN_HIERARCHY_METHODS:
+        assert not hasattr(tnr, method)
 
 
 # --- Contraction order: custom heuristics and reduced graphs ---
@@ -283,10 +276,10 @@ def test_contraction_order(graph_class):
     g = graph_class([dict(d) for d in _CUSTOM_HEURISTIC_GRAPH])
     g.create_contraction_hierarchy(heuristic_fn=lambda ch, n: n)
     _assert_ch_matches_dijkstra(graph_class, _CUSTOM_HEURISTIC_GRAPH, g)
-    # reduce() orders the contraction with its own heuristic wrapper
+    # create_reduction() orders the contraction with its own heuristic wrapper
     for data in (_CUSTOM_HEURISTIC_GRAPH, _REDUCED_GRAPH):
         g = graph_class([dict(d) for d in data])
-        g.reduce()
+        g.create_reduction()
         _assert_ch_matches_dijkstra(graph_class, data, g)
 
 
@@ -308,11 +301,12 @@ def test_contraction_order_with_a_heuristic_that_calls_default_heuristic():
 
 # Node 3 is added next to node 0, and node 4 next to node 3. The path from node 2
 # to node 4 goes through the two added nodes.
-def test_tnr_path_to_a_node_added_next_to_an_added_node(tnr_class):
-    tnr = tnr_class([{1: 1}, {0: 1, 2: 1}, {1: 1}], num_transit_nodes=1)
-    tnr.add_node({0: 1}, symmetric=True)
-    tnr.add_node({3: 1}, symmetric=True)
-    assert tnr.search(2, 4) == {"path": [2, 1, 0, 3, 4], "length": 4}
+def test_tnr_path_to_a_node_added_next_to_an_added_node(graph_class):
+    g = graph_class([{1: 1}, {0: 1, 2: 1}, {1: 1}])
+    g.create_tnr_hierarchy(num_transit_nodes=1)
+    g.add_node({0: 1}, symmetric=True)
+    g.add_node({3: 1}, symmetric=True)
+    assert g.tnr(2, 4) == {"path": [2, 1, 0, 3, 4], "length": 4}
 
 
 # A hierarchy of two nodes, as a load reads it: one upward edge from node 0 to node 1
