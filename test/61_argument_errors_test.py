@@ -5,6 +5,7 @@ import numbers
 import re
 import warnings
 from array import array
+from decimal import Decimal
 
 import pytest
 
@@ -682,7 +683,7 @@ def test_unknown_algorithm_fn_lists_valid_names(geograph):
         geograph.get_shortest_path(
             origin_node={"latitude": 0, "longitude": 0},
             destination_node={"latitude": 0, "longitude": 2},
-            algorithm_fn="dijkstraa",
+            algorithm_fn="no_such_algo",
         )
 
 
@@ -693,7 +694,7 @@ def test_grid_unknown_algorithm_fn_lists_valid_names():
         grid.get_shortest_path(
             origin_node=(1, 1),
             destination_node=(2, 2),
-            algorithm_fn="dijkstraa",
+            algorithm_fn="no_such_algo",
         )
 
 
@@ -802,6 +803,7 @@ def test_get_pareto_paths_accepts_index_integer_limits(geograph):
         ((True, 3, []), TypeError, "x_size"),
         ((3, "3", []), TypeError, "y_size"),
         ((3, 3, [(5, 5)]), ValueError, "blocks"),
+        ((3, 3, [(5,)]), ValueError, r"\(x, y\)"),
     ],
 )
 def test_gridgraph_refuses_bad_size_or_out_of_bounds_blocks(
@@ -839,3 +841,9 @@ def test_ch_hierarchy_refuses_none_heuristic_return_on_single_node(ch_class):
 def test_tnr_hierarchy_refuses_non_numeric_heuristic_return(tnr_class):
     with pytest.raises(TypeError, match="heuristic_fn"):
         tnr_class(_GRAPH, heuristic_fn=lambda g, n: "bad")
+
+
+def test_ch_hierarchy_accepts_decimal_heuristic_return(ch_class):
+    ch = ch_class(_GRAPH, heuristic_fn=lambda g, n: Decimal(1))
+
+    assert ch.get_shortest_path(0, 2)["length"] == 2.0

@@ -43,9 +43,9 @@ GRAPH_RESET_CACHE_TARGETS = frozenset(
 def list_graph_algorithms(graph_object: object) -> list[str]:
     """Return the public shortest-path algorithm names available on `graph_object`.
 
-    Built from the `@Graph.algorithm` methods of `scgraph.graph.Graph`, the
-    non-decorated search entry points (`a_star`, `contraction_hierarchy`,
-    `tnr`), and any custom algorithms registered on `type(graph_object)`.
+    Built from the methods marked with `_is_graph_algorithm` on
+    `scgraph.graph.Graph` and on `type(graph_object)` (including custom
+    algorithms registered with `@Graph.algorithm`).
 
     Args:
         graph_object: The `Graph` instance whose algorithms are inspected.
@@ -55,18 +55,13 @@ def list_graph_algorithms(graph_object: object) -> list[str]:
     """
     from scgraph.graph import Graph as PythonGraph
 
-    names = {
-        name
-        for name, member in vars(PythonGraph).items()
-        if not name.startswith("_")
-        and getattr(member, "_is_graph_algorithm", False)
-    }
-    names.update(("a_star", "contraction_hierarchy", "tnr"))
-    for name, member in vars(type(graph_object)).items():
-        if not name.startswith("_") and getattr(
-            member, "_is_graph_algorithm", False
-        ):
-            names.add(name)
+    names: set[str] = set()
+    for graph_class in (PythonGraph, type(graph_object)):
+        for name in dir(graph_class):
+            if not name.startswith("_") and getattr(
+                getattr(graph_class, name, None), "_is_graph_algorithm", False
+            ):
+                names.add(name)
     return sorted(name for name in names if hasattr(graph_object, name))
 
 

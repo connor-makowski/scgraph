@@ -1223,6 +1223,10 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         return self._get_search_result(best_dest_node, best_dist, predecessor)
 
+    # Mark search entry points that handle reduction directly instead of
+    # using `@algorithm`, so `list_graph_algorithms` finds every algorithm.
+    setattr(a_star, "_is_graph_algorithm", True)
+
     def _a_star_great_circle(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1760,6 +1764,8 @@ class GraphAlgorithms:
         res["path"] = self.expand_path(res["path"])
         return res
 
+    setattr(tnr, "_is_graph_algorithm", True)
+
     def contraction_hierarchy(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1800,6 +1806,8 @@ class GraphAlgorithms:
         )
         res["path"] = self.expand_path(res["path"])
         return res
+
+    setattr(contraction_hierarchy, "_is_graph_algorithm", True)
 
 
 class Graph(
