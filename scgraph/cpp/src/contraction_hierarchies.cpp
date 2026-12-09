@@ -54,7 +54,7 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
     }
 
     witness_distances.assign(nodes_count, std::numeric_limits<double>::infinity());
-    witness_targets.assign(nodes_count, std::numeric_limits<double>::infinity());
+    witness_targets.assign(nodes_count, -1.0);
     witness_resolved.assign(nodes_count, false);
 
     preprocess(heuristic_fn);
@@ -121,7 +121,7 @@ const std::vector<double>& CHGraph::witness_search(int start_node, int avoid_nod
         if (current_distance > max_dist) continue;
         if (current_distance > witness_distances[current_id]) continue;
 
-        if (witness_targets[current_id] != std::numeric_limits<double>::infinity() && current_distance <= witness_targets[current_id]) {
+        if (witness_targets[current_id] >= 0.0 && current_distance <= witness_targets[current_id]) {
             if (!witness_resolved[current_id]) {
                 witness_resolved[current_id] = true;
                 resolved_count++;
@@ -194,7 +194,7 @@ std::pair<int, std::vector<std::tuple<int, int, double, int>>> CHGraph::count_sh
         witness_visited.clear();
 
         for (int t : witness_target_ids) {
-            witness_targets[t] = std::numeric_limits<double>::infinity();
+            witness_targets[t] = -1.0;
             witness_resolved[t] = false;
         }
         witness_target_ids.clear();
@@ -208,23 +208,24 @@ double CHGraph::default_heuristic(int node_id) const {
         shortcuts_cache_table[node_id] = std::move(found_shortcuts);
     }
 
-    int in_edges = contracting_inverse_graph[node_id].size();
-    int out_edges = contracting_graph[node_id].size();
-    int edge_diff = shortcuts_needed - in_edges - out_edges;
-
-    int contracted_neighbors = 0;
-    for (const auto& [neighbor, _] : contracting_graph[node_id]) {
-        if (contracted[neighbor]) contracted_neighbors++;
+    // The module docstring of contraction_hierarchies.py defines the contraction of a node, its
+    // importance and its rows. The docstring of CHGraphPreprocessing.default_heuristic in this
+    // Python file explains each term of the importance, with an example. A contraction removes the
+    // contracted node from the rows of its neighbors. So the rows of a node that is not
+    // contracted hold only nodes that are not contracted.
+    const int in_edges = contracting_inverse_graph[node_id].size();
+    const int out_edges = contracting_graph[node_id].size();
+    if (shortcuts_needed == 0) {
+        return -static_cast<double>(in_edges + out_edges);
     }
-    for (const auto& [neighbor, _] : contracting_inverse_graph[node_id]) {
-        if (contracted[neighbor]) contracted_neighbors++;
-    }
-
-    return static_cast<double>(edge_diff + contracted_neighbors);
+    return 2.0 * shortcuts_needed - in_edges - out_edges + 0.5 * contracted_edge_count_of_each_node[node_id] +
+           0.5 * hierarchy_depth_of_each_node[node_id];
 }
 
 void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     shortcuts_cache_table.assign(nodes_count, std::nullopt);
+    contracted_edge_count_of_each_node.assign(nodes_count, 0);
+    hierarchy_depth_of_each_node.assign(nodes_count, 0);
 
     if (!heuristic_fn) {
         heuristic_fn = [](CHGraph* g, int node_id) { return g->default_heuristic(node_id); };
@@ -253,7 +254,7 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
             current_heuristic = heuristic_fn(this, node_id);
             up_to_date[node_id] = true;
             evaluated_now = true;
-            if (!open_leaves.empty() && current_heuristic > open_leaves.top().first + 1e-9) {
+            if (!open_leaves.empty() && current_heuristic > open_leaves.top().first) {
                 open_leaves.push({current_heuristic, node_id});
                 continue;
             }
@@ -273,24 +274,46 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
             found_shortcuts = count_shortcuts(node_id).second;
         }
 
+        // A shortcut of infinite length serves no search, so the contraction does not add it.
         for (const auto& [origin_id, destination_id, distance, via_node_id] : found_shortcuts) {
-            if (contracting_graph[origin_id].find(destination_id) == contracting_graph[origin_id].end() || distance < contracting_graph[origin_id][destination_id]) {
+            const auto existing = contracting_graph[origin_id].find(destination_id);
+            if (distance < (existing == contracting_graph[origin_id].end() ? std::numeric_limits<double>::infinity()
+                                                                             : existing->second)) {
                 contracting_graph[origin_id][destination_id] = distance;
                 contracting_inverse_graph[destination_id][origin_id] = distance;
                 shortcuts[{origin_id, destination_id}] = via_node_id;
             }
         }
 
-        // Mark remaining neighbors as dirty
-        for (const auto& [neighbor_id, _] : contracting_graph[node_id]) {
-            if (neighbor_id < nodes_count && !contracted[neighbor_id]) {
+        // The contraction removes node_id from the rows of its neighbors. The rows of node_id
+        // stay, because they become its upward edges. For a neighbor in the out row of node_id,
+        // the opposite row is the in row of the neighbor. For a neighbor in the in row of
+        // node_id, it is the out row of the neighbor. A neighbor counts node_id in its
+        // contracted edge count only when its opposite row named node_id. ARCHITECTURE.md
+        // defines reduced nodes and boundary nodes. On a reduced graph, the rows of a reduced
+        // node can name a boundary node whose rows do not name the reduced node. Such a
+        // boundary node does not count the reduced node.
+        const int minimum_depth_of_neighbor = hierarchy_depth_of_each_node[node_id] + 1;
+        // update_neighbor_after_contraction removes node_id from the opposite row of a
+        // neighbor. When this row named node_id, it updates the contracted edge count and the
+        // depth of the neighbor. It also marks a neighbor that is not contracted for a new
+        // importance.
+        auto update_neighbor_after_contraction = [&](std::unordered_map<int, double>& opposite_row,
+                                                     int neighbor_id) {
+            if (opposite_row.erase(node_id) > 0) {
+                contracted_edge_count_of_each_node[neighbor_id]++;
+                hierarchy_depth_of_each_node[neighbor_id] =
+                    std::max(hierarchy_depth_of_each_node[neighbor_id], minimum_depth_of_neighbor);
+            }
+            if (!contracted[neighbor_id]) {
                 up_to_date[neighbor_id] = false;
             }
+        };
+        for (const auto& [neighbor_id, _] : contracting_graph[node_id]) {
+            update_neighbor_after_contraction(contracting_inverse_graph[neighbor_id], neighbor_id);
         }
         for (const auto& [neighbor_id, _] : contracting_inverse_graph[node_id]) {
-            if (neighbor_id < nodes_count && !contracted[neighbor_id]) {
-                up_to_date[neighbor_id] = false;
-            }
+            update_neighbor_after_contraction(contracting_graph[neighbor_id], neighbor_id);
         }
     }
 
@@ -326,6 +349,8 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     witness_target_ids = {};
     witness_resolved = {};
     shortcuts_cache_table = {};
+    contracted_edge_count_of_each_node = {};
+    hierarchy_depth_of_each_node = {};
 }
 
 GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
