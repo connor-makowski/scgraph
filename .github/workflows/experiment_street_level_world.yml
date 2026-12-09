@@ -1,0 +1,66 @@
+name: Experiment, street-level world
+
+# A measurement of the cost of a world network with the streets and the cycleways of
+# OpenStreetMap. It builds no network release and writes nothing to the repository.
+# A push that changes `runs.json` on the branch below starts one job for each entry
+# of that file. Each job prints one line `RESULT {json}`.
+on:
+  push:
+    branches:
+      - "experiment/street-level-world"
+    paths:
+      - "experiments/street_level_world/runs.json"
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Read the list of runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runs: ${{ steps.read.outputs.runs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: echo "runs=$(jq -c . experiments/street_level_world/runs.json)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.run.region }}, ${{ matrix.run.classes }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355 # a job is stopped at 6 hours
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(needs.plan.outputs.runs) }}
+    env:
+      SCGRAPH_REQUIRE_CPP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      # As build_networks.yml: the same planet file, on a mirror that a runner reads faster
+      - name: Read the planet from the us-west-2 mirror
+        if: matrix.run.region == 'planet'
+        run: |
+          sed -i 's/osm-planet-eu-central-1\.s3\.dualstack\.eu-central-1/osm-planet-us-west-2.s3.dualstack.us-west-2/' \
+            scgraph/pipelines/steps/step1_osm_sources.py
+      - name: Install scgraph with the C++ extension and osmium
+        run: uv sync --extra osm
+      # The preinstalled tools that the build does not use take about 20 GB of the disk
+      - name: Free disk space and show the machine
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          nproc; free -m; df -h / /mnt || true
+      - name: Build and measure
+        run: |
+          uv run --no-sync python experiments/street_level_world/measure_build.py \
+            "${{ matrix.run.region }}" "${{ matrix.run.classes }}" "$RUNNER_TEMP/street_level_world"
+      - name: Show whether the system stopped a process for memory
+        if: always()
+        run: |
+          free -m; df -h /
+          sudo dmesg | grep -i -E "out of memory|killed process" | tail -5 || true
