@@ -14,7 +14,6 @@ from scgraph import Graph
 from scgraph.graph_utils import BUILT_IN_ALGORITHM_NAMES
 from math import ceil
 import json
-import numbers
 import operator
 import os
 import pickle
@@ -97,34 +96,9 @@ class GridGraph:
             sizes.append(size)
         x_size, y_size = sizes
 
-        blocks_list = list(blocks)
-        for block in blocks_list:
-            try:
-                bx, by = block
-            except (TypeError, ValueError):
-                raise ValueError(
-                    f"Each item of blocks must be an (x, y) pair, not {block!r}"
-                ) from None
-            if (
-                isinstance(bx, bool)
-                or isinstance(by, bool)
-                or not isinstance(bx, numbers.Integral)
-                or not isinstance(by, numbers.Integral)
-            ):
-                raise TypeError(
-                    f"Each coordinate in blocks must be an integer, not {block!r}"
-                )
-            bx_int = operator.index(bx)
-            by_int = operator.index(by)
-            if not (0 <= bx_int < x_size and 0 <= by_int < y_size):
-                raise ValueError(
-                    f"blocks entry {block!r} is outside grid bounds "
-                    f"[0, {x_size}) x [0, {y_size})"
-                )
-
         self.x_size = x_size
         self.y_size = y_size
-        self.blocks = blocks_list
+        self.blocks = list(blocks)
         self.add_exterior_walls = add_exterior_walls
 
         # Update the blocks if add_exterior_walls is True
@@ -346,7 +320,14 @@ class GridGraph:
         # Loop over all the blocks and remove all connections that would be not possible based on the blocks
         for block in self.blocks:
             # Clear out all connections leaving from the blocked cell
-            graph_matrix[block[1]][block[0]] = {}
+            try:
+                graph_matrix[block[1]][block[0]] = {}
+            except IndexError:
+                raise ValueError(
+                    f"blocks entry {block!r} is outside grid bounds "
+                    f"[-{self.x_size}, {self.x_size}) x "
+                    f"[-{self.y_size}, {self.y_size})"
+                ) from None
             # Clear out all connections that would be blocked by each movement given the blocked cell and the delta offsets
             # Our delta offsets dictionary essentially tells us which relative cells would be blocked by the moving shape
             for delta, offsets in delta_offsets.items():

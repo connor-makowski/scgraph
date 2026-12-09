@@ -793,7 +793,6 @@ def test_get_pareto_paths_accepts_index_integer_limits(geograph):
         ((True, 3, []), TypeError, "x_size"),
         ((3, "3", []), TypeError, "y_size"),
         ((3, 3, [(5, 5)]), ValueError, "blocks"),
-        ((3, 3, [(-1, 0)]), ValueError, "blocks"),
     ],
 )
 def test_gridgraph_refuses_bad_size_or_out_of_bounds_blocks(
@@ -801,6 +800,14 @@ def test_gridgraph_refuses_bad_size_or_out_of_bounds_blocks(
 ):
     with pytest.raises(error_type, match=match):
         GridGraph(*args)
+
+
+def test_gridgraph_accepts_negative_block_coordinates_like_3_6():
+    grid = GridGraph(
+        x_size=3, y_size=3, blocks=[(-1, 0)], add_exterior_walls=False
+    )
+
+    assert grid.graph[2] == {}
 
 
 def test_gridgraph_accepts_index_integer_sizes():
