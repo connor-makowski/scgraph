@@ -146,11 +146,22 @@ GraphResult Graph::run_query_with_reducer(
     // In the graph of the second level, the row of a reduced node of this graph is empty. So with
     // a second level, every search starts from the boundary nodes too.
     const bool has_routes_to_the_boundary = reduction_->has_routes_to_the_boundary();
+    int reduced_origin_of_query_fn = -1;
     NodeIdVariant search_origin = origin_id;
     std::unordered_map<int, int> origin_map;
     auto origin_entries = get_node_entries(origin_id);
+    // A search with uses_caller_graph keeps a tree for each origin (cached_shortest_path). On a
+    // reduction without routes to the boundary, it starts the tree of a reduced origin from the
+    // boundary nodes itself, once. So this function does not search the chain of the origin at
+    // each query: it only puts the origin back at the start of the path.
+    const bool query_fn_finds_the_boundary_of_the_origin = uses_caller_graph && !has_routes_to_the_boundary;
     bool any_reduced_origin = false;
-    if (bidirectional || !has_routes_to_the_boundary || second_level_graph) {
+    if (query_fn_finds_the_boundary_of_the_origin) {
+        const int oid = origin_entries.front().first;
+        if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
+            reduced_origin_of_query_fn = oid;
+        }
+    } else if (bidirectional || !has_routes_to_the_boundary || second_level_graph) {
         for (const auto& [oid, _] : origin_entries) {
             if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
                 any_reduced_origin = true;
@@ -188,11 +199,13 @@ GraphResult Graph::run_query_with_reducer(
         }
         search_origin = boundary_origins;
     }
-    auto restore_origin = [&origin_map](std::vector<int> path) {
+    auto restore_origin = [&origin_map, reduced_origin_of_query_fn](std::vector<int> path) {
         if (!path.empty()) {
             auto it = origin_map.find(path.front());
             if (it != origin_map.end() && it->second != path.front()) {
                 path.insert(path.begin(), it->second);
+            } else if (reduced_origin_of_query_fn >= 0 && reduced_origin_of_query_fn != path.front()) {
+                path.insert(path.begin(), reduced_origin_of_query_fn);
             }
         }
         return path;
@@ -1579,6 +1592,9 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
                     for (const RouteToTheBoundary& route :
                          find_routes_to_the_boundary(this->graph(), *reduction_, orig, false)) {
                         tree_origin[route.kept_node_id] = route.weight;
+                    }
+                    if (tree_origin.empty()) {
+                        throw PathNotFoundException("The origin and destination nodes are not connected.");
                     }
                     cache[orig] = shortest_path_tree(g, tree_origin);
                     // The tree holds the distance of the origin to itself, as the tree of a
