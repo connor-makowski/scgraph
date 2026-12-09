@@ -347,8 +347,8 @@ class GeoGraphNetworks:
 
         - `name`
             - Type: str
-            - What: The name of the built-in geograph to load
-            - Examples: 'marnet', 'north_america_rail', 'oak_ridge_maritime', 'us_freeway'
+            - What: The name of the released or built-in geograph to load
+            - Examples: 'europe', 'world_sea', 'north_america', 'world_multimodal'
 
         Optional Arguments:
 

@@ -399,8 +399,8 @@ world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude
 
 - `node_scans` is the size of the search: the number of times that the search read the edges of a node. Dijkstra, bidirectional Dijkstra, A* and the bucket searches report it.
 - `origin_snap_distance` and `destination_snap_distance` are the distances from each query point to the closest node that it snaps to, in `distance_units`.
-- `kept_nodes` is the number of nodes left after the reduction. `metrics` is the number of metrics that the reduction holds, and `edges` the number of edges of its two reduced graphs.
-- `get_pareto_paths` on a reduced geograph searches the graph of the kept nodes of the reduction. `kept_node_graph_edges` is the number of its edges.
+- `metrics` is the number of metrics that the reduction holds, and `levels` gives the rows of `reduction_level_statistics` for each level built. `edges` is the number of edges read from a network file.
+- `get_pareto_paths` on a reduced geograph searches the graph of the kept nodes of the reduction. `kept_nodes` is its count of kept nodes, and `kept_node_graph_edges` is the number of its edges.
 - `mapped` is true when the load maps the file and reads it in place. `sorted_for_the_index` is true when scgraph had to sort a copy of the nodes.
 
 | Step | Values |
