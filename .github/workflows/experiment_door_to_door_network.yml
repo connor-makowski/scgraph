@@ -1,0 +1,58 @@
+name: Experiment, door-to-door network
+
+# The build of one network with the streets and the cycleways of several OpenStreetMap
+# extracts, for a door-to-door route from Paris to Cambridge (Massachusetts). It builds
+# no network release and writes nothing to the repository. A push that changes
+# `door_to_door.json` on the branch below starts three identical jobs. Each job prints
+# one line `RESULT {json}` and uploads the network file, compressed with gzip.
+on:
+  push:
+    branches:
+      - "experiment/street-level-world"
+    paths:
+      - "experiments/street_level_world/door_to_door.json"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, attempt ${{ matrix.attempt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      # The server of the extracts refuses the connection of about one runner in
+      # three, and a refused runner stays refused. One job that ends is enough.
+      fail-fast: false
+      matrix:
+        attempt: [1, 2, 3]
+    env:
+      SCGRAPH_REQUIRE_CPP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install scgraph with the C++ extension and osmium
+        run: uv sync --extra osm
+      - name: Build the network
+        run: |
+          nproc; free -m; df -h /
+          uv run --no-sync python experiments/street_level_world/build_door_to_door_network.py \
+            "$RUNNER_TEMP/door_to_door"
+      - name: Compress the network file
+        run: |
+          gzip --keep "$RUNNER_TEMP/door_to_door/door_to_door.scgraph"
+          ls -l "$RUNNER_TEMP/door_to_door"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: door-to-door-network-${{ matrix.attempt }}
+          path: ${{ runner.temp }}/door_to_door/door_to_door.scgraph.gz
+          retention-days: 7
+          # The file is already compressed
+          compression-level: 0
+      - name: Show whether the system stopped a process for memory
+        if: always()
+        run: |
+          free -m; df -h /
+          sudo dmesg | grep -i -E "out of memory|killed process" | tail -5 || true
