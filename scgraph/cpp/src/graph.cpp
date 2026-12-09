@@ -125,13 +125,13 @@ GraphResult Graph::run_query_with_reducer(
     if (is_same_chain(origin_id, destination_id)) {
         return query_fn(*this, this->graph(), origin_id, destination_id);
     }
-    // With a next level, the search runs on the graph of the next level, which answers the
+    // With a second level, the search runs on the graph of the second level, which answers the
     // query between kept nodes of this graph in the same way. Its path holds kept nodes of
     // this graph only. A search with uses_caller_graph stays on this graph.
-    Graph* const next_level_graph = uses_caller_graph ? nullptr : next_level_graph_.get();
+    Graph* const second_level_graph = uses_caller_graph ? nullptr : second_level_graph_.get();
     const auto search_between_kept_nodes = [&](const NodeIdVariant& origin, const NodeIdVariant& destination) {
-        return next_level_graph
-                   ? next_level_graph->run_query_with_reducer(origin, destination, query_fn, bidirectional)
+        return second_level_graph
+                   ? second_level_graph->run_query_with_reducer(origin, destination, query_fn, bidirectional)
                    : query_fn(*this, this->reduced_graph, origin, destination);
     };
 
@@ -143,14 +143,14 @@ GraphResult Graph::run_query_with_reducer(
     // A reduction without routes to the boundary (graph_reduction.hpp) has none to read.
     // Every search then starts from the boundary nodes. A search inside the chain gives the
     // routes to the boundary of a reduced origin or destination.
-    // In the graph of the next level, the row of a reduced node of this graph is empty. So with
-    // a next level, every search starts from the boundary nodes too.
+    // In the graph of the second level, the row of a reduced node of this graph is empty. So with
+    // a second level, every search starts from the boundary nodes too.
     const bool has_routes_to_the_boundary = reduction_->has_routes_to_the_boundary();
     NodeIdVariant search_origin = origin_id;
     std::unordered_map<int, int> origin_map;
     auto origin_entries = get_node_entries(origin_id);
     bool any_reduced_origin = false;
-    if (bidirectional || !has_routes_to_the_boundary || next_level_graph) {
+    if (bidirectional || !has_routes_to_the_boundary || second_level_graph) {
         for (const auto& [oid, _] : origin_entries) {
             if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
                 any_reduced_origin = true;
@@ -1554,7 +1554,8 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     }
 
     if (is_single_origin) {
-        // After reduce(), the tree is built on the reduced graph, as the other searches
+        // After create_reduction(), this method builds its shortest path tree on the reduced
+        // graph. The other searches also run on the reduced graph.
         auto run_cached = [this, orig, length_only, &origin_id, &destination_id](
                               Graph&,
                               const CsrGraph& g,
@@ -1693,7 +1694,7 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
     }
     auto res = ch_graph_->search(origin_id, destination_id, length_only);
     if (reduction_ && !length_only) {
-        res.path = expand_path(res.path);
+        res.path = expand_path(res.path, get_or_build_reduction_with_routes_to_the_boundary());
     }
     return res;
 }
@@ -1752,7 +1753,7 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
     }
     auto res = tnr_graph_->search(origin_id, destination_id, length_only);
     if (reduction_ && !length_only) {
-        res.path = expand_path(res.path);
+        res.path = expand_path(res.path, get_or_build_reduction_with_routes_to_the_boundary());
     }
     return res;
 }

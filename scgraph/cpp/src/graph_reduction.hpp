@@ -7,15 +7,16 @@
 #include <vector>
 
 // build_graph_reduction builds the reduction of a graph: two smaller graphs that give the
-// same shortest lengths, for one metric or for several. Graph.reduce calls it with the
-// weights of the graph as its one metric.
+// same shortest lengths, for one metric or for several. Graph.create_reduction calls it with
+// the weights of the graph as its one metric.
 //
 // WHAT IT ANSWERS
 //   A reduction rule marks some nodes of a graph (node_marking.hpp). A marked node
 //   is a "reduced" node, and the other nodes are "kept" nodes. A "route" joins a node to a kept
 //   node, and every node between its two ends is reduced. A route has one weight for each
-//   metric: the sum of the weights of its edges. A route "dominates" another route between the same two
-//   nodes when its weight is not above the other's in any metric.
+//   metric: the sum of the weights of its edges. A route "dominates" another route between
+//   the same two nodes when it is not above the other route in any metric, and below it in
+//   one (ARCHITECTURE.md, section 4).
 //   build_graph_reduction returns, for each node and each kept node, every route that no
 //   other route dominates. Of several routes with the same weights, it returns one. With one
 //   metric, this is one shortest route for each pair of nodes.
@@ -86,7 +87,8 @@
 //      A "label" is one route from a node to the kept node of the search, with its weights.
 //      The search takes the labels in the ascending order of their weights, metric after
 //      metric, then of the node id, then in the order in which it made them. It drops a
-//      label when a label taken before at the same node dominates it. Otherwise the label
+//      label when a label taken before at the same node dominates it. It also drops a label
+//      with the same weights as a label taken before at the same node. Otherwise the label
 //      is "permanent": the row of its node gets one edge, and the search extends the label
 //      along each edge that enters a reduced node. With one metric this is Dijkstra's
 //      algorithm, and it has its own loop. This loop also accepts negative weights: a node
@@ -147,13 +149,11 @@
 //   The row of a reduced node holds its routes to the boundary: one edge for each route. Most
 //   edges of a reduction are routes to the boundary, and a query reads the routes of two
 //   nodes at most: its origin and its destination. When the chains are short, a query finds
-//   these routes with one search inside the chain. With
-//   `may_omit_routes_to_the_boundary` true, the kernel builds the rows of the kept nodes only.
-//   The reduction then holds less memory, and its build takes less time. The passes of the
-//   reduction rules limit the size of the chains for this purpose (node_marking.hpp).
-//   The kernel builds this form for one metric with no negative weight. For another reduction it
-//   builds the routes to the boundary of every reduced node. has_routes_to_the_boundary() says
-//   which form a reduction has.
+//   these routes with one search inside the chain. The kernel then builds the rows of the kept
+//   nodes only. The reduction uses less memory, and its build takes less time. The passes of
+//   the reduction rules limit the size of the chains for this purpose (node_marking.hpp).
+//   The argument `routes_to_the_boundary` of build_graph_reduction chooses the form. Its comment
+//   gives the cases of each form. has_routes_to_the_boundary() says which form a reduction has.
 //
 //   How the data is stored.
 //   - The row of a kept node holds one edge to each kept node that it reaches by an edge of
@@ -257,25 +257,69 @@ void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_i
 // Example: the finite weights 1, 2, 0.5, 1, 2 have the median 1, the third of 0.5, 1, 1, 2, 2.
 std::pair<double, double> find_largest_and_median_finite_weight(std::span<const double> weights);
 
+// RoutesToTheBoundary is the setting routes_to_the_boundary of create_reduction() for one
+// level. AUTO lets build_graph_reduction choose with the rule of should_store_routes_to_the_boundary.
+// scgraph.helpers.graph_reduction.RoutesToTheBoundary has the same three values.
+enum class RoutesToTheBoundary { AUTO, STORED, SEARCHED };
+
+// MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SEARCH_ROUTES is the constant of the rule
+// of routes_to_the_boundary = "auto". A level does not store its routes to the boundary when it
+// keeps this count of nodes, or more, for each node of its largest chain. A query on this level
+// then finds the routes with a search in a chain (searches_in_chain.hpp). The value 140 comes
+// from a comparison of a level with stored routes and the same level without them. Below this
+// value, a query without stored routes took more time.
+inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SEARCH_ROUTES = 140;
+
+// should_store_routes_to_the_boundary applies the rule of routes_to_the_boundary = "auto" to one
+// level. The docstring of Graph.create_reduction (scgraph/graph_reducer.py) states the rule for
+// a user.
+//
+// WHY THE RULE HOLDS
+//   A search in a chain visits the reduced nodes of one chain (searches_in_chain.hpp). A query on
+//   a level without stored routes runs a search in a chain for a reduced origin and for a reduced
+//   destination. It also runs one for each contracted edge of its path with hidden nodes. Each of
+//   these searches reads the nodes of one chain at most. The search of the query reads the kept
+//   nodes of the level. So the searches in a chain add little time when the level keeps many
+//   nodes for each node of its largest chain.
+//   The argument `kept_node_count` counts the kept nodes with an edge only, because a search
+//   never visits a node with no edge. The graph of a second level keeps the node ids of the first
+//   level. In this graph, a reduced node of the first level has an empty row. So it has no edge,
+//   and it is not counted.
+//   Example: a level keeps 2,000 nodes and its largest chain has 200 nodes. 140 x 200 = 28,000.
+//   2,000 is below 28,000, so the function returns true.
+//
+// THE FIRST LEVEL OF TWO LEVELS
+//   With two levels, a search by one metric reads the kept nodes of the second level. These nodes
+//   are few, so a search in a chain of the first level is a large part of a query. So with
+//   AUTO, build_graph_reduction stores the routes of the first level of two levels. It calls
+//   this function for a level of a reduction with one level, and for a second level.
+bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_count_of_the_largest_chain);
+
 // Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a
 // reduced node. Infinity closes an edge. With one metric, a weight can be negative. The caller
 // gives one metric or more, and arrays of a graph. Throws std::invalid_argument for a negative
 // weight with several metrics. Throws
 // NegativeCycleException (graph_utils.hpp) when a search meets a cycle of negative length. The
 // nodes of such a cycle are all reduced, or all reduced but one.
-std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
-                                                      std::span<const uint8_t> node_is_reduced,
-                                                      bool may_omit_routes_to_the_boundary = false);
+std::shared_ptr<GraphReduction> build_graph_reduction(
+    const GraphEdgeArrays& edges, std::span<const uint8_t> node_is_reduced,
+    RoutesToTheBoundary routes_to_the_boundary = RoutesToTheBoundary::STORED, bool is_first_of_two_levels = false);
 
-// The same for a caller that already holds the inverse edges: the edges of `edges` reversed,
-// by destination, in the order of their edge ids. The arrays are not checked.
-// `free_inverse_edges` is called when the kernel has read the inverse edges for the last
-// time, so that the caller can free them before the kernel allocates the second reduced graph.
-// With `may_omit_routes_to_the_boundary` true, the kernel omits the routes to the boundary when
-// the reduction has one metric and no weight is negative. The rows of the reduced nodes then
-// stay empty. The caller reads has_routes_to_the_boundary() to know.
-std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
-                                                      const GraphEdgeArrays& inverse_edges,
-                                                      std::span<const uint8_t> node_is_reduced,
-                                                      const std::function<void()>& free_inverse_edges,
-                                                      bool may_omit_routes_to_the_boundary = false);
+// This overload of build_graph_reduction is for a caller that already holds the inverse edges.
+// `inverse_edges` holds the edges of `edges` reversed, by destination, in the order of their
+// edge ids. The arrays are not checked. `free_inverse_edges` is a function of the caller that
+// frees the inverse edges. The kernel calls it when it has read the inverse edges for the last
+// time. So the caller can free them before the kernel allocates the second reduced graph.
+// `routes_to_the_boundary` is the setting of the level. `is_first_of_two_levels` is true for the
+// first level of a reduction with two levels. The kernel omits the routes to the boundary only
+// when the reduction has one metric, no weight is negative, and the marks make one chain or
+// more. It then omits them in two cases:
+//   - with SEARCHED;
+//   - with AUTO, when the level is not the first of two levels and should_store_routes_to_the_boundary
+//     returns false.
+// The rows of the reduced nodes then stay empty, and has_routes_to_the_boundary() returns false.
+// Throws std::invalid_argument for SEARCHED with one metric and a negative weight.
+std::shared_ptr<GraphReduction> build_graph_reduction(
+    const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges, std::span<const uint8_t> node_is_reduced,
+    const std::function<void()>& free_inverse_edges,
+    RoutesToTheBoundary routes_to_the_boundary = RoutesToTheBoundary::STORED, bool is_first_of_two_levels = false);

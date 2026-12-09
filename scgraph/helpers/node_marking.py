@@ -1,7 +1,7 @@
 """
 This module is the pure-Python version of the C++ function
 `mark_reduced_nodes`. It marks the nodes that a reduction rule reduces, in
-passes. `Graph.reduce` calls it. This module is internal.
+passes. `Graph.create_reduction` calls it. This module is internal.
 `scgraph/cpp/src/node_marking.hpp` explains the passes, their data, their two
 stages and their values, with examples. Read it first.
 
@@ -81,8 +81,7 @@ class NeighborsInTheReducedGraph:
         self._in_neighbor_ids[marked_node_id] = None
         self._out_neighbor_ids[marked_node_id] = None
         # The loops read the sets of a neighbor without a call when it has
-        # them. A call for each neighbor made the pure-Python reduce() take
-        # over 10 % more time.
+        # them, because a call for each neighbor takes more time.
         for in_id in in_ids:
             out_ids_of_in_id = self._out_neighbor_ids[in_id]
             if out_ids_of_in_id is None:

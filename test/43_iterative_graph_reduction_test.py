@@ -4,7 +4,9 @@ from collections import Counter
 from copy import deepcopy
 
 import pytest
+from scgraph import GeoGraph
 from scgraph.graph import Graph as PyGraph
+from scgraph.helpers.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
 
@@ -239,9 +241,7 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
 # ways, it reduces 256 nodes in a row, then keeps one node. The line has 9,000
 # nodes, so it crosses windows of 4,096 node ids of the star-mesh rule. The
 # chains of two windows meet in stage 2, and the limit holds there too.
-@pytest.mark.parametrize(
-    "reduction_rule", ["star_mesh", "star_triangle", "pass_through"]
-)
+@pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
 def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
     graph = graph_class(
         [{v: 1 for v in (u - 1, u + 1) if 0 <= v < 9000} for u in range(9000)]
@@ -256,9 +256,7 @@ def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
 
 # With max_node_count_of_chain=None, a chain has no limit. On the line of the
 # test above, each reduction rule then makes a chain of more than 256 nodes.
-@pytest.mark.parametrize(
-    "reduction_rule", ["star_mesh", "star_triangle", "pass_through"]
-)
+@pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
 def test_reduce_with_no_limit_makes_a_chain_of_more_than_256_nodes(
     graph_class, reduction_rule
 ):
@@ -295,9 +293,7 @@ def _grid_with_random_one_way_edges():
 # the C++ extension, reduce() marks the nodes of windows of 4,096 node ids on
 # several threads at the same time.
 @needs_the_cpp_extension
-@pytest.mark.parametrize(
-    "reduction_rule", ["star_mesh", "star_triangle", "pass_through"]
-)
+@pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
 def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
     graph_on_all_threads = CppGraph(_grid_with_random_one_way_edges())
     graph_on_one_thread = CppGraph(_grid_with_random_one_way_edges())
@@ -309,27 +305,93 @@ def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
     assert graph_on_one_thread.is_reduced == graph_on_all_threads.is_reduced
 
 
-# The reduction of a large graph by the star-mesh rule holds no routes to the
-# boundary. A query searches the chain of a reduced node. A route to the
-# boundary joins a reduced node to a boundary node of its chain, through reduced
-# nodes only. A search follows it from the reduced node: forwards for an origin,
-# backwards for a destination. A line of 262,144 nodes with edges both ways is
-# such a graph, and nodes 100 and 262,044 are reduced.
-@needs_the_cpp_extension
-def test_star_mesh_on_a_large_graph_gives_the_shortest_path_between_two_reduced_nodes():
-    node_count = 1 << 18
-    graph = CppGraph(
-        [
-            {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
-            for u in range(node_count)
-        ]
+def _line(node_count):
+    # This graph is a line of nodes. An edge of weight 1 joins two neighbors
+    # both ways.
+    return [
+        {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
+        for u in range(node_count)
+    ]
+
+
+def _reduce_a_graph(node_count, **settings):
+    graph = CppGraph(_line(node_count))
+    graph.create_reduction(max_node_count_of_chain=1, **settings)
+    return graph.reduction_level_statistics
+
+
+def _reduce_a_geograph(node_count, **settings):
+    geograph = GeoGraph(
+        graph=_line(node_count),
+        nodes=[[0, node_id * 0.01] for node_id in range(node_count)],
     )
+    geograph.create_reduction(max_node_count_of_chain=1, **settings)
+    return geograph.reduction_level_statistics
 
-    graph.reduce(reduction_rule="star_mesh")
-    result = graph.dijkstra(100, node_count - 100)
 
-    # The private attribute shows that the test reaches a reduction without
-    # routes to the boundary
-    assert not graph._reduction.has_routes_to_the_boundary
-    assert result["length"] == node_count - 200
-    assert result["path"] == list(range(100, node_count - 99))
+# The setting routes_to_the_boundary chooses the form of each level of a
+# reduction, and reduction_level_statistics shows it. The docstring of
+# Graph.create_reduction gives the rule of "auto". Each graph is a line. With
+# chains of 1 node, each level keeps one node in two. The largest chain has 1
+# node, so a level with "auto" searches its routes from 140 kept nodes up. The
+# id of a case gives its arithmetic. The case of a geograph shows that the
+# geograph passes the fact "two levels" to the kernel.
+@needs_the_cpp_extension
+@pytest.mark.parametrize(
+    "reduce, node_count, settings, kept_node_counts_and_forms",
+    [
+        pytest.param(
+            _reduce_a_graph,
+            100,
+            {},
+            [(50, "stored")],
+            id="50 kept < 140 x 1: stored",
+        ),
+        pytest.param(
+            _reduce_a_graph,
+            400,
+            {},
+            [(200, "searched")],
+            id="200 kept >= 140 x 1: searched",
+        ),
+        pytest.param(
+            _reduce_a_graph,
+            1200,
+            {"level_count": 2},
+            [(600, "stored"), (300, "searched")],
+            id="first of two levels: stored; 300 kept >= 140 x 1: searched",
+        ),
+        pytest.param(
+            _reduce_a_graph,
+            400,
+            {"level_count": 2, "routes_to_the_boundary": "searched"},
+            [(200, "searched"), (100, "searched")],
+            id="searched at each level",
+        ),
+        pytest.param(
+            _reduce_a_graph,
+            1200,
+            {
+                "level_count": 2,
+                "routes_to_the_boundary": ["searched", "stored"],
+            },
+            [(600, "searched"), (300, "stored")],
+            id="searched, then stored",
+        ),
+        pytest.param(
+            _reduce_a_geograph,
+            1200,
+            {"level_count": 2},
+            [(600, "stored"), (300, "searched")],
+            id="geograph, first of two levels: stored; 300 kept >= 140 x 1: searched",
+        ),
+    ],
+)
+def test_routes_to_the_boundary_chooses_the_form_of_each_level(
+    reduce, node_count, settings, kept_node_counts_and_forms
+):
+    table = reduce(node_count, **settings)
+
+    assert [
+        (row["kept_node_count"], row["routes_to_the_boundary"]) for row in table
+    ] == kept_node_counts_and_forms
