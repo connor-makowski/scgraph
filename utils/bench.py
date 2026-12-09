@@ -110,7 +110,11 @@ a reference, given with the version of the package, and its times change only wi
 Load times read the file from the OS cache (warm). 3.6.0 (a GeoKDTree) and later
 versions (since #157) build the snapping index while loading; "Index in Load" estimates
 that part of Load by a second build, timed alone after the first query. Memory (Linux
-only): "Peak" is the peak RSS of the process during load and first query, "Added" the
+only): "Peak" is the peak RSS of the process during load and first query. In the
+prepare section, "Peak" is the peak RSS of a new process that loads the network and
+builds the state of the row: it is the memory that this state needs, interpreter
+included. Western Europe has no such value, because its process also holds the whole
+network. "Added" is the
 peak during the reduction, or during the build of a snapping index, minus the RSS before it.
 Before such a step, the script resets the peak to the current RSS through
 /proc/self/clear_refs. Before an index build, the script calls malloc_trim, the glibc
@@ -423,6 +427,41 @@ def time_geograph_reduction(geo, iterations, reduction_rule, level_count):
         return None
 
 
+def read_peak_of_state(net, state_name):
+    """Return the peak RSS in MiB of a new process that loads a built-in network
+    and builds one reduction state, or None where the peak cannot be read. The
+    process of the benchmark cannot give this value: it builds the states one
+    after the other, and a reduction takes the memory that the reduction before
+    it freed."""
+    if memory_read() is None:
+        return None
+    isolated = ["-I"] if sys.flags.isolated else []
+    done = subprocess.run(
+        [
+            sys.executable,
+            *isolated,
+            __file__,
+            "--peak-of-state",
+            net,
+            state_name,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    return float(done.stdout) if done.returncode == 0 else None
+
+
+def print_peak_of_state(net, state_name):
+    """The work of the process that read_peak_of_state starts: load the network,
+    build the state, print the peak RSS of this process."""
+    from scgraph import GeoGraph
+
+    geo = GeoGraph.load_geograph(net, cache_dir=CACHE_DIR, reduce_iterations=0)
+    state = next(state for state in REDUCTION_STATES if state[0] == state_name)
+    time_geograph_reduction(geo, *state[1:])
+    print(memory_read())
+
+
 def bench_reduction_state(
     results, net, geo, state, pairs, should_build_hierarchies
 ):
@@ -461,6 +500,9 @@ def bench_reduction_state(
     if iterations:
         results.cell("prepare", row, "Reduce", ms)
         results.cell("prepare", row, "Added", added, unit="MiB")
+        if net in NETWORKS and "prepare" in results.sections:
+            peak = read_peak_of_state(net, name)
+            results.cell("prepare", row, "Peak", peak, unit="MiB")
     if should_build_hierarchies:
         for _, label, method_name in HIERARCHIES:
             # Release 3.6.0 builds a hierarchy on the graph of the geograph
@@ -1815,7 +1857,17 @@ def main():
         metavar=("BASE", "HEAD"),
         help="names of the two versions in the --compare tables (default: commits)",
     )
+    parser.add_argument(
+        "--peak-of-state",
+        nargs=2,
+        metavar=("NETWORK", "STATE"),
+        help="print the peak RSS of this process after it loads NETWORK and builds"
+        " STATE; the prepare section starts one such process for each row",
+    )
     args = parser.parse_args()
+    if args.peak_of_state:
+        print_peak_of_state(*args.peak_of_state)
+        return
     if args.compare:
         compare(*args.compare, labels=args.labels)
         return
