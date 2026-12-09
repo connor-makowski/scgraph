@@ -1068,6 +1068,9 @@ def bench_synthetic(results):
         results.check("synthetic", f"{name}|{operation}", len(paths))
 
     time_pareto_paths("Pareto Paths, Not Reduced")
+    # A version without create_reduction gets no row with a reduction
+    if not hasattr(type(geograph), "create_reduction"):
+        return
     ms = timed(geograph.create_reduction)[0]
     results.cell("synthetic", [name, f"{ONE_LEVEL}, 2 Metrics"], "Time", ms)
     time_pareto_paths(f"Pareto Paths, {ONE_LEVEL}")
