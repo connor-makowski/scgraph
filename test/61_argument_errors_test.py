@@ -155,6 +155,15 @@ def test_get_shortest_path_warns_for_a_keyword_that_it_does_not_take(geograph):
         )
 
 
+def test_the_warning_of_a_misspelled_keyword_names_the_parameter(geograph):
+    with pytest.warns(DeprecationWarning, match="Did you mean 'output_units'"):
+        geograph.get_shortest_path(
+            origin_node={"latitude": 0, "longitude": 0},
+            destination_node={"latitude": 0, "longitude": 2},
+            output_unit="mi",
+        )
+
+
 def test_length_only_is_deprecated(geograph):
     with pytest.warns(DeprecationWarning, match="totals_only"):
         geograph.get_shortest_path(

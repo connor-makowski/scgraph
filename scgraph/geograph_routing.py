@@ -17,6 +17,8 @@ from scgraph.utils import (
 )
 from scgraph.deprecations import warn_deprecated, warn_deprecated_parameter
 from scgraph import array_views
+import difflib
+import inspect
 import logging
 import numbers
 import operator
@@ -771,13 +773,19 @@ class GeoGraphRouting:
             - Default: False
         - `**kwargs`
             - Additional keyword arguments. The call ignores them, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
+            - When a keyword is close to the name of a parameter, the warning also names this parameter.
         """
         warn_deprecated_parameter("silent", silent)
         for name in kwargs:
+            # A keyword close to a parameter name is most likely a typo of it
+            close_names = difflib.get_close_matches(
+                name, inspect.signature(self.get_shortest_path).parameters, n=1
+            )
+            hint = f" Did you mean {close_names[0]!r}?" if close_names else ""
             warn_deprecated(
                 f"The keyword `{name}`",
                 instead="get_shortest_path ignores it. Release 5.0 will "
-                "raise a TypeError for it.",
+                f"raise a TypeError for it.{hint}",
             )
         algorithm_name = (
             algorithm_fn if isinstance(algorithm_fn, str) else "custom"
