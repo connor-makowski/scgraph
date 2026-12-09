@@ -34,8 +34,8 @@ struct ReductionSettings {
 
 // GraphReducer manages the reduction of a Graph: marking nodes with a reduction rule
 // (reduction_rules.hpp), reading a GraphReduction (graph_reduction.hpp), maintaining an
-// optional next level, and expanding reduced paths back to original nodes.
-// scgraph/graph_reducer.py explains the full reduction model and the next level, with examples.
+// optional second level, and expanding reduced paths back to original nodes.
+// scgraph/graph_reducer.py explains the full reduction model and the second level, with examples.
 class GraphReducer : public GraphUtils {
 protected:
     // Saved settings of create_reduction(), kept across edits and reset_cache().
@@ -99,23 +99,23 @@ protected:
     // the last item that it read until change_count_ changes.
     int64_t change_count_ = 0;
 
-    // A reduction can have two levels (scgraph/graph_reducer.py, THE NEXT LEVEL).
-    // next_level_graph_ is the graph of the next level, or null for a reduction of one level.
+    // A reduction can have two levels (scgraph/graph_reducer.py, THE SECOND LEVEL).
+    // second_level_graph_ is the graph of the second level, or null for a reduction of one level.
     // - Its nodes keep the node ids of this graph, so searches, A* heuristics and path
     //   expansion work across levels without renumbering nodes. Its edges are the edges of
     //   reduced_graph between kept nodes. The row of a reduced node of this graph is empty.
     // - It reads its own reduction. A search then runs on its reduced graph, and this graph
     //   gives the search its kept nodes around a reduced origin or destination.
-    // Example: this graph has 6 nodes, and nodes 4 and 5 are reduced. next_level_graph_ has 6
+    // Example: this graph has 6 nodes, and nodes 4 and 5 are reduced. second_level_graph_ has 6
     // rows. Rows 4 and 5 are empty. Its own reduction can reduce the nodes 0 to 3 only.
-    std::shared_ptr<Graph> next_level_graph_;
+    std::shared_ptr<Graph> second_level_graph_;
 
-    // This method builds the graph of the next level and keeps it in next_level_graph_.
-    // mark_nodes(next_level_graph) returns the marks of the next level, and the graph of the
-    // next level reads the reduction of these marks. `routes_to_the_boundary` and
-    // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the next level. An
+    // This method builds the graph of the second level and keeps it in second_level_graph_.
+    // mark_nodes(second_level_graph) returns the marks of the second level, and the graph of the
+    // second level reads the reduction of these marks. `routes_to_the_boundary` and
+    // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the second level. An
     // error leaves this graph not reduced, as an error of the first level does.
-    void add_next_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
+    void add_second_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
                                   RoutesToTheBoundary routes_to_the_boundary,
                                   std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
 
@@ -136,29 +136,29 @@ public:
     void reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id);
     const std::shared_ptr<GraphReduction>& get_reduction() const { return reduction_; }
 
-    // This method adds the next level of a reduction with level_count = 2. It does nothing when
-    // one chain can contain every kept node of the graph. should_add_next_level in
+    // This method adds the second level of a reduction with level_count = 2. It does nothing when
+    // one chain can contain every kept node of the graph. should_add_second_level in
     // reduction_rules.hpp gives the reason. `routes_to_the_boundary` and
-    // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the next level. An error
+    // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the second level. An error
     // leaves the graph not reduced.
-    void add_next_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary,
+    void add_second_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary,
                         std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
-    // This method adds a next level from marks, and runs no test. `node_is_reduced` holds the
-    // marks of the next level of another graph. That graph has the same kept nodes as this
+    // This method adds a second level from marks, and runs no test. `node_is_reduced` holds the
+    // marks of the second level of another graph. That graph has the same kept nodes as this
     // graph, and the same edges between them. `node_is_reduced` has one byte for each node, 1
-    // for a node that the next level reduces. The tests of a
-    // next level read the edges and not the weights, so these marks fit this graph too.
+    // for a node that the second level reduces. The tests of a
+    // second level read the edges and not the weights, so these marks fit this graph too.
     // `routes_to_the_boundary` and `max_edge_count_of_node_to_remove_beaten_edges` are the
-    // settings of the next level. GeoGraph calls this method for the graph of each metric.
-    void add_next_level_from_marks(std::span<const uint8_t> node_is_reduced, RoutesToTheBoundary routes_to_the_boundary,
+    // settings of the second level. GeoGraph calls this method for the graph of each metric.
+    void add_second_level_from_marks(std::span<const uint8_t> node_is_reduced, RoutesToTheBoundary routes_to_the_boundary,
                                    std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
-    const std::shared_ptr<Graph>& get_next_level_graph() const { return next_level_graph_; }
-    // This method returns the marks of the next level (one byte for each node, 1 for a node
-    // that the next level reduces), or no value when this graph has no next level.
-    std::optional<std::span<const uint8_t>> get_next_level_marks() const;
+    const std::shared_ptr<Graph>& get_second_level_graph() const { return second_level_graph_; }
+    // This method returns the marks of the second level (one byte for each node, 1 for a node
+    // that the second level reduces), or no value when this graph has no second level.
+    std::optional<std::span<const uint8_t>> get_second_level_marks() const;
     // This method returns the count of the nodes that both levels keep, or no value when this
-    // graph has no next level.
-    std::optional<int> get_next_level_kept_node_count() const;
+    // graph has no second level.
+    std::optional<int> get_second_level_kept_node_count() const;
 
     // This method puts the hidden nodes back between each pair of nodes of a path. It takes them
     // from the reduction that the graph reads.

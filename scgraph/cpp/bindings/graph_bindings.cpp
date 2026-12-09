@@ -794,47 +794,47 @@ NB_MODULE(cpp, m) {
              "byte for each node, 1 for a reduced node). The kernel build_graph_reduction chooses with "
              "routes_to_the_boundary and is_first_of_two_levels whether the reduction has routes to the boundary. "
              "The graph does not read the reduction. GeoGraph calls this method")
-        .def("_add_next_level", [](Graph& self, nb::handle iterations, nb::handle max_node_count_of_chain,
+        .def("_add_second_level", [](Graph& self, nb::handle iterations, nb::handle max_node_count_of_chain,
                                    const std::string& routes_to_the_boundary,
                                    nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
-            self.add_next_level(*to_int32_count(iterations), *to_int32_count(max_node_count_of_chain),
+            self.add_second_level(*to_int32_count(iterations), *to_int32_count(max_node_count_of_chain),
                                 to_routes_to_the_boundary(routes_to_the_boundary),
                                 to_int32_count(max_edge_count_of_node_to_remove_beaten_edges));
         }, nb::arg("iterations"), nb::arg("max_node_count_of_chain"), nb::arg("routes_to_the_boundary"),
            nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none(),
-             "Add the next level of a reduction with level_count=2. The method does nothing when one chain can "
-             "contain every kept node of the graph. routes_to_the_boundary is the setting of the next level. "
+             "Add the second level of a reduction with level_count=2. The method does nothing when one chain can "
+             "contain every kept node of the graph. routes_to_the_boundary is the setting of the second level. "
              "GeoGraph calls this method after _reduce_with")
-        .def("_add_next_level_from_marks", [](Graph& self, Uint8Array node_is_reduced,
+        .def("_add_second_level_from_marks", [](Graph& self, Uint8Array node_is_reduced,
                                               const std::string& routes_to_the_boundary,
                                               nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
             if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("expected one mark per node");
             }
-            self.add_next_level_from_marks(as_span(node_is_reduced), to_routes_to_the_boundary(routes_to_the_boundary),
+            self.add_second_level_from_marks(as_span(node_is_reduced), to_routes_to_the_boundary(routes_to_the_boundary),
                                            to_int32_count(max_edge_count_of_node_to_remove_beaten_edges));
         }, nb::arg("node_is_reduced"), nb::arg("routes_to_the_boundary"),
            nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none(),
-             "Add a next level from the marks of the next level of a graph that reads the same reduction (one byte "
-             "for each node, 1 for a node that the next level reduces). No test runs. routes_to_the_boundary is the "
-             "setting of the next level. GeoGraph calls this method for the graph of each metric")
-        .def("_get_next_level_marks", [](const Graph& self) -> nb::object {
-            const auto marks = self.get_next_level_marks();
+             "Add a second level from the marks of the second level of a graph that reads the same reduction (one byte "
+             "for each node, 1 for a node that the second level reduces). No test runs. routes_to_the_boundary is the "
+             "setting of the second level. GeoGraph calls this method for the graph of each metric")
+        .def("_get_second_level_marks", [](const Graph& self) -> nb::object {
+            const auto marks = self.get_second_level_marks();
             if (!marks) {
                 return nb::none();
             }
             return nb::bytes(marks->data(), marks->size());
-        }, "Return the marks of the next level as bytes (one byte for each node, 1 for a node that the next level "
-           "reduces), or None when the graph has no next level")
-        .def_prop_ro("_next_level_kept_node_count", &Graph::get_next_level_kept_node_count,
-             "The count of the nodes that both levels keep, or None when the graph has no next level")
+        }, "Return the marks of the second level as bytes (one byte for each node, 1 for a node that the second level "
+           "reduces), or None when the graph has no second level")
+        .def_prop_ro("_second_level_kept_node_count", &Graph::get_second_level_kept_node_count,
+             "The count of the nodes that both levels keep, or None when the graph has no second level")
         .def_prop_ro("reduction_level_statistics", [](nb::handle self) {
             // The pure-Python function builds the rows, so the two builds give the same rows.
             return nb::list(nb::module_::import_("scgraph.graph_reducer").attr("build_reduction_level_statistics")(self));
         }, "Gives one row for each level that the reduction of this graph has built. The docstring of "
            "scgraph.graph.Graph.reduction_level_statistics describes the rows")
-        .def_prop_ro("_next_level_graph", &Graph::get_next_level_graph,
-             "The graph of the next level, or None. It holds the kept nodes of this graph, with the edges of the "
+        .def_prop_ro("_second_level_graph", &Graph::get_second_level_graph,
+             "The graph of the second level, or None. It holds the kept nodes of this graph, with the edges of the "
              "reduced graph between them, and it reads its own reduction")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "

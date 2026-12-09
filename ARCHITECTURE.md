@@ -355,7 +355,7 @@ The code, the tests and the documents use these words for a reduction, each with
 | Hidden nodes of an edge | The reduced nodes of the route that a contracted edge stands for |
 | Route to the boundary | A route that joins a reduced node to a boundary node of its chain, through reduced nodes only |
 | Extra edges | The edges that the reduction of a node adds to the reduced graph: its missing edges between neighbors minus its own edges |
-| First level, next level | The reduction of the graph, and the reduction of the graph of the kept nodes of the first level. A reduction with two levels (`level_count=2`) has both |
+| First level, second level | The reduction of the graph, and the reduction of the graph of the kept nodes of the first level. A reduction with two levels (`level_count=2`) has both |
 | Dominates | A route dominates another route between the same two nodes when it is not above the other route in any metric, and below it in one |
 
 `graph.create_reduction(iterations=-1, *, reduction_rule="star_mesh", level_count=1, max_node_count_of_chain=256, routes_to_the_boundary="auto", lazy=False)` reduces a `Graph` in memory (the older `reduce()` is a deprecated alias; `remove_reduction()` disables the reduction):
@@ -383,13 +383,13 @@ The code, the tests and the documents use these words for a reduction, each with
    * The kernel `build_graph_reduction` applies the rule. Its caller passes the value of the level, and tells whether the level is the first of two levels. The kernel knows the count of metrics.
    * The pure-Python kernel always stores the routes.
    * A hierarchy and `reduced_graph_connections` read stored routes. On a level without them, the graph builds a second reduction with stored routes. A hierarchy query takes the hidden nodes of its path from this second reduction.
-4. **Add a next level (`level_count=2` only)**: Steps 1 to 3 are the first level. The graph of the next level holds the kept nodes of the first level, with the edges of the reduced graph between them, and empty rows for first-level reduced nodes so node ids do not change. `create_reduction()` reduces this graph in the same way, with tests that accept extra edges: `has_no_more_extra_edges_than` with a bound that doubles from 1 to 1,024, then `has_neighbor`. A graph gets a next level only when it has more kept nodes than one chain can contain. The next level also removes each beaten edge, because no shortest route takes it. A beaten edge joins two of its kept nodes, and a route of two edges through a third kept node is shorter (`scgraph/cpp/src/graph_reduction.hpp`, *BEATEN EDGES*). The docstring of `scgraph/graph_reducer.py` explains the next level, with an example (*THE NEXT LEVEL*).
+4. **Add a second level (`level_count=2` only)**: Steps 1 to 3 are the first level. The graph of the second level holds the kept nodes of the first level, with the edges of the reduced graph between them, and empty rows for first-level reduced nodes so node ids do not change. `create_reduction()` reduces this graph in the same way, with tests that accept extra edges: `has_no_more_extra_edges_than` with a bound that doubles from 1 to 1,024, then `has_neighbor`. A graph gets a second level only when it has more kept nodes than one chain can contain. The second level also removes each beaten edge, because no shortest route takes it. A beaten edge joins two of its kept nodes, and a route of two edges through a third kept node is shorter (`scgraph/cpp/src/graph_reduction.hpp`, *BEATEN EDGES*). The docstring of `scgraph/graph_reducer.py` explains the second level, with an example (*THE SECOND LEVEL*).
 5. **Answer a query (`run_with_reduced`)**:
-   * **Both ends outside chains**: the search runs on the reduced graph (or on the graph of the next level when the graph has one).
+   * **Both ends outside chains**: the search runs on the reduced graph (or on the graph of the second level when the graph has one).
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.
    * **Destination inside a chain**: the destination becomes a dictionary of distances from the boundary nodes of its chain.
    * **Both ends inside the same chain**: the query is answered on the original graph, without the reduced graph.
-   * **Next level**: after replacing reduced ends at the first level, `run_with_reduced` calls itself on the graph of the next level with the same algorithm.
+   * **Second level**: after replacing reduced ends at the first level, `run_with_reduced` calls itself on the graph of the second level with the same algorithm.
    * **Path expansion**: `@Graph.algorithm` expands the path at each level, replacing each contracted edge by the hidden nodes of its chain.
 
 `iterations=-1`, the default, repeats the passes until a pass marks no new node. `iterations=1` runs one pass.
@@ -410,8 +410,8 @@ Each row of the table names a part of the reduction. It gives the functions of t
 | The marks | `helpers/node_marking.mark_reduced_nodes`, with the tests of `helpers/reduction_rules.py` | `mark_reduced_nodes` in `node_marking.hpp`, with the tests of `reduction_rules.hpp` | `test_dual_sided_reduction_parity_marnet` in `test/41` |
 | The build of a level | `GraphReducer._ensure_reduction` (*), `_build_reduction_from_marks`, `helpers/graph_reduction.build_graph_reduction` | `GraphReducer::build_configured_reduction` (*), `build_reduction_from_marks`, `build_graph_reduction` in `graph_reduction.cpp` | The general test of `test/33` |
 | The form of a level (the rule of `"auto"`) | None: the pure-Python kernel stores every route | `should_omit_routes_to_the_boundary` and `should_store_routes_to_the_boundary` in `graph_reduction.cpp` | `test_routes_to_the_boundary_chooses_the_form_of_each_level` in `test/43` |
-| The next level | `GraphReducer._add_next_level`, `_add_next_level_marked_by` | `GraphReducer::add_next_level`, `add_next_level_marked_by` | The cases "two levels" of the general test of `test/33` |
-| The beaten edges of a next level | `helpers/graph_reduction._remove_beaten_edges_from_reduction` | `remove_beaten_edges_from_reduction` in `graph_reduction.cpp` | The case "two levels, stored" of the general test of `test/33` |
+| The second level | `GraphReducer._add_second_level`, `_add_second_level_marked_by` | `GraphReducer::add_second_level`, `add_second_level_marked_by` | The cases "two levels" of the general test of `test/33` |
+| The beaten edges of a second level | `helpers/graph_reduction._remove_beaten_edges_from_reduction` | `remove_beaten_edges_from_reduction` in `graph_reduction.cpp` | The case "two levels, stored" of the general test of `test/33` |
 | A query at a reduced node | `GraphReducer.run_with_reduced` (*) | `Graph::run_query_with_reducer` (*) in `graph.cpp`, `find_routes_to_the_boundary` in `searches_in_chain.cpp` | The general test of `test/33` |
 | The expansion of a path | `GraphReducer.expand_path`, `_find_hidden_nodes` (*) | `GraphReducer::expand_path`, `hidden_nodes` (*) | The general test of `test/33` |
 | What a reduction has built | `graph_reducer.build_reduction_level_statistics` | The binding calls the Python function | `test/43`, `test/68` |
@@ -460,7 +460,7 @@ def my_search(graph, origin_id, destination_id, **kwargs):
 ### What the Decorator Does
 * **On a reduced graph**: It replaces an end inside a chain by a dictionary of distances to the boundary nodes. It runs the function on `search_graph`. It then expands the returned path to the original nodes.
 * **With `bidirectional=True`**: The function can also read `graph.search_inverse_graph`.
-* **On a graph with a next level** (section 4, step 4): It runs the function on the graph of the next level. The argument `graph` is then that graph, and `graph.search_graph` is its reduced graph.
+* **On a graph with a second level** (section 4, step 4): It runs the function on the graph of the second level. The argument `graph` is then that graph, and `graph.search_graph` is its reduced graph.
 * **With `uses_caller_graph=True`**: It runs the function on the caller's graph at the first reduction level, and `graph` is always the caller's graph. A function needs this option when it reads data owned by the caller's graph, such as cached trees or a custom attribute. `cached_shortest_path` uses it, because it reads the trees that the caller's graph keeps.
 * **On a graph that is not reduced**: It calls the function directly.
 
@@ -500,12 +500,12 @@ flowchart TD
 **Of a `Graph`.** A cache of a graph holds a structure that the graph built from its edges. `reset_cache(targets=None)` clears the caches of the list below. It keeps the settings that `create_reduction()`, `create_contraction_hierarchy()` and `create_tnr_hierarchy()` saved. The classes `ReductionSettings`, `CHHierarchySettings` and `TNRHierarchySettings` hold these settings. `add_node`, `remove_node`, `add_edge` and `remove_edge` call `reset_cache()`:
 * the shortest path trees of `cached_shortest_path`;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
-* the graph of the next level (`_next_level_graph`), with its own reduction and its own caches;
+* the graph of the second level (`_second_level_graph`), with its own reduction and its own caches;
 * in the C++ build, the second reduction with stored routes. A level without stored routes builds it for a hierarchy, or at the first read of `reduced_graph_connections` or `reduced_inverse_graph_connections`;
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 
-`reset_cache()` drops the graph of the next level and the second reduction with the reduction. An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again. The argument `targets` lists the caches to clear, with values from `{"reduction", "hierarchy", "shortest_path_trees"}`. A clear of `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`. A configured structure is a reduction or a hierarchy whose settings the graph saved. `graph.prepare(targets=None)` builds at once each configured structure that is not built. Its argument `targets` takes values from `{"reduction", "hierarchy"}`. Preparing `"hierarchy"` prepares `"reduction"` first.
+`reset_cache()` drops the graph of the second level and the second reduction with the reduction. An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again. The argument `targets` lists the caches to clear, with values from `{"reduction", "hierarchy", "shortest_path_trees"}`. A clear of `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`. A configured structure is a reduction or a hierarchy whose settings the graph saved. `graph.prepare(targets=None)` builds at once each configured structure that is not built. Its argument `targets` takes values from `{"reduction", "hierarchy"}`. Preparing `"hierarchy"` prepares `"reduction"` first.
 
 **Of a thread, in the C++ build.** Each thread keeps the rings of `dijkstra_buckets` and `bidirectional_buckets` after a query. A ring is the list of buckets that a search reuses in turn, with up to 65,537 buckets, so that the next bucket search does not allocate them again. They are freed when the thread ends.
 

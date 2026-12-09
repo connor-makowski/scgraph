@@ -45,11 +45,11 @@ GEOGRAPH_RESET_CACHE_TARGETS = frozenset(
 
 # AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES gives the value "auto" of the
 # setting `max_edge_count_of_node_to_remove_beaten_edges` at each level. This
-# value is 0 at the first level, and 256 at the next level. A beaten edge joins
+# value is 0 at the first level, and 256 at the second level. A beaten edge joins
 # two kept nodes, and a route of two edges through a third kept node is shorter
 # than the edge (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). At the
 # first level, the removal of the beaten edges makes the build longer and no
-# search faster. No kept node of the next level of the released networks marnet,
+# search faster. No kept node of the second level of the released networks marnet,
 # north_america_rail, oak_ridge_maritime, us_freeway, world_sea or
 # world_highways_and_marnet has more than 256 edges. So the limit keeps every
 # removal on these networks. On any network, the time of the step grows as the
@@ -170,7 +170,7 @@ def _read_routes_to_the_boundary(
             " routes_to_the_boundary=['searched', 'stored'])"
         )
     choices = _join_choices(RoutesToTheBoundary)
-    for level, value in zip(("first", "next"), values):
+    for level, value in zip(("first", "second"), values):
         if value not in list(RoutesToTheBoundary):
             raise ValueError(
                 f"routes_to_the_boundary must be {choices}, not {value!r}"
@@ -197,7 +197,7 @@ def _read_max_edge_count_of_node_to_remove_beaten_edges(
             f" each level: create_reduction(level_count=2, {name}=[0, None])"
         )
     limits = []
-    for level_id, (level, item) in enumerate(zip(("first", "next"), values)):
+    for level_id, (level, item) in enumerate(zip(("first", "second"), values)):
         where = "" if is_one_value else f" for the {level} level"
         if isinstance(item, str) and item == "auto":
             item = AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES[level_id]
@@ -267,8 +267,8 @@ def read_reduction_settings(
             )
     elif level_count == 2:
         # Without a chain limit, one chain can contain every kept node, and
-        # no search would read the reduced graph of the next level
-        # (`should_add_next_level` in `scgraph/helpers/reduction_rules.py`).
+        # no search would read the reduced graph of the second level
+        # (`should_add_second_level` in `scgraph/helpers/reduction_rules.py`).
         raise ValueError(
             "max_node_count_of_chain must be an int with level_count=2, not"
             " None"

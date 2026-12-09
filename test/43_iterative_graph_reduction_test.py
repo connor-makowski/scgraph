@@ -397,9 +397,9 @@ def test_routes_to_the_boundary_chooses_the_form_of_each_level(
     ] == kept_node_counts_and_forms
 
 
-# The example of the section THE NEXT LEVEL of `scgraph/graph_reducer.py` uses
+# The example of the section THE SECOND LEVEL of `scgraph/graph_reducer.py` uses
 # this grid. The grid has 4 rows of 4 nodes. An edge of weight 1 joins two
-# neighbors in both directions. The next level of the grid keeps 5 nodes. Some
+# neighbors in both directions. The second level of the grid keeps 5 nodes. Some
 # edges between these 5 nodes are beaten. For each of these edges, a route of
 # two edges through a third kept node is shorter.
 def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
@@ -420,8 +420,8 @@ def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
     without_beaten_edges.create_reduction(**settings, **{limit: None})
 
     assert (
-        without_beaten_edges.reduction_level_statistics[1]["edge_count"]
-        < with_beaten_edges.reduction_level_statistics[1]["edge_count"]
+        without_beaten_edges.reduction_level_statistics[1]["stored_edge_count"]
+        < with_beaten_edges.reduction_level_statistics[1]["stored_edge_count"]
     )
     assert (
         without_beaten_edges.dijkstra(0, 15)["length"]

@@ -162,7 +162,7 @@ def graph_with_one_way_edges():
 
 # The default limit of a chain is 256 nodes. A limit of 4 nodes refuses the
 # marks of many more nodes. With two levels, the two builds also mark the same
-# nodes at the next level.
+# nodes at the second level.
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
     "rows_name", ["marnet_rows", "graph_with_one_way_edges"]
@@ -189,7 +189,7 @@ def test_dual_sided_reduction_parity_marnet(
     )
 
     # Compare properties
-    assert py_g._get_next_level_marks() == cpp_g._get_next_level_marks()
+    assert py_g._get_second_level_marks() == cpp_g._get_second_level_marks()
     assert py_g.is_reduced == cpp_g.is_reduced
     assert py_g.reduced_node_chain_ids == cpp_g.reduced_node_chain_ids
     # On a level that searches its routes, the C++ build finds the row of a

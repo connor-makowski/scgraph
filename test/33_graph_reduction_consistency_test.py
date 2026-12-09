@@ -396,10 +396,10 @@ CYCLE_THROUGH_TWO_KEPT_NODES = [
     {0: 1},
 ]
 
-# The cycle 3, 1, 6, 4, 7, 3 has the length -3. With chains of 1 node, a next
+# The cycle 3, 1, 6, 4, 7, 3 has the length -3. With chains of 1 node, a second
 # level keeps nodes of this cycle. The removal of a beaten edge between them
 # could break the cycle (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES).
-CYCLE_THROUGH_KEPT_NODES_OF_A_NEXT_LEVEL = [
+CYCLE_THROUGH_KEPT_NODES_OF_A_SECOND_LEVEL = [
     {1: 3, 4: 2, 7: -3},
     {6: 1, 7: 1},
     {0: 2, 1: 2, 6: -3},
@@ -420,9 +420,9 @@ _REDUCTION_RULES = list(REDUCTION_RULES)
 # a limit of 2 nodes. A kept node can then have two chains as neighbors. The
 # other graphs would state the same requirement and double the time of the test.
 # With this limit, the star-mesh test keeps 8 nodes of the first grid and 11 of
-# the second. A next level then reduces the graph of these kept nodes
+# the second. A second level then reduces the graph of these kept nodes
 # (`Graph.create_reduction`), and keeps 5 and 7 nodes. The other graphs keep 7
-# nodes or fewer, and 3 or fewer after a next level.
+# nodes or fewer, and 3 or fewer after a second level.
 GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES = CHECKED_GRAPHS[::4] + [
     _grid(4, 4, 0.0, random.Random(0)),
     _grid(5, 4, 0.3, random.Random(1)),
@@ -436,9 +436,9 @@ GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES = CHECKED_GRAPHS[::4] + [
 # (scgraph/cpp/src/graph_reduction.hpp). The pure-Python build always stores
 # them, so it has no such case.
 _TWO_LEVELS = {"level_count": 2, "max_node_count_of_chain": 2}
-# In this grid of 4 x 4 nodes, every edge has the weight 0. Its next level keeps
+# In this grid of 4 x 4 nodes, every edge has the weight 0. Its second level keeps
 # 5 or 6 nodes, joined by edges of weight 0. The removal of the beaten edges of
-# a next level must keep an edge that a route ties, or these nodes lose their
+# a second level must keep an edge that a route ties, or these nodes lose their
 # routes (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES).
 GRID_OF_EDGES_OF_WEIGHT_0 = [
     {v: 0 for v in row} for row in _grid(4, 4, 0.0, random.Random(0))
@@ -615,8 +615,8 @@ def _list_reduced_graphs(
                 f"metric {metric_id} of two",
                 routes_to_the_boundary,
             )
-    # A next level on one reduction for two metrics, as in a geograph. The
-    # graph of the first metric runs the tests of the next level, and the
+    # A second level on one reduction for two metrics, as in a geograph. The
+    # graph of the first metric runs the tests of the second level, and the
     # graph of the second metric takes its marks.
     grid = GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-1]
     grid_of_second_metric = [{v: 6 - w for v, w in row.items()} for row in grid]
@@ -631,13 +631,13 @@ def _list_reduced_graphs(
         bytes(g._mark_reduced_nodes(iterations, "star_mesh", 2)),
     )
     g._reduce_with(reduction, 0)
-    g._add_next_level(iterations, 2, "stored", None)
-    yield grid, g, "dijkstra", "next level, metric 0 of two"
-    next_level_marks = g._get_next_level_marks()
+    g._add_second_level(iterations, 2, "stored", None)
+    yield grid, g, "dijkstra", "second level, metric 0 of two"
+    second_level_marks = g._get_second_level_marks()
     g = graph_class(deepcopy(grid_of_second_metric))
     g._reduce_with(reduction, 1)
-    g._add_next_level_from_marks(next_level_marks, "stored", None)
-    yield grid_of_second_metric, g, "dijkstra", "next level, metric 1 of two"
+    g._add_second_level_from_marks(second_level_marks, "stored", None)
+    yield grid_of_second_metric, g, "dijkstra", "second level, metric 1 of two"
     # Dijkstra's algorithm does not accept a negative weight, so the shortest
     # lengths of these graphs come from bellman_ford
     for graph, reduction_rule in itertools.product(
@@ -803,11 +803,11 @@ def test_reduce_refuses_a_cycle_of_negative_length(
     [
         (CYCLE_THROUGH_TWO_KEPT_NODES, {"reduction_rule": "star_triangle"}),
         (
-            CYCLE_THROUGH_KEPT_NODES_OF_A_NEXT_LEVEL,
+            CYCLE_THROUGH_KEPT_NODES_OF_A_SECOND_LEVEL,
             {"level_count": 2, "max_node_count_of_chain": 1},
         ),
     ],
-    ids=["two kept nodes", "kept nodes of a next level"],
+    ids=["two kept nodes", "kept nodes of a second level"],
 )
 def test_a_cycle_of_negative_length_through_kept_nodes_stays_after_a_reduction(
     graph_class, graph, settings
