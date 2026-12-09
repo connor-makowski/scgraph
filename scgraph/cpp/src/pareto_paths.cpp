@@ -90,29 +90,36 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
         }
     }
 
-    // The labels, by label id, and the queue, smallest keys first, then the smallest id. The
-    // comparison computes the keys again from the totals: the same sums give the same doubles,
-    // and a label takes 8 bytes less for each metric. A deque grows without a copy of the labels.
+    // The label arrays hold the labels, by label id. A deque grows without a copy of the labels.
     std::deque<int32_t> label_node_ids, label_edge_ids;
     std::deque<int64_t> label_predecessor_ids;
     std::deque<double> label_totals;
-    auto comes_after = [&](int64_t label_id, int64_t other_id) {
+    // A QueueEntry holds the first key and the label id of one pending label. The queue returns
+    // the entry with the smallest first key. For two equal first keys, it compares the keys of the
+    // next metrics, then the label ids. Most comparisons read the first keys alone, in the queue.
+    // The keys of the next metrics are computed from the totals of the two labels. A key is
+    // always the sum of the same total and the same lower bound. So each computation of a key
+    // gives the same float64 value.
+    using QueueEntry = std::pair<double, int64_t>;
+    auto comes_after = [&](const QueueEntry& entry, const QueueEntry& other) {
+        if (entry.first != other.first) return entry.first > other.first;
+        const int64_t label_id = entry.second, other_id = other.second;
         const double* node_lower_bounds = &lower_bounds[label_node_ids[label_id] * metric_count];
         const double* other_lower_bounds = &lower_bounds[label_node_ids[other_id] * metric_count];
-        for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
+        for (size_t metric_id = 1; metric_id < metric_count; ++metric_id) {
             const double key = label_totals[label_id * metric_count + metric_id] + node_lower_bounds[metric_id];
             const double other_key = label_totals[other_id * metric_count + metric_id] + other_lower_bounds[metric_id];
             if (key != other_key) return key > other_key;
         }
         return label_id > other_id;
     };
-    std::priority_queue<int64_t, std::vector<int64_t>, decltype(comes_after)> queue(comes_after);
+    std::priority_queue<QueueEntry, std::vector<QueueEntry>, decltype(comes_after)> queue(comes_after);
     auto add_label = [&](int32_t node_id, int64_t predecessor_id, int32_t edge_id, const double* totals) {
         label_node_ids.push_back(node_id);
         label_predecessor_ids.push_back(predecessor_id);
         label_edge_ids.push_back(edge_id);
         label_totals.insert(label_totals.end(), totals, totals + metric_count);
-        queue.push((int64_t)label_node_ids.size() - 1);
+        queue.emplace(totals[0] + lower_bounds[node_id * metric_count], (int64_t)label_node_ids.size() - 1);
     };
 
     // 2. One label at each origin node, with zero totals
@@ -128,18 +135,27 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
     std::vector<char> is_destination(node_count, 0);
     for (int64_t node_id : destination_node_ids) is_destination[node_id] = 1;
     const double tolerance_factor = 1.0 + dominance_tolerance;
-    // The totals of the permanent labels of each node, and of the found paths, without their
-    // first total
-    std::vector<std::vector<double>> permanent_totals(node_count);
+    // permanent_totals holds the totals of the permanent labels of each node, without their
+    // first total. With two metrics, last_second_totals holds only the last second total of each
+    // node, because the test at a node reads no other total. A last second total is infinity
+    // before the first permanent label of its node.
+    const bool has_two_metrics = metric_count == 2;
+    std::vector<double> last_second_totals(has_two_metrics ? node_count : 0, INFINITE);
+    std::vector<std::vector<double>> permanent_totals(has_two_metrics ? 0 : node_count);
+    auto is_dominated_at_node = [&](int32_t node_id, const double* totals_after_first) {
+        if (has_two_metrics) return last_second_totals[node_id] <= totals_after_first[0];
+        return is_dominated(permanent_totals[node_id], totals_after_first, metric_count - 1, 1.0);
+    };
+    // found_totals holds the totals of the Pareto paths found so far, without their first total.
     std::vector<double> found_totals;
     std::vector<int64_t> found_label_ids;
     std::vector<double> totals(metric_count), keys(metric_count), next_totals(metric_count), next_keys(metric_count);
     double first_key_at_stop = INFINITE;
     while (!queue.empty()) {
-        const int64_t label_id = queue.top();
+        const auto [first_key, label_id] = queue.top();
         // The stop of step 5, between two labels: every pending label is in the queue
         if (max_search_labels > 0 && (int64_t)label_node_ids.size() > max_search_labels) {
-            first_key_at_stop = label_totals[label_id * metric_count] + lower_bounds[label_node_ids[label_id] * metric_count];
+            first_key_at_stop = first_key;
             break;
         }
         queue.pop();
@@ -148,10 +164,13 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
             totals[metric_id] = label_totals[label_id * metric_count + metric_id];
             keys[metric_id] = totals[metric_id] + lower_bounds[node_id * metric_count + metric_id];
         }
-        std::vector<double>& node_totals = permanent_totals[node_id];
-        if (is_dominated(node_totals, &totals[1], metric_count - 1, 1.0)) continue;
+        if (is_dominated_at_node(node_id, &totals[1])) continue;
         if (is_dominated(found_totals, &keys[1], metric_count - 1, tolerance_factor)) continue;
-        node_totals.insert(node_totals.end(), totals.begin() + 1, totals.end());
+        if (has_two_metrics) {
+            last_second_totals[node_id] = totals[1];
+        } else {
+            permanent_totals[node_id].insert(permanent_totals[node_id].end(), totals.begin() + 1, totals.end());
+        }
         if (is_destination[node_id]) {
             found_label_ids.push_back(label_id);
             found_totals.insert(found_totals.end(), totals.begin() + 1, totals.end());
@@ -168,7 +187,7 @@ std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int
             }
             // A closed edge, or a node from which no path reaches a destination
             if (!is_open) continue;
-            if (is_dominated(permanent_totals[next_node_id], &next_totals[1], metric_count - 1, 1.0)) continue;
+            if (is_dominated_at_node(next_node_id, &next_totals[1])) continue;
             if (is_dominated(found_totals, &next_keys[1], metric_count - 1, tolerance_factor)) continue;
             add_label(next_node_id, label_id, edge_id, next_totals.data());
         }
