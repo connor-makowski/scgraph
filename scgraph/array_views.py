@@ -12,8 +12,10 @@ lists. Every
 value from the arrays when it is asked for, and behaves as the list that it replaces.
 Example: `NodePoints(node_points)[3]` builds the list `[latitude, longitude]` of the
 node 3 from its two values in `node_points`, and keeps no list of it.
-`GraphAttributeView` does the same for the attributes of a C++ `Graph`, such as
-`graph` and `reduced_graph`.
+`NodeEdges`, `ReductionMarks` and `ReducedNodeChainIds` do the same for the
+attributes of a C++ `Graph` that have one item for each node: the edges of each
+node, such as `graph` and `reduced_graph`, then `is_reduced` and
+`reduced_node_chain_ids`.
 
 `utils/check_import_layers.py` puts `coordinates` in a lower layer than this module.
 So this module imports `coordinates`, and `coordinates` does not import this module.
@@ -402,46 +404,20 @@ class NodePoints(_ListView, MutableSequence):
             self._scale = 1.0
 
 
-class GraphAttributeView(_ListView, Sequence):
+class _GraphListView(_ListView, Sequence):
     """
-    This class gives an attribute of a C++ `Graph` that has one item for each node.
-    The item of node u is the value of the attribute for u, as the table shows. The
-    class reads each item from the arrays of the graph.
+    This class is the base of `NodeEdges`, `ReductionMarks` and
+    `ReducedNodeChainIds`. Each of them is a view of one attribute of a C++ `Graph`
+    that has one item for each node. A view behaves as a list and copies nothing
+    when the attribute is read. `view[u]` asks the graph for the item of node u,
+    and the graph builds it at this read. So a view shows the graph as it is now.
 
-    | Attribute | Item of node u |
-    |---|---|
-    | `graph`, `inverse_graph` | The edges from u (to u), as a dict {node id: weight} |
-    | `search_graph`, `search_inverse_graph` | The same, in the reduced graph after `create_reduction()` |
-    | `reduced_graph`, `reduced_inverse_graph` | The edges of u in the reduced graph |
-    | `is_reduced` | True for a reduced node, False for a kept node |
-    | `reduced_node_chain_ids` | The id of the chain of a reduced node, None for a kept node |
+    An item of the reduction first builds a reduction that an edit or
+    `reset_cache()` removed, as a search does. After `remove_reduction()`, it
+    raises `ValueError`.
 
-    A read of one of these attributes returns a view, an object of this class. A view
-    behaves as a list and copies no edge. `view[u]`
-    asks the graph for the item of node u, and the graph builds it at this read.
-    Example: the graph has the edges 0 -> 1 (5), 0 -> 2 (1), 2 -> 0 (1) and 2 -> 3 (2).
-    `graph.graph[2]` reads the two edges of node 2 and returns the dict
-    `{0: 1.0, 3: 2.0}`.
-
-    A view shows the graph as it is now. A caller reads `rows = graph.graph`, then
-    calls `graph.add_edge(2, 3, 9)`. `rows[2]` is then `{0: 1.0, 3: 9.0}`. An item of
-    the reduction first builds a reduction that an edit or `reset_cache()` removed, as
-    a search does. After `remove_reduction()`, it raises `ValueError`.
-
-    The view keeps the last item that it built. Two reads of the same node, one after
-    the other, return the same dict, until the graph changes. So a loop that reads
-    `rows[u][v]` for each edge of u builds the row of u once. A caller does not write
-    into this dict. A write into this dict does not change the graph, so no search
-    reads it. But the next read of the same node can return the changed dict.
-
-    On a level that searches its routes to the boundary, the row of a reduced node
-    comes from a search inside its chain. Such a row has no route of infinite weight.
-    The search inside the chain adds the weights of the edges in another order than
-    the build of the stored routes. So a weight of this row can differ in its last
-    digits from the weight of a stored route.
-
-    The pure-Python `Graph` stores its edges as lists of dicts, and these attributes
-    return the lists themselves.
+    The pure-Python `Graph` stores these attributes as lists, and returns the
+    lists themselves.
     """
 
     def __init__(self, graph, attribute_id: int):
@@ -477,3 +453,56 @@ class GraphAttributeView(_ListView, Sequence):
     def __reduce__(self):
         # A copy and a pickle hold the items as a list.
         return list, (list(self),)
+
+
+class NodeEdges(_GraphListView):
+    """
+    This class gives the edges of each node of a C++ `Graph`. Item u is a dict
+    {node id: weight}. Six attributes of the graph return an object of this class:
+
+    | Attribute | Item of node u |
+    |---|---|
+    | `graph`, `inverse_graph` | The edges from u (to u) |
+    | `search_graph`, `search_inverse_graph` | The same, in the reduced graph after `create_reduction()` |
+    | `reduced_graph`, `reduced_inverse_graph` | The edges of u in the reduced graph |
+
+    A read of one of these attributes copies no edge. `view[u]` reads the edges of
+    node u from the arrays of the graph, and builds their dict at this read.
+    Example: the graph has the edges 0 -> 1 (5), 0 -> 2 (1), 2 -> 0 (1) and 2 -> 3 (2).
+    `graph.graph[2]` reads the two edges of node 2 and returns the dict
+    `{0: 1.0, 3: 2.0}`.
+
+    The object shows the graph as it is now. A caller reads `rows = graph.graph`,
+    then calls `graph.add_edge(2, 3, 9)`. `rows[2]` is then `{0: 1.0, 3: 9.0}`.
+
+    The object keeps the last dict that it built. Two reads of the same node, one
+    after the other, return the same dict, until the graph changes. So a loop that
+    reads `rows[u][v]` for each edge of u builds the dict of u once. A caller does
+    not write into this dict. A write into this dict does not change the graph, so
+    no search reads it. But the next read of the same node can return the changed
+    dict.
+
+    On a level that searches its routes to the boundary, the dict of a reduced node
+    comes from a search inside its chain. Such a dict has no route of infinite
+    weight. The search inside the chain adds the weights of the edges in another
+    order than the build of the stored routes. So a weight of this dict can differ
+    in its last digits from the weight of a stored route.
+    """
+
+
+class ReductionMarks(_GraphListView):
+    """
+    This class gives the marks of the reduction of a C++ `Graph`: its attribute
+    `is_reduced`. A reduction rule marks the nodes that the reduction hides. Item u
+    is True for a reduced node and False for a kept node. Example:
+    `graph.is_reduced[5]` is True when the reduction hides node 5, and
+    `sum(graph.is_reduced)` is the count of the reduced nodes.
+    """
+
+
+class ReducedNodeChainIds(_GraphListView):
+    """
+    This class gives the chain of each reduced node of a C++ `Graph`: its attribute
+    `reduced_node_chain_ids`. Item u is the id of the chain of a reduced node, and
+    None for a kept node.
+    """

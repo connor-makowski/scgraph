@@ -323,16 +323,23 @@ static nb::tuple graph_csr(const Graph& graph, std::optional<std::vector<int32_t
 }
 
 // GraphAttribute gives an id to each attribute of a Graph that returns a view. A view is an object
-// of the class GraphAttributeView in scgraph/array_views.py. The view passes this id to the method
-// _read_item at each read of an item.
+// of the class NodeEdges, ReductionMarks or ReducedNodeChainIds of scgraph/array_views.py. The view
+// passes this id to the method _read_item at each read of an item.
 enum class GraphAttribute {
     GRAPH, INVERSE_GRAPH, SEARCH_GRAPH, SEARCH_INVERSE_GRAPH, REDUCED_GRAPH, REDUCED_INVERSE_GRAPH,
     IS_REDUCED, REDUCED_NODE_CHAIN_IDS
 };
 
-// This function returns the view of the attribute `attribute` of the Graph `graph`.
+// This function returns the view of the attribute `attribute` of the Graph `graph`. The class of
+// the view says what an item is: the marks of the reduction, the chain ids, or the edges of a node.
 static nb::object view_of(nb::handle graph, GraphAttribute attribute) {
-    return nb::module_::import_("scgraph.array_views").attr("GraphAttributeView")(graph, static_cast<int>(attribute));
+    const char* class_name = "NodeEdges";
+    if (attribute == GraphAttribute::IS_REDUCED) {
+        class_name = "ReductionMarks";
+    } else if (attribute == GraphAttribute::REDUCED_NODE_CHAIN_IDS) {
+        class_name = "ReducedNodeChainIds";
+    }
+    return nb::module_::import_("scgraph.array_views").attr(class_name)(graph, static_cast<int>(attribute));
 }
 
 // This function returns the getter of an attribute of the reduction. A getter is the function that
@@ -686,12 +693,12 @@ NB_MODULE(cpp, m) {
         .def_prop_ro("graph", [](nb::handle self) { return view_of(self, GraphAttribute::GRAPH); },
              "The edges of each node, as a read-only sequence of dictionaries {destination id: weight}. A read of "
              "graph[node_id] builds the dictionary of one node from the graph as it is now. The docstring of "
-             "scgraph.array_views.GraphAttributeView describes the view")
+             "scgraph.array_views.NodeEdges describes the view")
         .def("_read_item", &read_item, nb::arg("attribute_id"), nb::arg("node_id"),
-             "The item of one node in one attribute of the graph. GraphAttributeView calls this method")
+             "The item of one node in one attribute of the graph. The views of scgraph.array_views call this method")
         .def_prop_ro("_change_count", &Graph::get_change_count,
              "A count that grows at each change of the edges or of the reduction of the graph. "
-             "GraphAttributeView reads it")
+             "The views of scgraph.array_views read it")
         .def_prop_ro("unreduced_graph", [](nb::handle self) {
             if (PyErr_WarnEx(PyExc_DeprecationWarning,
                              "`Graph.unreduced_graph` is deprecated. Read `graph`, which is the same. Release 5.0 removes it.",
