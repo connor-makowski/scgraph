@@ -836,6 +836,8 @@ class GeoGraphRouting:
         if is_direct:
             output = {"path": [], "length": direct_length * circuity_ratio}
         else:
+            had_ch_settings = graph_object._has_ch_settings
+            had_tnr_settings = graph_object._has_tnr_settings
             try:
                 output = self._find_route(
                     search_function,
@@ -846,7 +848,7 @@ class GeoGraphRouting:
                 )
             finally:
                 self._store_implicit_hierarchy_settings(
-                    algorithm_name, metric, graph_object
+                    metric, graph_object, had_ch_settings, had_tnr_settings
                 )
             if circuity_ratio != 1.0:
                 path = output.get("path")

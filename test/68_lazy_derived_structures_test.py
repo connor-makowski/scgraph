@@ -1600,6 +1600,43 @@ def test_geograph_implicit_hierarchy_query_on_metric_is_rebuilt_by_prepare():
     assert geograph.get_graph_object("cost")._ch_graph is not None
 
 
+def test_geograph_callable_hierarchy_query_on_metric_is_rebuilt_by_prepare():
+    geograph = _make_geograph()
+    geograph.create_metric("cost", weight_per_km=2.0)
+    geograph.get_shortest_path(
+        _GEO_ORIGIN,
+        _GEO_DEST,
+        metric="cost",
+        algorithm_fn=Graph.contraction_hierarchy,
+    )
+
+    geograph.reset_cache()
+    geograph.prepare(["hierarchy"])
+    assert geograph.get_graph_object("cost")._ch_graph is not None
+
+
+def test_geograph_query_does_not_overwrite_graph_object_ch_settings():
+    geograph = _make_geograph()
+    counter = _CountingHeuristic()
+    geograph.graph_object.create_contraction_hierarchy(
+        heuristic_fn=counter.score, settled_limit=7
+    )
+    calls_after_first_build = counter.calls
+
+    geograph.get_shortest_path(
+        _GEO_ORIGIN, _GEO_DEST, algorithm_fn="contraction_hierarchy"
+    )
+    geograph.add_edge(0, 2, 35.0)
+    geograph.prepare(["hierarchy"])
+    assert counter.calls > calls_after_first_build
+
+    geograph.graph_object.remove_contraction_hierarchy()
+    other = GeoGraph(graph=[{1: 5.0}, {0: 5.0}], nodes=[[0.0, 0.4], [0.0, 0.5]])
+    geograph.merge_with_other_geograph(other)
+    geograph.prepare(["hierarchy"])
+    assert geograph.graph_object._ch_graph is None
+
+
 @pytest.mark.parametrize("lazy", [False, True])
 def test_replacing_metric_with_self_referencing_fn_detaches_cleanly(lazy):
     geograph = _make_geograph()

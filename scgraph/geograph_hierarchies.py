@@ -258,21 +258,26 @@ class GeoGraphHierarchies:
         self._tnr_settings_of_metrics.pop(metric_name, None)
 
     def _store_implicit_hierarchy_settings(
-        self, algorithm_name: str, metric_name: str, graph: "Graph"
+        self,
+        metric_name: str,
+        graph: "Graph",
+        had_ch_settings: bool,
+        had_tnr_settings: bool,
     ) -> None:
-        # When a query invokes CH or TNR directly, record the default settings
-        # on the geograph so `prepare(["hierarchy"])`, edits, and merges keep
-        # them for both `length` and custom metrics.
+        # When a query implicitly creates CH or TNR settings on `graph`, record
+        # those default settings on the geograph so `prepare(["hierarchy"])`,
+        # edits, and merges keep them for both `length` and custom metrics.
+        # Settings already configured on `graph` stay untouched.
         if (
-            algorithm_name == "contraction_hierarchy"
+            not had_ch_settings
+            and graph._has_ch_settings
             and metric_name not in self._ch_settings_of_metrics
-            and graph._ch_graph is not None
         ):
             self._ch_settings_of_metrics[metric_name] = CHSettings()
-        elif (
-            algorithm_name == "tnr"
+        if (
+            not had_tnr_settings
+            and graph._has_tnr_settings
             and metric_name not in self._tnr_settings_of_metrics
-            and graph._tnr_graph is not None
         ):
             self._tnr_settings_of_metrics[metric_name] = TNRSettings()
 
