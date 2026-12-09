@@ -12,7 +12,6 @@ each test and rule with examples. Read it first. This module is internal.
 
 from collections.abc import Callable
 from functools import partial
-from typing import NamedTuple
 
 from scgraph.helpers.node_marking import NeighborsInTheReducedGraph
 
@@ -214,22 +213,12 @@ def has_neighbor(
 
 ReductionTest = Callable[[int, NeighborsInTheReducedGraph], bool]
 
-
-class ReductionRule(NamedTuple):
-    """The node tests of one reduction rule, for the first level."""
-
-    name: str
-    first_level_tests: tuple[ReductionTest, ...]
-
-
-# Every reduction rule that `Graph.create_reduction` accepts.
-REDUCTION_RULES: dict[str, ReductionRule] = {
-    rule.name: rule
-    for rule in (
-        ReductionRule("star_triangle", (has_no_more_new_edges_than_edges,)),
-        ReductionRule("star_mesh", (has_no_more_missing_edges_than_edges,)),
-        ReductionRule("pass_through", (is_pass_through_node,)),
-    )
+# Every reduction rule that `Graph.create_reduction` accepts, mapped to its
+# node test for the first level.
+REDUCTION_RULES: dict[str, ReductionTest] = {
+    "star_triangle": has_no_more_new_edges_than_edges,
+    "star_mesh": has_no_more_missing_edges_than_edges,
+    "pass_through": is_pass_through_node,
 }
 
 # The tests of the second level, for `level_count=2`, in the order of their runs.

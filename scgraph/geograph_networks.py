@@ -409,10 +409,8 @@ class GeoGraphNetworks:
         """
         from scgraph.geograph import LazyGeoGraph
 
-        check_loader_arguments(reduce_iterations, lazy)
+        check_loader_arguments(reduce_iterations, lazy, load_elevation_metrics)
         check_is_not_string(node_modes, "node_modes")
-        if not isinstance(load_elevation_metrics, bool):
-            raise TypeError("load_elevation_metrics must be a bool.")
         # The warnings come from this call, also for a lazy load that reads the network
         # later.
         built_in_geographs.warn_deprecated_load(name, geograph_url)
@@ -827,11 +825,12 @@ class GeoGraphNetworks:
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         check_is_not_string(node_modes, "node_modes")
-        if load_elevation_metrics is not None and not isinstance(
-            load_elevation_metrics, bool
-        ):
-            raise TypeError("load_elevation_metrics must be a bool or None.")
-        check_loader_arguments(reduce_iterations, lazy)
+        check_loader_arguments(
+            reduce_iterations,
+            lazy,
+            load_elevation_metrics,
+            allow_none_load_elevation_metrics=True,
+        )
         if lazy:
             options_copy = dict(options) if options is not None else None
             return LazyGeoGraph(

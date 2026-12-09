@@ -1612,9 +1612,7 @@ std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
     try {
         ch_graph_ = create_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
     } catch (...) {
-        auto old_settings = std::move(ch_settings_);
-        ch_settings_.reset();
-        ch_graph_ = nullptr;
+        remove_contraction_hierarchy();
         throw;
     }
     return ch_graph_;
@@ -1626,9 +1624,7 @@ std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
     try {
         tnr_graph_ = create_tnr_graph(settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
     } catch (...) {
-        auto old_settings = std::move(tnr_settings_);
-        tnr_settings_.reset();
-        tnr_graph_ = nullptr;
+        remove_tnr_hierarchy();
         throw;
     }
     return tnr_graph_;

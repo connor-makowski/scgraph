@@ -34,29 +34,28 @@ from scgraph.helpers.node_counts_of_chains import (
 
 # Valid target names for `prepare(targets=...)` and `reset_cache(targets=...)`.
 GRAPH_PREPARE_TARGETS = frozenset({"reduction", "hierarchy"})
-GEOGRAPH_PREPARE_TARGETS = frozenset(
-    {"metrics", "reduction", "hierarchy", "snap_index"}
-)
 GRAPH_RESET_CACHE_TARGETS = frozenset(
     {"reduction", "hierarchy", "shortest_path_trees"}
 )
-GEOGRAPH_RESET_CACHE_TARGETS = frozenset(
-    {"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}
-)
 
 
-# AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES gives the value "auto" of the
-# setting `max_edge_count_of_node_to_remove_beaten_edges` at each level. This
-# value is 0 at the first level, and 256 at the second level. A beaten edge joins
-# two kept nodes, and a route of two edges through a third kept node is shorter
-# than the edge (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). At the
-# first level, the removal of the beaten edges makes the build longer and no
-# search faster. No kept node of the second level of the released networks marnet,
+# AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL and AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL
+# give the value "auto" of `max_edge_count_of_node_to_remove_beaten_edges` at
+# each level. A beaten edge joins two kept nodes, and a route of two edges
+# through a third kept node is shorter than the edge
+# (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). At the first level, the
+# removal of the beaten edges makes the build longer and no search faster. No
+# kept node of the second level of the released networks marnet,
 # north_america_rail, oak_ridge_maritime, us_freeway, world_sea or
 # world_highways_and_marnet has more than 256 edges. So the limit keeps every
 # removal on these networks. With this limit, on any network, the time of the
 # step grows as the edge count.
-AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES = (0, 256)
+AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL = 0
+AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL = 256
+AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES = (
+    AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL,
+    AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL,
+)
 
 
 @dataclass(frozen=True)
@@ -75,7 +74,7 @@ class ReductionSettings:
     # gives, and not the string "auto".
     max_edge_count_of_node_to_remove_beaten_edges_of_each_level: tuple[
         int | None, ...
-    ] = (0,)
+    ] = (AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL,)
 
 
 @dataclass(frozen=True)
@@ -294,24 +293,47 @@ def read_reduction_settings(
     )
 
 
-def check_loader_arguments(reduce_iterations: object, lazy: object) -> None:
+def check_loader_arguments(
+    reduce_iterations: object,
+    lazy: object,
+    load_elevation_metrics: object = False,
+    *,
+    allow_none_load_elevation_metrics: bool = False,
+) -> None:
     """
-    Check the arguments `reduce_iterations` and `lazy` of a loader. A loader
-    calls this function before it reads a file.
+    Check the arguments `reduce_iterations`, `lazy`, and `load_elevation_metrics`
+    of a loader. A loader calls this function before it reads a file.
 
     Args:
         reduce_iterations: The argument `iterations` of the reduction that the
             loader records.
         lazy: True for a geograph that loads its network at its first use.
+        load_elevation_metrics: Whether the loader creates elevation metrics
+            from stored elevations.
+        allow_none_load_elevation_metrics: True when `load_elevation_metrics`
+            also accepts None.
 
     Raises:
-        TypeError: `reduce_iterations` is not an integer, or `lazy` is not a
-            bool.
+        TypeError: `reduce_iterations` is not an integer, `lazy` is not a bool,
+            or `load_elevation_metrics` has the wrong type.
         ValueError: `reduce_iterations` is below -1.
     """
     _read_iterations(reduce_iterations, "reduce_iterations")
     if not isinstance(lazy, bool):
         raise TypeError(f"lazy must be a bool, not {lazy!r}")
+    if allow_none_load_elevation_metrics:
+        if load_elevation_metrics is not None and not isinstance(
+            load_elevation_metrics, bool
+        ):
+            raise TypeError(
+                "load_elevation_metrics must be a bool or None, "
+                f"not {load_elevation_metrics!r}"
+            )
+    elif not isinstance(load_elevation_metrics, bool):
+        raise TypeError(
+            "load_elevation_metrics must be a bool, "
+            f"not {load_elevation_metrics!r}"
+        )
 
 
 def read_target_names(

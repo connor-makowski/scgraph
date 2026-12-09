@@ -2015,21 +2015,14 @@ class Graph(
         - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
         - `ValueError`: `targets` contains an unknown target name
         """
+        selected = read_target_names(targets, GRAPH_RESET_CACHE_TARGETS)
+        if not selected:
+            return
         if targets is None:
-            super().reset_cache()
-            # Built hierarchies, BMSSP graph, and bucket weight bounds are rebuilt
-            # lazily from their saved settings on the next search or `prepare()`.
-            self._ch_graph = self._tnr_graph = self._bmssp_graph = None
-            self._finite_weights = None
             # A search on a reduced graph does not read the inverse graph, and a
             # search that needs it builds it again, as in the C++ build. Its
             # memory is free when the kernel of a reduction of several metrics runs.
             self._inverse_graph = None
-            self._drop_reduction()
-            return
-        selected = read_target_names(targets, GRAPH_RESET_CACHE_TARGETS)
-        if not selected:
-            return
         if "reduction" in selected:
             self._drop_reduction()
             self._bmssp_graph = None

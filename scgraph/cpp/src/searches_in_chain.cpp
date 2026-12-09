@@ -12,14 +12,16 @@ using ReducedNodeToVisit = std::pair<double, int32_t>;
 using ReducedNodesToVisit =
     std::priority_queue<ReducedNodeToVisit, std::vector<ReducedNodeToVisit>, std::greater<ReducedNodeToVisit>>;
 
-}  // namespace
-
+// This function returns the index of the reduced node `node_id` in `reduced_node_ids_of_the_chain`.
+// `reduced_node_ids_of_the_chain` lists the reduced nodes of its chain.
 int32_t find_index_in_the_reduced_node_ids_of_the_chain(
     std::span<const int32_t> reduced_node_ids_of_the_chain, int32_t node_id) {
     const auto found = std::lower_bound(reduced_node_ids_of_the_chain.begin(),
                                         reduced_node_ids_of_the_chain.end(), node_id);
     return static_cast<int32_t>(found - reduced_node_ids_of_the_chain.begin());
 }
+
+}  // namespace
 
 void find_contracted_edges_of_the_chain(
     const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges, const GraphReduction& reduction,

@@ -804,7 +804,6 @@ class GraphReducer:
             lazy=lazy,
         )
 
-    @_without_gc
     def _add_second_level(
         self,
         iterations: int,
@@ -1001,7 +1000,7 @@ class GraphReducer:
         `GeoGraph` builds one from the marks. The arguments are settings of
         `create_reduction()` that `read_reduction_settings` accepted.
         """
-        rule = REDUCTION_RULES[reduction_rule]
+        node_test = REDUCTION_RULES[reduction_rule]
         self._ensure_inverse_graph()
         return bytes(
             mark_reduced_nodes(
@@ -1009,7 +1008,7 @@ class GraphReducer:
                 self._inverse_graph,
                 iterations,
                 max_node_count_of_chain,
-                rule.first_level_tests,
+                (node_test,),
             )
         )
 

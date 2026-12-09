@@ -248,12 +248,7 @@ class GeoGraphMetrics:
         # 3. Clear computed weights of recomputable metrics, keeping their
         #    definitions so the next read or `prepare()` computes them lazily.
         self._drop_reduction()
-        self._edge_arrays = None
-        self._edge_class_ids = None
-        self._edge_is_bridge_or_tunnel = None
-        self._elevations = None
-        self._edge_arrays_graph = self.graph_object
-        self._edge_arrays_edit_count = self.graph_object._edit_count
+        self._set_edge_arrays(None)
         if not self._metrics:
             return
         removed_names = self._find_non_recomputable_metric_names()
@@ -263,7 +258,6 @@ class GeoGraphMetrics:
         for metric_record in self._metrics.values():
             metric_record.weights = None
             metric_record.min_weight_per_length_unit = None
-            metric_record.graph_object = None
         if removed_names:
             warnings.warn(
                 "An edit of the network removed its metrics "
@@ -540,7 +534,6 @@ class GeoGraphMetrics:
         - `TypeError`: `lazy` is not a bool, or `edge_weight_fn` is not callable
         - `ValueError`: An argument breaks a rule above. The message names the argument, or the two nodes of the first edge with a weight below zero or not a number
         """
-        self._sync_graph_edits()
         if not isinstance(lazy, bool):
             raise TypeError("lazy must be a bool.")
         self._check_metric_name(name)
@@ -553,6 +546,7 @@ class GeoGraphMetrics:
         self._check_edge_weight_fn_arguments(
             edge_weight_fn, off_graph_weight_per_km
         )
+        self._sync_graph_edits()
         description = description or build_default_description(
             weight_per_km=weight_per_km,
             class_weight_per_km=class_weight_per_km,
@@ -787,44 +781,19 @@ class GeoGraphMetrics:
 
     def _detach_dependent_metrics(self, name: str) -> None:
         # A metric that reads `name` (via `weighted_sum_of` or `edge_weight_fn`)
-        # keeps its prior weights when `name` is replaced or removed. Materialize
+        # keeps its prior weights when `name` is replaced or removed. Compute
         # any lazy dependent first, then drop its `plain_sum_of` and `definition`.
         for metric_record in self._metrics.values():
             if metric_record.name == name:
                 continue
-            summed = (
-                metric_record.definition.weighted_sum_of
-                if metric_record.definition is not None
-                else metric_record.plain_sum_of
-            )
-            if summed and name in summed:
-                if metric_record.weights is None:
-                    self._ensure_metric_weights(metric_record)
+            if name not in self._get_metric_dependencies(metric_record):
+                continue
+            if metric_record.weights is None:
+                self._ensure_metric_weights(metric_record)
+            if name in self._get_metric_dependencies(metric_record):
                 metric_record.plain_sum_of = None
                 metric_record.definition = None
-                continue
-            if (
-                metric_record.definition is not None
-                and metric_record.definition.edge_weight_fn is not None
-            ):
-                if (
-                    metric_record.used_metrics is None
-                    and metric_record.definition.available_metrics
-                    and name in metric_record.definition.available_metrics
-                ):
-                    self._ensure_metric_weights(metric_record)
-                if (
-                    metric_record.used_metrics is None
-                    and metric_record.definition.available_metrics
-                    and name in metric_record.definition.available_metrics
-                ) or (
-                    metric_record.used_metrics is not None
-                    and name in metric_record.used_metrics
-                ):
-                    if metric_record.weights is None:
-                        self._ensure_metric_weights(metric_record)
-                    metric_record.definition = None
-                    metric_record.used_metrics = None
+                metric_record.used_metrics = None
 
     def create_elevation_metrics(
         self,

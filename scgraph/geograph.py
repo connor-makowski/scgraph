@@ -51,12 +51,17 @@ from typing import TYPE_CHECKING, Literal
 from collections.abc import Iterable, Sequence
 from scgraph import Graph
 from scgraph.deprecations import warn_deprecated
-from scgraph.graph_utils import (
-    GEOGRAPH_PREPARE_TARGETS,
-    GEOGRAPH_RESET_CACHE_TARGETS,
-    read_target_names,
-)
+from scgraph.graph_utils import read_target_names
 from scgraph.utils import check_units
+
+# Valid target names for `GeoGraph.prepare(targets=...)` and
+# `GeoGraph.reset_cache(targets=...)`.
+GEOGRAPH_PREPARE_TARGETS = frozenset(
+    {"metrics", "reduction", "hierarchy", "snap_index"}
+)
+GEOGRAPH_RESET_CACHE_TARGETS = frozenset(
+    {"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}
+)
 
 if (
     TYPE_CHECKING
@@ -510,10 +515,7 @@ class GeoGraph(
         if selected & {"reduction", "hierarchy"}:
             self._read_reduction()
             if self._reduction is not None:
-                for metric in [
-                    "length",
-                    *self._read_metrics(compute_weights=False),
-                ]:
+                for metric in self._read_metrics(compute_weights=False):
                     self.get_graph_object(metric)
         if "hierarchy" in selected:
             self._prepare_hierarchies()
@@ -545,24 +547,16 @@ class GeoGraph(
         - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
         - `ValueError`: `targets` contains an unknown target name
         """
-        if targets is None:
-            self._sync_graph_edits()
-            self.graph_object.reset_cache()
-            self._drop_reduction()
-            for metric_record in self._metrics.values():
-                metric_record.min_weight_per_length_unit = None
-                if metric_record.definition is not None:
-                    metric_record.weights = None
-            # Drop cached edge arrays and class id array while preserving loaded
-            # `_elevations` and `_edge_is_bridge_or_tunnel`.
-            self._edge_arrays = None
-            self._edge_class_ids = None
-            self.snap_index = None
-            return
         selected = read_target_names(targets, GEOGRAPH_RESET_CACHE_TARGETS)
         if not selected:
             return
         self._sync_graph_edits()
+        if targets is None:
+            self.graph_object.reset_cache()
+            # Drop cached edge arrays and class id array while preserving loaded
+            # `_elevations` and `_edge_is_bridge_or_tunnel`.
+            self._edge_arrays = None
+            self._edge_class_ids = None
         if "metrics" in selected:
             for metric_record in self._metrics.values():
                 metric_record.min_weight_per_length_unit = None
@@ -570,7 +564,8 @@ class GeoGraph(
                     metric_record.weights = None
         if selected & {"metrics", "reduction"}:
             self._drop_reduction()
-            self.graph_object.reset_cache(["reduction"])
+            if targets is not None:
+                self.graph_object.reset_cache(["reduction"])
         else:
             graph_targets = selected & {"hierarchy", "shortest_path_trees"}
             if graph_targets:

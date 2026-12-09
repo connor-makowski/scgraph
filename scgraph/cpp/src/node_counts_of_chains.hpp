@@ -56,17 +56,22 @@ public:
         }
     }
 
-    // This function joins the node to the chains of its marked neighbors, when the chain that
-    // they make stays within the limit. It returns false, and changes nothing, when it does not.
-    // `out_neighbor_ids` and `in_neighbor_ids` are the neighbors of the node in the graph, in any
-    // order. They may hold a node twice, or the node itself.
-    bool try_to_join_node_to_chains_of_its_neighbors(int32_t node_id, std::span<const int32_t> out_neighbor_ids,
-                                                     std::span<const int32_t> in_neighbor_ids,
-                                                     std::span<const uint8_t> is_reduced, std::vector<int32_t>& root_ids) {
+    // This function joins the node to the chains of its marked neighbors in `graph` and
+    // `inverse_graph`, when the chain that they make stays within the limit. It returns false,
+    // and changes nothing, when it does not.
+    bool try_to_join_node_to_chains_of_its_neighbors(int32_t node_id, const CsrGraph& graph,
+                                                     const CsrGraph& inverse_graph,
+                                                     std::span<const uint8_t> is_reduced,
+                                                     std::vector<int32_t>& root_ids) {
+        const auto get_neighbor_ids = [node_id](const CsrGraph& edges) {
+            const auto node_first_edge_ids = edges.all_node_first_edge_ids();
+            return edges.all_edge_destination_node_ids().subspan(
+                node_first_edge_ids[node_id], node_first_edge_ids[node_id + 1] - node_first_edge_ids[node_id]);
+        };
         root_ids.clear();
         // The node count of the chain that the node would make with the chains of its neighbors.
         int32_t chain_node_count = 1;
-        for (const std::span<const int32_t> neighbor_ids : {out_neighbor_ids, in_neighbor_ids}) {
+        for (const std::span<const int32_t> neighbor_ids : {get_neighbor_ids(graph), get_neighbor_ids(inverse_graph)}) {
             for (const int32_t neighbor_id : neighbor_ids) {
                 if (!is_reduced[neighbor_id]) {
                     continue;
@@ -87,19 +92,6 @@ public:
         }
         node_counts_[node_id] = chain_node_count;
         return true;
-    }
-
-    // This function does the same for the neighbors of the node in `graph` and `inverse_graph`.
-    bool try_to_join_node_to_chains_of_its_neighbors(int32_t node_id, const CsrGraph& graph,
-                                                     const CsrGraph& inverse_graph,
-                                                     std::span<const uint8_t> is_reduced, std::vector<int32_t>& root_ids) {
-        const auto get_neighbor_ids = [node_id](const CsrGraph& edges) {
-            const auto node_first_edge_ids = edges.all_node_first_edge_ids();
-            return edges.all_edge_destination_node_ids().subspan(
-                node_first_edge_ids[node_id], node_first_edge_ids[node_id + 1] - node_first_edge_ids[node_id]);
-        };
-        return try_to_join_node_to_chains_of_its_neighbors(node_id, get_neighbor_ids(graph),
-                                                           get_neighbor_ids(inverse_graph), is_reduced, root_ids);
     }
 
 private:

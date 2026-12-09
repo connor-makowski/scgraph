@@ -945,9 +945,7 @@ class GeoGraphIO:
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         check_is_not_string(node_modes, "node_modes")
-        if not isinstance(load_elevation_metrics, bool):
-            raise TypeError("load_elevation_metrics must be a bool.")
-        check_loader_arguments(reduce_iterations, lazy)
+        check_loader_arguments(reduce_iterations, lazy, load_elevation_metrics)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_scgraph(
