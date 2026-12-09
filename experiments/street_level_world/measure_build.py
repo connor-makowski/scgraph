@@ -40,7 +40,7 @@ CONNECTION_ATTEMPTS = 6
 SECONDS_BETWEEN_ATTEMPTS = 120
 
 LOAD_SCRIPT = """
-import json, resource, sys, time
+import json, sys, time
 from scgraph import GeoGraph
 
 # The load of a user: the default arguments, so the first route builds the reduction
@@ -61,7 +61,11 @@ for name in ("first_route_seconds", "second_route_seconds"):
     except Exception as error:
         result["route_error"] = type(error).__name__
     result[name] = round(time.time() - began, 2)
-result["load_peak_mib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
+# `VmHWM` is the peak of this process alone. `ru_maxrss` is not: Linux starts it
+# at the peak of the parent process, which built the network.
+for line in open("/proc/self/status"):
+    if line.startswith("VmHWM:"):
+        result["load_peak_mib"] = int(line.split()[1]) // 1024
 print(json.dumps(result))
 """
 
