@@ -100,13 +100,14 @@
 //     nodes. With one value, the same in both builds, a network has the same reduced graph on
 //     every machine and with any count of threads. So the window is not computed from the
 //     count of threads.
-//     The window is not a parameter of reduce() either, because no other value gave a gain
-//     that is worth an option. The time of the star-mesh marks was measured with windows of
+//     The window is not a parameter of create_reduction() either, because no other value gave a
+//     gain that is worth an option. The time of the star-mesh marks was measured with windows of
 //     256 to 65,536 nodes, on five networks of 10,000 to 570,000 nodes, with 8 logical
 //     processors:
 //     - With 4,096, three networks had their shortest time.
 //     - One network of 10,000 nodes took 17 % less time with 2,048. The network of 570,000
-//       nodes took 7 % less time with 8,192 or 16,384, and its reduce() took the same time.
+//       nodes took 7 % less time with 8,192 or 16,384, and its create_reduction() took the same
+//       time.
 //     - A window of 256 took 9 to 39 % more time than 4,096: stage 2 has more nodes.
 //     - A window of 16,384 took 1.7 to 2 times the time of 4,096 on the networks of 10,000 to
 //       15,000 nodes: such a network is then one window, and one thread does all the work.

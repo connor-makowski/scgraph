@@ -137,13 +137,13 @@
 //     Pareto paths would also drop the label.
 //   - With two metrics, the "test at a node" reads one number. This test drops a new label
 //     when a permanent label of its node dominates it, or has the same totals. A permanent
-//     label of the node came from the queue before the new label. So its first total is
-//     not above the first total of the new label. So the test drops the new label exactly
-//     when a permanent label has a second total not above the second total of the new
-//     label. So the smallest second total of the permanent labels of the node decides. The
-//     labels of a node become permanent in the ascending order of their first totals. A
-//     label becomes permanent only if its second total is below the last second total of
-//     its node. So the last second total is the smallest second total of the node.
+//     label of the node came from the queue before the new label. Its first total is therefore
+//     not above the first total of the new label. The test drops the new label exactly when a
+//     permanent label has a second total not above the second total of the new label. The
+//     smallest second total of the permanent labels of the node decides. The labels of a node
+//     become permanent in the ascending order of their first totals. A label becomes permanent
+//     only if its second total is below the last second total of its node. The last second
+//     total is therefore the smallest second total of the node.
 //     Example: node 3 gets three permanent labels, A (1, 10), B (6, 6) and C (10, 1), in
 //     this order. Their second totals decrease: 10, 6, 1. At node 2, the label (3, 7) comes
 //     after the permanent label (3, 3). The last second total of node 2 is 3, not above 7,

@@ -63,7 +63,6 @@ template <> struct type_caster<NodeIdVariant> {
 };
 }  // namespace nanobind::detail
 
-// Helper function to convert GraphResult to dict
 // Warn that `name`, a dict of extra arguments, is deprecated and has no effect, if the
 // caller gave it. The pure-Python class gives the same warning.
 static void warn_deprecated_kwargs(const char* name, nb::handle value) {
@@ -136,6 +135,7 @@ static PyType_Slot graph_slots[] = {
     {0, nullptr},
 };
 
+// Helper function to convert GraphResult to dict
 static nb::dict graph_result_to_dict(const GraphResult& r) {
     nb::dict d;
     d["path"] = r.path;
@@ -655,7 +655,7 @@ NB_MODULE(cpp, m) {
                 self.reset_cache_targets(reset_reduction, reset_hierarchy, reset_shortest_path_trees);
             }
         }, nb::arg("targets").none() = nb::none(),
-           "Clear built caches in memory while keeping declared reduction and hierarchy settings "
+           "Clear built caches in memory while keeping configured reduction and hierarchy settings "
            "(targets in {'reduction', 'hierarchy', 'shortest_path_trees'}, or None for all)")
         .def("prepare", [](Graph& self, nb::handle targets) {
             bool prepare_reduction = false;
@@ -685,7 +685,7 @@ NB_MODULE(cpp, m) {
             }
             self.prepare(prepare_reduction, prepare_hierarchy);
         }, nb::arg("targets").none() = nb::none(),
-           "Build declared derived structures that are missing or stale (targets in {'reduction', 'hierarchy'}, or None for all)")
+           "Build configured derived structures that are not yet built (targets in {'reduction', 'hierarchy'}, or None for all)")
         .def("get", [](const Graph& self, int idx) {
             check_node_id(idx, self.size(), "Node");
             return row_to_dict(self.edges()[idx]);

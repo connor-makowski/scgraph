@@ -109,8 +109,8 @@
 //   ROUTES TO THE BOUNDARY). The rows of its reduced nodes are then empty. So step 1 of HOW A
 //   RUN GOES has no row to read at a reduced end. The query adds the chain of the reduced end
 //   in place of its row:
-//   - Every reduced node of the chain becomes an added node, also a node in the middle of the
-//     chain.
+//   - Every reduced node of the chain becomes an added node, including a node in the middle
+//     of the chain.
 //   - For a reduced origin, the query adds every edge of the network that leaves a reduced
 //     node of the chain.
 //   - For a reduced destination, the query adds every edge of the network that enters a
@@ -150,7 +150,7 @@
 //   (searches_in_chain.hpp) runs find_pareto_paths from u to v, with the metrics of the query.
 //   This search reads the edges of the chain of the nearest hidden node of the edge. The route
 //   with the smallest difference to the edge gives the hidden nodes. A query expands each edge
-//   once, also when several paths take it.
+//   once, even when several paths take it.
 //   Example: a chain of the reduced nodes 5 and 6 joins the kept nodes 0 and 1.
 //     edge     hours  kg
 //     0 -> 5   1      4
@@ -166,9 +166,9 @@
 //   Why it is right. Take a returned path, and a contracted edge e from u to v on this path.
 //   The edge e stands for one route R of the chain. In each metric of the reduction, R has
 //   the weight of e. Both sums add the same weights from u, in the same order. A plain sum is
-//   a metric that create_metric makes as a weighted sum of other metrics (ARCHITECTURE.md,
-//   section 4). In a metric of the query that is a plain sum, the two can differ by rounding
-//   in their last digits.
+//   a metric that create_metric makes as a weighted sum of other metrics with coefficients of
+//   0 or more (ARCHITECTURE.md, section 4). In a metric of the query that is a plain sum, the
+//   two can differ by rounding in their last digits.
 //   - Suppose that another route of the chain dominates R in the metrics of the query.
 //     "Dominates" has the meaning of the glossary of ARCHITECTURE.md, section 4.
 //   - The reduction keeps every route from u to v that no other route dominates. So it keeps
@@ -187,9 +187,9 @@
 //     the reduction. So for each path of the network, the query has a path that is not above
 //     it in any metric. Each path of the query is a path of the network with the same totals,
 //     up to the rounding of the sums. So both have the same Pareto paths.
-//   - A metric of the query is a metric of the reduction, or a weighted sum of them with
-//     coefficients of 0 or more (GeoGraph, "plain sum"). A route that is not above another
-//     one in every metric of the reduction is not above it in such a sum either.
+//   - A metric of the query is a metric of the reduction, or a plain sum of them. A route that
+//     is not above another one in every metric of the reduction is not above it in a plain sum
+//     either.
 //   - Two edges between the same two nodes are two labels of the search, and the edge id of a
 //     label keeps them apart. So a path has the totals of the edges of the reduction that it
 //     takes.

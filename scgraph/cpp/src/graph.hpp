@@ -19,9 +19,9 @@
 void reset_node_scans();
 std::optional<size_t> get_last_node_scans();
 
-// Optional callback for CH/TNR contraction ordering. `handle` and `equals` allow a binding
-// layer (such as nanobind) to trace Python callables during cyclic GC and compare them with
-// Python equality without coupling graph.hpp to Python headers.
+// Optional callback for CH and TNR contraction ordering. A binding layer uses `handle`
+// to trace Python callables during cyclic garbage collection. It uses `equals` to
+// compare them with Python equality without including Python headers in graph.hpp.
 struct HeuristicCallback {
     std::function<double(CHGraph*, int)> call = nullptr;
     void* handle = nullptr;
@@ -121,7 +121,7 @@ public:
     // Override reset_cache to clear all built caches in memory while keeping saved settings.
     void reset_cache() override;
     // Clear selected built caches in memory while keeping saved settings.
-    // Clearing `reduction` cascades to `hierarchy` and `shortest_path_trees`.
+    // Clearing `reduction` also clears `hierarchy` and `shortest_path_trees`.
     void reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool reset_shortest_path_trees);
 
     // Tree algorithms
@@ -153,7 +153,7 @@ public:
     // Cached shortest path
     GraphResult cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
 
-    // Build declared derived structures that are missing or stale.
+    // Build configured derived structures that are not yet built.
     void prepare(bool prepare_reduction = true, bool prepare_hierarchy = true);
 
     // Contraction Hierarchies

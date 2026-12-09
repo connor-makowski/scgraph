@@ -94,9 +94,9 @@ const GraphReduction& GraphReducer::get_or_build_reduction_with_routes_to_the_bo
         return *reduction_;
     }
     if (!reduction_with_routes_to_the_boundary_) {
-        // The second reduction removes the beaten edges with the limit of the first one. A user
-        // algorithm that reads search_graph on the graph of a second level then reads the edges
-        // that the searches read.
+        // The reduction with routes to the boundary removes beaten edges with the same limit as
+        // the first one. A user algorithm that reads search_graph on the graph of a second level
+        // then reads the edges that the searches read.
         const CsrGraph& rows = this->graph();
         reduction_with_routes_to_the_boundary_ = build_graph_reduction(
             GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}},

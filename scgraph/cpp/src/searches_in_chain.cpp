@@ -207,11 +207,10 @@ std::vector<RouteToTheBoundary> find_routes_to_the_boundary(
 
     // This is one Dijkstra search from the node, inside its chain. It keeps for each reduced node
     // and each kept node its distance, and the index of the reduced node before it in the search.
-    // This index is -1 when the node itself is before it.
     // By index: the distance between the node and each reduced node.
     std::vector<double> distances(reduced_node_ids.size(), infinity);
-    // By index: the index of the reduced node before each reduced node in the search, -1 when the
-    // node itself is before it.
+    // By index: the index of the reduced node before each reduced node in the search, -1 when
+    // unreached (or for the starting node itself), and `node_index` for a neighbor of the start.
     std::vector<int32_t> previous_indexes(reduced_node_ids.size(), -1);
     // By kept_index: the distance between the node and each kept node.
     std::vector<double> kept_distances(kept_node_ids.size(), infinity);

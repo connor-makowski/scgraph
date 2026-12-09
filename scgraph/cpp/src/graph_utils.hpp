@@ -115,7 +115,7 @@ public:
     // The edges by origin, pending edits packed
     const CsrGraph& edges() const { return graph(); }
     // get_inverse_graph returns the edges by destination, with every edge reversed. The graph
-    // builds them at the first call and keeps them until an edit or reset_cache().
+    // builds them at the first call and keeps them until an edit or Graph::reset_cache().
     const CsrGraph& get_inverse_graph();
     const std::unordered_map<int, TreeData>& get_cache() const { return cache; }
     void set_cache(std::unordered_map<int, TreeData> new_cache) { cache = std::move(new_cache); }

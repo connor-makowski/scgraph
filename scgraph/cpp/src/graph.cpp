@@ -1572,8 +1572,8 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
             if (reduction_ && !reduction_->has_routes_to_the_boundary() && is_reduced[orig]) {
                 // The reduction has no routes to the boundary for this origin. Its tree starts at
                 // the boundary nodes of its chain, with the weights of its routes. The cache keeps
-                // this tree, so a later query from the same origin does not search the chain
-                // again. The start distance of the query is added to the length of each route.
+                // this tree, so a later query from the same origin avoids rebuilding the tree.
+                // The start distance of the query is added to the length of each route.
                 if (cache[orig].predecessors.empty()) {
                     std::unordered_map<int, double> tree_origin;
                     for (const RouteToTheBoundary& route :
