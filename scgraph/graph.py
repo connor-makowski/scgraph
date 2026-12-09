@@ -139,10 +139,11 @@ from scgraph.graph_utils import (
     _last_search_in_thread,
     GraphUtils,
     GraphModifiers,
+    check_hierarchy_options,
     normalize_node_input,
     read_target_names,
 )
-from scgraph.contraction_hierarchies import CHGraph, check_hierarchy_options
+from scgraph.contraction_hierarchies import CHGraph
 from scgraph.transit_node_routing import TNRGraph
 from bmsspy import Bmssp
 from scgraph.graph_reducer import GraphReducer, algorithm
@@ -1602,7 +1603,7 @@ class GraphAlgorithms:
                 instead="It has no effect. Pass `settled_limit` and "
                 "`heuristic_fn`.",
             )
-        check_hierarchy_options(
+        settled_limit, _ = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
             lazy=lazy,
@@ -1684,12 +1685,14 @@ class GraphAlgorithms:
                 instead="It has no effect. Pass `settled_limit` and "
                 "`heuristic_fn`.",
             )
-        check_hierarchy_options(
+        settled_limit, normalized_transit = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
             num_transit_nodes=num_transit_nodes,
             lazy=lazy,
         )
+        assert normalized_transit is not None
+        num_transit_nodes = normalized_transit
         new_settings = TNRSettings(
             num_transit_nodes=num_transit_nodes,
             settled_limit=settled_limit,

@@ -9,7 +9,8 @@ removes nodes and edges (`add_node`, `add_edge`, `remove_node`, `remove_edge`).
 distances. `check_node_id`, `check_number` and
 `check_node_input` check a node id, a number and an origin or a destination.
 `read_reduction_settings` checks the arguments of `create_reduction()` for both
-builds. `ReductionSettings`, `CHSettings`, and `TNRSettings`
+builds. `check_hierarchy_options` checks the options of CH and TNR hierarchies
+for both builds. `ReductionSettings`, `CHSettings`, and `TNRSettings`
 hold saved reduction and hierarchy settings. `check_loader_arguments` checks the
 arguments of a loader that the reduction reads. `read_target_names` checks the
 `targets` argument of `prepare()` and `reset_cache()`.
@@ -92,6 +93,65 @@ class TNRSettings:
     num_transit_nodes: int = 100
     settled_limit: int = 50
     heuristic_fn: Callable | None = None
+
+
+MAX_INT32 = 2**31 - 1
+_UNSET = object()
+
+
+def _read_hierarchy_count(value: object, name: str) -> int:
+    # Accept any integer implementing `__index__` (such as numpy integers),
+    # refuse bool, and enforce the 32-bit signed upper bound in both builds.
+    if isinstance(value, bool):
+        raise TypeError(f"{name} must be an integer, not {value!r}.")
+    try:
+        count = operator.index(value)
+    except TypeError:
+        raise TypeError(f"{name} must be an integer, not {value!r}.") from None
+    if count < 0 or count > MAX_INT32:
+        raise ValueError(
+            f"{name} must be between 0 and {MAX_INT32}, not {count}."
+        )
+    return count
+
+
+def check_hierarchy_options(
+    settled_limit: object = 50,
+    heuristic_fn: object = None,
+    lazy: object = False,
+    num_transit_nodes: object = _UNSET,
+) -> tuple[int, int | None]:
+    """Check CH and TNR hierarchy options for both builds and return counts.
+
+    Args:
+        settled_limit: Maximum settled nodes per witness search, between 0 and
+            2,147,483,647.
+        heuristic_fn: Optional callable returning a node's contraction
+            importance.
+        lazy: Whether building the hierarchy is deferred until first use.
+        num_transit_nodes: Optional number of transit nodes for TNR, between 0
+            and 2,147,483,647.
+
+    Returns:
+        `(settled_limit, num_transit_nodes)` as Python `int` values.
+        `num_transit_nodes` is `None` when not passed.
+
+    Raises:
+        TypeError: An option has the wrong type.
+        ValueError: `settled_limit` or `num_transit_nodes` is below 0 or above
+            2,147,483,647.
+    """
+    limit = _read_hierarchy_count(settled_limit, "settled_limit")
+    transit = (
+        None
+        if num_transit_nodes is _UNSET
+        else _read_hierarchy_count(num_transit_nodes, "num_transit_nodes")
+    )
+    if heuristic_fn is not None and not callable(heuristic_fn):
+        raise TypeError("heuristic_fn must be callable or None.")
+    if not isinstance(lazy, bool):
+        raise TypeError(f"lazy must be a bool, not {lazy!r}.")
+    return limit, transit
 
 
 # SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON is the warning of the pure-Python build

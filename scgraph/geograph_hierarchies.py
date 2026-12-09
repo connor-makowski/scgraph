@@ -14,8 +14,11 @@ each hierarchy with the same parameters.
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from scgraph.contraction_hierarchies import check_hierarchy_options
-from scgraph.graph_utils import CHSettings, TNRSettings
+from scgraph.graph_utils import (
+    CHSettings,
+    TNRSettings,
+    check_hierarchy_options,
+)
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph import CHGraph, Graph, TNRGraph
@@ -67,7 +70,7 @@ class GeoGraphHierarchies:
         - `TypeError`: `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
         - `ValueError`: `metric` is unknown, `settled_limit` is below 0, or the metric has a negative or NaN weight (when `lazy=False`)
         """
-        check_hierarchy_options(
+        settled_limit, _ = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
             lazy=lazy,
@@ -164,12 +167,14 @@ class GeoGraphHierarchies:
         - `TypeError`: `num_transit_nodes`, `settled_limit`, `heuristic_fn`, or `lazy` has a wrong type
         - `ValueError`: `metric` is unknown, `num_transit_nodes` or `settled_limit` is below 0, or the metric has a negative or NaN weight (when `lazy=False`)
         """
-        check_hierarchy_options(
+        settled_limit, normalized_transit = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
             num_transit_nodes=num_transit_nodes,
             lazy=lazy,
         )
+        assert normalized_transit is not None
+        num_transit_nodes = normalized_transit
         metric_name = self.default_metric if metric is None else metric
         metric_record = self._read_metric(metric_name, compute_weights=False)
         settings = TNRSettings(

@@ -622,3 +622,59 @@ def test_add_edge_refuses_a_nan_distance(graph_class):
 
     with pytest.raises(ValueError):
         graph.add_edge(0, 2, float("nan"))
+
+
+def test_ch_hierarchy_refuses_settled_limit_above_int32_max(ch_class):
+    with pytest.raises(ValueError, match="settled_limit"):
+        ch_class(_GRAPH, settled_limit=10**30)
+
+
+def test_tnr_hierarchy_refuses_num_transit_nodes_above_int32_max(tnr_class):
+    with pytest.raises(ValueError, match="num_transit_nodes"):
+        tnr_class(_GRAPH, num_transit_nodes=10**30)
+
+
+def test_hierarchy_options_accept_index_integers(ch_class, tnr_class):
+    ch = ch_class(_GRAPH, settled_limit=_NodeId(10))
+    tnr = tnr_class(_GRAPH, settled_limit=_NodeId(10), num_transit_nodes=_NodeId(2))
+
+    assert ch.get_shortest_path(0, 2)["length"] == 2.0
+    assert tnr.get_shortest_path(0, 2)["length"] == 2.0
+
+
+@pytest.mark.parametrize(
+    "method, kwargs, error_type, match",
+    [
+        (
+            "create_contraction_hierarchy",
+            {"settled_limit": None},
+            TypeError,
+            "settled_limit",
+        ),
+        (
+            "create_tnr_hierarchy",
+            {"num_transit_nodes": None},
+            TypeError,
+            "num_transit_nodes",
+        ),
+        (
+            "create_contraction_hierarchy",
+            {"lazy": 1},
+            TypeError,
+            "lazy",
+        ),
+        (
+            "create_tnr_hierarchy",
+            {"lazy": "yes"},
+            TypeError,
+            "lazy",
+        ),
+    ],
+)
+def test_graph_hierarchy_methods_refuse_wrong_option_types(
+    graph_class, method, kwargs, error_type, match
+):
+    graph = graph_class(_GRAPH)
+
+    with pytest.raises(error_type, match=match):
+        getattr(graph, method)(**kwargs)

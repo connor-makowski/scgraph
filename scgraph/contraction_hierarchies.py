@@ -117,40 +117,11 @@ from heapq import heappush, heappop, heapify
 from collections.abc import Callable
 from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import (
+    check_hierarchy_options,
     check_node_id,
     check_node_input,
     check_number,
 )
-
-
-def check_hierarchy_options(
-    *,
-    settled_limit: int = 50,
-    heuristic_fn: Callable | None = None,
-    num_transit_nodes: int | None = None,
-    lazy: bool = False,
-) -> None:
-    """Validate CH and TNR hierarchy options upfront in both builds.
-
-    Raises:
-        TypeError: An option has the wrong type.
-        ValueError: `settled_limit` or `num_transit_nodes` is negative.
-    """
-    if isinstance(settled_limit, bool) or not isinstance(settled_limit, int):
-        raise TypeError("settled_limit must be an integer.")
-    if settled_limit < 0:
-        raise ValueError("settled_limit must be 0 or more.")
-    if num_transit_nodes is not None:
-        if isinstance(num_transit_nodes, bool) or not isinstance(
-            num_transit_nodes, int
-        ):
-            raise TypeError("num_transit_nodes must be an integer.")
-        if num_transit_nodes < 0:
-            raise ValueError("num_transit_nodes must be 0 or more.")
-    if heuristic_fn is not None and not callable(heuristic_fn):
-        raise TypeError("heuristic_fn must be callable or None.")
-    if not isinstance(lazy, bool):
-        raise TypeError("lazy must be a bool.")
 
 
 def _check_hierarchy_weight(
@@ -996,7 +967,7 @@ class CHGraph(
         - `ValueError`: A weight is negative or NaN, `settled_limit` is below 0, or a destination id is not a node. From a saved state, `ranks`, `forward_graph`, `backward_graph` or `original_graph` does not have `nodes_count` entries
         - `TypeError`: An option, a destination id, or a weight has a wrong type. From a saved state, `forward_graph` or `backward_graph` is not a list
         """
-        check_hierarchy_options(
+        settled_limit, _ = check_hierarchy_options(
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
         )

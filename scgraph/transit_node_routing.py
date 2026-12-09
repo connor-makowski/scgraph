@@ -68,7 +68,8 @@ candidate 8 + 0 + 0 is the shortest length.
 import json
 from heapq import heappush, heappop, heapify
 from collections.abc import Callable
-from scgraph.contraction_hierarchies import CHGraph, check_hierarchy_options
+from scgraph.contraction_hierarchies import CHGraph
+from scgraph.graph_utils import check_hierarchy_options
 from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import check_node_input, normalize_node_input
 
@@ -524,11 +525,12 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
                     " have nodes_count entries."
                 )
         else:
-            check_hierarchy_options(
+            settled_limit, num_transit_nodes = check_hierarchy_options(
                 settled_limit=settled_limit,
                 heuristic_fn=heuristic_fn,
                 num_transit_nodes=num_transit_nodes,
             )
+            assert num_transit_nodes is not None
             # Preprocess from original graph
             super().__init__(
                 settled_limit=settled_limit,
