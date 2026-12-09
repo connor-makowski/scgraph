@@ -137,3 +137,11 @@ def test_off_graph_nodes(output_coordinate_path, as_point):
     assert output["coordinate_path"] == [
         as_point(point) for point in _EXPECTED_OFF_GRAPH["coordinate_path"]
     ]
+
+
+def test_gridgraph_blocks_cell_from_negative_coordinate():
+    grid = GridGraph(
+        x_size=3, y_size=3, blocks=[(-1, 0)], add_exterior_walls=False
+    )
+
+    assert grid.graph[2] == {}

@@ -1273,13 +1273,14 @@ def test_geograph_prepare_refuses_invalid_targets(bad_targets, error_type):
         geograph.prepare(bad_targets)
 
 
-def _build_loaded_geograph_with_elevations(
-    tmp_path, monkeypatch, source, filename, *, reduction_rule=None
+def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
+    tmp_path, monkeypatch, caplog
 ):
     write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
+    source = _build_geograph()
     source.create_metric("file_metric", weight_per_km=3.0)
     source.create_elevation_metrics(cache_dir=tmp_path)
-    file_path = tmp_path / filename
+    file_path = tmp_path / "full.scgraph"
     source.save_as_scgraph(file_path)
     shutil.rmtree(tmp_path / "elevation")
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
@@ -1287,8 +1288,6 @@ def _build_loaded_geograph_with_elevations(
     metric_calls = []
     ch_counter = _CountingHeuristic()
     loaded = GeoGraph.load_from_scgraph(str(file_path))
-    if reduction_rule is not None:
-        loaded.create_reduction(reduction_rule=reduction_rule, lazy=True)
     loaded.create_metric(
         "created_metric",
         edge_weight_fn=lambda e: (metric_calls.append(1), e["length"] * 2.0)[1],
@@ -1296,15 +1295,6 @@ def _build_loaded_geograph_with_elevations(
     )
     loaded.create_contraction_hierarchy(
         metric="created_metric", heuristic_fn=ch_counter.score
-    )
-    return loaded, metric_calls, ch_counter
-
-
-def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
-    tmp_path, monkeypatch, caplog
-):
-    loaded, metric_calls, ch_counter = _build_loaded_geograph_with_elevations(
-        tmp_path, monkeypatch, _build_geograph(), "full.scgraph"
     )
     loaded.prepare()
     calls_before = (len(metric_calls), len(ch_counter.calls))
@@ -1497,16 +1487,29 @@ def test_geograph_reset_cache_reduction_cascades_but_keeps_metrics_and_snap_inde
 def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data(
     tmp_path, monkeypatch, caplog
 ):
+    write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
     source = GeoGraph(
         graph=_copy_graph(_PRISM_GRAPH),
         nodes=[list(point) for point in _PRISM_NODES],
     )
-    loaded, metric_calls, ch_counter = _build_loaded_geograph_with_elevations(
-        tmp_path,
-        monkeypatch,
-        source,
-        "selective_metrics.scgraph",
-        reduction_rule="pass_through",
+    source.create_metric("file_metric", weight_per_km=3.0)
+    source.create_elevation_metrics(cache_dir=tmp_path)
+    file_path = tmp_path / "selective_metrics.scgraph"
+    source.save_as_scgraph(file_path)
+    shutil.rmtree(tmp_path / "elevation")
+    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+
+    metric_calls = []
+    ch_counter = _CountingHeuristic()
+    loaded = GeoGraph.load_from_scgraph(str(file_path))
+    loaded.create_reduction(reduction_rule="pass_through", lazy=True)
+    loaded.create_metric(
+        "created_metric",
+        edge_weight_fn=lambda e: (metric_calls.append(1), e["length"] * 2.0)[1],
+        off_graph_weight_per_km=2.0,
+    )
+    loaded.create_contraction_hierarchy(
+        metric="created_metric", heuristic_fn=ch_counter.score
     )
     loaded.prepare()
     loaded.get_shortest_path(

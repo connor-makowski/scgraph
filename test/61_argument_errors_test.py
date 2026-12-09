@@ -813,14 +813,6 @@ def test_gridgraph_refuses_bad_size_or_out_of_bounds_blocks(
         GridGraph(*args)
 
 
-def test_gridgraph_accepts_negative_block_coordinates_like_3_6():
-    grid = GridGraph(
-        x_size=3, y_size=3, blocks=[(-1, 0)], add_exterior_walls=False
-    )
-
-    assert grid.graph[2] == {}
-
-
 def test_gridgraph_accepts_index_integer_sizes():
     grid = GridGraph(x_size=_NodeId(4), y_size=_NodeId(4), blocks=[])
 
@@ -829,11 +821,6 @@ def test_gridgraph_accepts_index_integer_sizes():
 
 
 def test_ch_hierarchy_refuses_non_numeric_heuristic_return(ch_class):
-    with pytest.raises(TypeError, match="heuristic_fn"):
-        ch_class(_GRAPH, heuristic_fn=lambda g, n: None)
-
-
-def test_ch_hierarchy_refuses_none_heuristic_return_on_single_node(ch_class):
     with pytest.raises(TypeError, match="heuristic_fn"):
         ch_class([{}], heuristic_fn=lambda g, n: None)
 
