@@ -1345,6 +1345,8 @@ def test_the_same_options_written_another_way_find_the_same_build(
         pytest.param(
             {"elevation": "yes"}, "true or false", id="elevation not a boolean"
         ),
+        # The message lists the four travelers
+        pytest.param({"traveler": "horse"}, "walker", id="unknown traveler"),
     ],
 )
 def test_a_wrong_option_is_refused_before_any_download(
@@ -1491,6 +1493,9 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
         "classes": None,
         "load_turn_restrictions": True,
         "elevation": False,
+        "traveler": "car",
+        "vehicle_height_meters": None,
+        "vehicle_weight_tonnes": None,
     }
     # `osm_region_multimodal` has one option
     assert rows["osm_region_multimodal"]["option_defaults"] == {

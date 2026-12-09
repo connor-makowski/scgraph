@@ -13,6 +13,20 @@ from scgraph.helpers import osm
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.helpers.hilbert import get_hilbert_order
 from scgraph.helpers.osm import (
+    CYCLEWAYS,
+    FOOTWAYS,
+    LOCAL_STREETS,
+    MAIN_RAILWAY_LINES,
+    MAIN_ROADS,
+    MOTORWAYS,
+    RAILWAY_LINES,
+    REGIONAL_ROADS,
+    ROADS_BETWEEN_TOWNS,
+    STREETS_FOR_BIKES,
+    STREETS_FOR_CARS,
+    STREETS_FOR_TRUCKS,
+    STREETS_FOR_WALKERS,
+    FERRIES,
     TurnRestriction,
     read_turn_restrictions,
     select_main_roads,
@@ -328,6 +342,33 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
     }
 
 
+# A lazy load checks the names of `classes` at the call, and reads no file. A load
+# of `FERRIES` alone is refused, so the last case joins it to roads.
+@pytest.mark.parametrize(
+    "named_list",
+    [
+        MOTORWAYS,
+        MAIN_ROADS,
+        REGIONAL_ROADS,
+        LOCAL_STREETS,
+        CYCLEWAYS,
+        FOOTWAYS,
+        MAIN_RAILWAY_LINES,
+        RAILWAY_LINES,
+        ROADS_BETWEEN_TOWNS,
+        STREETS_FOR_CARS,
+        STREETS_FOR_TRUCKS,
+        STREETS_FOR_BIKES,
+        STREETS_FOR_WALKERS,
+        MAIN_ROADS + FERRIES,
+    ],
+)
+def test_each_named_list_of_classes_is_accepted_as_classes(
+    osm_file, named_list
+):
+    GeoGraph.load_from_osm(osm_file, classes=named_list, lazy=True)
+
+
 # An iterator can be read once only.
 @pytest.mark.parametrize("classes", [["rail_main"], iter(["rail_main"])])
 def test_classes_of_railway_lines_keep_these_lines_in_both_directions(
@@ -427,6 +468,185 @@ def test_the_edge_of_a_ferry_is_as_long_as_its_drawing_between_two_road_nodes(
     assert ferry_km == {(2, 5): from_2_to_5, (5, 2): from_2_to_5}
 
 
+def _edges_of_streets(tmp_path, street_tags, **load_arguments):
+    """Load a row of streets on the equator, and return the edges as pairs of OSM
+    ids. Street 1 goes from node 1 to node 2, street 2 from node 2 to node 3, and
+    so on. `street_tags` gives the tags of each street."""
+    street_file = tmp_path / "streets.osm"
+    _write_osm(
+        street_file,
+        {node: (0.0, 0.01 * node) for node in range(1, len(street_tags) + 2)},
+        [
+            (street, [street, street + 1], tags)
+            for street, tags in enumerate(street_tags, start=1)
+        ],
+    )
+    network = GeoGraph.load_from_osm(
+        street_file, min_component_nodes=0, **load_arguments
+    )
+    osm_id = list(network.external_node_ids)
+    return {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]])
+        for edge in network.get_edges()
+    }
+
+
+def test_a_walker_goes_both_ways_on_a_one_way_street(tmp_path):
+    one_way_street = {"highway": "primary", "oneway": "yes"}
+    edges = _edges_of_streets(tmp_path, [one_way_street], traveler="walker")
+    assert edges == {(1, 2), (2, 1)}
+
+
+def test_a_bike_goes_both_ways_where_a_one_way_street_is_open_to_bikes(
+    tmp_path,
+):
+    one_way_street_open_to_bikes = {
+        "highway": "primary",
+        "oneway": "yes",
+        "oneway:bicycle": "no",
+    }
+    edges = _edges_of_streets(
+        tmp_path, [one_way_street_open_to_bikes], traveler="bike"
+    )
+    assert edges == {(1, 2), (2, 1)}
+
+
+# Each traveler has an access key of its own. Street 2 is open to every
+# traveler, so that the load keeps a way.
+@pytest.mark.parametrize(
+    "traveler, closing_tag",
+    [
+        ("car", {"motorcar": "no"}),
+        ("truck", {"hgv": "no"}),
+        ("bike", {"bicycle": "no"}),
+        ("walker", {"foot": "no"}),
+    ],
+)
+def test_a_way_closed_to_the_traveler_is_left_out(
+    tmp_path, traveler, closing_tag
+):
+    closed_street = {"highway": "primary", **closing_tag}
+    open_street = {"highway": "primary"}
+    edges = _edges_of_streets(
+        tmp_path, [closed_street, open_street], traveler=traveler
+    )
+    assert edges == {(2, 3), (3, 2)}
+
+
+def test_the_most_exact_access_key_decides(tmp_path):
+    # `foot` is more exact than `access`: the street is open to a walker
+    private_street_open_to_walkers = {
+        "highway": "residential",
+        "access": "private",
+        "foot": "yes",
+    }
+    edges = _edges_of_streets(
+        tmp_path, [private_street_open_to_walkers], traveler="walker"
+    )
+    assert edges == {(1, 2), (2, 1)}
+
+
+def test_a_bike_takes_a_footway_only_where_a_tag_opens_it(tmp_path):
+    footway_open_to_bikes = {"highway": "footway", "bicycle": "yes"}
+    footway = {"highway": "footway"}
+    edges = _edges_of_streets(
+        tmp_path, [footway_open_to_bikes, footway], traveler="bike"
+    )
+    assert edges == {(1, 2), (2, 1)}
+
+
+def test_a_walker_without_classes_keeps_a_footway(tmp_path):
+    # A car takes no footway: its default classes leave it out
+    edges = _edges_of_streets(
+        tmp_path, [{"highway": "footway"}], traveler="walker"
+    )
+    assert edges == {(1, 2), (2, 1)}
+
+
+# 3.8 m is lower than 4.2 m. 13 feet and 9 inches are 13 * 0.3048 + 9 * 0.0254 =
+# 4.19 m. The file writes the inch mark `"` as `&quot;`.
+@pytest.mark.parametrize("max_height", ["3.8", "3.8 m", "13'9&quot;"])
+def test_a_way_lower_than_the_vehicle_is_left_out(tmp_path, max_height):
+    low_bridge = {"highway": "primary", "maxheight": max_height}
+    open_street = {"highway": "primary"}
+    edges = _edges_of_streets(
+        tmp_path, [low_bridge, open_street], vehicle_height_meters=4.2
+    )
+    assert edges == {(2, 3), (3, 2)}
+
+
+# 13 feet and 9 inches are 4.19 m: higher than 4 m. `default` is not a height.
+@pytest.mark.parametrize("max_height", ["13'9&quot;", "default"])
+def test_a_way_higher_than_the_vehicle_is_kept(tmp_path, max_height):
+    bridge = {"highway": "primary", "maxheight": max_height}
+    edges = _edges_of_streets(tmp_path, [bridge], vehicle_height_meters=4.0)
+    assert edges == {(1, 2), (2, 1)}
+
+
+# Each limit is lower than 19 t: 20 short tons are 20 * 0.90718474 = 18.1 t, and
+# 41,000 pounds are 41000 * 0.00045359237 = 18.6 t. `maxweight:hgv` holds for a
+# truck.
+@pytest.mark.parametrize(
+    "weight_tag",
+    [
+        {"maxweight": "18"},
+        {"maxweight": "18 t"},
+        {"maxweight": "20 st"},
+        {"maxweight": "41000 lbs"},
+        {"maxweight:hgv": "18"},
+    ],
+)
+def test_a_way_too_weak_for_the_truck_is_left_out(tmp_path, weight_tag):
+    weak_bridge = {"highway": "primary", **weight_tag}
+    open_street = {"highway": "primary"}
+    edges = _edges_of_streets(
+        tmp_path,
+        [weak_bridge, open_street],
+        traveler="truck",
+        vehicle_weight_tonnes=19,
+    )
+    assert edges == {(2, 3), (3, 2)}
+
+
+def test_a_ferry_closed_to_motor_vehicles_carries_a_walker(tmp_path):
+    # A road on each bank, from node 1 to node 2 and from node 3 to node 4, and
+    # a ferry for walkers between nodes 2 and 3
+    crossing_file = tmp_path / "ferry_for_walkers.osm"
+    _write_osm(
+        crossing_file,
+        {1: (0.0, 0.0), 2: (0.0, 0.01), 3: (0.0, 0.03), 4: (0.0, 0.04)},
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (
+                2,
+                [2, 3],
+                {"route": "ferry", "motor_vehicle": "no", "foot": "yes"},
+            ),
+            (3, [3, 4], {"highway": "primary"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(crossing_file, traveler="walker")
+
+    osm_id = list(network.external_node_ids)
+    assert {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]])
+        for edge in network.get_edges(edge_class="ferry")
+    } == {(2, 3), (3, 2)}
+
+
+def test_an_unknown_traveler_is_refused_at_the_call(osm_file):
+    with pytest.raises(ValueError, match="walker"):
+        GeoGraph.load_from_osm(osm_file, traveler="horse", lazy=True)
+
+
+def test_a_height_given_for_a_walker_warns_that_it_has_no_effect(osm_file):
+    with pytest.warns(UserWarning, match="no effect"):
+        GeoGraph.load_from_osm(
+            osm_file, traveler="walker", vehicle_height_meters=4, lazy=True
+        )
+
+
 # `residental` is a typing mistake for `residential`, and `suez` is a class of the
 # sea lanes of Eurostat: no way of OpenStreetMap has it. A ferry joins two road
 # nodes, so a load of ferries alone keeps no way. The load knows the tag keys of
@@ -435,7 +655,7 @@ def test_the_edge_of_a_ferry_is_as_long_as_its_drawing_between_two_road_nodes(
     "arguments, message",
     [
         ({"classes": ["primary", "rail_main"]}, "build_geograph"),
-        ({"classes": ["ferry"]}, "vehicle ferries"),
+        ({"classes": ["ferry"]}, "are ferries"),
         ({"classes": ["primary", "residental"]}, "did you mean 'residential'"),
         (
             {"classes": ["primary", "residental"], "lazy": True},

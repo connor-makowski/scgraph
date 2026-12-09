@@ -267,17 +267,19 @@ The [OSMnx notebook](https://colab.research.google.com/github/connor-makowski/sc
 `load_from_osm` builds a geograph from an OpenStreetMap file, for example an extract. It needs an optional dependency: `pip install scgraph[osm]`. An OpenStreetMap **way** is a line of a road, of a railway or of another feature.
 
 ```py
-# Main roads (motorway to primary, with their links) and vehicle ferries; one-way streets are respected
+# Main roads (motorway to primary, with their links) and ferries, for a car; one-way streets are respected
 michigan_roads = GeoGraph.load_from_osm("michigan-latest.osm.pbf")
 # Minutes: 80 km/h on a road, and 110 km/h on a road of the class motorway
 michigan_roads.create_metric("minutes", weight_per_km={"road": 60 / 80}, off_graph_weight_per_km=60 / 30, class_weight_per_km={"motorway": 60 / 110})
 
 # Other classes: the motorways only, with their links
-michigan_motorways = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=["motorway", "motorway_link"])
+from scgraph.helpers.osm import MOTORWAYS, RAILWAY_LINES
+
+michigan_motorways = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=MOTORWAYS)
+# The streets and the cycleways that a bicycle uses, with the rules of a bike
+michigan_by_bike = GeoGraph.load_from_osm("michigan-latest.osm.pbf", traveler="bike")
 # The railway lines, without yards, sidings and spurs, in both directions
-michigan_rail = GeoGraph.load_from_osm(
-    "michigan-latest.osm.pbf", classes=["rail_highspeed", "rail_main", "rail_branch", "rail_other"]
-)
+michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWAY_LINES)
 
 # Ways that `classes` cannot name: select(tags) gives the direction of a way (1 or -1:
 # one way, 0: both directions) or None to exclude it; only ways with one of the tag keys
@@ -291,7 +293,54 @@ michigan_waterways = GeoGraph.load_from_osm(
 
 `load_from_osm` reads the file at each call. `build_geograph("osm_extract_ways", options=...)` downloads the extract, builds the same network once and keeps it in the cache: the notebook [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb) shows it.
 
-`classes` names the classes of the ways to keep: the docstring of `load_from_osm` gives them. A name that is not a class raises a `ValueError` before the file is read, with the closest name. A `select` that returns directions alone, as the example of the waterways above, gives a geograph without classes.
+`classes` names the classes of the ways to keep: the docstring of `load_from_osm` gives them. `scgraph.helpers.osm` holds named lists of these names. Each one is a tuple, and `+` joins two of them: `classes=LOCAL_STREETS + CYCLEWAYS`. To add one name, write `classes=[*STREETS_FOR_CARS, "service"]`: this load also keeps the service roads.
+
+| The ways | Named list | The classes that it holds |
+|---|---|---|
+| The motorways | `MOTORWAYS` | `motorway` and its link |
+| The roads between large towns: the default without the ferries | `MAIN_ROADS` | `motorway`, `trunk`, `primary` and their links |
+| The roads between towns and villages | `REGIONAL_ROADS` | `secondary`, `tertiary` and their links |
+| The streets of a town | `LOCAL_STREETS` | `unclassified`, `residential`, `living_street` |
+| The cycleways | `CYCLEWAYS` | `cycleway` |
+| The ways of walkers | `FOOTWAYS` | `footway`, `pedestrian`, `path`, `steps` |
+| The ferries and the shuttle trains | `FERRIES` | `ferry`, `shuttle_train` |
+| The high-speed lines and the main lines | `MAIN_RAILWAY_LINES` | `rail_highspeed`, `rail_main` |
+| Every railway line | `RAILWAY_LINES` | `MAIN_RAILWAY_LINES`, `rail_branch`, `rail_other` |
+
+| The traveler | `traveler` | Named list | The named lists that it joins |
+|---|---|---|---|
+| A truck or a car between two towns | `"car"` or `"truck"` | `ROADS_BETWEEN_TOWNS` | `MAIN_ROADS`, `REGIONAL_ROADS` |
+| A car or a van, to every address of a town | `"car"` | `STREETS_FOR_CARS` | `ROADS_BETWEEN_TOWNS`, `LOCAL_STREETS` |
+| A truck in a town, without the streets that give access to housing | `"truck"` | `STREETS_FOR_TRUCKS` | `ROADS_BETWEEN_TOWNS`, and `unclassified` |
+| A bicycle: no motorway and no trunk road. The default classes of a bike | `"bike"` | `STREETS_FOR_BIKES` | `primary` and its link, `REGIONAL_ROADS`, `LOCAL_STREETS`, `CYCLEWAYS`, `path`, `footway`, `pedestrian` |
+| A walker: no motorway and no trunk road. The default classes of a walker | `"walker"` | `STREETS_FOR_WALKERS` | `primary` and its link, `REGIONAL_ROADS`, `LOCAL_STREETS`, `FOOTWAYS`, `CYCLEWAYS` |
+
+None of the five named lists of the second table holds the ferries. For a region with islands, `classes=ROADS_BETWEEN_TOWNS + FERRIES` adds them. Without `classes`, the load keeps the default classes of the traveler and the ferries. For a car and a truck, the default classes are `MAIN_ROADS`.
+
+`classes` says which kinds of ways the network keeps. `traveler` says which of these ways are open, and in which directions. The load reads these tags for each traveler. The docstring of `scgraph/helpers/osm_access.py` gives the rules, with examples.
+
+| | `"car"` | `"truck"` | `"bike"` | `"walker"` |
+|---|---|---|---|---|
+| Access keys, from the most exact | `motorcar`, `motor_vehicle`, `vehicle`, `access` | `hgv`, `motor_vehicle`, `vehicle`, `access` | `bicycle`, `vehicle`, `access` | `foot`, `access` |
+| Ways closed without an access key | `cycleway`, `footway`, `pedestrian`, `path`, `steps` | as a car | `motorway` and its link, `footway`, `pedestrian`, `steps`, `shuttle_train` | `motorway` and its link, `cycleway`, `shuttle_train` |
+| Directions | `oneway`, motorways and roundabouts | as a car | as a car, except where `oneway:bicycle=no` | both ways on every way |
+| Limits | `maxheight`, `maxweight` | `maxheight`, `maxweight`, `maxweight:hgv` | none | none |
+| Turn restrictions | `restriction`, `restriction:motorcar` | `restriction`, `restriction:hgv` | `restriction`, `restriction:bicycle` | none |
+
+The first access key that a way has decides. A value such as `no` or `private` closes the way, and another value such as `destination` keeps it open. `vehicle_height_meters` and `vehicle_weight_tonnes` give the limits of a car or of a truck:
+
+```py
+from scgraph.helpers.osm import STREETS_FOR_TRUCKS
+
+by_truck = GeoGraph.load_from_osm(
+    "michigan-latest.osm.pbf", classes=STREETS_FOR_TRUCKS, traveler="truck",
+    vehicle_height_meters=4.0, vehicle_weight_tonnes=19,
+)
+```
+
+The load keeps the largest connected part of the network. So a join such as `LOCAL_STREETS + CYCLEWAYS`, without the larger roads that join the parts of a city, keeps a small part of the city. `min_component_nodes=0` keeps every part.
+
+A name that is not a class raises a `ValueError` before the file is read, with the closest name. A `select` that returns directions alone, as the example of the waterways above, gives a geograph without classes.
 
 A **weight per km** is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as `minutes` above.
 
@@ -303,9 +352,9 @@ A **turn restriction** of OpenStreetMap forbids a turn at a junction, such as `n
 
 ```py
 # Every street of a city, with nodes about 200 m apart
-STREETS = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
-           "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"]
-paris = GeoGraph.load_from_osm("ile-de-france-latest.osm.pbf", classes=STREETS, max_km_between_nodes=0.2)
+from scgraph.helpers.osm import STREETS_FOR_CARS
+
+paris = GeoGraph.load_from_osm("ile-de-france-latest.osm.pbf", classes=STREETS_FOR_CARS, max_km_between_nodes=0.2)
 # The same streets, where a route may make any turn
 paris_any_turn = GeoGraph.load_from_osm(..., load_turn_restrictions=False)
 ```
@@ -315,7 +364,7 @@ paris_any_turn = GeoGraph.load_from_osm(..., load_turn_restrictions=False)
 - The `path` of a result may hold any node of a junction. `geograph.external_node_ids[node_id]` gives the OpenStreetMap id of the junction for each of them.
 - A query point that snaps to a junction is connected to each node of the junction. So a route can end there from any street, and a route that starts there can take any street.
 - The row of `node_mode_table` has `"has_turn_restrictions": True` for a node mode that follows turn restrictions. `save_as_scgraph` and `save_as_graphjson` keep the turn restrictions. `save_as_geojson` writes the lines of the edges only, so a geograph loaded from a GeoJSON file follows none.
-- The turn restrictions are those of cars. The restrictions that hold for some hours only, or for another kind of vehicle, are not read. The docstring of `scgraph/helpers/osm.py` gives the rules.
+- The turn restrictions are those of the traveler: a car by default. A walker follows none. The restrictions that hold for some hours only are not read. The docstring of `scgraph/helpers/osm.py` gives the rules.
 - The pipelines `osm_extract_ways`, `osm_region_multimodal` and `osm_world_multimodal` follow the turn restrictions too, between the roads that they keep.
 - `add_coord_edge` joins two nodes, and not the other nodes of their junctions.
 - A route may turn back at any node, unless a restriction forbids it there: `no_u_turn`, or an `only_` restriction.
