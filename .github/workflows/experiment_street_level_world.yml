@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       # The server of the extracts refuses a runner when many jobs download together
-      max-parallel: 4
+      max-parallel: 6
       matrix:
         run: ${{ fromJSON(needs.plan.outputs.runs) }}
     env:
