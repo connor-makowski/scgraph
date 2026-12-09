@@ -91,6 +91,18 @@ protected:
     // find_hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
     mutable std::shared_ptr<GraphReduction> reduction_with_routes_to_the_boundary_;
 
+    // Compact kept-core CSR (only the K kept nodes of this level, numbered 0..K-1) for fast
+    // CH/TNR preprocessing and inline path expansion without rebuilding routes to the boundary.
+    mutable bool compact_core_built_ = false;
+    mutable std::vector<int32_t> kept_node_ids_;
+    mutable std::vector<int32_t> node_to_core_id_;
+    mutable CsrGraph compact_reduced_graph_;
+    mutable std::vector<int32_t> compact_core_orig_edge_ids_;
+    // Lazy per-core-edge hidden-node cache used when !reduction_->has_routes_to_the_boundary().
+    mutable std::vector<int32_t> core_hidden_start_;
+    mutable std::vector<int32_t> core_hidden_len_;
+    mutable std::vector<int> core_hidden_pool_;
+
     // change_count_ grows at each call of drop_reduction(). Every edit, reset_cache(),
     // reduce_with(), create_reduction() with new settings and remove_reduction() call
     // drop_reduction(), through reset_cache() or directly. So the edges and the reduction of the
@@ -209,7 +221,17 @@ public:
     bool is_same_chain(const NodeIdVariant& origin_id, const std::optional<NodeIdVariant>& destination_id = std::nullopt) const;
 
     // CH / TNR reduction helpers
+    void ensure_compact_core(std::span<const uint8_t> excluded_mask = {}) const;
+    void append_searched_core_hidden(int core_eid, int32_t orig_e, std::vector<int>& out) const;
+    static void append_searched_core_hidden_cb(const void* reducer, int core_eid, int32_t orig_e, std::vector<int>& out);
+    void validate_non_negative_weights() const;
+    const std::vector<int32_t>& get_kept_node_ids() const { return kept_node_ids_; }
+    const std::vector<int32_t>& get_node_to_core_id() const { return node_to_core_id_; }
+    const std::vector<int32_t>& get_compact_core_orig_edge_ids() const { return compact_core_orig_edge_ids_; }
+    void append_expanded_kept_path(const std::vector<int>& kept_path, std::vector<int>& out) const;
     std::function<double(CHGraph*, int)> wrap_heuristic(std::function<double(CHGraph*, int)> heuristic_fn = nullptr) const;
+    std::shared_ptr<CHGraph> create_compact_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
+    std::shared_ptr<TNRGraph> create_compact_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
     std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
     std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
 

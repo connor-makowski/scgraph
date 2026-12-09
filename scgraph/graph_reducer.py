@@ -494,6 +494,44 @@ class GraphReducer:
         self.is_reduced = None
         self.reduced_node_chain_ids = None
         self._second_level_graph = None
+        self._compact_core_built = False
+        self._kept_node_ids = []
+        self._node_to_core_id = []
+        self._compact_reduced_graph = []
+
+    def _ensure_compact_core(
+        self, excluded_mask: bytes | list[bool] | None = None
+    ) -> None:
+        """Build the compact kept-core graph (0..K-1) for CH/TNR on a reduced graph."""
+        if (
+            getattr(self, "_compact_core_built", False)
+            or self._reduction is None
+        ):
+            return
+        is_reduced = self._reduction.node_is_reduced
+        n = len(is_reduced)
+        kept_node_ids: list[int] = []
+        node_to_core_id = [-1] * n
+        for u in range(n):
+            if not is_reduced[u] and (
+                excluded_mask is None or not excluded_mask[u]
+            ):
+                node_to_core_id[u] = len(kept_node_ids)
+                kept_node_ids.append(u)
+        reduced_graph = self.reduced_graph
+        assert reduced_graph is not None
+        compact_graph: list[dict[int, int | float]] = []
+        for u in kept_node_ids:
+            row: dict[int, int | float] = {}
+            for v, w in reduced_graph[u].items():
+                cv = node_to_core_id[v]
+                if cv >= 0:
+                    row[cv] = w
+            compact_graph.append(row)
+        self._kept_node_ids = kept_node_ids
+        self._node_to_core_id = node_to_core_id
+        self._compact_reduced_graph = compact_graph
+        self._compact_core_built = True
 
     def _find_hidden_nodes(
         self, node_id: int, kept_node_id: int, inverse: bool
