@@ -36,7 +36,7 @@ from collections import Counter
 from math import isfinite
 from operator import eq
 from typing import TYPE_CHECKING, Literal
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from scgraph import Graph
 import logging
 
@@ -560,7 +560,7 @@ class GeoGraphIO:
     def load_from_osm(
         filename: str | os.PathLike,
         *,
-        classes: list[str] | None = None,
+        classes: Iterable[str] | None = None,
         select: Callable | None = None,
         tag_keys: tuple[str, ...] | None = None,
         max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
@@ -598,9 +598,10 @@ class GeoGraphIO:
         Optional Arguments:
 
         - `classes`
-            - Type: list[str]
+            - Type: Iterable[str]
             - What: The names of the classes of the ways to keep
-                - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`: `scgraph.helpers.osm.HIGHWAY_VALUES` holds them. The guide *Networks* gives the list for the streets of a city
+                - Named lists: `scgraph.helpers.osm` gives tuples of names, and `+` joins them. `STREETS_FOR_CARS` keeps every street of a city, and `LOCAL_STREETS + CYCLEWAYS` keeps the streets of a town and the cycleways. The guide *Networks* gives each named list with its use
+                - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`: `scgraph.helpers.osm.HIGHWAY_VALUES` holds them
                 - Vehicle ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
                 - Railway lines: `rail_highspeed` is a line with `highspeed=yes`. Of the other lines, `rail_main` has `usage=main`, `rail_branch` has `usage=branch`, and `rail_other` has another `usage` value or none
             - Default: None: the main roads (`motorway`, `trunk`, `primary` and their links) and the vehicle ferries

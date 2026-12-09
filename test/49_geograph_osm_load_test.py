@@ -13,6 +13,20 @@ from scgraph.helpers import osm
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.helpers.hilbert import get_hilbert_order
 from scgraph.helpers.osm import (
+    CYCLEWAYS,
+    FOOTWAYS,
+    LOCAL_STREETS,
+    MAIN_RAILWAY_LINES,
+    MAIN_ROADS,
+    MOTORWAYS,
+    RAILWAY_LINES,
+    REGIONAL_ROADS,
+    ROADS_BETWEEN_TOWNS,
+    STREETS_FOR_BIKES,
+    STREETS_FOR_CARS,
+    STREETS_FOR_TRUCKS,
+    STREETS_FOR_WALKERS,
+    VEHICLE_FERRIES,
     TurnRestriction,
     read_turn_restrictions,
     select_main_roads,
@@ -326,6 +340,33 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
         (3, 7): "residential",
         (7, 3): "residential",
     }
+
+
+# A lazy load checks the names of `classes` at the call, and reads no file. A load
+# of `VEHICLE_FERRIES` alone is refused, so the last case joins it to roads.
+@pytest.mark.parametrize(
+    "named_list",
+    [
+        MOTORWAYS,
+        MAIN_ROADS,
+        REGIONAL_ROADS,
+        LOCAL_STREETS,
+        CYCLEWAYS,
+        FOOTWAYS,
+        MAIN_RAILWAY_LINES,
+        RAILWAY_LINES,
+        ROADS_BETWEEN_TOWNS,
+        STREETS_FOR_CARS,
+        STREETS_FOR_TRUCKS,
+        STREETS_FOR_BIKES,
+        STREETS_FOR_WALKERS,
+        MAIN_ROADS + VEHICLE_FERRIES,
+    ],
+)
+def test_each_named_list_of_classes_is_accepted_as_classes(
+    osm_file, named_list
+):
+    GeoGraph.load_from_osm(osm_file, classes=named_list, lazy=True)
 
 
 # An iterator can be read once only.

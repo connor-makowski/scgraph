@@ -193,7 +193,21 @@ if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
 
 __all__ = [
+    "CYCLEWAYS",
+    "FOOTWAYS",
     "HIGHWAY_VALUES",
+    "LOCAL_STREETS",
+    "MAIN_RAILWAY_LINES",
+    "MAIN_ROADS",
+    "MOTORWAYS",
+    "RAILWAY_LINES",
+    "REGIONAL_ROADS",
+    "ROADS_BETWEEN_TOWNS",
+    "STREETS_FOR_BIKES",
+    "STREETS_FOR_CARS",
+    "STREETS_FOR_TRUCKS",
+    "STREETS_FOR_WALKERS",
+    "VEHICLE_FERRIES",
     "get_way_direction",
     "select_main_roads",
     "select_main_roads_with_class",
@@ -203,29 +217,87 @@ __all__ = [
 logger = logging.getLogger("scgraph.pipelines")
 
 
-MAIN_ROADS = {
-    "motorway",
-    "motorway_link",
-    "trunk",
-    "trunk_link",
+# THE NAMED LISTS OF CLASSES
+#
+# Each named list below is a tuple of names of classes, for the argument `classes`
+# of `GeoGraph.load_from_osm`. `+` joins two named lists. The load accepts a name
+# that is there twice.
+#
+# A named list names ways. The load does not read who may use a way. The guide
+# *Networks* gives what follows for a bicycle, a walker and a truck. The quoted
+# definitions come from two pages of the OpenStreetMap wiki, `Key:highway` and
+# `Tag:highway=unclassified` (https://wiki.openstreetmap.org/wiki/Key:highway).
+#
+# The first group names the ways by what they are.
+
+# The motorways, with the links that join them to the other roads
+MOTORWAYS = ("motorway", "motorway_link")
+# The roads between large towns, with their links: the roads of the released networks
+MAIN_ROADS = (*MOTORWAYS, "trunk", "trunk_link", "primary", "primary_link")
+# The roads that "often link towns" (secondary) and "smaller towns and villages"
+# (tertiary), with their links
+REGIONAL_ROADS = ("secondary", "secondary_link", "tertiary", "tertiary_link")
+# The streets of a town. An `unclassified` road is one of "the least important
+# through roads". A `residential` road gives "access to housing". On a
+# `living_street`, "pedestrians have legal priority over cars".
+LOCAL_STREETS = ("unclassified", "residential", "living_street")
+# The ways made for bicycles
+CYCLEWAYS = ("cycleway",)
+# The ways made for walkers, and the paths without a stated user
+FOOTWAYS = ("footway", "pedestrian", "path", "steps")
+# The `route` values of a vehicle ferry, which are also its classes. Give them
+# together with classes of roads: a ferry joins two road nodes.
+VEHICLE_FERRIES = ("ferry", "shuttle_train")
+# The high-speed lines and the main lines. One load reads roads and ferries, or
+# railway lines.
+MAIN_RAILWAY_LINES = ("rail_highspeed", "rail_main")
+# Every railway line: the branch lines and the other lines too
+RAILWAY_LINES = (*MAIN_RAILWAY_LINES, "rail_branch", "rail_other")
+
+# The second group names the roads and the streets that one kind of traveller uses.
+# None of its named lists holds the vehicle ferries.
+
+# For a trip between two towns, without the streets of the towns
+ROADS_BETWEEN_TOWNS = MAIN_ROADS + REGIONAL_ROADS
+# For a car or a van, to every address of a town
+STREETS_FOR_CARS = ROADS_BETWEEN_TOWNS + LOCAL_STREETS
+# For a truck in a town: the through roads, without the streets that give access to
+# housing. An `unclassified` road is "commonly found in industrial, retail, or
+# commercial areas".
+STREETS_FOR_TRUCKS = ROADS_BETWEEN_TOWNS + ("unclassified",)
+# For a bicycle: no motorway and no trunk road
+STREETS_FOR_BIKES = (
     "primary",
     "primary_link",
-}
+    *REGIONAL_ROADS,
+    *LOCAL_STREETS,
+    *CYCLEWAYS,
+    "path",
+)
+# For a walker: no motorway and no trunk road
+STREETS_FOR_WALKERS = (
+    "primary",
+    "primary_link",
+    *REGIONAL_ROADS,
+    *LOCAL_STREETS,
+    *FOOTWAYS,
+)
+
 # The length in km at which a way is cut, at the next point. With nodes this close,
 # the origin and the destination of a route join the network near where they are.
 MAX_KM_BETWEEN_NODES = 2
 # The farthest that an end of a ferry may be from the road node that it joins, in km
 FERRY_END_KM = 2
 
-# The `route` values of a vehicle ferry, which are also its classes
-FERRY_CLASSES = ("ferry", "shuttle_train")
 # The classes of a load that names none: the road classes of the released networks
-DEFAULT_CLASSES = (*sorted(MAIN_ROADS), *FERRY_CLASSES)
+DEFAULT_CLASSES = MAIN_ROADS + VEHICLE_FERRIES
+# The names of `MAIN_ROADS`, as a set: `select_main_roads` tests each way of a file
+_NAMES_OF_MAIN_ROADS = frozenset(MAIN_ROADS)
 # The `highway` values of a way that the OpenStreetMap wiki gives for a road or a
 # path (https://wiki.openstreetmap.org/wiki/Key:highway). Each one is the name of a
 # class of roads. The values `proposed` and `construction` are roads that are planned
 # or being built. Another name is most often a typing mistake, so a load refuses it.
-HIGHWAY_VALUES = MAIN_ROADS | {
+HIGHWAY_VALUES = set(MAIN_ROADS) | {
     "secondary",
     "secondary_link",
     "tertiary",
@@ -292,7 +364,9 @@ def get_way_direction(tags: "osmium.osm.TagList") -> int:
 def select_main_roads(tags: "osmium.osm.TagList") -> int | None:
     """Return the direction of a main road (`MAIN_ROADS`), and None for any other way."""
     return (
-        get_way_direction(tags) if tags.get("highway") in MAIN_ROADS else None
+        get_way_direction(tags)
+        if tags.get("highway") in _NAMES_OF_MAIN_ROADS
+        else None
     )
 
 
@@ -312,7 +386,7 @@ def select_vehicle_ferries(tags: "osmium.osm.TagList") -> int | None:
     ferry is a ferry, or a shuttle train that carries cars and lorries (as in the Channel
     Tunnel), that is not closed to motor vehicles.
     """
-    if tags.get("route") in FERRY_CLASSES and "no" not in (
+    if tags.get("route") in VEHICLE_FERRIES and "no" not in (
         tags.get("motor_vehicle"),
         tags.get("motorcar"),
     ):
@@ -424,7 +498,7 @@ def resolve_classes(
             "build_geograph('osm_region_multimodal', region=...) builds a network "
             "with every edge mode"
         )
-    if set(class_names) <= set(FERRY_CLASSES):
+    if set(class_names) <= set(VEHICLE_FERRIES):
         raise ValueError(
             f"The classes {class_names} are vehicle ferries. A ferry joins two "
             "road nodes: name the classes of the roads with them"
@@ -480,7 +554,7 @@ def build_selects_for_classes(
             return None
         return get_way_direction(tags), highway
 
-    if class_names.isdisjoint(FERRY_CLASSES):
+    if class_names.isdisjoint(VEHICLE_FERRIES):
         return select_roads, None, ("highway",)
     select_ferries = keep_named_classes(select_vehicle_ferries_with_class)
     return select_roads, select_ferries, ("highway", "route")

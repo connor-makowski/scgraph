@@ -273,11 +273,13 @@ michigan_roads = GeoGraph.load_from_osm("michigan-latest.osm.pbf")
 michigan_roads.create_metric("minutes", weight_per_km={"road": 60 / 80}, off_graph_weight_per_km=60 / 30, class_weight_per_km={"motorway": 60 / 110})
 
 # Other classes: the motorways only, with their links
-michigan_motorways = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=["motorway", "motorway_link"])
+from scgraph.helpers.osm import MOTORWAYS, RAILWAY_LINES, STREETS_FOR_BIKES
+
+michigan_motorways = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=MOTORWAYS)
+# The streets and the cycleways that a bicycle uses
+michigan_by_bike = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=STREETS_FOR_BIKES)
 # The railway lines, without yards, sidings and spurs, in both directions
-michigan_rail = GeoGraph.load_from_osm(
-    "michigan-latest.osm.pbf", classes=["rail_highspeed", "rail_main", "rail_branch", "rail_other"]
-)
+michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWAY_LINES)
 
 # Ways that `classes` cannot name: select(tags) gives the direction of a way (1 or -1:
 # one way, 0: both directions) or None to exclude it; only ways with one of the tag keys
@@ -291,7 +293,33 @@ michigan_waterways = GeoGraph.load_from_osm(
 
 `load_from_osm` reads the file at each call. `build_geograph("osm_extract_ways", options=...)` downloads the extract, builds the same network once and keeps it in the cache: the notebook [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb) shows it.
 
-`classes` names the classes of the ways to keep: the docstring of `load_from_osm` gives them. A name that is not a class raises a `ValueError` before the file is read, with the closest name. A `select` that returns directions alone, as the example of the waterways above, gives a geograph without classes.
+`classes` names the classes of the ways to keep: the docstring of `load_from_osm` gives them. `scgraph.helpers.osm` holds named lists of these names. Each one is a tuple, and `+` joins two of them: `classes=LOCAL_STREETS + CYCLEWAYS`. To add one name, write `classes=[*STREETS_FOR_CARS, "service"]`: this load also keeps the service roads.
+
+| The ways | Named list | The classes that it holds |
+|---|---|---|
+| The motorways | `MOTORWAYS` | `motorway` and its link |
+| The roads between large towns: the default without the ferries | `MAIN_ROADS` | `motorway`, `trunk`, `primary` and their links |
+| The roads between towns and villages | `REGIONAL_ROADS` | `secondary`, `tertiary` and their links |
+| The streets of a town | `LOCAL_STREETS` | `unclassified`, `residential`, `living_street` |
+| The cycleways | `CYCLEWAYS` | `cycleway` |
+| The ways of walkers | `FOOTWAYS` | `footway`, `pedestrian`, `path`, `steps` |
+| The vehicle ferries | `VEHICLE_FERRIES` | `ferry`, `shuttle_train` |
+| The high-speed lines and the main lines | `MAIN_RAILWAY_LINES` | `rail_highspeed`, `rail_main` |
+| Every railway line | `RAILWAY_LINES` | `MAIN_RAILWAY_LINES`, `rail_branch`, `rail_other` |
+
+| The traveller | Named list | The named lists that it joins |
+|---|---|---|
+| A truck or a car between two towns | `ROADS_BETWEEN_TOWNS` | `MAIN_ROADS`, `REGIONAL_ROADS` |
+| A car or a van, to every address of a town | `STREETS_FOR_CARS` | `ROADS_BETWEEN_TOWNS`, `LOCAL_STREETS` |
+| A truck in a town, without the streets that give access to housing | `STREETS_FOR_TRUCKS` | `ROADS_BETWEEN_TOWNS`, and `unclassified` |
+| A bicycle: no motorway and no trunk road | `STREETS_FOR_BIKES` | `primary` and its link, `REGIONAL_ROADS`, `LOCAL_STREETS`, `CYCLEWAYS`, `path` |
+| A walker: no motorway and no trunk road | `STREETS_FOR_WALKERS` | `primary` and its link, `REGIONAL_ROADS`, `LOCAL_STREETS`, `FOOTWAYS` |
+
+None of the five named lists of the second table holds the vehicle ferries. For a region with islands, `classes=ROADS_BETWEEN_TOWNS + VEHICLE_FERRIES` adds them.
+
+A named list names ways. The load does not read who may use a way. A network of `STREETS_FOR_BIKES` keeps a street that is closed to bicycles. A bicycle and a walker follow the one-way streets of the cars, and their turn restrictions unless `load_turn_restrictions=False`. A network of `STREETS_FOR_TRUCKS` keeps a way that is too low, too narrow or too weak for a truck. A `select` function can read the tags of these limits.
+
+A name that is not a class raises a `ValueError` before the file is read, with the closest name. A `select` that returns directions alone, as the example of the waterways above, gives a geograph without classes.
 
 A **weight per km** is the weight of 1 km of an edge in a metric. A metric can give a weight per km to each class of road, as `minutes` above.
 
@@ -303,9 +331,9 @@ A **turn restriction** of OpenStreetMap forbids a turn at a junction, such as `n
 
 ```py
 # Every street of a city, with nodes about 200 m apart
-STREETS = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
-           "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"]
-paris = GeoGraph.load_from_osm("ile-de-france-latest.osm.pbf", classes=STREETS, max_km_between_nodes=0.2)
+from scgraph.helpers.osm import STREETS_FOR_CARS
+
+paris = GeoGraph.load_from_osm("ile-de-france-latest.osm.pbf", classes=STREETS_FOR_CARS, max_km_between_nodes=0.2)
 # The same streets, where a route may make any turn
 paris_any_turn = GeoGraph.load_from_osm(..., load_turn_restrictions=False)
 ```
