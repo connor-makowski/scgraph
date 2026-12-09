@@ -1572,7 +1572,7 @@ class GraphAlgorithms:
 
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning a score, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
             - Default: None
         - `ch_graph_kwargs`:
             - Type: dict | None
@@ -1662,7 +1662,7 @@ class GraphAlgorithms:
             - Default: 50
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning a score, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
             - Default: None
         - `lazy`:
             - Type: bool
@@ -1959,7 +1959,7 @@ class Graph(
         """
         Function:
 
-        - Build configured derived structures that are missing or stale.
+        - Build configured derived structures that are not yet built.
         - Builds only structures configured with `create_reduction()`, `create_contraction_hierarchy()`, or `create_tnr_hierarchy()` (or created implicitly by a prior `contraction_hierarchy()` or `tnr()` search).
         - Leaves already built structures unchanged. Preparing `"hierarchy"` prepares `"reduction"` first when a reduction is configured.
 
@@ -1995,7 +1995,7 @@ class Graph(
         Function:
 
         - Clear built caches in memory while keeping configured settings.
-        - With `targets=None`, frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, bucket bounds, and the BMSSP graph.
+        - With `targets=None`, frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, the largest edge weight and the bucket width, and the BMSSP graph.
         - With a target subset, clears only the selected caches and any caches that depend on them. Clearing `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`.
         - Keeps settings from `create_reduction()`, `create_contraction_hierarchy()`, and `create_tnr_hierarchy()`, so the next search or `prepare()` rebuilds them lazily.
 

@@ -13,9 +13,9 @@ value from the arrays when it is asked for, and behaves as the list that it repl
 Example: `NodePoints(node_points)[3]` builds the list `[latitude, longitude]` of the
 node 3 from its two values in `node_points`, and keeps no list of it.
 `NodeEdges`, `ReductionMarks` and `ReducedNodeChainIds` do the same for the
-attributes of a C++ `Graph` that have one item for each node: the edges of each
-node, such as `graph` and `reduced_graph`, then `is_reduced` and
-`reduced_node_chain_ids`.
+attributes of a C++ `Graph` that have one item for each node. `NodeEdges` gives
+the edges of each node, such as `graph` and `reduced_graph`. `ReductionMarks`
+gives `is_reduced`, and `ReducedNodeChainIds` gives `reduced_node_chain_ids`.
 
 `utils/check_import_layers.py` puts `coordinates` in a lower layer than this module.
 So this module imports `coordinates`, and `coordinates` does not import this module.
@@ -69,7 +69,7 @@ def get_coordinate_path(
 
 
 class _ListView:
-    """The comparison and the text that the three views share with the list that
+    """The comparison and the text that the views of this module share with the list that
     each one replaces: equal to a list or a view with the same items."""
 
     def __eq__(self, other):
@@ -412,9 +412,10 @@ class _GraphListView(_ListView, Sequence):
     when the attribute is read. `view[u]` asks the graph for the item of node u,
     and the graph builds it at this read. So a view shows the graph as it is now.
 
-    An item of the reduction first builds a reduction that an edit or
-    `reset_cache()` removed, as a search does. After `remove_reduction()`, it
-    raises `ValueError`.
+    A read of `view[u]` first builds a reduction that an edit or `reset_cache()`
+    removed, as a search does. After `remove_reduction()`, a read on
+    `reduced_graph`, `reduced_inverse_graph`, `is_reduced` or
+    `reduced_node_chain_ids` raises `ValueError`.
 
     The pure-Python `Graph` stores these attributes as lists, and returns the
     lists themselves.

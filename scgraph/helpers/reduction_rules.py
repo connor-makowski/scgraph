@@ -54,7 +54,8 @@ def has_no_more_new_edges_than_edges(
 ) -> bool:
     """
     Tell whether the new edges between the neighbors of a node are not more
-    than its own edges: the test of the star-triangle reduction rule. Example:
+    than its own edges. This function is the test of the star-triangle
+    reduction rule. Example:
     a node with edges both ways to three other nodes gets 3 * 3 - 3 = 6 new
     edges for 6 edges of its own, so it passes. A node with edges both ways to
     four other nodes gets 12 new edges for 8, so it stays.
@@ -88,7 +89,8 @@ def has_no_more_missing_edges_than_edges(
 ) -> bool:
     """
     Tell whether the missing edges between the neighbors of a node are not
-    more than its own edges: the test of the star-mesh reduction rule. A
+    more than its own edges. This function is the test of the star-mesh
+    reduction rule. A
     missing edge is a pair of an in-neighbor and an out-neighbor of the node,
     two different nodes, with no edge yet. Example: a node has edges both ways
     with four other nodes, and two pairs of these nodes are joined both ways.
@@ -140,8 +142,8 @@ def has_no_more_extra_edges_than(
 ) -> bool:
     """
     Tell whether a node has no more than `max_extra_edge_count` extra edges.
-    A missing edge goes from one neighbor of the node to another neighbor,
-    where the graph has no such edge. The extra edges of a node are its
+    A missing edge goes from an in-neighbor of the node to a different
+    out-neighbor, where the graph has no such edge. The extra edges of a node are its
     missing edges minus its own edges. It is a test of the second level
     (`scgraph/graph_reducer.py`, THE SECOND LEVEL). Unlike the star-mesh
     test, this test has no limit on the count of neighbors. Example: a node has

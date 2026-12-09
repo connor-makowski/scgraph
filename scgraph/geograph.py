@@ -482,7 +482,7 @@ class GeoGraph(
         """
         Function:
 
-        - Build configured derived structures that are missing or stale.
+        - Build configured derived structures that are not yet built.
         - Builds only structures configured on this geograph and not yet up to date; already built structures stay unchanged.
         - Respects dependencies automatically: `"reduction"` prepares `"metrics"` first, and `"hierarchy"` prepares `"metrics"` and `"reduction"` first.
 
@@ -525,7 +525,7 @@ class GeoGraph(
         Function:
 
         - Clear built caches in memory while keeping configured settings and raw input data.
-        - With `targets=None`, clears the caches of `graph_object`, the shared reduction, the graph of each metric, the computed weights of metrics created by `create_metric()`, the snapping indexes, the radian coordinate cache, the cached edge arrays, and the cached Python graph copy.
+        - With `targets=None`, clears the caches of `graph_object`, the shared reduction, and the graph of each metric. It also clears the computed weights of metrics created by `create_metric()`, the snapping indexes, the radian coordinate cache, and the cached edge arrays.
         - With a target subset, clears only the selected caches and any caches that depend on them. Clearing `"metrics"` also clears `"reduction"`, `"hierarchy"`, and `"shortest_path_trees"`. Clearing `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`.
         - Keeps reduction settings, metric definitions, hierarchy settings, raw metrics loaded from a network file or OSMnx, and loaded elevation arrays. The next query or `prepare()` rebuilds configured structures lazily.
 

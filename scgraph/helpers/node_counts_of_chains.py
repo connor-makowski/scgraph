@@ -1,11 +1,11 @@
 """
 This module is the pure-Python version of `NodeCountsOfChains`, which limits the
-node count of each chain while a reduction rule marks nodes. The reduction
-rules use it. This module is internal.
+node count of each chain while `mark_reduced_nodes` marks nodes.
+`scgraph/helpers/node_marking.py` calls it. This module is internal.
 `scgraph/cpp/src/node_counts_of_chains.hpp` explains it, with examples. Read it
 first.
 
-A chain is a group of marked nodes that edges of the graph join. A reduction rule
+A chain is a group of marked nodes that edges of the graph join. `mark_reduced_nodes`
 calls `try_to_join_node_to_chains_of_its_neighbors` when a node passes the test of the
 rule. The node joins the chains of its marked neighbors when the chain that they
 make has `max_node_count_of_chain` nodes or fewer. Otherwise the rule keeps the

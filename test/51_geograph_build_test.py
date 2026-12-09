@@ -1399,7 +1399,7 @@ def test_a_network_built_with_elevation_keeps_its_elevations(
         road_1.get_node_elevations()
     )
 
-    # `lazy=True` snapshots `options`, so mutating caller dict afterwards does
+    # `lazy=True` copies `options`, so changing the caller's dict later does
     # not disable automatic elevation metric loading.
     mutable_options = dict(options)
     lazy_road = GeoGraph.build_geograph(

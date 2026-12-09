@@ -22,9 +22,12 @@ def find_edge_ids_of_path(
         edge_destination_node_ids: The destination of each edge.
         path: The node ids of the path, in its order.
 
+    Returns:
+        The edge ids along the path, in its order.
+
     Raises:
         ValueError: The network has no edge between two consecutive nodes of the
-            path.
+            path, or a node id is not in the network.
     """
     edge_ids = []
     for origin_id, destination_id in zip(path, path[1:]):

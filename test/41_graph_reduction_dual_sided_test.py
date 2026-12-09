@@ -203,7 +203,7 @@ def test_dual_sided_reduction_parity_marnet(
         pytest.approx(row) for row in cpp_g.reduced_inverse_graph
     ]
 
-    # Compare query outputs for 20 pairs
+    # Compare query outputs for 6 pairs
     pairs = [
         (0, 5),
         (100, 7999),

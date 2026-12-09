@@ -1,3 +1,6 @@
+"""Tests of lazy derived structures: reductions, metrics, hierarchies,
+`prepare()`, and `reset_cache()` on `Graph` and `GeoGraph`."""
+
 import logging
 import math
 import shutil
@@ -136,7 +139,7 @@ def _count_log_steps(caplog, step_name):
 
 
 # ---------------------------------------------------------------------------
-# A. Hierarchies stay exact after graph edits
+# Hierarchies stay exact after graph edits
 # ---------------------------------------------------------------------------
 
 
@@ -218,7 +221,7 @@ def test_graph_ch_and_tnr_raise_path_not_found_for_unreachable_added_node(
 
 
 # ---------------------------------------------------------------------------
-# B. Graph: reductions, hierarchies, reset_cache(), prepare(), GC and parity
+# Graph: reductions, hierarchies, reset_cache(), prepare(), GC and parity
 # ---------------------------------------------------------------------------
 
 
@@ -684,7 +687,7 @@ def test_registered_graph_algorithm_triggers_lazy_reduction_on_active_graph():
 
 
 # ---------------------------------------------------------------------------
-# C. GeoGraph: reductions, lazy metrics, edits, hierarchies, prepare, reset
+# GeoGraph: reductions, lazy metrics, edits, hierarchies, prepare, reset
 # ---------------------------------------------------------------------------
 
 
@@ -1050,7 +1053,7 @@ def test_remove_metric_refuses_length_and_clears_metric_hierarchies():
     )
     geograph.remove_metric("cost")
 
-    # Recreating `cost` does not revive the removed hierarchy settings.
+    # Creating `cost` again does not restore the removed hierarchy settings.
     geograph.create_metric("cost", weight_per_km=3.0)
     geograph.prepare(["hierarchy"])
     assert counter.calls == []
@@ -1210,8 +1213,8 @@ def test_geograph_failed_eager_ch_on_negative_cycle_does_not_leak_settings():
         graph=[{1: 1.0}, {0: 1.0}], nodes=[[0.0, 0.0], [0.0, 0.1]]
     )
     geograph.create_reduction(lazy=True)
-    # Pre-configuring lazily puts settings on `graph_object`; an eager failure
-    # must clear both the geograph and `graph_object`.
+    # Configuring with lazy=True records settings on `graph_object`. A failed
+    # immediate build must clear both the geograph and `graph_object`.
     geograph.create_contraction_hierarchy(metric="length", lazy=True)
     geograph.add_edge(0, 1, -2.0)
 

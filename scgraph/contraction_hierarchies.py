@@ -986,6 +986,10 @@ class CHGraph(
             - Type: list[dict[int, int | float]] | None
             - What: The original graph, used when loading from a saved state
             - Default: None
+        - `settled_limit`
+            - Type: int
+            - What: Maximum settled nodes per witness search (0 or more)
+            - Default: 50
 
         Raises:
 

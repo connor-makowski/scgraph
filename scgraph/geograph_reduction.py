@@ -20,8 +20,9 @@ other metrics are the "metrics of the reduction": the kernel gets their weights.
 
 How the data is stored. The geograph owns four attributes:
 - `_reduction_settings`: the `ReductionSettings` of the last `create_reduction()`. They hold
-  the iterations, the reduction rule, the count of levels, the chain limit, and the routes to
-  the boundary of each level. The next build follows these settings.
+  the iterations, the reduction rule, the count of levels, the chain limit, the routes to
+  the boundary of each level, and the limit for removing beaten edges of each level. The next
+  build follows these settings.
   It is None before the first `create_reduction()`, and after `remove_reduction()` or
   `create_reduction(iterations=0)`.
 - `_reduction`: the reduction that the kernel built, or None. Its metrics are `length` first,

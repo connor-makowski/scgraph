@@ -47,7 +47,7 @@ class GeoGraphHierarchies:
             - Default: None
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning a score, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
             - Default: None
         - `settled_limit`:
             - Type: int

@@ -157,7 +157,8 @@ def mark_reduced_nodes(
         can_reduce_node: Callable[[int, NeighborsInTheReducedGraph], bool],
     ) -> None:
         # Test the nodes of the range with has_changed_neighbors set, in
-        # ascending id, pass after pass, until a pass marks no node.
+        # ascending id, pass after pass, until a pass marks no node or
+        # `iterations` passes are done.
         # `end_node_id` is the first node id after the range.
         pass_count = 0
         while pass_count != iterations:

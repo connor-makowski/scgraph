@@ -109,8 +109,8 @@ def find_pareto_paths_on_reduction(
             weight of each edge of `reduced_graph` (float64).
         inverse_weights_of_metrics: For each metric of the query, the weight
             of each edge of `reduced_inverse_graph` (float64).
-            `reduced_inverse_graph` holds the edges of `reduced_graph` by
-            their destination.
+            An edge in the row of a node in `reduced_inverse_graph` stands for
+            a route from a kept node to this node.
         network_edges: The edges of the network by origin, as two arrays:
             `node_first_edge_ids` and `edge_destination_node_ids`.
         network_weights_of_metrics: For each metric of the query, the weight

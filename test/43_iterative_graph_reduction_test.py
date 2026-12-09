@@ -335,7 +335,7 @@ def _reduce_a_geograph(node_count, **settings):
 # chains of 1 node, each level keeps one node in two. The largest chain has 1
 # node, so a level with "auto" searches its routes from 140 kept nodes up. The
 # id of a case gives its arithmetic. The case of a geograph shows that the
-# geograph passes the fact "two levels" to the kernel.
+# geograph tells the kernel that the reduction has two levels.
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
     "reduce, node_count, settings, kept_node_counts_and_forms",

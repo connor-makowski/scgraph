@@ -506,8 +506,9 @@ class GeoGraphMetrics:
 
         - Create a metric: one weight for each edge, under a name. `get_shortest_path(metric=name)` then finds the route with the smallest total of these weights
         - Every optional argument is None by default. A call gives exactly one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`. A weight is a number of zero or more. None in place of a weight closes its edges: no route by this metric takes them. An edge mode is the kind of transport of an edge: `road`, `rail`, `sea` or `air`
-        - By default (`lazy=False`), the weights are computed at the call. With `lazy=True`, argument types, metric names, class/mode keys, and `off_graph_weight_per_km` are checked at the call; edge-dependent checks and weight computation run at `prepare()` or the next read. A metric of the same name is replaced, and no other metric changes
-        - The geograph keeps the definition of the metric across edits and `reset_cache()`. After an edit, the weights are cleared in O(1) and computed again lazily at `prepare()` or the next read. If an edge named in `edge_weights` was removed, recomputation raises `ValueError`. A metric that reads another metric (`weighted_sum_of` or `edge_weight_fn`) keeps its previous weights and detaches its definition if that metric is replaced or removed, and is removed on edit if it depends on a raw metric without a definition
+        - By default (`lazy=False`), the call computes the weights at once. With `lazy=True`, the call checks argument types, metric names, class and mode keys, and `off_graph_weight_per_km`, and defers edge checks and weight computation until `prepare()` or the next read. A metric of the same name is replaced, and no other metric changes
+        - The geograph keeps the definition of the metric across edits and `reset_cache()`. After an edit, the geograph drops the weights in O(1) and computes them again lazily at `prepare()` or the next read. If an edge named in `edge_weights` was removed, recomputation raises `ValueError`.
+        - A metric made with `weighted_sum_of` or `edge_weight_fn` keeps its previous weights and drops its definition when a metric that it reads is replaced or removed. An edit removes it if it depends on a raw metric without a definition
         - On a reduced geograph, the next query or `prepare()` builds the reduction again for the new metric, unless it is a weighted sum of metrics (see `create_reduction`)
         - Example: `geograph.create_metric("hours", weight_per_km={"road": 1 / 60, "rail": 1 / 40}, off_graph_weight_per_km=1 / 30, class_weight_per_km={"motorway": 1 / 90}, weight_at_hub={"rail_terminal": {"rail": 4}}, units="h")`
 
@@ -531,10 +532,11 @@ class GeoGraphMetrics:
         - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
         - `units`: The units of the weights, as free text
         - `description`: Where the weights come from, as free text; the text of this call when None
-        - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. If `False`, compute them now.
+        - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.
 
         Raises:
 
+        - `TypeError`: `lazy` is not a bool, or `edge_weight_fn` is not callable
         - `ValueError`: An argument breaks a rule above. The message names the argument, or the two nodes of the first edge with a weight below zero or not a number
         """
         self._sync_graph_edits()

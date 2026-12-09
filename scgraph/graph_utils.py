@@ -9,8 +9,10 @@ removes nodes and edges (`add_node`, `add_edge`, `remove_node`, `remove_edge`).
 distances. `check_node_id`, `check_number` and
 `check_node_input` check a node id, a number and an origin or a destination.
 `read_reduction_settings` checks the arguments of `create_reduction()` for both
-builds. `check_loader_arguments` checks the two arguments of a loader that the
-reduction reads.
+builds. `ReductionSettings`, `CHHierarchySettings`, and `TNRHierarchySettings`
+hold saved reduction and hierarchy settings. `check_loader_arguments` checks the
+arguments of a loader that the reduction reads. `parse_target_names` checks the
+`targets` argument of `prepare()` and `reset_cache()`.
 """
 
 import threading
@@ -52,8 +54,8 @@ GEOGRAPH_RESET_CACHE_TARGETS = frozenset(
 # search faster. No kept node of the second level of the released networks marnet,
 # north_america_rail, oak_ridge_maritime, us_freeway, world_sea or
 # world_highways_and_marnet has more than 256 edges. So the limit keeps every
-# removal on these networks. On any network, the time of the step grows as the
-# edge count.
+# removal on these networks. With this limit, on any network, the time of the
+# step grows as the edge count.
 AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES = (0, 256)
 
 
