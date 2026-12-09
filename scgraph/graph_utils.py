@@ -11,9 +11,12 @@ distances. `check_node_id`, `check_number` and
 `read_reduction_settings` checks the arguments of `create_reduction()` for both
 builds. `check_hierarchy_options` checks the options of CH and TNR hierarchies
 for both builds. `ReductionSettings`, `CHSettings`, and `TNRSettings`
-hold saved reduction and hierarchy settings. `check_loader_arguments` checks the
-arguments of a loader that the reduction reads. `read_target_names` checks the
-`targets` argument of `prepare()` and `reset_cache()`.
+hold saved reduction and hierarchy settings. `check_loader_arguments` checks
+the arguments of a loader that the reduction reads, and
+`check_load_elevation_metrics` checks its `load_elevation_metrics` argument.
+`read_target_names` checks the `targets` argument of `prepare()` and
+`reset_cache()`. `list_graph_algorithms` lists the public search algorithms of
+a `Graph`.
 """
 
 import threading

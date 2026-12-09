@@ -81,8 +81,8 @@ namespace {
 // the search starts. So the kept node is stored once for each search, with the first record of
 // the search. With several metrics, a record also holds `next_expanded_edge_in_row_id`.
 // This value is the id of the edge in its row: it says which edge of the row of the nearest
-// hidden node is expanded next, starting at 0 for the first edge of a row. The global edge id
-// is known only when every row has its size.
+// hidden node is expanded next, starting at 0 for the first edge of a row. The id of the edge
+// in the arrays of the edges is known only when every row has its size.
 // A record is some words of 8 bytes: one word for the two node ids, one word for the id of the
 // edge in its row with several metrics, then one word for each weight. A chunk is an array of a fixed count of
 // records. The records are stored in chunks, so a record never moves when the records grow, and

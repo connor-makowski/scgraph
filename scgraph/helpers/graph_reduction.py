@@ -415,8 +415,8 @@ def _build_reduced_graph(
     if metric_count == 1:
         edge_next_expanded_edge_ids = array("i")
     else:
-        # A record holds the id of the edge in the row of the nearest hidden
-        # node that is expanded next: the first edge of a row has the id 0
+        # Each record holds an edge id in the row of the nearest hidden node.
+        # That edge is expanded next, and the first edge of a row has the id 0.
         edge_next_expanded_edge_ids = array(
             "i",
             [
