@@ -220,12 +220,12 @@ Choose `level_count=2` when the searches between two edits save more time than `
 
 `routes_to_the_boundary` chooses, for each level, whether the level stores its routes to the boundary or a search finds them. A route to the boundary joins a reduced node to a kept node next to its chain. The docstring of `Graph.create_reduction` gives the rule of `"auto"`, and when to choose each value. With two levels, `["searched", "stored"]` uses less memory than `"auto"`, and a search stays fast. `"searched"` uses the least memory.
 
-`reduction_level_table` shows what the reduction has built. It has one row for each level. A read builds nothing, so call `prepare()` first:
+`reduction_level_statistics` shows what the reduction has built. It has one row for each level. A read builds nothing, so call `prepare()` first:
 
 ```python
 north_america.create_reduction(level_count=2)
 north_america.prepare(["reduction"])
-print(north_america.reduction_level_table)
+print(north_america.reduction_level_statistics)
 # [{'name': 'first level', 'kept_node_count': ..., 'edge_count': ..., 'routes_to_the_boundary': 'stored'},
 #  {'name': 'next level', 'kept_node_count': ..., 'edge_count': ..., 'routes_to_the_boundary': ...}]
 ```
@@ -400,7 +400,7 @@ world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude
 | `read the network file` | `file`, `mapped`, `nodes`, `edges`, `duration_ms` |
 | `convert the built-in network` | `name`, `duration_ms` |
 | `build the snapping index` | `nodes`, `node_mode` (the name of the node mode, only for the index of one node mode), `sorted_for_the_index`, `duration_ms` |
-| `reduce the graph` (at INFO, at `create_reduction()`, at `prepare()`, or at the first query after a load, after `create_reduction(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `level_count`, `max_node_count_of_chain`, `metrics`, `nodes`, `levels`, `duration_ms`. `levels` holds the rows of `reduction_level_table`: one row for each level that the build made |
+| `reduce the graph` (at INFO, at `create_reduction()`, at `prepare()`, or at the first query after a load, after `create_reduction(lazy=True)` or after an edit) | `iterations`, `reduction_rule`, `level_count`, `max_node_count_of_chain`, `metrics`, `nodes`, `levels`, `duration_ms`. `levels` holds the rows of `reduction_level_statistics`: one row for each level that the build made |
 | `build the reduction again` (at INFO, at `prepare()` or at the first query after a change of the metrics) | `metrics`, `nodes`, `levels`, `duration_ms` |
 | `build the graph of the kept nodes` (at the first `get_pareto_paths` after a build of the reduction) | `nodes`, `kept_nodes`, `kept_node_graph_edges`, `duration_ms` |
 | `find the shortest path` | `algorithm`, `distance_units`, `origin_snap_distance`, `destination_snap_distance`, `node_scans` |
