@@ -466,10 +466,10 @@ def bench_networks(results, networks):
                     results.cell("reduce", row, "Reduce", ms)
                     results.cell("reduce", row, "Added", added, unit="MiB")
                     results.cell(
-                        "reduce", row, "Effective nodes", nodes, "count"
+                        "reduce", row, "Kept nodes", nodes, "count"
                     )
                     results.cell(
-                        "reduce", row, "Effective edges", red_edges, "count"
+                        "reduce", row, "Kept edges", red_edges, "count"
                     )
                     results.cell(
                         "reduce",
@@ -484,7 +484,7 @@ def bench_networks(results, networks):
                     continue
                 row = [net, state]
                 results.cell(
-                    "query", row, "Effective nodes", nodes, unit="count"
+                    "query", row, "Kept nodes", nodes, unit="count"
                 )
                 for algorithm, label in ALGORITHMS:
                     # About 1 s per query on the world network: it would double the run

@@ -11,9 +11,9 @@
 #include "node_marking.hpp"
 
 // This file defines every reduction rule of Graph::create_reduction: the node tests that choose
-// which nodes to hide, the list of reduction rules (REDUCTION_RULES), the marking of a next
-// level (mark_nodes_of_the_next_level), argument validation (find_reduction_rule), and the
-// condition for adding a next level (should_add_next_level).
+// which nodes to hide, the list of reduction rules (REDUCTION_RULES), the marking of a second
+// level (mark_nodes_of_the_second_level), argument validation (find_reduction_rule), and the
+// condition for adding a second level (should_add_second_level).
 // node_marking.hpp explains how passes run these tests. scgraph/helpers/reduction_rules.py is
 // the pure-Python version.
 
@@ -150,13 +150,13 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
     return true;
 }
 
-// has_no_more_extra_edges_than and has_neighbor are the tests of the next level of a reduction,
+// has_no_more_extra_edges_than and has_neighbor are the tests of the second level of a reduction,
 // for level_count = 2. They run on the graph of the kept nodes of the first level, after any
-// reduction rule. scgraph/graph_reducer.py explains the levels of a reduction (THE NEXT LEVEL).
+// reduction rule. scgraph/graph_reducer.py explains the levels of a reduction (THE SECOND LEVEL).
 //
 // WHAT THEY ANSWER
 //   The star-mesh test passes only when the reduced graph gets no more edges. The tests of the
-//   next level accept more edges for fewer nodes. A search then visits fewer nodes, and each
+//   second level accept more edges for fewer nodes. A search then visits fewer nodes, and each
 //   node has more edges.
 //   The "extra edges" of a node are the edges that the graph gets when the node is hidden: its
 //   missing edges minus its own edges. The missing edges are those of the star-mesh test.
@@ -181,7 +181,7 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 //   4. The node passes when missing is not above removed + N.
 //
 // WHY THESE VALUES
-//   - No limit on the count of neighbors: the next level runs on the kept nodes of the first
+//   - No limit on the count of neighbors: the second level runs on the kept nodes of the first
 //     level, which are much fewer than the nodes of the graph, and accepts up to 1,024 extra
 //     edges. A node with more than 16 neighbors can still have 1,024 extra edges or fewer.
 //   - Doubling bounds from 1 to 1,024, then has_neighbor: the nodes that add the fewest edges
@@ -214,7 +214,7 @@ inline bool has_no_more_extra_edges_than(
 }
 
 // This test passes for every node with an in-neighbor or an out-neighbor in the reduced graph.
-// It is the last test of the next level.
+// It is the last test of the second level.
 inline bool has_neighbor(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
     return neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id).count != 0 ||
            neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id).count != 0;
@@ -237,10 +237,10 @@ inline constexpr ReductionRule REDUCTION_RULES[] = {
     {"pass_through", mark_reduced_nodes<is_pass_through_node>},
 };
 
-// mark_nodes_of_the_next_level marks the nodes of the graph of the next level, for
-// level_count = 2: mark_reduced_nodes with the tests of the next level, in the order of their
+// mark_nodes_of_the_second_level marks the nodes of the graph of the second level, for
+// level_count = 2: mark_reduced_nodes with the tests of the second level, in the order of their
 // runs. These tests do not depend on the reduction rule of the first level.
-inline constexpr MarkNodesFunction mark_nodes_of_the_next_level =
+inline constexpr MarkNodesFunction mark_nodes_of_the_second_level =
     mark_reduced_nodes<has_no_more_extra_edges_than<1>, has_no_more_extra_edges_than<2>,
                        has_no_more_extra_edges_than<4>, has_no_more_extra_edges_than<8>,
                        has_no_more_extra_edges_than<16>, has_no_more_extra_edges_than<32>,
@@ -260,17 +260,17 @@ inline const ReductionRule& find_reduction_rule(const std::string& reduction_rul
     throw std::invalid_argument("no reduction rule is named '" + reduction_rule + "'");
 }
 
-// This function tells whether a reduced graph gets a next level. `kept_node_count` is the count
+// This function tells whether a reduced graph gets a second level. `kept_node_count` is the count
 // of the kept nodes of its first level. `max_node_count_of_chain` is the limit of a chain.
 //
 // WHY THIS RULE
-//   The last test of a next level passes every node with a neighbor, so only the chain limit
-//   keeps a node. When one chain can contain all the kept nodes, the next level reduces them
-//   all. Every query then has its two ends in one chain of the next level, and no search reads
-//   the reduced graph of the next level. So a graph gets a next level only when it has more
+//   The last test of a second level passes every node with a neighbor, so only the chain limit
+//   keeps a node. When one chain can contain all the kept nodes, the second level reduces them
+//   all. Every query then has its two ends in one chain of the second level, and no search reads
+//   the reduced graph of the second level. So a graph gets a second level only when it has more
 //   kept nodes than one chain can contain. Without a chain limit, one chain can always contain
 //   them all. So a reduction of two levels needs a chain limit
 //   (scgraph.graph_utils.read_reduction_settings).
-inline bool should_add_next_level(int kept_node_count, int32_t max_node_count_of_chain) {
+inline bool should_add_second_level(int kept_node_count, int32_t max_node_count_of_chain) {
     return kept_node_count > max_node_count_of_chain;
 }

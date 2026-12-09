@@ -151,7 +151,7 @@ def _read_routes_to_the_boundary(
             " routes_to_the_boundary=['searched', 'stored'])"
         )
     choices = _join_choices(RoutesToTheBoundary)
-    for level, value in zip(("first", "next"), values):
+    for level, value in zip(("first", "second"), values):
         if value not in list(RoutesToTheBoundary):
             raise ValueError(
                 f"routes_to_the_boundary must be {choices}, not {value!r}"
@@ -216,8 +216,8 @@ def read_reduction_settings(
             )
     elif level_count == 2:
         # Without a chain limit, one chain can contain every kept node, and
-        # no search would read the reduced graph of the next level
-        # (`should_add_next_level` in `scgraph/helpers/reduction_rules.py`).
+        # no search would read the reduced graph of the second level
+        # (`should_add_second_level` in `scgraph/helpers/reduction_rules.py`).
         raise ValueError(
             "max_node_count_of_chain must be an int with level_count=2, not"
             " None"
