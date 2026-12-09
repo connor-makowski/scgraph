@@ -2,9 +2,9 @@
 This module defines every reduction rule that `Graph.create_reduction` accepts.
 A node test tells whether a reduction rule marks one node. A reduction rule gives
 one node test or more. The dict `REDUCTION_RULES` gives each reduction rule by
-its name. `scgraph/graph_reducer.py` (THE NEXT LEVEL) explains the next level.
-`NEXT_LEVEL_TESTS` holds the node tests of a next level, and
-`should_add_next_level` tells whether a graph gets a next level. This module is
+its name. `scgraph/graph_reducer.py` (THE SECOND LEVEL) explains the second level.
+`SECOND_LEVEL_TESTS` holds the node tests of a second level, and
+`should_add_second_level` tells whether a graph gets a second level. This module is
 the pure-Python version of `scgraph/cpp/src/reduction_rules.hpp`, which explains
 each test and rule with examples. Read it first. This module is internal.
 `scgraph/helpers/node_marking.py` runs the tests.
@@ -142,8 +142,8 @@ def has_no_more_extra_edges_than(
     Tell whether a node has no more than `max_extra_edge_count` extra edges.
     A missing edge goes from one neighbor of the node to another neighbor,
     where the graph has no such edge. The extra edges of a node are its
-    missing edges minus its own edges. It is a test of the next level
-    (`scgraph/graph_reducer.py`, THE NEXT LEVEL). Unlike the star-mesh
+    missing edges minus its own edges. It is a test of the second level
+    (`scgraph/graph_reducer.py`, THE SECOND LEVEL). Unlike the star-mesh
     test, this test has no limit on the count of neighbors. Example: a node has
     edges both ways with four other nodes, and no edge joins two of them. The
     node has 8 edges and 12 missing edges, so it has 4 extra edges. It passes
@@ -188,7 +188,7 @@ def has_neighbor(
 ) -> bool:
     """
     Tell whether a node has an in-neighbor or an out-neighbor in the reduced
-    graph. It is the last test of the next level.
+    graph. It is the last test of the second level.
 
     Args:
         node_id: The id of the node.
@@ -224,10 +224,10 @@ REDUCTION_RULES: dict[str, ReductionRule] = {
     )
 }
 
-# The tests of the next level, for `level_count=2`, in the order of their runs.
+# The tests of the second level, for `level_count=2`, in the order of their runs.
 # They do not depend on the reduction rule of the first level.
 # `scgraph/cpp/src/reduction_rules.hpp` explains the progression of bounds.
-NEXT_LEVEL_TESTS: tuple[ReductionTest, ...] = (
+SECOND_LEVEL_TESTS: tuple[ReductionTest, ...] = (
     *(
         partial(
             has_no_more_extra_edges_than,
@@ -251,14 +251,14 @@ NEXT_LEVEL_TESTS: tuple[ReductionTest, ...] = (
 )
 
 
-def should_add_next_level(
+def should_add_second_level(
     kept_node_count: int, max_node_count_of_chain: int
 ) -> bool:
     """
-    Tell whether a reduced graph gets a next level.
+    Tell whether a reduced graph gets a second level.
 
-    A graph gets a next level only when it has more kept nodes than one chain
-    can contain. `should_add_next_level` in `reduction_rules.hpp` explains why.
+    A graph gets a second level only when it has more kept nodes than one chain
+    can contain. `should_add_second_level` in `reduction_rules.hpp` explains why.
 
     Args:
         kept_node_count: Count of kept nodes of the first level.
