@@ -428,13 +428,14 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
 
     // Expand start_node (hop 1) inline so direct 1-hop witnesses resolve without touching the heap.
     size_t resolved_count = 0;
+    double limit_tol = max_dist + 1e-9;
     for (const auto& edge : active_out_[start_node]) {
         const int neighbor_id = edge.target;
         if (neighbor_id == avoid_node) {
             continue;
         }
         const double nd = edge.weight;
-        if (nd > max_dist) {
+        if (nd > limit_tol) {
             continue;
         }
         witness_seen_stamp_[neighbor_id] = stamp;
@@ -442,7 +443,7 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
         witness_hops_[neighbor_id] = 1;
         if (witness_target_stamp_[neighbor_id] == tgen &&
             !witness_resolved_[neighbor_id] &&
-            nd <= witness_targets_[neighbor_id]) {
+            nd <= witness_targets_[neighbor_id] + 1e-9) {
             witness_resolved_[neighbor_id] = 1;
             if (++resolved_count >= num_targets) {
                 return;
@@ -453,10 +454,25 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
         }
     }
 
+    // Tighten the search radius to the farthest still-unresolved target so distant
+    // already-witnessed neighbors (e.g. a high-degree hub) are never expanded.
+    if (resolved_count > 0 && !heap.empty()) {
+        double unresolved_max = 0.0;
+        for (const auto& out_edge : active_out_[avoid_node]) {
+            const int dst = out_edge.target;
+            if (dst != start_node && witness_target_stamp_[dst] == tgen && !witness_resolved_[dst]) {
+                if (witness_targets_[dst] > unresolved_max) {
+                    unresolved_max = witness_targets_[dst];
+                }
+            }
+        }
+        limit_tol = unresolved_max + 1e-9;
+    }
+
     int settled_count = 1;
     while (!heap.empty() && settled_count < settled_limit) {
         const auto [current_distance, current_id] = heap4_pop(heap);
-        if (current_distance > max_dist) {
+        if (current_distance > limit_tol) {
             break;
         }
         if (current_distance > witness_distances_[current_id]) {
@@ -480,7 +496,7 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
                 continue;
             }
             const double nd = current_distance + edge.weight;
-            if (nd > max_dist) {
+            if (nd > limit_tol) {
                 continue;
             }
             if (witness_seen_stamp_[neighbor_id] != stamp || nd < witness_distances_[neighbor_id]) {
@@ -489,7 +505,7 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
                 witness_hops_[neighbor_id] = next_hops;
                 if (witness_target_stamp_[neighbor_id] == tgen &&
                     !witness_resolved_[neighbor_id] &&
-                    nd <= witness_targets_[neighbor_id]) {
+                    nd <= witness_targets_[neighbor_id] + 1e-9) {
                     witness_resolved_[neighbor_id] = 1;
                     if (++resolved_count >= num_targets) {
                         return;
@@ -556,7 +572,7 @@ int CHGraph::evaluate_shortcuts(int node_id) const {
                 continue;
             }
             const double sc_dist = in_w + out_edge.weight;
-            if (witness_seen_stamp_[dst] != witness_stamp_ || witness_distances_[dst] > sc_dist) {
+            if (witness_seen_stamp_[dst] != witness_stamp_ || witness_distances_[dst] > sc_dist + 1e-9) {
                 const int hops = in_edge.hops + out_edge.hops;
                 eval_added_hops_ += hops;
                 eval_shortcuts_.push_back({src, dst, node_id, hops, sc_dist});
@@ -568,7 +584,14 @@ int CHGraph::evaluate_shortcuts(int node_id) const {
 
 double CHGraph::default_heuristic(int node_id) const {
     const int shortcuts_needed = evaluate_shortcuts(node_id);
-    const int removed_arcs = 1 + static_cast<int>(active_in_[node_id].size() + active_out_[node_id].size());
+    const int in_edges = static_cast<int>(active_in_[node_id].size());
+    const int out_edges = static_cast<int>(active_out_[node_id].size());
+    // Nodes needing zero shortcuts add no edges and can peel away before any
+    // shortcut-adding node, shallowest hierarchy level first.
+    if (shortcuts_needed == 0) {
+        return -1.0 / (1.0 + static_cast<double>(level_[node_id]));
+    }
+    const int removed_arcs = 1 + in_edges + out_edges;
     int removed_hops = 1;
     for (const auto& e : active_in_[node_id]) {
         removed_hops += e.hops;
@@ -603,6 +626,7 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
 
     int rank = 0;
     std::vector<uint8_t> up_to_date(nodes_count, 0);
+    std::vector<int> pushed_level(nodes_count, 0);
     using PQItem = std::pair<double, int>;
     std::priority_queue<PQItem, std::vector<PQItem>, std::greater<PQItem>> open_leaves;
     for (int node_id = 0; node_id < nodes_count; ++node_id) {
@@ -629,9 +653,17 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
             current_heuristic = heuristic_fn ? heuristic_fn(this, node_id) : default_heuristic(node_id);
             up_to_date[node_id] = 1;
             evaluated_now = true;
-            if (!open_leaves.empty() && current_heuristic > open_leaves.top().first + 1e-9) {
-                open_leaves.push({current_heuristic, node_id});
-                continue;
+            if (!open_leaves.empty()) {
+                const auto [top_val, top_id] = open_leaves.top();
+                double top_est = top_val;
+                if (!heuristic_fn && !up_to_date[top_id]) {
+                    top_est += static_cast<double>(level_[top_id] - pushed_level[top_id]);
+                }
+                if (current_heuristic > top_est + 1e-9) {
+                    pushed_level[node_id] = level_[node_id];
+                    open_leaves.push({current_heuristic, node_id});
+                    continue;
+                }
             }
         }
 

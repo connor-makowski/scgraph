@@ -265,10 +265,12 @@ class CHGraphPreprocessing:
           by those shortcuts.
         - `removed_arcs` is `1 + in + out`, and `removed_hops` is 1 plus the
           sum of original edges represented by the incident edges.
-        - The importance is `level + shortcuts / removed_arcs + added_hops / removed_hops`.
+        - The importance is `-1 / (1 + level)` when `shortcuts` is 0, so
+          zero-shortcut nodes peel away first (shallowest level first).
+          Otherwise it is `level + shortcuts / removed_arcs + added_hops / removed_hops`.
         - Example: node 1 joins nodes 0, 2 and 3, with edges of weight 1 in
           both directions. Nodes 0, 2 and 3 each need 0 shortcuts at level 0,
-          giving importance 0.0, so they are contracted before node 1.
+          giving importance -1.0, so they are contracted before node 1.
 
         Required Arguments:
 
@@ -291,6 +293,8 @@ class CHGraphPreprocessing:
 
         in_row = contracting_inverse_graph[node_id]
         out_row = contracting_graph[node_id]
+        if shortcuts_needed == 0:
+            return -1.0 / (1.0 + self._hierarchy_depth_of_each_node[node_id])
         removed_arcs = 1 + len(in_row) + len(out_row)
         in_hops = self._in_hops[node_id]
         out_hops = self._out_hops[node_id]
@@ -370,7 +374,7 @@ class CHGraphPreprocessing:
 
             for out_neighbor_id in witness_target_ids:
                 shortcut_distance = witness_targets[out_neighbor_id]
-                if distances[out_neighbor_id] > shortcut_distance:
+                if distances[out_neighbor_id] > shortcut_distance + 1e-9:
                     hops = in_hop + out_hops_row.get(out_neighbor_id, 1)
                     self._eval_added_hops += hops
                     shortcuts.append(
@@ -440,11 +444,13 @@ class CHGraphPreprocessing:
         resolved_count = 0
         num_targets = len(target_ids)
 
-        # Expand start_node (hop 1) inline so direct 1-hop witnesses resolve without heap ops.
+        # Expand start_node (hop 1) inline so direct 1-hop witnesses resolve
+        # without touching the heap.
+        limit_tol = max_dist + 1e-9
         for neighbor_id, weight in contracting_graph[start_node].items():
             if neighbor_id == avoid_node or contracted[neighbor_id]:
                 continue
-            if weight > max_dist:
+            if weight > limit_tol:
                 continue
             if witness_distances[neighbor_id] == _inf:
                 witness_visited.append(neighbor_id)
@@ -454,7 +460,7 @@ class CHGraphPreprocessing:
             if (
                 target_limit is not None
                 and not witness_resolved[neighbor_id]
-                and weight <= target_limit
+                and weight <= target_limit + 1e-9
             ):
                 witness_resolved[neighbor_id] = True
                 resolved_count += 1
@@ -463,10 +469,21 @@ class CHGraphPreprocessing:
             if _WITNESS_HOP_LIMIT > 1 and settled_limit > 1:
                 heappush(open_leaves, (weight, neighbor_id))
 
+        # Tighten the search radius to the farthest still-unresolved target so
+        # distant already-witnessed neighbors are never expanded.
+        if resolved_count > 0 and open_leaves:
+            unresolved_max = 0.0
+            for tid in target_ids:
+                if not witness_resolved[tid]:
+                    lim = targets[tid]
+                    if lim > unresolved_max:
+                        unresolved_max = lim
+            limit_tol = unresolved_max + 1e-9
+
         settled_count = 1
         while open_leaves and settled_count < settled_limit:
             current_distance, current_id = heappop(open_leaves)
-            if current_distance > max_dist:
+            if current_distance > limit_tol:
                 break
             if current_distance > witness_distances[current_id]:
                 continue
@@ -487,7 +504,7 @@ class CHGraphPreprocessing:
                     continue
                 possible_distance = current_distance + weight
                 if (
-                    possible_distance <= max_dist
+                    possible_distance <= limit_tol
                     and possible_distance < witness_distances[neighbor_id]
                 ):
                     if witness_distances[neighbor_id] == _inf:
@@ -498,7 +515,7 @@ class CHGraphPreprocessing:
                     if (
                         target_limit is not None
                         and not witness_resolved[neighbor_id]
-                        and possible_distance <= target_limit
+                        and possible_distance <= target_limit + 1e-9
                     ):
                         witness_resolved[neighbor_id] = True
                         resolved_count += 1
@@ -556,12 +573,14 @@ class CHGraphPreprocessing:
         hierarchy_depth_of_each_node = self._hierarchy_depth_of_each_node
 
         rank = 0
+        use_default_heuristic = heuristic_fn is None
         if heuristic_fn is None:
 
             def heuristic_fn(graph, node):
                 return graph.default_heuristic(node)
 
         up_to_date = [False] * self.nodes_count
+        pushed_level = [0] * self.nodes_count
 
         open_leaves: list[tuple[float, int]] = []
         for node_id in range(self.nodes_count):
@@ -601,9 +620,20 @@ class CHGraphPreprocessing:
                         ) from None
                 up_to_date[node_id] = True
                 evaluated_now = True
-                if open_leaves and current_heuristic > open_leaves[0][0] + 1e-9:
-                    heappush(open_leaves, (current_heuristic, node_id))
-                    continue
+                if open_leaves:
+                    top_val, top_id = open_leaves[0]
+                    top_est = top_val
+                    if use_default_heuristic and not up_to_date[top_id]:
+                        top_est += (
+                            hierarchy_depth_of_each_node[top_id]
+                            - pushed_level[top_id]
+                        )
+                    if current_heuristic > top_est + 1e-9:
+                        pushed_level[node_id] = hierarchy_depth_of_each_node[
+                            node_id
+                        ]
+                        heappush(open_leaves, (current_heuristic, node_id))
+                        continue
 
             # Contract node_id
             ranks[node_id] = rank

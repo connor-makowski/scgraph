@@ -9,7 +9,8 @@
 namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
-constexpr int kAccessBlockSize = 64;
+constexpr int kAccessBlockSize = 16;
+constexpr size_t kMaxStoredConeSize = 128;
 
 void check_num_transit_nodes(int num_transit_nodes) {
     if (num_transit_nodes < 0) {
@@ -31,6 +32,9 @@ inline void set_mask_bit(uint64_t& lo, uint64_t& hi, int node_id) {
 }
 
 inline bool sorted_ranges_intersect(const int* a, int a_len, const int* b, int b_len) {
+    if ((a_len > 0 && a[0] == -1) || (b_len > 0 && b[0] == -1)) {
+        return true;
+    }
     int i = 0;
     int j = 0;
     while (i < a_len && j < b_len) {
@@ -345,7 +349,7 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
         std::vector<double> dist;
         std::vector<uint32_t> seen;
         uint32_t stamp = 0;
-        std::vector<HeapEntry> heap;
+        CHMinIDQueue queue;
         std::vector<std::pair<int, double>> raw_access;
         std::vector<std::pair<int, double>> pruned;
     };
@@ -354,13 +358,13 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
     const int64_t task_count = (node_count_i64 + kAccessBlockSize - 1) / kAccessBlockSize;
     const int thread_count = count_threads_for_tasks(task_count);
     std::vector<AccessWorkerContext> contexts(static_cast<size_t>(thread_count));
-    const std::greater<HeapEntry> compare;
 
     run_tasks_on_threads(task_count, thread_count, [&](int64_t task_id, int thread_id) {
         auto& ctx = contexts[static_cast<size_t>(thread_id)];
         if (ctx.seen.empty()) {
             ctx.dist.assign(nodes_count, kInf);
             ctx.seen.assign(nodes_count, 0);
+            ctx.queue.ensure_size(nodes_count);
         }
 
         auto run_cone = [&](int ext_start, bool forward, SpaceMask& mask,
@@ -392,20 +396,16 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
 
             ctx.dist[start_int] = 0.0;
             ctx.seen[start_int] = stamp;
-            ctx.heap.clear();
-            ctx.heap.push_back({0.0, start_int});
+            ctx.queue.clear();
+            ctx.queue.push(start_int, 0.0);
             ctx.raw_access.clear();
             out_cone.clear();
+            bool cone_overflow = false;
             uint64_t lo = 0;
             uint64_t hi = 0;
 
-            while (!ctx.heap.empty()) {
-                std::pop_heap(ctx.heap.begin(), ctx.heap.end(), compare);
-                const auto [d, u] = ctx.heap.back();
-                ctx.heap.pop_back();
-                if (d > ctx.dist[u]) {
-                    continue;
-                }
+            while (!ctx.queue.empty()) {
+                const auto [u, d] = ctx.queue.pop();
                 const int u_tn = tn_int_idx[u];
                 if (u_tn != -1) {
                     if (out_list != nullptr) {
@@ -425,19 +425,35 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
                     continue;
                 }
                 set_mask_bit(lo, hi, u);
-                out_cone.push_back(u);
+                if (!cone_overflow) {
+                    if (out_cone.size() < kMaxStoredConeSize) {
+                        out_cone.push_back(u);
+                    } else {
+                        cone_overflow = true;
+                    }
+                }
                 for (int ei = off[u], end = off[u + 1]; ei < end; ++ei) {
                     const int v = tgt[ei];
                     const double nd = d + wts[ei];
-                    if (ctx.seen[v] != stamp || nd < ctx.dist[v]) {
+                    if (ctx.seen[v] != stamp) {
                         ctx.seen[v] = stamp;
                         ctx.dist[v] = nd;
-                        ctx.heap.push_back({nd, v});
-                        std::push_heap(ctx.heap.begin(), ctx.heap.end(), compare);
+                        ctx.queue.push(v, nd);
+                    } else if (nd < ctx.dist[v]) {
+                        ctx.dist[v] = nd;
+                        if (ctx.queue.contains(v)) {
+                            ctx.queue.decrease_key(v, nd);
+                        } else {
+                            ctx.queue.push(v, nd);
+                        }
                     }
                 }
             }
-            std::sort(out_cone.begin(), out_cone.end());
+            if (cone_overflow) {
+                out_cone.assign(1, -1);
+            } else {
+                std::sort(out_cone.begin(), out_cone.end());
+            }
             mask = {lo, hi};
 
             if (out_list != nullptr) {
