@@ -405,6 +405,14 @@ def load_reduced_geograph(net):
 
 
 def reduced_counts(graph_object):
+    """
+    Return the counts of the nodes and of the edges that a search runs on.
+    With two levels, these are the kept nodes of the last level. No public
+    attribute gives the edges between them, so the count of edges is None.
+    """
+    levels = getattr(graph_object, "reduction_level_table", [])
+    if len(levels) > 1:
+        return levels[-1]["kept_node_count"], None
     is_red = graph_object.is_reduced
     rg = graph_object.reduced_graph
     nodes = sum(1 for r in is_red if not r)
@@ -496,9 +504,10 @@ def bench_networks(results, networks):
                     results.cell(
                         "reduce", row, "Effective nodes", nodes, "count"
                     )
-                    results.cell(
-                        "reduce", row, "Effective edges", red_edges, "count"
-                    )
+                    if red_edges is not None:
+                        results.cell(
+                            "reduce", row, "Effective edges", red_edges, "count"
+                        )
                     results.cell(
                         "reduce",
                         row,
@@ -1039,7 +1048,7 @@ def bench_synthetic(results):
             row = [name, operation]
             results.cell("synthetic", row, "Time", ms)
             if operation in states:
-                kept = sum(not is_reduced for is_reduced in graph.is_reduced)
+                kept = reduced_counts(graph)[0]
                 results.cell("synthetic", row, "Kept nodes", kept, "count")
 
     name = f"Ladder, {LADDER_LEG_COUNT} legs"
