@@ -17,13 +17,25 @@ class CHGraph;
 class TNRGraph;
 class Graph;
 
+struct ReductionSettings {
+    int iterations = -1;
+    std::string reduction_rule = "star_mesh";
+    std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN;
+
+    bool operator==(const ReductionSettings&) const = default;
+};
+
 // GraphReducer manages the reduction of a Graph: marking nodes with a reduction rule
 // (reduction_rules.hpp), reading a GraphReduction (graph_reduction.hpp), maintaining an
 // optional next level, and expanding reduced paths back to original nodes.
 // scgraph/graph_reducer.py explains the full reduction model and the next level, with examples.
 class GraphReducer : public GraphUtils {
 protected:
-    // After reduce(), the graph reads a reduction (graph_reduction.hpp) with the weights of one
+    // Saved settings of create_reduction(), kept across edits and reset_cache().
+    // Empty when no reduction is configured, or after remove_reduction().
+    std::optional<ReductionSettings> reduction_settings_;
+
+    // After create_reduction(), the graph reads a reduction (graph_reduction.hpp) with the weights of one
     // of its metrics. The reduction is shared: several graphs can read it, each with its metric,
     // and no array is copied.
     // - reduced_graph and reduced_inverse_graph are the two reduced graphs of the reduction with
@@ -84,6 +96,13 @@ protected:
     // as an error of the first level does.
     void add_next_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
                              std::optional<int32_t> max_node_count_of_chain);
+
+    // Builds the reduction saved in reduction_settings_. On error, forgets reduction_settings_
+    // and leaves the graph unreduced.
+    void build_configured_reduction();
+
+    // Drops built reduction data without clearing inverse_graph or cached shortest path trees.
+    void drop_reduction();
 
 public:
     virtual ~GraphReducer() = default;
@@ -177,14 +196,26 @@ public:
                                                                std::optional<int32_t> max_node_count_of_chain,
                                                                std::optional<int> reducible_node_count = std::nullopt);
 
-    // This method marks the nodes with the reduction rule `reduction_rule` ("star_triangle",
-    // "star_mesh", "star_cluster" or "pass_through"), with chains of `max_node_count_of_chain`
-    // nodes or fewer when it has a value. It then builds a reduction for the weights of the graph
-    // as its one metric, reads it, and adds the next level when the rule needs one
-    // (add_next_level_if_needed).
-    void reduce(int iterations = -1, const std::string& reduction_rule = "star_mesh",
-                std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN);
+    // Configures a reduction and builds it now unless `lazy` is true. Saved settings survive
+    // edits and reset_cache() until remove_reduction() is called.
+    void create_reduction(int iterations = -1, const std::string& reduction_rule = "star_mesh",
+                          std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+                          bool lazy = false);
 
-    // Override reset_cache to clear reduction data
+    // Disables the reduction and clears any built reduction and dependent caches.
+    void remove_reduction();
+
+    // Builds the configured reduction if it is missing. Fast inline no-op on the hot path.
+    void ensure_reduction() {
+        if (reduction_ || !reduction_settings_) {
+            return;
+        }
+        build_configured_reduction();
+    }
+
+    bool has_reduction_settings() const { return reduction_settings_.has_value(); }
+    void clear_reduction_settings() { reduction_settings_.reset(); }
+
+    // Override reset_cache to clear built reduction data while keeping reduction_settings_.
     void reset_cache() override;
 };

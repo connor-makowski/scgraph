@@ -112,12 +112,7 @@ CsrGraph GraphReducer::get_or_build_reduced_graph_with_routes_to_the_boundary(bo
                     static_cast<int64_t>(arrays.edge_destination_node_ids.size()));
 }
 
-void GraphReducer::reset_cache() {
-    GraphUtils::reset_cache();
-    // A search on a reduced graph does not read the inverse graph. A search that needs it builds
-    // it again (ensure_inverse_graph).
-    inverse_graph.clear();
-    inverse_graph_computed = false;
+void GraphReducer::drop_reduction() {
     reduction_.reset();
     reduction_with_routes_to_the_boundary_.reset();
     next_level_graph_.reset();
@@ -126,6 +121,15 @@ void GraphReducer::reset_cache() {
     reduced_node_chain_ids = {};
     reduced_graph.clear();
     reduced_inverse_graph.clear();
+}
+
+void GraphReducer::reset_cache() {
+    GraphUtils::reset_cache();
+    // A search on a reduced graph does not read the inverse graph. A search that needs it builds
+    // it again (ensure_inverse_graph).
+    inverse_graph.clear();
+    inverse_graph_computed = false;
+    drop_reduction();
 }
 
 void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id) {
@@ -223,19 +227,48 @@ void GraphReducer::add_next_level_marked_by(const std::function<std::vector<uint
     }
 }
 
-void GraphReducer::reduce(int iterations, const std::string& reduction_rule,
-                          std::optional<int32_t> max_node_count_of_chain) {
-    // The arguments are checked before the graph drops its reduction
+void GraphReducer::build_configured_reduction() {
+    const ReductionSettings settings = *reduction_settings_;
+    try {
+        reduce_with(
+            build_reduction_from_marks(
+                mark_reduced_nodes(settings.iterations, settings.reduction_rule, settings.max_node_count_of_chain),
+                settings.max_node_count_of_chain),
+            0);
+        add_next_level_if_needed(settings.iterations, settings.reduction_rule, settings.max_node_count_of_chain);
+    } catch (...) {
+        reduction_settings_.reset();
+        this->reset_cache();
+        throw;
+    }
+}
+
+void GraphReducer::create_reduction(int iterations, const std::string& reduction_rule,
+                                    std::optional<int32_t> max_node_count_of_chain, bool lazy) {
+    // Validate arguments before changing any state on the graph.
     find_reduction_rule(iterations, reduction_rule, max_node_count_of_chain);
-    // count_threads_for_tasks throws for a wrong value of SCGRAPH_MAX_THREADS. It runs here, before the
-    // graph drops its reduction, so that a wrong value leaves the graph as it was.
+    // count_threads_for_tasks throws for a wrong value of SCGRAPH_MAX_THREADS. It runs here,
+    // before the graph drops its reduction, so a wrong value leaves the graph unchanged.
     count_threads_for_tasks(1);
-    this->reset_cache();
-    if (iterations != 0) {
-        reduce_with(build_reduction_from_marks(mark_reduced_nodes(iterations, reduction_rule, max_node_count_of_chain),
-                                               max_node_count_of_chain),
-                    0);
-        add_next_level_if_needed(iterations, reduction_rule, max_node_count_of_chain);
+    if (iterations == 0) {
+        remove_reduction();
+        return;
+    }
+    const ReductionSettings new_settings{iterations, reduction_rule, max_node_count_of_chain};
+    if (!reduction_settings_ || *reduction_settings_ != new_settings) {
+        reduction_settings_ = new_settings;
+        this->reset_cache();
+    }
+    if (!lazy) {
+        ensure_reduction();
+    }
+}
+
+void GraphReducer::remove_reduction() {
+    const bool had_reduction = (reduction_ != nullptr);
+    reduction_settings_.reset();
+    if (had_reduction) {
+        this->reset_cache();
     }
 }
 

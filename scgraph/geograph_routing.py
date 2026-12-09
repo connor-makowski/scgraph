@@ -614,13 +614,14 @@ class GeoGraphRouting:
                     - Note: Requires that both node_addition_type and destination_node_addition_type are 'kdclosest'
                 - 'contraction_hierarchy' -> GraphAlgorithms.contraction_hierarchy
                     - Bidirectional Dijkstra on a preprocessed Contraction Hierarchy graph
-                    - Requires one-time preprocessing via graph_object.create_contraction_hierarchy()
-                      (called automatically on first use if not already done)
+                    - Uses one-time preprocessing per metric via `create_contraction_hierarchy()`
+                      (called automatically on first use if not already configured)
                     - Very fast for arbitrary origin-destination queries on large graphs
                     - Note: Requires that both node_addition_type and destination_node_addition_type are 'kdclosest'
                 - 'tnr' -> TNRGraph.search
                     - Transit Node Routing; extremely fast for global queries on large graphs
-                    - Requires preprocessing via TNRGraph initialization or create_tnr_hierarchy()
+                    - Uses one-time preprocessing per metric via `create_tnr_hierarchy()`
+                      (called automatically on first use if not already configured)
                     - Note: Requires that both node_addition_type and destination_node_addition_type are 'kdclosest'
                 - Any callable that accepts:
                     - `graph`: The graph (list[dict[int, int | float]]) to perform the shortest path on
@@ -827,13 +828,18 @@ class GeoGraphRouting:
         if is_direct:
             output = {"path": [], "length": direct_length * circuity_ratio}
         else:
-            output = self._find_route(
-                search_function,
-                algorithm_kwargs,
-                origin_id,
-                destination_id,
-                metric,
-            )
+            try:
+                output = self._find_route(
+                    search_function,
+                    algorithm_kwargs,
+                    origin_id,
+                    destination_id,
+                    metric,
+                )
+            finally:
+                self._store_implicit_hierarchy_settings(
+                    algorithm_name, metric, graph_object
+                )
             if circuity_ratio != 1.0:
                 path = output.get("path")
                 entry_node = path[0] if path else next(iter(origin_id))
@@ -993,8 +999,8 @@ class GeoGraphRouting:
             - Of several paths with the same totals in the metrics of `metrics`, one is returned
             - Each query point snaps to its closest node. When the straight line between the two points is not longer than the line from a point to its node, the result is this straight line alone, as in `get_shortest_path`
             - The search keeps several paths at each node, so it takes longer than `get_shortest_path` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the path. `max_paths` and `dominance_tolerance` bound a large front. `max_search_labels` bounds the memory of the search
-            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes. A path across a continent can then need more labels than `max_search_labels`. The search then returns the Pareto paths with the smallest totals of the first metric, and warns. For every Pareto path of such a route, call `reduce()` first, or load the network without the node mode `road`. A `dominance_tolerance` is not enough for such a route
-            - On a reduced geograph (`reduce()`), the search runs on the kept nodes of the reduction and returns the same Pareto paths, with fewer labels. Of several paths with the same totals, it may return another one. When two totals differ only by the rounding of a sum, the reduced geograph and the network can return one path more or less, and with `max_paths` a path whose totals equal those of another one in the first metric. The first search after `reduce()`, or after a change of the metrics, builds the graph of the kept nodes once. A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
+            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes. A path across a continent can then need more labels than `max_search_labels`. The search then returns the Pareto paths with the smallest totals of the first metric, and warns. For every Pareto path of such a route, call `create_reduction()` first, or load the network without the node mode `road`. A `dominance_tolerance` is not enough for such a route
+            - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto paths, with fewer labels. Of several paths with the same totals, it may return another one. When two totals differ only by the rounding of a sum, the reduced geograph and the network can return one path more or less, and with `max_paths` a path whose totals equal those of another one in the first metric. The first search after `create_reduction()`, or after a change of the metrics, builds the graph of the kept nodes once. A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
             - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*
 
         Required Arguments:
@@ -1114,8 +1120,8 @@ class GeoGraphRouting:
                     "give a larger max_search_labels, or load the network with "
                     "fewer node modes"
                     + (
-                        ", or call reduce() on the geograph first: the search "
-                        "then runs on its kept nodes"
+                        ", or call create_reduction() on the geograph first: "
+                        "the search then runs on its kept nodes"
                         if reduction_with_weights is None
                         else ""
                     )

@@ -13,6 +13,9 @@ TNRGraph::TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
                    std::function<double(CHGraph*, int)> heuristic_fn,
                    const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
     : CHGraph(graph, settled_limit, heuristic_fn, inverse_graph) {
+    if (num_transit_nodes < 0) {
+        throw std::invalid_argument("num_transit_nodes must be 0 or more.");
+    }
     // 1. Select Transit Nodes
     std::vector<int> sorted_nodes(nodes_count);
     for (int i = 0; i < nodes_count; ++i) {
@@ -212,15 +215,13 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
     auto origin_entries = get_node_entries(origin_id);
     auto dest_entries = get_node_entries(destination_id);
 
-    const int node_count = static_cast<int>(original_graph.size());
-    // Every node id that the search reads is below the node count. The build and the load
-    // check the destination ids, add_node checks its keys, and no call of the class removes a
-    // node.
-    if (static_cast<int>(query_f_distances.size()) < node_count) {
-        query_f_distances.resize(node_count, std::numeric_limits<double>::infinity());
-        query_b_distances.resize(node_count, std::numeric_limits<double>::infinity());
-        query_f_parents.resize(node_count, -1);
-        query_b_parents.resize(node_count, -1);
+    // Every node id that the search reads is below nodes_count: the hierarchy is read-only
+    // after construction.
+    if (static_cast<int>(query_f_distances.size()) < nodes_count) {
+        query_f_distances.resize(nodes_count, std::numeric_limits<double>::infinity());
+        query_b_distances.resize(nodes_count, std::numeric_limits<double>::infinity());
+        query_f_parents.resize(nodes_count, -1);
+        query_b_parents.resize(nodes_count, -1);
     }
 
     auto& forward_open_leaves = query_forward_open;
@@ -276,8 +277,8 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
 
             if (current_distance > query_f_distances[current_id]) continue;
 
-            if (current_id < 0 || current_id >= nodes_count || transit_node_to_local_idx[current_id] == -1) {
-                auto relax_forward_edge = [&](int neighbor_id, double weight) {
+            if (transit_node_to_local_idx[current_id] == -1) {
+                for (const auto& [neighbor_id, weight] : forward_graph_[current_id]) {
                     double new_dist = current_distance + weight;
                     if (new_dist < query_f_distances[neighbor_id]) {
                         if (query_f_distances[neighbor_id] == inf && query_b_distances[neighbor_id] == inf) {
@@ -293,18 +294,6 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
                             forward_open_leaves.push({new_dist, neighbor_id});
                         }
                     }
-                };
-                if (current_id < nodes_count) {
-                    for (const auto& [neighbor_id, weight] : forward_graph_[current_id]) {
-                        relax_forward_edge(neighbor_id, weight);
-                    }
-                } else {
-                    // An added node follows only the edges to other added nodes: the routes into
-                    // the hierarchy go through its access nodes.
-                    for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
-                        if (neighbor_id < nodes_count) continue;
-                        relax_forward_edge(neighbor_id, weight);
-                    }
                 }
             }
         } else {
@@ -313,8 +302,8 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
 
             if (current_distance > query_b_distances[current_id]) continue;
 
-            if (current_id < 0 || current_id >= nodes_count || transit_node_to_local_idx[current_id] == -1) {
-                auto relax_backward_edge = [&](int neighbor_id, double weight) {
+            if (transit_node_to_local_idx[current_id] == -1) {
+                for (const auto& [neighbor_id, weight] : backward_graph_[current_id]) {
                     double new_dist = current_distance + weight;
                     if (new_dist < query_b_distances[neighbor_id]) {
                         if (query_b_distances[neighbor_id] == inf && query_f_distances[neighbor_id] == inf) {
@@ -329,18 +318,6 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
                         if (new_dist < best_dist) {
                             backward_open_leaves.push({new_dist, neighbor_id});
                         }
-                    }
-                };
-                if (current_id < nodes_count) {
-                    for (const auto& [neighbor_id, weight] : backward_graph_[current_id]) {
-                        relax_backward_edge(neighbor_id, weight);
-                    }
-                } else {
-                    // An added node follows only the edges to other added nodes: the routes into
-                    // the hierarchy go through its access nodes.
-                    for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
-                        if (neighbor_id < nodes_count) continue;
-                        relax_backward_edge(neighbor_id, weight);
                     }
                 }
             }
@@ -369,9 +346,8 @@ std::optional<GraphResult> TNRGraph::local_search(const NodeIdVariant& origin_id
 }
 
 GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
-    const int node_count = static_cast<int>(original_graph.size());
-    auto origin_entries = check_node_input(origin_id, node_count, "Origin");
-    auto dest_entries = check_node_input(destination_id, node_count, "Destination");
+    auto origin_entries = check_node_input(origin_id, nodes_count, "Origin");
+    auto dest_entries = check_node_input(destination_id, nodes_count, "Destination");
 
     const double inf = std::numeric_limits<double>::infinity();
     if (static_cast<int>(query_forward_access_.size()) < num_transit ||
@@ -405,62 +381,15 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
         }
     };
 
-    // The access nodes of a node added after the build: an upward search from it that stops at
-    // each transit node, as forward_access_nodes holds for the other nodes.
-    auto search_added_node_access = [&](int start_node_id, double start_distance, const CsrGraph& upward_graph,
-                                        auto&& record_access) {
-        std::unordered_map<int, double> distances;
-        distances[start_node_id] = 0.0;
-        using PQItem = std::pair<double, int>;
-        std::priority_queue<PQItem, std::vector<PQItem>, std::greater<PQItem>> open_leaves;
-        open_leaves.push({0.0, start_node_id});
-        while (!open_leaves.empty()) {
-            auto [current_distance, current_id] = open_leaves.top();
-            open_leaves.pop();
-            if (current_distance > distances[current_id]) {
-                continue;
-            }
-            if (current_id >= 0 && current_id < nodes_count && transit_node_to_local_idx[current_id] != -1) {
-                record_access(current_id, start_distance + current_distance);
-                continue;
-            }
-            auto relax = [&](int neighbor_id, double weight) {
-                double new_dist = current_distance + weight;
-                auto it = distances.find(neighbor_id);
-                if (it == distances.end() || new_dist < it->second) {
-                    distances[neighbor_id] = new_dist;
-                    open_leaves.push({new_dist, neighbor_id});
-                }
-            };
-            if (current_id < nodes_count) {
-                for (const auto& [neighbor_id, weight] : upward_graph[current_id]) {
-                    relax(neighbor_id, weight);
-                }
-            } else {
-                for (const auto& [neighbor_id, weight] : original_graph[current_id]) {
-                    relax(neighbor_id, weight);
-                }
-            }
-        }
-    };
-
     for (const auto& [s, d_s] : origin_entries) {
-        if (s < nodes_count) {
-            for (const auto& [tf, df] : forward_access_nodes[s]) {
-                record_forward_access(tf, d_s + df);
-            }
-        } else {
-            search_added_node_access(s, d_s, forward_graph_, record_forward_access);
+        for (const auto& [tf, df] : forward_access_nodes[s]) {
+            record_forward_access(tf, d_s + df);
         }
     }
 
     for (const auto& [t, d_t] : dest_entries) {
-        if (t < nodes_count) {
-            for (const auto& [tb, db] : backward_access_nodes[t]) {
-                record_backward_access(tb, d_t + db);
-            }
-        } else {
-            search_added_node_access(t, d_t, backward_graph_, record_backward_access);
+        for (const auto& [tb, db] : backward_access_nodes[t]) {
+            record_backward_access(tb, d_t + db);
         }
     }
 

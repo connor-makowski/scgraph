@@ -299,7 +299,7 @@ def _load_network(
         # A cache that can't be written: the .graphjson is read at every load, its
         # nodes ordered as the file would have them
         geograph = renumber_in_hilbert_order(geograph)
-        geograph.reduce(reduce_iterations, lazy=True)
+        geograph.create_reduction(reduce_iterations, lazy=True)
         if len(geograph.nodes):  # as load_from_scgraph
             geograph.snap_index  # noqa: B018 (reading it builds the index)
         return geograph
@@ -360,7 +360,7 @@ class GeoGraphNetworks:
             - Note: Deprecated. A call that passes another URL than the default gets a `DeprecationWarning`, and scgraph 5.0 removes the parameter. To load your own network, use `load_from_graphjson` or `load_from_scgraph`
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -761,7 +761,7 @@ class GeoGraphNetworks:
             - Default: None: the `SCGRAPH_CACHE_DIR` environment variable if set, else the platform's cache directory (as in `load_geograph`)
         - `reduce_iterations`
             - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `reduce`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
+            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
             - Default: -1
             - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
@@ -809,6 +809,7 @@ class GeoGraphNetworks:
 
         check_is_not_string(node_modes, "node_modes")
         if lazy:
+            options_copy = dict(options) if options is not None else None
             return LazyGeoGraph(
                 lambda: GeoGraph.build_geograph(
                     name=name,
@@ -817,7 +818,7 @@ class GeoGraphNetworks:
                     reduce_iterations=reduce_iterations,
                     lazy=False,
                     pipeline=pipeline,
-                    options=options,
+                    options=options_copy,
                     work_dir=work_dir,
                     refresh=refresh,
                     local_files_only=local_files_only,

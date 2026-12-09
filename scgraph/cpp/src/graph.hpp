@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <vector>
 #include <unordered_map>
 #include <set>
@@ -18,10 +19,57 @@
 void reset_node_scans();
 std::optional<size_t> get_last_node_scans();
 
+// Optional callback for CH/TNR contraction ordering. `handle` and `equals` allow a binding
+// layer (such as nanobind) to trace Python callables during cyclic GC and compare them with
+// Python equality without coupling graph.hpp to Python headers.
+struct HeuristicCallback {
+    std::function<double(CHGraph*, int)> call = nullptr;
+    void* handle = nullptr;
+    std::function<bool(void*, void*)> equals = nullptr;
+
+    bool matches(const HeuristicCallback& other) const {
+        if (!call && !other.call) {
+            return true;
+        }
+        if (!call || !other.call) {
+            return false;
+        }
+        if (handle != nullptr && other.handle != nullptr && equals) {
+            return equals(handle, other.handle);
+        }
+        return false;
+    }
+};
+
+struct CHHierarchySettings {
+    HeuristicCallback heuristic;
+    int settled_limit = 50;
+
+    bool matches(const CHHierarchySettings& other) const {
+        return settled_limit == other.settled_limit && heuristic.matches(other.heuristic);
+    }
+};
+
+struct TNRHierarchySettings {
+    int num_transit_nodes = 100;
+    int settled_limit = 50;
+    HeuristicCallback heuristic;
+
+    bool matches(const TNRHierarchySettings& other) const {
+        return num_transit_nodes == other.num_transit_nodes &&
+               settled_limit == other.settled_limit &&
+               heuristic.matches(other.heuristic);
+    }
+};
+
 class Graph : public GraphReducer {
 private:
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
+    std::optional<CHHierarchySettings> ch_settings_;
+    std::optional<TNRHierarchySettings> tnr_settings_;
+    std::shared_ptr<CHGraph> build_ch_hierarchy();
+    std::shared_ptr<TNRGraph> build_tnr_hierarchy();
     // The largest and the median finite weight of the graph that is not reduced, empty until
     // a bucket search computes them
     std::optional<std::pair<double, double>> finite_weights_cache_;
@@ -70,8 +118,11 @@ public:
     void load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_destination_node_ids, const double* weights, int n, int64_t m,
                   std::shared_ptr<const void> owner = nullptr);
 
-    // Override reset_cache to also clear ch_graph and tnr_graph
+    // Override reset_cache to clear all built caches in memory while keeping saved settings.
     void reset_cache() override;
+    // Clear selected built caches in memory while keeping saved settings.
+    // Clearing `reduction` cascades to `hierarchy` and `shortest_path_trees`.
+    void reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool reset_shortest_path_trees);
 
     // Tree algorithms
     TreeData get_shortest_path_tree(const NodeIdVariant& origin_id);
@@ -102,12 +153,28 @@ public:
     // Cached shortest path
     GraphResult cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
 
+    // Build declared derived structures that are missing or stale.
+    void prepare(bool prepare_reduction = true, bool prepare_hierarchy = true);
+
     // Contraction Hierarchies
-    std::shared_ptr<CHGraph> create_contraction_hierarchy(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50);
+    std::shared_ptr<CHGraph> create_contraction_hierarchy(HeuristicCallback heuristic = {},
+                                                          int settled_limit = 50,
+                                                          bool lazy = false);
+    void remove_contraction_hierarchy();
+    std::shared_ptr<CHGraph> get_ch_graph() const { return ch_graph_; }
+    bool has_ch_settings() const { return ch_settings_.has_value(); }
+    void* get_ch_heuristic_handle() const { return ch_settings_ ? ch_settings_->heuristic.handle : nullptr; }
     GraphResult contraction_hierarchy(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
 
     // Transit Node Routing
-    std::shared_ptr<TNRGraph> create_tnr_hierarchy(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50);
+    std::shared_ptr<TNRGraph> create_tnr_hierarchy(int num_transit_nodes = 100,
+                                                   HeuristicCallback heuristic = {},
+                                                   int settled_limit = 50,
+                                                   bool lazy = false);
+    void remove_tnr_hierarchy();
+    std::shared_ptr<TNRGraph> get_tnr_graph() const { return tnr_graph_; }
+    bool has_tnr_settings() const { return tnr_settings_.has_value(); }
+    void* get_tnr_heuristic_handle() const { return tnr_settings_ ? tnr_settings_->heuristic.handle : nullptr; }
     void set_tnr_graph(std::shared_ptr<TNRGraph> tnr_graph);
     GraphResult tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
 };

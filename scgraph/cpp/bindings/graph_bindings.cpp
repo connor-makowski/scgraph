@@ -74,6 +74,68 @@ static void warn_deprecated_kwargs(const char* name, nb::handle value) {
         throw nb::python_error();
 }
 
+static int read_non_negative_int(nb::handle obj, const char* name) {
+    if (PyBool_Check(obj.ptr()) || !PyLong_Check(obj.ptr())) {
+        throw nb::type_error((std::string(name) + " must be an integer.").c_str());
+    }
+    int value = nb::cast<int>(obj);
+    if (value < 0) {
+        throw std::invalid_argument(std::string(name) + " must be 0 or more.");
+    }
+    return value;
+}
+
+static HeuristicCallback read_heuristic_callback(nb::handle heuristic_obj) {
+    if (heuristic_obj.is_none()) {
+        return HeuristicCallback{};
+    }
+    if (!PyCallable_Check(heuristic_obj.ptr())) {
+        throw nb::type_error("heuristic_fn must be callable or None.");
+    }
+    HeuristicCallback cb;
+    cb.call = nb::cast<std::function<double(CHGraph*, int)>>(heuristic_obj);
+    // Non-owning pointer kept alive by `cb.call`'s pyfunc_wrapper, used for
+    // cyclic GC traversal and Python equality comparison.
+    cb.handle = heuristic_obj.ptr();
+    cb.equals = [](void* a, void* b) -> bool {
+        int equal = PyObject_RichCompareBool(static_cast<PyObject*>(a), static_cast<PyObject*>(b), Py_EQ);
+        if (equal < 0) {
+            throw nb::python_error();
+        }
+        return equal == 1;
+    };
+    return cb;
+}
+
+static int graph_tp_traverse(PyObject* self, visitproc visit, void* arg) {
+    Py_VISIT(Py_TYPE(self));
+    if (nb::inst_ready(self)) {
+        Graph* g = nb::inst_ptr<Graph>(self);
+        if (void* p = g->get_ch_heuristic_handle()) {
+            Py_VISIT(static_cast<PyObject*>(p));
+        }
+        if (void* p = g->get_tnr_heuristic_handle()) {
+            Py_VISIT(static_cast<PyObject*>(p));
+        }
+    }
+    return 0;
+}
+
+static int graph_tp_clear(PyObject* self) {
+    if (nb::inst_ready(self)) {
+        Graph* g = nb::inst_ptr<Graph>(self);
+        g->remove_contraction_hierarchy();
+        g->remove_tnr_hierarchy();
+    }
+    return 0;
+}
+
+static PyType_Slot graph_slots[] = {
+    {Py_tp_traverse, reinterpret_cast<void*>(graph_tp_traverse)},
+    {Py_tp_clear, reinterpret_cast<void*>(graph_tp_clear)},
+    {0, nullptr},
+};
+
 static nb::dict graph_result_to_dict(const GraphResult& r) {
     nb::dict d;
     d["path"] = r.path;
@@ -448,7 +510,7 @@ NB_MODULE(cpp, m) {
     nb::exception<NegativeCycleException>(m, "NegativeCycleError", PyExc_RuntimeError);
 
     // Graph class
-    nb::class_<Graph>(m, "Graph")
+    nb::class_<Graph>(m, "Graph", nb::type_slots(graph_slots))
         // Constructor
         .def("__init__", [](Graph* self, nb::handle graph, bool validate) {
             // The graph reads these arrays in place and keeps them alive
@@ -481,8 +543,70 @@ NB_MODULE(cpp, m) {
             "Forgets the number of node scans of the last search in this thread. GeoGraph calls this method")
         .def_static("_get_last_node_scans", &get_last_node_scans,
             "Number of node scans of the last search in this thread (Dijkstra, A* and bucket searches), or None. GeoGraph calls this method")
-        .def("reset_cache", &Graph::reset_cache,
-             "Reset the cached shortest path trees")
+        .def("reset_cache", [](Graph& self, nb::handle targets) {
+            if (targets.is_none()) {
+                self.reset_cache();
+                return;
+            }
+            if (PyUnicode_Check(targets.ptr()) || PyBytes_Check(targets.ptr()) ||
+                PyByteArray_Check(targets.ptr())) {
+                throw nb::type_error("targets must be an iterable of target names, not a string or bytes");
+            }
+            bool reset_reduction = false;
+            bool reset_hierarchy = false;
+            bool reset_shortest_path_trees = false;
+            for (nb::handle item : targets) {
+                if (!PyUnicode_Check(item.ptr())) {
+                    throw nb::type_error("Each target must be a string");
+                }
+                const std::string name = nb::cast<std::string>(item);
+                if (name == "reduction") {
+                    reset_reduction = true;
+                } else if (name == "hierarchy") {
+                    reset_hierarchy = true;
+                } else if (name == "shortest_path_trees") {
+                    reset_shortest_path_trees = true;
+                } else {
+                    throw std::invalid_argument(
+                        "Unknown target '" + name +
+                        "': expected one of ['hierarchy', 'reduction', 'shortest_path_trees']");
+                }
+            }
+            if (reset_reduction || reset_hierarchy || reset_shortest_path_trees) {
+                self.reset_cache_targets(reset_reduction, reset_hierarchy, reset_shortest_path_trees);
+            }
+        }, nb::arg("targets").none() = nb::none(),
+           "Clear built caches in memory while keeping declared reduction and hierarchy settings "
+           "(targets in {'reduction', 'hierarchy', 'shortest_path_trees'}, or None for all)")
+        .def("prepare", [](Graph& self, nb::handle targets) {
+            bool prepare_reduction = false;
+            bool prepare_hierarchy = false;
+            if (targets.is_none()) {
+                prepare_reduction = true;
+                prepare_hierarchy = true;
+            } else {
+                if (PyUnicode_Check(targets.ptr()) || PyBytes_Check(targets.ptr()) ||
+                    PyByteArray_Check(targets.ptr())) {
+                    throw nb::type_error("targets must be an iterable of target names, not a string or bytes");
+                }
+                for (nb::handle item : targets) {
+                    if (!PyUnicode_Check(item.ptr())) {
+                        throw nb::type_error("Each target must be a string");
+                    }
+                    const std::string name = nb::cast<std::string>(item);
+                    if (name == "reduction") {
+                        prepare_reduction = true;
+                    } else if (name == "hierarchy") {
+                        prepare_hierarchy = true;
+                    } else {
+                        throw std::invalid_argument(
+                            "Unknown target '" + name + "': expected one of ['hierarchy', 'reduction']");
+                    }
+                }
+            }
+            self.prepare(prepare_reduction, prepare_hierarchy);
+        }, nb::arg("targets").none() = nb::none(),
+           "Build declared derived structures that are missing or stale (targets in {'reduction', 'hierarchy'}, or None for all)")
         .def("get", [](const Graph& self, int idx) {
             check_node_id(idx, self.size(), "Node");
             return row_to_dict(self.edges()[idx]);
@@ -512,25 +636,50 @@ NB_MODULE(cpp, m) {
             return self.get_has_reduced_graph()
                        ? reduced_rows_to_list(self.get_or_build_reduced_graph_with_routes_to_the_boundary(false))
                        : rows_to_list(self.edges());
-        }, "The graph searched by the algorithms: reduced_graph after reduce(), else graph. On a reduction without "
-           "routes to the boundary, the searches read the rows of the kept nodes, and this attribute gives "
+        }, "The graph searched by the algorithms: reduced_graph after create_reduction(), else graph. On a reduction "
+           "without routes to the boundary, the searches read the rows of the kept nodes, and this attribute gives "
            "reduced_graph with routes to the boundary")
         .def_prop_ro("search_inverse_graph", [](Graph& self) -> nb::object {
             if (self.get_has_reduced_graph()) {
                 return reduced_rows_to_list(self.get_or_build_reduced_graph_with_routes_to_the_boundary(true));
             }
             return nb::cast(self.get_inverse_graph());
-        }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after reduce(), else "
-           "inverse_graph. On a reduction without routes to the boundary, the searches read the rows of the "
+        }, "The inverse searched by the bidirectional algorithms: reduced_inverse_graph after create_reduction(), "
+           "else inverse_graph. On a reduction without routes to the boundary, the searches read the rows of the "
            "kept nodes, and this attribute gives reduced_inverse_graph with routes to the boundary")
-        .def("reduce", [](Graph& self, int iterations, const std::string& reduction_rule,
-                          nb::handle max_node_count_of_chain) {
-            self.reduce(iterations, reduction_rule, read_max_node_count_of_chain(max_node_count_of_chain));
+        .def("create_reduction", [](Graph& self, int iterations, const std::string& reduction_rule,
+                                    nb::handle max_node_count_of_chain, bool lazy) {
+            self.create_reduction(iterations, reduction_rule, read_max_node_count_of_chain(max_node_count_of_chain),
+                                  lazy);
         }, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_mesh",
              nb::arg("max_node_count_of_chain").none() = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
-             "Reduce the graph: hide the nodes that the reduction rule marks (\"star_mesh\", \"star_triangle\", "
+             nb::arg("lazy") = false,
+             "Configure and optionally build a reduction of this graph (\"star_mesh\", \"star_triangle\", "
              "\"star_cluster\" or \"pass_through\"), with chains of max_node_count_of_chain nodes or fewer (None for "
-             "no limit)")
+             "no limit). Settings survive edits and reset_cache() until remove_reduction() is called")
+        .def("remove_reduction", &Graph::remove_reduction,
+             "Disable the reduction of this graph and clear its reduced data")
+        .def("reduce", [](Graph& self, int iterations, const std::string& reduction_rule,
+                          nb::handle max_node_count_of_chain, bool lazy) {
+            const char* message =
+                iterations == 0
+                    ? "`Graph.reduce` is deprecated. Call `remove_reduction()` instead. Release 5.0 removes `reduce`."
+                    : "`Graph.reduce` is deprecated. Call `create_reduction()` instead. Release 5.0 removes `reduce`.";
+            if (PyErr_WarnEx(PyExc_DeprecationWarning, message, 1) < 0) {
+                throw nb::python_error();
+            }
+            self.create_reduction(iterations, reduction_rule, read_max_node_count_of_chain(max_node_count_of_chain),
+                                  lazy);
+        }, nb::arg("iterations") = -1, nb::kw_only(), nb::arg("reduction_rule") = "star_mesh",
+             nb::arg("max_node_count_of_chain").none() = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+             nb::arg("lazy") = false,
+             "Deprecated alias for create_reduction() and remove_reduction(). Release 5.0 removes it")
+        .def("_ensure_reduction", &Graph::ensure_reduction,
+             "Build the configured reduction if it is missing. Custom @Graph.algorithm methods and GeoGraph call this")
+        .def("_clear_reduction_settings", &Graph::clear_reduction_settings,
+             "Forget saved reduction settings without touching the built reduction. GeoGraph calls this")
+        .def_prop_ro("_has_reduction_settings", &Graph::has_reduction_settings,
+             "Whether create_reduction() configured a reduction on this graph")
         .def("_mark_reduced_nodes", [](Graph& self, int iterations, const std::string& reduction_rule,
                                        nb::handle max_node_count_of_chain) {
             const std::vector<uint8_t> node_is_reduced = self.mark_reduced_nodes(
@@ -828,14 +977,24 @@ NB_MODULE(cpp, m) {
         // are those of the pure-Python classes: the optional arguments are passed by
         // keyword. A call then means the same in both builds.
         .def("create_contraction_hierarchy", [](Graph& self,
-                                                std::function<double(CHGraph*, int)> heuristic_fn,
+                                                nb::handle heuristic_obj,
                                                 nb::handle ch_graph_kwargs,
-                                                int settled_limit) {
+                                                nb::handle settled_limit,
+                                                bool lazy) -> std::shared_ptr<CHGraph> {
             warn_deprecated_kwargs("ch_graph_kwargs", ch_graph_kwargs);
-            return self.create_contraction_hierarchy(heuristic_fn, settled_limit);
-        }, nb::kw_only(), nb::arg("heuristic_fn") = nullptr,
+            int limit = read_non_negative_int(settled_limit, "settled_limit");
+            HeuristicCallback heuristic = read_heuristic_callback(heuristic_obj);
+            return self.create_contraction_hierarchy(std::move(heuristic), limit, lazy);
+        }, nb::kw_only(), nb::arg("heuristic_fn").none() = nb::none(),
            nb::arg("ch_graph_kwargs") = nb::none(), nb::arg("settled_limit") = 50,
-           "Create a Contraction Hierarchies (CH) graph")
+           nb::arg("lazy") = false,
+           "Configure and optionally build a Contraction Hierarchies (CH) graph")
+        .def("remove_contraction_hierarchy", &Graph::remove_contraction_hierarchy,
+             "Drop the CH hierarchy of this graph and forget its settings")
+        .def_prop_ro("_ch_graph", &Graph::get_ch_graph,
+             "The built CHGraph, or None when not built")
+        .def_prop_ro("_has_ch_settings", &Graph::has_ch_settings,
+             "Whether create_contraction_hierarchy() configured CH settings on this graph")
         .def("contraction_hierarchy", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.contraction_hierarchy(origin_id, destination_id, length_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
@@ -843,16 +1002,26 @@ NB_MODULE(cpp, m) {
 
         // Transit Node Routing
         .def("create_tnr_hierarchy", [](Graph& self,
-                                        int num_transit_nodes,
+                                        nb::handle num_transit_nodes,
                                         nb::handle tnr_graph_kwargs,
-                                        int settled_limit,
-                                        std::function<double(CHGraph*, int)> heuristic_fn) {
+                                        nb::handle settled_limit,
+                                        nb::handle heuristic_obj,
+                                        bool lazy) -> std::shared_ptr<TNRGraph> {
             warn_deprecated_kwargs("tnr_graph_kwargs", tnr_graph_kwargs);
-            return self.create_tnr_hierarchy(num_transit_nodes, heuristic_fn, settled_limit);
+            int transit = read_non_negative_int(num_transit_nodes, "num_transit_nodes");
+            int limit = read_non_negative_int(settled_limit, "settled_limit");
+            HeuristicCallback heuristic = read_heuristic_callback(heuristic_obj);
+            return self.create_tnr_hierarchy(transit, std::move(heuristic), limit, lazy);
         }, nb::kw_only(), nb::arg("num_transit_nodes") = 100,
            nb::arg("tnr_graph_kwargs") = nb::none(), nb::arg("settled_limit") = 50,
-           nb::arg("heuristic_fn") = nullptr,
-           "Create a Transit Node Routing (TNR) graph")
+           nb::arg("heuristic_fn").none() = nb::none(), nb::arg("lazy") = false,
+           "Configure and optionally build a Transit Node Routing (TNR) graph")
+        .def("remove_tnr_hierarchy", &Graph::remove_tnr_hierarchy,
+             "Drop the TNR hierarchy of this graph and forget its settings")
+        .def_prop_ro("_tnr_graph", &Graph::get_tnr_graph,
+             "The built TNRGraph, or None when not built")
+        .def_prop_ro("_has_tnr_settings", &Graph::has_tnr_settings,
+             "Whether create_tnr_hierarchy() configured TNR settings on this graph")
         .def("set_tnr_graph", &Graph::set_tnr_graph, nb::arg("tnr_graph"),
              "Set the TNRGraph object for the graph")
         .def("tnr", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
@@ -862,11 +1031,18 @@ NB_MODULE(cpp, m) {
 
     // CHGraph class
     nb::class_<CHGraph>(m, "CHGraph")
-        .def(nb::init<const std::vector<std::unordered_map<int, double>>&, int, std::function<double(CHGraph*, int)>,
-                      const std::optional<std::vector<std::unordered_map<int, double>>>&>(),
+        .def("__init__", [](CHGraph* self,
+                            const std::vector<std::unordered_map<int, double>>& graph,
+                            nb::handle settled_limit,
+                            nb::handle heuristic_obj,
+                            const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph) {
+            int limit = read_non_negative_int(settled_limit, "settled_limit");
+            auto heuristic_fn = read_heuristic_callback(heuristic_obj).call;
+            new (self) CHGraph(graph, limit, std::move(heuristic_fn), inverse_graph);
+        },
              nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit") = 50,
-             nb::arg("heuristic_fn") = nullptr, nb::arg("inverse_graph") = nb::none(),
-             "Initialize and preprocess a CHGraph")
+             nb::arg("heuristic_fn").none() = nb::none(), nb::arg("inverse_graph") = nb::none(),
+             "Initialize and preprocess a read-only CHGraph")
         .def("__init__", [](CHGraph* self,
                             int nodes_count,
                             const std::vector<int>& ranks,
@@ -874,9 +1050,10 @@ NB_MODULE(cpp, m) {
                             nb::handle backward_graph,
                             const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
                             const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
-                            int settled_limit) {
+                            nb::handle settled_limit) {
+            int limit = read_non_negative_int(settled_limit, "settled_limit");
             new (self) CHGraph(nodes_count, ranks, read_csr_graph(forward_graph), read_csr_graph(backward_graph),
-                               shortcuts, original_graph, settled_limit);
+                               shortcuts, original_graph, limit);
         },
              nb::arg("nodes_count"), nb::arg("ranks"), nb::arg("forward_graph"),
              nb::arg("backward_graph"), nb::arg("shortcuts"), nb::arg("original_graph"),
@@ -888,11 +1065,7 @@ NB_MODULE(cpp, m) {
                      "shortcuts: collections.abc.Mapping[tuple[int, int], int], "
                      "original_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]] | None, "
                      "settled_limit: int = 50) -> None"),
-             "Initialize a CHGraph from pre-calculated data")
-        .def("add_node", &CHGraph::add_node,
-             nb::arg("node_dict") = std::unordered_map<int, double>{},
-             nb::arg("symmetric") = false,
-             "Add a node to the graph")
+             "Initialize a read-only CHGraph from pre-calculated data")
         .def("search", [](CHGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.search(origin_id, destination_id, length_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
@@ -983,12 +1156,21 @@ NB_MODULE(cpp, m) {
 
             // TNRGraph class
             nb::class_<TNRGraph, CHGraph>(m, "TNRGraph")
-                .def(nb::init<const std::vector<std::unordered_map<int, double>>&, int, int, std::function<double(CHGraph*, int)>,
-                              const std::optional<std::vector<std::unordered_map<int, double>>>&>(),
+                .def("__init__", [](TNRGraph* self,
+                                    const std::vector<std::unordered_map<int, double>>& graph,
+                                    nb::handle settled_limit,
+                                    nb::handle num_transit_nodes,
+                                    nb::handle heuristic_obj,
+                                    const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph) {
+                    int limit = read_non_negative_int(settled_limit, "settled_limit");
+                    int transit = read_non_negative_int(num_transit_nodes, "num_transit_nodes");
+                    auto heuristic_fn = read_heuristic_callback(heuristic_obj).call;
+                    new (self) TNRGraph(graph, limit, transit, std::move(heuristic_fn), inverse_graph);
+                },
                      nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit") = 50,
-                     nb::arg("num_transit_nodes") = 100, nb::arg("heuristic_fn") = nullptr,
+                     nb::arg("num_transit_nodes") = 100, nb::arg("heuristic_fn").none() = nb::none(),
                      nb::arg("inverse_graph") = nb::none(),
-                     "Initialize and preprocess a TNRGraph")
+                     "Initialize and preprocess a read-only TNRGraph")
                 .def("__init__", [](TNRGraph* self,
                                     int nodes_count,
                                     const std::vector<int>& ranks,
@@ -1000,10 +1182,11 @@ NB_MODULE(cpp, m) {
                                     const std::unordered_map<std::pair<int, int>, double, pair_hash>& distance_table,
                                     const std::vector<std::unordered_map<int, double>>& forward_access_nodes,
                                     const std::vector<std::unordered_map<int, double>>& backward_access_nodes,
-                                    int settled_limit) {
+                                    nb::handle settled_limit) {
+                    int limit = read_non_negative_int(settled_limit, "settled_limit");
                     new (self) TNRGraph(nodes_count, ranks, read_csr_graph(forward_graph), read_csr_graph(backward_graph),
                                         shortcuts, original_graph, transit_nodes, distance_table,
-                                        forward_access_nodes, backward_access_nodes, settled_limit);
+                                        forward_access_nodes, backward_access_nodes, limit);
                 },
               nb::arg("nodes_count"), nb::arg("ranks"), nb::arg("forward_graph"),
               nb::arg("backward_graph"), nb::arg("shortcuts"), nb::arg("original_graph"),
@@ -1021,7 +1204,7 @@ NB_MODULE(cpp, m) {
                       "forward_access_nodes: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
                       "backward_access_nodes: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
                       "settled_limit: int = 50) -> None"),
-              "Initialize a TNRGraph from pre-calculated data")
+              "Initialize a read-only TNRGraph from pre-calculated data")
             .def("search", [](TNRGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.search(origin_id, destination_id, length_only));
             }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,

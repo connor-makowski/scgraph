@@ -463,7 +463,7 @@ def _check_route_has_no_negative_cycle(
     while True:
         if node_id == improved_node_id:
             raise NegativeCycleError(
-                "reduce() found a cycle of negative length at node"
+                "create_reduction() found a cycle of negative length at node"
                 f" {improved_node_id}"
             )
         if node_id == kept_node_id:
