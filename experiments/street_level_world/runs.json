@@ -1,15 +1,6 @@
 [
-  {"region": "north-america/us/massachusetts", "classes": "main"},
   {"region": "north-america/us/massachusetts", "classes": "towns"},
-  {"region": "north-america/us/massachusetts", "classes": "cars"},
-  {"region": "north-america/us/massachusetts", "classes": "all"},
-  {"region": "europe/france/ile-de-france", "classes": "main"},
   {"region": "europe/france/ile-de-france", "classes": "towns"},
-  {"region": "europe/france/ile-de-france", "classes": "cars"},
   {"region": "europe/france/ile-de-france", "classes": "all"},
-  {"region": "europe/france", "classes": "main"},
-  {"region": "europe/france", "classes": "towns"},
-  {"region": "europe/france", "classes": "cars"},
-  {"region": "europe/france", "classes": "all"},
-  {"region": "planet", "classes": "main"}
+  {"region": "europe/france", "classes": "cars"}
 ]

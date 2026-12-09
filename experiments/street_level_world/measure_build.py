@@ -13,6 +13,7 @@ of the machine.
 """
 
 import gzip
+import importlib.metadata
 import json
 import logging
 import os
@@ -23,6 +24,8 @@ import sys
 import threading
 import time
 
+import requests
+
 REGION, CLASS_SET, OUTPUT = sys.argv[1], sys.argv[2], sys.argv[3]
 os.environ["STREET_LEVEL_CLASSES"] = CLASS_SET
 os.environ["STREET_LEVEL_PLANET"] = "1" if REGION == "planet" else "0"
@@ -30,10 +33,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import street_level_multimodal  # noqa: E402 (after the environment variables)
 
-import scgraph  # noqa: E402
 from scgraph import GeoGraph  # noqa: E402
 from scgraph.pipelines import network_builder  # noqa: E402
 from scgraph.utils import has_cpp  # noqa: E402
+CONNECTION_ATTEMPTS = 6
+SECONDS_BETWEEN_ATTEMPTS = 120
 
 LOAD_SCRIPT = """
 import json, resource, sys, time
@@ -112,27 +116,47 @@ def main():
         "region": REGION,
         "class_set": CLASS_SET,
         "classes": street_level_multimodal.ROAD_CLASSES,
-        "scgraph": scgraph.__file__ and __import__("importlib.metadata").metadata.version("scgraph"),
+        "scgraph": importlib.metadata.version("scgraph"),
         "commit": os.environ.get("GITHUB_SHA", "local"),
         "has_cpp": has_cpp(),
         "machine_mib": read_kib("/proc/meminfo", "MemTotal:") // 1024,
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
-    began, stop = time.time(), threading.Event()
-    threading.Thread(target=print_samples, args=(began, stop), daemon=True).start()
-    try:
-        path = network_builder.build_network_file(
-            region=None if REGION == "planet" else REGION,
-            cache_dir=os.path.join(OUTPUT, "cache"),
-            pipeline=street_level_multimodal,
-            work_dir=os.path.join(OUTPUT, "work"),
-        )
-    finally:
-        stop.set()
-        result["build_seconds"] = round(time.time() - began)
-        result["build_peak_mib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
-        result["children_peak_mib"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
-        print("PARTIAL", json.dumps(result), flush=True)
+    # The server of the extracts refuses some connections of a runner. A build that
+    # fails on a connection starts again after a wait, and the duration is the one
+    # of the attempt that ends.
+    for attempt in range(1, CONNECTION_ATTEMPTS + 1):
+        result["attempt"] = attempt
+        began, stop = time.time(), threading.Event()
+        threading.Thread(target=print_samples, args=(began, stop), daemon=True).start()
+        try:
+            path = build()
+            break
+        except requests.exceptions.ConnectionError as error:
+            if attempt == CONNECTION_ATTEMPTS:
+                raise
+            print("RETRY", json.dumps({"attempt": attempt, "error": str(error)[:200]}), flush=True)
+            stop.set()
+            time.sleep(SECONDS_BETWEEN_ATTEMPTS)
+        finally:
+            stop.set()
+    result["build_seconds"] = round(time.time() - began)
+    result["build_peak_mib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
+    result["children_peak_mib"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+    print("PARTIAL", json.dumps(result), flush=True)
+    measure_file_and_load(path, result)
+
+
+def build():
+    return network_builder.build_network_file(
+        region=None if REGION == "planet" else REGION,
+        cache_dir=os.path.join(OUTPUT, "cache"),
+        pipeline=street_level_multimodal,
+        work_dir=os.path.join(OUTPUT, "work"),
+    )
+
+
+def measure_file_and_load(path, result):
     info = GeoGraph.get_scgraph_info(path)
     result["node_count"] = sum(row.get("node_count", 0) for row in info["node_modes"])
     result["node_counts"] = {row["name"]: row.get("node_count") for row in info["node_modes"]}
