@@ -111,3 +111,26 @@ def test_registered_algorithm(graph_class):
     res_red = g.my_plugin_algo(1, 5)
     assert abs(res_red["length"] - 11.0) < 1e-6
     assert res_red["path"] == [1, 2, 3, 4, 5]
+
+
+def test_a_registered_algorithm_cannot_take_a_built_in_name(graph_class):
+    def my_dijkstra(self, origin_id, destination_id):
+        return {"path": [], "length": 0.0}
+
+    with pytest.raises(ValueError, match="not 'dijkstra'"):
+        graph_class.algorithm(name="dijkstra")(my_dijkstra)
+
+
+def test_a_name_registered_again_uses_the_new_function(graph_class):
+    # A notebook cell that registers an algorithm can run twice
+    @graph_class.algorithm(name="first_then_second")
+    def first(self, origin_id, destination_id):
+        return {"path": [], "length": 1.0}
+
+    @graph_class.algorithm(name="first_then_second")
+    def second(self, origin_id, destination_id):
+        return {"path": [], "length": 2.0}
+
+    graph = graph_class(_build_test_graph())
+
+    assert graph.first_then_second(0, 6)["length"] == 2.0

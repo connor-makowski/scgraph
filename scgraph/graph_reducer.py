@@ -253,6 +253,10 @@ from scgraph.helpers.reduction_rules import (
 if TYPE_CHECKING:  # annotations only
     from scgraph.contraction_hierarchies import CHGraph
 
+# The names that `algorithm(name=...)` put on `Graph`. A name in this set can be
+# registered again; another name that `Graph` has is a built-in attribute.
+_REGISTERED_ALGORITHM_NAMES: set[str] = set()
+
 
 def algorithm(
     func: Callable | None = None,
@@ -270,6 +274,8 @@ def algorithm(
       A bidirectional algorithm also reads `self.search_inverse_graph`, the inverse of `self.search_graph`.
     - Can be used as a method decorator `@Graph.algorithm` or `@Graph.algorithm(bidirectional=True)`.
     - Can register external algorithms onto Graph via `@Graph.algorithm(name="custom_algo")`.
+      A `name` that is a built-in attribute of `Graph`, such as `dijkstra`, raises a ValueError.
+      A name registered again gets the new function, so a notebook cell can run twice.
     - Reads the origin and the destination from the parameters `origin_id` and `destination_id`, or from the first two positions. Other names skip the handling of the reduced graph.
     - After `create_reduction(level_count=2)`, a decorated algorithm can get another `Graph` as `self`: the graph of the second level.
     - An algorithm that reads data of the graph on which the user called it, such as cached trees, sets `uses_caller_graph=True`.
@@ -305,7 +311,16 @@ def algorithm(
 
             # With the C++ extension, `scgraph.Graph` is the C++ class, and the
             # pure-Python class stays in `scgraph.graph`: both get the method.
-            for graph_class in {scgraph.graph.Graph, scgraph.Graph}:
+            graph_classes = {scgraph.graph.Graph, scgraph.Graph}
+            if name not in _REGISTERED_ALGORITHM_NAMES and any(
+                hasattr(graph_class, name) for graph_class in graph_classes
+            ):
+                raise ValueError(
+                    "name must not be the name of a built-in attribute of "
+                    f"Graph, not {name!r}"
+                )
+            _REGISTERED_ALGORITHM_NAMES.add(name)
+            for graph_class in graph_classes:
                 setattr(graph_class, name, wrapper)
 
         return wrapper
