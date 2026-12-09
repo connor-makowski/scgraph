@@ -31,12 +31,15 @@ Nodes are numbered from zero. An edge has one direction: a two-way link is two e
 The decorator `@Graph.algorithm` adds an algorithm of your own, which also runs on a reduced graph:
 
 ```py
-# On a reduced graph, a destination inside a replaced chain is passed as a dict {node_id: distance}:
-# the nodes at the ends of its chain, each with its distance. A bidirectional algorithm gets its origin in the same form.
+# A reduced node is a node that create_reduction() hides. A destination that is a reduced node comes as a dict {node_id: distance}.
+# Each key is a boundary node of the chain of the destination, and its value is the distance from this node to the destination.
+# A bidirectional algorithm also gets a reduced origin as a dict, with the distance from the origin to each boundary node.
 @Graph.algorithm
 def custom_solver(self, origin_id: int | dict, destination_id: int | dict) -> dict:
     # A search in one direction on self.search_graph (the reduced graph after create_reduction()).
-    # Read it once per call: with the C++ backend, each read is a copy
+    # self.search_graph[u] gives the edges of node u as a dict {v: weight}.
+    # A loop reads this dict one time for each node u, then reads each edge in the dict:
+    # for v, weight in self.search_graph[u].items(): ...
     ...
 
 @Graph.algorithm(bidirectional=True)
@@ -83,6 +86,20 @@ output = my_geograph.get_shortest_path(
 print(output)
 # {'length': 1799.4323, 'metric_totals': {'length': 1799.4323}, 'coordinate_path': [[52.4862, -1.8904], [51.5074, -0.1278], [48.8566, 2.3522], [40.4168, -3.7038], [41.6488, -0.8891]]}
 # Birmingham and Zaragoza are off the graph. They snap to London and to Madrid, their closest nodes
+```
+
+`algorithm_fn` takes an algorithm of `@Graph.algorithm`, by its name or by its function. The algorithm then searches the reduced graph of the geograph:
+
+```py
+@Graph.algorithm(name="my_search")
+def my_search(self, origin_id, destination_id):
+    return self.dijkstra(origin_id, destination_id)
+
+output = my_geograph.get_shortest_path(
+    origin_node={'latitude': 52.4862, 'longitude': -1.8904},
+    destination_node={'latitude': 41.6488, 'longitude': -0.8891},
+    algorithm_fn=my_search,  # or algorithm_fn="my_search"
+)
 ```
 
 **Edge classes.**

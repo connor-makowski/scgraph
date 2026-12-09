@@ -828,7 +828,7 @@ def bench_gridgraphs(results):
             shape=shape,
             add_exterior_walls=True,
         )
-        results.cell("grid", [name], "Nodes", len(grid.graph), unit="count")
+        results.cell("grid", [name], "Nodes", len(grid.nodes), unit="count")
         results.cell("grid", [name], "Creation", ms)
         orig, dest = {"x": 1, "y": 1}, {"x": size - 2, "y": size - 2}
         for label, kwargs in algorithms:

@@ -125,6 +125,10 @@ graph = [
   * `graph` is always the original graph.
   * `search_graph` is the graph that the algorithms search. After `graph.create_reduction()`, `search_graph` is the reduced graph, and `graph` does not change.
   * `inverse_graph` and `search_inverse_graph` follow the same rule.
+* **Reading the attributes**: Read `graph`, `inverse_graph`, `search_graph`, `reduced_graph` and the other attributes of a graph, and do not write into them.
+  * With the C++ extension, each attribute is a read-only view of the CSR arrays (*2. The C++ CSR Arrays*). `graph.graph[u]` builds the dict of node `u` at this read. Two reads of the same node, one after the other, from one view return the same dict, until the graph changes. A view shows the graph as it is now. So a view that a caller keeps shows a later edit.
+  * In pure Python, the attributes are the lists of the graph. A write into them changes the next search. A built reduction and a cached tree keep the old weights until `reset_cache()`.
+  * A loop over the edges of node `u` reads the dict of `u` once, in both builds: `for v, weight in graph.search_graph[u].items()`.
 
 #### 2. The C++ CSR Arrays
 
@@ -378,7 +382,7 @@ The code, the tests and the documents use these words for a reduction, each with
    * The setting `routes_to_the_boundary` gives each level `"stored"`, `"searched"` or `"auto"`. The docstring of `Graph.create_reduction` gives the rule of `"auto"`.
    * The kernel `build_graph_reduction` applies the rule. Its caller passes the value of the level, and tells whether the level is the first of two levels. The kernel knows the count of metrics.
    * The pure-Python kernel always stores the routes.
-   * A hierarchy and the reduced graphs in the form of release 3.6 read stored routes. On a level without them, the graph builds a second reduction with stored routes. A hierarchy query takes the hidden nodes of its path from this second reduction.
+   * A hierarchy and `reduced_graph_connections` read stored routes. On a level without them, the graph builds a second reduction with stored routes. A hierarchy query takes the hidden nodes of its path from this second reduction.
 4. **Add a second level (`level_count=2` only)**: Steps 1 to 3 are the first level. The graph of the second level holds the kept nodes of the first level, with the edges of the reduced graph between them, and empty rows for first-level reduced nodes so node ids do not change. `create_reduction()` reduces this graph in the same way, with tests that accept extra edges: `has_no_more_extra_edges_than` with a bound that doubles from 1 to 1,024, then `has_neighbor`. A graph gets a second level only when it has more kept nodes than one chain can contain. The second level also removes each beaten edge, because no shortest route takes it. A beaten edge joins two of its kept nodes, and a route of two edges through a third kept node is shorter (`scgraph/cpp/src/graph_reduction.hpp`, *BEATEN EDGES*). The docstring of `scgraph/graph_reducer.py` explains the second level, with an example (*THE SECOND LEVEL*).
 5. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph (or on the graph of the second level when the graph has one).
@@ -444,6 +448,8 @@ from scgraph import Graph
 def my_search(graph, origin_id, destination_id, **kwargs):
     # graph.search_graph is the graph to search (reduced or not)
     adjacency = graph.search_graph
+    # adjacency[u] gives the edges of node u as a dict {v: weight}. A loop reads it once:
+    # for v, weight in adjacency[u].items(): ...
 
     # origin_id and destination_id take the forms of "What an Algorithm Takes
     # and Returns" (section 2)
@@ -495,7 +501,7 @@ flowchart TD
 * the shortest path trees of `cached_shortest_path`;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the graph of the second level (`_second_level_graph`), with its own reduction and its own caches;
-* in the C++ build, the second reduction with stored routes. A level without stored routes builds it for a hierarchy, or at the first read of `reduced_graph`, `reduced_inverse_graph` or their connections;
+* in the C++ build, the second reduction with stored routes. A level without stored routes builds it for a hierarchy, or at the first read of `reduced_graph_connections` or `reduced_inverse_graph_connections`;
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 

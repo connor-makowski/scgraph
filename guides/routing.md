@@ -95,7 +95,14 @@ A **bucket** holds the nodes whose distance from the origin is in one range. A b
 
 Each algorithm minimises one metric. `get_pareto_paths` finds every best trade-off between two metrics or more, such as hours and CO2: [Every Best Trade-Off: Pareto Paths](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md#every-best-trade-off-pareto-paths).
 
-`algorithm_fn` also takes a function of your own that has the signature of a `Graph` method. `algorithm_kwargs` passes keyword arguments to the algorithm.
+`algorithm_fn` also takes an algorithm of your own, in one of two forms:
+
+| Form | What the function gets |
+|---|---|
+| A function of `@Graph.algorithm`, passed by its name or by itself | The graph of the metric as `self`. It searches the reduced graph, as the algorithms of scgraph do |
+| Another function, with the keyword arguments `origin_id`, `destination_id` and `graph` | The edges of the graph as `graph`: `graph[u]` is a dict {v: weight}. This graph is not reduced |
+
+`algorithm_kwargs` passes keyword arguments to the algorithm. [Your Own Graphs and Grids](https://github.com/connor-makowski/scgraph/blob/main/guides/custom_graphs.md#custom-graph) shows how to write an algorithm of `@Graph.algorithm`.
 
 In every algorithm, a weight of infinity (`float("inf")`) closes its edge: no path takes this edge. When every path between two nodes needs a closed edge, the query raises `PathNotFoundError`.
 
@@ -231,7 +238,7 @@ print(north_america.reduction_level_statistics)
 #  {'name': 'second level', 'kept_node_count': ..., 'stored_edge_count': ..., 'routes_to_the_boundary': ...}]
 ```
 
-No value changes a length. On a level that searches its routes, a hierarchy and the first read of `reduced_graph` build a second reduction with stored routes. The graph then uses more memory.
+No value changes a length. On a level that searches its routes, a hierarchy and the first read of `reduced_graph_connections` build a second reduction with stored routes. The graph then uses more memory.
 
 On a small network, on one or two processors and in pure Python, a script that loads a network and answers ten queries takes less time with `"star_triangle"`. After a load, call `geograph.create_reduction(reduction_rule="star_triangle")`.
 

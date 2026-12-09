@@ -248,12 +248,24 @@ def test_route_from_a_node_added_to_a_reduced_geograph_read_from_a_file(
     assert route["coordinate_path"][:2] == [[3, 1.5], [3, 1.5]]
 
 
-def test_custom_algorithm_finds_the_same_routes_on_a_reduced_geograph():
-    # The custom algorithm receives the graph as a list of dictionaries and
-    # runs Dijkstra on it.
-    def custom_dijkstra(origin_id, destination_id, graph):
-        return Graph(graph).dijkstra(origin_id, destination_id)
+def _dijkstra_on_the_graph_argument(origin_id, destination_id, graph):
+    # A custom algorithm that receives the edges of the graph as `graph`.
+    return Graph(graph).dijkstra(origin_id, destination_id)
 
+
+@Graph.algorithm
+def _dijkstra_on_the_search_graph(self, origin_id, destination_id):
+    # A custom algorithm of `@Graph.algorithm`: it searches the reduced graph.
+    return Graph(self.search_graph).dijkstra(origin_id, destination_id)
+
+
+@pytest.mark.parametrize(
+    "custom_dijkstra",
+    [_dijkstra_on_the_graph_argument, _dijkstra_on_the_search_graph],
+)
+def test_custom_algorithm_finds_the_same_routes_on_a_reduced_geograph(
+    custom_dijkstra,
+):
     unreduced = GeoGraph(nodes=_NODES, graph=_GRAPH)
     reduced = GeoGraph(nodes=_NODES, graph=_GRAPH)
 

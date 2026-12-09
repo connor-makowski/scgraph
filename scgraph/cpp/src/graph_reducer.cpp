@@ -119,6 +119,7 @@ CsrGraph GraphReducer::get_or_build_reduced_graph_with_routes_to_the_boundary(bo
 }
 
 void GraphReducer::drop_reduction() {
+    ++change_count_;
     reduction_.reset();
     reduction_with_routes_to_the_boundary_.reset();
     second_level_graph_.reset();
@@ -371,6 +372,25 @@ std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool 
                 : find_hidden_nodes_between(edges, *reduction_, nearest_hidden_node_id, kept_node_id, chain_id);
     hidden_node_ids.insert(inverse ? hidden_node_ids.end() : hidden_node_ids.begin(), nearest_hidden_node_id);
     return hidden_node_ids;
+}
+
+std::vector<std::pair<int, double>> GraphReducer::get_reduced_row(int node_id, bool inverse) const {
+    std::vector<std::pair<int, double>> row;
+    if (is_reduced[node_id] && !reduction_->has_routes_to_the_boundary()) {
+        for (const RouteToTheBoundary& route : find_routes_to_the_boundary(this->graph(), *reduction_, node_id, inverse)) {
+            row.emplace_back(route.kept_node_id, route.weight);
+        }
+        return row;
+    }
+    // The edges to one kept node follow each other in a row, when the reduction has several metrics.
+    for (const auto& [kept_node_id, weight] : (inverse ? reduced_inverse_graph : reduced_graph)[node_id]) {
+        if (!row.empty() && row.back().first == kept_node_id) {
+            row.back().second = std::min(row.back().second, weight);
+        } else {
+            row.emplace_back(kept_node_id, weight);
+        }
+    }
+    return row;
 }
 
 std::vector<std::unordered_map<int, double>> GraphReducer::get_reduced_graph() const {

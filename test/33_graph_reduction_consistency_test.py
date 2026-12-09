@@ -736,21 +736,19 @@ def test_reduced_graph_matches_unreduced_graph(
 
 
 # With the C++ extension and routes_to_the_boundary="searched",
-# create_reduction() omits the routes to the boundary. Then the reduced graphs
-# and their connections, in the form of release 3.6, come from a reduction with
-# routes to the boundary. This reduction is built from the same marks. In this
-# graph, create_reduction() reduces nodes 0 and 1, and the route from node 0
-# through node 1 to node 2 has an infinite weight. A search inside the chain
-# ignores it, and a reduction with routes to the boundary holds it.
+# create_reduction() omits the routes to the boundary. The row of a reduced node
+# in the reduced graphs then comes from a search in its chain. The attributes
+# reduced_graph_connections and reduced_inverse_graph_connections are the
+# connections. They give the hidden nodes of each contracted edge. They come
+# from a second reduction with routes to the boundary, which the graph builds
+# from the same marks. In this graph, create_reduction() reduces nodes 0 and 1.
+# The route from node 0 through node 1 to node 2 has an infinite weight. A route
+# of infinite weight is closed, and no search takes it. The search in the chain
+# ignores this route, as a query does. The stored routes keep it, with the
+# weight infinity.
 @needs_the_cpp_extension
 def test_reduced_graphs_and_their_connections_are_the_same_without_routes_to_the_boundary():
     graph = [{0: 3, 1: 3}, {2: float("inf")}, {2: 3, 1: 2, 0: 1}]
-    attributes = [
-        "reduced_graph",
-        "reduced_inverse_graph",
-        "reduced_graph_connections",
-        "reduced_inverse_graph_connections",
-    ]
     graph_without_routes_to_the_boundary = CppGraph(deepcopy(graph))
     graph_without_routes_to_the_boundary.create_reduction(
         routes_to_the_boundary="searched"
@@ -760,16 +758,27 @@ def test_reduced_graphs_and_their_connections_are_the_same_without_routes_to_the
         routes_to_the_boundary="stored"
     )
 
+    def read_attributes(graph):
+        # read_attributes returns the edges of reduced_graph that are not
+        # closed, the rows of reduced_inverse_graph, and the two attributes of
+        # the connections.
+        return [
+            [
+                {v: w for v, w in row.items() if w != float("inf")}
+                for row in graph.reduced_graph
+            ],
+            list(graph.reduced_inverse_graph),
+            graph.reduced_graph_connections,
+            graph.reduced_inverse_graph_connections,
+        ]
+
     assert graph_with_routes_to_the_boundary.is_reduced == [True, True, False]
     assert (
         not graph_without_routes_to_the_boundary._reduction.has_routes_to_the_boundary
     )
-    assert [
-        getattr(graph_without_routes_to_the_boundary, name)
-        for name in attributes
-    ] == [
-        getattr(graph_with_routes_to_the_boundary, name) for name in attributes
-    ]
+    assert read_attributes(graph_without_routes_to_the_boundary) == (
+        read_attributes(graph_with_routes_to_the_boundary)
+    )
 
 
 # A search of reduce() on such a cycle would lower its distances without end.

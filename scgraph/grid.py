@@ -7,7 +7,8 @@ to a nearby cell that has moves, and runs a search of `Graph` (`dijkstra_buckets
 default). Users reach it through `scgraph.GridGraph`.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Literal
 from scgraph import Graph
 from math import ceil
@@ -117,12 +118,22 @@ class GridGraph:
         else:
             self.conn_data = conn_data
 
-        self.graph = self._create_graph()
+        graph = self._create_graph()
         self.nodes = [
-            (idx % self.x_size, idx // self.x_size)
-            for idx in range(len(self.graph))
+            (idx % self.x_size, idx // self.x_size) for idx in range(len(graph))
         ]
-        self.graph_object = Graph(self.graph)
+        self.graph_object = Graph(graph)
+
+    @property
+    def graph(self) -> Sequence[dict[int, int | float]]:
+        """
+        The edges of each cell, as `graph_object.graph` gives them. Item i is a dict
+        {cell id: distance} of the edges from the cell i.
+        With the C++ extension, it is a read-only view (`scgraph/array_views.py`,
+        `NodeEdges`), and each distance is a float.
+        In pure Python, it is the list of the graph.
+        """
+        return self.graph_object.graph
 
     def get_idx(self, x: int, y: int) -> int:
         """
@@ -489,6 +500,8 @@ class GridGraph:
         - `algorithm_fn`
             - Type: str | callable
             - What: The algorithm to use for pathfinding
+            - A function of `@Graph.algorithm`, passed by its name or by itself, gets the attribute `graph_object` of the grid as `self`.
+            - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`. Its `graph` is the attribute `graph` of the grid.
             - Default: 'dijkstra_buckets'
             - Options:
                 - 'bidirectional_buckets' -> GraphAlgorithms.bidirectional_buckets
@@ -544,7 +557,10 @@ class GridGraph:
         algorithm_kwargs = (
             dict(algorithm_kwargs) if algorithm_kwargs is not None else dict()
         )
-        if callable(algorithm_fn):
+        if getattr(algorithm_fn, "_is_graph_algorithm", False):
+            # A function of `@Graph.algorithm` takes the graph as `self`.
+            algorithm_fn = partial(algorithm_fn, self.graph_object)
+        elif callable(algorithm_fn):
             algorithm_kwargs["graph"] = self.graph
         elif isinstance(algorithm_fn, str):
             if hasattr(self.graph_object, algorithm_fn):
@@ -774,9 +790,10 @@ class GridGraph:
         grid_graph = GridGraph(
             x_size=1, y_size=1, blocks=[], add_exterior_walls=False
         )
-        for key, value in import_data["graph_attributes"].items():
+        attributes = dict(import_data["graph_attributes"])
+        grid_graph.graph_object = Graph(attributes.pop("graph"))
+        for key, value in attributes.items():
             grid_graph.__setattr__(key, value)
 
-        grid_graph.graph_object = Graph(grid_graph.graph)
         grid_graph.graph_object.set_cache(import_data["graph_cache"])
         return grid_graph

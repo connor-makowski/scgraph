@@ -81,10 +81,11 @@ destination. But these routes are most of the edges of a reduction. So the C++ e
 can omit them. The setting `routes_to_the_boundary` of `create_reduction()` chooses for
 each level, and the docstring of `create_reduction()` gives the rule of `"auto"`. A query
 on a level without these routes finds them with a search in the chain. Its results have
-the same lengths. `reduced_graph`, `reduced_inverse_graph` and their connections always
-give the routes. On a level without them, their first read builds a second reduction
-that holds them. A hierarchy also reads this second reduction. The graph keeps it until
-`reset_cache()`, so it then uses more memory. The pure-Python version always stores the
+the same lengths. `reduced_graph` and `reduced_inverse_graph` always give the routes. On
+a level without them, the C++ extension finds the routes of a reduced node at the read of
+its row. The connections and a hierarchy read a second reduction that holds the routes.
+Their first read builds it. The graph keeps it until `reset_cache()`, so it then uses
+more memory. The pure-Python version always stores the
 routes. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction without them.
 
 HOW A RUN GOES
@@ -280,7 +281,9 @@ def algorithm(
             ensure_reduction = getattr(self, "_ensure_reduction", None)
             if ensure_reduction is not None:
                 ensure_reduction()
-            if getattr(self, "reduced_graph", None) is None:
+            # `_reduction` is None exactly when `reduced_graph` is None, and
+            # its read builds no view of the C++ graph.
+            if getattr(self, "_reduction", None) is None:
                 return fn(self, *args, **kwargs)
             return GraphReducer.run_with_reduced(
                 self,
@@ -332,7 +335,7 @@ def _build_row_dictionaries(
 
 def _replace_reduced_nodes(
     node_distances: dict[int, float],
-    is_reduced: list[bool],
+    is_reduced: bytes | memoryview,
     reduced_rows: list[dict[int, float]],
 ) -> tuple[dict[int, float], dict[int, int]]:
     # Replace each reduced node of an origin or a destination of a search,
@@ -702,7 +705,7 @@ class GraphReducer:
               - Another level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. The rule counts only the kept nodes that have an edge.
               - Example: a level keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so the level stores its routes.
               - A level with a negative weight stores its routes. With the C++ extension, `"searched"` then raises a `ValueError`.
-              - On a level without stored routes, a hierarchy or a read of `reduced_graph` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
+              - On a level without stored routes, a hierarchy or a read of `reduced_graph_connections` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
               - The pure-Python build stores the routes of every level, so `"searched"` gives a `UserWarning`.
             - Default: "auto"
         - `max_edge_count_of_node_to_remove_beaten_edges`:
@@ -1075,10 +1078,14 @@ class GraphReducer:
         if destination_id is None and len(args) > 1:
             destination_id = args[1]
 
-        # The steps below read `is_reduced` at each origin and destination node.
+        # The next steps of this method read the mark of each origin node and of
+        # each destination node.
         # The search checks its arguments only later, so this method checks
         # them first. A user algorithm may take no origin or no destination.
-        is_reduced = self.is_reduced
+        # This method reads the marks from the bytes `node_is_reduced` of the
+        # reduction. On a C++ graph, each read of an item of `is_reduced` calls
+        # a method of the graph.
+        is_reduced = self._reduction.node_is_reduced
         if origin_id is not None:
             check_node_input(origin_id, len(is_reduced), "Origin")
         if destination_id is not None:
