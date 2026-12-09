@@ -30,7 +30,7 @@ from math import inf, isfinite
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
 from scgraph.errors import PathNotFoundError
-from scgraph.graph_utils import BUILT_IN_ALGORITHM_NAMES
+from scgraph.graph_utils import list_graph_algorithms
 from scgraph.node_snapping import get_connected_node_distances
 from scgraph.turn_restrictions import (
     find_route_end_at_junction,
@@ -1447,7 +1447,7 @@ class GeoGraphRouting:
         if not hasattr(graph_object, algorithm_fn):
             raise ValueError(
                 f"Unknown algorithm_fn {algorithm_fn!r}. Expected a callable "
-                f"or one of {list(BUILT_IN_ALGORITHM_NAMES)}."
+                f"or one of {list_graph_algorithms(graph_object)}."
             )
         if algorithm_fn == "a_star" and heuristic_fn == cheap_ruler_of_scgraph:
             # `cheap_ruler` gives a length. The bound of the metric is this

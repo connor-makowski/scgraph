@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Literal
 from scgraph import Graph
-from scgraph.graph_utils import BUILT_IN_ALGORITHM_NAMES
+from scgraph.graph_utils import list_graph_algorithms
 from math import ceil
 import json
 import operator
@@ -584,7 +584,8 @@ class GridGraph:
             else:
                 raise ValueError(
                     f"Unknown algorithm_fn {algorithm_fn!r}. Expected a "
-                    f"callable or one of {list(BUILT_IN_ALGORITHM_NAMES)}."
+                    f"callable or one of "
+                    f"{list_graph_algorithms(self.graph_object)}."
                 )
         else:
             raise ValueError(

@@ -326,8 +326,14 @@ def resolve_weights_per_km(
             if edge_mode not in weights_of_hub:
                 continue
             weight = weights_of_hub[edge_mode]
-            # `not >=` also refuses a value that is not a number.
-            if not isinstance(weight, (int, float)) or not weight >= 0:
+            if isinstance(weight, bool) or not isinstance(weight, numbers.Real):
+                raise TypeError(
+                    f"weight_at_hub[{hub_mode!r}][{edge_mode!r}] must be a "
+                    "number of zero or more, added to an edge that enters the "
+                    f"hub or leaves it: got {weight!r}"
+                )
+            # `not >=` also refuses NaN.
+            if not weight >= 0:
                 raise ValueError(
                     f"weight_at_hub[{hub_mode!r}][{edge_mode!r}] must be a "
                     "number of zero or more, added to an edge that enters the "

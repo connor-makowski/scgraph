@@ -38,19 +38,36 @@ GRAPH_PREPARE_TARGETS = frozenset({"reduction", "hierarchy"})
 GRAPH_RESET_CACHE_TARGETS = frozenset(
     {"reduction", "hierarchy", "shortest_path_trees"}
 )
-BUILT_IN_ALGORITHM_NAMES = (
-    "dijkstra",
-    "bidirectional_dijkstra",
-    "dijkstra_buckets",
-    "bidirectional_buckets",
-    "dijkstra_negative",
-    "a_star",
-    "bellman_ford",
-    "bmssp",
-    "cached_shortest_path",
-    "contraction_hierarchy",
-    "tnr",
-)
+
+
+def list_graph_algorithms(graph_object: object) -> list[str]:
+    """Return the public shortest-path algorithm names available on `graph_object`.
+
+    Built from the `@Graph.algorithm` methods of `scgraph.graph.Graph`, the
+    non-decorated search entry points (`a_star`, `contraction_hierarchy`,
+    `tnr`), and any custom algorithms registered on `type(graph_object)`.
+
+    Args:
+        graph_object: The `Graph` instance whose algorithms are inspected.
+
+    Returns:
+        Sorted list of algorithm method names available on `graph_object`.
+    """
+    from scgraph.graph import Graph as PythonGraph
+
+    names = {
+        name
+        for name, member in vars(PythonGraph).items()
+        if not name.startswith("_")
+        and getattr(member, "_is_graph_algorithm", False)
+    }
+    names.update(("a_star", "contraction_hierarchy", "tnr"))
+    for name, member in vars(type(graph_object)).items():
+        if not name.startswith("_") and getattr(
+            member, "_is_graph_algorithm", False
+        ):
+            names.add(name)
+    return sorted(name for name in names if hasattr(graph_object, name))
 
 
 # AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL and AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL

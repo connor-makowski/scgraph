@@ -822,6 +822,11 @@ def test_ch_hierarchy_refuses_non_numeric_heuristic_return(ch_class):
         ch_class(_GRAPH, heuristic_fn=lambda g, n: None)
 
 
+def test_ch_hierarchy_refuses_none_heuristic_return_on_single_node(ch_class):
+    with pytest.raises(TypeError, match="heuristic_fn"):
+        ch_class([{}], heuristic_fn=lambda g, n: None)
+
+
 def test_tnr_hierarchy_refuses_non_numeric_heuristic_return(tnr_class):
     with pytest.raises(TypeError, match="heuristic_fn"):
         tnr_class(_GRAPH, heuristic_fn=lambda g, n: "bad")

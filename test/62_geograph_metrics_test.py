@@ -902,13 +902,6 @@ REFUSED_METRICS = {
         {"weight_per_km": 2.0, "weight_at_hub": {"port": {"open_sea": 30.0}}},
         "open_sea",
     ),
-    "a hub weight that is not a number": (
-        {
-            "weight_per_km": 2.0,
-            "weight_at_hub": {"port": {"sea": (10.0, 20.0)}},
-        },
-        "must be a number",
-    ),
     # The sea connector of 5 km keeps a weight above zero: only the hub
     # weight breaks the rule.
     "a hub weight below zero": (
@@ -1000,6 +993,15 @@ def test_create_metric_refuses_a_call_that_breaks_one_of_its_rules(
 ):
     with pytest.raises(ValueError, match=cause):
         network_with_minutes.create_metric("fare", **arguments)
+
+
+def test_create_metric_refuses_non_numeric_hub_weight(network_with_minutes):
+    with pytest.raises(TypeError, match="must be a number"):
+        network_with_minutes.create_metric(
+            "fare",
+            weight_per_km=2.0,
+            weight_at_hub={"port": {"sea": (10.0, 20.0)}},
+        )
 
 
 def test_a_weight_per_km_is_refused_on_a_geograph_in_miles():

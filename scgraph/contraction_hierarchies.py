@@ -113,6 +113,7 @@ Node 2 is not queued, because 8 is not below 8. These two searches skip no entry
 """
 
 import json
+import numbers
 from heapq import heappush, heappop, heapify
 from collections.abc import Callable
 from scgraph.errors import PathNotFoundError
@@ -571,19 +572,16 @@ class CHGraphPreprocessing:
             if not up_to_date[node_id]:
                 self._shortcuts_cache_table[node_id] = None
                 current_heuristic = heuristic_fn(self, node_id)
+                if not isinstance(current_heuristic, numbers.Real):
+                    raise TypeError(
+                        "heuristic_fn must return a number, "
+                        f"not {current_heuristic!r}"
+                    )
                 up_to_date[node_id] = True
                 evaluated_now = True
-                if open_leaves:
-                    try:
-                        is_worse = current_heuristic > open_leaves[0][0]
-                    except TypeError:
-                        raise TypeError(
-                            "heuristic_fn must return a number, "
-                            f"not {current_heuristic!r}"
-                        ) from None
-                    if is_worse:
-                        heappush(open_leaves, (current_heuristic, node_id))
-                        continue
+                if open_leaves and current_heuristic > open_leaves[0][0]:
+                    heappush(open_leaves, (current_heuristic, node_id))
+                    continue
 
             # Contract node_id
             ranks[node_id] = rank
