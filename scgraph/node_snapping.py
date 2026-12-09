@@ -1,7 +1,7 @@
 """The snapping of a query point to its closest node in a GeoGraph.
 
 Each `GeoGraph` has one `SnapIndexes`, in `GeoGraph._snap_indexes`. The public
-name of this module is `OrderedSnapIndex`. The other names of this module are
+name of this module is `SnapIndex`. The other names of this module are
 internal.
 
 WORDS
@@ -15,16 +15,16 @@ WORDS
   snapping index of this module has `closest_idx(point)` and
   `closest_idx_per_quadrant(point)`. Each index of a geograph also has
   `list_nodes()`: each of its nodes, as `(node id, point)`.
-- A `SnapIndexKernel` (`scgraph/cpp/src/snap_index.hpp`) is the snapping index
+- An `OrderedSnapIndex` (`scgraph/cpp/src/snap_index.hpp`) is the snapping index
   of a list of points. It answers with a position in this list. It is the C++ class
   when the extension is installed, and the pure-Python class otherwise. It raises
   `NodeOrderError` when the points are scattered in the order of the list.
-- An `OrderedSnapIndex` is the snapping index of the points of a caller. It uses
-  a `SnapIndexKernel`, and it also takes scattered points.
+- A `SnapIndex` is the snapping index of the points of a caller. It uses
+  an `OrderedSnapIndex`, and it also takes scattered points.
 
 WHAT IT HOLDS
 
-- The index of every node: the `SnapIndexKernel` of `GeoGraph.nodes`. `GeoGraph.snap_index`
+- The index of every node: the `OrderedSnapIndex` of `GeoGraph.nodes`. `GeoGraph.snap_index`
   reads it.
 - The index of each node mode, by the name of the node mode.
 
@@ -51,7 +51,7 @@ THE IDEA: ONE INDEX FOR EACH NODE MODE
 - for a geograph without a road node, by default, a `LazyEveryNodeSnapIndex`.
 
 The nodes of a network file are sorted by node mode. So the nodes of one node mode
-are a range of node ids, and their `SnapIndexKernel` reads their points in the
+are a range of node ids, and their `OrderedSnapIndex` reads their points in the
 file.
 
 EXAMPLE
@@ -107,16 +107,14 @@ from scgraph.turn_restrictions import connect_to_nodes_of_junctions
 from scgraph.utils import haversine
 
 try:
-    from scgraph.cpp import NodeOrderError
-    from scgraph.cpp import OrderedSnapIndex as SnapIndexKernel
+    from scgraph.cpp import NodeOrderError, OrderedSnapIndex
 except ImportError:
-    from scgraph.helpers.snap_index import NodeOrderError
-    from scgraph.helpers.snap_index import OrderedSnapIndex as SnapIndexKernel
+    from scgraph.helpers.snap_index import NodeOrderError, OrderedSnapIndex
 
 if TYPE_CHECKING:  # Only for an annotation
     from scgraph.geograph import GeoGraph
 
-__all__ = ["OrderedSnapIndex"]
+__all__ = ["SnapIndex"]
 
 # The README gives the records of the snapping indexes under this name.
 logger = logging.getLogger("scgraph.geograph")
@@ -135,13 +133,13 @@ class NodeIdSnapIndex:
     """
 
     def __init__(
-        self, node_ids: array | range, index: SnapIndexKernel, nodes: Sequence
+        self, node_ids: array | range, index: OrderedSnapIndex, nodes: Sequence
     ):
         # node_ids[position in the index] = node id. An array or a range, not a list:
         # the garbage collector never walks it (a list of 572,009 ids cost a 16 ms pause)
         self.node_ids, self.index = node_ids, index
         # `nodes` are the nodes of the geograph, or the points of a caller of
-        # `OrderedSnapIndex`
+        # `SnapIndex`
         self.nodes = nodes
 
     def list_nodes(self) -> Iterator[tuple[int, Sequence[float]]]:
@@ -161,7 +159,7 @@ class NodeIdSnapIndex:
         return found
 
 
-class OrderedSnapIndex:
+class SnapIndex:
     """
     The snapping index of a list of points. It finds the point closest to a query
     point, by great-circle distance. The id of a point is its position in the list.
@@ -195,13 +193,13 @@ class OrderedSnapIndex:
 
     def __init__(self, points: Sequence[Sequence[float]]):
         try:
-            self._index = SnapIndexKernel(points)
+            self._index = OrderedSnapIndex(points)
         except NodeOrderError:
             _warn_of_scattered_points()
             self._index = _build_snap_index_in_hilbert_order(points)
 
     @classmethod
-    def from_array(cls, node_points: array | memoryview) -> "OrderedSnapIndex":
+    def from_array(cls, node_points: array | memoryview) -> "SnapIndex":
         """Return the index of the points of one array.
 
         Args:
@@ -218,7 +216,7 @@ class OrderedSnapIndex:
         """
         index = cls.__new__(cls)
         try:
-            index._index = SnapIndexKernel.from_array(node_points)
+            index._index = OrderedSnapIndex.from_array(node_points)
         except NodeOrderError:
             _warn_of_scattered_points()
             index._index = _build_snap_index_in_hilbert_order(
@@ -248,17 +246,17 @@ class OrderedSnapIndex:
 
 
 def _warn_of_scattered_points():
-    """Warns the caller of `OrderedSnapIndex` that its points are scattered in the
+    """Warns the caller of `SnapIndex` that its points are scattered in the
     order given, and says how to sort them."""
     warnings.warn(
-        "The points are scattered in the order given. OrderedSnapIndex indexed "
+        "The points are scattered in the order given. SnapIndex indexed "
         "a copy that it sorted along a Hilbert curve, and it answers with the "
         "ids of the order given. Sort the points once before the call to avoid "
         "the sort and the copy at each build: "
         "order = scgraph.helpers.hilbert.get_hilbert_order(points); "
         "points = [points[i] for i in order]. "
         "The ids are then the positions in the sorted list.",
-        # The warning names the line that called `OrderedSnapIndex` or `from_array`
+        # The warning names the line that called `SnapIndex` or `from_array`
         stacklevel=3,
     )
 
@@ -337,7 +335,7 @@ class SnapIndexes:
     """
 
     def __init__(self, index_of_every_node=None):
-        # A `SnapIndexKernel`, a `NodeIdSnapIndex`, or the `GeoKDTree` that the caller set
+        # An `OrderedSnapIndex`, a `NodeIdSnapIndex`, or the `GeoKDTree` that the caller set
         self._index_of_every_node = index_of_every_node
         # {name of a node mode: its index, or None for a node mode without a node}
         self._index_of_each_node_mode = {}
@@ -434,18 +432,18 @@ def _build_index_of_node_mode(
 
 def _build_snap_index(
     nodes: Sequence, node_ids: range | array | None = None
-) -> SnapIndexKernel | NodeIdSnapIndex:
+) -> OrderedSnapIndex | NodeIdSnapIndex:
     """
     Builds the snapping index of the nodes, or of the nodes `node_ids` alone: a
     range, or an array of ids in rising order (see `_find_node_ids`). Nodes too
-    scattered for a `SnapIndexKernel` are indexed in Hilbert order, and keep their ids.
+    scattered for an `OrderedSnapIndex` are indexed in Hilbert order, and keep their ids.
     """
     try:
         if node_ids is None:
             return (
-                SnapIndexKernel.from_array(nodes.points())
+                OrderedSnapIndex.from_array(nodes.points())
                 if isinstance(nodes, array_views.NodePoints)
-                else SnapIndexKernel(nodes)
+                else OrderedSnapIndex(nodes)
             )
         if isinstance(node_ids, range) and isinstance(
             nodes, array_views.NodePoints
@@ -455,13 +453,13 @@ def _build_snap_index(
             points = memoryview(nodes.points())
             return NodeIdSnapIndex(
                 node_ids,
-                SnapIndexKernel.from_array(
+                OrderedSnapIndex.from_array(
                     points[2 * node_ids.start : 2 * node_ids.stop]
                 ),
                 nodes,
             )
         return NodeIdSnapIndex(
-            node_ids, SnapIndexKernel([nodes[i] for i in node_ids]), nodes
+            node_ids, OrderedSnapIndex([nodes[i] for i in node_ids]), nodes
         )
     except NodeOrderError:
         # A graph built from a list, or one with many added nodes, does not keep
@@ -478,7 +476,7 @@ def _build_snap_index_in_hilbert_order(
     """
     points = list(nodes) if node_ids is None else [nodes[i] for i in node_ids]
     order = array("q", get_hilbert_order(points))
-    index = SnapIndexKernel([points[i] for i in order])
+    index = OrderedSnapIndex([points[i] for i in order])
     if node_ids is not None:
         # A position in `points` becomes the id of its node
         order = array("q", [node_ids[i] for i in order])

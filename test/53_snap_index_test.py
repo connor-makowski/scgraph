@@ -10,7 +10,7 @@ from geokdtree import GeoKDTree
 from scgraph import GeoGraph
 from scgraph.helpers.hilbert import get_hilbert_order
 from scgraph.helpers.snap_index import OrderedSnapIndex as PythonSnapIndex
-from scgraph.node_snapping import OrderedSnapIndex
+from scgraph.node_snapping import SnapIndex
 
 # The pure-Python index and, when the extension is built, the C++ index.
 SNAP_INDEX_CLASSES = {"python": PythonSnapIndex}
@@ -270,35 +270,35 @@ def test_snap_index_refuses_scattered_nodes_and_says_how_to_sort(
         implementation(_networks()[network])
 
 
-# `scgraph.node_snapping.OrderedSnapIndex` is the index that a caller builds. It
+# `scgraph.node_snapping.SnapIndex` is the index that a caller builds. It
 # also takes the scattered networks that the two classes above refuse. A node keeps
 # its id: its position in the order given.
 @pytest.mark.parametrize("network", list(_networks()))
 @pytest.mark.parametrize("builder", [_from_points, _from_array, _from_units])
-def test_ordered_snap_index_finds_the_closest_node_of_nodes_in_any_order(
+def test_public_snap_index_finds_the_closest_node_of_nodes_in_any_order(
     network, builder
 ):
     # The index warns of a scattered network: the next test checks this warning
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        index, nodes, _reused = builder(OrderedSnapIndex, _networks()[network])
+        index, nodes, _reused = builder(SnapIndex, _networks()[network])
 
     _check_answers(nodes, index)
 
 
-def test_ordered_snap_index_warns_of_scattered_nodes_and_says_how_to_sort():
+def test_public_snap_index_warns_of_scattered_nodes_and_says_how_to_sort():
     with pytest.warns(UserWarning, match="get_hilbert_order"):
-        OrderedSnapIndex(_networks()["shuffled"])
+        SnapIndex(_networks()["shuffled"])
 
 
-def test_ordered_snap_index_does_not_warn_of_nodes_sorted_as_its_warning_says():
+def test_public_snap_index_does_not_warn_of_nodes_sorted_as_its_warning_says():
     nodes = _networks()["shuffled"]
     order = get_hilbert_order(nodes)
     nodes = [nodes[i] for i in order]
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        OrderedSnapIndex(nodes)
+        SnapIndex(nodes)
 
 
 # A GeoGraph may list its nodes in any order. A network file lists them in
