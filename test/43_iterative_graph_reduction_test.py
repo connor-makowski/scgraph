@@ -420,8 +420,8 @@ def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
     without_beaten_edges.create_reduction(**settings, **{limit: None})
 
     assert (
-        without_beaten_edges.reduction_level_table[1]["edge_count"]
-        < with_beaten_edges.reduction_level_table[1]["edge_count"]
+        without_beaten_edges.reduction_level_statistics[1]["edge_count"]
+        < with_beaten_edges.reduction_level_statistics[1]["edge_count"]
     )
     assert (
         without_beaten_edges.dijkstra(0, 15)["length"]

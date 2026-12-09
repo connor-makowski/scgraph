@@ -713,9 +713,9 @@ class GraphReducer:
               - Give one value for every level, or a list with one value for each level, such as `[0, None]`.
               - `"auto"`: 0 at the first level, and 256 at the next level. At the first level, the step makes the build longer and no search faster.
               - Choose a larger value, or `None`, when the searches matter more than the build.
-              - Read `reduction_level_table` first. When `edge_count / kept_node_count` of the next level is above the limit, most kept nodes pass the limit, and the level keeps its beaten edges.
+              - Read `reduction_level_statistics` first. When `edge_count / kept_node_count` of the next level is above the limit, most kept nodes pass the limit, and the level keeps its beaten edges.
               - The step needs one metric and weights that are not negative.
-              - With several metrics or a negative weight, the step does not run, whatever the value. `reduction_level_table` then shows the same `edge_count` for every value.
+              - With several metrics or a negative weight, the step does not run, whatever the value. `reduction_level_statistics` then shows the same `edge_count` for every value.
             - Default: "auto"
         - `lazy`:
             - Type: bool
