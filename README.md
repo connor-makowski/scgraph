@@ -179,9 +179,9 @@ The public names of scgraph are the names of the table below. They keep working 
 
 | For | Public names |
 |---|---|
-| Routes on a network | `scgraph.GeoGraph`, its methods and its attribute `reduction_level_table`, `scgraph.network_release.TAG` |
+| Routes on a network | `scgraph.GeoGraph`, its methods and its attribute `reduction_level_statistics`, `scgraph.network_release.TAG` |
 | Metrics, classes, node modes and edge modes of a network | The methods `create_metric`, `create_elevation_metrics`, `get_node_elevations`, `remove_metric`, `get_graph_object`, `get_nodes`, `get_edges` and `get_path_edges` of `scgraph.GeoGraph`, and its attributes `metrics`, `metric_table`, `default_metric`, `classes`, `class_table`, `node_modes` and `node_mode_table` |
-| Your own graph or grid | `scgraph.Graph` and its attribute `reduction_level_table`, `scgraph.CHGraph`, `scgraph.TNRGraph`, `scgraph.GridGraph`, `scgraph.PathNotFoundError`, `scgraph.NegativeCycleError` |
+| Your own graph or grid | `scgraph.Graph` and its attribute `reduction_level_statistics`, `scgraph.CHGraph`, `scgraph.TNRGraph`, `scgraph.GridGraph`, `scgraph.PathNotFoundError`, `scgraph.NegativeCycleError` |
 | Distances | `scgraph.utils`: `haversine`, `cheap_ruler`, `distance_converter`, `has_cpp` |
 | Lines and GeoJSON | `scgraph.helpers.geojson`, `scgraph.helpers.visvalingam`, `scgraph.helpers.douglas_peucker` |
 | Building a network | `scgraph.pipelines` (`BUILDABLE_NETWORKS`, `CLASS_TABLE`, `download_file`) and its four pipeline modules, each with its `SOURCE_TABLE`, `pipelines.network_builder` (the command `python -m scgraph.pipelines.network_builder`), `pipelines.derived_networks.derive_network_file`, `pipelines.steps.step1_osm_sources`, `pipelines.steps.step4_validation_cases`, `scgraph.helpers.osm` (`HIGHWAY_VALUES`, `get_way_direction`, `select_main_roads`, `select_main_roads_with_class`) |
