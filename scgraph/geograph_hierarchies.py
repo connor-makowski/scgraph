@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from scgraph.contraction_hierarchies import check_hierarchy_options
-from scgraph.graph_utils import CHHierarchySettings, TNRHierarchySettings
+from scgraph.graph_utils import CHSettings, TNRSettings
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph import CHGraph, Graph, TNRGraph
@@ -74,7 +74,7 @@ class GeoGraphHierarchies:
         )
         metric_name = self.default_metric if metric is None else metric
         metric_record = self._read_metric(metric_name, compute_weights=False)
-        settings = CHHierarchySettings(
+        settings = CHSettings(
             heuristic_fn=heuristic_fn,
             settled_limit=settled_limit,
         )
@@ -172,7 +172,7 @@ class GeoGraphHierarchies:
         )
         metric_name = self.default_metric if metric is None else metric
         metric_record = self._read_metric(metric_name, compute_weights=False)
-        settings = TNRHierarchySettings(
+        settings = TNRSettings(
             num_transit_nodes=num_transit_nodes,
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
@@ -263,13 +263,13 @@ class GeoGraphHierarchies:
             and metric_name not in self._ch_settings_of_metrics
             and graph._ch_graph is not None
         ):
-            self._ch_settings_of_metrics[metric_name] = CHHierarchySettings()
+            self._ch_settings_of_metrics[metric_name] = CHSettings()
         elif (
             algorithm_name == "tnr"
             and metric_name not in self._tnr_settings_of_metrics
             and graph._tnr_graph is not None
         ):
-            self._tnr_settings_of_metrics[metric_name] = TNRHierarchySettings()
+            self._tnr_settings_of_metrics[metric_name] = TNRSettings()
 
     def _prepare_hierarchies(self) -> None:
         # Sync direct edits on `graph_object` first so removed raw metrics drop

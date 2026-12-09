@@ -9,9 +9,9 @@ removes nodes and edges (`add_node`, `add_edge`, `remove_node`, `remove_edge`).
 distances. `check_node_id`, `check_number` and
 `check_node_input` check a node id, a number and an origin or a destination.
 `read_reduction_settings` checks the arguments of `create_reduction()` for both
-builds. `ReductionSettings`, `CHHierarchySettings`, and `TNRHierarchySettings`
+builds. `ReductionSettings`, `CHSettings`, and `TNRSettings`
 hold saved reduction and hierarchy settings. `check_loader_arguments` checks the
-arguments of a loader that the reduction reads. `parse_target_names` checks the
+arguments of a loader that the reduction reads. `read_target_names` checks the
 `targets` argument of `prepare()` and `reset_cache()`.
 """
 
@@ -79,7 +79,7 @@ class ReductionSettings:
 
 
 @dataclass(frozen=True)
-class CHHierarchySettings:
+class CHSettings:
     """Saved arguments of `create_contraction_hierarchy`, kept across edits and `reset_cache()`."""
 
     heuristic_fn: Callable | None = None
@@ -87,7 +87,7 @@ class CHHierarchySettings:
 
 
 @dataclass(frozen=True)
-class TNRHierarchySettings:
+class TNRSettings:
     """Saved arguments of `create_tnr_hierarchy`, kept across edits and `reset_cache()`."""
 
     num_transit_nodes: int = 100
@@ -122,7 +122,7 @@ def _read_count(value: object, name: str, accepted: str = "an int") -> int:
     return value
 
 
-def read_iterations(iterations: object, name: str = "iterations") -> int:
+def _read_iterations(iterations: object, name: str = "iterations") -> int:
     """
     Check a count of passes of a reduction rule, and return it as an int.
 
@@ -247,7 +247,7 @@ def read_reduction_settings(
         TypeError: An argument has the wrong type.
         ValueError: An argument has a value that it does not accept.
     """
-    iterations = read_iterations(iterations)
+    iterations = _read_iterations(iterations)
     if not isinstance(reduction_rule, str):
         raise TypeError(f"reduction_rule must be a str, not {reduction_rule!r}")
     if reduction_rule not in REDUCTION_RULES:
@@ -309,12 +309,12 @@ def check_loader_arguments(reduce_iterations: object, lazy: object) -> None:
             bool.
         ValueError: `reduce_iterations` is below -1.
     """
-    read_iterations(reduce_iterations, "reduce_iterations")
+    _read_iterations(reduce_iterations, "reduce_iterations")
     if not isinstance(lazy, bool):
         raise TypeError(f"lazy must be a bool, not {lazy!r}")
 
 
-def parse_target_names(
+def read_target_names(
     targets: Iterable[str] | None,
     allowed_targets: frozenset[str],
 ) -> frozenset[str]:

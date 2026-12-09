@@ -212,7 +212,7 @@ Two docstrings explain this code with an example:
 | The class of an edge of a removed node | Is forgotten: a node added later with the same id has none of these classes | Not needed |
 | The edges (`node_first_edge_ids`, `edge_destination_node_ids`, lengths) | Are read again from `graph_object` at the next read of an edge or of a metric | At this next read |
 | The array of the class ids | Is dropped with the arrays of the edges | When `create_metric` or `save_as_scgraph` needs it |
-| The metrics created by `create_metric()` | Keep their saved definition (`MetricRecipe`). Their weights and metric `Graph` are dropped in O(1) | Lazily at the next read, query, or `prepare()`, in dependency order. Raises `ValueError` if `edge_weights` names a deleted edge |
+| The metrics created by `create_metric()` | Keep their saved definition (`MetricDefinition`). Their weights and metric `Graph` are dropped in O(1) | Lazily at the next read, query, or `prepare()`, in dependency order. Raises `ValueError` if `edge_weights` names a deleted edge |
 | Raw metrics without a definition (loaded from a `.scgraph` file or OSMnx, or created by `create_elevation_metrics()`), plus `weighted_sum_of` and `edge_weight_fn` metrics depending on them | Removed, with one `UserWarning` that gives their names | Never: the caller creates them again with `create_metric` or `create_elevation_metrics` |
 
 An edit method of a `GeoGraph` invalidates cached weights and removes raw metrics at the call: `add_coord_node`, `remove_edge` (when the edge existed) or `merge_with_other_geograph`, for example. An edit made on `graph_object` directly is found later:
@@ -248,7 +248,7 @@ Three algorithms of `Graph` prepare a structure once and then answer queries fro
 * **`contraction_hierarchy`**: `create_contraction_hierarchy()` configures and optionally builds a read-only `CHGraph` and stores it on the graph. The preprocessing contracts the nodes in order of importance and adds shortcut edges. A query is a bidirectional Dijkstra search that only goes up in that order.
 * **`tnr`**: `create_tnr_hierarchy()` configures and optionally builds a read-only `TNRGraph`. A `TNRGraph` is a `CHGraph` with a set of transit nodes (the most important nodes) and a table of the distances between them. A long query reads the table instead of searching.
 
-`CHGraph` and `TNRGraph` are read-only and expose no edit methods. Edits belong on `Graph` or `GeoGraph`, which drop built hierarchies in O(1) while keeping their declared settings (`CHHierarchySettings` / `TNRHierarchySettings`). Passing `lazy=True` records settings without building; `remove_contraction_hierarchy()` and `remove_tnr_hierarchy()` drop the hierarchy and forget its settings. `GeoGraph` exposes the same four methods with a `metric` keyword argument, keeping per-metric settings alive across edits, `reset_cache()`, and reduction rebuilds. `contraction_hierarchy` and `tnr` build their hierarchy at the first query if it does not exist. A hierarchy can be saved and loaded (`save_as_chjson` / `CHGraph.load_from_chjson`, `save_as_tnrjson` / `TNRGraph.load_from_tnrjson`).
+`CHGraph` and `TNRGraph` are read-only and expose no edit methods. Edits belong on `Graph` or `GeoGraph`, which drop built hierarchies in O(1) while keeping their declared settings (`CHSettings` / `TNRSettings`). Passing `lazy=True` records settings without building; `remove_contraction_hierarchy()` and `remove_tnr_hierarchy()` drop the hierarchy and forget its settings. `GeoGraph` exposes the same four methods with a `metric` keyword argument, keeping per-metric settings alive across edits, `reset_cache()`, and reduction rebuilds. `contraction_hierarchy` and `tnr` build their hierarchy at the first query if it does not exist. A hierarchy can be saved and loaded (`save_as_chjson` / `CHGraph.load_from_chjson`, `save_as_tnrjson` / `TNRGraph.load_from_tnrjson`).
 
 ---
 
@@ -497,7 +497,7 @@ flowchart TD
 
 ### Caches in Memory
 
-**Of a `Graph`.** A cache of a graph holds a structure that the graph built from its edges. `reset_cache(targets=None)` clears the caches of the list below. It keeps the settings that `create_reduction()`, `create_contraction_hierarchy()` and `create_tnr_hierarchy()` saved. The classes `ReductionSettings`, `CHHierarchySettings` and `TNRHierarchySettings` hold these settings. `add_node`, `remove_node`, `add_edge` and `remove_edge` call `reset_cache()`:
+**Of a `Graph`.** A cache of a graph holds a structure that the graph built from its edges. `reset_cache(targets=None)` clears the caches of the list below. It keeps the settings that `create_reduction()`, `create_contraction_hierarchy()` and `create_tnr_hierarchy()` saved. The classes `ReductionSettings`, `CHSettings` and `TNRSettings` hold these settings. `add_node`, `remove_node`, `add_edge` and `remove_edge` call `reset_cache()`:
 * the shortest path trees of `cached_shortest_path`;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the graph of the second level (`_second_level_graph`), with its own reduction and its own caches;
@@ -517,7 +517,7 @@ flowchart TD
 | One snapping index for each node mode | At the first query that snaps to this node mode | With `snap_index` |
 | The edges (`node_first_edge_ids`, `edge_destination_node_ids`, lengths) | At the first read of an edge or of a metric | At an edit of the geograph, at the first read after an edit of `graph_object`, or at `reset_cache()` |
 | The id of the class of each edge, by edge id | At the load of a network file with classes, or at the first call that needs the array (`create_metric` from weights per km, `save_as_scgraph`) | With the edges |
-| The computed weights of a metric created by `create_metric()` | At `create_metric(..., lazy=False)`, at `prepare(["metrics"])`, or at the next read | At an edit of the network or at `reset_cache()`. Its saved definition (`MetricRecipe`) stays so it recomputes lazily |
+| The computed weights of a metric created by `create_metric()` | At `create_metric(..., lazy=False)`, at `prepare(["metrics"])`, or at the next read | At an edit of the network or at `reset_cache()`. Its saved definition (`MetricDefinition`) stays so it recomputes lazily |
 | The ratio `min_weight_per_length_unit` of a metric: the smallest weight of one unit of length | At the first A* search by this metric | At an edit, at `reset_cache()`, or with the record of the metric |
 | The record of `length` | At the first read of `length` | When `graph_object` or `geograph_units` changes |
 | `geokdtree` (`_geokdtree`) | At the first read of `geokdtree` | With `snap_index`, when its setter gets `None` |

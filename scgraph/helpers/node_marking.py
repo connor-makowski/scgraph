@@ -75,29 +75,37 @@ class NeighborsInTheReducedGraph:
         Remove a marked node from the neighbor ids of its neighbors, and add
         its neighbors to them. Call `on_changed_neighbors` for each neighbor.
         """
-        in_ids = self.in_neighbor_ids_of(marked_node_id)
-        out_ids = self.out_neighbor_ids_of(marked_node_id)
+        in_neighbor_ids = self.in_neighbor_ids_of(marked_node_id)
+        out_neighbor_ids = self.out_neighbor_ids_of(marked_node_id)
         # No test reads the neighbor ids of a marked node again.
         self._in_neighbor_ids[marked_node_id] = None
         self._out_neighbor_ids[marked_node_id] = None
         # The loops read the sets of a neighbor without a call when it has
         # them, because a call for each neighbor takes more time.
-        for in_id in in_ids:
-            out_ids_of_in_id = self._out_neighbor_ids[in_id]
-            if out_ids_of_in_id is None:
-                out_ids_of_in_id = self._make_own_neighbor_ids(in_id)[1]
-            out_ids_of_in_id.discard(marked_node_id)
-            out_ids_of_in_id.update(out_ids)
-            out_ids_of_in_id.discard(in_id)
-            on_changed_neighbors(in_id)
-        for out_id in out_ids:
-            in_ids_of_out_id = self._in_neighbor_ids[out_id]
-            if in_ids_of_out_id is None:
-                in_ids_of_out_id = self._make_own_neighbor_ids(out_id)[0]
-            in_ids_of_out_id.discard(marked_node_id)
-            in_ids_of_out_id.update(in_ids)
-            in_ids_of_out_id.discard(out_id)
-            on_changed_neighbors(out_id)
+        for in_neighbor_id in in_neighbor_ids:
+            out_neighbor_ids_of_in_neighbor = self._out_neighbor_ids[
+                in_neighbor_id
+            ]
+            if out_neighbor_ids_of_in_neighbor is None:
+                out_neighbor_ids_of_in_neighbor = self._make_own_neighbor_ids(
+                    in_neighbor_id
+                )[1]
+            out_neighbor_ids_of_in_neighbor.discard(marked_node_id)
+            out_neighbor_ids_of_in_neighbor.update(out_neighbor_ids)
+            out_neighbor_ids_of_in_neighbor.discard(in_neighbor_id)
+            on_changed_neighbors(in_neighbor_id)
+        for out_neighbor_id in out_neighbor_ids:
+            in_neighbor_ids_of_out_neighbor = self._in_neighbor_ids[
+                out_neighbor_id
+            ]
+            if in_neighbor_ids_of_out_neighbor is None:
+                in_neighbor_ids_of_out_neighbor = self._make_own_neighbor_ids(
+                    out_neighbor_id
+                )[0]
+            in_neighbor_ids_of_out_neighbor.discard(marked_node_id)
+            in_neighbor_ids_of_out_neighbor.update(in_neighbor_ids)
+            in_neighbor_ids_of_out_neighbor.discard(out_neighbor_id)
+            on_changed_neighbors(out_neighbor_id)
 
     def _make_own_neighbor_ids(self, node_id: int) -> tuple[set[int], set[int]]:
         # A node gets its own sets when a neighbor of the node is reduced.

@@ -470,23 +470,29 @@ def _remove_beaten_edges_from_reduction(
     limit = max_edge_count_of_node_to_remove_beaten_edges
     edge_is_beaten = bytearray(len(edge_destination_node_ids))
     inverse_edge_is_beaten = bytearray(len(inverse_edge_destination_node_ids))
-    for u, is_reduced in enumerate(node_is_reduced):
+    for origin_id, is_reduced in enumerate(node_is_reduced):
         if is_reduced:
             continue
-        # 1. List the edges of the row of u by their end.
-        row = range(node_first_edge_ids[u], node_first_edge_ids[u + 1])
-        edge_id_from_u_to_each_node = {
-            edge_destination_node_ids[edge_id]: edge_id for edge_id in row
+        # 1. List the edges of the row of origin_id by their end.
+        edge_ids_of_origin = range(
+            node_first_edge_ids[origin_id], node_first_edge_ids[origin_id + 1]
+        )
+        edge_id_from_origin_to_each_node = {
+            edge_destination_node_ids[edge_id]: edge_id
+            for edge_id in edge_ids_of_origin
         }
-        # 2. Compare each route of two edges from u with the edge from u to
-        # its end.
-        for first_edge_id in row:
-            k = edge_destination_node_ids[first_edge_id]
-            row_of_k = range(node_first_edge_ids[k], node_first_edge_ids[k + 1])
-            if limit is not None and len(row_of_k) > limit:
+        # 2. Compare each route of two edges from origin_id with the edge from
+        # origin_id to its end.
+        for first_edge_id in edge_ids_of_origin:
+            middle_node_id = edge_destination_node_ids[first_edge_id]
+            edge_ids_of_middle_node = range(
+                node_first_edge_ids[middle_node_id],
+                node_first_edge_ids[middle_node_id + 1],
+            )
+            if limit is not None and len(edge_ids_of_middle_node) > limit:
                 continue
-            for second_edge_id in row_of_k:
-                edge_id = edge_id_from_u_to_each_node.get(
+            for second_edge_id in edge_ids_of_middle_node:
+                edge_id = edge_id_from_origin_to_each_node.get(
                     edge_destination_node_ids[second_edge_id], -1
                 )
                 if edge_id != -1 and (
@@ -494,16 +500,19 @@ def _remove_beaten_edges_from_reduction(
                     < weights[edge_id]
                 ):
                     edge_is_beaten[edge_id] = 1
-        # 3. Mark each beaten edge from u in the row of its end v in the
-        # reduced inverse graph.
-        for edge_id in compress(row, edge_is_beaten[row.start : row.stop]):
-            v = edge_destination_node_ids[edge_id]
+        # 3. Mark each beaten edge from origin_id in the row of its end
+        # destination_id in the reduced inverse graph.
+        for edge_id in compress(
+            edge_ids_of_origin,
+            edge_is_beaten[edge_ids_of_origin.start : edge_ids_of_origin.stop],
+        ):
+            destination_id = edge_destination_node_ids[edge_id]
             inverse_edge_is_beaten[
                 bisect_left(
                     inverse_edge_destination_node_ids,
-                    u,
-                    inverse_node_first_edge_ids[v],
-                    inverse_node_first_edge_ids[v + 1],
+                    origin_id,
+                    inverse_node_first_edge_ids[destination_id],
+                    inverse_node_first_edge_ids[destination_id + 1],
                 )
             ] = 1
     # 4. Remove the marked edges.

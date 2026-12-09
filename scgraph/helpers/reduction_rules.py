@@ -123,12 +123,15 @@ def has_no_more_missing_edges_than_edges(
     ):
         return False
     missing = 0
-    for in_id in in_neighbor_ids:
-        out_neighbor_ids_of_in_id = (
-            neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id)
+    for in_neighbor_id in in_neighbor_ids:
+        out_neighbor_ids_of_in_neighbor = (
+            neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_neighbor_id)
         )
-        for out_id in out_neighbor_ids:
-            if out_id != in_id and out_id not in out_neighbor_ids_of_in_id:
+        for out_neighbor_id in out_neighbor_ids:
+            if (
+                out_neighbor_id != in_neighbor_id
+                and out_neighbor_id not in out_neighbor_ids_of_in_neighbor
+            ):
                 missing += 1
                 if missing > removed:
                     return False
@@ -173,12 +176,15 @@ def has_no_more_extra_edges_than(
     if len(in_neighbor_ids) * len(out_neighbor_ids) <= max_missing:
         return True
     missing = 0
-    for in_id in in_neighbor_ids:
-        out_neighbor_ids_of_in_id = (
-            neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id)
+    for in_neighbor_id in in_neighbor_ids:
+        out_neighbor_ids_of_in_neighbor = (
+            neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_neighbor_id)
         )
-        for out_id in out_neighbor_ids:
-            if out_id != in_id and out_id not in out_neighbor_ids_of_in_id:
+        for out_neighbor_id in out_neighbor_ids:
+            if (
+                out_neighbor_id != in_neighbor_id
+                and out_neighbor_id not in out_neighbor_ids_of_in_neighbor
+            ):
                 missing += 1
                 if missing > max_missing:
                     return False

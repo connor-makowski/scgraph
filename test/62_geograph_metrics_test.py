@@ -1090,7 +1090,7 @@ def test_an_edit_made_on_the_graph_object_recomputes_created_metrics_lazily(
     network_with_minutes,
 ):
     # Replace the length of an existing primary road edge directly on
-    # `graph_object`: `minutes` keeps its recipe and recomputes lazily.
+    # `graph_object`: `minutes` keeps its definition and recomputes lazily.
     network_with_minutes.graph_object.add_edge(WEST_TOWN, JUNCTION, 80.0)
 
     assert network_with_minutes.metrics == ["length", "minutes"]

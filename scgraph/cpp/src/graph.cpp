@@ -1608,7 +1608,7 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 
 std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
     ensure_reduction();
-    const CHHierarchySettings settings = *ch_settings_;
+    const CHSettings settings = *ch_settings_;
     try {
         ch_graph_ = create_ch_graph(settings.heuristic.call, settings.settled_limit);
     } catch (...) {
@@ -1622,7 +1622,7 @@ std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
 
 std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
     ensure_reduction();
-    const TNRHierarchySettings settings = *tnr_settings_;
+    const TNRSettings settings = *tnr_settings_;
     try {
         tnr_graph_ = create_tnr_graph(settings.num_transit_nodes, settings.heuristic.call, settings.settled_limit);
     } catch (...) {
@@ -1654,7 +1654,7 @@ std::shared_ptr<CHGraph> Graph::create_contraction_hierarchy(HeuristicCallback h
     if (settled_limit < 0) {
         throw std::invalid_argument("settled_limit must be 0 or more.");
     }
-    CHHierarchySettings new_settings{std::move(heuristic), settled_limit};
+    CHSettings new_settings{std::move(heuristic), settled_limit};
     if (!ch_settings_ || !ch_settings_->matches(new_settings)) {
         ch_settings_ = std::move(new_settings);
         ch_graph_ = nullptr;
@@ -1688,7 +1688,7 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
     }
     if (ch_graph_ == nullptr) {
         if (!ch_settings_) {
-            ch_settings_ = CHHierarchySettings{};
+            ch_settings_ = CHSettings{};
         }
         build_ch_hierarchy();
     }
@@ -1709,7 +1709,7 @@ std::shared_ptr<TNRGraph> Graph::create_tnr_hierarchy(int num_transit_nodes,
     if (settled_limit < 0) {
         throw std::invalid_argument("settled_limit must be 0 or more.");
     }
-    TNRHierarchySettings new_settings{num_transit_nodes, settled_limit, std::move(heuristic)};
+    TNRSettings new_settings{num_transit_nodes, settled_limit, std::move(heuristic)};
     if (!tnr_settings_ || !tnr_settings_->matches(new_settings)) {
         tnr_settings_ = std::move(new_settings);
         tnr_graph_ = nullptr;
@@ -1747,7 +1747,7 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
     }
     if (tnr_graph_ == nullptr) {
         if (!tnr_settings_) {
-            tnr_settings_ = TNRHierarchySettings{};
+            tnr_settings_ = TNRSettings{};
         }
         build_tnr_hierarchy();
     }

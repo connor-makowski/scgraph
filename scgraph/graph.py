@@ -132,15 +132,15 @@ from scgraph.errors import (
     PathNotFoundError,
 )
 from scgraph.graph_utils import (
-    CHHierarchySettings,
+    CHSettings,
     GRAPH_PREPARE_TARGETS,
     GRAPH_RESET_CACHE_TARGETS,
-    TNRHierarchySettings,
+    TNRSettings,
     _last_search_in_thread,
     GraphUtils,
     GraphModifiers,
     normalize_node_input,
-    parse_target_names,
+    read_target_names,
 )
 from scgraph.contraction_hierarchies import CHGraph, check_hierarchy_options
 from scgraph.transit_node_routing import TNRGraph
@@ -1607,7 +1607,7 @@ class GraphAlgorithms:
             heuristic_fn=heuristic_fn,
             lazy=lazy,
         )
-        new_settings = CHHierarchySettings(
+        new_settings = CHSettings(
             heuristic_fn=heuristic_fn,
             settled_limit=settled_limit,
         )
@@ -1690,7 +1690,7 @@ class GraphAlgorithms:
             num_transit_nodes=num_transit_nodes,
             lazy=lazy,
         )
-        new_settings = TNRHierarchySettings(
+        new_settings = TNRSettings(
             num_transit_nodes=num_transit_nodes,
             settled_limit=settled_limit,
             heuristic_fn=heuristic_fn,
@@ -1749,7 +1749,7 @@ class GraphAlgorithms:
             )
         if self._tnr_graph is None:
             if self._tnr_settings is None:
-                self._tnr_settings = TNRHierarchySettings()
+                self._tnr_settings = TNRSettings()
             self._build_tnr_hierarchy()
         res = self._tnr_graph.search(
             origin_id, destination_id, length_only=length_only
@@ -1790,7 +1790,7 @@ class GraphAlgorithms:
             )
         if self._ch_graph is None:
             if self._ch_settings is None:
-                self._ch_settings = CHHierarchySettings()
+                self._ch_settings = CHSettings()
             self._build_ch_hierarchy()
         res = self._ch_graph.search(
             origin_id, destination_id, length_only=length_only
@@ -1979,7 +1979,7 @@ class Graph(
         - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
         - `ValueError`: `targets` contains an unknown target name
         """
-        selected = parse_target_names(targets, GRAPH_PREPARE_TARGETS)
+        selected = read_target_names(targets, GRAPH_PREPARE_TARGETS)
         if not selected:
             return
         if "reduction" in selected or "hierarchy" in selected:
@@ -2027,7 +2027,7 @@ class Graph(
             self._inverse_graph = None
             self._drop_reduction()
             return
-        selected = parse_target_names(targets, GRAPH_RESET_CACHE_TARGETS)
+        selected = read_target_names(targets, GRAPH_RESET_CACHE_TARGETS)
         if not selected:
             return
         if "reduction" in selected:

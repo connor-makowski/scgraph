@@ -41,21 +41,21 @@ struct HeuristicCallback {
     }
 };
 
-struct CHHierarchySettings {
+struct CHSettings {
     HeuristicCallback heuristic;
     int settled_limit = 50;
 
-    bool matches(const CHHierarchySettings& other) const {
+    bool matches(const CHSettings& other) const {
         return settled_limit == other.settled_limit && heuristic.matches(other.heuristic);
     }
 };
 
-struct TNRHierarchySettings {
+struct TNRSettings {
     int num_transit_nodes = 100;
     int settled_limit = 50;
     HeuristicCallback heuristic;
 
-    bool matches(const TNRHierarchySettings& other) const {
+    bool matches(const TNRSettings& other) const {
         return num_transit_nodes == other.num_transit_nodes &&
                settled_limit == other.settled_limit &&
                heuristic.matches(other.heuristic);
@@ -66,8 +66,8 @@ class Graph : public GraphReducer {
 private:
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
-    std::optional<CHHierarchySettings> ch_settings_;
-    std::optional<TNRHierarchySettings> tnr_settings_;
+    std::optional<CHSettings> ch_settings_;
+    std::optional<TNRSettings> tnr_settings_;
     std::shared_ptr<CHGraph> build_ch_hierarchy();
     std::shared_ptr<TNRGraph> build_tnr_hierarchy();
     // The largest and the median finite weight of the graph that is not reduced, empty until

@@ -36,15 +36,15 @@ names. A "kernel" is a loop over all the edges, in C++ and in pure Python.
 
 THE RULE: RECOMPUTABLE AND RAW METRICS
 
-A metric created by `create_metric` keeps its `MetricRecipe`: the saved
+A metric created by `create_metric` keeps its `MetricDefinition`: the saved
 arguments of the call. After an edit of the network or `reset_cache()`, the
 geograph drops the computed weights of such a metric and computes them again
-lazily from its recipe at the next read or `prepare()`. A metric loaded from a
+lazily from its definition at the next read or `prepare()`. A metric loaded from a
 network file or from OSMnx, or made by `create_elevation_metrics`, has no
-recipe: an edit removes it with a `UserWarning`, along with any `weighted_sum_of`
+definition: an edit removes it with a `UserWarning`, along with any `weighted_sum_of`
 or `edge_weight_fn` metric that depends on it. A metric that is created again
 changes no other metric: a `weighted_sum_of` or `edge_weight_fn` metric that
-reads it keeps its previous weights and drops its recipe.
+reads it keeps its previous weights and drops its definition.
 
 EXAMPLE
 
@@ -84,10 +84,10 @@ if TYPE_CHECKING:  # Only for an annotation
 
 
 @dataclass(frozen=True)
-class MetricRecipe:
+class MetricDefinition:
     """Saved definition of a metric created by `GeoGraph.create_metric`.
 
-    A geograph keeps this recipe so it can compute the edge weights again after
+    A geograph keeps this definition so it can compute the edge weights again after
     an edit, after `reset_cache()`, or at the first read after
     `create_metric(..., lazy=True)`. Mapping arguments are stored as copies so
     later edits to caller dicts do not change the metric.
@@ -115,7 +115,7 @@ class Metric:
     description: str | None
     # The float64 weight of each edge, by edge id. Never changed in place: the
     # graph of the metric reads this array. None for `length` (whose weights
-    # are the lengths of `graph_object`), and None for a metric with a `recipe`
+    # are the lengths of `graph_object`), and None for a metric with a `definition`
     # whose weights have not been computed yet or were invalidated.
     weights: array | memoryview | None
     # The weight of 1 km of an off-graph leg
@@ -136,7 +136,7 @@ class Metric:
     # Saved arguments of `create_metric` so the weights can be recomputed lazily
     # after an edit, `reset_cache()`, or `create_metric(..., lazy=True)`. None
     # for raw metrics loaded from a file, OSMnx, or `create_elevation_metrics`.
-    recipe: MetricRecipe | None = None
+    definition: MetricDefinition | None = None
     # Metric names actually read from `edge["metric_weights"]` when an
     # `edge_weight_fn` metric was computed. None before its first evaluation on
     # a non-empty graph, or for metrics not defined by `edge_weight_fn`.
