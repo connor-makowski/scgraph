@@ -379,9 +379,9 @@ def _without_gc(fn):
     return wrapper
 
 
-def build_reduction_level_table(graph: "GraphReducer") -> list[dict]:
+def build_reduction_level_statistics(graph: "GraphReducer") -> list[dict]:
     """
-    Return the attribute `reduction_level_table` of a graph of either build.
+    Return the attribute `reduction_level_statistics` of a graph of either build.
     The C++ binding of `Graph` calls this function too, so the two builds give
     the same rows. The function builds no reduction.
 
@@ -390,7 +390,7 @@ def build_reduction_level_table(graph: "GraphReducer") -> list[dict]:
 
     Returns:
         One row for each level that the graph has built, in the order of the
-        levels. `Graph.reduction_level_table` describes the rows.
+        levels. `Graph.reduction_level_statistics` describes the rows.
     """
     reduction = graph._reduction
     if reduction is None:
@@ -413,7 +413,7 @@ def build_reduction_level_table(graph: "GraphReducer") -> list[dict]:
 def _describe_level(
     name: str, reduction: GraphReduction, kept_node_count: int
 ) -> dict:
-    # This function returns one row of `reduction_level_table`, from the
+    # This function returns one row of `reduction_level_statistics`, from the
     # reduction of the level.
     form = (
         RoutesToTheBoundary.STORED
@@ -435,7 +435,7 @@ class GraphReducer:
     _reduction_settings: ReductionSettings | None = None
 
     @property
-    def reduction_level_table(self) -> list[dict]:
+    def reduction_level_statistics(self) -> list[dict]:
         """
         Function:
 
@@ -451,7 +451,7 @@ class GraphReducer:
             - `edge_count`: the count of edges that the level stores, in `reduced_graph` and in `reduced_inverse_graph` together
             - `routes_to_the_boundary`: `"stored"` when the level stores its routes to the boundary, `"searched"` when a search finds them. It shows the value that `"auto"` chose.
         """
-        return build_reduction_level_table(self)
+        return build_reduction_level_statistics(self)
 
     @property
     def _has_reduction_settings(self) -> bool:
@@ -648,7 +648,7 @@ class GraphReducer:
         - A chain is a group of reduced nodes joined by edges. A contracted edge stands for the shortest route between two kept nodes through a chain.
         - A level is one reduction. The next level reduces the graph of the kept nodes of the first level.
         - The graph keeps the settings across edits and `reset_cache()`, and builds the reduction again at the next search or `prepare()`. `remove_reduction()` removes the settings.
-        - `reduced_graph`, `reduced_inverse_graph`, their connections, `reduced_node_chain_ids` and `is_reduced` describe the first level. `reduction_level_table` describes each level.
+        - `reduced_graph`, `reduced_inverse_graph`, their connections, `reduced_node_chain_ids` and `is_reduced` describe the first level. `reduction_level_statistics` describes each level.
         - Every setting gives the same route lengths. With another value of a setting, a search can return another route of the same length.
         - With the C++ extension, `bellman_ford` and `dijkstra_negative` accept a negative weight. In pure Python, a weight must not be negative.
         - The build raises `NegativeCycleError` when it meets a cycle of negative length through reduced nodes. A failed build removes the settings.
