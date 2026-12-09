@@ -751,26 +751,6 @@ NB_MODULE(cpp, m) {
              "setting, such as max_edge_count_of_node_to_remove_beaten_edges, and gives the rule of 'auto'")
         .def("remove_reduction", &Graph::remove_reduction,
              "Disable the reduction of this graph and clear its reduced data")
-        .def("reduce", [](Graph& self, nb::handle iterations, nb::handle reduction_rule,
-                          nb::handle max_node_count_of_chain, nb::handle lazy) {
-            const char* message =
-                iterations.equal(nb::int_(0))
-                    ? "`Graph.reduce` is deprecated. Call `remove_reduction()` instead. Release 5.0 removes `reduce`."
-                    : "`Graph.reduce` is deprecated. Call `create_reduction()` instead. Release 5.0 removes `reduce`.";
-            if (PyErr_WarnEx(PyExc_DeprecationWarning, message, 1) < 0) {
-                throw nb::python_error();
-            }
-            // read_reduction_settings runs first, because it checks that lazy is a bool before
-            // nb::cast<bool>(lazy) converts it.
-            const ReductionSettings settings = read_reduction_settings(
-                iterations, reduction_rule, nb::int_(1), max_node_count_of_chain, nb::str("auto"), lazy, nb::str("auto"));
-            self.create_reduction(settings, nb::cast<bool>(lazy));
-        }, nb::arg("iterations").none() = -1, nb::kw_only(), nb::arg("reduction_rule").none() = "star_mesh",
-             nb::arg("max_node_count_of_chain").none() = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
-             nb::arg("lazy").none() = false,
-             nb::sig("def reduce(self, iterations: int = -1, *, reduction_rule: str = 'star_mesh', "
-                     "max_node_count_of_chain: int | None = 256, lazy: bool = False) -> None"),
-             "Deprecated alias for create_reduction() and remove_reduction(). Release 5.0 removes it")
         .def("_ensure_reduction", &Graph::ensure_reduction,
              "Build the configured reduction if it is missing. Custom @Graph.algorithm methods and GeoGraph call this")
         .def("_clear_reduction_settings", &Graph::clear_reduction_settings,

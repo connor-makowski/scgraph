@@ -358,7 +358,7 @@ The code, the tests and the documents use these words for a reduction, each with
 | First level, second level | The reduction of the graph, and the reduction of the graph of the kept nodes of the first level. A reduction with two levels (`level_count=2`) has both |
 | Dominates | A route dominates another route between the same two nodes when it is not above the other route in any metric, and below it in one |
 
-`graph.create_reduction(iterations=-1, *, reduction_rule="star_mesh", level_count=1, max_node_count_of_chain=256, routes_to_the_boundary="auto", max_edge_count_of_node_to_remove_beaten_edges="auto", lazy=False)` reduces a `Graph` in memory (the older `reduce()` is a deprecated alias; `remove_reduction()` disables the reduction):
+`graph.create_reduction(iterations=-1, *, reduction_rule="star_mesh", level_count=1, max_node_count_of_chain=256, routes_to_the_boundary="auto", max_edge_count_of_node_to_remove_beaten_edges="auto", lazy=False)` reduces a `Graph` in memory (`remove_reduction()` disables the reduction):
 
 1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. `scgraph/helpers/reduction_rules.py` (and `scgraph/cpp/src/reduction_rules.hpp`) defines every reduction rule and its node tests, with examples. Each reduction rule gives one test of one node or more. The passes run the first test in two stages (stage 1 in windows on several threads in C++, stage 2 over all nodes), then run each later test over all unmarked nodes on one thread (`scgraph/helpers/node_marking.py`).
 

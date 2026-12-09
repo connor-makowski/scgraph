@@ -31,12 +31,13 @@ def _build_iterative_reducible_graph():
     return graph
 
 
-# `iterations` counts the passes of each of the two stages of reduce(). Nodes 0
-# to 3 have edges both ways: 0-1, 0-2, 0-3, 1-2 and 1-3. Node 4 has edges both
-# ways with node 3 only, and node 5 with node 2 only. With one pass of each
-# stage, stage 1 hides nodes 4 and 5. Nodes 2 and 3 then have two neighbors, 0
-# and 1, and stage 2 hides them. Node 0 then has one neighbor, node 1, but its
-# id is lower: only a second pass hides it. Node 1 then has no neighbor left.
+# `iterations` counts the passes of each of the two stages of
+# create_reduction(). Nodes 0 to 3 have edges both ways: 0-1, 0-2, 0-3, 1-2 and
+# 1-3. Node 4 has edges both ways with node 3 only, and node 5 with node 2 only.
+# With one pass of each stage, stage 1 hides nodes 4 and 5. Nodes 2 and 3 then
+# have two neighbors, 0 and 1, and stage 2 hides them. Node 0 then has one
+# neighbor, node 1, but its id is lower: only a second pass hides it. Node 1
+# then has no neighbor left.
 def test_reduce_iterations_python():
     g = PyGraph(
         [
@@ -50,19 +51,19 @@ def test_reduce_iterations_python():
     )
 
     # iterations = 0 -> no reduction
-    g.reduce(0)
+    g.create_reduction(0)
     assert g.reduced_graph is None
 
     # iterations = 1 -> one pass of each stage
-    g.reduce(1, reduction_rule="pass_through")
+    g.create_reduction(1, reduction_rule="pass_through")
     assert [u for u in range(6) if g.is_reduced[u]] == [2, 3, 4, 5]
 
     # iterations = 2 -> the second pass reduces node 0
-    g.reduce(2, reduction_rule="pass_through")
+    g.create_reduction(2, reduction_rule="pass_through")
     assert [u for u in range(6) if g.is_reduced[u]] == [0, 2, 3, 4, 5]
 
     # iterations = -1 -> convergence (same as 2 here)
-    g.reduce(-1, reduction_rule="pass_through")
+    g.create_reduction(-1, reduction_rule="pass_through")
     assert [u for u in range(6) if g.is_reduced[u]] == [0, 2, 3, 4, 5]
 
     # Query works across multi-iteration reduction
@@ -77,8 +78,8 @@ def test_reduce_iterations_parity():
     cpp_g = CppGraph(_build_iterative_reducible_graph())
 
     for iters in [0, 1, 2, -1]:
-        py_g.reduce(iters)
-        cpp_g.reduce(iters)
+        py_g.create_reduction(iters)
+        cpp_g.create_reduction(iters)
 
         assert py_g.is_reduced == cpp_g.is_reduced
         assert py_g.reduced_node_chain_ids == cpp_g.reduced_node_chain_ids
@@ -105,7 +106,7 @@ def _build_random_graph(rng):
 
 def _find_kept_nodes_reached(node, adjacency, is_reduced):
     # The kept nodes that a walk from `node` reaches through reduced nodes
-    # only. A kept node is a node that reduce() did not reduce.
+    # only. A kept node is a node that create_reduction() did not reduce.
     found, stack, seen = set(), [node], {node}
     while stack:
         for v in adjacency[stack.pop()]:
@@ -119,11 +120,12 @@ def _find_kept_nodes_reached(node, adjacency, is_reduced):
 
 
 def _is_pass_through(node, graph, is_reduced):
-    # A pass-through node only carries traffic between its neighbors: reduce()
-    # can replace it by direct links. Its neighbors are the kept nodes next to
-    # it once the reduced nodes are hidden. The node is entered from some
-    # neighbor. It leaves towards one neighbor only (a one-way chain), or
-    # towards two neighbors that are also all its entries (a two-way chain).
+    # A pass-through node only carries traffic between its neighbors:
+    # create_reduction() can replace it by direct links. Its neighbors are the
+    # kept nodes next to it once the reduced nodes are hidden. The node is
+    # entered from some neighbor. It leaves towards one neighbor only (a one-way
+    # chain), or towards two neighbors that are also all its entries (a two-way
+    # chain).
     inverse = [{} for _ in graph]
     for u, row in enumerate(graph):
         for v in row:
@@ -135,14 +137,14 @@ def _is_pass_through(node, graph, is_reduced):
     return bool(entries) and (is_one_way_chain or is_two_way_chain)
 
 
-# By default, reduce() repeats its passes until no pass reduces a node. The
-# 200 random graphs are small enough to print when the test fails.
+# By default, create_reduction() repeats its passes until no pass reduces a
+# node. The 200 random graphs are small enough to print when the test fails.
 def test_reduce_by_default_leaves_no_pass_through_node(graph_class):
     rng = random.Random(0)
     for _ in range(200):
         graph = _build_random_graph(rng)
         g = graph_class(deepcopy(graph))
-        g.reduce()
+        g.create_reduction()
         kept_nodes = [u for u in range(len(graph)) if not g.is_reduced[u]]
         assert [
             u for u in kept_nodes if _is_pass_through(u, graph, g.is_reduced)
@@ -177,7 +179,7 @@ def test_star_triangle_reduces_a_node_that_adds_no_more_edges_than_it_removes(
         ]
     )
 
-    graph.reduce(iterations, reduction_rule="star_triangle")
+    graph.create_reduction(iterations, reduction_rule="star_triangle")
 
     assert [
         node_id for node_id in range(8) if graph.is_reduced[node_id]

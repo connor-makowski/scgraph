@@ -214,7 +214,7 @@ def test_overlap_direct_vs_path_with_weights(graph_class):
 def test_reduced_graph_with_weight_inversions(edge_case_graph, graph_class):
     """Test that graph reduction preserves start and exit weight inversions."""
     g = graph_class(edge_case_graph)
-    g.reduce(iterations=1)
+    g.create_reduction(iterations=1)
 
     reduced_algos = [
         "dijkstra",

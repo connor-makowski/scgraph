@@ -88,7 +88,7 @@ def test_graph_reducer_with_origin_destination_dicts(graph_class):
         {},
     ]
     g = graph_class(raw)
-    g.reduce(iterations=1)
+    g.create_reduction(iterations=1)
     assert g.is_same_chain({1: 0.0}, {2: 0.0}) is True
     assert g.is_same_chain({0: 0.0}, {3: 0.0}) is False
 

@@ -1,9 +1,9 @@
 """The reduction of a `GeoGraph`, which the graph of each of its metrics reads.
 
 This module is internal. `GeoGraphReduction` is the mixin of `GeoGraph` that holds
-`create_reduction()` and `remove_reduction()` (plus the deprecated alias `reduce()`),
-and builds, keeps and drops the reduction of the geograph. `GeoGraphMetrics` reads it when it
-builds the graph of a metric.
+`create_reduction()` and `remove_reduction()`, and builds, keeps and drops the
+reduction of the geograph. `GeoGraphMetrics` reads it when it builds the graph of a
+metric.
 
 What it answers. A geograph has one `Graph` for each metric. After `create_reduction()`, each of these
 graphs searches a reduced graph. One reduction serves all of them. The kernel
@@ -120,7 +120,6 @@ from collections.abc import Sequence
 from operator import is_
 from typing import TYPE_CHECKING
 
-from scgraph.deprecations import warn_deprecated
 from scgraph.graph_utils import (
     AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES,
     SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON,
@@ -292,33 +291,6 @@ class GeoGraphReduction:
         if had_reduction:
             self._drop_reduction()
             self.graph_object.reset_cache()
-
-    def reduce(
-        self,
-        iterations: int = -1,
-        *,
-        reduction_rule: str = "star_mesh",
-        max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
-        lazy: bool = False,
-    ) -> None:
-        """
-        Function:
-
-        - Deprecated alias for `create_reduction()` and `remove_reduction()`.
-        - Release 5.0 removes this method. Call `create_reduction()` to reduce a geograph, or `remove_reduction()` in place of `reduce(iterations=0)`.
-        """
-        replacement = (
-            "Call `remove_reduction()` instead. Release 5.0 removes `reduce`."
-            if iterations == 0
-            else "Call `create_reduction()` instead. Release 5.0 removes `reduce`."
-        )
-        warn_deprecated("`GeoGraph.reduce`", instead=replacement)
-        self.create_reduction(
-            iterations,
-            reduction_rule=reduction_rule,
-            max_node_count_of_chain=max_node_count_of_chain,
-            lazy=lazy,
-        )
 
     @property
     def reduction_level_statistics(self) -> list[dict]:

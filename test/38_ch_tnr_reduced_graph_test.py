@@ -22,7 +22,7 @@ def test_ch_tnr_reduced_graph(graph_class):
     g_data = _build_test_graph()
     g = graph_class(g_data)
     # One pass: with convergence only node 3 is left, where TNR length_only fails
-    g.reduce(1)
+    g.create_reduction(1)
     # The queries below must cross reduced nodes
     assert any(g.is_reduced)
 

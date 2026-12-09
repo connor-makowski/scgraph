@@ -17,7 +17,7 @@ def _build_test_graph():
         {3: 1.5, 5: 2.5},  # 4 (pass-through)
         {4: 2.5, 6: 1.0},  # 5 (pass-through)
         {5: 1.0},  # 6
-        {3: 1.0},  # 7: leaf on the junction, so that 3 stays after reduce()
+        {3: 1.0},  # 7: leaf on the junction, so that 3 stays a kept node
     ]
 
 
@@ -75,13 +75,13 @@ def test_custom_algorithm_decorator(graph_class, algorithm):
     g = graph_class(_build_test_graph())
     across = {"path": [1, 2, 3, 4, 5], "length": pytest.approx(11.0)}
     assert algorithm(g, 1, 5) == across
-    g.reduce()
+    g.create_reduction()
     assert algorithm(g, 1, 2) == {"path": [1, 2], "length": pytest.approx(3.0)}
     assert algorithm(g, 1, 5) == across  # from one chain to another, through 3
 
 
 # A user algorithm may take no origin: scgraph passes its arguments on, also
-# after reduce().
+# after create_reduction().
 @PyGraph.algorithm
 def _count_nodes(self, origin_id=None, destination_id=None):
     return {"path": [], "length": len(self.search_graph)}
@@ -91,7 +91,7 @@ def test_custom_algorithm_without_an_origin_runs_on_a_reduced_graph(
     graph_class,
 ):
     g = graph_class(_build_test_graph())
-    g.reduce()
+    g.create_reduction()
 
     assert _count_nodes(g)["length"] == 8
 
@@ -107,7 +107,7 @@ def test_registered_algorithm(graph_class):
     assert abs(res["length"] - 14.0) < 1e-6
     assert res["path"] == [0, 1, 2, 3, 4, 5, 6]
 
-    g.reduce()
+    g.create_reduction()
     res_red = g.my_plugin_algo(1, 5)
     assert abs(res_red["length"] - 11.0) < 1e-6
     assert res_red["path"] == [1, 2, 3, 4, 5]

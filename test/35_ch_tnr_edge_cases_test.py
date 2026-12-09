@@ -276,10 +276,10 @@ def test_contraction_order(graph_class):
     g = graph_class([dict(d) for d in _CUSTOM_HEURISTIC_GRAPH])
     g.create_contraction_hierarchy(heuristic_fn=lambda ch, n: n)
     _assert_ch_matches_dijkstra(graph_class, _CUSTOM_HEURISTIC_GRAPH, g)
-    # reduce() orders the contraction with its own heuristic wrapper
+    # create_reduction() orders the contraction with its own heuristic wrapper
     for data in (_CUSTOM_HEURISTIC_GRAPH, _REDUCED_GRAPH):
         g = graph_class([dict(d) for d in data])
-        g.reduce()
+        g.create_reduction()
         _assert_ch_matches_dijkstra(graph_class, data, g)
 
 

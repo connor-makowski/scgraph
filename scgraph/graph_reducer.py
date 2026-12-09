@@ -223,7 +223,6 @@ from itertools import islice
 from operator import sub
 from typing import TYPE_CHECKING
 
-from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NOT_CONNECTED_MESSAGE, PathNotFoundError
 from scgraph.graph_utils import (
     SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON,
@@ -793,33 +792,6 @@ class GraphReducer:
         self._reduction_settings = None
         if had_reduction:
             self.reset_cache()
-
-    def reduce(
-        self,
-        iterations: int = -1,
-        *,
-        reduction_rule: str = "star_mesh",
-        max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
-        lazy: bool = False,
-    ) -> None:
-        """
-        Function:
-
-        - Deprecated alias for `create_reduction()` and `remove_reduction()`.
-        - Release 5.0 removes this method. Call `create_reduction()` to reduce a graph, or `remove_reduction()` in place of `reduce(iterations=0)`.
-        """
-        replacement = (
-            "Call `remove_reduction()` instead. Release 5.0 removes `reduce`."
-            if iterations == 0
-            else "Call `create_reduction()` instead. Release 5.0 removes `reduce`."
-        )
-        warn_deprecated("`Graph.reduce`", instead=replacement)
-        self.create_reduction(
-            iterations,
-            reduction_rule=reduction_rule,
-            max_node_count_of_chain=max_node_count_of_chain,
-            lazy=lazy,
-        )
 
     def _add_second_level(
         self,

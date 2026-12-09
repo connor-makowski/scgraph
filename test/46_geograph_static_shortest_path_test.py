@@ -123,7 +123,7 @@ def test_all_graph_algorithms_dict_inputs_on_reduced_graph(
 ):
     """Test graph algorithms with dictionary origins and destinations on a reduced graph."""
     g = graph_class(sample_graph)
-    g.reduce(iterations=1)
+    g.create_reduction(iterations=1)
 
     algorithms = [
         "dijkstra",

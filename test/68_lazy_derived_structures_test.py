@@ -265,17 +265,6 @@ def test_graph_remove_reduction_stops_rebuilds(graph_class):
     assert graph.reduced_graph is None
 
 
-def test_graph_reduce_emits_deprecation_warnings(graph_class):
-    graph = graph_class(_copy_graph(_CHAIN_GRAPH))
-    with pytest.warns(DeprecationWarning, match="create_reduction"):
-        graph.reduce()
-    assert graph.reduced_graph is not None
-
-    with pytest.warns(DeprecationWarning, match="remove_reduction"):
-        graph.reduce(0)
-    assert graph.reduced_graph is None
-
-
 def test_graph_reduction_rebuilds_lazily_after_edit_and_reset_cache(
     graph_class,
 ):
@@ -679,17 +668,6 @@ def test_geograph_create_and_remove_reduction():
 
     geograph.remove_reduction()
     geograph.prepare()
-    assert geograph.graph_object.reduced_graph is None
-
-
-def test_geograph_deprecated_reduce_warns_and_delegates():
-    geograph = _build_geograph()
-    with pytest.warns(DeprecationWarning, match="create_reduction"):
-        geograph.reduce()
-    assert geograph.graph_object.reduced_graph is not None
-
-    with pytest.warns(DeprecationWarning, match="remove_reduction"):
-        geograph.reduce(0)
     assert geograph.graph_object.reduced_graph is None
 
 

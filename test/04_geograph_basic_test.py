@@ -146,7 +146,7 @@ def test_reduction_changes_no_route_of_a_geograph_with_link_shapes():
     unreduced = _geograph_with_link_shapes()
     reduced = _geograph_with_link_shapes()
 
-    reduced.reduce(iterations=1)
+    reduced.create_reduction(iterations=1)
 
     for origin, destination in permutations(_NODES, 2):
         query = {
@@ -183,7 +183,7 @@ def test_reduction_changes_no_route_of_a_geograph_read_from_a_network_file(
     unreduced = _geograph_with_link_shapes()
     reduced = _save_and_read_back(unreduced, tmp_path)
 
-    reduced.reduce(iterations=1)
+    reduced.create_reduction(iterations=1)
 
     for origin, destination in permutations(_NODES, 2):
         query = {
@@ -235,7 +235,7 @@ def test_route_from_a_node_added_to_a_reduced_geograph_read_from_a_file(
     # from a network file and then reduced: both change how the geograph
     # stores its nodes and links.
     geograph = _save_and_read_back(_geograph_with_link_shapes(), tmp_path)
-    geograph.reduce(iterations=1)
+    geograph.create_reduction(iterations=1)
     added_point = {"latitude": 3, "longitude": 1.5}
     geograph.add_coord_node(added_point)
 
@@ -269,7 +269,7 @@ def test_custom_algorithm_finds_the_same_routes_on_a_reduced_geograph(
     unreduced = GeoGraph(nodes=_NODES, graph=_GRAPH)
     reduced = GeoGraph(nodes=_NODES, graph=_GRAPH)
 
-    reduced.reduce()
+    reduced.create_reduction()
 
     for origin, destination in permutations(_NODES, 2):
         query = {

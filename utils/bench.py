@@ -134,8 +134,9 @@ build drops the hierarchies. A version without the
 parameter `reduction_rule` of reduce() has the first two states only. A version gets no
 row for a reduction rule that it does not have. No row depends on the version's reduction default:
 "Load with Reduction" is the time of load_geograph with reduce_iterations=-1, then of
-reduce(lazy=False), which builds the reduction that the load asked for. A version without
-the parameter `lazy` builds it in the load. Both reduce with the default reduction rule of
+create_reduction(lazy=False), which builds the reduction that the load asked for. A version
+without create_reduction() calls reduce(lazy=False). A version without the parameter `lazy`
+builds it in the load. Both reduce with the default reduction rule of
 the version.
 """
 
@@ -374,10 +375,17 @@ def point(coordinates):
     return {"latitude": coordinates[0], "longitude": coordinates[1]}
 
 
+def get_reduction_method(graph_object):
+    """The method that reduces a graph or a geograph in the version: create_reduction(),
+    or reduce() in a version without create_reduction(), such as 3.6.0. Both take
+    `iterations` first."""
+    return getattr(graph_object, "create_reduction", None) or graph_object.reduce
+
+
 def time_reduce(graph_object, iterations, reduction_rule, level_count):
     """The time of the reduction in ms, or None for a reduction rule or a count of
-    levels that the version does not have. A reduction with one level calls reduce(),
-    which every version has."""
+    levels that the version does not have. A reduction with one level calls the method
+    of get_reduction_method(), which every version has."""
     if level_count != 1:
         try:
             return timed(
@@ -389,9 +397,10 @@ def time_reduce(graph_object, iterations, reduction_rule, level_count):
         except (AttributeError, TypeError):
             # The version has no create_reduction(), or no parameter `level_count`
             return None
+    reduction_method = get_reduction_method(graph_object)
     try:
         return timed(
-            graph_object.reduce,
+            reduction_method,
             iterations=iterations,
             reduction_rule=reduction_rule,
         )[0]
@@ -403,7 +412,7 @@ def time_reduce(graph_object, iterations, reduction_rule, level_count):
         # the pass-through nodes only
         if reduction_rule != "pass_through":
             return None
-        return timed(graph_object.reduce, iterations=iterations)[0]
+        return timed(reduction_method, iterations=iterations)[0]
 
 
 def time_geograph_reduction(geo, iterations, reduction_rule, level_count):
@@ -582,7 +591,7 @@ def load_reduced_geograph(net):
 
     geo = GeoGraph.load_geograph(net, cache_dir=CACHE_DIR, reduce_iterations=-1)
     try:
-        geo.reduce(lazy=False)
+        get_reduction_method(geo)(lazy=False)
     except TypeError:
         # A version without the parameter `lazy` reduced the network in the load
         pass
@@ -740,7 +749,7 @@ def bench_pareto_paths(results):
             ):
                 continue
         else:
-            geo.graph_object.reduce(iterations=0)
+            get_reduction_method(geo.graph_object)(iterations=0)
         # The call that is not timed builds the reduction for the two metrics
         calls = [
             lambda u=u, v=v: geo.get_pareto_paths(

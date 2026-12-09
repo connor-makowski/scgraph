@@ -54,7 +54,7 @@ def _build_complex_chain_graph(graph_class):
 
 def test_dual_sided_reduction(graph_class):
     g = _build_complex_chain_graph(graph_class)
-    g.reduce()
+    g.create_reduction()
     # The cases below start or end on reduced chain nodes
     assert all(g.is_reduced[u] for u in (1, 2, 4, 5))
 
@@ -232,7 +232,7 @@ def test_dual_sided_reduction_thread_safety(marnet):
     import concurrent.futures
 
     py_g = PyGraph(marnet.graph)
-    py_g.reduce()
+    py_g.create_reduction()
 
     pairs = [
         (0, 5),
@@ -255,7 +255,7 @@ def test_dual_sided_reduction_thread_safety(marnet):
 
     if CppGraph is not None:
         cpp_g = CppGraph(marnet.graph)
-        cpp_g.reduce()
+        cpp_g.create_reduction()
 
         def run_cpp_query(pair):
             org, dest = pair
