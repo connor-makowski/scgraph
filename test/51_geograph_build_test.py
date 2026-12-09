@@ -1360,9 +1360,7 @@ def test_a_wrong_option_is_refused_before_any_download(
     assert _Source.served == []
 
 
-def test_a_network_built_with_elevation_keeps_its_elevations(
-    source, tmp_path, monkeypatch
-):
+def _build_elevation_network_in_cache(source, tmp_path, monkeypatch):
     pytest.importorskip("osmium")
     # The ground rises 10 m for each 0.1 degree to the east
     rising_to_the_east = [[10 * column for column in range(11)]] * 11
@@ -1371,10 +1369,16 @@ def test_a_network_built_with_elevation_keeps_its_elevations(
     GeoGraph.build_geograph(
         "osm_extract_ways", options=options, cache_dir=tmp_path
     )
-    # The second call loads the cached network, and the metrics come from its
-    # file. Offline and without the tile, a read of a tile would raise.
+    # Offline and without the tile, a read of a tile would raise.
     shutil.rmtree(tmp_path / "elevation")
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+    return options
+
+
+def test_a_network_built_with_elevation_keeps_its_elevations(
+    source, tmp_path, monkeypatch
+):
+    options = _build_elevation_network_in_cache(source, tmp_path, monkeypatch)
     road_1 = GeoGraph.build_geograph(
         "osm_extract_ways", options=options, cache_dir=tmp_path
     )
@@ -1386,8 +1390,14 @@ def test_a_network_built_with_elevation_keeps_its_elevations(
     gains = [edge["metric_weights"]["elevation_gain"] for edge in edges]
     assert sorted(gains) == [0, pytest.approx(1)]
 
-    # Passing `load_elevation_metrics=False` skips creating the two metrics
-    # while keeping the stored node elevations readable from the file.
+
+def test_build_geograph_skips_elevation_metrics_when_disabled(
+    source, tmp_path, monkeypatch
+):
+    options = _build_elevation_network_in_cache(source, tmp_path, monkeypatch)
+    road_1 = GeoGraph.build_geograph(
+        "osm_extract_ways", options=options, cache_dir=tmp_path
+    )
     road_without_metrics = GeoGraph.build_geograph(
         "osm_extract_ways",
         options=options,
@@ -1399,8 +1409,9 @@ def test_a_network_built_with_elevation_keeps_its_elevations(
         road_1.get_node_elevations()
     )
 
-    # `lazy=True` copies `options`, so changing the caller's dict later does
-    # not disable automatic elevation metric loading.
+
+def test_build_geograph_lazy_copies_options_dict(source, tmp_path, monkeypatch):
+    options = _build_elevation_network_in_cache(source, tmp_path, monkeypatch)
     mutable_options = dict(options)
     lazy_road = GeoGraph.build_geograph(
         "osm_extract_ways",

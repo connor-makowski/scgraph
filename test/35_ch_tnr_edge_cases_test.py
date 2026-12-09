@@ -199,49 +199,38 @@ def test_dynamic_node_addition(graph_class):
 
 
 # --- CHGraph and TNRGraph are read-only ---
-def test_ch_has_no_edit_or_graph_utils_methods(ch_class):
-    data = [
-        {1: 5.0, 2: 1.0},
-        {0: 5.0, 2: 2.0, 3: 1.0},
-        {0: 1.0, 1: 2.0, 3: 4.0, 4: 8.0},
-        {1: 1.0, 2: 4.0, 4: 3.0, 5: 6.0},
-        {2: 8.0, 3: 3.0},
-        {3: 6.0},
-    ]
-    ch = ch_class(graph=data)
+_READ_ONLY_GRAPH = [
+    {1: 5.0, 2: 1.0},
+    {0: 5.0, 2: 2.0, 3: 1.0},
+    {0: 1.0, 1: 2.0, 3: 4.0, 4: 8.0},
+    {1: 1.0, 2: 4.0, 4: 3.0, 5: 6.0},
+    {2: 8.0, 3: 3.0},
+    {3: 6.0},
+]
+_FORBIDDEN_HIERARCHY_METHODS = (
+    "add_node",
+    "add_edge",
+    "remove_node",
+    "remove_edge",
+    "get_cache",
+    "reset_cache",
+    "validate",
+)
 
-    for method in (
-        "add_node",
-        "add_edge",
-        "remove_node",
-        "remove_edge",
-        "get_cache",
-        "reset_cache",
-        "validate",
-    ):
+
+def test_ch_has_no_edit_or_graph_utils_methods(ch_class):
+    ch = ch_class(graph=[dict(row) for row in _READ_ONLY_GRAPH])
+
+    for method in _FORBIDDEN_HIERARCHY_METHODS:
         assert not hasattr(ch, method)
 
 
 def test_tnr_has_no_edit_or_graph_utils_methods(tnr_class):
-    data = [
-        {1: 5.0, 2: 1.0},
-        {0: 5.0, 2: 2.0, 3: 1.0},
-        {0: 1.0, 1: 2.0, 3: 4.0, 4: 8.0},
-        {1: 1.0, 2: 4.0, 4: 3.0, 5: 6.0},
-        {2: 8.0, 3: 3.0},
-        {3: 6.0},
-    ]
-    tnr = tnr_class(graph=data, num_transit_nodes=2)
+    tnr = tnr_class(
+        graph=[dict(row) for row in _READ_ONLY_GRAPH], num_transit_nodes=2
+    )
 
-    for method in (
-        "add_node",
-        "add_edge",
-        "remove_node",
-        "remove_edge",
-        "get_cache",
-        "reset_cache",
-        "validate",
-    ):
+    for method in _FORBIDDEN_HIERARCHY_METHODS:
         assert not hasattr(tnr, method)
 
 

@@ -774,7 +774,10 @@ def test_reduced_graphs_and_their_connections_are_the_same_without_routes_to_the
 
     assert graph_with_routes_to_the_boundary.is_reduced == [True, True, False]
     assert (
-        not graph_without_routes_to_the_boundary._reduction.has_routes_to_the_boundary
+        graph_without_routes_to_the_boundary.reduction_level_statistics[0][
+            "routes_to_the_boundary"
+        ]
+        == "searched"
     )
     assert read_attributes(graph_without_routes_to_the_boundary) == (
         read_attributes(graph_with_routes_to_the_boundary)

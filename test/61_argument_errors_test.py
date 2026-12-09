@@ -431,6 +431,14 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
         ({_LIMIT: True}, f"{_LIMIT} must be an int, None or 'auto', not True"),
         ({_LIMIT: 1.5}, f"{_LIMIT} must be an int, None or 'auto', not 1.5"),
         ({_LIMIT: "all"}, "must be an int, None or 'auto', not 'all'"),
+        (
+            {"max_node_count_of_chain": True},
+            "max_node_count_of_chain must be an int or None, not True",
+        ),
+        (
+            {"max_node_count_of_chain": 1.5},
+            "max_node_count_of_chain must be an int or None, not 1.5",
+        ),
     ],
 )
 def test_create_reduction_refuses_a_setting_of_the_wrong_type(
@@ -471,43 +479,43 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
 # limit, the second level would reduce every node that the first level keeps,
 # and no search would read the second level.
 @pytest.mark.parametrize(
-    "graph, settings, message",
+    "settings, message",
     [
-        (_GRAPH, {"reduction_rule": "contraction"}, "not 'contraction'"),
-        (_GRAPH, {"level_count": 0}, "level_count must be 1 or 2, not 0"),
-        (_GRAPH, {"level_count": 3}, "level_count must be 1 or 2, not 3"),
+        ({"reduction_rule": "contraction"}, "not 'contraction'"),
+        ({"level_count": 0}, "level_count must be 1 or 2, not 0"),
+        ({"level_count": 3}, "level_count must be 1 or 2, not 3"),
         (
-            _GRAPH,
+            {"max_node_count_of_chain": 0},
+            "max_node_count_of_chain must be 1 or more, not 0",
+        ),
+        (
             {"level_count": 2, "max_node_count_of_chain": None},
             "max_node_count_of_chain must be an int with level_count=2",
         ),
         (
-            _GRAPH,
             {"routes_to_the_boundary": "sometimes"},
             "must be 'auto', 'stored' or 'searched', not 'sometimes'",
         ),
         (
-            _GRAPH,
             {"routes_to_the_boundary": ["searched", "stored"]},
             "routes_to_the_boundary has 2 values, and level_count is 1",
         ),
         (
-            _GRAPH,
             {
                 "level_count": 2,
                 "routes_to_the_boundary": ["stored", "sometimes"],
             },
             "for each level, not 'sometimes' for the second level",
         ),
-        (_GRAPH, {_LIMIT: -1}, f"{_LIMIT} must be 0 or more, not -1"),
-        (_GRAPH, {_LIMIT: [0, None]}, "has 2 values, and level_count is 1"),
-        (_GRAPH, {"level_count": 2, _LIMIT: [0, -1]}, "second level, not -1"),
+        ({_LIMIT: -1}, f"{_LIMIT} must be 0 or more, not -1"),
+        ({_LIMIT: [0, None]}, "has 2 values, and level_count is 1"),
+        ({"level_count": 2, _LIMIT: [0, -1]}, "second level, not -1"),
     ],
 )
 def test_create_reduction_refuses_a_value_that_a_setting_does_not_accept(
-    graph_class, graph, settings, message
+    graph_class, settings, message
 ):
-    graph = graph_class(graph)
+    graph = graph_class(_GRAPH)
 
     with pytest.raises(ValueError, match=message):
         graph.create_reduction(**settings)
@@ -542,42 +550,20 @@ def test_the_pure_python_graph_warns_that_searched_routes_change_nothing():
     ]
 
 
-# Both builds give the same message. A bool is not a count of nodes.
-@pytest.mark.parametrize("max_node_count_of_chain", [True, 1.5])
-def test_reduce_refuses_a_chain_limit_that_is_not_an_integer(
-    graph_class, max_node_count_of_chain
-):
-    graph = graph_class(_GRAPH)
-
-    with pytest.raises(
-        TypeError,
-        match="max_node_count_of_chain must be an int or None, not"
-        f" {max_node_count_of_chain!r}",
-    ):
-        graph.create_reduction(max_node_count_of_chain=max_node_count_of_chain)
-
-
-def test_reduce_refuses_a_chain_limit_below_one(graph_class):
-    graph = graph_class(_GRAPH)
-
-    with pytest.raises(
-        ValueError, match="max_node_count_of_chain must be 1 or more, not 0"
-    ):
-        graph.create_reduction(max_node_count_of_chain=0)
-
-
 # SCGRAPH_MAX_THREADS limits the threads of the C++ kernels. A wrong value
 # leaves the graph with the reduction that it read before.
 @needs_the_cpp_extension
 def test_reduce_refuses_scgraph_max_threads_below_one(monkeypatch):
     graph = CppGraph(_GRAPH)
     graph.create_reduction()
-    reduction = graph._reduction
+    reduced_before = list(graph.reduced_graph)
+    is_reduced_before = list(graph.is_reduced)
     monkeypatch.setenv("SCGRAPH_MAX_THREADS", "0")
 
     with pytest.raises(ValueError, match="SCGRAPH_MAX_THREADS"):
         graph.create_reduction(reduction_rule="star_mesh")
-    assert graph._reduction is reduction
+    assert list(graph.reduced_graph) == reduced_before
+    assert list(graph.is_reduced) == is_reduced_before
 
 
 @pytest.mark.parametrize(

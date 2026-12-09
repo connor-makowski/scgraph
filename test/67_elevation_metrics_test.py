@@ -482,9 +482,7 @@ def test_a_saved_geograph_gives_the_same_elevations_from_its_file(
     }
 
 
-def test_load_from_scgraph_creates_elevation_metrics_when_requested(
-    tmp_path, monkeypatch
-):
+def _save_valley_road_offline(tmp_path, monkeypatch):
     write_elevation_tile(tmp_path, "N00E000", VALLEY)
     road = _two_way_road([0.5, 0.5], [0.5, 0.9], shape=[[0.5, 0.2]])
     road.create_elevation_metrics(cache_dir=tmp_path)
@@ -492,6 +490,13 @@ def test_load_from_scgraph_creates_elevation_metrics_when_requested(
     road.save_as_scgraph(file_path)
     shutil.rmtree(tmp_path / "elevation")
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+    return road, file_path
+
+
+def test_load_from_scgraph_creates_elevation_metrics_when_requested(
+    tmp_path, monkeypatch
+):
+    road, file_path = _save_valley_road_offline(tmp_path, monkeypatch)
 
     loaded = GeoGraph.load_from_scgraph(
         str(file_path), load_elevation_metrics=True
@@ -504,13 +509,7 @@ def test_load_from_scgraph_creates_elevation_metrics_when_requested(
 def test_load_from_scgraph_lazy_forwards_load_elevation_metrics(
     tmp_path, monkeypatch
 ):
-    write_elevation_tile(tmp_path, "N00E000", VALLEY)
-    road = _two_way_road([0.5, 0.5], [0.5, 0.9], shape=[[0.5, 0.2]])
-    road.create_elevation_metrics(cache_dir=tmp_path)
-    file_path = tmp_path / "road.scgraph"
-    road.save_as_scgraph(file_path)
-    shutil.rmtree(tmp_path / "elevation")
-    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+    _, file_path = _save_valley_road_offline(tmp_path, monkeypatch)
 
     loaded = GeoGraph.load_from_scgraph(
         str(file_path), lazy=True, load_elevation_metrics=True

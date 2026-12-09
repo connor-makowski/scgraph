@@ -187,23 +187,33 @@ def test_star_triangle_reduces_a_node_that_adds_no_more_edges_than_it_removes(
 # The star-mesh reduction rule reduces a node when the missing edges between
 # its neighbors are not more than its own edges. Node 0 has edges both ways
 # with nodes 1, 2, 3 and 4, and the graph also has the edges 1-2 and 3-4, both
+_FIVE_NODE_STAR_MESH_GRAPH = [
+    {1: 1, 2: 1, 3: 1, 4: 1},
+    {0: 1, 2: 1},
+    {0: 1, 1: 1},
+    {0: 1, 4: 1},
+    {0: 1, 3: 1},
+]
+
+
+def _line(node_count):
+    # This graph is a line of nodes. An edge of weight 1 joins two neighbors
+    # both ways.
+    return [
+        {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
+        for u in range(node_count)
+    ]
+
+
 # ways. Without node 0, 8 edges leave the graph. Its neighbors make 12 pairs,
 # and 4 of them have an edge, so 8 edges are missing. So the star-mesh rule
 # reduces node 0. The star-triangle rule counts the 12 pairs, and keeps it.
 def test_star_mesh_counts_only_the_missing_edges_between_the_neighbors(
     graph_class,
 ):
-    graph = graph_class(
-        [
-            {1: 1, 2: 1, 3: 1, 4: 1},
-            {0: 1, 2: 1},
-            {0: 1, 1: 1},
-            {0: 1, 4: 1},
-            {0: 1, 3: 1},
-        ]
-    )
+    graph = graph_class([dict(row) for row in _FIVE_NODE_STAR_MESH_GRAPH])
 
-    graph.reduce(1, reduction_rule="star_mesh")
+    graph.create_reduction(1, reduction_rule="star_mesh")
 
     assert graph.is_reduced[0] is True
 
@@ -220,18 +230,10 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
         array("i", [1, 1, 2, 3, 4, 0, 2, 0, 1, 0, 4, 0, 3]),
         array("d", [1.0] * 13),
     )
-    graph = graph_class(
-        [
-            {1: 1, 2: 1, 3: 1, 4: 1},
-            {0: 1, 2: 1},
-            {0: 1, 1: 1},
-            {0: 1, 4: 1},
-            {0: 1, 3: 1},
-        ]
-    )
+    graph = graph_class([dict(row) for row in _FIVE_NODE_STAR_MESH_GRAPH])
 
-    graph_listing_node_1_twice.reduce(reduction_rule="star_mesh")
-    graph.reduce(reduction_rule="star_mesh")
+    graph_listing_node_1_twice.create_reduction(reduction_rule="star_mesh")
+    graph.create_reduction(reduction_rule="star_mesh")
 
     assert graph_listing_node_1_twice.is_reduced == graph.is_reduced
 
@@ -243,11 +245,9 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
 # chains of two windows meet in stage 2, and the limit holds there too.
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
 def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
-    graph = graph_class(
-        [{v: 1 for v in (u - 1, u + 1) if 0 <= v < 9000} for u in range(9000)]
-    )
+    graph = graph_class(_line(9000))
 
-    graph.reduce(reduction_rule=reduction_rule)
+    graph.create_reduction(reduction_rule=reduction_rule)
 
     chain_node_counts = Counter(graph.reduced_node_chain_ids)
     del chain_node_counts[None]
@@ -260,11 +260,11 @@ def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
 def test_reduce_with_no_limit_makes_a_chain_of_more_than_256_nodes(
     graph_class, reduction_rule
 ):
-    graph = graph_class(
-        [{v: 1 for v in (u - 1, u + 1) if 0 <= v < 9000} for u in range(9000)]
-    )
+    graph = graph_class(_line(9000))
 
-    graph.reduce(reduction_rule=reduction_rule, max_node_count_of_chain=None)
+    graph.create_reduction(
+        reduction_rule=reduction_rule, max_node_count_of_chain=None
+    )
 
     chain_node_counts = Counter(graph.reduced_node_chain_ids)
     del chain_node_counts[None]
@@ -290,28 +290,19 @@ def _grid_with_random_one_way_edges():
 
 
 # The marks of each reduction rule do not depend on the count of threads. With
-# the C++ extension, reduce() marks the nodes of windows of 4,096 node ids on
-# several threads at the same time.
+# the C++ extension, create_reduction() marks the nodes of windows of 4,096 node
+# ids on several threads at the same time.
 @needs_the_cpp_extension
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
 def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
     graph_on_all_threads = CppGraph(_grid_with_random_one_way_edges())
     graph_on_one_thread = CppGraph(_grid_with_random_one_way_edges())
 
-    graph_on_all_threads.reduce(reduction_rule=reduction_rule)
+    graph_on_all_threads.create_reduction(reduction_rule=reduction_rule)
     monkeypatch.setenv("SCGRAPH_MAX_THREADS", "1")
-    graph_on_one_thread.reduce(reduction_rule=reduction_rule)
+    graph_on_one_thread.create_reduction(reduction_rule=reduction_rule)
 
     assert graph_on_one_thread.is_reduced == graph_on_all_threads.is_reduced
-
-
-def _line(node_count):
-    # This graph is a line of nodes. An edge of weight 1 joins two neighbors
-    # both ways.
-    return [
-        {v: 1.0 for v in (u - 1, u + 1) if 0 <= v < node_count}
-        for u in range(node_count)
-    ]
 
 
 def _reduce_a_graph(node_count, **settings):
