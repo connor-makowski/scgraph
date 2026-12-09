@@ -428,7 +428,7 @@ class GeoGraph(
     @property
     def graph(self) -> Sequence[dict[int, int | float]]:
         """The edges of each node, as `graph_object.graph` gives them, whether or not the graph is reduced.
-        With the C++ extension, it is a read-only view (`scgraph/array_views.py`, `GraphAttributeView`).
+        With the C++ extension, it is a read-only view (`scgraph/array_views.py`, `NodeEdges`).
         In pure Python, it is the list of the graph."""
         return self.graph_object.graph
 

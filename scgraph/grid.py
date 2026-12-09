@@ -130,7 +130,7 @@ class GridGraph:
         The edges of each cell, as `graph_object.graph` gives them. Item i is a dict
         {cell id: distance} of the edges from the cell i.
         With the C++ extension, it is a read-only view (`scgraph/array_views.py`,
-        `GraphAttributeView`), and each distance is a float.
+        `NodeEdges`), and each distance is a float.
         In pure Python, it is the list of the graph.
         """
         return self.graph_object.graph
