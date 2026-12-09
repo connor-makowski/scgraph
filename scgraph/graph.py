@@ -162,7 +162,7 @@ _MAX_DESTINATION_NODES_WITH_HEURISTIC = 4
 # these limits. Here, the ring keeps its exact size `ceil(max_weight / width)
 # + 1` with `%` instead of rounding up to a power of two with a bit mask, and
 # each query allocates fresh bucket lists instead of reusing thread-local rings.
-_MAX_BUCKET_WIDTHS_OF_AN_EDGE = 65534
+_MAX_EDGE_WEIGHT_IN_BUCKET_WIDTHS = 65534
 _MAX_START_BUCKET_NUMBER = 2**61
 
 
@@ -200,7 +200,9 @@ def _get_bucket_ring_parameters(
         width = float(bucket_width)
     else:
         width = 4.0 * median_finite_weight if median_finite_weight > 0 else 1.0
-    width = max(width, ceil(resolved_max_weight) / _MAX_BUCKET_WIDTHS_OF_AN_EDGE)
+    width = max(
+        width, ceil(resolved_max_weight) / _MAX_EDGE_WEIGHT_IN_BUCKET_WIDTHS
+    )
     num_buckets = ceil(resolved_max_weight / width) + 1
     return width, num_buckets
 

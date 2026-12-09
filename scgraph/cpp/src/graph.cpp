@@ -746,7 +746,7 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
         const auto [state, stamp] = tl_dijkstra_states.acquire(n);
 
         auto& buckets = tl_forward_buckets;
-        BucketRingOfOneSearch ring_of_search{buckets, ring_size};
+        BucketRingForOneSearch ring_for_search{buckets, ring_size};
 
         int64_t min_orig_dist = std::numeric_limits<int64_t>::max();
         for (const auto& [oid, odist] : origin_entries) {
@@ -878,8 +878,8 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
 
         auto& forward_buckets = tl_forward_buckets;
         auto& backward_buckets = tl_backward_buckets;
-        BucketRingOfOneSearch forward_ring_of_search{forward_buckets, ring_size};
-        BucketRingOfOneSearch backward_ring_of_search{backward_buckets, ring_size};
+        BucketRingForOneSearch forward_ring_for_search{forward_buckets, ring_size};
+        BucketRingForOneSearch backward_ring_for_search{backward_buckets, ring_size};
 
         double best_dist = std::numeric_limits<double>::infinity();
         int meeting_node = -1;
