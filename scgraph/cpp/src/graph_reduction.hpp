@@ -282,17 +282,17 @@ inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SE
 //   nodes of the level. So the searches in a chain add little time when the level keeps many
 //   nodes for each node of its largest chain.
 //   The argument `kept_node_count` counts the kept nodes with an edge only, because a search
-//   never visits a node with no edge. The graph of a next level keeps the node ids of the first
+//   never visits a node with no edge. The graph of a second level keeps the node ids of the first
 //   level. In this graph, a reduced node of the first level has an empty row. So it has no edge,
 //   and it is not counted.
 //   Example: a level keeps 2,000 nodes and its largest chain has 200 nodes. 140 x 200 = 28,000.
 //   2,000 is below 28,000, so the function returns true.
 //
 // THE FIRST LEVEL OF TWO LEVELS
-//   With two levels, a search by one metric reads the kept nodes of the next level. These nodes
+//   With two levels, a search by one metric reads the kept nodes of the second level. These nodes
 //   are few, so a search in a chain of the first level is a large part of a query. So with
 //   AUTO, build_graph_reduction stores the routes of the first level of two levels. It calls
-//   this function for a level of a reduction with one level, and for a next level.
+//   this function for a level of a reduction with one level, and for a second level.
 bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_count_of_the_largest_chain);
 
 // Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a

@@ -214,7 +214,7 @@ A **reduction rule** marks the nodes that `create_reduction()` hides. `reduction
 
 Of these reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. With the C++ extension, each reduction rule runs on several threads ([Threads](#threads)).
 
-`level_count=2` reduces in two levels. The first level is the reduction of `reduction_rule`. The next level reduces the kept nodes once more, with tests that accept more new edges, when they are more than `max_node_count_of_chain`. With fewer kept nodes, the reduction has one level. Two levels need a limit, so `max_node_count_of_chain=None` then raises a `ValueError`. At the next level, the first test runs in two stages (stage 1 on several threads with the C++ extension), and each later test runs on one thread. `iterations` counts the passes of each stage and of each later test.
+`level_count=2` reduces in two levels. The first level is the reduction of `reduction_rule`. The second level reduces the kept nodes once more, with tests that accept more new edges, when they are more than `max_node_count_of_chain`. With fewer kept nodes, the reduction has one level. Two levels need a limit, so `max_node_count_of_chain=None` then raises a `ValueError`. At the second level, the first test runs in two stages (stage 1 on several threads with the C++ extension), and each later test runs on one thread. `iterations` counts the passes of each stage and of each later test.
 
 Choose `level_count=2` when the searches between two edits save more time than `create_reduction()` adds. Example: `create_reduction()` takes 3 s more and each search takes 1 ms less, so two levels pay back after 3,000 searches. After a load, call `geograph.create_reduction(level_count=2)`. `cached_shortest_path`, `distance_matrix`, `get_pareto_paths`, `contraction_hierarchy` and `tnr` search the first level, so their times do not change. When the first level keeps about `max_node_count_of_chain` nodes, two levels make no search faster.
 
@@ -226,8 +226,8 @@ Choose `level_count=2` when the searches between two edits save more time than `
 north_america.create_reduction(level_count=2)
 north_america.prepare(["reduction"])
 print(north_america.reduction_level_statistics)
-# [{'name': 'first level', 'kept_node_count': ..., 'edge_count': ..., 'routes_to_the_boundary': 'stored'},
-#  {'name': 'next level', 'kept_node_count': ..., 'edge_count': ..., 'routes_to_the_boundary': ...}]
+# [{'name': 'first level', 'kept_node_count': ..., 'stored_edge_count': ..., 'routes_to_the_boundary': 'stored'},
+#  {'name': 'second level', 'kept_node_count': ..., 'stored_edge_count': ..., 'routes_to_the_boundary': ...}]
 ```
 
 No value changes a length. On a level that searches its routes, a hierarchy and the first read of `reduced_graph` build a second reduction with stored routes. The graph then uses more memory.

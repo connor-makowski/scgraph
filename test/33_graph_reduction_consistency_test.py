@@ -394,9 +394,9 @@ _REDUCTION_RULES = list(REDUCTION_RULES)
 # a limit of 2 nodes. A kept node can then have two chains as neighbors. The
 # other graphs would state the same requirement and double the time of the test.
 # With this limit, the star-mesh test keeps 8 nodes of the first grid and 11 of
-# the second. A next level then reduces the graph of these kept nodes
+# the second. A second level then reduces the graph of these kept nodes
 # (`Graph.create_reduction`), and keeps 5 and 7 nodes. The other graphs keep 7
-# nodes or fewer, and 3 or fewer after a next level.
+# nodes or fewer, and 3 or fewer after a second level.
 GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES = CHECKED_GRAPHS[::4] + [
     _grid(4, 4, 0.0, random.Random(0)),
     _grid(5, 4, 0.3, random.Random(1)),
@@ -571,8 +571,8 @@ def _list_reduced_graphs(
         g = graph_class(deepcopy(graph))
         g._reduce_with(reduction, metric_id)
         yield graph, g, "dijkstra", f"metric {metric_id} of two"
-    # A next level on one reduction for two metrics, as in a geograph. The
-    # graph of the first metric runs the tests of the next level, and the
+    # A second level on one reduction for two metrics, as in a geograph. The
+    # graph of the first metric runs the tests of the second level, and the
     # graph of the second metric takes its marks.
     grid = GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-1]
     grid_of_second_metric = [{v: 6 - w for v, w in row.items()} for row in grid]
@@ -587,13 +587,13 @@ def _list_reduced_graphs(
         bytes(g._mark_reduced_nodes(iterations, "star_mesh", 2)),
     )
     g._reduce_with(reduction, 0)
-    g._add_next_level(iterations, 2, "stored")
-    yield grid, g, "dijkstra", "next level, metric 0 of two"
-    next_level_marks = g._get_next_level_marks()
+    g._add_second_level(iterations, 2, "stored")
+    yield grid, g, "dijkstra", "second level, metric 0 of two"
+    second_level_marks = g._get_second_level_marks()
     g = graph_class(deepcopy(grid_of_second_metric))
     g._reduce_with(reduction, 1)
-    g._add_next_level_from_marks(next_level_marks, "stored")
-    yield grid_of_second_metric, g, "dijkstra", "next level, metric 1 of two"
+    g._add_second_level_from_marks(second_level_marks, "stored")
+    yield grid_of_second_metric, g, "dijkstra", "second level, metric 1 of two"
     # Dijkstra's algorithm does not accept a negative weight, so the shortest
     # lengths of these graphs come from bellman_ford
     for graph, reduction_rule in itertools.product(
