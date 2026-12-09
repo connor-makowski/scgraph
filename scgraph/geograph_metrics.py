@@ -537,6 +537,7 @@ class GeoGraphMetrics:
         - `TypeError`: `lazy` is not a bool, or `edge_weight_fn` is not callable
         - `ValueError`: An argument breaks a rule above. The message names the argument, or the two nodes of the first edge with a weight below zero or not a number
         """
+        self._sync_graph_edits()
         if not isinstance(lazy, bool):
             raise TypeError("lazy must be a bool.")
         self._check_metric_name(name)
@@ -564,7 +565,6 @@ class GeoGraphMetrics:
                         f"weight_at_hub[{hub!r}] must be a dict, "
                         f"not {modes!r}"
                     )
-        self._sync_graph_edits()
         description = description or build_default_description(
             weight_per_km=weight_per_km,
             class_weight_per_km=class_weight_per_km,

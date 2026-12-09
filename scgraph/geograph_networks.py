@@ -51,7 +51,10 @@ from scgraph import network_release as pinned_network_release
 from scgraph.files import is_offline
 from scgraph.utils import check_is_not_string, resolve_cache_dir
 from scgraph.step_logs import log_step
-from scgraph.graph_utils import check_loader_arguments
+from scgraph.graph_utils import (
+    check_load_elevation_metrics,
+    check_loader_arguments,
+)
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph.geograph import GeoGraph
@@ -409,8 +412,9 @@ class GeoGraphNetworks:
         """
         from scgraph.geograph import LazyGeoGraph
 
-        check_loader_arguments(reduce_iterations, lazy, load_elevation_metrics)
+        check_loader_arguments(reduce_iterations, lazy)
         check_is_not_string(node_modes, "node_modes")
+        check_load_elevation_metrics(load_elevation_metrics)
         # The warnings come from this call, also for a lazy load that reads the network
         # later.
         built_in_geographs.warn_deprecated_load(name, geograph_url)
@@ -825,12 +829,8 @@ class GeoGraphNetworks:
         from scgraph.geograph import GeoGraph, LazyGeoGraph
 
         check_is_not_string(node_modes, "node_modes")
-        check_loader_arguments(
-            reduce_iterations,
-            lazy,
-            load_elevation_metrics,
-            allow_none_load_elevation_metrics=True,
-        )
+        check_load_elevation_metrics(load_elevation_metrics, allow_none=True)
+        check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             options_copy = dict(options) if options is not None else None
             return LazyGeoGraph(

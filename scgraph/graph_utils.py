@@ -366,35 +366,40 @@ def read_reduction_settings(
     )
 
 
-def check_loader_arguments(
-    reduce_iterations: object,
-    lazy: object,
-    load_elevation_metrics: object = False,
-    *,
-    allow_none_load_elevation_metrics: bool = False,
-) -> None:
+def check_loader_arguments(reduce_iterations: object, lazy: object) -> None:
     """
-    Check the arguments `reduce_iterations`, `lazy`, and `load_elevation_metrics`
-    of a loader. A loader calls this function before it reads a file.
+    Check the arguments `reduce_iterations` and `lazy` of a loader. A loader
+    calls this function before it reads a file.
 
     Args:
         reduce_iterations: The argument `iterations` of the reduction that the
             loader records.
         lazy: True for a geograph that loads its network at its first use.
-        load_elevation_metrics: Whether the loader creates elevation metrics
-            from stored elevations.
-        allow_none_load_elevation_metrics: True when `load_elevation_metrics`
-            also accepts None.
 
     Raises:
-        TypeError: `reduce_iterations` is not an integer, `lazy` is not a bool,
-            or `load_elevation_metrics` has the wrong type.
+        TypeError: `reduce_iterations` is not an integer, or `lazy` is not a
+            bool.
         ValueError: `reduce_iterations` is below -1.
     """
     _read_iterations(reduce_iterations, "reduce_iterations")
     if not isinstance(lazy, bool):
         raise TypeError(f"lazy must be a bool, not {lazy!r}")
-    if allow_none_load_elevation_metrics:
+
+
+def check_load_elevation_metrics(
+    load_elevation_metrics: object, *, allow_none: bool = False
+) -> None:
+    """Check the `load_elevation_metrics` argument of a loader.
+
+    Args:
+        load_elevation_metrics: Whether the loader creates elevation metrics
+            from stored elevations.
+        allow_none: True when `load_elevation_metrics` also accepts None.
+
+    Raises:
+        TypeError: `load_elevation_metrics` has the wrong type.
+    """
+    if allow_none:
         if load_elevation_metrics is not None and not isinstance(
             load_elevation_metrics, bool
         ):
