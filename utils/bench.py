@@ -410,7 +410,7 @@ def reduced_counts(graph_object):
     With two levels, these are the kept nodes of the last level. No public
     attribute gives the edges between them, so the count of edges is None.
     """
-    levels = getattr(graph_object, "reduction_level_table", [])
+    levels = getattr(graph_object, "reduction_level_statistics", [])
     if len(levels) > 1:
         return levels[-1]["kept_node_count"], None
     is_red = graph_object.is_reduced
