@@ -79,6 +79,13 @@ How a run goes.
    released before the kernel ran: the two reductions are never in memory together. The
    geograph forgets its reduction rule, and the error gets a note that says so. The next query
    runs on the graph that is not reduced.
+8. A reduction rule of two levels (`"star_cluster"`) adds a next level to `graph_object`
+   (`scgraph/graph_reducer.py`, THE NEXT LEVEL). A build that runs the reduction rule runs
+   the tests of the next level too. These tests read the edges and not the weights, so they
+   run once. A build with the marks of `_reduction`, or with the marks of
+   `graph_object.reduce()`, gives `graph_object` its next level again, from the marks that
+   this level had. The graph of each metric takes the marks of the next level of
+   `graph_object`, and builds its own next level with its weights.
 
 Example. `load_geograph("europe")` calls `reduce(lazy=True)`, which records -1, "star_mesh" and 256.
 The user creates `hours`, `euros`, and `score`, a plain sum of the two. The first query by
@@ -101,11 +108,12 @@ import logging
 from array import array
 from collections.abc import Sequence
 from operator import is_
+from typing import TYPE_CHECKING
 
-from scgraph.graph_reducer import _check_reduce_arguments
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
+from scgraph.helpers.reduction_rules import find_reduction_rule
 from scgraph.metrics import Metric
 from scgraph.step_logs import log_step
 
@@ -123,6 +131,9 @@ except ImportError:
     )
     from scgraph.helpers.kept_node_graph import build_kept_node_graph
     from scgraph.helpers.metric_weights import compute_weighted_sum
+
+if TYPE_CHECKING:  # annotations only
+    from scgraph import Graph
 
 # The records keep the logger name of the other records of a geograph: the
 # documents show this name, and a user filters on it.
@@ -169,7 +180,7 @@ class GeoGraphReduction:
             - Default: -1
         - `reduction_rule`:
             - Type: str
-            - What: The reduction rule that marks the nodes to hide: `"star_mesh"`, `"star_triangle"`, or `"pass_through"`. `Graph.reduce` describes them. Route lengths are the same with each of them, up to rounding in their last digits.
+            - What: The reduction rule that marks the nodes to hide: `"star_mesh"`, `"star_triangle"`, `"star_cluster"`, or `"pass_through"`. `Graph.reduce` describes them. Route lengths are the same with each of them, up to rounding in their last digits.
             - Default: "star_mesh"
         - `max_node_count_of_chain`:
             - Type: int | None
@@ -190,9 +201,7 @@ class GeoGraphReduction:
         - `ValueError`: An argument is wrong (see `Graph.reduce`). A length is negative and the geograph has other metrics, unless `lazy=True`
         """
         # This call raises the errors of `Graph.reduce` for a wrong argument.
-        _check_reduce_arguments(
-            iterations, reduction_rule, max_node_count_of_chain
-        )
+        find_reduction_rule(iterations, reduction_rule, max_node_count_of_chain)
         reduce_arguments = (
             (iterations, reduction_rule, max_node_count_of_chain)
             if iterations
@@ -300,12 +309,21 @@ class GeoGraphReduction:
             values = {}
         values["metrics"] = 1 + len(metric_records)
         with log_step(logger, step, values, logging.INFO) as values:
-            if node_is_reduced is None:
+            runs_reduction_rule = node_is_reduced is None
+            if runs_reduction_rule:
                 # The reduction rule reads the edges and not the weights, so
                 # its marks serve every metric
                 node_is_reduced = self.graph_object._mark_reduced_nodes(
                     *self._reduce_arguments
                 )
+            # With the same marks of the first level, the marks of the next
+            # level of `graph_object` fit the new reduction. They are copied
+            # before `reset_cache()` releases the graph of the next level.
+            next_level_marks = (
+                None
+                if runs_reduction_rule
+                else self.graph_object._get_next_level_marks()
+            )
             self._drop_reduction()
             # `reset_cache()` releases the reduction that `graph_object` reads,
             # so that two reductions are never in memory together. It also
@@ -318,19 +336,8 @@ class GeoGraphReduction:
                 # With one metric, the graph already holds the edges and their
                 # weights in the form that the kernel reads, so no copy is made
                 if not metric_records:
-                    # The limit of a chain of the geograph decides whether the
-                    # reduction has routes to the boundary (`Graph.reduce`),
-                    # so the same geograph always gets the same reduction. A
-                    # geograph that took its marks from
-                    # `graph_object.reduce()` has no limit of its own, so its
-                    # reduction has these routes.
-                    max_node_count_of_chain = (
-                        None
-                        if self._reduce_arguments is None
-                        else self._reduce_arguments[2]
-                    )
                     reduction = self.graph_object._build_reduction_from_marks(
-                        node_is_reduced, max_node_count_of_chain
+                        node_is_reduced, self._get_max_node_count_of_chain()
                     )
                 else:
                     node_first_edge_ids, edge_destination_node_ids, lengths = (
@@ -348,6 +355,15 @@ class GeoGraphReduction:
                         ],
                         node_is_reduced,
                     )
+                self.graph_object._reduce_with(reduction, 0)
+                if runs_reduction_rule:
+                    self.graph_object._add_next_level_if_needed(
+                        *self._reduce_arguments
+                    )
+                elif next_level_marks is not None:
+                    self.graph_object._add_next_level_from_marks(
+                        next_level_marks, self._get_max_node_count_of_chain()
+                    )
             except Exception as error:
                 # The geograph and `graph_object` read no reduction now. The
                 # geograph forgets its reduction rule, so that the next query
@@ -358,15 +374,46 @@ class GeoGraphReduction:
                     "geograph, so the geograph is no longer reduced."
                 )
                 raise
-            self.graph_object._reduce_with(reduction, 0)
             self._reduction = reduction
             self._reduction_metrics = metric_records
             values["nodes"] = reduction.node_count
             values["kept_nodes"] = reduction.kept_node_count
+            next_level_kept_node_count = (
+                self.graph_object._next_level_kept_node_count
+            )
+            if next_level_kept_node_count is not None:
+                values["kept_nodes_of_the_next_level"] = (
+                    next_level_kept_node_count
+                )
             values["edges"] = len(reduction.edge_destination_node_ids) + len(
                 reduction.inverse_edge_destination_node_ids
             )
         return reduction
+
+    def _get_max_node_count_of_chain(self) -> int | None:
+        # The limit of a chain of the geograph decides whether a reduction has
+        # routes to the boundary (`Graph.reduce`), so the same geograph always
+        # gets the same reduction. A geograph that took its marks from
+        # `graph_object.reduce()` has no limit of its own, so its reductions
+        # have these routes.
+        return (
+            None
+            if self._reduce_arguments is None
+            else self._reduce_arguments[2]
+        )
+
+    def _reduce_graph_of_metric(
+        self, graph: "Graph", reduction: "GraphReduction", metric_id: int
+    ) -> None:
+        # Make the graph of a metric read a reduction with the weights of this
+        # metric. When `graph_object` has a next level, the graph gets its own
+        # next level from the same marks (step 8 of the module docstring).
+        graph._reduce_with(reduction, metric_id)
+        next_level_marks = self.graph_object._get_next_level_marks()
+        if next_level_marks is not None:
+            graph._add_next_level_from_marks(
+                next_level_marks, self._get_max_node_count_of_chain()
+            )
 
     def _get_reduction_weights_of_metric(
         self, reduction: "GraphReduction", metric_record: Metric

@@ -397,6 +397,19 @@ def test_reduce_refuses_an_unknown_reduction_rule(graph_class):
         graph.reduce(reduction_rule="contraction")
 
 
+# Without a limit, the next level of "star_cluster" would reduce every node
+# that the first level keeps, and no search would read it.
+def test_reduce_refuses_a_two_level_reduction_rule_without_a_chain_limit(
+    graph_class,
+):
+    graph = graph_class(_GRAPH)
+
+    with pytest.raises(ValueError, match="must be an int with the reduction"):
+        graph.reduce(
+            reduction_rule="star_cluster", max_node_count_of_chain=None
+        )
+
+
 # Both builds give the same message. A bool is not a count of nodes.
 @pytest.mark.parametrize("max_node_count_of_chain", [True, 1.5])
 def test_reduce_refuses_a_chain_limit_that_is_not_an_integer(

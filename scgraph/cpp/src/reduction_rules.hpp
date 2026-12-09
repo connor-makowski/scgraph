@@ -2,11 +2,19 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 #include "neighbors_in_the_reduced_graph.hpp"
+#include "node_marking.hpp"
 
-// This file holds the tests of the three reduction rules. GraphReducer::reduce runs the test of
-// the rule that `reduction_rule` names, with mark_reduced_nodes. node_marking.hpp explains
-// the marking, and scgraph/helpers/reduction_rules.py is the pure-Python version.
+// This file defines every reduction rule of Graph::reduce: the node tests that choose which
+// nodes to hide, the list of reduction rules (REDUCTION_RULES), argument validation
+// (find_reduction_rule), and the condition for adding a next level (should_add_next_level).
+// node_marking.hpp explains how passes run these tests. scgraph/helpers/reduction_rules.py is
+// the pure-Python version.
 
 // is_pass_through_node is the test of the pass-through reduction rule, for
 // reduction_rule = "pass_through".
@@ -139,4 +147,145 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
     }
     // 4. Not more missing edges than edges
     return true;
+}
+
+// has_no_more_extra_edges_than and has_neighbor are the tests of the next level of the
+// star-cluster reduction rule, for reduction_rule = "star_cluster". The first level of this
+// reduction rule runs the star-mesh test. scgraph/graph_reducer.py explains the levels of a
+// reduction (THE NEXT LEVEL).
+//
+// WHAT THEY ANSWER
+//   The star-mesh test passes only when the reduced graph gets no more edges. The tests of the
+//   next level accept more edges for fewer nodes. A search then visits fewer nodes, and each
+//   node has more edges.
+//   The "extra edges" of a node are the edges that the graph gets when the node is hidden: its
+//   missing edges minus its own edges. The missing edges are those of the star-mesh test.
+//   has_no_more_extra_edges_than<N> passes when the node has at most N extra edges. Unlike the
+//   star-mesh test, this test has no limit on the count of neighbors.
+//   has_neighbor passes for every node with an in-neighbor or an out-neighbor. After its passes,
+//   a node with a neighbor stays only when the chain limit refuses its mark.
+//   Example: node 0 has edges both ways with nodes 1, 2, 3 and 4, and no edge joins two of
+//   these four nodes. Hiding node 0 takes 8 edges away. Its neighbors make 4 * 3 = 12 pairs,
+//   and no pair has an edge, so 12 edges are missing. The star-mesh test keeps node 0, because
+//   12 is more than 8. With N = 2, the node stays: 12 is more than 8 + 2. With N = 4, the node
+//   passes: 12 is not more than 8 + 4.
+//
+// HOW THE TEST GOES
+//   1. removed = count of in_neighbor_ids + count of out_neighbor_ids. With no neighbor, the
+//      node stays.
+//   2. When count of in_neighbor_ids * count of out_neighbor_ids is not above removed + N, the
+//      node passes, because the missing edges cannot exceed the pairs.
+//   3. missing = the count of the pairs (u, w), u in in_neighbor_ids, w in out_neighbor_ids,
+//      u != w, where w is not in the out_neighbor_ids of u. The count stops as soon as it goes
+//      above removed + N.
+//   4. The node passes when missing is not above removed + N.
+//
+// WHY THESE VALUES
+//   - No limit on the count of neighbors: the next level runs on the kept nodes of the first
+//     level, which are much fewer than the nodes of the graph, and accepts up to 1,024 extra
+//     edges. A node with more than 16 neighbors can still have 1,024 extra edges or fewer.
+//   - Doubling bounds from 1 to 1,024, then has_neighbor: the nodes that add the fewest edges
+//     are marked first, and only the chain limit ends the marks. On the kept nodes of
+//     world_highways_and_marnet of release 3.6 after the star-mesh test (52,330 nodes and
+//     400,058 edges), passes over all nodes give:
+//     - doubling from 1 to 1,024, then has_neighbor: 4,908 nodes and 243,924 edges;
+//     - multiplying by 4 between bounds: 5,178 nodes and 280,974 edges;
+//     - has_neighbor alone: 8,672 nodes and 1,013,300 edges.
+//     reduce() runs the first test of a level in two stages, so it leaves 4,895 nodes.
+template <int64_t max_extra_edge_count>
+inline bool has_no_more_extra_edges_than(
+    int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
+    // 1. The edges of the node
+    const NeighborIds& in_neighbor_ids = neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id);
+    const NeighborIds& out_neighbor_ids = neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id);
+    const int64_t removed = static_cast<int64_t>(in_neighbor_ids.count) + out_neighbor_ids.count;
+    if (removed == 0) {
+        return false;
+    }
+    // 2. The count of the pairs
+    const int64_t max_missing = removed + max_extra_edge_count;
+    if (static_cast<int64_t>(in_neighbor_ids.count) * out_neighbor_ids.count <= max_missing) {
+        return true;
+    }
+    // 3. and 4. Count missing edges, and stop as soon as the count goes above removed + N.
+    int64_t missing = 0;
+    return in_neighbor_ids.for_each_id_while([&](int32_t in_id) {
+        const NeighborIds& out_neighbor_ids_of_in_id = neighbors_in_the_reduced_graph.out_neighbor_ids_of(in_id);
+        return out_neighbor_ids.for_each_id_while([&](int32_t out_id) {
+            return out_id == in_id || out_neighbor_ids_of_in_id.has_id(out_id) || ++missing <= max_missing;
+        });
+    });
+}
+
+// This test passes for every node with an in-neighbor or an out-neighbor in the reduced graph.
+// It is the last test of the next level of the star-cluster reduction rule.
+inline bool has_neighbor(int32_t node_id, const NeighborsInTheReducedGraph& neighbors_in_the_reduced_graph) {
+    return neighbors_in_the_reduced_graph.in_neighbor_ids_of(node_id).count != 0 ||
+           neighbors_in_the_reduced_graph.out_neighbor_ids_of(node_id).count != 0;
+}
+
+using MarkNodesFunction = std::vector<uint8_t> (*)(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
+                                                   std::optional<int32_t> max_node_count_of_chain);
+
+// ReductionRule gives the marking functions for one value of `reduction_rule`. Each function is
+// mark_reduced_nodes with the tests of one level, in the order of their runs.
+struct ReductionRule {
+    std::string_view name;
+    // This function marks the nodes of the graph, for the first level.
+    MarkNodesFunction mark_nodes_of_the_first_level;
+    // This function marks the nodes of the graph of the next level. It is null for a reduction
+    // rule with one level.
+    MarkNodesFunction mark_nodes_of_the_next_level;
+};
+
+// REDUCTION_RULES lists every reduction rule that Graph::reduce accepts.
+inline constexpr ReductionRule REDUCTION_RULES[] = {
+    {"star_triangle", mark_reduced_nodes<has_no_more_new_edges_than_edges>, nullptr},
+    {"star_mesh", mark_reduced_nodes<has_no_more_missing_edges_than_edges>, nullptr},
+    {"star_cluster", mark_reduced_nodes<has_no_more_missing_edges_than_edges>,
+     mark_reduced_nodes<has_no_more_extra_edges_than<1>, has_no_more_extra_edges_than<2>,
+                        has_no_more_extra_edges_than<4>, has_no_more_extra_edges_than<8>,
+                        has_no_more_extra_edges_than<16>, has_no_more_extra_edges_than<32>,
+                        has_no_more_extra_edges_than<64>, has_no_more_extra_edges_than<128>,
+                        has_no_more_extra_edges_than<256>, has_no_more_extra_edges_than<512>,
+                        has_no_more_extra_edges_than<1024>, has_neighbor>},
+    {"pass_through", mark_reduced_nodes<is_pass_through_node>, nullptr},
+};
+
+// This function returns the reduction rule that `reduction_rule` names. It throws
+// std::invalid_argument for an iterations count below -1 or an unknown reduction rule. It also
+// throws for a reduction rule with a next level when `max_node_count_of_chain` has no value
+// (should_add_next_level gives the reason). The binding checks the type and the range of
+// `max_node_count_of_chain` (graph_bindings.cpp).
+inline const ReductionRule& find_reduction_rule(int iterations, const std::string& reduction_rule,
+                                                std::optional<int32_t> max_node_count_of_chain) {
+    if (iterations < -1) {
+        throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
+    }
+    for (const ReductionRule& known_reduction_rule : REDUCTION_RULES) {
+        if (known_reduction_rule.name == reduction_rule) {
+            if (known_reduction_rule.mark_nodes_of_the_next_level != nullptr && !max_node_count_of_chain) {
+                throw std::invalid_argument("max_node_count_of_chain must be an int with the reduction rule '" +
+                                            reduction_rule + "', not None");
+            }
+            return known_reduction_rule;
+        }
+    }
+    throw std::invalid_argument(
+        "reduction_rule must be 'star_triangle', 'star_mesh', 'star_cluster' or 'pass_through', not '" +
+        reduction_rule + "'");
+}
+
+// This function tells whether a reduced graph gets a next level. `kept_node_count` is the count
+// of the kept nodes of its first level. `max_node_count_of_chain` is the limit of a chain.
+//
+// WHY THIS RULE
+//   The last test of a next level passes every node with a neighbor, so only the chain limit
+//   keeps a node. When one chain can contain all the kept nodes, the next level reduces them
+//   all. Every query then has its two ends in one chain of the next level, and no search reads
+//   the reduced graph of the next level. So a graph gets a next level only when it has more
+//   kept nodes than one chain can contain. Without a chain limit, one chain can always contain
+//   them all. So a reduction rule with a next level needs a chain limit (find_reduction_rule).
+inline bool should_add_next_level(int kept_node_count, int32_t max_node_count_of_chain) {
+    return kept_node_count > max_node_count_of_chain;
 }

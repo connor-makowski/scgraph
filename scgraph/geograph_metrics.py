@@ -918,13 +918,16 @@ class GeoGraphMetrics:
                 metric_record.weights,
             )
             if reduction is not None and metric_record.plain_sum_of is None:
-                graph._reduce_with(
-                    reduction, self._find_reduction_metric_id(metric_record)
+                self._reduce_graph_of_metric(
+                    graph,
+                    reduction,
+                    self._find_reduction_metric_id(metric_record),
                 )
             elif reduction is not None:
                 # The graph of a plain sum reads the arrays of the reduction,
                 # with the weights of the sum as its one metric
-                graph._reduce_with(
+                self._reduce_graph_of_metric(
+                    graph,
                     reduction.with_metric_weights(
                         *self._get_reduction_weights_of_metric(
                             reduction, metric_record

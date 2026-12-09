@@ -15,7 +15,12 @@
 
 class CHGraph;
 class TNRGraph;
+class Graph;
 
+// GraphReducer manages the reduction of a Graph: marking nodes with a reduction rule
+// (reduction_rules.hpp), reading a GraphReduction (graph_reduction.hpp), maintaining an
+// optional next level, and expanding reduced paths back to original nodes.
+// scgraph/graph_reducer.py explains the full reduction model and the next level, with examples.
 class GraphReducer : public GraphUtils {
 protected:
     // After reduce(), the graph reads a reduction (graph_reduction.hpp) with the weights of one
@@ -62,6 +67,24 @@ protected:
     // hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
     mutable std::shared_ptr<GraphReduction> reduction_with_routes_to_the_boundary_;
 
+    // A reduction rule can reduce in two levels (scgraph/graph_reducer.py, THE NEXT LEVEL).
+    // next_level_graph_ is the graph of the next level, or null for a reduction of one level.
+    // - Its nodes keep the node ids of this graph, so searches, A* heuristics and path
+    //   expansion work across levels without renumbering nodes. Its edges are the edges of
+    //   reduced_graph between kept nodes. The row of a reduced node of this graph is empty.
+    // - It reads its own reduction. A search then runs on its reduced graph, and this graph
+    //   gives the search its kept nodes around a reduced origin or destination.
+    // Example: this graph has 6 nodes, and nodes 4 and 5 are reduced. next_level_graph_ has 6
+    // rows. Rows 4 and 5 are empty. Its own reduction can reduce the nodes 0 to 3 only.
+    std::shared_ptr<Graph> next_level_graph_;
+
+    // This method builds the graph of the next level and keeps it in next_level_graph_.
+    // mark_nodes(next_level_graph) returns the marks of the next level, and the graph of the
+    // next level reads the reduction of these marks. An error leaves this graph not reduced,
+    // as an error of the first level does.
+    void add_next_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
+                             std::optional<int32_t> max_node_count_of_chain);
+
 public:
     virtual ~GraphReducer() = default;
 
@@ -71,6 +94,28 @@ public:
     // one of a graph of this size, or has no such metric.
     void reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id);
     const std::shared_ptr<GraphReduction>& get_reduction() const { return reduction_; }
+
+    // This method adds the next level of the reduction rule `reduction_rule` when the rule has
+    // a next level and the graph has more kept nodes than one chain can contain
+    // (should_add_next_level in reduction_rules.hpp). Otherwise it does nothing. The arguments
+    // are those of reduce(). An error leaves the graph not reduced.
+    void add_next_level_if_needed(int iterations, const std::string& reduction_rule,
+                                  std::optional<int32_t> max_node_count_of_chain);
+    // This method adds a next level from marks, and runs no test. `node_is_reduced` holds the
+    // marks of the next level of a graph with the same kept nodes and the same edges between
+    // them: one byte for each node, 1 for a node that the next level reduces. The tests of a
+    // next level read the edges and not the weights, so these marks fit this graph too.
+    // `max_node_count_of_chain` is the limit of the chains of the marks, or no value when the
+    // chains have no known limit. GeoGraph calls this method for the graph of each metric.
+    void add_next_level_from_marks(std::span<const uint8_t> node_is_reduced,
+                                   std::optional<int32_t> max_node_count_of_chain);
+    const std::shared_ptr<Graph>& get_next_level_graph() const { return next_level_graph_; }
+    // This method returns the marks of the next level (one byte for each node, 1 for a node
+    // that the next level reduces), or no value when this graph has no next level.
+    std::optional<std::span<const uint8_t>> get_next_level_marks() const;
+    // This method returns the count of the nodes that both levels keep, or no value when this
+    // graph has no next level.
+    std::optional<int> get_next_level_kept_node_count() const;
 
     std::vector<int> expand_path(const std::vector<int>& path) const;
     // The edge of the row of `node_id` to the kept node `kept_node_id` with the smallest weight,
@@ -109,11 +154,11 @@ public:
     std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
     std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
 
-    // This method returns the marks of the reduction rule `reduction_rule` ("star_triangle",
-    // "star_mesh" or "pass_through"), one byte for each node: 1 for a node to reduce. No chain of
-    // the marks has more than `max_node_count_of_chain` nodes, when it has a value. The graph
-    // builds no reduction: GeoGraph builds one from the marks. The graph keeps its inverse
-    // graph, which build_reduction_from_marks reads, until reset_cache().
+    // This method returns the marks of the first level of the reduction rule `reduction_rule`
+    // ("star_triangle", "star_mesh", "star_cluster" or "pass_through"), one byte for each node: 1
+    // for a node to reduce. No chain of the marks has more than `max_node_count_of_chain` nodes,
+    // when it has a value. The graph builds no reduction: GeoGraph builds one from the marks. The
+    // graph keeps its inverse graph, which build_reduction_from_marks reads, until reset_cache().
     std::vector<uint8_t> mark_reduced_nodes(int iterations, const std::string& reduction_rule,
                                             std::optional<int32_t> max_node_count_of_chain);
 
@@ -124,14 +169,19 @@ public:
     // holds, and frees the inverse edges when it has read them. The reduction has no routes to
     // the boundary on a large graph whose chains have a small limit. graph_reduction.hpp explains
     // this form, and graph_reducer.cpp gives the two sizes. The graph does not read the reduction:
-    // GeoGraph calls this method.
+    // GeoGraph calls this method. `reducible_node_count` is the count of the nodes that the
+    // marks can reduce. It has no value for the first level, where every node of the graph can
+    // be reduced. The graph of a next level passes the kept node count of the level before it,
+    // because its other rows are empty.
     std::shared_ptr<GraphReduction> build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
-                                                               std::optional<int32_t> max_node_count_of_chain);
+                                                               std::optional<int32_t> max_node_count_of_chain,
+                                                               std::optional<int> reducible_node_count = std::nullopt);
 
     // This method marks the nodes with the reduction rule `reduction_rule` ("star_triangle",
-    // "star_mesh" or "pass_through"), with chains of `max_node_count_of_chain` nodes or fewer when
-    // it has a value. It then builds a reduction for the weights of the graph as its one metric,
-    // and reads it.
+    // "star_mesh", "star_cluster" or "pass_through"), with chains of `max_node_count_of_chain`
+    // nodes or fewer when it has a value. It then builds a reduction for the weights of the graph
+    // as its one metric, reads it, and adds the next level when the rule needs one
+    // (add_next_level_if_needed).
     void reduce(int iterations = -1, const std::string& reduction_rule = "star_mesh",
                 std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN);
 

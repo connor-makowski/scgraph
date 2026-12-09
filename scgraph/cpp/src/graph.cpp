@@ -100,14 +100,24 @@ GraphResult Graph::run_query_with_reducer(
     const NodeIdVariant& origin_id,
     const NodeIdVariant& destination_id,
     QueryFn&& query_fn,
-    bool bidirectional
+    bool bidirectional,
+    bool uses_caller_graph
 ) {
     if (!reduction_) {
-        return query_fn(this->graph(), origin_id, destination_id);
+        return query_fn(*this, this->graph(), origin_id, destination_id);
     }
     if (is_same_chain(origin_id, destination_id)) {
-        return query_fn(this->graph(), origin_id, destination_id);
+        return query_fn(*this, this->graph(), origin_id, destination_id);
     }
+    // With a next level, the search runs on the graph of the next level, which answers the
+    // query between kept nodes of this graph in the same way. Its path holds kept nodes of
+    // this graph only. A search with uses_caller_graph stays on this graph.
+    Graph* const next_level_graph = uses_caller_graph ? nullptr : next_level_graph_.get();
+    const auto search_between_kept_nodes = [&](const NodeIdVariant& origin, const NodeIdVariant& destination) {
+        return next_level_graph
+                   ? next_level_graph->run_query_with_reducer(origin, destination, query_fn, bidirectional)
+                   : query_fn(*this, this->reduced_graph, origin, destination);
+    };
 
     // Bidirectional searches must start and end on non-reduced nodes: only there
     // is reduced_inverse_graph exactly the reverse of reduced_graph. Their reduced
@@ -117,12 +127,14 @@ GraphResult Graph::run_query_with_reducer(
     // A reduction without routes to the boundary (graph_reduction.hpp) has none to read.
     // Every search then starts from the boundary nodes. A search inside the chain gives the
     // routes to the boundary of a reduced origin or destination.
+    // In the graph of the next level, the row of a reduced node of this graph is empty. So with
+    // a next level, every search starts from the boundary nodes too.
     const bool has_routes_to_the_boundary = reduction_->has_routes_to_the_boundary();
     NodeIdVariant search_origin = origin_id;
     std::unordered_map<int, int> origin_map;
     auto origin_entries = get_node_entries(origin_id);
     bool any_reduced_origin = false;
-    if (bidirectional || !has_routes_to_the_boundary) {
+    if (bidirectional || !has_routes_to_the_boundary || next_level_graph) {
         for (const auto& [oid, _] : origin_entries) {
             if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
                 any_reduced_origin = true;
@@ -179,7 +191,7 @@ GraphResult Graph::run_query_with_reducer(
         }
     }
     if (!any_reduced) {
-        GraphResult res = query_fn(this->reduced_graph, search_origin, destination_id);
+        GraphResult res = search_between_kept_nodes(search_origin, destination_id);
         res.path = expand_path(restore_origin(res.path));
         return res;
     }
@@ -223,7 +235,7 @@ GraphResult Graph::run_query_with_reducer(
         throw PathNotFoundException("The origin and destination nodes are not connected.");
     }
 
-    GraphResult res = query_fn(this->reduced_graph, search_origin, boundary_dests);
+    GraphResult res = search_between_kept_nodes(search_origin, boundary_dests);
     std::vector<int> expanded = expand_path(restore_origin(res.path));
     if (!res.path.empty()) {
         int meeting_bound = res.path.back();
@@ -502,7 +514,7 @@ std::optional<size_t> get_last_node_scans() {
 GraphResult Graph::dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
     input_check(origin_id, destination_id);
 
-    auto run_dijkstra = [this](const CsrGraph& g,
+    auto run_dijkstra = [](Graph&, const CsrGraph& g,
                                const NodeIdVariant& orig,
                                const NodeIdVariant& dest) -> GraphResult {
         auto origin_entries = get_node_entries(orig);
@@ -587,13 +599,16 @@ GraphResult Graph::dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant&
 GraphResult Graph::bidirectional_dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
     input_check(origin_id, destination_id);
 
-    auto run_bidir = [this](
+    auto run_bidir = [](
+        Graph& graph_of_the_level,
         const CsrGraph& fwd_g,
         const NodeIdVariant& orig,
         const NodeIdVariant& dest
     ) -> GraphResult {
-        bool is_reduced_g = (&fwd_g == &this->reduced_graph);
-        const auto& inv_g = is_reduced_g ? this->reduced_inverse_graph : (this->ensure_inverse_graph(), this->inverse_graph);
+        bool is_reduced_g = (&fwd_g == &graph_of_the_level.reduced_graph);
+        const auto& inv_g =
+            is_reduced_g ? graph_of_the_level.reduced_inverse_graph
+                         : (graph_of_the_level.ensure_inverse_graph(), graph_of_the_level.inverse_graph);
 
         auto origin_entries = get_node_entries(orig);
         auto dest_entries = get_node_entries(dest);
@@ -742,7 +757,8 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
                                      std::optional<double> bucket_width) {
     input_check(origin_id, destination_id);
 
-    auto run_buckets = [this, max_edge_weight, bucket_width](
+    auto run_buckets = [max_edge_weight, bucket_width](
+        Graph& graph_of_the_level,
         const CsrGraph& g,
         const NodeIdVariant& orig,
         const NodeIdVariant& dest
@@ -759,8 +775,8 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
         std::erase_if(dest_entries, is_at_infinite_distance);
         std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
 
-        const double max_weight = this->resolve_max_edge_weight(g, max_edge_weight);
-        const double width = this->resolve_bucket_width(g, bucket_width, max_weight);
+        const double max_weight = graph_of_the_level.resolve_max_edge_weight(g, max_edge_weight);
+        const double width = graph_of_the_level.resolve_bucket_width(g, bucket_width, max_weight);
         int num_buckets = static_cast<int>(std::ceil(max_weight / width)) + 1;
 
         const size_t n = g.size();
@@ -868,13 +884,16 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
                                          std::optional<double> bucket_width) {
     input_check(origin_id, destination_id);
 
-    auto run_bidir_buckets = [this, max_edge_weight, bucket_width](
+    auto run_bidir_buckets = [max_edge_weight, bucket_width](
+        Graph& graph_of_the_level,
         const CsrGraph& fwd_g,
         const NodeIdVariant& orig,
         const NodeIdVariant& dest
     ) -> GraphResult {
-        bool is_reduced_g = (&fwd_g == &this->reduced_graph);
-        const auto& inv_g = is_reduced_g ? this->reduced_inverse_graph : (this->ensure_inverse_graph(), this->inverse_graph);
+        bool is_reduced_g = (&fwd_g == &graph_of_the_level.reduced_graph);
+        const auto& inv_g =
+            is_reduced_g ? graph_of_the_level.reduced_inverse_graph
+                         : (graph_of_the_level.ensure_inverse_graph(), graph_of_the_level.inverse_graph);
 
         auto origin_entries = get_node_entries(orig);
         auto dest_entries = get_node_entries(dest);
@@ -889,8 +908,8 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         std::unordered_map<int, double> orig_map(origin_entries.begin(), origin_entries.end());
         std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
 
-        const double max_weight = this->resolve_max_edge_weight(fwd_g, max_edge_weight);
-        const double width = this->resolve_bucket_width(fwd_g, bucket_width, max_weight);
+        const double max_weight = graph_of_the_level.resolve_max_edge_weight(fwd_g, max_edge_weight);
+        const double width = graph_of_the_level.resolve_bucket_width(fwd_g, bucket_width, max_weight);
         int num_buckets = static_cast<int>(std::ceil(max_weight / width)) + 1;
 
         const size_t n = fwd_g.size();
@@ -1080,7 +1099,8 @@ GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeI
                                      std::optional<int> cycle_check_iterations) {
     input_check(origin_id, destination_id);
 
-    auto run_negative = [this, cycle_check_iterations](
+    auto run_negative = [cycle_check_iterations](
+        Graph& graph_of_the_level,
         const CsrGraph& g,
         const NodeIdVariant& orig,
         const NodeIdVariant& dest
@@ -1111,7 +1131,7 @@ GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeI
                 cycle_iteration++;
                 if (cycle_iteration >= check_iterations) {
                     cycle_iteration = 0;
-                    this->cycle_check(predecessor, current_id);
+                    graph_of_the_level.cycle_check(predecessor, current_id);
                 }
 
                 for (const auto& [connected_id, connected_distance] : g[current_id]) {
@@ -1142,7 +1162,7 @@ GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeI
         }
 
         return GraphResult{
-            reconstruct_path(best_target, predecessor),
+            graph_of_the_level.reconstruct_path(best_target, predecessor),
             best_dist
         };
     };
@@ -1160,7 +1180,8 @@ template <typename EstimateFn>
 GraphResult Graph::run_a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                size_t destination_node_count, EstimateFn&& estimate_to_destination) {
     const bool calls_heuristic = destination_node_count <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
-    auto run_astar = [this, calls_heuristic, &estimate_to_destination](
+    auto run_astar = [calls_heuristic, &estimate_to_destination](
+        Graph&,
         const CsrGraph& g,
         const NodeIdVariant& orig,
         const NodeIdVariant& dest
@@ -1337,7 +1358,8 @@ GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const Nod
 GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
     input_check(origin_id, destination_id);
 
-    auto run_bf = [this](
+    auto run_bf = [](
+        Graph& graph_of_the_level,
         const CsrGraph& g,
         const NodeIdVariant& orig,
         const NodeIdVariant& dest
@@ -1395,7 +1417,7 @@ GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVari
         }
 
         return GraphResult{
-            reconstruct_path(best_target, predecessor),
+            graph_of_the_level.reconstruct_path(best_target, predecessor),
             best_dist
         };
     };
@@ -1407,6 +1429,7 @@ GraphResult Graph::bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& de
     input_check(origin_id, destination_id);
 
     auto run_bmssp = [](
+        Graph&,
         const CsrGraph& g,
         const NodeIdVariant& orig,
         const NodeIdVariant& dest
@@ -1517,6 +1540,7 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     if (is_single_origin) {
         // After reduce(), the tree is built on the reduced graph, as the other searches
         auto run_cached = [this, orig, length_only, &origin_id, &destination_id](
+                              Graph&,
                               const CsrGraph& g,
                               const NodeIdVariant& orig_v,
                               const NodeIdVariant& dest) -> GraphResult {
@@ -1553,7 +1577,9 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
             }
             return get_tree_path(orig_v, dest, cache[orig], length_only);
         };
-        return run_query_with_reducer(origin_id, destination_id, run_cached);
+        // The cached trees belong to this graph object, so the search keeps the caller's graph
+        // and stays on the first level.
+        return run_query_with_reducer(origin_id, destination_id, run_cached, false, true);
     }
 
     auto res = dijkstra(origin_id, destination_id);
