@@ -244,7 +244,9 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
 # nodes, so it crosses windows of 4,096 node ids of the star-mesh rule. The
 # chains of two windows meet in stage 2, and the limit holds there too.
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
-def test_create_reduction_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
+def test_create_reduction_limits_a_chain_to_256_nodes(
+    graph_class, reduction_rule
+):
     graph = graph_class(_line(9000))
 
     graph.create_reduction(reduction_rule=reduction_rule)
@@ -294,7 +296,9 @@ def _grid_with_random_one_way_edges():
 # ids on several threads at the same time.
 @needs_the_cpp_extension
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
-def test_create_reduction_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
+def test_create_reduction_marks_the_same_nodes_on_one_thread(
+    monkeypatch, reduction_rule
+):
     graph_on_all_threads = CppGraph(_grid_with_random_one_way_edges())
     graph_on_one_thread = CppGraph(_grid_with_random_one_way_edges())
 

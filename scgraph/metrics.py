@@ -275,9 +275,7 @@ def resolve_weights_per_km(
         )
     if isinstance(weight_per_km, dict):
         for edge_mode, weight in weight_per_km.items():
-            _check_weight_per_km_value(
-                f"weight_per_km[{edge_mode!r}]", weight
-            )
+            _check_weight_per_km_value(f"weight_per_km[{edge_mode!r}]", weight)
     else:
         _check_weight_per_km_value("weight_per_km", weight_per_km)
     for class_name, weight in class_weight_per_km.items():

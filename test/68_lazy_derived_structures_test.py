@@ -882,7 +882,9 @@ def test_geograph_edit_removes_elevation_metrics_and_dependent_fuel_fn(
         geograph.add_edge(0, 3, 15.0, symmetric=True, edge_class="primary")
 
     assert geograph.metrics == ["length"]
-    assert geograph.get_shortest_path(_GEO_ORIGIN, _GEO_DESTINATION)["length"] > 0
+    assert (
+        geograph.get_shortest_path(_GEO_ORIGIN, _GEO_DESTINATION)["length"] > 0
+    )
 
 
 @pytest.mark.parametrize("lazy", [False, True])
@@ -1041,7 +1043,10 @@ def test_geograph_per_metric_hierarchy_lazy_build_and_query_reuse(hierarchy):
         metric="hours",
         algorithm_fn=hierarchy["search"],
     ) == geograph.get_shortest_path(
-        _PRISM_ORIGIN, _PRISM_DESTINATION, metric="hours", algorithm_fn="dijkstra"
+        _PRISM_ORIGIN,
+        _PRISM_DESTINATION,
+        metric="hours",
+        algorithm_fn="dijkstra",
     )
     assert len(counter.calls) == after_prepare
 
@@ -1072,7 +1077,10 @@ def test_geograph_per_metric_hierarchy_survives_reduction_rebuild_and_edits(
         metric="hours",
         algorithm_fn=hierarchy["search"],
     ) == geograph.get_shortest_path(
-        _PRISM_ORIGIN, _PRISM_DESTINATION, metric="hours", algorithm_fn="dijkstra"
+        _PRISM_ORIGIN,
+        _PRISM_DESTINATION,
+        metric="hours",
+        algorithm_fn="dijkstra",
     )
     assert len(counter.calls) > after_reduction
 
@@ -1500,13 +1508,17 @@ def test_geograph_implicit_hierarchy_query_on_metric_is_rebuilt_by_prepare():
 
 
 def test_geograph_callable_hierarchy_query_on_metric_is_rebuilt_by_prepare():
+    @Graph.algorithm
+    def _custom_ch(self, origin_id, destination_id):
+        return self.contraction_hierarchy(origin_id, destination_id)
+
     geograph = _build_geograph()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
         _GEO_ORIGIN,
         _GEO_DESTINATION,
         metric="cost",
-        algorithm_fn=Graph.contraction_hierarchy,
+        algorithm_fn=_custom_ch,
     )
 
     geograph.reset_cache()
@@ -1531,8 +1543,8 @@ def test_geograph_query_does_not_overwrite_graph_object_ch_settings():
     assert len(counter.calls) > calls_after_first_build
 
     geograph.graph_object.remove_contraction_hierarchy()
-    other = GeoGraph(graph=[{1: 5.0}, {0: 5.0}], nodes=[[0.0, 0.4], [0.0, 0.5]])
-    geograph.merge_with_other_geograph(other)
+    other = GeoGraph(graph=[{1: 5.0}, {0: 5.0}], nodes=[[0.0, 0.5], [0.0, 0.6]])
+    geograph.merge_with_other_geograph(other, connection_nodes=[[0.0, 0.45]])
     geograph.prepare(["hierarchy"])
     # No public property reports that CH stayed unbuilt after removal and merge.
     assert geograph.graph_object._ch_graph is None

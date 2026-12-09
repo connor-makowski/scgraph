@@ -622,7 +622,9 @@ def test_tnr_hierarchy_refuses_num_transit_nodes_above_int32_max(tnr_class):
 
 def test_hierarchy_options_accept_index_integers(ch_class, tnr_class):
     ch = ch_class(_GRAPH, settled_limit=_NodeId(10))
-    tnr = tnr_class(_GRAPH, settled_limit=_NodeId(10), num_transit_nodes=_NodeId(2))
+    tnr = tnr_class(
+        _GRAPH, settled_limit=_NodeId(10), num_transit_nodes=_NodeId(2)
+    )
 
     assert ch.get_shortest_path(0, 2)["length"] == 2.0
     assert tnr.get_shortest_path(0, 2)["length"] == 2.0
@@ -680,7 +682,9 @@ def test_grid_unknown_algorithm_fn_lists_valid_names():
 
     with pytest.raises(ValueError, match="dijkstra"):
         grid.get_shortest_path(
-            origin_node=(1, 1), destination_node=(2, 2), algorithm_fn="dijkstraa"
+            origin_node=(1, 1),
+            destination_node=(2, 2),
+            algorithm_fn="dijkstraa",
         )
 
 
@@ -733,7 +737,11 @@ def test_get_pareto_paths_refuses_bad_origin_node(geograph):
         ({"weight_per_km": True}, TypeError, "weight_per_km"),
         ({"weight_per_km": -1.0}, ValueError, "weight_per_km"),
         ({"weighted_sum_of": ["length"]}, TypeError, "weighted_sum_of"),
-        ({"weight_at_hub": {"port": ["road"]}}, TypeError, "weight_at_hub"),
+        (
+            {"weight_per_km": 1.0, "weight_at_hub": {"port": ["road"]}},
+            TypeError,
+            "weight_at_hub",
+        ),
     ],
 )
 def test_create_metric_refuses_wrong_weight_and_mapping_arguments(

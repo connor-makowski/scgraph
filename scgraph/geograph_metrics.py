@@ -372,7 +372,10 @@ class GeoGraphMetrics:
         computing: frozenset[str] = frozenset(),
     ) -> None:
         # Ensure `metric_record.weights` is computed from its definition when missing.
-        if metric_record.weights is not None or metric_record.definition is None:
+        if (
+            metric_record.weights is not None
+            or metric_record.definition is None
+        ):
             return
         next_computing = computing | {metric_record.name}
         weights, off_graph_weight_per_km, used_metrics = (
@@ -553,9 +556,7 @@ class GeoGraphMetrics:
             ("edge_weights", edge_weights),
         ):
             if arg_value is not None and not isinstance(arg_value, Mapping):
-                raise TypeError(
-                    f"{arg_name} must be a dict, not {arg_value!r}"
-                )
+                raise TypeError(f"{arg_name} must be a dict, not {arg_value!r}")
         if weight_at_hub is not None:
             for hub, modes in weight_at_hub.items():
                 if not isinstance(modes, Mapping):
