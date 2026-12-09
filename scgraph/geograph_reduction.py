@@ -84,13 +84,13 @@ How a run goes.
    released before the kernel ran: the two reductions are never in memory together. The
    geograph forgets its reduction rule, and the error gets a note that says so. The next query
    runs on the graph that is not reduced.
-8. A reduction of two levels (`level_count=2`) adds a next level to `graph_object`
-   (`scgraph/graph_reducer.py`, THE NEXT LEVEL). A build that runs the reduction rule runs
-   the tests of the next level too. These tests read the edges and not the weights, so they
+8. A reduction of two levels (`level_count=2`) adds a second level to `graph_object`
+   (`scgraph/graph_reducer.py`, THE SECOND LEVEL). A build that runs the reduction rule runs
+   the tests of the second level too. These tests read the edges and not the weights, so they
    run once. A build with the marks of `_reduction`, or with the marks of
-   `graph_object.create_reduction()`, reads the marks of the next level of `graph_object`.
-   It gives `graph_object` the same next level again. The graph of each metric takes these
-   marks too, and builds its own next level with its weights. Each level follows the
+   `graph_object.create_reduction()`, reads the marks of the second level of `graph_object`.
+   It gives `graph_object` the same second level again. The graph of each metric takes these
+   marks too, and builds its own second level with its weights. Each level follows the
    setting `routes_to_the_boundary` of the geograph. A level that the settings do not
    describe stores its routes to the boundary.
 
@@ -204,7 +204,7 @@ class GeoGraphReduction:
             - Default: "star_mesh"
         - `level_count`:
             - Type: int
-            - What: The count of levels, 1 or 2. Choose 2 for many searches between two edits. The graph of each metric builds its own next level.
+            - What: The count of levels, 1 or 2. Choose 2 for many searches between two edits. The graph of each metric builds its own second level.
             - Default: 1
         - `max_node_count_of_chain`:
             - Type: int | None
@@ -328,7 +328,7 @@ class GeoGraphReduction:
 
         - Gives one row for each level that the reduction of this geograph has built, in the order of the levels.
         - The rows describe the levels that `graph_object` reads, with the weights of `length`. The first level serves every metric.
-        - The graph of each other metric builds its own next level, with the same kept nodes.
+        - The graph of each other metric builds its own second level, with the same kept nodes.
         - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`. A read builds nothing.
         - `Graph.reduction_level_statistics` describes the rows.
 
@@ -441,13 +441,13 @@ class GeoGraphReduction:
                     settings.reduction_rule,
                     settings.max_node_count_of_chain,
                 )
-            # With the same marks of the first level, the marks of the next
+            # With the same marks of the first level, the marks of the second
             # level of `graph_object` fit the new reduction. They are copied
-            # before `reset_cache()` releases the graph of the next level.
-            next_level_marks = (
+            # before `reset_cache()` releases the graph of the second level.
+            second_level_marks = (
                 None
                 if runs_reduction_rule
-                else self.graph_object._get_next_level_marks()
+                else self.graph_object._get_second_level_marks()
             )
             self._drop_reduction()
             # `reset_cache()` releases the reduction that `graph_object` reads,
@@ -492,14 +492,14 @@ class GeoGraphReduction:
                     self.graph_object._clear_reduction_settings()
                 self.graph_object._reduce_with(reduction, 0)
                 if runs_reduction_rule and has_two_levels:
-                    self.graph_object._add_next_level(
+                    self.graph_object._add_second_level(
                         settings.iterations,
                         settings.max_node_count_of_chain,
                         self._get_routes_to_the_boundary_of_level(1),
                     )
-                elif next_level_marks is not None:
-                    self.graph_object._add_next_level_from_marks(
-                        next_level_marks,
+                elif second_level_marks is not None:
+                    self.graph_object._add_second_level_from_marks(
+                        second_level_marks,
                         self._get_routes_to_the_boundary_of_level(1),
                     )
             except Exception as error:
@@ -522,10 +522,10 @@ class GeoGraphReduction:
         self, level_id: int
     ) -> RoutesToTheBoundary:
         # This method returns the value of the setting `routes_to_the_boundary`
-        # for the level `level_id`: 0 for the first level, 1 for the next
+        # for the level `level_id`: 0 for the first level, 1 for the second
         # level. A level that the settings do not describe stores its routes.
         # It is a level of a geograph without settings, which took its marks
-        # from `graph_object.create_reduction()`. Or it is a next level that
+        # from `graph_object.create_reduction()`. Or it is a second level that
         # such marks give to a geograph with one level in its settings.
         settings = self._reduction_settings
         if settings is None or level_id >= settings.level_count:
@@ -536,13 +536,13 @@ class GeoGraphReduction:
         self, graph: "Graph", reduction: "GraphReduction", metric_id: int
     ) -> None:
         # Make the graph of a metric read a reduction with the weights of this
-        # metric. When `graph_object` has a next level, the graph gets its own
-        # next level from the same marks (step 8 of the module docstring).
+        # metric. When `graph_object` has a second level, the graph gets its own
+        # second level from the same marks (step 8 of the module docstring).
         graph._reduce_with(reduction, metric_id)
-        next_level_marks = self.graph_object._get_next_level_marks()
-        if next_level_marks is not None:
-            graph._add_next_level_from_marks(
-                next_level_marks, self._get_routes_to_the_boundary_of_level(1)
+        second_level_marks = self.graph_object._get_second_level_marks()
+        if second_level_marks is not None:
+            graph._add_second_level_from_marks(
+                second_level_marks, self._get_routes_to_the_boundary_of_level(1)
             )
 
     def _get_reduction_weights_of_metric(

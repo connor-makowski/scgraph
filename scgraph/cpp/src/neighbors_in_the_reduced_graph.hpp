@@ -54,7 +54,7 @@
 //   - mark_reduced_nodes runs on several threads. Each thread has a
 //     ThreadContextForNeighborsInTheReducedGraph, which holds the memory that only this thread
 //     writes. This memory holds the slots and the tables that the thread moved, and a set of
-//     node ids for the count of missing edges of the next level (StampedNodeIdSet).
+//     node ids for the count of missing edges of the second level (StampedNodeIdSet).
 //
 // HOW A CHANGE GOES
 //   A change of a NeighborIds removes the marked node and adds the neighbor ids of the marked
@@ -89,7 +89,7 @@
 //     the ids. So a short list needs no table.
 //   - With the table, a removal or a test of an id in a long list takes a time that does not
 //     grow with the list. A read of every id of the list still reads slots side by side, as
-//     the count of the next level does (reduction_rules.hpp).
+//     the count of the second level does (reduction_rules.hpp).
 //   - The table takes two int32 entries for each slot. So a long list takes 12 bytes for each
 //     slot of its capacity: 4 bytes for the slot and 8 bytes for the table.
 
@@ -209,7 +209,7 @@ struct ThreadContextForNeighborsInTheReducedGraph {
     std::vector<std::unique_ptr<int32_t[]>> blocks_for_moved_slots;
     int32_t* first_free_slot = nullptr;
     int64_t free_slot_count = 0;
-    // node_id_set is the set of node ids of the count of missing edges of the next level
+    // node_id_set is the set of node ids of the count of missing edges of the second level
     // (has_no_more_extra_edges_than in reduction_rules.hpp).
     StampedNodeIdSet node_id_set;
 
