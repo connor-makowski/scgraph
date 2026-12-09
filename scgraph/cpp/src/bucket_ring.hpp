@@ -59,7 +59,7 @@
 //     number `b`. A bit mask at each relaxed edge is much faster than a 64-bit integer
 //     division remainder.
 //   - Thread-local rings: in graph.cpp, each thread keeps its bucket vectors across queries
-//     so the next search does not allocate them again. BucketRingCleaner sizes the ring at
+//     so the next search does not allocate them again. BucketRingOfOneSearch sizes the ring at
 //     start and empties its first `ring_size` buckets on exit, including on an exception.
 //   Example: median = 0.5 gives default `bucket_width = 2`. With `max_edge_weight = 10`, a
 //   ring needs `ceil(10 / 2) + 1 = 6` slots. C++ uses `ring_size = 8` and `ring_mask = 7`.
@@ -120,10 +120,11 @@
 // Maximum number of buckets in a C++ ring (2^16).
 inline constexpr int MAX_BUCKET_RING_SIZE = 65536;
 
-// Largest allowed ratio ceil(max_edge_weight) / bucket_width. Two below MAX_BUCKET_RING_SIZE
-// so ceil(max_edge_weight / bucket_width) + 1 stays at or below 2^16 even when floating-point
-// division rounds up.
-inline constexpr double MAX_BUCKET_RING_SPAN = 65534.0;
+// The largest count of bucket widths that the largest edge weight may cover:
+// ceil(max_edge_weight) / bucket_width is never above this value. It is two below
+// MAX_BUCKET_RING_SIZE, so ceil(max_edge_weight / bucket_width) + 1 stays at or below 2^16
+// even when the floating-point division rounds up.
+inline constexpr double MAX_BUCKET_WIDTHS_OF_AN_EDGE = 65534.0;
 
 // Upper bound on the bucket number of a start or exit distance (see WHY THE RESULT IS RIGHT).
 // Same limit as _MAX_START_BUCKET_NUMBER in scgraph/graph.py.
@@ -159,7 +160,7 @@ inline double get_bucket_width(double max_edge_weight,
     } else {
         width = median_finite_weight > 0.0 ? 4.0 * median_finite_weight : 1.0;
     }
-    return std::max(width, std::ceil(max_edge_weight) / MAX_BUCKET_RING_SPAN);
+    return std::max(width, std::ceil(max_edge_weight) / MAX_BUCKET_WIDTHS_OF_AN_EDGE);
 }
 
 // Smallest power of two that holds ceil(max_edge_weight / bucket_width) + 1 buckets.
@@ -192,23 +193,23 @@ inline int64_t get_start_bucket_number(double distance, double bucket_width) {
 
 // Sizes a reusable thread-local bucket ring for one search and clears its active buckets on
 // exit, including on an exception.
-struct BucketRingCleaner {
+struct BucketRingOfOneSearch {
     std::vector<std::vector<int>>& buckets;
     int ring_size;
 
-    BucketRingCleaner(std::vector<std::vector<int>>& ring_buckets, int size)
+    BucketRingOfOneSearch(std::vector<std::vector<int>>& ring_buckets, int size)
         : buckets(ring_buckets), ring_size(size) {
         if (static_cast<int>(buckets.size()) < ring_size) {
             buckets.resize(ring_size);
         }
     }
 
-    ~BucketRingCleaner() {
+    ~BucketRingOfOneSearch() {
         for (int i = 0; i < ring_size; ++i) {
             buckets[i].clear();
         }
     }
 
-    BucketRingCleaner(const BucketRingCleaner&) = delete;
-    BucketRingCleaner& operator=(const BucketRingCleaner&) = delete;
+    BucketRingOfOneSearch(const BucketRingOfOneSearch&) = delete;
+    BucketRingOfOneSearch& operator=(const BucketRingOfOneSearch&) = delete;
 };

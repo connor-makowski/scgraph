@@ -739,14 +739,14 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
 
         const auto [largest_finite_weight, median_finite_weight] =
             graph_of_the_level.get_largest_and_median_finite_weight(g);
-        const auto [width, num_buckets, ring_mask] = get_bucket_ring_parameters(
+        const auto [width, ring_size, ring_mask] = get_bucket_ring_parameters(
             largest_finite_weight, median_finite_weight, max_edge_weight, bucket_width);
 
         const size_t n = g.size();
         const auto [state, stamp] = tl_dijkstra_states.acquire(n);
 
         auto& buckets = tl_forward_buckets;
-        BucketRingCleaner cleaner{buckets, num_buckets};
+        BucketRingOfOneSearch ring_of_search{buckets, ring_size};
 
         int64_t min_orig_dist = std::numeric_limits<int64_t>::max();
         for (const auto& [oid, odist] : origin_entries) {
@@ -870,7 +870,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
 
         const auto [largest_finite_weight, median_finite_weight] =
             graph_of_the_level.get_largest_and_median_finite_weight(fwd_g);
-        const auto [width, num_buckets, ring_mask] = get_bucket_ring_parameters(
+        const auto [width, ring_size, ring_mask] = get_bucket_ring_parameters(
             largest_finite_weight, median_finite_weight, max_edge_weight, bucket_width);
 
         const size_t n = fwd_g.size();
@@ -878,8 +878,8 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
 
         auto& forward_buckets = tl_forward_buckets;
         auto& backward_buckets = tl_backward_buckets;
-        BucketRingCleaner forward_ring_cleaner{forward_buckets, num_buckets};
-        BucketRingCleaner backward_ring_cleaner{backward_buckets, num_buckets};
+        BucketRingOfOneSearch forward_ring_of_search{forward_buckets, ring_size};
+        BucketRingOfOneSearch backward_ring_of_search{backward_buckets, ring_size};
 
         double best_dist = std::numeric_limits<double>::infinity();
         int meeting_node = -1;
