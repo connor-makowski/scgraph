@@ -11,8 +11,11 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Literal
 from scgraph import Graph
+from scgraph.graph_utils import BUILT_IN_ALGORITHM_NAMES
 from math import ceil
 import json
+import numbers
+import operator
 import os
 import pickle
 import zlib
@@ -79,14 +82,49 @@ class GridGraph:
                 - Cardinal directions are 1 unit away, diagonal directions are sqrt(2) units away
         """
         # Validate the inputs
-        if not (x_size > 0):
-            raise ValueError("x_size must be greater than 0")
-        if not (y_size > 0):
-            raise ValueError("y_size must be greater than 0")
+        sizes = []
+        for name, value in (("x_size", x_size), ("y_size", y_size)):
+            if isinstance(value, bool):
+                raise TypeError(f"{name} must be an integer, not {value!r}")
+            try:
+                size = operator.index(value)
+            except TypeError:
+                raise TypeError(
+                    f"{name} must be an integer, not {value!r}"
+                ) from None
+            if size <= 0:
+                raise ValueError(f"{name} must be greater than 0, not {size}")
+            sizes.append(size)
+        x_size, y_size = sizes
+
+        blocks_list = list(blocks)
+        for block in blocks_list:
+            try:
+                bx, by = block
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"Each item of blocks must be an (x, y) pair, not {block!r}"
+                ) from None
+            if (
+                isinstance(bx, bool)
+                or isinstance(by, bool)
+                or not isinstance(bx, numbers.Integral)
+                or not isinstance(by, numbers.Integral)
+            ):
+                raise TypeError(
+                    f"Each coordinate in blocks must be an integer, not {block!r}"
+                )
+            bx_int = operator.index(bx)
+            by_int = operator.index(by)
+            if not (0 <= bx_int < x_size and 0 <= by_int < y_size):
+                raise ValueError(
+                    f"blocks entry {block!r} is outside grid bounds "
+                    f"[0, {x_size}) x [0, {y_size})"
+                )
 
         self.x_size = x_size
         self.y_size = y_size
-        self.blocks = list(blocks)
+        self.blocks = blocks_list
         self.add_exterior_walls = add_exterior_walls
 
         # Update the blocks if add_exterior_walls is True
@@ -563,9 +601,15 @@ class GridGraph:
             if hasattr(self.graph_object, algorithm_fn):
                 algorithm_fn = getattr(self.graph_object, algorithm_fn)
             else:
-                raise ValueError("algorithm_fn must be a string or callable")
+                raise ValueError(
+                    f"Unknown algorithm_fn {algorithm_fn!r}. Expected a "
+                    f"callable or one of {list(BUILT_IN_ALGORITHM_NAMES)}."
+                )
         else:
-            raise ValueError("algorithm_fn must be a string or callable")
+            raise ValueError(
+                "algorithm_fn must be a string or callable, "
+                f"not {type(algorithm_fn).__name__} ({algorithm_fn!r})."
+            )
 
         origin_id, origin_distance = self._get_closest_node_with_connections(
             **origin_node

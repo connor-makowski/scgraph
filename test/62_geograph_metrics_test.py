@@ -955,10 +955,9 @@ REFUSED_METRICS = {
         "coefficient of 'minutes'",
     ),
     # The call gives a weight below zero or not a number: to every edge, to
-    # the motorway, to the edge from the junction to the east town. The error
-    # names the first such edge. The first edge of the west town, the node
-    # 0, may go to any of its neighbours.
-    "a weight per km below zero": ({"weight_per_km": -2.0}, "from node 0 to"),
+    # the motorway, to the edge from the junction to the east town. A bad
+    # `weight_per_km` names the argument; a bad edge weight names the edge.
+    "a weight per km below zero": ({"weight_per_km": -2.0}, "weight_per_km"),
     "a function that gives a toll below zero": (
         {"edge_weight_fn": _get_negative_toll, "off_graph_weight_per_km": 0.0},
         "node 0 to node 2",

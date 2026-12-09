@@ -40,7 +40,7 @@ import warnings
 import re
 from array import array
 from bisect import bisect_right
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from scgraph import Graph
 
 try:
@@ -546,6 +546,23 @@ class GeoGraphMetrics:
         self._check_edge_weight_fn_arguments(
             edge_weight_fn, off_graph_weight_per_km
         )
+        for arg_name, arg_value in (
+            ("class_weight_per_km", class_weight_per_km),
+            ("weight_at_hub", weight_at_hub),
+            ("weighted_sum_of", weighted_sum_of),
+            ("edge_weights", edge_weights),
+        ):
+            if arg_value is not None and not isinstance(arg_value, Mapping):
+                raise TypeError(
+                    f"{arg_name} must be a dict, not {arg_value!r}"
+                )
+        if weight_at_hub is not None:
+            for hub, modes in weight_at_hub.items():
+                if not isinstance(modes, Mapping):
+                    raise TypeError(
+                        f"weight_at_hub[{hub!r}] must be a dict, "
+                        f"not {modes!r}"
+                    )
         self._sync_graph_edits()
         description = description or build_default_description(
             weight_per_km=weight_per_km,

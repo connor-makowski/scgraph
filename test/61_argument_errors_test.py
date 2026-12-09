@@ -8,7 +8,7 @@ from array import array
 
 import pytest
 
-from scgraph import GeoGraph
+from scgraph import GeoGraph, GridGraph
 from scgraph.graph import Graph as PyGraph
 from scgraph.helpers.geojson import simplify_geojson
 
@@ -678,3 +678,149 @@ def test_graph_hierarchy_methods_refuse_wrong_option_types(
 
     with pytest.raises(error_type, match=match):
         getattr(graph, method)(**kwargs)
+
+
+def test_unknown_algorithm_fn_lists_valid_names(geograph):
+    with pytest.raises(ValueError, match="dijkstra"):
+        geograph.get_shortest_path(
+            origin_node={"latitude": 0, "longitude": 0},
+            destination_node={"latitude": 0, "longitude": 2},
+            algorithm_fn="dijkstraa",
+        )
+
+
+def test_grid_unknown_algorithm_fn_lists_valid_names():
+    grid = GridGraph(x_size=4, y_size=4, blocks=[])
+
+    with pytest.raises(ValueError, match="dijkstra"):
+        grid.get_shortest_path(
+            origin_node=(1, 1), destination_node=(2, 2), algorithm_fn="dijkstraa"
+        )
+
+
+@pytest.mark.parametrize(
+    "point, error_type",
+    [
+        ((0, 0), TypeError),
+        ({"lat": 0, "lon": 0}, ValueError),
+        ({"latitude": "0", "longitude": 0}, ValueError),
+        ({"latitude": float("nan"), "longitude": 0}, ValueError),
+    ],
+)
+def test_get_shortest_path_refuses_bad_origin_node(geograph, point, error_type):
+    with pytest.raises(error_type, match="origin_node"):
+        geograph.get_shortest_path(
+            origin_node=point,
+            destination_node={"latitude": 0, "longitude": 2},
+        )
+
+
+def test_get_shortest_path_accepts_custom_mapping_with_get(geograph):
+    class _Point:
+        def __init__(self, lat, lon):
+            self._data = {"latitude": lat, "longitude": lon}
+
+        def get(self, key):
+            return self._data.get(key)
+
+    result = geograph.get_shortest_path(
+        origin_node=_Point(0, 0), destination_node=_Point(0, 2)
+    )
+    assert result["length"] == pytest.approx(2.0)
+
+
+def test_get_pareto_paths_refuses_bad_origin_node(geograph):
+    geograph.create_metric("cost", weight_per_km=2.0)
+
+    with pytest.raises(TypeError, match="origin_node"):
+        geograph.get_pareto_paths(
+            origin_node=(0, 0),
+            destination_node={"latitude": 0, "longitude": 2},
+            metrics=["length", "cost"],
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs, error_type, match",
+    [
+        ({"weight_per_km": "1"}, TypeError, "weight_per_km"),
+        ({"weight_per_km": True}, TypeError, "weight_per_km"),
+        ({"weight_per_km": -1.0}, ValueError, "weight_per_km"),
+        ({"weighted_sum_of": ["length"]}, TypeError, "weighted_sum_of"),
+        ({"weight_at_hub": {"port": ["road"]}}, TypeError, "weight_at_hub"),
+    ],
+)
+def test_create_metric_refuses_wrong_weight_and_mapping_arguments(
+    geograph, kwargs, error_type, match
+):
+    with pytest.raises(error_type, match=match):
+        geograph.create_metric("hours", **kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"max_paths": "3"}, "max_paths"),
+        ({"max_paths": True}, "max_paths"),
+        ({"max_search_labels": "10"}, "max_search_labels"),
+        ({"dominance_tolerance": "0.1"}, "dominance_tolerance"),
+        ({"dominance_tolerance": True}, "dominance_tolerance"),
+    ],
+)
+def test_get_pareto_paths_refuses_non_numeric_limits(geograph, kwargs, match):
+    geograph.create_metric("cost", weight_per_km=2.0)
+
+    with pytest.raises(TypeError, match=match):
+        geograph.get_pareto_paths(
+            origin_node={"latitude": 0, "longitude": 0},
+            destination_node={"latitude": 0, "longitude": 2},
+            metrics=["length", "cost"],
+            **kwargs,
+        )
+
+
+def test_get_pareto_paths_accepts_index_integer_limits(geograph):
+    geograph.create_metric("cost", weight_per_km=2.0)
+
+    paths = geograph.get_pareto_paths(
+        origin_node={"latitude": 0, "longitude": 0},
+        destination_node={"latitude": 0, "longitude": 2},
+        metrics=["length", "cost"],
+        max_paths=_NodeId(2),
+        max_search_labels=_NodeId(100),
+    )
+    assert len(paths) >= 1
+
+
+@pytest.mark.parametrize(
+    "args, error_type, match",
+    [
+        (("3", 3, []), TypeError, "x_size"),
+        ((True, 3, []), TypeError, "x_size"),
+        ((3, "3", []), TypeError, "y_size"),
+        ((3, 3, [(5, 5)]), ValueError, "blocks"),
+        ((3, 3, [(-1, 0)]), ValueError, "blocks"),
+    ],
+)
+def test_gridgraph_refuses_bad_size_or_out_of_bounds_blocks(
+    args, error_type, match
+):
+    with pytest.raises(error_type, match=match):
+        GridGraph(*args)
+
+
+def test_gridgraph_accepts_index_integer_sizes():
+    grid = GridGraph(x_size=_NodeId(4), y_size=_NodeId(4), blocks=[])
+
+    assert grid.x_size == 4
+    assert grid.y_size == 4
+
+
+def test_ch_hierarchy_refuses_non_numeric_heuristic_return(ch_class):
+    with pytest.raises(TypeError, match="heuristic_fn"):
+        ch_class(_GRAPH, heuristic_fn=lambda g, n: None)
+
+
+def test_tnr_hierarchy_refuses_non_numeric_heuristic_return(tnr_class):
+    with pytest.raises(TypeError, match="heuristic_fn"):
+        tnr_class(_GRAPH, heuristic_fn=lambda g, n: "bad")

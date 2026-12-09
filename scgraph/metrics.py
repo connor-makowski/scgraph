@@ -63,6 +63,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import compress
 from math import inf, isfinite, nan
+import numbers
 from operator import truediv
 from typing import TYPE_CHECKING
 
@@ -272,18 +273,17 @@ def resolve_weights_per_km(
         weight_per_km_of_edge_mode = dict.fromkeys(
             [*edge_modes, None], weight_per_km
         )
-    if edge_class_ids is None:
-        if isinstance(weight_per_km, dict):
-            for edge_mode, weight in weight_per_km.items():
-                _check_weight_per_km_value(
-                    f"weight_per_km[{edge_mode!r}]", weight
-                )
-        else:
-            _check_weight_per_km_value("weight_per_km", weight_per_km)
-        for class_name, weight in class_weight_per_km.items():
+    if isinstance(weight_per_km, dict):
+        for edge_mode, weight in weight_per_km.items():
             _check_weight_per_km_value(
-                f"class_weight_per_km[{class_name!r}]", weight
+                f"weight_per_km[{edge_mode!r}]", weight
             )
+    else:
+        _check_weight_per_km_value("weight_per_km", weight_per_km)
+    for class_name, weight in class_weight_per_km.items():
+        _check_weight_per_km_value(
+            f"class_weight_per_km[{class_name!r}]", weight
+        )
     count_edges_of_class_id = (
         bytes(edge_class_ids).count
         if edge_class_ids is not None
@@ -487,14 +487,14 @@ def compute_weights_from_function(
 
 
 def _check_weight_per_km_value(label: str, weight: object) -> None:
-    # `not >=` also refuses NaN; bool is rejected so True/False are not weights.
     if weight is None:
         return
-    if (
-        isinstance(weight, bool)
-        or not isinstance(weight, (int, float))
-        or not weight >= 0
-    ):
+    if isinstance(weight, bool) or not isinstance(weight, numbers.Real):
+        raise TypeError(
+            f"{label} must be a number of zero or more, or None: got {weight!r}"
+        )
+    # `not >=` also refuses NaN.
+    if not weight >= 0:
         raise ValueError(
             f"{label} must be a number of zero or more, or None: got {weight!r}"
         )

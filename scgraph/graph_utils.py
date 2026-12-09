@@ -38,6 +38,19 @@ GRAPH_PREPARE_TARGETS = frozenset({"reduction", "hierarchy"})
 GRAPH_RESET_CACHE_TARGETS = frozenset(
     {"reduction", "hierarchy", "shortest_path_trees"}
 )
+BUILT_IN_ALGORITHM_NAMES = (
+    "dijkstra",
+    "bidirectional_dijkstra",
+    "dijkstra_buckets",
+    "bidirectional_buckets",
+    "dijkstra_negative",
+    "a_star",
+    "bellman_ford",
+    "bmssp",
+    "cached_shortest_path",
+    "contraction_hierarchy",
+    "tnr",
+)
 
 
 # AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL and AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL

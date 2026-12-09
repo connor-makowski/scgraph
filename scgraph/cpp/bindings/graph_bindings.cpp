@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <memory>
 #include <type_traits>
+#include <typeinfo>
 #include <tuple>
 #include "../src/graph.hpp"
 #include "../src/contraction_hierarchies.hpp"
@@ -92,6 +93,15 @@ static std::pair<int, std::optional<int>> read_hierarchy_options(
 static nb::object read_graph_targets(nb::handle targets, const char* allowed_targets_name) {
     nb::module_ graph_utils = nb::module_::import_("scgraph.graph_utils");
     return graph_utils.attr("read_target_names")(targets, graph_utils.attr(allowed_targets_name));
+}
+
+template <typename Fn>
+static decltype(auto) run_with_heuristic_error_check(Fn&& fn) {
+    try {
+        return fn();
+    } catch (const std::bad_cast&) {
+        throw nb::type_error("heuristic_fn must return a number.");
+    }
 }
 
 static HeuristicCallback read_heuristic_callback(nb::handle heuristic_fn) {
@@ -660,7 +670,7 @@ NB_MODULE(cpp, m) {
            "(targets in {'reduction', 'hierarchy', 'shortest_path_trees'}, or None for all)")
         .def("prepare", [](Graph& self, nb::handle targets) {
             if (targets.is_none()) {
-                self.prepare(true, true);
+                run_with_heuristic_error_check([&] { self.prepare(true, true); });
                 return;
             }
             nb::object selected = read_graph_targets(targets, "GRAPH_PREPARE_TARGETS");
@@ -674,7 +684,7 @@ NB_MODULE(cpp, m) {
                     prepare_hierarchy = true;
                 }
             }
-            self.prepare(prepare_reduction, prepare_hierarchy);
+            run_with_heuristic_error_check([&] { self.prepare(prepare_reduction, prepare_hierarchy); });
         }, nb::arg("targets").none() = nb::none(),
            "Build configured derived structures that are not yet built (targets in {'reduction', 'hierarchy'}, or None for all)")
         .def("get", [](const Graph& self, int idx) {
@@ -1062,7 +1072,9 @@ NB_MODULE(cpp, m) {
             warn_deprecated_kwargs("ch_graph_kwargs", ch_graph_kwargs);
             auto [limit, _] = read_hierarchy_options(settled_limit, heuristic_fn, lazy);
             HeuristicCallback heuristic_callback = read_heuristic_callback(heuristic_fn);
-            return self.create_contraction_hierarchy(std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
+            return run_with_heuristic_error_check([&] {
+                return self.create_contraction_hierarchy(std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
+            });
         }, nb::kw_only(), nb::arg("heuristic_fn").none() = nb::none(),
            nb::arg("ch_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 50,
            nb::arg("lazy").none() = false,
@@ -1076,7 +1088,9 @@ NB_MODULE(cpp, m) {
         .def_prop_ro("_has_ch_settings", &Graph::has_ch_settings,
              "Whether create_contraction_hierarchy() configured CH settings on this graph")
         .def("contraction_hierarchy", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.contraction_hierarchy(origin_id, destination_id, length_only));
+            return graph_result_to_dict(run_with_heuristic_error_check([&] {
+                return self.contraction_hierarchy(origin_id, destination_id, length_only);
+            }));
         }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
            "Get shortest path using Contraction Hierarchies")
 
@@ -1090,7 +1104,9 @@ NB_MODULE(cpp, m) {
             warn_deprecated_kwargs("tnr_graph_kwargs", tnr_graph_kwargs);
             auto [limit, transit] = read_hierarchy_options(settled_limit, heuristic_fn, lazy, num_transit_nodes);
             HeuristicCallback heuristic_callback = read_heuristic_callback(heuristic_fn);
-            return self.create_tnr_hierarchy(*transit, std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
+            return run_with_heuristic_error_check([&] {
+                return self.create_tnr_hierarchy(*transit, std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
+            });
         }, nb::kw_only(), nb::arg("num_transit_nodes").none() = 100,
            nb::arg("tnr_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 50,
            nb::arg("heuristic_fn").none() = nb::none(), nb::arg("lazy").none() = false,
@@ -1109,7 +1125,9 @@ NB_MODULE(cpp, m) {
              "(routes_to_the_boundary of create_reduction()), the first tnr query then builds a second reduction "
              "with stored routes, which the graph keeps until reset_cache()")
         .def("tnr", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.tnr(origin_id, destination_id, length_only));
+            return graph_result_to_dict(run_with_heuristic_error_check([&] {
+                return self.tnr(origin_id, destination_id, length_only);
+            }));
         }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
            "Get shortest path using Transit Node Routing");
 
@@ -1122,7 +1140,9 @@ NB_MODULE(cpp, m) {
                             const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph) {
             auto [limit, _] = read_hierarchy_options(settled_limit, heuristic_fn, nb::bool_(false));
             auto heuristic_callback = read_heuristic_callback(heuristic_fn).call;
-            new (self) CHGraph(graph, limit, std::move(heuristic_callback), inverse_graph);
+            run_with_heuristic_error_check([&] {
+                new (self) CHGraph(graph, limit, std::move(heuristic_callback), inverse_graph);
+            });
         },
              nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 50,
              nb::arg("heuristic_fn").none() = nb::none(), nb::arg("inverse_graph") = nb::none(),
@@ -1252,7 +1272,9 @@ NB_MODULE(cpp, m) {
                     auto [limit, transit] = read_hierarchy_options(settled_limit, heuristic_fn, nb::bool_(false),
                                                                    num_transit_nodes);
                     auto heuristic_callback = read_heuristic_callback(heuristic_fn).call;
-                    new (self) TNRGraph(graph, limit, *transit, std::move(heuristic_callback), inverse_graph);
+                    run_with_heuristic_error_check([&] {
+                        new (self) TNRGraph(graph, limit, *transit, std::move(heuristic_callback), inverse_graph);
+                    });
                 },
                      nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 50,
                      nb::arg("num_transit_nodes").none() = 100, nb::arg("heuristic_fn").none() = nb::none(),
