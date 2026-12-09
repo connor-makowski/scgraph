@@ -6,6 +6,7 @@
 #include <limits>
 #include <iostream>
 #include "graph.hpp"
+#include "bucket_ring.hpp"
 #include "bmssp.hpp"
 
 void Graph::load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_destination_node_ids, const double* weights, int n, int64_t m,
@@ -74,40 +75,6 @@ std::pair<double, double> Graph::get_largest_and_median_finite_weight(const CsrG
         finite_weights_cache_ = find_largest_and_median_finite_weight(g.all_weights());
     }
     return *finite_weights_cache_;
-}
-
-// The larger of the given weight and the largest finite weight of the searched graph. The
-// search never uses a given weight below the largest one: on a reduced graph, it reads edges
-// longer than any edge of the caller, and a value that is too small would give bucket numbers
-// above 2^63. Same rule as GraphAlgorithms._get_max_edge_weight in graph.py.
-double Graph::resolve_max_edge_weight(const CsrGraph& g, std::optional<double> max_edge_weight) {
-    if (max_edge_weight.has_value()
-        && !(std::isfinite(max_edge_weight.value()) && max_edge_weight.value() >= 0.0)) {
-        throw std::invalid_argument("max_edge_weight must be a finite number of 0 or more.");
-    }
-    const double largest_finite_weight = get_largest_and_median_finite_weight(g).first;
-    return std::max(max_edge_weight.value_or(largest_finite_weight), largest_finite_weight);
-}
-
-// Width of the buckets of dijkstra_buckets and bidirectional_buckets: the given width, else
-// 4 times the median finite edge weight of the searched graph (1 if that median is 0), and
-// never so small that a bucket ring would exceed 2^16 + 1 buckets. Same rule as
-// GraphAlgorithms._get_bucket_width in graph.py.
-double Graph::resolve_bucket_width(const CsrGraph& g,
-                                   std::optional<double> bucket_width, double max_weight) {
-    double width;
-    if (bucket_width.has_value()) {
-        width = bucket_width.value();
-        if (!(std::isfinite(width) && width > 0.0)) {
-            throw std::invalid_argument("bucket_width must be a finite number greater than 0.");
-        }
-    } else {
-        const double median = get_largest_and_median_finite_weight(g).second;
-        // A narrower bucket holds fewer nodes, so the search scans fewer nodes twice. A much
-        // narrower one leaves many empty buckets to step over.
-        width = median > 0.0 ? 4.0 * median : 1.0;
-    }
-    return std::max(width, std::ceil(max_weight) / 65536.0);
 }
 
 template <typename QueryFn>
@@ -484,47 +451,11 @@ thread_local AStarBuffers tl_astar_buffers;
 thread_local StampedNodeStates<BidirNodeState> tl_bidir_states;
 thread_local std::vector<std::pair<double, int>> tl_bidir_forward_open;
 thread_local std::vector<std::pair<double, int>> tl_bidir_backward_open;
-// A "ring" is the list of buckets of a bucket search: the search reuses its buckets in turn.
-// Each thread keeps its rings and the vectors of their buckets after a query, so the next
-// bucket search does not allocate them again. A ring for each thread is safe, because no
-// bucket search calls the code of the caller.
+// Thread-local rings and batch buffer for bucket searches (see bucket_ring.hpp). Safe per
+// thread because no bucket search calls back into caller code.
 thread_local std::vector<std::vector<int>> tl_forward_buckets;
 thread_local std::vector<std::vector<int>> tl_backward_buckets;
 thread_local std::vector<int> tl_bucket_batch;
-
-// Empties the first num_buckets buckets of a ring when the search ends, also by an
-// exception. The next search then finds the ring empty, without a list of the buckets
-// that this search filled.
-struct BucketRingCleaner {
-    std::vector<std::vector<int>>& buckets;
-    int num_buckets;
-    ~BucketRingCleaner() {
-        for (int i = 0; i < num_buckets; ++i) {
-            buckets[i].clear();
-        }
-    }
-};
-
-// The bucket number of a distance is the distance divided by the bucket width. It has 64
-// bits, because a start distance can be far above the largest edge weight. The width is
-// never below the largest finite weight / 65536 (resolve_bucket_width), so an edge adds at
-// most 2^16 + 1 to a bucket number. A shortest path visits a node once, and a graph has fewer
-// than 2^31 nodes, so a path adds less than 2^48 to the number of its start distance. With start and exit numbers below 2^61, each side
-// of bidirectional_buckets stays below 2^62, and the sum of the two sides stays below 2^63.
-// Same limit as _MAX_START_BUCKET_NUMBER in graph.py.
-constexpr double MAX_START_BUCKET_NUMBER = 0x1p61;
-
-// The number of the bucket of a start distance, or of an exit distance of
-// bidirectional_buckets. Throws std::invalid_argument when it is MAX_START_BUCKET_NUMBER or
-// more.
-int64_t get_start_bucket_number(double distance, double width) {
-    const double bucket_number = distance / width;
-    if (bucket_number >= MAX_START_BUCKET_NUMBER) {
-        throw std::invalid_argument(
-            "A start or exit distance of a bucket search must be below 2^61 times bucket_width.");
-    }
-    return static_cast<int64_t>(bucket_number);
-}
 
 // The number of node scans of the last search in this thread. A search that counts its
 // node scans writes it once, at its end. reset_node_scans empties it
@@ -781,6 +712,8 @@ GraphResult Graph::bidirectional_dijkstra(const NodeIdVariant& origin_id, const 
     return run_query_with_reducer(origin_id, destination_id, run_bidir, true);
 }
 
+// Bucket searches (Dial's algorithm). bucket_ring.hpp explains the bucket width, the ring
+// size, the search steps and why the result is right.
 GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                      std::optional<double> max_edge_weight,
                                      std::optional<double> bucket_width) {
@@ -804,18 +737,16 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
         std::erase_if(dest_entries, is_at_infinite_distance);
         std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
 
-        const double max_weight = graph_of_the_level.resolve_max_edge_weight(g, max_edge_weight);
-        const double width = graph_of_the_level.resolve_bucket_width(g, bucket_width, max_weight);
-        int num_buckets = static_cast<int>(std::ceil(max_weight / width)) + 1;
+        const auto [largest_finite_weight, median_finite_weight] =
+            graph_of_the_level.get_largest_and_median_finite_weight(g);
+        const auto [width, ring_size, ring_mask] = get_bucket_ring_parameters(
+            largest_finite_weight, median_finite_weight, max_edge_weight, bucket_width);
 
         const size_t n = g.size();
         const auto [state, stamp] = tl_dijkstra_states.acquire(n);
 
         auto& buckets = tl_forward_buckets;
-        if (static_cast<int>(buckets.size()) < num_buckets) {
-            buckets.resize(num_buckets);
-        }
-        BucketRingCleaner cleaner{buckets, num_buckets};
+        BucketRingForOneSearch ring_for_search{buckets, ring_size};
 
         int64_t min_orig_dist = std::numeric_limits<int64_t>::max();
         for (const auto& [oid, odist] : origin_entries) {
@@ -823,13 +754,13 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
             state[oid].pred = -1;
             state[oid].stamp = stamp;
             int64_t ob = get_start_bucket_number(odist, width);
-            buckets[ob % num_buckets].push_back(oid);
+            buckets[ob & ring_mask].push_back(oid);
             if (ob < min_orig_dist) {
                 min_orig_dist = ob;
             }
         }
 
-        int64_t current_dist = origin_entries.empty() ? 0 : min_orig_dist;
+        int64_t current_bucket_number = origin_entries.empty() ? 0 : min_orig_dist;
         size_t nodes_in_buckets = origin_entries.size();
 
         double best_dist = std::numeric_limits<double>::infinity();
@@ -851,22 +782,22 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
         batch.clear();
         size_t node_scans = 0;
         while (nodes_in_buckets > 0) {
-            int bucket_idx = static_cast<int>(current_dist % num_buckets);
+            int bucket_idx = static_cast<int>(current_bucket_number & ring_mask);
             while (buckets[bucket_idx].empty()) {
-                current_dist++;
-                bucket_idx = static_cast<int>(current_dist % num_buckets);
+                current_bucket_number++;
+                bucket_idx = static_cast<int>(current_bucket_number & ring_mask);
                 if (nodes_in_buckets == 0) break;
-                if (best_dist < static_cast<double>(current_dist) * width) break;
+                if (best_dist < static_cast<double>(current_bucket_number) * width) break;
             }
 
-            if (nodes_in_buckets == 0 || best_dist < static_cast<double>(current_dist) * width) break;
+            if (nodes_in_buckets == 0 || best_dist < static_cast<double>(current_bucket_number) * width) break;
 
             batch.swap(buckets[bucket_idx]);
             nodes_in_buckets -= batch.size();
 
             for (int current_id : batch) {
                 const double node_distance = state[current_id].dist;
-                if (static_cast<int64_t>(node_distance / width) < current_dist) {
+                if (static_cast<int64_t>(node_distance / width) < current_bucket_number) {
                     continue;
                 }
 
@@ -888,7 +819,7 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
                         }
 
                         if (possible_distance < best_dist) {
-                            buckets[static_cast<int64_t>(possible_distance / width) % num_buckets].push_back(connected_id);
+                            buckets[static_cast<int64_t>(possible_distance / width) & ring_mask].push_back(connected_id);
                             nodes_in_buckets++;
                         }
                     }
@@ -937,23 +868,18 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         std::unordered_map<int, double> orig_map(origin_entries.begin(), origin_entries.end());
         std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
 
-        const double max_weight = graph_of_the_level.resolve_max_edge_weight(fwd_g, max_edge_weight);
-        const double width = graph_of_the_level.resolve_bucket_width(fwd_g, bucket_width, max_weight);
-        int num_buckets = static_cast<int>(std::ceil(max_weight / width)) + 1;
+        const auto [largest_finite_weight, median_finite_weight] =
+            graph_of_the_level.get_largest_and_median_finite_weight(fwd_g);
+        const auto [width, ring_size, ring_mask] = get_bucket_ring_parameters(
+            largest_finite_weight, median_finite_weight, max_edge_weight, bucket_width);
 
         const size_t n = fwd_g.size();
         const auto [state, stamp] = tl_bidir_states.acquire(n);
 
         auto& forward_buckets = tl_forward_buckets;
         auto& backward_buckets = tl_backward_buckets;
-        if (static_cast<int>(forward_buckets.size()) < num_buckets) {
-            forward_buckets.resize(num_buckets);
-        }
-        if (static_cast<int>(backward_buckets.size()) < num_buckets) {
-            backward_buckets.resize(num_buckets);
-        }
-        BucketRingCleaner forward_ring_cleaner{forward_buckets, num_buckets};
-        BucketRingCleaner backward_ring_cleaner{backward_buckets, num_buckets};
+        BucketRingForOneSearch forward_ring_for_search{forward_buckets, ring_size};
+        BucketRingForOneSearch backward_ring_for_search{backward_buckets, ring_size};
 
         double best_dist = std::numeric_limits<double>::infinity();
         int meeting_node = -1;
@@ -964,7 +890,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
             state[oid].forward_pred = -1;
             state[oid].forward_stamp = stamp;
             int64_t ob = get_start_bucket_number(odist, width);
-            forward_buckets[ob % num_buckets].push_back(oid);
+            forward_buckets[ob & ring_mask].push_back(oid);
             if (ob < min_fwd) {
                 min_fwd = ob;
             }
@@ -976,7 +902,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
             state[did].backward_pred = -1;
             state[did].backward_stamp = stamp;
             int64_t db = get_start_bucket_number(ddist, width);
-            backward_buckets[db % num_buckets].push_back(did);
+            backward_buckets[db & ring_mask].push_back(did);
             if (db < min_bwd) {
                 min_bwd = db;
             }
@@ -991,8 +917,8 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
             }
         }
 
-        int64_t fwd_current_dist = origin_entries.empty() ? 0 : min_fwd;
-        int64_t bwd_current_dist = dest_entries.empty() ? 0 : min_bwd;
+        int64_t forward_bucket_number = origin_entries.empty() ? 0 : min_fwd;
+        int64_t backward_bucket_number = dest_entries.empty() ? 0 : min_bwd;
         size_t fwd_nodes_in_buckets = origin_entries.size();
         size_t bwd_nodes_in_buckets = dest_entries.size();
 
@@ -1000,35 +926,35 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         batch.clear();
         size_t node_scans = 0;
         while (fwd_nodes_in_buckets > 0 && bwd_nodes_in_buckets > 0) {
-            int fwd_bucket_idx = static_cast<int>(fwd_current_dist % num_buckets);
+            int fwd_bucket_idx = static_cast<int>(forward_bucket_number & ring_mask);
             while (forward_buckets[fwd_bucket_idx].empty()) {
-                fwd_current_dist++;
-                fwd_bucket_idx = static_cast<int>(fwd_current_dist % num_buckets);
+                forward_bucket_number++;
+                fwd_bucket_idx = static_cast<int>(forward_bucket_number & ring_mask);
                 if (fwd_nodes_in_buckets == 0) break;
-                if (static_cast<double>(fwd_current_dist + bwd_current_dist) * width >= best_dist) break;
+                if (static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) break;
             }
 
-            int bwd_bucket_idx = static_cast<int>(bwd_current_dist % num_buckets);
+            int bwd_bucket_idx = static_cast<int>(backward_bucket_number & ring_mask);
             while (backward_buckets[bwd_bucket_idx].empty()) {
-                bwd_current_dist++;
-                bwd_bucket_idx = static_cast<int>(bwd_current_dist % num_buckets);
+                backward_bucket_number++;
+                bwd_bucket_idx = static_cast<int>(backward_bucket_number & ring_mask);
                 if (bwd_nodes_in_buckets == 0) break;
-                if (static_cast<double>(fwd_current_dist + bwd_current_dist) * width >= best_dist) break;
+                if (static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) break;
             }
 
             if (fwd_nodes_in_buckets == 0 || bwd_nodes_in_buckets == 0 ||
-                static_cast<double>(fwd_current_dist + bwd_current_dist) * width >= best_dist) {
+                static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) {
                 break;
             }
 
             // The current bucket of the side with the lower cursor is relaxed as one batch;
             // nodes re-inserted into it wait for the next batch
-            if (fwd_current_dist <= bwd_current_dist) {
+            if (forward_bucket_number <= backward_bucket_number) {
                 batch.swap(forward_buckets[fwd_bucket_idx]);
                 fwd_nodes_in_buckets -= batch.size();
 
                 for (int u : batch) {
-                    if (state[u].forward_stamp == stamp && static_cast<int64_t>(state[u].forward_dist / width) < fwd_current_dist) {
+                    if (state[u].forward_stamp == stamp && static_cast<int64_t>(state[u].forward_dist / width) < forward_bucket_number) {
                         continue;
                     }
 
@@ -1047,8 +973,8 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
                                     meeting_node = v;
                                 }
                             }
-                            if (new_d + static_cast<double>(bwd_current_dist) * width < best_dist) {
-                                forward_buckets[static_cast<int64_t>(new_d / width) % num_buckets].push_back(v);
+                            if (new_d + static_cast<double>(backward_bucket_number) * width < best_dist) {
+                                forward_buckets[static_cast<int64_t>(new_d / width) & ring_mask].push_back(v);
                                 fwd_nodes_in_buckets++;
                             }
                         }
@@ -1059,7 +985,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
                 bwd_nodes_in_buckets -= batch.size();
 
                 for (int v : batch) {
-                    if (state[v].backward_stamp == stamp && static_cast<int64_t>(state[v].backward_dist / width) < bwd_current_dist) {
+                    if (state[v].backward_stamp == stamp && static_cast<int64_t>(state[v].backward_dist / width) < backward_bucket_number) {
                         continue;
                     }
 
@@ -1078,8 +1004,8 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
                                     meeting_node = u;
                                 }
                             }
-                            if (new_d + static_cast<double>(fwd_current_dist) * width < best_dist) {
-                                backward_buckets[static_cast<int64_t>(new_d / width) % num_buckets].push_back(u);
+                            if (new_d + static_cast<double>(forward_bucket_number) * width < best_dist) {
+                                backward_buckets[static_cast<int64_t>(new_d / width) & ring_mask].push_back(u);
                                 bwd_nodes_in_buckets++;
                             }
                         }

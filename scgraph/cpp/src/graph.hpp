@@ -74,8 +74,6 @@ private:
     // a bucket search computes them
     std::optional<std::pair<double, double>> finite_weights_cache_;
     std::pair<double, double> get_largest_and_median_finite_weight(const CsrGraph& g);
-    double resolve_max_edge_weight(const CsrGraph& g, std::optional<double> max_edge_weight);
-    double resolve_bucket_width(const CsrGraph& g, std::optional<double> bucket_width, double max_weight);
 
     // This method answers a query with the search `query_fn`. On a reduced graph, it gives the
     // search the kept nodes around a reduced origin or destination, and it expands the path.
