@@ -1610,7 +1610,7 @@ std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
     ensure_reduction();
     const CHSettings settings = *ch_settings_;
     try {
-        ch_graph_ = create_ch_graph(settings.heuristic.call, settings.settled_limit);
+        ch_graph_ = create_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
     } catch (...) {
         auto old_settings = std::move(ch_settings_);
         ch_settings_.reset();
@@ -1624,7 +1624,7 @@ std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
     ensure_reduction();
     const TNRSettings settings = *tnr_settings_;
     try {
-        tnr_graph_ = create_tnr_graph(settings.num_transit_nodes, settings.heuristic.call, settings.settled_limit);
+        tnr_graph_ = create_tnr_graph(settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
     } catch (...) {
         auto old_settings = std::move(tnr_settings_);
         tnr_settings_.reset();
@@ -1648,13 +1648,13 @@ void Graph::prepare(bool prepare_reduction, bool prepare_hierarchy) {
     }
 }
 
-std::shared_ptr<CHGraph> Graph::create_contraction_hierarchy(HeuristicCallback heuristic,
+std::shared_ptr<CHGraph> Graph::create_contraction_hierarchy(HeuristicCallback heuristic_fn,
                                                              int settled_limit,
                                                              bool lazy) {
     if (settled_limit < 0) {
         throw std::invalid_argument("settled_limit must be 0 or more.");
     }
-    CHSettings new_settings{std::move(heuristic), settled_limit};
+    CHSettings new_settings{std::move(heuristic_fn), settled_limit};
     if (!ch_settings_ || !ch_settings_->matches(new_settings)) {
         ch_settings_ = std::move(new_settings);
         ch_graph_ = nullptr;
@@ -1700,7 +1700,7 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
 }
 
 std::shared_ptr<TNRGraph> Graph::create_tnr_hierarchy(int num_transit_nodes,
-                                                      HeuristicCallback heuristic,
+                                                      HeuristicCallback heuristic_fn,
                                                       int settled_limit,
                                                       bool lazy) {
     if (num_transit_nodes < 0) {
@@ -1709,7 +1709,7 @@ std::shared_ptr<TNRGraph> Graph::create_tnr_hierarchy(int num_transit_nodes,
     if (settled_limit < 0) {
         throw std::invalid_argument("settled_limit must be 0 or more.");
     }
-    TNRSettings new_settings{num_transit_nodes, settled_limit, std::move(heuristic)};
+    TNRSettings new_settings{num_transit_nodes, settled_limit, std::move(heuristic_fn)};
     if (!tnr_settings_ || !tnr_settings_->matches(new_settings)) {
         tnr_settings_ = std::move(new_settings);
         tnr_graph_ = nullptr;

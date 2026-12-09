@@ -308,9 +308,9 @@ std::vector<int> GraphReducer::expand_path(const std::vector<int>& path, const G
         int u = path[i];
         int v = path[i + 1];
         new_path.push_back(u);
-        std::vector<int> hidden = hidden_nodes(u, v, false, reduction);
+        std::vector<int> hidden = find_hidden_nodes(u, v, false, reduction);
         if (hidden.empty()) {
-            hidden = hidden_nodes(v, u, true, reduction);
+            hidden = find_hidden_nodes(v, u, true, reduction);
         }
         new_path.insert(new_path.end(), hidden.begin(), hidden.end());
     }
@@ -329,8 +329,8 @@ std::vector<int> GraphReducer::hidden_nodes_of_edge(int32_t edge_id, bool invers
     return path;
 }
 
-std::vector<int> GraphReducer::hidden_nodes(int node_id, int kept_node_id, bool inverse,
-                                            const GraphReduction& reduction) const {
+std::vector<int> GraphReducer::find_hidden_nodes(int node_id, int kept_node_id, bool inverse,
+                                                 const GraphReduction& reduction) const {
     const ReducedGraphArrays& reduced_graph_arrays = inverse ? reduction.reduced_inverse_graph : reduction.reduced_graph;
     // A reduction holds one weight for each edge in each of its metrics. The graph reads its
     // reduction with the weights of its metric reduction_metric_id_. The second reduction has one

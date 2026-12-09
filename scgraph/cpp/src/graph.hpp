@@ -42,23 +42,23 @@ struct HeuristicCallback {
 };
 
 struct CHSettings {
-    HeuristicCallback heuristic;
+    HeuristicCallback heuristic_fn;
     int settled_limit = 50;
 
     bool matches(const CHSettings& other) const {
-        return settled_limit == other.settled_limit && heuristic.matches(other.heuristic);
+        return settled_limit == other.settled_limit && heuristic_fn.matches(other.heuristic_fn);
     }
 };
 
 struct TNRSettings {
     int num_transit_nodes = 100;
     int settled_limit = 50;
-    HeuristicCallback heuristic;
+    HeuristicCallback heuristic_fn;
 
     bool matches(const TNRSettings& other) const {
         return num_transit_nodes == other.num_transit_nodes &&
                settled_limit == other.settled_limit &&
-               heuristic.matches(other.heuristic);
+               heuristic_fn.matches(other.heuristic_fn);
     }
 };
 
@@ -157,24 +157,24 @@ public:
     void prepare(bool prepare_reduction = true, bool prepare_hierarchy = true);
 
     // Contraction Hierarchies
-    std::shared_ptr<CHGraph> create_contraction_hierarchy(HeuristicCallback heuristic = {},
+    std::shared_ptr<CHGraph> create_contraction_hierarchy(HeuristicCallback heuristic_fn = {},
                                                           int settled_limit = 50,
                                                           bool lazy = false);
     void remove_contraction_hierarchy();
     std::shared_ptr<CHGraph> get_ch_graph() const { return ch_graph_; }
     bool has_ch_settings() const { return ch_settings_.has_value(); }
-    void* get_ch_heuristic_handle() const { return ch_settings_ ? ch_settings_->heuristic.handle : nullptr; }
+    void* get_ch_heuristic_handle() const { return ch_settings_ ? ch_settings_->heuristic_fn.handle : nullptr; }
     GraphResult contraction_hierarchy(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
 
     // Transit Node Routing
     std::shared_ptr<TNRGraph> create_tnr_hierarchy(int num_transit_nodes = 100,
-                                                   HeuristicCallback heuristic = {},
+                                                   HeuristicCallback heuristic_fn = {},
                                                    int settled_limit = 50,
                                                    bool lazy = false);
     void remove_tnr_hierarchy();
     std::shared_ptr<TNRGraph> get_tnr_graph() const { return tnr_graph_; }
     bool has_tnr_settings() const { return tnr_settings_.has_value(); }
-    void* get_tnr_heuristic_handle() const { return tnr_settings_ ? tnr_settings_->heuristic.handle : nullptr; }
+    void* get_tnr_heuristic_handle() const { return tnr_settings_ ? tnr_settings_->heuristic_fn.handle : nullptr; }
     void set_tnr_graph(std::shared_ptr<TNRGraph> tnr_graph);
     GraphResult tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
 };

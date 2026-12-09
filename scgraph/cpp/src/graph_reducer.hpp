@@ -74,7 +74,7 @@ protected:
     // search in a chain (searches_in_chain.hpp). Two calls run such a search:
     // - find_routes_to_the_boundary gives the routes to the boundary of a reduced origin or
     //   destination;
-    // - hidden_nodes gives the hidden nodes of an edge, with find_hidden_nodes_between.
+    // - find_hidden_nodes gives the hidden nodes of an edge, with find_hidden_nodes_between.
     // Two readers use the routes to the boundary of all the reduced nodes. They are the
     // connections of the reduced graphs (reduced_graph_connections), and the hierarchies. These
     // readers call get_or_build_reduction_with_routes_to_the_boundary. At its first call, the
@@ -89,7 +89,7 @@ protected:
     // Nodes 2 and 3 are reduced, and the reduction has no routes to the boundary. The reduction
     // holds the edge 0->1 of weight 7, whose nearest hidden node is 2. The search from node 2
     // to node 1 inside the chain returns the nodes between its two ends, here node 3.
-    // hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
+    // find_hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
     mutable std::shared_ptr<GraphReduction> reduction_with_routes_to_the_boundary_;
 
     // change_count_ grows at each call of drop_reduction(). Every edit, reset_cache(),
@@ -125,6 +125,14 @@ protected:
 
     // Drops built reduction data without clearing inverse_graph or cached shortest path trees.
     void drop_reduction();
+
+    // This method returns the hidden nodes of the edge from `node_id` to the kept node
+    // `kept_node_id`. It returns no node when the reduction has no such edge. When `inverse` is
+    // true, the edge is an edge of reduced_inverse_graph, and it stands for a route from the kept
+    // node to `node_id`. When several edges join the two nodes, the method uses the edge with the
+    // smallest weight. `reduction` is the argument of expand_path. On a reduction without routes
+    // to the boundary, a search inside a chain gives the hidden nodes.
+    std::vector<int> find_hidden_nodes(int node_id, int kept_node_id, bool inverse, const GraphReduction& reduction) const;
 
 public:
     virtual ~GraphReducer() = default;
@@ -173,13 +181,6 @@ public:
     // The hidden nodes of an edge of reduced_graph (of reduced_inverse_graph if `inverse`), in
     // the order of the route. The reduction must store routes to the boundary.
     std::vector<int> hidden_nodes_of_edge(int32_t edge_id, bool inverse) const;
-    // This method returns the hidden nodes of the edge from `node_id` to the kept node
-    // `kept_node_id`. It returns no node when the reduction has no such edge. When `inverse` is
-    // true, the edge is an edge of reduced_inverse_graph, and it stands for a route from the kept
-    // node to `node_id`. When several edges join the two nodes, the method uses the edge with the
-    // smallest weight. `reduction` is the argument of expand_path. On a reduction without routes
-    // to the boundary, a search inside a chain gives the hidden nodes.
-    std::vector<int> hidden_nodes(int node_id, int kept_node_id, bool inverse, const GraphReduction& reduction) const;
 
     // Getters for python bindings
     bool get_has_reduced_graph() const { return reduction_ != nullptr; }

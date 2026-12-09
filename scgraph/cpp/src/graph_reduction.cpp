@@ -79,11 +79,11 @@ namespace {
 // A record is one edge, as a search finds it. It holds the node of its row, its nearest hidden
 // node or -1, and its weight in each metric. The kept node of the edge is the kept node where
 // the search starts. So the kept node is stored once for each search, with the first record of
-// the search. With several metrics, a record also holds `next_expanded_edge_row_position`.
-// This position says which edge of the row of the nearest hidden node is expanded next. The
-// first edge of a row has the position 0. The edge id is known only when every row has its size.
-// A record is some words of 8 bytes: one word for the two node ids, one word for the position
-// with several metrics, then one word for each weight. A chunk is an array of a fixed count of
+// the search. With several metrics, a record also holds `next_expanded_edge_in_row_id`.
+// This id says which edge of the row of the nearest hidden node is expanded next. The
+// first edge of a row has the id 0. The edge id is known only when every row has its size.
+// A record is some words of 8 bytes: one word for the two node ids, one word for the edge id
+// in its row with several metrics, then one word for each weight. A chunk is an array of a fixed count of
 // records. The records are stored in chunks, so a record never moves when the records grow, and
 // the second round of searches writes in the chunks of the first round.
 // The size of a chunk depends on what the allocator of the system does with a freed array. It
@@ -103,7 +103,7 @@ class ReducedGraphRecords {
         double weight;
     };
     const size_t metric_count_;
-    // The count of words before the weights of a record: 2 with the position, else 1
+    // The count of words before the weights of a record: 2 with next_expanded_edge_in_row_id, else 1
     const size_t id_word_count_;
     const size_t record_word_count_;
     // A chunk holds 2^chunk_shift_ records. The words of a chunk are not set when it is
@@ -135,10 +135,10 @@ public:
     // The count of records of each row
     std::vector<int32_t>& node_edge_counts;
 
-    ReducedGraphRecords(size_t metric_count, bool with_next_expanded_edge_row_positions, size_t expected_record_count,
+    ReducedGraphRecords(size_t metric_count, bool with_next_expanded_edge_in_row_ids, size_t expected_record_count,
                         std::vector<int32_t>& node_edge_counts)
         : metric_count_(metric_count),
-          id_word_count_(with_next_expanded_edge_row_positions ? 2 : 1),
+          id_word_count_(with_next_expanded_edge_in_row_ids ? 2 : 1),
           record_word_count_(id_word_count_ + metric_count),
           node_edge_counts(node_edge_counts) {
         const size_t record_byte_count = record_word_count_ * sizeof(Word);
@@ -163,7 +163,7 @@ public:
     }
 
     // Adds a record. The caller counts the records of each row.
-    SCGRAPH_INLINE void add(int32_t row_node_id, int32_t hidden_node_id, int32_t next_expanded_edge_row_position,
+    SCGRAPH_INLINE void add(int32_t row_node_id, int32_t hidden_node_id, int32_t next_expanded_edge_in_row_id,
                             const double* weights) {
         if (free_record_count_ == 0) {
             start_chunk();
@@ -174,7 +174,7 @@ public:
         ++record_count_;
         words[0].ids = {row_node_id, hidden_node_id};
         if (id_word_count_ == 2) {
-            words[1].ids = {next_expanded_edge_row_position, 0};
+            words[1].ids = {next_expanded_edge_in_row_id, 0};
         }
         for (size_t metric_id = 0; metric_id < metric_count_; ++metric_id) {
             words[id_word_count_ + metric_id].weight = weights[metric_id];
@@ -197,7 +197,7 @@ public:
     }
     int32_t row_node_id(size_t record_id) const { return record(record_id)[0].ids.first; }
     int32_t hidden_node_id(size_t record_id) const { return record(record_id)[0].ids.second; }
-    int32_t next_expanded_edge_row_position(size_t record_id) const { return record(record_id)[1].ids.first; }
+    int32_t next_expanded_edge_in_row_id(size_t record_id) const { return record(record_id)[1].ids.first; }
     double weight(size_t record_id, size_t metric_id) const {
         return record(record_id)[id_word_count_ + metric_id].weight;
     }
@@ -352,8 +352,8 @@ class SearchWithLabels {
 
     // The labels of the current search, by label id: the node, the label before it on the
     // route (-1 for the label of the kept node), its weights (one for each metric), and the
-    // position of its edge in the row of its node once it is permanent.
-    std::vector<int32_t> label_node_ids_, label_predecessor_ids_, label_row_positions_;
+    // id of its edge in the row of its node once it is permanent.
+    std::vector<int32_t> label_node_ids_, label_predecessor_ids_, label_edge_in_row_ids_;
     std::vector<double> label_weights_;
     // The permanent labels of a node form a list: node_last_label_ids_[node_id] is the last
     // one, when last_search_ids_[node_id] is the id of the current search, and
@@ -408,7 +408,7 @@ class SearchWithLabels {
         const int32_t label_id = static_cast<int32_t>(label_node_ids_.size());
         label_node_ids_.push_back(node_id);
         label_predecessor_ids_.push_back(predecessor_id);
-        label_row_positions_.push_back(-1);
+        label_edge_in_row_ids_.push_back(-1);
         label_previous_label_ids_.push_back(-1);
         label_weights_.insert(label_weights_.end(), weights, weights + metric_count_);
         queue_.push_back({weights[0], node_id, label_id});
@@ -437,7 +437,7 @@ public:
         }
         label_node_ids_.clear();
         label_predecessor_ids_.clear();
-        label_row_positions_.clear();
+        label_edge_in_row_ids_.clear();
         label_previous_label_ids_.clear();
         label_weights_.clear();
         std::fill(next_weights_.begin(), next_weights_.end(), 0.0);
@@ -464,9 +464,9 @@ public:
                 const int32_t predecessor_id = label_predecessor_ids_[label_id];
                 const bool has_hidden_node = predecessor_id != 0;
                 if (records_ != nullptr) {
-                    label_row_positions_[label_id] = records_->node_edge_counts[node_id]++;
+                    label_edge_in_row_ids_[label_id] = records_->node_edge_counts[node_id]++;
                     records_->add(node_id, has_hidden_node ? label_node_ids_[predecessor_id] : -1,
-                                  has_hidden_node ? label_row_positions_[predecessor_id] : -1,
+                                  has_hidden_node ? label_edge_in_row_ids_[predecessor_id] : -1,
                                   &label_weights_[label_id * metric_count_]);
                 } else if (!node_is_reduced_[node_id] && has_hidden_node) {
                     // A label without a hidden node is an edge of the graph between two kept
@@ -562,7 +562,7 @@ void sort_records_by_row(const ReducedGraphRecords& records, size_t metric_count
                 edge_next_expanded_edge_ids[edge_id] =
                     hidden_node_id == -1 ? -1
                                          : node_first_edge_ids[hidden_node_id] +
-                                               records.next_expanded_edge_row_position(record_id);
+                                               records.next_expanded_edge_in_row_id(record_id);
             }
             for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
                 weights_of_metrics[metric_id][edge_id] = records.weight(record_id, metric_id);
@@ -727,33 +727,33 @@ void write_edges_between_kept_nodes(
         return !node_is_reduced[destination_node_id] && destination_node_id != node_id &&
                (metric_count > 1 || weights[edge_id] != std::numeric_limits<double>::infinity());
     };
-    // first_index[v] is the index in edges_between_kept_nodes of the first edge of node v.
-    // first_index[v + 1] ends them.
-    std::vector<int32_t> first_index(node_count + 1, 0);
+    // node_first_edge_ids[v] is the id in edges_between_kept_nodes of the first edge of node v.
+    // node_first_edge_ids[v + 1] ends them.
+    std::vector<int32_t> node_first_edge_ids(node_count + 1, 0);
     for (const std::vector<ContractedEdge>& contracted_edges : contracted_edges_of_each_thread) {
         for (const ContractedEdge& edge : contracted_edges) {
-            ++first_index[edge.origin_node_id + 1];
+            ++node_first_edge_ids[edge.origin_node_id + 1];
         }
     }
     for (int32_t node_id = 0; node_id < node_count; ++node_id) {
         if (!node_is_reduced[node_id]) {
             for (int32_t edge_id = edges.node_first_edge_ids[node_id]; edge_id < edges.node_first_edge_ids[node_id + 1];
                  ++edge_id) {
-                first_index[node_id + 1] += should_copy_edge(node_id, edge_id);
+                node_first_edge_ids[node_id + 1] += should_copy_edge(node_id, edge_id);
             }
         }
-        first_index[node_id + 1] += first_index[node_id];
+        node_first_edge_ids[node_id + 1] += node_first_edge_ids[node_id];
     }
-    std::vector<EdgeBetweenKeptNodes> edges_between_kept_nodes(first_index[node_count]);
-    std::vector<double> weights_of_edges_between_kept_nodes(metric_count > 1 ? first_index[node_count] * metric_count
+    std::vector<EdgeBetweenKeptNodes> edges_between_kept_nodes(node_first_edge_ids[node_count]);
+    std::vector<double> weights_of_edges_between_kept_nodes(metric_count > 1 ? node_first_edge_ids[node_count] * metric_count
                                                                              : 0);
-    // next_index[v] is the index in edges_between_kept_nodes where the next edge of node v goes.
-    std::vector<int32_t> next_index(first_index.begin(), first_index.end() - 1);
+    // node_next_edge_ids[v] is the id in edges_between_kept_nodes where the next edge of node v goes.
+    std::vector<int32_t> node_next_edge_ids(node_first_edge_ids.begin(), node_first_edge_ids.end() - 1);
     // add_edge adds an edge from the kept node `node_id`. get_weight(m) returns its weight in
     // the metric m.
     const auto add_edge = [&](int32_t node_id, int32_t destination_node_id, int32_t first_hidden_node_id,
                               int32_t last_hidden_node_id, const auto& get_weight) {
-        const int32_t weights_id = next_index[node_id]++;
+        const int32_t weights_id = node_next_edge_ids[node_id]++;
         edges_between_kept_nodes[weights_id] = {destination_node_id, first_hidden_node_id, last_hidden_node_id,
                                                 weights_id, get_weight(0)};
         for (size_t metric_id = 0; metric_count > 1 && metric_id < metric_count; ++metric_id) {
@@ -795,8 +795,8 @@ void write_edges_between_kept_nodes(
     // second one.
     std::vector<int32_t> edge_last_hidden_node_ids;
     for (int32_t node_id = 0; node_id < node_count; ++node_id) {
-        EdgeBetweenKeptNodes* const row_begin = edges_between_kept_nodes.data() + first_index[node_id];
-        EdgeBetweenKeptNodes* const row_end = edges_between_kept_nodes.data() + first_index[node_id + 1];
+        EdgeBetweenKeptNodes* const row_begin = edges_between_kept_nodes.data() + node_first_edge_ids[node_id];
+        EdgeBetweenKeptNodes* const row_end = edges_between_kept_nodes.data() + node_first_edge_ids[node_id + 1];
         // The sort orders a row by the kept node, then by the weights, metric after metric, then
         // by the first hidden node. An edge of the graph has the first hidden node -1.
         std::sort(row_begin, row_end, [&](const EdgeBetweenKeptNodes& a, const EdgeBetweenKeptNodes& b) {
@@ -1057,10 +1057,10 @@ void remove_marked_edges(OwnedReducedGraph& reduced_graph, const std::vector<uin
 // remove_beaten_edges_from_reduction removes the beaten edges from the two reduced graphs of a
 // reduction of one metric. The header graph_reduction.hpp explains the step, in BEATEN EDGES.
 // The numbers of the comments are the steps of its part "How a run goes".
-// `limit` is the setting max_edge_count_of_node_to_remove_beaten_edges of the level, with no
+// `max_edge_count_of_node_to_remove_beaten_edges` is the setting of the level, with no
 // limit for std::nullopt.
 void remove_beaten_edges_from_reduction(std::span<const uint8_t> node_is_reduced, OwnedArrays& arrays,
-                                        std::optional<int32_t> limit) {
+                                        std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges) {
     OwnedReducedGraph& graph = arrays.reduced_graph;
     OwnedReducedGraph& inverse_graph = arrays.reduced_inverse_graph;
     const std::vector<int32_t>& node_first_edge_ids = graph.node_first_edge_ids;
@@ -1085,7 +1085,8 @@ void remove_beaten_edges_from_reduction(std::span<const uint8_t> node_is_reduced
         // 2. Compare each route of two edges from u with the edge from u to its end.
         for (int32_t first_edge_id = row_begin; first_edge_id < row_end; ++first_edge_id) {
             const int32_t k = edge_destination_node_ids[first_edge_id];
-            if (limit && node_first_edge_ids[k + 1] - node_first_edge_ids[k] > *limit) {
+            if (max_edge_count_of_node_to_remove_beaten_edges &&
+                node_first_edge_ids[k + 1] - node_first_edge_ids[k] > *max_edge_count_of_node_to_remove_beaten_edges) {
                 continue;
             }
             for (int32_t second_edge_id = node_first_edge_ids[k]; second_edge_id < node_first_edge_ids[k + 1];
