@@ -53,7 +53,7 @@ _PRISM_GRAPH = [
     {0: 5.0, 5: 5.0},
 ]
 _PRISM_ORIGIN = {"latitude": 0.0, "longitude": 0.0}
-_PRISM_DEST = {"latitude": 0.1, "longitude": 0.2}
+_PRISM_DESTINATION = {"latitude": 0.1, "longitude": 0.2}
 
 # Small road + rail network:
 # 0 --primary(20 km)-- 1 --primary(20 km)-- 2
@@ -77,7 +77,7 @@ _GEO_EDGE_CLASSES = [
     {1: "primary", 2: "primary"},
 ]
 _GEO_ORIGIN = {"latitude": 0.0, "longitude": 0.0}
-_GEO_DEST = {"latitude": 0.0, "longitude": 0.4}
+_GEO_DESTINATION = {"latitude": 0.0, "longitude": 0.4}
 
 # Hierarchy API specs shared across CH and TNR tests.
 _HIERARCHIES = [
@@ -108,7 +108,7 @@ def _copy_graph(rows):
     return [dict(row) for row in rows]
 
 
-def _make_geograph():
+def _build_geograph():
     return GeoGraph(
         graph=_copy_graph(_GEO_GRAPH),
         nodes=[list(point) for point in _GEO_NODES],
@@ -117,7 +117,7 @@ def _make_geograph():
     )
 
 
-def _make_prism_geograph():
+def _build_prism_geograph():
     return GeoGraph(
         graph=_copy_graph(_PRISM_GRAPH),
         nodes=[list(point) for point in _PRISM_NODES],
@@ -646,7 +646,7 @@ def test_registered_graph_algorithm_triggers_lazy_reduction_on_active_graph():
 
 
 def test_geograph_create_and_remove_reduction():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_reduction(lazy=True)
     assert geograph.graph_object.reduced_graph is None
 
@@ -659,7 +659,7 @@ def test_geograph_create_and_remove_reduction():
 
 
 def test_geograph_deprecated_reduce_warns_and_delegates():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     with pytest.warns(DeprecationWarning, match="create_reduction"):
         geograph.reduce()
     assert geograph.graph_object.reduced_graph is not None
@@ -670,7 +670,7 @@ def test_geograph_deprecated_reduce_warns_and_delegates():
 
 
 def test_geograph_create_metric_lazy_defers_computation():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     calls = []
 
     def weight_fn(edge):
@@ -713,14 +713,14 @@ def test_geograph_create_metric_lazy_defers_computation():
 def test_geograph_create_metric_lazy_refuses_invalid_arguments(
     kwargs, error_type, pattern
 ):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     with pytest.raises(error_type, match=pattern):
         geograph.create_metric("invalid", lazy=True, **kwargs)
     assert geograph.metrics == ["length"]
 
 
 def test_geograph_created_metrics_recompute_in_dependency_order_after_edits():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric(
         "hours",
         weight_per_km={"road": 1 / 50.0, "rail": 1 / 100.0, None: 1 / 25.0},
@@ -744,7 +744,7 @@ def test_geograph_created_metrics_recompute_in_dependency_order_after_edits():
     geograph.add_edge(0, 2, 10.0, symmetric=True, edge_class="primary")
 
     route = geograph.get_shortest_path(
-        _GEO_ORIGIN, _GEO_DEST, metric="second_fn", output_path=True
+        _GEO_ORIGIN, _GEO_DESTINATION, metric="second_fn", output_path=True
     )
     assert route["path"] == [0, 2]
     assert route["metric_totals"]["hours"] == pytest.approx(0.2)
@@ -754,7 +754,7 @@ def test_geograph_created_metrics_recompute_in_dependency_order_after_edits():
 
 
 def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("cost", weight_per_km=2.0)
 
     node_id = geograph.add_coord_node(
@@ -772,7 +772,7 @@ def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node
 
     geograph.remove_node()
     route_after_remove = geograph.get_shortest_path(
-        _GEO_ORIGIN, _GEO_DEST, metric="cost"
+        _GEO_ORIGIN, _GEO_DESTINATION, metric="cost"
     )
     assert route_after_remove["metric_totals"]["cost"] == pytest.approx(
         route_after_remove["length"] * 2.0
@@ -790,7 +790,7 @@ def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node
 def test_geograph_recomputing_metric_after_deleting_edge_weight_raises(
     edge_key, apply_edit
 ):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric(
         "tolled", weight_per_km=1.0, edge_weights={edge_key: 50.0}
     )
@@ -800,8 +800,8 @@ def test_geograph_recomputing_metric_after_deleting_edge_weight_raises(
         geograph.prepare(["metrics"])
 
 
-def test_geograph_noop_edits_do_not_invalidate_caches_or_hierarchies(caplog):
-    geograph = _make_geograph()
+def test_geograph_no_op_edits_keep_caches_and_hierarchies(caplog):
+    geograph = _build_geograph()
     metric_calls = []
     ch_counter = _CountingHeuristic()
     geograph.create_metric(
@@ -831,7 +831,7 @@ def test_geograph_noop_edits_do_not_invalidate_caches_or_hierarchies(caplog):
 def test_geograph_edit_removes_raw_metric_and_dependent_sum_and_fn_only(
     tmp_path,
 ):
-    source = _make_geograph()
+    source = _build_geograph()
     source.create_metric("saved_metric", weight_per_km=2.0)
     file_path = tmp_path / "mixed.scgraph"
     source.save_as_scgraph(file_path)
@@ -855,7 +855,7 @@ def test_geograph_edit_removes_raw_metric_and_dependent_sum_and_fn_only(
         loaded.add_edge(0, 3, 15.0, symmetric=True, edge_class="primary")
 
     assert loaded.metrics == ["length", "independent_fn"]
-    route = loaded.get_shortest_path(_GEO_ORIGIN, _GEO_DEST)
+    route = loaded.get_shortest_path(_GEO_ORIGIN, _GEO_DESTINATION)
     assert route["metric_totals"]["independent_fn"] == pytest.approx(
         route["length"] * 5.0
     )
@@ -865,7 +865,7 @@ def test_geograph_edit_removes_elevation_metrics_and_dependent_fuel_fn(
     tmp_path,
 ):
     write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_elevation_metrics(cache_dir=tmp_path)
     geograph.create_metric(
         "litres",
@@ -882,12 +882,12 @@ def test_geograph_edit_removes_elevation_metrics_and_dependent_fuel_fn(
         geograph.add_edge(0, 3, 15.0, symmetric=True, edge_class="primary")
 
     assert geograph.metrics == ["length"]
-    assert geograph.get_shortest_path(_GEO_ORIGIN, _GEO_DEST)["length"] > 0
+    assert geograph.get_shortest_path(_GEO_ORIGIN, _GEO_DESTINATION)["length"] > 0
 
 
 @pytest.mark.parametrize("lazy", [False, True])
 def test_replacing_metric_with_self_referencing_sum_detaches_cleanly(lazy):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_reduction()
     geograph.create_metric("a", weight_per_km=1.0)
 
@@ -906,7 +906,7 @@ def test_replacing_metric_with_self_referencing_sum_detaches_cleanly(lazy):
 
 
 def test_replacing_metric_detaches_dependent_sum_and_fn_across_reset_cache():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("hours", weight_per_km=1.0)
     geograph.create_metric("cost", weighted_sum_of={"hours": 3.0}, lazy=True)
     geograph.create_metric(
@@ -934,7 +934,7 @@ def test_replacing_metric_detaches_dependent_sum_and_fn_across_reset_cache():
 
 
 def test_removing_metric_detaches_dependent_fn_across_reset_cache():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("hours", weight_per_km=1.0)
     geograph.create_metric(
         "fuel",
@@ -950,7 +950,7 @@ def test_removing_metric_detaches_dependent_fn_across_reset_cache():
 
 
 def test_mutual_edge_weight_fn_replacement_has_no_cycle_after_reset_cache():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric(
         "a", edge_weight_fn=lambda e: e["length"], off_graph_weight_per_km=1.0
     )
@@ -973,13 +973,13 @@ def test_mutual_edge_weight_fn_replacement_has_no_cycle_after_reset_cache():
 
 
 def test_remove_metric_refuses_length():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     with pytest.raises(ValueError, match="length"):
         geograph.remove_metric("length")
 
 
 def test_remove_metric_clears_metric_hierarchies():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     counter = _CountingHeuristic()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.create_contraction_hierarchy(
@@ -994,10 +994,10 @@ def test_remove_metric_clears_metric_hierarchies():
 
 
 def test_geograph_merge_keeps_created_metrics_and_implicit_length_hierarchy():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
-        _GEO_ORIGIN, _GEO_DEST, algorithm_fn="contraction_hierarchy"
+        _GEO_ORIGIN, _GEO_DESTINATION, algorithm_fn="contraction_hierarchy"
     )
     other = GeoGraph(graph=[{1: 5.0}, {0: 5.0}], nodes=[[0.0, 0.5], [0.0, 0.6]])
 
@@ -1017,7 +1017,7 @@ def test_geograph_merge_keeps_created_metrics_and_implicit_length_hierarchy():
 @pytest.mark.parametrize("hierarchy", _HIERARCHIES)
 def test_geograph_per_metric_hierarchy_lazy_build_and_query_reuse(hierarchy):
     counter = _CountingHeuristic()
-    geograph = _make_prism_geograph()
+    geograph = _build_prism_geograph()
     geograph.create_reduction(reduction_rule="pass_through", lazy=True)
     geograph.create_metric("hours", weight_per_km=1 / 50.0)
 
@@ -1037,11 +1037,11 @@ def test_geograph_per_metric_hierarchy_lazy_build_and_query_reuse(hierarchy):
     assert after_prepare > 0
     assert geograph.get_shortest_path(
         _PRISM_ORIGIN,
-        _PRISM_DEST,
+        _PRISM_DESTINATION,
         metric="hours",
         algorithm_fn=hierarchy["search"],
     ) == geograph.get_shortest_path(
-        _PRISM_ORIGIN, _PRISM_DEST, metric="hours", algorithm_fn="dijkstra"
+        _PRISM_ORIGIN, _PRISM_DESTINATION, metric="hours", algorithm_fn="dijkstra"
     )
     assert len(counter.calls) == after_prepare
 
@@ -1051,7 +1051,7 @@ def test_geograph_per_metric_hierarchy_survives_reduction_rebuild_and_edits(
     hierarchy,
 ):
     counter = _CountingHeuristic()
-    geograph = _make_prism_geograph()
+    geograph = _build_prism_geograph()
     geograph.create_reduction(reduction_rule="pass_through", lazy=True)
     geograph.create_metric("hours", weight_per_km=1 / 50.0)
     getattr(geograph, hierarchy["create"])(
@@ -1068,11 +1068,11 @@ def test_geograph_per_metric_hierarchy_survives_reduction_rebuild_and_edits(
     geograph.add_edge(0, 5, 2.0, symmetric=True)
     assert geograph.get_shortest_path(
         _PRISM_ORIGIN,
-        _PRISM_DEST,
+        _PRISM_DESTINATION,
         metric="hours",
         algorithm_fn=hierarchy["search"],
     ) == geograph.get_shortest_path(
-        _PRISM_ORIGIN, _PRISM_DEST, metric="hours", algorithm_fn="dijkstra"
+        _PRISM_ORIGIN, _PRISM_DESTINATION, metric="hours", algorithm_fn="dijkstra"
     )
     assert len(counter.calls) > after_reduction
 
@@ -1082,7 +1082,7 @@ def test_geograph_per_metric_hierarchy_survives_reset_cache_until_removed(
     hierarchy,
 ):
     counter = _CountingHeuristic()
-    geograph = _make_prism_geograph()
+    geograph = _build_prism_geograph()
     geograph.create_metric("hours", weight_per_km=1 / 50.0)
     getattr(geograph, hierarchy["create"])(
         metric="hours", heuristic_fn=counter.score, **hierarchy["base"]
@@ -1111,7 +1111,7 @@ def test_geograph_per_metric_hierarchy_survives_reset_cache_until_removed(
 def test_geograph_hierarchy_refuses_invalid_options_before_metric_graph_exists(
     method, kwargs, error_type
 ):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("cost", weight_per_km=2.0, lazy=True)
     with pytest.raises(error_type):
         getattr(geograph, method)(metric="cost", lazy=True, **kwargs)
@@ -1119,7 +1119,7 @@ def test_geograph_hierarchy_refuses_invalid_options_before_metric_graph_exists(
 
 def test_geograph_failed_lazy_ch_forgets_ch_without_dropping_sibling_tnr():
     tnr_counter = _CountingHeuristic()
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("m", weight_per_km=1.0)
     geograph.create_contraction_hierarchy(
         metric="m", heuristic_fn=lambda _ch, _n: 1 / 0, lazy=True
@@ -1142,7 +1142,7 @@ def test_geograph_failed_lazy_ch_forgets_ch_without_dropping_sibling_tnr():
     assert geograph.get_graph_object("m")._ch_graph is None
 
 
-def test_geograph_failed_eager_ch_on_negative_cycle_does_not_leak_settings():
+def test_geograph_failed_immediate_ch_on_negative_cycle_forgets_settings():
     counter = _CountingHeuristic()
     geograph = GeoGraph(
         graph=[{1: 1.0}, {0: 1.0}], nodes=[[0.0, 0.0], [0.0, 0.1]]
@@ -1168,7 +1168,7 @@ def test_geograph_failed_eager_ch_on_negative_cycle_does_not_leak_settings():
 def test_geograph_prepare_builds_only_requested_targets(caplog):
     metric_calls = []
     ch_counter = _CountingHeuristic()
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_reduction(lazy=True)
     geograph.create_metric(
         "cost",
@@ -1200,7 +1200,7 @@ def test_geograph_prepare_builds_only_requested_targets(caplog):
 def test_geograph_prepare_hierarchy_prepares_metrics_and_reduction_first():
     metric_calls = []
     ch_counter = _CountingHeuristic()
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_reduction(lazy=True)
     geograph.create_metric(
         "cost",
@@ -1228,7 +1228,7 @@ def test_geograph_prepare_hierarchy_prepares_metrics_and_reduction_first():
     ],
 )
 def test_geograph_prepare_refuses_invalid_targets(bad_targets, error_type):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     with pytest.raises(error_type):
         geograph.prepare(bad_targets)
 
@@ -1262,7 +1262,7 @@ def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
     tmp_path, monkeypatch, caplog
 ):
     loaded, metric_calls, ch_counter = _build_loaded_geograph_with_elevations(
-        tmp_path, monkeypatch, _make_geograph(), "full.scgraph"
+        tmp_path, monkeypatch, _build_geograph(), "full.scgraph"
     )
     loaded.prepare()
     calls_before = (len(metric_calls), len(ch_counter.calls))
@@ -1284,7 +1284,7 @@ def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
     ] == pytest.approx(loaded.get_path_edges([0, 1])[0]["length"] * 3.0)
 
 
-def _make_fully_cached_geograph():
+def _build_fully_cached_geograph():
     metric_calls = []
     length_ch_counter = _CountingHeuristic()
     cost_ch_counter = _CountingHeuristic()
@@ -1307,14 +1307,14 @@ def _make_fully_cached_geograph():
     geograph.prepare()
     geograph.get_shortest_path(
         _PRISM_ORIGIN,
-        _PRISM_DEST,
+        _PRISM_DESTINATION,
         metric="length",
         algorithm_fn="cached_shortest_path",
         node_addition_type="closest",
     )
     geograph.get_shortest_path(
         _PRISM_ORIGIN,
-        _PRISM_DEST,
+        _PRISM_DESTINATION,
         metric="cost",
         algorithm_fn="cached_shortest_path",
         node_addition_type="closest",
@@ -1387,7 +1387,7 @@ def _make_fully_cached_geograph():
     ],
 )
 def test_geograph_reset_cache_targets(caplog, targets, expected_cleared):
-    geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
+    geograph, metric_calls, length_ch, cost_ch = _build_fully_cached_geograph()
     counts_before = (
         len(metric_calls),
         len(length_ch.calls),
@@ -1435,7 +1435,7 @@ def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data
     loaded.prepare()
     loaded.get_shortest_path(
         _PRISM_ORIGIN,
-        _PRISM_DEST,
+        _PRISM_DESTINATION,
         metric="length",
         algorithm_fn="cached_shortest_path",
         node_addition_type="closest",
@@ -1474,7 +1474,7 @@ def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data
 def test_geograph_reset_cache_refuses_invalid_targets_without_clearing(
     bad_targets, error_type
 ):
-    geograph, _, _, _ = _make_fully_cached_geograph()
+    geograph, _, _, _ = _build_fully_cached_geograph()
 
     with pytest.raises(error_type):
         geograph.reset_cache(bad_targets)
@@ -1484,11 +1484,11 @@ def test_geograph_reset_cache_refuses_invalid_targets_without_clearing(
 
 
 def test_geograph_implicit_hierarchy_query_on_metric_is_rebuilt_by_prepare():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
         _GEO_ORIGIN,
-        _GEO_DEST,
+        _GEO_DESTINATION,
         metric="cost",
         algorithm_fn="contraction_hierarchy",
     )
@@ -1500,11 +1500,11 @@ def test_geograph_implicit_hierarchy_query_on_metric_is_rebuilt_by_prepare():
 
 
 def test_geograph_callable_hierarchy_query_on_metric_is_rebuilt_by_prepare():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
         _GEO_ORIGIN,
-        _GEO_DEST,
+        _GEO_DESTINATION,
         metric="cost",
         algorithm_fn=Graph.contraction_hierarchy,
     )
@@ -1516,7 +1516,7 @@ def test_geograph_callable_hierarchy_query_on_metric_is_rebuilt_by_prepare():
 
 
 def test_geograph_query_does_not_overwrite_graph_object_ch_settings():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     counter = _CountingHeuristic()
     geograph.graph_object.create_contraction_hierarchy(
         heuristic_fn=counter.score, settled_limit=7
@@ -1524,7 +1524,7 @@ def test_geograph_query_does_not_overwrite_graph_object_ch_settings():
     calls_after_first_build = len(counter.calls)
 
     geograph.get_shortest_path(
-        _GEO_ORIGIN, _GEO_DEST, algorithm_fn="contraction_hierarchy"
+        _GEO_ORIGIN, _GEO_DESTINATION, algorithm_fn="contraction_hierarchy"
     )
     geograph.add_edge(0, 2, 35.0)
     geograph.prepare(["hierarchy"])
@@ -1540,7 +1540,7 @@ def test_geograph_query_does_not_overwrite_graph_object_ch_settings():
 
 @pytest.mark.parametrize("lazy", [False, True])
 def test_replacing_metric_with_self_referencing_fn_detaches_cleanly(lazy):
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("a", weight_per_km=1.0)
 
     geograph.create_metric(
@@ -1556,7 +1556,7 @@ def test_replacing_metric_with_self_referencing_fn_detaches_cleanly(lazy):
 
 
 def test_edge_weight_fn_keys_and_pop_track_metric_dependencies():
-    geograph = _make_geograph()
+    geograph = _build_geograph()
     geograph.create_metric("a", weight_per_km=1.0)
     geograph.create_metric(
         "uses_keys",

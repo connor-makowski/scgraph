@@ -553,7 +553,7 @@ def test_the_pure_python_graph_warns_that_searched_routes_change_nothing():
 # SCGRAPH_MAX_THREADS limits the threads of the C++ kernels. A wrong value
 # leaves the graph with the reduction that it read before.
 @needs_the_cpp_extension
-def test_reduce_refuses_scgraph_max_threads_below_one(monkeypatch):
+def test_create_reduction_refuses_scgraph_max_threads_below_one(monkeypatch):
     graph = CppGraph(_GRAPH)
     graph.create_reduction()
     reduced_before = list(graph.reduced_graph)

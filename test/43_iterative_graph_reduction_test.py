@@ -244,7 +244,7 @@ def test_star_mesh_marks_the_same_nodes_with_a_destination_listed_twice(
 # nodes, so it crosses windows of 4,096 node ids of the star-mesh rule. The
 # chains of two windows meet in stage 2, and the limit holds there too.
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
-def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
+def test_create_reduction_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
     graph = graph_class(_line(9000))
 
     graph.create_reduction(reduction_rule=reduction_rule)
@@ -257,7 +257,7 @@ def test_reduce_limits_a_chain_to_256_nodes(graph_class, reduction_rule):
 # With max_node_count_of_chain=None, a chain has no limit. On the line of the
 # test above, each reduction rule then makes a chain of more than 256 nodes.
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
-def test_reduce_with_no_limit_makes_a_chain_of_more_than_256_nodes(
+def test_create_reduction_with_no_limit_makes_a_chain_of_more_than_256_nodes(
     graph_class, reduction_rule
 ):
     graph = graph_class(_line(9000))
@@ -294,7 +294,7 @@ def _grid_with_random_one_way_edges():
 # ids on several threads at the same time.
 @needs_the_cpp_extension
 @pytest.mark.parametrize("reduction_rule", list(REDUCTION_RULES))
-def test_reduce_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
+def test_create_reduction_marks_the_same_nodes_on_one_thread(monkeypatch, reduction_rule):
     graph_on_all_threads = CppGraph(_grid_with_random_one_way_edges())
     graph_on_one_thread = CppGraph(_grid_with_random_one_way_edges())
 
@@ -329,7 +329,7 @@ def _reduce_a_geograph(node_count, **settings):
 # geograph tells the kernel that the reduction has two levels.
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
-    "reduce, node_count, settings, kept_node_counts_and_forms",
+    "build_reduction_stats, node_count, settings, kept_node_counts_and_forms",
     [
         pytest.param(
             _reduce_a_graph,
@@ -379,9 +379,9 @@ def _reduce_a_geograph(node_count, **settings):
     ],
 )
 def test_routes_to_the_boundary_chooses_the_form_of_each_level(
-    reduce, node_count, settings, kept_node_counts_and_forms
+    build_reduction_stats, node_count, settings, kept_node_counts_and_forms
 ):
-    table = reduce(node_count, **settings)
+    table = build_reduction_stats(node_count, **settings)
 
     assert [
         (row["kept_node_count"], row["routes_to_the_boundary"]) for row in table
