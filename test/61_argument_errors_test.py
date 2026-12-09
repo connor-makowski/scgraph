@@ -468,8 +468,8 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
 
 
 # Both builds give the same message. Two levels need a chain limit. Without a
-# limit, the next level would reduce every node that the first level keeps,
-# and no search would read the next level.
+# limit, the second level would reduce every node that the first level keeps,
+# and no search would read the second level.
 @pytest.mark.parametrize(
     "graph, settings, message",
     [
@@ -497,11 +497,11 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
                 "level_count": 2,
                 "routes_to_the_boundary": ["stored", "sometimes"],
             },
-            "for each level, not 'sometimes' for the next level",
+            "for each level, not 'sometimes' for the second level",
         ),
         (_GRAPH, {_LIMIT: -1}, f"{_LIMIT} must be 0 or more, not -1"),
         (_GRAPH, {_LIMIT: [0, None]}, "has 2 values, and level_count is 1"),
-        (_GRAPH, {"level_count": 2, _LIMIT: [0, -1]}, "next level, not -1"),
+        (_GRAPH, {"level_count": 2, _LIMIT: [0, -1]}, "second level, not -1"),
     ],
 )
 def test_create_reduction_refuses_a_value_that_a_setting_does_not_accept(

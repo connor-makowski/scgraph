@@ -1453,8 +1453,8 @@ def test_reduce_reduces_the_graph_of_each_metric_and_keeps_its_routes(
 
 
 # With two levels and chains of 1 node, the first level keeps the two hubs,
-# and the next level reduces one of them. The graph of the minutes then builds
-# its own next level, with its own weights.
+# and the second level reduces one of them. The graph of the minutes then builds
+# its own second level, with its own weights.
 @pytest.mark.parametrize(
     "settings",
     [{}, {"level_count": 2, "max_node_count_of_chain": 1}],

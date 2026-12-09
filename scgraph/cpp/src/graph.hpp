@@ -81,11 +81,11 @@ private:
     // search the kept nodes around a reduced origin or destination, and it expands the path.
     // query_fn(graph_of_the_level, searched_graph, origin, destination) runs one search.
     // `graph_of_the_level` is the graph object whose rows the search reads. It is this graph, or
-    // the graph of its next level. `searched_graph` is the graph or the reduced graph of this
+    // the graph of its second level. `searched_graph` is the graph or the reduced graph of this
     // object. `bidirectional` is true for a search from the two ends. `uses_caller_graph` is
     // true for a search that reads data of the caller's graph object, as cached_shortest_path
     // reads the trees of its cache. Such a search runs on this graph and never descends into
-    // next_level_graph_.
+    // second_level_graph_.
     template <typename QueryFn>
     GraphResult run_query_with_reducer(
         const NodeIdVariant& origin_id,
