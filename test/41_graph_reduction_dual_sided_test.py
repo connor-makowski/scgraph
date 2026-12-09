@@ -134,16 +134,27 @@ def test_dual_sided_reduction(graph_class):
         ], f"{algo} multi-origin path mismatch"
 
 
+# The default limit of a chain is 256 nodes. A limit of 4 nodes refuses the
+# marks of many more nodes.
 @needs_the_cpp_extension
+@pytest.mark.parametrize("max_node_count_of_chain", [256, 4])
 @pytest.mark.parametrize(
     "reduction_rule", ["star_triangle", "star_mesh", "pass_through"]
 )
-def test_dual_sided_reduction_parity_marnet(marnet, reduction_rule):
+def test_dual_sided_reduction_parity_marnet(
+    marnet, reduction_rule, max_node_count_of_chain
+):
     py_g = PyGraph(marnet.graph)
     cpp_g = CppGraph(marnet.graph)
 
-    py_g.reduce(reduction_rule=reduction_rule)
-    cpp_g.reduce(reduction_rule=reduction_rule)
+    py_g.reduce(
+        reduction_rule=reduction_rule,
+        max_node_count_of_chain=max_node_count_of_chain,
+    )
+    cpp_g.reduce(
+        reduction_rule=reduction_rule,
+        max_node_count_of_chain=max_node_count_of_chain,
+    )
 
     # Compare properties
     assert py_g.is_reduced == cpp_g.is_reduced

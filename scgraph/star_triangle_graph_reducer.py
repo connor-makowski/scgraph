@@ -11,19 +11,23 @@ most a triangle of edges between its neighbors: hence its name. Example: a node 
 ways to four other nodes gets 12 new edges for 8, so it stays.
 
 Both versions look at the nodes in the same order, and the test of a node reads only
-the sizes of its two sets and the count of the nodes in both. So they give the same
-marks.
+the sizes of its two sets and the count of the nodes in both. Both versions then join
+the node to the chains of its neighbors in the same way
+(`scgraph/helpers/node_counts_of_chains.py`). So they give the same marks.
 
 This version differs in one way: a node gets its two sets when a neighbor is reduced,
 and reads its rows of `graph` and `inverse_graph` before that. So the run does not
 copy the rows of a node whose neighbors all stay.
 """
 
+from scgraph.helpers.node_counts_of_chains import NodeCountsOfChains
+
 
 def mark_star_triangle_nodes(
     graph: list[dict[int, int | float]],
     inverse_graph: list[dict[int, int | float]],
     iterations: int,
+    max_node_count_of_chain: int | None,
 ) -> list[bool]:
     """
     Mark the nodes that the star-triangle reduction rule reduces.
@@ -34,6 +38,8 @@ def mark_star_triangle_nodes(
             their weights.
         iterations: The largest count of passes, 1 or more, or -1 to run passes
             until one marks no node.
+        max_node_count_of_chain: The largest node count of a chain, 1 or more,
+            or None for no limit.
 
     Returns:
         One mark for each node: True for a reduced node.
@@ -44,6 +50,11 @@ def mark_star_triangle_nodes(
     in_sets: list[set[int] | None] = [None] * node_count
     out_sets: list[set[int] | None] = [None] * node_count
     is_dirty = bytearray(b"\x01") * node_count
+    node_counts_of_chains = (
+        None
+        if max_node_count_of_chain is None
+        else NodeCountsOfChains(node_count, max_node_count_of_chain)
+    )
 
     pass_count = 0
     while True:
@@ -71,7 +82,15 @@ def mark_star_triangle_nodes(
                     in_ids.discard(node_id)
                     out_ids = set(out_row)
                     out_ids.discard(node_id)
-                if pair_count - len(in_ids & out_ids) <= removed:
+                if pair_count - len(in_ids & out_ids) <= removed and (
+                    node_counts_of_chains is None
+                    or node_counts_of_chains.join_node_to_chains_of_its_neighbors(
+                        node_id,
+                        graph[node_id],
+                        inverse_graph[node_id],
+                        is_reduced,
+                    )
+                ):
                     is_reduced[node_id] = True
                     marked_count += 1
                     in_sets[node_id] = out_sets[node_id] = None

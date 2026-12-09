@@ -11,7 +11,8 @@
 
 namespace {
 
-using MarkNodesFunction = std::vector<uint8_t> (*)(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations);
+using MarkNodesFunction = std::vector<uint8_t> (*)(const CsrGraph& graph, const CsrGraph& inverse_graph, int iterations,
+                                                   std::optional<int32_t> max_node_count_of_chain);
 
 // The rows of a reduced graph as dictionaries. Of several edges to one kept node, a
 // dictionary keeps the smallest weight.
@@ -29,7 +30,8 @@ std::vector<std::unordered_map<int, double>> rows_to_dictionaries(const CsrGraph
 }
 
 // The function of the reduction rule `reduction_rule`, which marks the nodes to reduce. Throws
-// std::invalid_argument for a count of iterations below -1 or an unknown reduction rule.
+// std::invalid_argument for a count of iterations below -1 or an unknown reduction rule. The
+// binding checks max_node_count_of_chain (graph_bindings.cpp).
 MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& reduction_rule) {
     if (iterations < -1) {
         throw std::invalid_argument("iterations must be -1 or more, not " + std::to_string(iterations));
@@ -47,20 +49,26 @@ MarkNodesFunction find_mark_nodes_function(int iterations, const std::string& re
     return mark_pass_through_nodes;
 }
 
-// STAR_MESH_MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY is the smallest node count of a
-// graph whose star-mesh reduction omits its routes to the boundary (graph_reduction.hpp). A query
-// on such a reduction does a search in the chain of its origin and of its destination. On a large
-// graph, this search is fast in relation to the search of the query, and the omitted routes
-// are most of the memory of the reduction. On a small graph, a query reads stored routes
-// faster than it does a search in a chain.
-constexpr int STAR_MESH_MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY = 1 << 18;
+// MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY is the smallest node count of a graph whose
+// reduction omits its routes to the boundary (graph_reduction.hpp). A query on such a reduction
+// does a search in the chain of its origin and of its destination. On a large graph, this search
+// is fast in relation to the search of the query, and the omitted routes are most of the memory
+// of the reduction. On a small graph, a query reads stored routes faster than it does a search
+// in a chain.
+constexpr int MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY = 1 << 18;
 
-// This function tells whether a reduction from the marks of `reduction_rule`, on a graph of
-// `node_count` nodes, can omit its routes to the boundary. Only a reduction of "star_mesh" on a
-// large graph can. The chains of this rule are short, so a query can search them.
-bool can_omit_routes_to_the_boundary(const std::string& reduction_rule, int node_count) {
-    return reduction_rule == "star_mesh" &&
-           node_count >= STAR_MESH_MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY;
+// MAX_NODE_COUNT_OF_CHAIN_TO_OMIT_ROUTES_TO_THE_BOUNDARY is the largest limit of a chain for which
+// a reduction omits its routes to the boundary. A query searches a chain of this size quickly
+// (searches_in_chain.hpp). It is the default limit, so that the default reduction of a large
+// graph omits these routes.
+constexpr int32_t MAX_NODE_COUNT_OF_CHAIN_TO_OMIT_ROUTES_TO_THE_BOUNDARY = DEFAULT_MAX_NODE_COUNT_OF_CHAIN;
+
+// This function tells whether a reduction can omit its routes to the boundary.
+// `max_node_count_of_chain` is the limit of the chains of the marks, or no value when the chains
+// have no known limit. `node_count` is the node count of the graph.
+bool can_omit_routes_to_the_boundary(std::optional<int32_t> max_node_count_of_chain, int node_count) {
+    return max_node_count_of_chain && *max_node_count_of_chain <= MAX_NODE_COUNT_OF_CHAIN_TO_OMIT_ROUTES_TO_THE_BOUNDARY &&
+           node_count >= MIN_GRAPH_NODE_COUNT_TO_OMIT_ROUTES_TO_THE_BOUNDARY;
 }
 
 }  // namespace
@@ -129,13 +137,15 @@ void GraphReducer::reduce_with(std::shared_ptr<GraphReduction> reduction, int me
     reduction_ = std::move(reduction);
 }
 
-std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std::string& reduction_rule) {
+std::vector<uint8_t> GraphReducer::mark_reduced_nodes(int iterations, const std::string& reduction_rule,
+                                                      std::optional<int32_t> max_node_count_of_chain) {
     const MarkNodesFunction mark_nodes = find_mark_nodes_function(iterations, reduction_rule);
     this->ensure_inverse_graph();
-    return mark_nodes(this->graph(), inverse_graph, iterations);
+    return mark_nodes(this->graph(), inverse_graph, iterations, max_node_count_of_chain);
 }
 
-void GraphReducer::reduce(int iterations, const std::string& reduction_rule) {
+void GraphReducer::reduce(int iterations, const std::string& reduction_rule,
+                          std::optional<int32_t> max_node_count_of_chain) {
     // The arguments are checked before the graph drops its reduction
     find_mark_nodes_function(iterations, reduction_rule);
     // count_threads_for_tasks throws for a wrong value of SCGRAPH_MAX_THREADS. It runs here, before the
@@ -143,12 +153,14 @@ void GraphReducer::reduce(int iterations, const std::string& reduction_rule) {
     count_threads_for_tasks(1);
     this->reset_cache();
     if (iterations != 0) {
-        reduce_with(build_reduction_from_marks(mark_reduced_nodes(iterations, reduction_rule), reduction_rule), 0);
+        reduce_with(build_reduction_from_marks(mark_reduced_nodes(iterations, reduction_rule, max_node_count_of_chain),
+                                               max_node_count_of_chain),
+                    0);
     }
 }
 
 std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::span<const uint8_t> node_is_reduced,
-                                                                         const std::string& reduction_rule) {
+                                                                         std::optional<int32_t> max_node_count_of_chain) {
     this->ensure_inverse_graph();
     const auto view = [](const CsrGraph& rows) {
         return GraphEdgeArrays{rows.all_node_first_edge_ids(), rows.all_edge_destination_node_ids(), {rows.all_weights()}};
@@ -161,7 +173,7 @@ std::shared_ptr<GraphReduction> GraphReducer::build_reduction_from_marks(std::sp
             inverse_graph.clear();
             inverse_graph_computed = false;
         },
-        can_omit_routes_to_the_boundary(reduction_rule, this->graph().size()));
+        can_omit_routes_to_the_boundary(max_node_count_of_chain, this->graph().size()));
 }
 
 std::vector<int> GraphReducer::expand_path(const std::vector<int>& path) const {

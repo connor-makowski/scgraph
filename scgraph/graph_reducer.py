@@ -7,7 +7,7 @@ marks the nodes to hide. Each reduction rule has its module, which explains it:
 
 | `reduction_rule` | Module | The nodes that it marks |
 |---|---|---|
-| `"star_mesh"`, the default | `scgraph/star_mesh_graph_reducer.py` | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge. The rule limits the node count of a chain |
+| `"star_mesh"`, the default | `scgraph/star_mesh_graph_reducer.py` | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge |
 | `"star_triangle"` | `scgraph/star_triangle_graph_reducer.py` | A node whose neighbors can be joined by no more edges than the node has |
 | `"pass_through"` | `scgraph/pass_through_graph_reducer.py` | A node that offers no choice: a shortest route that enters it has one way to leave it |
 
@@ -72,8 +72,8 @@ is `{0: 2, 1: 7}`.
 
 A query uses the routes to the boundary of two nodes at most: its origin and its
 destination. But these routes are most of the edges of a reduction. For this reason, the
-C++ extension omits them for the star-mesh rule on a large graph. A query then finds
-them with a search in the chain, and its results are the same. The attributes above
+C++ extension omits them on a large graph whose chains have a small limit. A query then
+finds them with a search in the chain, and its results are the same. The attributes above
 always give them. On a reduction without them, their first read makes a second
 reduction that contains them. The graph keeps the second reduction until
 `reset_cache()`, so it then uses more memory. The pure-Python version always stores
@@ -82,7 +82,9 @@ them. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction without these r
 HOW A RUN GOES
 
 1. The reduction rule marks the nodes, in passes. With `iterations=-1`, the default,
-   the passes go on until one marks no new node. `iterations=1` runs one pass.
+   the passes go on until one marks no new node. `iterations=1` runs one pass. The
+   reduction rule keeps a node whose mark would make a chain of more than
+   `max_node_count_of_chain` nodes (`scgraph/helpers/node_counts_of_chains.py`).
 2. The kernel builds the reduction: it numbers the chains, then runs one search from
    each kept node on the reversed edges for the first reduced graph, and one on the
    edges for the second. A search goes through reduced nodes and stops at kept nodes.
@@ -150,6 +152,9 @@ from scgraph.helpers.graph_reduction import (
     find_reduced_edge,
     list_hidden_nodes,
 )
+from scgraph.helpers.node_counts_of_chains import (
+    DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+)
 from scgraph.pass_through_graph_reducer import mark_pass_through_nodes
 
 if TYPE_CHECKING:  # annotations only
@@ -164,9 +169,13 @@ _MARK_NODES_OF_REDUCTION_RULE = {
 }
 
 
-def _find_mark_nodes_function(iterations: int, reduction_rule: str) -> Callable:
+def _find_mark_nodes_function(
+    iterations: int, reduction_rule: str, max_node_count_of_chain: int | None
+) -> Callable:
     # Return the function of the reduction rule `reduction_rule`, which marks
     # the nodes to reduce. Raise the errors of the arguments of `reduce()`.
+    # The C++ binding raises the same errors for `max_node_count_of_chain`
+    # (read_max_node_count_of_chain in graph_bindings.cpp).
     if not isinstance(iterations, int):
         raise TypeError(f"iterations must be an int, not {iterations!r}")
     if iterations < -1:
@@ -178,6 +187,20 @@ def _find_mark_nodes_function(iterations: int, reduction_rule: str) -> Callable:
             "reduction_rule must be 'star_triangle', 'star_mesh' or"
             f" 'pass_through', not '{reduction_rule}'"
         )
+    if max_node_count_of_chain is not None:
+        # A bool is an int in Python, but not a count of nodes
+        if not isinstance(max_node_count_of_chain, int) or isinstance(
+            max_node_count_of_chain, bool
+        ):
+            raise TypeError(
+                "max_node_count_of_chain must be an int or None, not"
+                f" {max_node_count_of_chain!r}"
+            )
+        if max_node_count_of_chain < 1:
+            raise ValueError(
+                "max_node_count_of_chain must be 1 or more, not"
+                f" {max_node_count_of_chain!r}"
+            )
     return _MARK_NODES_OF_REDUCTION_RULE[reduction_rule]
 
 
@@ -429,6 +452,7 @@ class GraphReducer:
         iterations: int = -1,
         *,
         reduction_rule: str = "star_mesh",
+        max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
     ) -> None:
         """
         Function:
@@ -442,7 +466,7 @@ class GraphReducer:
         - `reduce()` raises `NegativeCycleError` when one of its searches meets a cycle of negative length, in both builds. The nodes of such a cycle are all hidden, or all hidden but one.
         - `reduce()` does not look for every cycle of negative length. A cycle through two kept nodes or more stays in the reduced graph, and `bellman_ford` raises `NegativeCycleError` on it, as before `reduce()`.
         - The other searches need weights that are not negative, with or without `reduce()`.
-        - With the C++ extension, the reduction of a large graph by `"star_mesh"` holds no routes to the boundary. The explanation at the top of this module describes this form. The first read of `reduced_graph`, `reduced_inverse_graph` or of their connections then builds a second reduction with routes to the boundary, and the graph keeps it until `reset_cache()`.
+        - With the C++ extension, the reduction of a large graph holds no routes to the boundary when `max_node_count_of_chain` is 256 or less. The explanation at the top of this module describes this form. The first read of `reduced_graph`, `reduced_inverse_graph` or of their connections then builds a second reduction with routes to the boundary, and the graph keeps it until `reset_cache()`.
 
         Optional Arguments:
 
@@ -456,10 +480,14 @@ class GraphReducer:
         - `reduction_rule`:
             - Type: str
             - What: The reduction rule that marks the nodes to hide. Route lengths are the same with every reduction rule, up to rounding in their last digits.
-              - `"star_mesh"`: Hide a node when the new edges that it needs are not more than its own edges. An edge that already joins two neighbors is not counted, so this rule usually hides more nodes than `"star_triangle"`. It limits the size of every chain of hidden nodes. `iterations` counts the passes of each of its two stages. With the C++ extension, it runs on one thread for each processor, and the environment variable `SCGRAPH_MAX_THREADS` limits their count.
+              - `"star_mesh"`: Hide a node when the new edges that it needs are not more than its own edges. An edge that already joins two neighbors is not counted, so this rule usually hides more nodes than `"star_triangle"`. `iterations` counts the passes of each of its two stages. With the C++ extension, it runs on one thread for each processor, and the environment variable `SCGRAPH_MAX_THREADS` limits their count.
               - `"star_triangle"`: Hide a node when the edges that join its neighbors are not more than its own edges. On a two-way network, it hides a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. It hides more nodes than `"pass_through"`. On a small network, on one or two processors and in pure Python, its `reduce()` takes less time than with `"star_mesh"`. Each search then visits more nodes.
               - `"pass_through"`: Hide a node that a route can only pass through, with one way to leave it. It is the reduction rule of release 3.6.
             - Default: "star_mesh"
+        - `max_node_count_of_chain`:
+            - Type: int | None
+            - What: The largest node count of a chain, a group of hidden nodes joined by edges. Each reduction rule keeps a node that would make a longer chain. A larger limit hides more nodes, so each search visits fewer nodes. It also makes `reduce()` take more time, because `reduce()` searches each chain once from each of its boundary nodes. `None` sets no limit. `reduction_rule="pass_through"` with `max_node_count_of_chain=None` gives the reduced graph of release 3.6.
+            - Default: 256
 
         Returns:
 
@@ -467,26 +495,30 @@ class GraphReducer:
 
         Raises:
 
-        - `TypeError`: `iterations` is not an integer, or `reduction_rule` is not a string
-        - `ValueError`: `iterations` is below -1, or `reduction_rule` is not one of the reduction rules. With the C++ extension, `SCGRAPH_MAX_THREADS` is not a whole number of 1 or more
+        - `TypeError`: `iterations` is not an integer, `reduction_rule` is not a string, or `max_node_count_of_chain` is not an integer or None
+        - `ValueError`: `iterations` is below -1, `reduction_rule` is not one of the reduction rules, or `max_node_count_of_chain` is below 1. With the C++ extension, `SCGRAPH_MAX_THREADS` is not a whole number of 1 or more
         - `NegativeCycleError`: A search of `reduce()` met a cycle of negative length
         """
         # The arguments are checked before the graph drops its reduction
-        _find_mark_nodes_function(iterations, reduction_rule)
+        _find_mark_nodes_function(
+            iterations, reduction_rule, max_node_count_of_chain
+        )
         self.reset_cache()
         if iterations == 0:
             return
         # The reduction rule marks the nodes. The kernel then builds the
         # reduction for the weights of the graph as its one metric, and the
         # graph reads it.
-        node_is_reduced = self._mark_reduced_nodes(iterations, reduction_rule)
+        node_is_reduced = self._mark_reduced_nodes(
+            iterations, reduction_rule, max_node_count_of_chain
+        )
         self._reduce_with(self._build_reduction_from_marks(node_is_reduced), 0)
 
     @_without_gc
     def _build_reduction_from_marks(
         self,
         node_is_reduced: bytes | list[bool],
-        reduction_rule: str = "star_triangle",
+        max_node_count_of_chain: int | None = None,
     ) -> GraphReduction:
         """
         Return the reduction of the graph, with its weights as the one metric,
@@ -495,10 +527,11 @@ class GraphReducer:
         place. The graph does not read the reduction. `GeoGraph` calls this
         method.
 
-        Only the C++ build reads `reduction_rule`, the rule of the marks. Its
-        reduction of a large graph by `"star_mesh"` holds no routes to the
-        boundary. The pure-Python version builds the routes to the boundary of
-        every reduced node, because its searches read them.
+        Only the C++ build reads `max_node_count_of_chain`, the limit of the
+        chains of the marks, or None when the chains have no known limit. Its
+        reduction of a large graph whose chains have a small limit holds no
+        routes to the boundary. The pure-Python version builds the routes to
+        the boundary of every reduced node, because its searches read them.
         """
         self._ensure_inverse_graph()
         return build_graph_reduction_from_rows(
@@ -510,7 +543,10 @@ class GraphReducer:
 
     @_without_gc
     def _mark_reduced_nodes(
-        self, iterations: int, reduction_rule: str
+        self,
+        iterations: int,
+        reduction_rule: str,
+        max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
     ) -> bytes:
         """
         Return the marks of the reduction rule `reduction_rule`, one byte for
@@ -518,9 +554,18 @@ class GraphReducer:
         `GeoGraph` builds one from the marks. The arguments are those of
         `reduce()`, and raise the same errors.
         """
-        mark_nodes = _find_mark_nodes_function(iterations, reduction_rule)
+        mark_nodes = _find_mark_nodes_function(
+            iterations, reduction_rule, max_node_count_of_chain
+        )
         self._ensure_inverse_graph()
-        return bytes(mark_nodes(self._graph, self._inverse_graph, iterations))
+        return bytes(
+            mark_nodes(
+                self._graph,
+                self._inverse_graph,
+                iterations,
+                max_node_count_of_chain,
+            )
+        )
 
     def wrap_heuristic(
         self,
