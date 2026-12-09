@@ -17,6 +17,7 @@ from helpers import CppGraph, needs_the_cpp_extension
 # Three nodes on a line, linked both ways.
 _GRAPH = [{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}]
 _NODES = [[0, 0], [0, 1], [0, 2]]
+_LIMIT = "max_edge_count_of_node_to_remove_beaten_edges"
 
 
 # An integer that is not an `int`, as a numpy integer is. The tests do not import numpy.
@@ -427,6 +428,9 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
             " str, not ['stored', 5]",
         ),
         ({"lazy": "yes"}, "lazy must be a bool, not 'yes'"),
+        ({_LIMIT: True}, f"{_LIMIT} must be an int, None or 'auto', not True"),
+        ({_LIMIT: 1.5}, f"{_LIMIT} must be an int, None or 'auto', not 1.5"),
+        ({_LIMIT: "all"}, "must be an int, None or 'auto', not 'all'"),
     ],
 )
 def test_create_reduction_refuses_a_setting_of_the_wrong_type(
@@ -495,6 +499,9 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
             },
             "for each level, not 'sometimes' for the second level",
         ),
+        (_GRAPH, {_LIMIT: -1}, f"{_LIMIT} must be 0 or more, not -1"),
+        (_GRAPH, {_LIMIT: [0, None]}, "has 2 values, and level_count is 1"),
+        (_GRAPH, {"level_count": 2, _LIMIT: [0, -1]}, "second level, not -1"),
     ],
 )
 def test_create_reduction_refuses_a_value_that_a_setting_does_not_accept(
