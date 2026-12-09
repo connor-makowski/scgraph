@@ -1345,6 +1345,8 @@ def test_the_same_options_written_another_way_find_the_same_build(
         pytest.param(
             {"elevation": "yes"}, "true or false", id="elevation not a boolean"
         ),
+        # The message lists the four travelers
+        pytest.param({"traveler": "horse"}, "walker", id="unknown traveler"),
     ],
 )
 def test_a_wrong_option_is_refused_before_any_download(
@@ -1437,10 +1439,10 @@ def test_a_failed_build_with_options_keeps_its_downloaded_extract(
     source, tmp_path
 ):
     pytest.importorskip("osmium")
-    # The strait has no cycleway and no footway: `build` keeps no way and
+    # The strait has no secondary and no tertiary road: `build` keeps no way and
     # fails, after the download. The classes are a tuple, which the record of a
     # build stores as a list.
-    options = _strait_options(source, ("cycleway", "footway"))
+    options = _strait_options(source, ("secondary", "tertiary"))
     with pytest.raises(ValueError, match="No way of"):
         GeoGraph.build_geograph(
             "osm_extract_ways", options=options, cache_dir=tmp_path
@@ -1491,6 +1493,9 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
         "classes": None,
         "load_turn_restrictions": True,
         "elevation": False,
+        "traveler": "car",
+        "vehicle_height_meters": None,
+        "vehicle_weight_tonnes": None,
     }
     # `osm_region_multimodal` has one option
     assert rows["osm_region_multimodal"]["option_defaults"] == {

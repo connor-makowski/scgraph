@@ -15,7 +15,15 @@ from scgraph.graph_utils import (
 from scgraph.helpers.geojson import parse_geojson, simplify_geojson
 from scgraph.helpers.polylines import build_graph_from_polylines
 from scgraph.helpers.hilbert import get_hilbert_order
-from scgraph.helpers.osm import MAX_KM_BETWEEN_NODES, resolve_classes
+from scgraph.helpers.osm import (
+    MAX_KM_BETWEEN_NODES,
+    resolve_classes,
+    warn_of_closed_classes,
+)
+from scgraph.helpers.osm_traveler_rules import (
+    check_traveler,
+    resolve_vehicle_limits,
+)
 from scgraph.edge_classes import CLASS_TABLE
 from scgraph.metrics import Metric, check_weights
 from scgraph.coordinates import (
@@ -36,7 +44,7 @@ from collections import Counter
 from math import isfinite
 from operator import eq
 from typing import TYPE_CHECKING, Literal
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from scgraph import Graph
 import logging
 
@@ -560,7 +568,7 @@ class GeoGraphIO:
     def load_from_osm(
         filename: str | os.PathLike,
         *,
-        classes: list[str] | None = None,
+        classes: Iterable[str] | None = None,
         select: Callable | None = None,
         tag_keys: tuple[str, ...] | None = None,
         max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
@@ -569,24 +577,29 @@ class GeoGraphIO:
         reduce_iterations: int = -1,
         lazy: bool = False,
         load_turn_restrictions: bool = True,
+        traveler: str = "car",
+        vehicle_height_meters: float | None = None,
+        vehicle_weight_tonnes: float | None = None,
     ) -> "GeoGraph":
         """
         Function:
 
         - Load a GeoGraph from an OpenStreetMap file (`.osm.pbf`, `.osm` or `.osm.bz2`)
         - Needs the optional dependency `osmium`: `pip install scgraph[osm]`
-        - A **way** of OpenStreetMap is a line of a road, of a railway or of another feature. By default, the load keeps the main roads and the vehicle ferries. A vehicle ferry is a ferry, or a shuttle train, that carries cars. `classes` names other ways
-        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name given (its attribute `classes` gives the names), or for each of the eight default names, in alphabetical order. With a `select` that gives classes, it has the rows of `scgraph.pipelines.CLASS_TABLE`
-        - A road is one way when it has the tag `oneway=yes` or `oneway=-1`, when it is a motorway, or when it is a roundabout (`scgraph.helpers.osm.get_way_direction`). A railway line and a ferry go both ways
-        - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A vehicle ferry is the exception: it joins the road nodes closest to its two ends, when both are within 2 km (`scgraph.helpers.osm.FERRY_END_KM`)
+        - A **way** of OpenStreetMap is a line of a road, of a railway or of another feature. `classes` says which kinds of ways the network keeps. By default, the load keeps the main roads and the ferries for a car
+        - The **traveler** says which of these ways are open, and in which directions (`traveler`). A way closed to the traveler is left out. The routes of the network are the routes of the traveler
+        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name given (its attribute `classes` gives the names), or for each default name of the traveler, in alphabetical order. With a `select` that gives classes, it has the rows of `scgraph.pipelines.CLASS_TABLE`
+        - A railway line and a ferry go both ways
+        - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A ferry is the exception: it joins the road nodes closest to its two ends, when both are within 2 km (`scgraph.helpers.osm.FERRY_END_KM`)
         - Each edge has the length of its drawing, in kilometers, so it is never shorter than the straight line between its ends. The edge of a ferry goes from one road node to the other: its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
         - One edge at most goes from a node to another. Of two ways of one class between the same two nodes, the shortest is kept. A longer way of another class is kept too, with one more node at its middle: this node has an id below zero in `external_node_ids`
         - Nodes are the OSM nodes where kept ways meet or end; a way is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`, except a bridge or a tunnel, which is cut only where it meets another way
         - Nodes are numbered along a Hilbert curve (nodes close on the globe get close ids), and `external_node_ids[i]` is node i's OSM id
-        - A route makes no turn that a turn restriction of the file forbids, for cars (`load_turn_restrictions`)
+        - A route makes no turn that a turn restriction of the file forbids to the traveler (`load_turn_restrictions`)
         - Some junctions then have more than one node, with the same point and the same external id. `scgraph/turn_restrictions.py` explains these nodes
-        - Conditional turn restrictions, the turn restrictions of other vehicles, and a turn restriction on a ferry are not read
+        - Conditional turn restrictions and a turn restriction on a ferry are not read
         - The load builds its graph with `scgraph.helpers.osm` and `scgraph.network_assembly`, as the OpenStreetMap pipelines do, on one node mode: it reads and cuts the ways, builds the graph, keeps the strongly connected components (`min_component_nodes`) and orders the nodes. It neither contracts chains nor simplifies shapes
+        - The pipelines of the released networks read no access tag on a road: they keep every main road
         - Memory: about 24 bytes for each node of the kept ways, and at most 64 MiB to read the file, whatever its size (`scgraph.helpers.osm_id_filter`)
 
         Required Arguments:
@@ -598,12 +611,13 @@ class GeoGraphIO:
         Optional Arguments:
 
         - `classes`
-            - Type: list[str]
+            - Type: Iterable[str]
             - What: The names of the classes of the ways to keep
-                - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`: `scgraph.helpers.osm.HIGHWAY_VALUES` holds them. The guide *Networks* gives the list for the streets of a city
-                - Vehicle ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
+                - Named lists: `scgraph.helpers.osm` gives tuples of names, and `+` joins them. `STREETS_FOR_CARS` keeps every street of a city, and `LOCAL_STREETS + CYCLEWAYS` keeps the streets of a town and the cycleways. The guide *Networks* gives each named list with its use
+                - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`: `scgraph.helpers.osm.HIGHWAY_VALUES` holds them
+                - Ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
                 - Railway lines: `rail_highspeed` is a line with `highspeed=yes`. Of the other lines, `rail_main` has `usage=main`, `rail_branch` has `usage=branch`, and `rail_other` has another `usage` value or none
-            - Default: None: the main roads (`motorway`, `trunk`, `primary` and their links) and the vehicle ferries
+            - Default: None: the default classes of the traveler, with the ferries. For a car and a truck, they are the main roads (`motorway`, `trunk`, `primary` and their links). For a bike, they are `STREETS_FOR_BIKES`, and for a walker `STREETS_FOR_WALKERS`
             - Note: One call reads roads and ferries, or railway lines. `build_geograph("osm_region_multimodal", region=...)` builds a network that joins roads and railway lines
             - Note: A name that is not a class raises a ValueError before the file is read, with the closest name: `residental` gives `residential`. For another `highway` value, pass `select`: these ways then have no class
             - Note: A name may have no edge in the geograph: no way of the file has this class, or its ways are in a dropped component (`min_component_nodes`). The load logs these names at INFO
@@ -645,10 +659,30 @@ class GeoGraphIO:
             - Default: False
         - `load_turn_restrictions`
             - Type: bool
-            - What: Whether to read the turn restrictions of the file (the relations with `type=restriction`): a route then makes no turn that one of them forbids, for cars; if False, a route may make any turn
+            - What: Whether to read the turn restrictions of the file (the relations with `type=restriction`): a route then makes no turn that one of them forbids to the traveler; if False, a route may make any turn
             - Default: True
             - Note: Some junctions then have more than one node, with the same point and the same external id (`scgraph/turn_restrictions.py`)
             - Note: The turn restrictions are read in one more pass over the file
+        - `traveler`
+            - Type: str
+            - What: Who follows the routes of the network: `"car"`, `"truck"`, `"bike"` or `"walker"`. The load reads the tags of each way for this traveler. The docstring of `scgraph.helpers.osm_traveler_rules` gives each rule with its tags
+                - Access: a tag such as `access=private`, `hgv=no` or `bicycle=no` closes a way. The most exact tag decides: `access=private` with `foot=yes` is open to a walker. A way for local traffic (`destination`) stays open. A bike takes a footway only where a tag such as `bicycle=yes` opens it, and a car takes no footway, cycleway or path without such a tag
+                - Directions: a car, a truck and a bike follow the one-way streets. A bike goes both ways where `oneway:bicycle=no`. A walker goes both ways on every way
+                - Turn restrictions: a car, a truck and a bike follow their own. A walker follows none
+            - Default: `"car"`
+            - Note: The traveler has no effect on railway lines
+            - Note: With `select`, the caller decides the open ways and their directions, and the traveler chooses the turn restrictions only
+            - Note: When `classes` names a class that is closed to the traveler without a tag, such as `cycleway` for a car, the load warns: the named list of a bike needs `traveler="bike"`
+        - `vehicle_height_meters`
+            - Type: float | None
+            - What: The height of the vehicle, in meters. A way with a lower `maxheight` is left out. `maxheight=13'9"` is read as 4.19 m
+            - Default: None: the load reads no height limit
+            - Note: For a car and a truck only. For a bike or a walker, the load warns and reads no limit
+        - `vehicle_weight_tonnes`
+            - Type: float | None
+            - What: The weight of the vehicle, in tonnes. A way with a lower `maxweight` or `maxweightrating` is left out, and for a truck a lower `maxweight:hgv` too. `maxweight=2.5 st` is read as 2.27 t
+            - Default: None: the load reads no weight limit
+            - Note: For a car and a truck only. For a bike or a walker, the load warns and reads no limit
 
         Raises:
 
@@ -656,7 +690,8 @@ class GeoGraphIO:
         - `TypeError` if `classes` is a string: give a list of names
         - `TypeError` if `max_km_between_nodes` is not a number: pass `math.inf` for no cut by length
         - `ValueError` if `classes` comes with `select`, or `tag_keys` without `select`
-        - `ValueError` if `classes` is empty, holds a name that is not a class, names roads and railway lines together, names vehicle ferries alone, or names a class of a sea lane or of a flight
+        - `ValueError` if `classes` is empty, holds a name that is not a class, names roads and railway lines together, names ferries alone, or names a class of a sea lane or of a flight
+        - `ValueError` if `traveler` is not one of the four names, or a vehicle limit is not a number above 0, or comes with `select`
         - `ValueError` if no way of the file is kept
         - `ValueError` if `select` returns a value that is not 1, -1, 0, None, or a pair of a direction and a name of `scgraph.pipelines.CLASS_TABLE`. `True` and `False` are refused too
         - `ValueError` if `select` gives a class to some of the kept ways only
@@ -675,12 +710,25 @@ class GeoGraphIO:
             raise ValueError(
                 "tag_keys is read with select only: remove tag_keys, or give select"
             )
+        check_traveler(traveler)
+        if select is not None and (
+            vehicle_height_meters is not None
+            or vehicle_weight_tonnes is not None
+        ):
+            raise ValueError(
+                "The vehicle limits are read with classes, not with select"
+            )
+        vehicle_height_meters, vehicle_weight_tonnes = resolve_vehicle_limits(
+            traveler, vehicle_height_meters, vehicle_weight_tonnes
+        )
         if select is None:
             # A wrong name is refused now, and not at the first use of a lazy load.
             # The names are read once, here, so `classes` may be an iterator.
-            class_names, edge_mode = resolve_classes(classes)
+            class_names, edge_mode = resolve_classes(classes, traveler)
             if classes is not None:
                 classes = class_names
+                if edge_mode == "road":
+                    warn_of_closed_classes(class_names, traveler)
         check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             return LazyGeoGraph(
@@ -695,6 +743,9 @@ class GeoGraphIO:
                     reduce_iterations=reduce_iterations,
                     lazy=False,
                     load_turn_restrictions=load_turn_restrictions,
+                    traveler=traveler,
+                    vehicle_height_meters=vehicle_height_meters,
+                    vehicle_weight_tonnes=vehicle_weight_tonnes,
                 )
             )
         from scgraph import network_assembly
@@ -710,7 +761,11 @@ class GeoGraphIO:
                 {"name": name, "edge_mode": edge_mode} for name in class_names
             ]
             select, select_ferries, tag_keys = build_selects_for_classes(
-                class_names, edge_mode
+                class_names,
+                edge_mode,
+                traveler,
+                vehicle_height_meters,
+                vehicle_weight_tonnes,
             )
             class_ids = {
                 name: class_id for class_id, name in enumerate(class_names)
@@ -749,7 +804,11 @@ class GeoGraphIO:
         arrays = network_assembly.build_graph_from_pieces(pieces)
         forbidden_turns = list_forbidden_turns(
             arrays,
-            read_turn_restrictions(filename) if load_turn_restrictions else [],
+            (
+                read_turn_restrictions(filename, traveler)
+                if load_turn_restrictions
+                else []
+            ),
         )
         arrays = network_assembly.forbid_turns(arrays, forbidden_turns)
         arrays = network_assembly.keep_components(arrays, min_component_nodes)

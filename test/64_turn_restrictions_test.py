@@ -281,6 +281,42 @@ def test_a_turn_restriction_that_excepts_cars_is_not_applied(
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
 
+def test_a_walker_makes_a_turn_that_a_turn_restriction_forbids_to_cars(
+    tmp_path,
+):
+    streets = _load(tmp_path, NO_LEFT_TURN_AT_B, traveler="walker")
+    # The walker turns left at B: the west, middle and north streets
+    assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
+
+
+def test_a_bike_makes_a_turn_whose_restriction_excepts_bicycles(tmp_path):
+    streets = _load(
+        tmp_path, NO_LEFT_TURN_AT_B | {"except": "bicycle"}, traveler="bike"
+    )
+    assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
+
+
+NO_LEFT_TURN_FOR_TRUCKS = {
+    "restriction:hgv": "no_left_turn",
+    "from": MIDDLE_STREET,
+    "via": [("node", B)],
+    "to": NORTH_STREET,
+}
+
+
+def test_a_truck_follows_a_turn_restriction_for_trucks(tmp_path):
+    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, traveler="truck")
+    # The route goes on to EAST, turns back there, and turns right at B
+    assert _km(streets, WEST, NORTH) == pytest.approx(5 * STREET_KM)
+
+
+def test_a_car_makes_a_turn_that_a_turn_restriction_forbids_to_trucks(
+    tmp_path,
+):
+    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, traveler="car")
+    assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
+
+
 # The long street is one way, from A to EAST through B. It replaces the middle
 # street and the east street.
 LONG_STREET = 6
