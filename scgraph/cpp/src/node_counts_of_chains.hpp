@@ -6,13 +6,12 @@
 #include "csr_graph.hpp"
 
 // NodeCountsOfChains limits the node count of each chain while a reduction rule marks nodes.
-// The three reduction rules use it: star_mesh_graph_reducer.cpp, star_triangle_graph_reducer.cpp
-// and pass_through_graph_reducer.cpp. scgraph/helpers/node_counts_of_chains.py is its pure-Python
-// version.
+// The node marking of the reduction rules uses it (node_marking.hpp).
+// scgraph/helpers/node_counts_of_chains.py is its pure-Python version.
 //
 // WHAT IT ANSWERS
 //   A chain is a group of marked nodes that edges of the graph join, in either direction. A
-//   reduction rule calls join_node_to_chains_of_its_neighbors when a node passes the test of the
+//   reduction rule calls try_to_join_node_to_chains_of_its_neighbors when a node passes the test of the
 //   rule. The call adds the node counts of the chains of the marked neighbors of the node, and 1
 //   for the node itself. When this sum is above max_node_count_of_chain, the call returns false,
 //   and the rule keeps the node. Otherwise the node joins these chains, and the rule marks it.
@@ -34,7 +33,7 @@
 //   - The answer of a call does not depend on the order of the neighbors. The sum only grows, so
 //     it passes the limit for one order exactly when it passes it for every order.
 //   - A call reads and writes the union-find entries of the node and of the chains of its
-//     neighbors only. In stage 1 of the star-mesh rule, a thread marks only nodes whose neighbors
+//     neighbors only. In stage 1 of the passes, a thread marks only nodes whose neighbors
 //     are all in its window. So two threads never write the same entry, and the marks do not
 //     depend on the count of threads.
 //
@@ -61,9 +60,9 @@ public:
     // they make stays within the limit. It returns false, and changes nothing, when it does not.
     // `out_neighbor_ids` and `in_neighbor_ids` are the neighbors of the node in the graph, in any
     // order. They may hold a node twice, or the node itself.
-    bool join_node_to_chains_of_its_neighbors(int32_t node_id, std::span<const int32_t> out_neighbor_ids,
-                                              std::span<const int32_t> in_neighbor_ids,
-                                              std::span<const uint8_t> is_reduced, std::vector<int32_t>& root_ids) {
+    bool try_to_join_node_to_chains_of_its_neighbors(int32_t node_id, std::span<const int32_t> out_neighbor_ids,
+                                                     std::span<const int32_t> in_neighbor_ids,
+                                                     std::span<const uint8_t> is_reduced, std::vector<int32_t>& root_ids) {
         root_ids.clear();
         // The node count of the chain that the node would make with the chains of its neighbors.
         int32_t chain_node_count = 1;
@@ -72,7 +71,7 @@ public:
                 if (!is_reduced[neighbor_id]) {
                     continue;
                 }
-                const int32_t root_id = find_root_id(neighbor_id);
+                const int32_t root_id = find_root_id_of(neighbor_id);
                 if (std::find(root_ids.begin(), root_ids.end(), root_id) != root_ids.end()) {
                     continue;
                 }
@@ -91,19 +90,20 @@ public:
     }
 
     // This function does the same for the neighbors of the node in `graph` and `inverse_graph`.
-    bool join_node_to_chains_of_its_neighbors(int32_t node_id, const CsrGraph& graph, const CsrGraph& inverse_graph,
-                                              std::span<const uint8_t> is_reduced, std::vector<int32_t>& root_ids) {
+    bool try_to_join_node_to_chains_of_its_neighbors(int32_t node_id, const CsrGraph& graph,
+                                                     const CsrGraph& inverse_graph,
+                                                     std::span<const uint8_t> is_reduced, std::vector<int32_t>& root_ids) {
         const auto get_neighbor_ids = [node_id](const CsrGraph& edges) {
             const auto node_first_edge_ids = edges.all_node_first_edge_ids();
             return edges.all_edge_destination_node_ids().subspan(
                 node_first_edge_ids[node_id], node_first_edge_ids[node_id + 1] - node_first_edge_ids[node_id]);
         };
-        return join_node_to_chains_of_its_neighbors(node_id, get_neighbor_ids(graph), get_neighbor_ids(inverse_graph),
-                                                    is_reduced, root_ids);
+        return try_to_join_node_to_chains_of_its_neighbors(node_id, get_neighbor_ids(graph),
+                                                           get_neighbor_ids(inverse_graph), is_reduced, root_ids);
     }
 
 private:
-    int32_t find_root_id(int32_t node_id) {
+    int32_t find_root_id_of(int32_t node_id) {
         int32_t root_id = node_id;
         while (parent_ids_[root_id] != root_id) {
             root_id = parent_ids_[root_id];

@@ -182,7 +182,7 @@ Each option of `reduce()` exchanges time in `reduce()` for time in the searches:
 
 | Option | Default | Time of `reduce()` | Time of a search |
 |---|---|---|---|
-| `iterations` | `-1`: passes until a pass hides no node | `iterations=1` runs one pass, so `reduce()` takes less time | Fewer nodes are hidden, so each search visits more nodes |
+| `iterations` | `-1`: passes until a pass hides no node | `iterations=1` runs one pass of each of the two stages, so `reduce()` takes less time | Fewer nodes are hidden, so each search visits more nodes |
 | `reduction_rule` | `"star_mesh"` | `"star_triangle"` and `"pass_through"` take less time on a small network, on one or two processors and in pure Python | `"star_triangle"` and `"pass_through"` hide fewer nodes, so each search visits more nodes |
 | `max_node_count_of_chain` | `256` nodes in a chain of hidden nodes | A larger limit, or `None` for no limit, makes `reduce()` take more time, because a chain then holds more routes. With the C++ extension, a limit above 256 also makes the reduction of a large graph use more memory | A smaller limit hides fewer nodes, so each search visits more nodes |
 | `lazy` (`GeoGraph` only) | `False`: `reduce()` builds the reduction, for example at the start of a server | `lazy=True` builds nothing, as the loaders do | The first query that needs the reduction builds it |
@@ -195,9 +195,9 @@ A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` cho
 |---|---|
 | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge |
 | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference |
-| `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. This is the reduction rule of release 3.6 |
+| `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. Release 3.6 hid these nodes, in another order |
 
-`"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. With the C++ extension, `"star_mesh"` runs on several threads ([Threads](#threads)).
+`"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. With the C++ extension, each reduction rule runs on several threads ([Threads](#threads)).
 
 On a small network, on one or two processors and in pure Python, a script that loads a network and answers ten queries takes less time with `"star_triangle"`. After a load, call `geograph.reduce(reduction_rule="star_triangle")`.
 
@@ -256,7 +256,7 @@ tnr = TNRGraph.load_from_tnrjson("oceania_roads.tnrjson")
 
 ### Threads
 
-With the C++ extension, `reduce(reduction_rule="star_mesh")` and the build of a `TNRGraph` use one thread for each processor that the process may use. The result does not depend on the count of threads.
+With the C++ extension, `reduce()` and the build of a `TNRGraph` use one thread for each processor that the process may use. The result does not depend on the count of threads.
 
 Set the environment variable `SCGRAPH_MAX_THREADS` to a smaller count on a machine that you share, or in a container that limits the processor time. A value that is not a whole number of 1 or more raises a `ValueError`. The pure-Python build runs on one thread and does not read this variable.
 

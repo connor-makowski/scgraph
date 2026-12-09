@@ -359,8 +359,9 @@ GRAPHS_CHECKED_WITHOUT_ROUTES_TO_THE_BOUNDARY = {"cpp": CHECKED_GRAPHS}
 # and `pass_through` keep them all.
 _FIVE_KEPT_NODES = [{v: 1 for v in range(5) if v != u} for u in range(5)]
 
-# Nodes 0 and 1 are reduced, and the cycle 0, 1, 0 has the length -2.
-CYCLE_OF_REDUCED_NODES = [{1: 1, 2: 2}, {0: -3}, {}]
+# Each reduction rule reduces nodes 0, 1 and 2, and the cycle 0, 1, 0 has the
+# length -2.
+CYCLE_OF_REDUCED_NODES = [{1: 1, 2: 2}, {0: -3, 3: 2}, {0: 2}, {1: 2}]
 
 # Node 5 is reduced, and the cycle 0, 5, 0 has the length -2.
 CYCLE_THROUGH_ONE_KEPT_NODE = [

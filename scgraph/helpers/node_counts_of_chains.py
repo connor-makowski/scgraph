@@ -6,7 +6,7 @@ rules use it. This module is internal.
 first.
 
 A chain is a group of marked nodes that edges of the graph join. A reduction rule
-calls `join_node_to_chains_of_its_neighbors` when a node passes the test of the
+calls `try_to_join_node_to_chains_of_its_neighbors` when a node passes the test of the
 rule. The node joins the chains of its marked neighbors when the chain that they
 make has `max_node_count_of_chain` nodes or fewer. Otherwise the rule keeps the
 node. A union-find stores the chains, as in the C++ version, so both versions
@@ -29,7 +29,7 @@ class NodeCountsOfChains:
         # `_node_counts[root_id]` is the node count of the chain of this root.
         self._node_counts = [1] * node_count
 
-    def _find_root_id(self, node_id: int) -> int:
+    def _find_root_id_of(self, node_id: int) -> int:
         parent_ids = self._parent_ids
         root_id = node_id
         while parent_ids[root_id] != root_id:
@@ -40,7 +40,7 @@ class NodeCountsOfChains:
             parent_ids[node_id], node_id = root_id, parent_ids[node_id]
         return root_id
 
-    def join_node_to_chains_of_its_neighbors(
+    def try_to_join_node_to_chains_of_its_neighbors(
         self,
         node_id: int,
         out_neighbor_ids: Iterable[int],
@@ -69,7 +69,7 @@ class NodeCountsOfChains:
             for neighbor_id in neighbor_ids:
                 if not is_reduced[neighbor_id]:
                     continue
-                root_id = self._find_root_id(neighbor_id)
+                root_id = self._find_root_id_of(neighbor_id)
                 if root_id in root_ids:
                     continue
                 chain_node_count += self._node_counts[root_id]
