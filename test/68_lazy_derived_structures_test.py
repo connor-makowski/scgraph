@@ -539,29 +539,7 @@ def test_graph_prepare_refuses_invalid_targets(
         graph.prepare(bad_targets)
 
 
-def test_graph_reset_cache_empty_targets_keeps_all_caches(graph_class):
-    ch_counter = _CountingHeuristic()
-    tnr_counter = _CountingHeuristic()
-    graph = graph_class(_copy_graph(_PRISM_GRAPH))
-    graph.create_reduction(reduction_rule="pass_through")
-    graph.create_contraction_hierarchy(heuristic_fn=ch_counter.score)
-    graph.create_tnr_hierarchy(
-        num_transit_nodes=2, heuristic_fn=tnr_counter.score
-    )
-    graph.cached_shortest_path(0, 5)
-    calls_before = (len(ch_counter.calls), len(tnr_counter.calls))
-
-    graph.reset_cache([])
-    assert graph.reduced_graph is not None
-    assert graph.get_cache()[0] != 0
-
-    graph.prepare()
-    assert (len(ch_counter.calls), len(tnr_counter.calls)) == calls_before
-
-
-def test_graph_reset_cache_shortest_path_trees_keeps_reduction_and_hierarchies(
-    graph_class,
-):
+def _build_cached_graph(graph_class):
     ch_counter = _CountingHeuristic()
     tnr_counter = _CountingHeuristic()
     graph = graph_class(_copy_graph(_PRISM_GRAPH))
@@ -571,59 +549,49 @@ def test_graph_reset_cache_shortest_path_trees_keeps_reduction_and_hierarchies(
         num_transit_nodes=2, heuristic_fn=tnr_counter.score
     )
     expected = graph.cached_shortest_path(0, 5)
+    return graph, ch_counter, tnr_counter, expected
+
+
+@pytest.mark.parametrize(
+    "targets, expected_cleared",
+    [
+        ([], {"reduction": False, "hierarchy": False, "trees": False}),
+        (
+            ["shortest_path_trees"],
+            {"reduction": False, "hierarchy": False, "trees": True},
+        ),
+        (
+            ["hierarchy"],
+            {"reduction": False, "hierarchy": True, "trees": False},
+        ),
+        (["reduction"], {"reduction": True, "hierarchy": True, "trees": True}),
+    ],
+    ids=["empty_targets", "shortest_path_trees", "hierarchy", "reduction"],
+)
+def test_graph_reset_cache_targets(graph_class, targets, expected_cleared):
+    graph, ch_counter, tnr_counter, expected = _build_cached_graph(graph_class)
     calls_before = (len(ch_counter.calls), len(tnr_counter.calls))
 
-    graph.reset_cache(["shortest_path_trees"])
-    assert all(entry == 0 for entry in graph.get_cache())
-    assert graph.reduced_graph is not None
+    graph.reset_cache(targets)
+    reduction_cleared = graph.reduced_graph is None
+    trees_cleared = all(entry == 0 for entry in graph.get_cache())
 
     graph.prepare()
-    assert (len(ch_counter.calls), len(tnr_counter.calls)) == calls_before
+    assert {
+        "reduction": reduction_cleared,
+        "hierarchy": (
+            len(ch_counter.calls) > calls_before[0]
+            and len(tnr_counter.calls) > calls_before[1]
+        ),
+        "trees": trees_cleared,
+    } == expected_cleared
+    assert (len(ch_counter.calls) > calls_before[0]) == (
+        len(tnr_counter.calls) > calls_before[1]
+    )
+    assert graph.reduced_graph is not None
     assert graph.cached_shortest_path(0, 5) == expected
-    assert graph.get_cache()[0] != 0
-
-
-def test_graph_reset_cache_hierarchy_keeps_reduction_and_trees(graph_class):
-    ch_counter = _CountingHeuristic()
-    tnr_counter = _CountingHeuristic()
-    graph = graph_class(_copy_graph(_PRISM_GRAPH))
-    graph.create_reduction(reduction_rule="pass_through")
-    graph.create_contraction_hierarchy(heuristic_fn=ch_counter.score)
-    graph.create_tnr_hierarchy(
-        num_transit_nodes=2, heuristic_fn=tnr_counter.score
-    )
-    expected = graph.cached_shortest_path(0, 5)
-    calls_before = (len(ch_counter.calls), len(tnr_counter.calls))
-
-    graph.reset_cache(["hierarchy"])
-    assert graph.reduced_graph is not None
-    assert graph.get_cache()[0] != 0
-
-    graph.prepare(["hierarchy"])
-    assert len(ch_counter.calls) > calls_before[0]
-    assert len(tnr_counter.calls) > calls_before[1]
     assert graph.contraction_hierarchy(0, 5) == expected
     assert graph.tnr(0, 5) == expected
-
-
-def test_graph_reset_cache_reduction_cascades_to_hierarchy_and_trees(
-    graph_class,
-):
-    ch_counter = _CountingHeuristic()
-    graph = graph_class(_copy_graph(_PRISM_GRAPH))
-    graph.create_reduction(reduction_rule="pass_through")
-    graph.create_contraction_hierarchy(heuristic_fn=ch_counter.score)
-    expected = graph.cached_shortest_path(0, 5)
-    calls_before = len(ch_counter.calls)
-
-    graph.reset_cache(["reduction"])
-    assert graph.reduced_graph is None
-    assert all(entry == 0 for entry in graph.get_cache())
-
-    graph.prepare()
-    assert graph.reduced_graph is not None
-    assert len(ch_counter.calls) > calls_before
-    assert graph.contraction_hierarchy(0, 5) == expected
 
 
 @pytest.mark.parametrize(
@@ -1296,14 +1264,13 @@ def test_geograph_prepare_refuses_invalid_targets(bad_targets, error_type):
         geograph.prepare(bad_targets)
 
 
-def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
-    tmp_path, monkeypatch, caplog
+def _build_loaded_geograph_with_elevations(
+    tmp_path, monkeypatch, source, filename
 ):
     write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
-    source = _make_geograph()
     source.create_metric("file_metric", weight_per_km=3.0)
     source.create_elevation_metrics(cache_dir=tmp_path)
-    file_path = tmp_path / "full.scgraph"
+    file_path = tmp_path / filename
     source.save_as_scgraph(file_path)
     shutil.rmtree(tmp_path / "elevation")
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
@@ -1318,6 +1285,15 @@ def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
     )
     loaded.create_contraction_hierarchy(
         metric="created_metric", heuristic_fn=ch_counter.score
+    )
+    return loaded, metric_calls, ch_counter
+
+
+def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
+    tmp_path, monkeypatch, caplog
+):
+    loaded, metric_calls, ch_counter = _build_loaded_geograph_with_elevations(
+        tmp_path, monkeypatch, _make_geograph(), "full.scgraph"
     )
     loaded.prepare()
     calls_before = (len(metric_calls), len(ch_counter.calls))
@@ -1379,7 +1355,69 @@ def _make_fully_cached_geograph():
     return geograph, metric_calls, length_ch_counter, cost_ch_counter
 
 
-def test_geograph_reset_cache_empty_targets_keeps_all_caches(caplog):
+@pytest.mark.parametrize(
+    "targets, expected_cleared",
+    [
+        (
+            [],
+            {
+                "metrics": False,
+                "reduction": (False, 0),
+                "hierarchy": (False, False),
+                "trees": (False, False),
+                "snap_index": 0,
+            },
+        ),
+        (
+            ["snap_index"],
+            {
+                "metrics": False,
+                "reduction": (False, 0),
+                "hierarchy": (False, False),
+                "trees": (False, False),
+                "snap_index": 1,
+            },
+        ),
+        (
+            ["shortest_path_trees"],
+            {
+                "metrics": False,
+                "reduction": (False, 0),
+                "hierarchy": (False, False),
+                "trees": (True, True),
+                "snap_index": 0,
+            },
+        ),
+        (
+            ["hierarchy"],
+            {
+                "metrics": False,
+                "reduction": (False, 0),
+                "hierarchy": (True, True),
+                "trees": (False, False),
+                "snap_index": 0,
+            },
+        ),
+        (
+            ["reduction"],
+            {
+                "metrics": False,
+                "reduction": (True, 1),
+                "hierarchy": (True, True),
+                "trees": (True, True),
+                "snap_index": 0,
+            },
+        ),
+    ],
+    ids=[
+        "empty_targets",
+        "snap_index",
+        "shortest_path_trees",
+        "hierarchy",
+        "reduction",
+    ],
+)
+def test_geograph_reset_cache_targets(caplog, targets, expected_cleared):
     geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
     counts_before = (
         len(metric_calls),
@@ -1387,153 +1425,44 @@ def test_geograph_reset_cache_empty_targets_keeps_all_caches(caplog):
         len(cost_ch.calls),
     )
 
-    geograph.reset_cache([])
-    assert geograph.graph_object.reduced_graph is not None
-    assert geograph.graph_object.get_cache()[0] != 0
-    assert geograph.get_graph_object("cost").get_cache()[0] != 0
+    geograph.reset_cache(targets)
+    reduction_cleared = geograph.graph_object.reduced_graph is None
+    length_trees_cleared = all(
+        entry == 0 for entry in geograph.graph_object.get_cache()
+    )
 
     with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
         geograph.prepare()
 
-    assert (
-        len(metric_calls),
-        len(length_ch.calls),
-        len(cost_ch.calls),
-    ) == counts_before
-    assert _count_log_steps(caplog, "reduce the graph") == 0
-    assert _count_log_steps(caplog, "build the snapping index") == 0
-
-
-def test_geograph_reset_cache_snap_index_keeps_other_caches(caplog):
-    geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
-    counts_before = (
-        len(metric_calls),
-        len(length_ch.calls),
-        len(cost_ch.calls),
-    )
-
-    geograph.reset_cache(["snap_index"])
-    assert geograph.graph_object.reduced_graph is not None
-    assert geograph.graph_object.get_cache()[0] != 0
-    assert geograph.get_graph_object("cost").get_cache()[0] != 0
-
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
-        geograph.prepare()
-
-    assert (
-        len(metric_calls),
-        len(length_ch.calls),
-        len(cost_ch.calls),
-    ) == counts_before
-    assert _count_log_steps(caplog, "reduce the graph") == 0
-    assert _count_log_steps(caplog, "build the snapping index") == 1
-
-
-def test_geograph_reset_cache_shortest_path_trees_clears_all_metrics_trees_only(
-    caplog,
-):
-    geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
-    counts_before = (
-        len(metric_calls),
-        len(length_ch.calls),
-        len(cost_ch.calls),
-    )
-
-    geograph.reset_cache(["shortest_path_trees"])
-    assert all(entry == 0 for entry in geograph.graph_object.get_cache())
-    assert all(
+    cost_trees_cleared = all(
         entry == 0 for entry in geograph.get_graph_object("cost").get_cache()
     )
-    assert geograph.graph_object.reduced_graph is not None
-
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
-        geograph.prepare()
-
-    assert (
-        len(metric_calls),
-        len(length_ch.calls),
-        len(cost_ch.calls),
-    ) == counts_before
-    assert _count_log_steps(caplog, "reduce the graph") == 0
-    assert _count_log_steps(caplog, "build the snapping index") == 0
-
-
-def test_geograph_reset_cache_hierarchy_clears_all_metrics_hierarchies_only(
-    caplog,
-):
-    geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
-    counts_before = (
-        len(metric_calls),
-        len(length_ch.calls),
-        len(cost_ch.calls),
-    )
-
-    geograph.reset_cache(["hierarchy"])
-    assert geograph.graph_object.reduced_graph is not None
-    assert geograph.graph_object.get_cache()[0] != 0
-    assert geograph.get_graph_object("cost").get_cache()[0] != 0
-
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
-        geograph.prepare()
-
-    assert len(metric_calls) == counts_before[0]
-    assert len(length_ch.calls) > counts_before[1]
-    assert len(cost_ch.calls) > counts_before[2]
-    assert _count_log_steps(caplog, "reduce the graph") == 0
-    assert _count_log_steps(caplog, "build the snapping index") == 0
-
-
-def test_geograph_reset_cache_reduction_cascades_but_keeps_metrics_and_snap_index(
-    caplog,
-):
-    geograph, metric_calls, length_ch, cost_ch = _make_fully_cached_geograph()
-    counts_before = (
-        len(metric_calls),
-        len(length_ch.calls),
-        len(cost_ch.calls),
-    )
-
-    geograph.reset_cache(["reduction"])
-    assert geograph.graph_object.reduced_graph is None
-    assert all(entry == 0 for entry in geograph.graph_object.get_cache())
-
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
-        geograph.prepare()
-
-    assert len(metric_calls) == counts_before[0]
-    assert len(length_ch.calls) > counts_before[1]
-    assert len(cost_ch.calls) > counts_before[2]
-    assert _count_log_steps(caplog, "reduce the graph") == 1
-    assert _count_log_steps(caplog, "build the snapping index") == 0
+    assert {
+        "metrics": len(metric_calls) > counts_before[0],
+        "reduction": (
+            reduction_cleared,
+            _count_log_steps(caplog, "reduce the graph"),
+        ),
+        "hierarchy": (
+            len(length_ch.calls) > counts_before[1],
+            len(cost_ch.calls) > counts_before[2],
+        ),
+        "trees": (length_trees_cleared, cost_trees_cleared),
+        "snap_index": _count_log_steps(caplog, "build the snapping index"),
+    } == expected_cleared
 
 
 def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data(
     tmp_path, monkeypatch, caplog
 ):
-    write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
     source = GeoGraph(
         graph=_copy_graph(_PRISM_GRAPH),
         nodes=[list(point) for point in _PRISM_NODES],
     )
-    source.create_metric("file_metric", weight_per_km=3.0)
-    source.create_elevation_metrics(cache_dir=tmp_path)
-    file_path = tmp_path / "selective_metrics.scgraph"
-    source.save_as_scgraph(file_path)
-    shutil.rmtree(tmp_path / "elevation")
-    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
-
-    metric_calls = []
-    ch_counter = _CountingHeuristic()
-    loaded = GeoGraph.load_from_scgraph(str(file_path))
+    loaded, metric_calls, ch_counter = _build_loaded_geograph_with_elevations(
+        tmp_path, monkeypatch, source, "selective_metrics.scgraph"
+    )
     loaded.create_reduction(reduction_rule="pass_through", lazy=True)
-    loaded.create_metric(
-        "created_metric",
-        edge_weight_fn=lambda e: (metric_calls.append(1), e["length"] * 2.0)[1],
-        off_graph_weight_per_km=2.0,
-    )
-    loaded.create_contraction_hierarchy(
-        metric="created_metric", heuristic_fn=ch_counter.score
-    )
     loaded.prepare()
     loaded.get_shortest_path(
         _PRISM_ORIGIN,
