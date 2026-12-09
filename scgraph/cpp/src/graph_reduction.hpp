@@ -12,11 +12,11 @@
 //
 // WHAT IT ANSWERS
 //   A reduction rule marks some nodes of a graph (star_triangle_graph_reducer.hpp,
-//   pass_through_graph_reducer.hpp). A marked node is a "reduced" node, and the other nodes
-//   are "kept" nodes. A "route" joins a node to a kept node, and every node between its two
-//   ends is reduced. A route has one weight for each metric: the sum of the weights of its
-//   edges. A route "dominates" another route between the same two nodes when its weight is
-//   not above the other's in any metric.
+//   star_mesh_graph_reducer.hpp, pass_through_graph_reducer.hpp). A marked node is a "reduced"
+//   node, and the other nodes are "kept" nodes. A "route" joins a node to a kept node, and
+//   every node between its two ends is reduced. A route has one weight for each metric: the
+//   sum of the weights of its edges. A route "dominates" another route between the same two
+//   nodes when its weight is not above the other's in any metric.
 //   build_graph_reduction returns, for each node and each kept node, every route that no
 //   other route dominates. Of several routes with the same weights, it returns one. With one
 //   metric, this is one shortest route for each pair of nodes.
@@ -138,6 +138,61 @@
 //     so they give the same weights to the last bit.
 //   - One search builds an edge with its weights, its nearest hidden node and the edge that
 //     is expanded next, so the three always describe the same route.
+//
+// A REDUCTION WITHOUT ROUTES TO THE BOUNDARY
+//   What it answers. A search visits kept nodes only. So a query that starts or ends at a
+//   reduced node must first reach the kept nodes around its chain. A route to the boundary
+//   joins a reduced node to a boundary node of its chain, through reduced nodes only. A
+//   search follows it from the reduced node: forwards for an origin, backwards for a
+//   destination. A boundary node of a chain is a kept node with an edge to or from the chain.
+//   The row of a reduced node holds its routes to the boundary: one edge for each route. Most
+//   edges of a reduction are routes to the boundary, and a query reads the routes of two
+//   nodes at most: its origin and its destination. When the chains are short, a query finds
+//   these routes with one search inside the chain. With
+//   `may_omit_routes_to_the_boundary` true, the kernel builds the rows of the kept nodes only.
+//   The reduction then holds less memory, and its build takes less time. The star-mesh reduction
+//   rule limits the size of its chains for this purpose (star_mesh_graph_reducer.hpp). The kernel
+//   builds this form for one metric with no negative weight. For another reduction it builds
+//   the routes to the boundary of every reduced node. has_routes_to_the_boundary() says which
+//   form a reduction has.
+//
+//   How the data is stored.
+//   - The row of a kept node holds one edge to each kept node that it reaches by an edge of
+//     the graph or through a chain. This edge is the shortest of these routes. The row of a
+//     reduced node is empty.
+//   - reduced_inverse_graph holds the same edges by their destination. In
+//     reduced_inverse_graph, the nearest hidden node of an edge is the last hidden node of
+//     its route.
+//   - Four arrays list the reduced nodes and the inbound nodes of each chain. Inbound nodes,
+//     outbound nodes and indexes in a chain are defined in searches_in_chain.hpp.
+//   Example: the graph above, with its hours as the one metric. Nodes 2, 3 and 4 are three
+//   chains of one reduced node, each with the inbound node 0 and the outbound node 1. The row
+//   of node 0 holds one edge to node 1, of 1 hour, with the nearest hidden node 2. The rows of
+//   nodes 2, 3 and 4 are empty.
+//
+//   How a run goes.
+//   1. Number the chains, and list the reduced nodes and the inbound nodes of each chain.
+//   2. For each chain, find one shortest route from each inbound node to each outbound node
+//      (find_contracted_edges_of_the_chain, searches_in_chain.hpp). The chains are the tasks of
+//      the threads (tasks_on_threads.hpp).
+//   3. Write the rows of the kept nodes, from these routes and from the edges of the graph
+//      between two kept nodes. Then write reduced_inverse_graph from these rows.
+//   A query reads this reduction in GraphReducer (graph_reducer.hpp). searches_in_chain.hpp
+//   explains the searches of a query inside a chain.
+//   Example: the three chains give the routes from node 0 to node 1 of 1 hour (through
+//   node 2), 2 hours (node 3) and 3 hours (node 4). In step 3, the route of 1 hour stays.
+//
+//   Why the result is right.
+//   - An edge of the graph never joins two chains. So a route between two kept nodes whose
+//     inner nodes are all reduced stays in one chain, and the searches of step 2 find the
+//     shortest one.
+//   - The search of a query finds the routes to the boundary that the missing rows would hold.
+//     So a query gives the same lengths with both forms.
+//   - The rows do not depend on the count of threads. A thread writes the routes of its
+//     chains to its own list of edges. Step 3 orders the edges of a row by their kept node,
+//     then by their weight, then by their nearest hidden node. An edge of the graph has no
+//     hidden node, so it comes first among equal weights. So the edge that stays between
+//     two nodes is always the same.
 
 // One of the two reduced graphs of a reduction. Each array is read in place.
 struct ReducedGraphArrays {
@@ -165,6 +220,22 @@ struct GraphReduction {
     // has no finite weight
     std::vector<double> largest_finite_weights;
     std::vector<double> median_finite_weights;
+    // The four arrays below list the reduced nodes and the inbound nodes of each chain when the
+    // reduction has no routes to the boundary, and they are empty otherwise.
+    // The reduced nodes of chain c are reduced_node_ids_of_all_chains from
+    // index_of_the_first_reduced_node_of_each_chain[c] up to, but not including,
+    // index_of_the_first_reduced_node_of_each_chain[c + 1]. Its inbound nodes are read from
+    // index_of_the_first_inbound_node_of_each_chain and inbound_node_ids_of_all_chains in the
+    // same way. Both are in ascending node id. The reduced node of index i in chain c is
+    // reduced_node_ids_of_all_chains[index_of_the_first_reduced_node_of_each_chain[c] + i].
+    std::span<const int32_t> index_of_the_first_reduced_node_of_each_chain;
+    std::span<const int32_t> reduced_node_ids_of_all_chains;
+    std::span<const int32_t> index_of_the_first_inbound_node_of_each_chain;
+    std::span<const int32_t> inbound_node_ids_of_all_chains;
+
+    // This function returns false when the rows of the reduced nodes are empty. The reduction
+    // then has no routes to the boundary.
+    bool has_routes_to_the_boundary() const { return index_of_the_first_reduced_node_of_each_chain.empty(); }
 };
 
 // The edges of a graph by origin, with one array of weights for each metric, by edge id
@@ -194,13 +265,18 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
 // NegativeCycleException (graph_utils.hpp) when a search meets a cycle of negative length. The
 // nodes of such a cycle are all reduced, or all reduced but one.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
-                                                      std::span<const uint8_t> node_is_reduced);
+                                                      std::span<const uint8_t> node_is_reduced,
+                                                      bool may_omit_routes_to_the_boundary = false);
 
 // The same for a caller that already holds the inverse edges: the edges of `edges` reversed,
 // by destination, in the order of their edge ids. The arrays are not checked.
 // `free_inverse_edges` is called when the kernel has read the inverse edges for the last
 // time, so that the caller can free them before the kernel allocates the second reduced graph.
+// With `may_omit_routes_to_the_boundary` true, the kernel omits the routes to the boundary when
+// the reduction has one metric and no weight is negative. The rows of the reduced nodes then
+// stay empty. The caller reads has_routes_to_the_boundary() to know.
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       const GraphEdgeArrays& inverse_edges,
                                                       std::span<const uint8_t> node_is_reduced,
-                                                      const std::function<void()>& free_inverse_edges);
+                                                      const std::function<void()>& free_inverse_edges,
+                                                      bool may_omit_routes_to_the_boundary = false);

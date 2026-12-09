@@ -184,10 +184,15 @@ A **reduction rule** marks the nodes that `reduce()` hides. `reduction_rule` cho
 
 | `reduction_rule` | The nodes that it hides |
 |---|---|
-| `"star_triangle"`, the default | A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference |
+| `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge |
+| `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference |
 | `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. This is the reduction rule of release 3.6 |
 
-The default reduction rule usually hides more nodes. Route lengths are the same with both reduction rules, and without a reduction, up to rounding in their last digits. A reduced graph adds the weights of a route in another order. So compare two lengths with a tolerance, for example with `math.isclose`, and not with `==` or `>`.
+`"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. A search visits fewer nodes when more nodes are hidden. With the C++ extension, `"star_mesh"` runs on several threads ([Threads](#threads)).
+
+On a small network, on one or two processors and in pure Python, `reduce()` takes longer with `"star_mesh"` than with `"star_triangle"`. In these three cases, a script that loads a network and answers ten queries takes less time with `"star_triangle"`. After a load, call `geograph.reduce(reduction_rule="star_triangle")`.
+
+Route lengths are the same with every reduction rule, and without a reduction, up to rounding in their last digits. A reduced graph adds the weights of a route in another order. So compare two lengths with a tolerance, for example with `math.isclose`, and not with `==` or `>`.
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#4-graph-reduction) explains the reduction.
 
@@ -220,6 +225,8 @@ route = oceania_roads.get_shortest_path(
 
 A hierarchy belongs to one metric. `oceania_roads.graph_object` is the graph of the lengths. For another metric, build the hierarchy on `oceania_roads.get_graph_object(metric)`, and pass `metric` to `get_shortest_path`. When you create the same metric a second time, it gets a new graph: build its hierarchy again.
 
+With the C++ extension, the build of a `TNRGraph` runs on several threads ([Threads](#threads)).
+
 A hierarchy can be saved, and loaded again in place of a new preprocessing. A hierarchy with transit nodes (`algorithm_fn='tnr'`) is built and saved the same way:
 
 ```py
@@ -237,6 +244,12 @@ tnr = TNRGraph.load_from_tnrjson("oceania_roads.tnrjson")
 ```
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#trees-and-hierarchies) explains how a tree and a hierarchy answer a query.
+
+### Threads
+
+With the C++ extension, `reduce(reduction_rule="star_mesh")` and the build of a `TNRGraph` use one thread for each processor that the process may use. The result does not depend on the count of threads.
+
+Set the environment variable `SCGRAPH_MAX_THREADS` to a smaller count on a machine that you share, or in a container that limits the processor time. A value that is not a whole number of 1 or more raises a `ValueError`. The pure-Python build runs on one thread and does not read this variable.
 
 ## A* Heuristics
 
@@ -287,7 +300,7 @@ logging.basicConfig()  # send log messages to the console
 logging.getLogger("scgraph").setLevel(logging.INFO)
 world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
-# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_triangle', 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'metrics': 1, 'nodes': ..., ..., 'duration_ms': ...}
 ```
 
 Show the DEBUG messages to see how much work a load or a query did. Each step then logs one line:
@@ -298,7 +311,7 @@ world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
 # DEBUG:scgraph.geograph:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}
 # DEBUG:scgraph.geograph:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}
-# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_triangle', 'metrics': 1, ...}
+# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'metrics': 1, ...}
 # DEBUG:scgraph.geograph:find the shortest path: {'algorithm': 'bidirectional_buckets', 'node_scans': ..., ...}
 ```
 

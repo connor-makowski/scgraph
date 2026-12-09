@@ -28,7 +28,10 @@ Two uses of one script:
    median of the runs and are reported beyond x1.05 and 5 MiB. It then prints the
    tables of benchmark.md with both versions side by side: the change in bold where
    the rule sees one, ≈ elsewhere (without reduce's Added memory, mostly noise, and
-   the CH/TNR speed-up columns, which are ratios already). A surprising row is simply
+   the CH/TNR speed-up columns, which are ratios already). The first version may not
+   have a state: release 3.6.0 has the pass-through rule only. In the tables, a row
+   of such a state is compared with the `Pass-Through (Full)` row of the first
+   version, and its cell is marked ¹. A surprising row is simply
    re-run.
 
 Subsets (--only) and the changes that need them:
@@ -36,7 +39,7 @@ Subsets (--only) and the changes that need them:
                and the time to a reduced geograph (Load with Reduction)
                (loaders, file formats, graph construction, snapping index)
     reduce     reduce() to each reduced state: time and results (graph_reducer and
-               its two reduction rules)
+               its reduction rules)
     query      get_shortest_path per algorithm, and get_pareto_paths on us_freeway,
                in each state (graph.py, geograph.py queries, cpp/src/graph*,
                cpp/src/pareto_paths.hpp)
@@ -79,12 +82,13 @@ compare runs of the same --only and --networks. Reduction states are explicit:
 
     Not Reduced             no reduction (the loads pass reduce_iterations=0)
     Pass-Through (Full)     the reduction rule of the pass-through nodes
-    Star-Triangle (Full)  the star-triangle reduction rule
+    Star-Triangle (Full)    the star-triangle reduction rule
+    Star-Mesh (Full)        the star-mesh reduction rule
 
 "Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
 A state of n passes would be named "Pass-Through (n Pass)". A version without the
-parameter `reduction_rule` of reduce() has the first two states only, and gets no row
-for the third. No row depends on the version's reduction default:
+parameter `reduction_rule` of reduce() has the first two states only. A version gets no
+row for a reduction rule that it does not have. No row depends on the version's reduction default:
 "Load with Reduction" is the time of load_geograph with reduce_iterations=-1, then of
 reduce(lazy=False), which builds the reduction that the load asked for. A version without
 the parameter `lazy` builds it in the load. Both reduce with the default reduction rule of
@@ -187,7 +191,16 @@ REDUCTION_STATES = [
     ("Not Reduced", 0, None),
     ("Pass-Through (Full)", -1, "pass_through"),
     ("Star-Triangle (Full)", -1, "star_triangle"),
+    ("Star-Mesh (Full)", -1, "star_mesh"),
 ]
+
+# The state that a comparison reads in its first version, for a state that this
+# version does not have. Release 3.6.0 has the pass-through rule only, so a row of
+# another reduction rule is compared with its `Pass-Through (Full)` row.
+REFERENCE_STATE_OF_MISSING_STATE = {
+    "Star-Triangle (Full)": "Pass-Through (Full)",
+    "Star-Mesh (Full)": "Pass-Through (Full)",
+}
 # The frozen scenario of the Pareto paths (see the docstring): the network, the
 # metric "hours" (also created by the misc section), the width in degrees of the
 # square cells of the toll zones, and the toll for 1 km in a toll zone
@@ -293,7 +306,8 @@ def mean_time(results, section, row, column, calls, key):
 
 def summarize(out):
     """What a call returns that must not change between versions: a length, or for a
-    list of Pareto paths their count and the totals of the first and the last."""
+    list of Pareto paths their count and the totals of the first and the last.
+    """
     if isinstance(out, list):
         totals = [
             [round_length(path["metric_totals"][m]) for m in PARETO_METRICS]
@@ -322,6 +336,9 @@ def time_reduce(graph_object, iterations, reduction_rule):
             iterations=iterations,
             reduction_rule=reduction_rule,
         )[0]
+    except ValueError:
+        # The version has the parameter, and not this reduction rule
+        return None
     except TypeError:
         # A version without the parameter `reduction_rule` has the reduction rule of
         # the pass-through nodes only
@@ -518,7 +535,10 @@ def bench_pareto_paths(results):
         return
     for state, iterations, reduction_rule in REDUCTION_STATES:
         if iterations:
-            if time_reduce(geo.graph_object, iterations, reduction_rule) is None:
+            if (
+                time_reduce(geo.graph_object, iterations, reduction_rule)
+                is None
+            ):
                 continue
         else:
             geo.graph_object.reduce(iterations=0)
@@ -936,7 +956,9 @@ def snap_table(rows, geokdtree_version):
     """The snap table of one run: GeoKDTree as the reference, then OrderedSnapIndex and the
     factor between the two. A version without OrderedSnapIndex gets the reference alone.
     """
-    with_snap_index = any("OrderedSnapIndex" in values for values in rows.values())
+    with_snap_index = any(
+        "OrderedSnapIndex" in values for values in rows.values()
+    )
     headers = ["Measure", f"GeoKDTree {geokdtree_version}"]
     if with_snap_index:
         headers += ["OrderedSnapIndex", "OrderedSnapIndex against GeoKDTree"]
@@ -1148,6 +1170,7 @@ def side_by_side(base, head, labels):
                 if (c["column"], c["unit"]) not in columns:
                     columns.append((c["column"], c["unit"]))
     lines = []
+    has_reference_state = False
     for number, section in enumerate(SECTIONS, 1):
         keys = [k for k in rows if k[0] == section]
         if not keys:
@@ -1190,8 +1213,18 @@ def side_by_side(base, head, labels):
             ]
             for column, unit in rows[key]:
                 cell = (section, row, column)
+                is_reference_state = False
                 if unit == "ms":
                     vb, vh = times_b.get(cell) or [], times_h.get(cell) or []
+                    if not vb:
+                        # The first version does not have the state of this row:
+                        # its time is the time of the reference state
+                        reference_row = tuple(
+                            REFERENCE_STATE_OF_MISSING_STATE.get(part, part)
+                            for part in row
+                        )
+                        vb = times_b.get((section, reference_row, column)) or []
+                        is_reference_state = bool(vb) and reference_row != row
                     b, h = min(vb, default=None), min(vh, default=None)
                     if b and h:
                         text = (
@@ -1220,6 +1253,9 @@ def side_by_side(base, head, labels):
                     fmt(v, unit) if unit != "ms" or cell in times else "–"
                     for v, times in ((b, times_b), (h, times_h))
                 )
+                if is_reference_state:
+                    b_text = f"{fmt(b, unit)} ¹"
+                    has_reference_state = True
                 lines.append(
                     "| "
                     + " | ".join(lead + measure + [b_text, h_text, text])
@@ -1227,6 +1263,13 @@ def side_by_side(base, head, labels):
                 )
                 lead = [""] * len(lead)
         lines.append("")
+    if has_reference_state:
+        lines += [
+            f"¹ {labels[0]} does not have this state. The cell gives the time of"
+            " its `Pass-Through (Full)` row, and the Change column compares with"
+            " this time.",
+            "",
+        ]
     totals = [
         statistics.median(r["total_s"] for r in runs) for runs in (base, head)
     ]
@@ -1264,7 +1307,9 @@ def snap_comparison(units, times, memory, labels, geokdtree_versions):
     lines = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
     for row, unit in units.items():
         reference = best(1, row, "GeoKDTree") or best(0, row, "GeoKDTree")
-        b, h = best(0, row, "OrderedSnapIndex"), best(1, row, "OrderedSnapIndex")
+        b, h = best(0, row, "OrderedSnapIndex"), best(
+            1, row, "OrderedSnapIndex"
+        )
         change = "–"
         if b and h and unit == "ms":
             cell = ("snap", row, "OrderedSnapIndex")

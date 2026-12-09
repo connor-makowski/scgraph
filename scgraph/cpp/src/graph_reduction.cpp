@@ -5,10 +5,13 @@
 #include <memory>
 #include <queue>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
+#include "searches_in_chain.hpp"
 #include "csr_graph.hpp"
 #include "graph_reduction.hpp"
 #include "graph_utils.hpp"
+#include "tasks_on_threads.hpp"
 
 // A first pass counts the weights of each of 16,384 ranges, which gives the range of the
 // median. A second pass copies the weights of this range, and only these are sorted. The range
@@ -32,11 +35,11 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
     if (finite_count == 0) {
         return {0.0, 0.0};
     }
-    // The median is the weight number `rank` of its range, from 0
-    size_t rank = finite_count / 2;
+    // The median is the weight at the index `median_index` in the weights of its range, from 0
+    size_t median_index = finite_count / 2;
     size_t median_range = 0;
-    while (rank >= range_counts[median_range]) {
-        rank -= range_counts[median_range++];
+    while (median_index >= range_counts[median_range]) {
+        median_index -= range_counts[median_range++];
     }
     std::vector<double> range_weights;
     range_weights.reserve(range_counts[median_range]);
@@ -45,8 +48,8 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
             range_weights.push_back(weight);
         }
     }
-    std::nth_element(range_weights.begin(), range_weights.begin() + rank, range_weights.end());
-    return {largest_finite_weight, range_weights[rank]};
+    std::nth_element(range_weights.begin(), range_weights.begin() + median_index, range_weights.end());
+    return {largest_finite_weight, range_weights[median_index]};
 }
 
 void append_hidden_nodes(const ReducedGraphArrays& reduced_graph, int32_t edge_id, std::vector<int32_t>& node_ids) {
@@ -221,6 +224,9 @@ struct OwnedArrays {
     std::vector<uint8_t> node_is_reduced;
     std::vector<int32_t> node_chain_ids;
     OwnedReducedGraph reduced_graph, reduced_inverse_graph;
+    // These arrays are empty when the reduction has routes to the boundary.
+    std::vector<int32_t> index_of_the_first_reduced_node_of_each_chain, reduced_node_ids_of_all_chains;
+    std::vector<int32_t> index_of_the_first_inbound_node_of_each_chain, inbound_node_ids_of_all_chains;
 };
 
 // Throws NegativeCycleException when the route of `node_id` in the current search goes through
@@ -531,9 +537,10 @@ void sort_records_by_row(const ReducedGraphRecords& records, size_t metric_count
     }
 }
 
-// Numbers the chains: the groups of reduced nodes joined by edges, in any direction
-void number_chains(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
-                   std::span<const uint8_t> node_is_reduced, std::vector<int32_t>& node_chain_ids) {
+// This function numbers the chains: the groups of reduced nodes joined by edges, in any
+// direction. It returns their count.
+int32_t number_chains(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
+                      std::span<const uint8_t> node_is_reduced, std::vector<int32_t>& node_chain_ids) {
     const int32_t node_count = static_cast<int32_t>(node_is_reduced.size());
     node_chain_ids.assign(node_count, -1);
     int32_t chain_count = 0;
@@ -560,6 +567,7 @@ void number_chains(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_
         }
         ++chain_count;
     }
+    return chain_count;
 }
 
 ReducedGraphArrays view_reduced_graph(const OwnedReducedGraph& reduced_graph) {
@@ -589,21 +597,217 @@ struct InverseEdges {
     }
 };
 
-}  // namespace
+// This function lists the reduced nodes and the inbound nodes of each chain, in ascending node id.
+// `index_of_each_node_in_the_reduced_node_ids_of_its_chain` gets the index of each reduced node in
+// the list of the reduced nodes of its chain (searches_in_chain.hpp).
+void list_reduced_nodes_and_inbound_nodes_of_each_chain(
+    const GraphEdgeArrays& inverse_edges, std::span<const uint8_t> node_is_reduced, int32_t chain_count,
+    OwnedArrays& arrays, std::vector<int32_t>& index_of_each_node_in_the_reduced_node_ids_of_its_chain) {
+    const int32_t node_count = static_cast<int32_t>(node_is_reduced.size());
+    const std::vector<int32_t>& node_chain_ids = arrays.node_chain_ids;
+    // The reduced nodes of all chains, chain after chain.
+    std::vector<int32_t>& reduced_node_ids = arrays.reduced_node_ids_of_all_chains;
+    std::vector<int32_t>& inbound_node_ids = arrays.inbound_node_ids_of_all_chains;
+    // first_reduced_index[c] is the index in reduced_node_ids of the first reduced node of chain c.
+    std::vector<int32_t>& first_reduced_index = arrays.index_of_the_first_reduced_node_of_each_chain;
+    // The same for inbound_node_ids.
+    std::vector<int32_t>& first_inbound_index = arrays.index_of_the_first_inbound_node_of_each_chain;
+    first_reduced_index.assign(chain_count + 1, 0);
+    for (int32_t node_id = 0; node_id < node_count; ++node_id) {
+        if (node_is_reduced[node_id]) {
+            ++first_reduced_index[node_chain_ids[node_id] + 1];
+        }
+    }
+    for (int32_t chain_id = 0; chain_id < chain_count; ++chain_id) {
+        first_reduced_index[chain_id + 1] += first_reduced_index[chain_id];
+    }
+    reduced_node_ids.resize(first_reduced_index[chain_count]);
+    index_of_each_node_in_the_reduced_node_ids_of_its_chain.assign(node_count, -1);
+    // reduced_count[c] counts the reduced nodes of chain c listed so far.
+    std::vector<int32_t> reduced_count(chain_count, 0);
+    for (int32_t node_id = 0; node_id < node_count; ++node_id) {
+        if (node_is_reduced[node_id]) {
+            const int32_t chain_id = node_chain_ids[node_id];
+            index_of_each_node_in_the_reduced_node_ids_of_its_chain[node_id] = reduced_count[chain_id]++;
+            reduced_node_ids[first_reduced_index[chain_id] +
+                             index_of_each_node_in_the_reduced_node_ids_of_its_chain[node_id]] = node_id;
+        }
+    }
+    // The inbound nodes of a chain are the kept nodes with an edge into one of its reduced nodes.
+    first_inbound_index.assign(1, 0);
+    // last_chain_id[v] is the last chain that listed the kept node v as an inbound node, -1 before
+    // any.
+    std::vector<int32_t> last_chain_id(node_count, -1);
+    for (int32_t chain_id = 0; chain_id < chain_count; ++chain_id) {
+        // The index of a reduced node in the list of the reduced nodes of its chain.
+        for (int32_t index = 0; index < reduced_count[chain_id]; ++index) {
+            const int32_t reduced_node_id = reduced_node_ids[first_reduced_index[chain_id] + index];
+            for (int32_t edge_id = inverse_edges.node_first_edge_ids[reduced_node_id];
+                 edge_id < inverse_edges.node_first_edge_ids[reduced_node_id + 1]; ++edge_id) {
+                const int32_t origin_node_id = inverse_edges.edge_destination_node_ids[edge_id];
+                if (!node_is_reduced[origin_node_id] && last_chain_id[origin_node_id] != chain_id) {
+                    last_chain_id[origin_node_id] = chain_id;
+                    inbound_node_ids.push_back(origin_node_id);
+                }
+            }
+        }
+        std::sort(inbound_node_ids.begin() + first_inbound_index.back(), inbound_node_ids.end());
+        first_inbound_index.push_back(static_cast<int32_t>(inbound_node_ids.size()));
+    }
+}
 
-std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
-                                                      const GraphEdgeArrays& inverse_edges,
-                                                      std::span<const uint8_t> node_is_reduced,
-                                                      const std::function<void()>& free_inverse_edges) {
+// EdgeBetweenKeptNodes holds an edge between two kept nodes, before the rows of the two reduced
+// graphs are written. The kept node whose row holds the edge is its origin.
+struct EdgeBetweenKeptNodes {
+    int32_t destination_node_id, first_hidden_node_id, last_hidden_node_id;
+    double weight;
+};
+
+// This function writes the edges between kept nodes into the two reduced graphs. It reads the
+// contracted edges of every thread, and the edges of the graph between two kept nodes.
+// Of two edges between the same nodes the shortest stays. Of two with the same weight, an edge
+// of the graph stays, or else the contracted edge with the lowest first hidden node. So the rows
+// do not depend on which thread searched which chain.
+// The second reduced graph holds the edges of the first one by their destination, so the two
+// are exactly the reverse of each other.
+void write_edges_between_kept_nodes(
+    const GraphEdgeArrays& edges, std::span<const uint8_t> node_is_reduced,
+    const std::vector<std::vector<ContractedEdge>>& contracted_edges_of_each_thread, OwnedArrays& arrays) {
+    const int32_t node_count = static_cast<int32_t>(node_is_reduced.size());
+    const std::span<const double> weights = edges.weights_of_metrics[0];
+    // True for an edge of the graph between two kept nodes, open, and not a loop. An edge of
+    // infinite weight is closed, and no search follows an edge from a node to itself.
+    const auto should_copy_edge = [&](int32_t node_id, int32_t edge_id) {
+        const int32_t destination_node_id = edges.edge_destination_node_ids[edge_id];
+        return !node_is_reduced[destination_node_id] && destination_node_id != node_id &&
+               weights[edge_id] != std::numeric_limits<double>::infinity();
+    };
+    // first_index[v] is the index in edges_between_kept_nodes of the first edge of node v.
+    // first_index[v + 1] ends them.
+    std::vector<int32_t> first_index(node_count + 1, 0);
+    for (const std::vector<ContractedEdge>& contracted_edges : contracted_edges_of_each_thread) {
+        for (const ContractedEdge& edge : contracted_edges) {
+            ++first_index[edge.origin_node_id + 1];
+        }
+    }
+    for (int32_t node_id = 0; node_id < node_count; ++node_id) {
+        if (!node_is_reduced[node_id]) {
+            for (int32_t edge_id = edges.node_first_edge_ids[node_id]; edge_id < edges.node_first_edge_ids[node_id + 1];
+                 ++edge_id) {
+                first_index[node_id + 1] += should_copy_edge(node_id, edge_id);
+            }
+        }
+        first_index[node_id + 1] += first_index[node_id];
+    }
+    std::vector<EdgeBetweenKeptNodes> edges_between_kept_nodes(first_index[node_count]);
+    // next_index[v] is the index in edges_between_kept_nodes where the next edge of node v goes.
+    std::vector<int32_t> next_index(first_index.begin(), first_index.end() - 1);
+    for (int32_t node_id = 0; node_id < node_count; ++node_id) {
+        if (!node_is_reduced[node_id]) {
+            for (int32_t edge_id = edges.node_first_edge_ids[node_id]; edge_id < edges.node_first_edge_ids[node_id + 1];
+                 ++edge_id) {
+                if (should_copy_edge(node_id, edge_id)) {
+                    edges_between_kept_nodes[next_index[node_id]++] = {edges.edge_destination_node_ids[edge_id], -1, -1,
+                                                            weights[edge_id]};
+                }
+            }
+        }
+    }
+    for (const std::vector<ContractedEdge>& contracted_edges : contracted_edges_of_each_thread) {
+        for (const ContractedEdge& edge : contracted_edges) {
+            edges_between_kept_nodes[next_index[edge.origin_node_id]++] = {edge.destination_node_id, edge.first_hidden_node_id,
+                                                                edge.last_hidden_node_id, edge.weight};
+        }
+    }
+
+    OwnedReducedGraph& graph = arrays.reduced_graph;
+    OwnedReducedGraph& inverse_graph = arrays.reduced_inverse_graph;
+    graph.node_first_edge_ids.assign(node_count + 1, 0);
+    inverse_graph.node_first_edge_ids.assign(node_count + 1, 0);
+    std::vector<double>& graph_weights = graph.weights_of_metrics.emplace_back();
+    // This array holds the last hidden node of each edge of the first reduced graph, for the
+    // second one.
+    std::vector<int32_t> edge_last_hidden_node_ids;
+    for (int32_t node_id = 0; node_id < node_count; ++node_id) {
+        EdgeBetweenKeptNodes* const row_begin = edges_between_kept_nodes.data() + first_index[node_id];
+        EdgeBetweenKeptNodes* const row_end = edges_between_kept_nodes.data() + first_index[node_id + 1];
+        // An edge of the graph has no hidden node, which is written -1
+        std::sort(row_begin, row_end, [](const EdgeBetweenKeptNodes& a, const EdgeBetweenKeptNodes& b) {
+            return std::tie(a.destination_node_id, a.weight, a.first_hidden_node_id) <
+                   std::tie(b.destination_node_id, b.weight, b.first_hidden_node_id);
+        });
+        for (const EdgeBetweenKeptNodes* edge = row_begin; edge < row_end; ++edge) {
+            if (edge > row_begin && edge->destination_node_id == (edge - 1)->destination_node_id) {
+                continue;
+            }
+            graph.edge_destination_node_ids.push_back(edge->destination_node_id);
+            graph.edge_nearest_hidden_node_ids.push_back(edge->first_hidden_node_id);
+            graph_weights.push_back(edge->weight);
+            edge_last_hidden_node_ids.push_back(edge->last_hidden_node_id);
+            ++inverse_graph.node_first_edge_ids[edge->destination_node_id + 1];
+        }
+        graph.node_first_edge_ids[node_id + 1] = static_cast<int32_t>(graph.edge_destination_node_ids.size());
+    }
+    for (int32_t node_id = 0; node_id < node_count; ++node_id) {
+        inverse_graph.node_first_edge_ids[node_id + 1] += inverse_graph.node_first_edge_ids[node_id];
+    }
+    const size_t edge_count = graph.edge_destination_node_ids.size();
+    inverse_graph.edge_destination_node_ids.resize(edge_count);
+    inverse_graph.edge_nearest_hidden_node_ids.resize(edge_count);
+    std::vector<double>& inverse_graph_weights = inverse_graph.weights_of_metrics.emplace_back(edge_count);
+    // next_inverse_edge_id[v] is the id of the next edge of node v in the second reduced graph.
+    std::vector<int32_t> next_inverse_edge_id(inverse_graph.node_first_edge_ids.begin(),
+                                              inverse_graph.node_first_edge_ids.end() - 1);
+    // The rows are read in ascending node id, so a row of the second graph is in ascending id
+    // of its kept nodes too
+    for (int32_t node_id = 0; node_id < node_count; ++node_id) {
+        for (int32_t edge_id = graph.node_first_edge_ids[node_id]; edge_id < graph.node_first_edge_ids[node_id + 1];
+             ++edge_id) {
+            const int32_t inverse_edge_id = next_inverse_edge_id[graph.edge_destination_node_ids[edge_id]]++;
+            inverse_graph.edge_destination_node_ids[inverse_edge_id] = node_id;
+            inverse_graph.edge_nearest_hidden_node_ids[inverse_edge_id] = edge_last_hidden_node_ids[edge_id];
+            inverse_graph_weights[inverse_edge_id] = graph_weights[edge_id];
+        }
+    }
+}
+
+// This function builds a reduction of one metric without the routes to the boundary. It writes
+// the edges between kept nodes, and the rows of the reduced nodes stay empty. The header
+// graph_reduction.hpp explains this form. The weights are not negative. `reduction` holds the
+// arrays node_is_reduced and node_chain_ids, and gets the four lists of the chains.
+void build_reduction_without_routes_to_the_boundary(const GraphEdgeArrays& edges,
+                                                    const GraphEdgeArrays& inverse_edges, int32_t chain_count,
+                                                    const std::function<void()>& free_inverse_edges,
+                                                    OwnedArrays& arrays, GraphReduction& reduction) {
+    std::vector<int32_t> index_of_each_node_in_the_reduced_node_ids_of_its_chain;
+    list_reduced_nodes_and_inbound_nodes_of_each_chain(
+        inverse_edges, reduction.node_is_reduced, chain_count, arrays,
+        index_of_each_node_in_the_reduced_node_ids_of_its_chain);
+    reduction.index_of_the_first_reduced_node_of_each_chain = arrays.index_of_the_first_reduced_node_of_each_chain;
+    reduction.reduced_node_ids_of_all_chains = arrays.reduced_node_ids_of_all_chains;
+    reduction.index_of_the_first_inbound_node_of_each_chain = arrays.index_of_the_first_inbound_node_of_each_chain;
+    reduction.inbound_node_ids_of_all_chains = arrays.inbound_node_ids_of_all_chains;
+    const int thread_count = count_threads_for_tasks(chain_count);
+    std::vector<ThreadContextForSearchInChain> context_of_each_thread(thread_count);
+    std::vector<std::vector<ContractedEdge>> contracted_edges_of_each_thread(thread_count);
+    run_tasks_on_threads(chain_count, thread_count, [&](int64_t chain_id, int thread_id) {
+        find_contracted_edges_of_the_chain(
+            edges, inverse_edges, reduction, index_of_each_node_in_the_reduced_node_ids_of_its_chain,
+            static_cast<int32_t>(chain_id), context_of_each_thread[thread_id],
+            contracted_edges_of_each_thread[thread_id]);
+    });
+    free_inverse_edges();
+    write_edges_between_kept_nodes(edges, reduction.node_is_reduced, contracted_edges_of_each_thread, arrays);
+}
+
+// This function builds the two reduced graphs with the routes to the boundary of every reduced
+// node. The header graph_reduction.hpp explains this form.
+void build_reduction_with_routes_to_the_boundary(const GraphEdgeArrays& edges,
+                                                 const GraphEdgeArrays& inverse_edges,
+                                                 std::span<const uint8_t> node_is_reduced,
+                                                 const std::function<void()>& free_inverse_edges,
+                                                 OwnedArrays& arrays) {
     const size_t metric_count = edges.weights_of_metrics.size();
-    auto arrays = std::make_shared<OwnedArrays>();
-    arrays->node_is_reduced.assign(node_is_reduced.begin(), node_is_reduced.end());
-    auto reduction = std::make_shared<GraphReduction>();
-    reduction->node_count = static_cast<int32_t>(node_is_reduced.size());
-    reduction->kept_node_count =
-        static_cast<int32_t>(std::count(node_is_reduced.begin(), node_is_reduced.end(), uint8_t{0}));
-    number_chains(edges, inverse_edges, node_is_reduced, arrays->node_chain_ids);
-
     // A row can hold two edges to one kept node only with two metrics or more
     const bool with_next_expanded_edge_ids = metric_count > 1;
     const size_t node_count = node_is_reduced.size();
@@ -634,21 +838,44 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
             free_inverse_edges();
         }
         sort_records_by_row(records, metric_count, with_next_expanded_edge_ids,
-                            is_inverse_graph ? arrays->reduced_inverse_graph : arrays->reduced_graph);
-        if (!is_inverse_graph) {
-            // The maximum and the median read the finite weights only, as the searches with
-            // buckets do on a graph that is not reduced
-            for (const std::vector<double>& weights : arrays->reduced_graph.weights_of_metrics) {
-                const auto [largest_finite_weight, median_finite_weight] =
-                    find_largest_and_median_finite_weight(weights);
-                reduction->largest_finite_weights.push_back(largest_finite_weight);
-                reduction->median_finite_weights.push_back(median_finite_weight);
-            }
-        }
+                            is_inverse_graph ? arrays.reduced_inverse_graph : arrays.reduced_graph);
     }
+}
 
+}  // namespace
+
+std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
+                                                      const GraphEdgeArrays& inverse_edges,
+                                                      std::span<const uint8_t> node_is_reduced,
+                                                      const std::function<void()>& free_inverse_edges,
+                                                      bool may_omit_routes_to_the_boundary) {
+    auto arrays = std::make_shared<OwnedArrays>();
+    arrays->node_is_reduced.assign(node_is_reduced.begin(), node_is_reduced.end());
+    auto reduction = std::make_shared<GraphReduction>();
+    reduction->node_count = static_cast<int32_t>(node_is_reduced.size());
+    reduction->kept_node_count =
+        static_cast<int32_t>(std::count(node_is_reduced.begin(), node_is_reduced.end(), uint8_t{0}));
+    const int32_t chain_count = number_chains(edges, inverse_edges, node_is_reduced, arrays->node_chain_ids);
     reduction->node_is_reduced = arrays->node_is_reduced;
     reduction->node_chain_ids = arrays->node_chain_ids;
+
+    // The searches of a chain need weights that are not negative, and one metric
+    const auto is_negative = [](double weight) { return weight < 0.0; };
+    if (may_omit_routes_to_the_boundary && edges.weights_of_metrics.size() == 1 &&
+        std::none_of(edges.weights_of_metrics[0].begin(), edges.weights_of_metrics[0].end(), is_negative)) {
+        build_reduction_without_routes_to_the_boundary(edges, inverse_edges, chain_count,
+                                                       free_inverse_edges, *arrays, *reduction);
+    } else {
+        build_reduction_with_routes_to_the_boundary(edges, inverse_edges, node_is_reduced,
+                                                    free_inverse_edges, *arrays);
+    }
+    // The maximum and the median read the finite weights only, as the searches with buckets do
+    // on a graph that is not reduced
+    for (const std::vector<double>& weights : arrays->reduced_graph.weights_of_metrics) {
+        const auto [largest_finite_weight, median_finite_weight] = find_largest_and_median_finite_weight(weights);
+        reduction->largest_finite_weights.push_back(largest_finite_weight);
+        reduction->median_finite_weights.push_back(median_finite_weight);
+    }
     reduction->reduced_graph = view_reduced_graph(arrays->reduced_graph);
     reduction->reduced_inverse_graph = view_reduced_graph(arrays->reduced_inverse_graph);
     reduction->owner = std::move(arrays);
@@ -656,7 +883,8 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
 }
 
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
-                                                      std::span<const uint8_t> node_is_reduced) {
+                                                      std::span<const uint8_t> node_is_reduced,
+                                                      bool may_omit_routes_to_the_boundary) {
     if (edges.weights_of_metrics.size() > 1) {
         for (const std::span<const double>& weights : edges.weights_of_metrics) {
             for (const double weight : weights) {
@@ -672,5 +900,7 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
     for (const std::vector<double>& weights : inverse_edges->weights_of_metrics) {
         inverse_edge_arrays.weights_of_metrics.emplace_back(weights);
     }
-    return build_graph_reduction(edges, inverse_edge_arrays, node_is_reduced, [&inverse_edges] { inverse_edges.reset(); });
+    return build_graph_reduction(
+        edges, inverse_edge_arrays, node_is_reduced, [&inverse_edges] { inverse_edges.reset(); },
+        may_omit_routes_to_the_boundary);
 }
