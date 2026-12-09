@@ -410,7 +410,7 @@ Each row of the table names a part of the reduction. It gives the functions of t
 | The beaten edges of a next level | `helpers/graph_reduction._remove_beaten_edges_from_reduction` | `remove_beaten_edges_from_reduction` in `graph_reduction.cpp` | The case "two levels, stored" of the general test of `test/33` |
 | A query at a reduced node | `GraphReducer.run_with_reduced` (*) | `Graph::run_query_with_reducer` (*) in `graph.cpp`, `find_routes_to_the_boundary` in `searches_in_chain.cpp` | The general test of `test/33` |
 | The expansion of a path | `GraphReducer.expand_path`, `_find_hidden_nodes` (*) | `GraphReducer::expand_path`, `hidden_nodes` (*) | The general test of `test/33` |
-| What a reduction has built | `graph_reducer.build_reduction_level_table` | The binding calls the Python function | `test/43`, `test/68` |
+| What a reduction has built | `graph_reducer.build_reduction_level_statistics` | The binding calls the Python function | `test/43`, `test/68` |
 | The reduction of a geograph | `GeoGraphReduction._build_reduction` in `geograph_reduction.py` | It calls the kernel of the build | `test/62` |
 
 When a metric is created, created again or removed, the reduction no longer fits the metrics of the geograph. The next query builds it again for the new list, with the marks of the reduction rule that the geograph kept: no reduction rule runs. A plain sum needs no new reduction. An edit drops the reduction and the marks, and the next query runs the reduction rule again. The docstring of [`geograph_reduction.py`](scgraph/geograph_reduction.py) explains the reduction of a geograph, with an example.

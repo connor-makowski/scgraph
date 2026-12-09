@@ -332,7 +332,7 @@ class GeoGraphReduction:
         )
 
     @property
-    def reduction_level_table(self) -> list[dict]:
+    def reduction_level_statistics(self) -> list[dict]:
         """
         Function:
 
@@ -340,13 +340,13 @@ class GeoGraphReduction:
         - The rows describe the levels that `graph_object` reads, with the weights of `length`. The first level serves every metric.
         - The graph of each other metric builds its own next level, with the same kept nodes.
         - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`. A read builds nothing.
-        - `Graph.reduction_level_table` describes the rows.
+        - `Graph.reduction_level_statistics` describes the rows.
 
         Returns:
 
         - A new list of rows, each a dict that starts with `name`
         """
-        return self.graph_object.reduction_level_table
+        return self.graph_object.reduction_level_statistics
 
     def _list_reduction_metrics(self) -> list[Metric]:
         # The records of the metrics of the reduction after `length`: the
@@ -526,7 +526,7 @@ class GeoGraphReduction:
             self._reduction = reduction
             self._reduction_metrics = metric_records
             values["nodes"] = reduction.node_count
-            values["levels"] = self.graph_object.reduction_level_table
+            values["levels"] = self.graph_object.reduction_level_statistics
         return reduction
 
     def _get_settings_of_level(
