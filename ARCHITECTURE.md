@@ -268,7 +268,7 @@ flowchart TD
 The origin and the destination are dictionaries with `latitude` and `longitude` in degrees.
 
 ### 2. Network Snapping (`OrderedSnapIndex`)
-An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bounding boxes, with 8 children per box.
+An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bounding boxes, with 8 children per box. The public class `scgraph.node_snapping.OrderedSnapIndex` indexes the points of a caller. It also takes points in a scattered order: it sorts a copy of them along a Hilbert curve.
 
 **The node modes.** By default, a query point snaps to its closest road node when the geograph has roads, and to its closest node otherwise. A geograph has roads when one of its nodes has the node mode `road`. With roads, a query point also snaps to a node of the node mode `None`: a node that `add_coord_node` added without `node_mode`. So a default query can start at a node that the user added.
 

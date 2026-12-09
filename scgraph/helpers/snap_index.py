@@ -1,7 +1,8 @@
 """
 Pure-Python version of the C++ `OrderedSnapIndex`, with the same answers. The algorithm is
-described in `scgraph/cpp/src/snap_index.hpp`. This module is internal:
-`scgraph.node_snapping` gives the `OrderedSnapIndex` of the build.
+described in `scgraph/cpp/src/snap_index.hpp`. This module is internal. The public
+index is `scgraph.node_snapping.OrderedSnapIndex`: it uses the class of the build, and
+it also takes nodes in a scattered order.
 
 Same as in C++: the leaves, the tree, the boxes of unit vectors, the quadrant rules, and
 the leaves-per-query limit that refuses scattered nodes (NodeOrderError). The boxes are
