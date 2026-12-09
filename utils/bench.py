@@ -1483,6 +1483,16 @@ def side_by_side(base, head, labels):
         keys = [k for k in rows if k[0] == section]
         if not keys:
             continue
+        # A row that only the first version has comes last in `rows`. The sort
+        # puts it back with the rows of its network, in the order of the states.
+        first_names = list(dict.fromkeys(key[1][0] for key in keys))
+        state_ranks = {state[0]: i for i, state in enumerate(REDUCTION_STATES)}
+        keys.sort(
+            key=lambda key: (
+                first_names.index(key[1][0]),
+                state_ranks.get(key[1][-1], 0),
+            )
+        )
         title, row_headers = TABLES[section]
         if section == "snap":
             lines += [f"## {number}. {title}", ""]
