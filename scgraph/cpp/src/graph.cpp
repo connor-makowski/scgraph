@@ -760,7 +760,7 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
             }
         }
 
-        int64_t current_dist = origin_entries.empty() ? 0 : min_orig_dist;
+        int64_t current_bucket_number = origin_entries.empty() ? 0 : min_orig_dist;
         size_t nodes_in_buckets = origin_entries.size();
 
         double best_dist = std::numeric_limits<double>::infinity();
@@ -782,22 +782,22 @@ GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeId
         batch.clear();
         size_t node_scans = 0;
         while (nodes_in_buckets > 0) {
-            int bucket_idx = static_cast<int>(current_dist & ring_mask);
+            int bucket_idx = static_cast<int>(current_bucket_number & ring_mask);
             while (buckets[bucket_idx].empty()) {
-                current_dist++;
-                bucket_idx = static_cast<int>(current_dist & ring_mask);
+                current_bucket_number++;
+                bucket_idx = static_cast<int>(current_bucket_number & ring_mask);
                 if (nodes_in_buckets == 0) break;
-                if (best_dist < static_cast<double>(current_dist) * width) break;
+                if (best_dist < static_cast<double>(current_bucket_number) * width) break;
             }
 
-            if (nodes_in_buckets == 0 || best_dist < static_cast<double>(current_dist) * width) break;
+            if (nodes_in_buckets == 0 || best_dist < static_cast<double>(current_bucket_number) * width) break;
 
             batch.swap(buckets[bucket_idx]);
             nodes_in_buckets -= batch.size();
 
             for (int current_id : batch) {
                 const double node_distance = state[current_id].dist;
-                if (static_cast<int64_t>(node_distance / width) < current_dist) {
+                if (static_cast<int64_t>(node_distance / width) < current_bucket_number) {
                     continue;
                 }
 
@@ -917,8 +917,8 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
             }
         }
 
-        int64_t fwd_current_dist = origin_entries.empty() ? 0 : min_fwd;
-        int64_t bwd_current_dist = dest_entries.empty() ? 0 : min_bwd;
+        int64_t forward_bucket_number = origin_entries.empty() ? 0 : min_fwd;
+        int64_t backward_bucket_number = dest_entries.empty() ? 0 : min_bwd;
         size_t fwd_nodes_in_buckets = origin_entries.size();
         size_t bwd_nodes_in_buckets = dest_entries.size();
 
@@ -926,35 +926,35 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
         batch.clear();
         size_t node_scans = 0;
         while (fwd_nodes_in_buckets > 0 && bwd_nodes_in_buckets > 0) {
-            int fwd_bucket_idx = static_cast<int>(fwd_current_dist & ring_mask);
+            int fwd_bucket_idx = static_cast<int>(forward_bucket_number & ring_mask);
             while (forward_buckets[fwd_bucket_idx].empty()) {
-                fwd_current_dist++;
-                fwd_bucket_idx = static_cast<int>(fwd_current_dist & ring_mask);
+                forward_bucket_number++;
+                fwd_bucket_idx = static_cast<int>(forward_bucket_number & ring_mask);
                 if (fwd_nodes_in_buckets == 0) break;
-                if (static_cast<double>(fwd_current_dist + bwd_current_dist) * width >= best_dist) break;
+                if (static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) break;
             }
 
-            int bwd_bucket_idx = static_cast<int>(bwd_current_dist & ring_mask);
+            int bwd_bucket_idx = static_cast<int>(backward_bucket_number & ring_mask);
             while (backward_buckets[bwd_bucket_idx].empty()) {
-                bwd_current_dist++;
-                bwd_bucket_idx = static_cast<int>(bwd_current_dist & ring_mask);
+                backward_bucket_number++;
+                bwd_bucket_idx = static_cast<int>(backward_bucket_number & ring_mask);
                 if (bwd_nodes_in_buckets == 0) break;
-                if (static_cast<double>(fwd_current_dist + bwd_current_dist) * width >= best_dist) break;
+                if (static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) break;
             }
 
             if (fwd_nodes_in_buckets == 0 || bwd_nodes_in_buckets == 0 ||
-                static_cast<double>(fwd_current_dist + bwd_current_dist) * width >= best_dist) {
+                static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) {
                 break;
             }
 
             // The current bucket of the side with the lower cursor is relaxed as one batch;
             // nodes re-inserted into it wait for the next batch
-            if (fwd_current_dist <= bwd_current_dist) {
+            if (forward_bucket_number <= backward_bucket_number) {
                 batch.swap(forward_buckets[fwd_bucket_idx]);
                 fwd_nodes_in_buckets -= batch.size();
 
                 for (int u : batch) {
-                    if (state[u].forward_stamp == stamp && static_cast<int64_t>(state[u].forward_dist / width) < fwd_current_dist) {
+                    if (state[u].forward_stamp == stamp && static_cast<int64_t>(state[u].forward_dist / width) < forward_bucket_number) {
                         continue;
                     }
 
@@ -973,7 +973,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
                                     meeting_node = v;
                                 }
                             }
-                            if (new_d + static_cast<double>(bwd_current_dist) * width < best_dist) {
+                            if (new_d + static_cast<double>(backward_bucket_number) * width < best_dist) {
                                 forward_buckets[static_cast<int64_t>(new_d / width) & ring_mask].push_back(v);
                                 fwd_nodes_in_buckets++;
                             }
@@ -985,7 +985,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
                 bwd_nodes_in_buckets -= batch.size();
 
                 for (int v : batch) {
-                    if (state[v].backward_stamp == stamp && static_cast<int64_t>(state[v].backward_dist / width) < bwd_current_dist) {
+                    if (state[v].backward_stamp == stamp && static_cast<int64_t>(state[v].backward_dist / width) < backward_bucket_number) {
                         continue;
                     }
 
@@ -1004,7 +1004,7 @@ GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const N
                                     meeting_node = u;
                                 }
                             }
-                            if (new_d + static_cast<double>(fwd_current_dist) * width < best_dist) {
+                            if (new_d + static_cast<double>(forward_bucket_number) * width < best_dist) {
                                 backward_buckets[static_cast<int64_t>(new_d / width) & ring_mask].push_back(u);
                                 bwd_nodes_in_buckets++;
                             }

@@ -706,7 +706,7 @@ class GraphAlgorithms:
                 _get_start_bucket_number(odist, width) % num_buckets
             ].append(oid)
 
-        current_dist = (
+        current_bucket_number = (
             min(int(odist / width) for odist in origin_dict.values())
             if origin_dict
             else 0
@@ -724,17 +724,20 @@ class GraphAlgorithms:
 
         node_scans = 0
         while nodes_in_buckets > 0:
-            bucket_idx = current_dist % num_buckets
+            bucket_idx = current_bucket_number % num_buckets
             while not buckets[bucket_idx]:
-                current_dist += 1
-                bucket_idx = current_dist % num_buckets
+                current_bucket_number += 1
+                bucket_idx = current_bucket_number % num_buckets
                 if nodes_in_buckets == 0:
                     break
                 # If we've already found a path shorter than the current bucket minimum, we can exit
-                if best_dist < current_dist * width:
+                if best_dist < current_bucket_number * width:
                     break
 
-            if nodes_in_buckets == 0 or best_dist < current_dist * width:
+            if (
+                nodes_in_buckets == 0
+                or best_dist < current_bucket_number * width
+            ):
                 break
 
             # The current bucket is relaxed as one batch; nodes re-inserted into it wait
@@ -745,7 +748,10 @@ class GraphAlgorithms:
 
             for current_id in batch:
                 # Skip if we found a better path already (lazy removal)
-                if int(distance_matrix[current_id] / width) < current_dist:
+                if (
+                    int(distance_matrix[current_id] / width)
+                    < current_bucket_number
+                ):
                     continue
 
                 if current_id in dest_dict:
@@ -873,12 +879,12 @@ class GraphAlgorithms:
                     best_dist = cand
                     meeting_node = did
 
-        fwd_current_dist = (
+        forward_bucket_number = (
             min(int(odist / width) for odist in origin_dict.values())
             if origin_dict
             else 0
         )
-        bwd_current_dist = (
+        backward_bucket_number = (
             min(int(ddist / width) for ddist in dest_dict.values())
             if dest_dict
             else 0
@@ -888,40 +894,45 @@ class GraphAlgorithms:
 
         node_scans = 0
         while fwd_nodes_in_buckets > 0 and bwd_nodes_in_buckets > 0:
-            fwd_bucket_idx = fwd_current_dist % num_buckets
+            fwd_bucket_idx = forward_bucket_number % num_buckets
             while not forward_buckets[fwd_bucket_idx]:
-                fwd_current_dist += 1
-                fwd_bucket_idx = fwd_current_dist % num_buckets
+                forward_bucket_number += 1
+                fwd_bucket_idx = forward_bucket_number % num_buckets
                 if fwd_nodes_in_buckets == 0:
                     break
-                if (fwd_current_dist + bwd_current_dist) * width >= best_dist:
+                if (
+                    forward_bucket_number + backward_bucket_number
+                ) * width >= best_dist:
                     break
 
-            bwd_bucket_idx = bwd_current_dist % num_buckets
+            bwd_bucket_idx = backward_bucket_number % num_buckets
             while not backward_buckets[bwd_bucket_idx]:
-                bwd_current_dist += 1
-                bwd_bucket_idx = bwd_current_dist % num_buckets
+                backward_bucket_number += 1
+                bwd_bucket_idx = backward_bucket_number % num_buckets
                 if bwd_nodes_in_buckets == 0:
                     break
-                if (fwd_current_dist + bwd_current_dist) * width >= best_dist:
+                if (
+                    forward_bucket_number + backward_bucket_number
+                ) * width >= best_dist:
                     break
 
             if (
                 fwd_nodes_in_buckets == 0
                 or bwd_nodes_in_buckets == 0
-                or (fwd_current_dist + bwd_current_dist) * width >= best_dist
+                or (forward_bucket_number + backward_bucket_number) * width
+                >= best_dist
             ):
                 break
 
             # The current bucket of the side with the lower cursor is relaxed as one
             # batch; nodes re-inserted into it wait for the next batch
-            if fwd_current_dist <= bwd_current_dist:
+            if forward_bucket_number <= backward_bucket_number:
                 batch = forward_buckets[fwd_bucket_idx]
                 forward_buckets[fwd_bucket_idx] = []
                 fwd_nodes_in_buckets -= len(batch)
 
                 for u in batch:
-                    if int(forward_dist[u] / width) < fwd_current_dist:
+                    if int(forward_dist[u] / width) < forward_bucket_number:
                         continue
 
                     cur_d = forward_dist[u]
@@ -937,7 +948,10 @@ class GraphAlgorithms:
                                 if total_d < best_dist:
                                     best_dist = total_d
                                     meeting_node = v
-                            if new_d + bwd_current_dist * width < best_dist:
+                            if (
+                                new_d + backward_bucket_number * width
+                                < best_dist
+                            ):
                                 forward_buckets[
                                     int(new_d / width) % num_buckets
                                 ].append(v)
@@ -948,7 +962,7 @@ class GraphAlgorithms:
                 bwd_nodes_in_buckets -= len(batch)
 
                 for v in batch:
-                    if int(backward_dist[v] / width) < bwd_current_dist:
+                    if int(backward_dist[v] / width) < backward_bucket_number:
                         continue
 
                     cur_d = backward_dist[v]
@@ -964,7 +978,10 @@ class GraphAlgorithms:
                                 if total_d < best_dist:
                                     best_dist = total_d
                                     meeting_node = u
-                            if new_d + fwd_current_dist * width < best_dist:
+                            if (
+                                new_d + forward_bucket_number * width
+                                < best_dist
+                            ):
                                 backward_buckets[
                                     int(new_d / width) % num_buckets
                                 ].append(u)

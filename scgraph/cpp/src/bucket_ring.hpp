@@ -71,18 +71,18 @@
 //   2. Compute `bucket_width`, `ring_size` and `ring_mask` from the largest and median
 //      finite weights of the searched graph (cached on Graph).
 //   3. Put each origin `u` at its start distance into slot `b & ring_mask`, where `b` is its
-//      start bucket number. Set `current_dist` to the lowest start bucket number.
-//   4. Advance `current_dist` past empty slots until a non-empty bucket appears, or stop.
-//      One direction stops when `best_dist < current_dist * bucket_width`. Two directions
-//      stop when `(fwd_current_dist + bwd_current_dist) * bucket_width >= best_dist`.
+//      start bucket number. Set `current_bucket_number` to the lowest start bucket number.
+//   4. Advance `current_bucket_number` past empty slots until a non-empty bucket appears, or stop.
+//      One direction stops when `best_dist < current_bucket_number * bucket_width`. Two directions
+//      stop when `(forward_bucket_number + backward_bucket_number) * bucket_width >= best_dist`.
 //   5. Move the current bucket into a temporary `batch` vector and scan its nodes. Skip a
 //      node if its distance already moved it to a lower bucket (`floor(dist / width) <
-//      current_dist`). For each outgoing edge that gives a neighbor a shorter distance,
+//      current_bucket_number`). For each outgoing edge that gives a neighbor a shorter distance,
 //      record the new distance and predecessor. Update `best_dist` when the neighbor reaches
 //      a destination (or the other side). Push the neighbor into its new slot when it can
 //      still beat `best_dist`. Nodes pushed into the current bucket wait for the next batch.
 //   Example (from node 0 at distance 0 to node 4, `bucket_width = 2`, `ring_size = 8`):
-//   - Start: node 0 in bucket 0 (slot 0). `current_dist = 0`.
+//   - Start: node 0 in bucket 0 (slot 0). `current_bucket_number = 0`.
 //   - Bucket 0, batch 1 (`[0]`): node 1 gets distance 0.5 (bucket 0, slot 0); node 3 gets
 //     distance 10 (bucket 5, slot 5).
 //   - Bucket 0, batch 2 (`[1]`): node 2 gets distance 3.0 (bucket 1, slot 1).
@@ -90,15 +90,16 @@
 //     stays in slot 5.
 //   - Bucket 1, batch 2 (`[3]`): node 4 gets distance 4.0 (bucket 2, slot 2). `best_dist`
 //     becomes 4.0.
-//   - Bucket 2 (`[4]`): no outgoing edges. Advance `current_dist` to 3: `best_dist` (4.0) is
-//     below `3 * 2 = 6.0`, so the search stops and returns `0-1-2-3-4` (length 4.0). The old
-//     entry for node 3 in slot 5 is never scanned.
+//   - Bucket 2 (`[4]`): no outgoing edges. Advance `current_bucket_number` to 3: `best_dist`
+//     (4.0) is below `3 * 2 = 6.0`, so the search stops and returns `0-1-2-3-4` (length 4.0).
+//     The old entry for node 3 in slot 5 is never scanned.
 //
 // WHY THE RESULT IS RIGHT
 //   - No active slot collision: edge weights are non-negative, so a relaxed edge never goes
-//     back to a bucket below `current_dist`. Edge weights are at most `max_edge_weight`, so
-//     all nodes inserted from bucket `b` lie in `[b, b + ceil(max_edge_weight / width)]`,
-//     which fits in the ring without wrapping onto bucket `b` or onto another active bucket.
+//     back to a bucket below `current_bucket_number`. Edge weights are at most
+//     `max_edge_weight`, so all nodes inserted from bucket `b` lie in
+//     `[b, b + ceil(max_edge_weight / width)]`, which fits in the ring without wrapping onto
+//     bucket `b` or onto another active bucket.
 //   - No 64-bit bucket overflow: each edge adds at most `2^16` to a bucket number. A simple
 //     path on a graph of fewer than `2^31` nodes adds less than `2^48` to its start bucket
 //     number. Requiring start and exit bucket numbers below `2^61` keeps each side below
