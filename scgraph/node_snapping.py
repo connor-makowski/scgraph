@@ -1,9 +1,8 @@
 """The snapping of a query point to its closest node in a GeoGraph.
 
 Each `GeoGraph` has one `SnapIndexes`, in `GeoGraph._snap_indexes`. The public
-names of this module are `OrderedSnapIndex` and `NodeOrderError`. They are the C++ classes
-when the extension is installed, and the pure-Python classes otherwise. The other
-names of this module are internal.
+name of this module is `SnapIndex`. The other names of this module are
+internal.
 
 WORDS
 
@@ -13,11 +12,15 @@ WORDS
   "road node" is a node of the node mode `road`. A node that `add_coord_node`
   added without `node_mode` has the node mode None.
 - A "snapping index" finds the node closest to a point, among its own nodes. Each
-  snapping index of this module has `closest_idx(point)`,
-  `closest_idx_per_quadrant(point)` and `list_nodes()`: each of its nodes, as
-  `(node id, point)`.
+  snapping index of this module has `closest_idx(point)` and
+  `closest_idx_per_quadrant(point)`. Each index of a geograph also has
+  `list_nodes()`: each of its nodes, as `(node id, point)`.
 - An `OrderedSnapIndex` (`scgraph/cpp/src/snap_index.hpp`) is the snapping index
-  of a list of points. It answers with a position in this list.
+  of a list of points. It answers with a position in this list. It is the C++ class
+  when the extension is installed, and the pure-Python class otherwise. It raises
+  `NodeOrderError` when the points are scattered in the order of the list.
+- A `SnapIndex` is the snapping index of the points of a caller. It uses
+  an `OrderedSnapIndex`, and it also takes scattered points.
 
 WHAT IT HOLDS
 
@@ -90,6 +93,7 @@ of 4 (two decimals shown):
 """
 
 import logging
+import warnings
 from array import array
 from collections.abc import Iterable, Iterator, Sequence
 from itertools import chain
@@ -110,7 +114,7 @@ except ImportError:
 if TYPE_CHECKING:  # Only for an annotation
     from scgraph.geograph import GeoGraph
 
-__all__ = ["NodeOrderError", "OrderedSnapIndex"]
+__all__ = ["SnapIndex"]
 
 # The README gives the records of the snapping indexes under this name.
 logger = logging.getLogger("scgraph.geograph")
@@ -134,7 +138,8 @@ class NodeIdSnapIndex:
         # node_ids[position in the index] = node id. An array or a range, not a list:
         # the garbage collector never walks it (a list of 572,009 ids cost a 16 ms pause)
         self.node_ids, self.index = node_ids, index
-        # `nodes` are the nodes of the geograph
+        # `nodes` are the nodes of the geograph, or the points of a caller of
+        # `SnapIndex`
         self.nodes = nodes
 
     def list_nodes(self) -> Iterator[tuple[int, Sequence[float]]]:
@@ -152,6 +157,108 @@ class NodeIdSnapIndex:
             if p is not None:
                 found[quadrant] = self.node_ids[p]
         return found
+
+
+class SnapIndex:
+    """
+    The snapping index of a list of points. It finds the point closest to a query
+    point, by great-circle distance. The id of a point is its position in the list.
+
+    The index is made for points in an order that keeps nearby points together, as
+    the order along a Hilbert curve does. It reads such points in the order given.
+
+    The index also takes points in a scattered order. For such points, it warns, and
+    it indexes a copy of the points that it sorts along a Hilbert curve. It still
+    answers with the ids of the order given. The sort takes most of the build time.
+    Each query also reads the id of its answer in a table. To avoid both, sort the
+    points once before the call, and keep them in this order:
+
+        order = scgraph.helpers.hilbert.get_hilbert_order(points)
+        points = [points[i] for i in order]
+
+    The ids are then the positions in the sorted list.
+
+    When two points have the same coordinates, a query answers with the lowest id.
+    When two places are at the same distance, it answers with the lowest id for
+    points in the order given. For points that the index sorted, it answers with the
+    first point along the Hilbert curve.
+
+    Args:
+        points: The points, as a sequence of `[latitude, longitude]` in degrees.
+
+    Raises:
+        TypeError: `points` is not a sequence of pairs of numbers.
+        ValueError: `points` is empty, or a coordinate is not a finite number.
+    """
+
+    def __init__(self, points: Sequence[Sequence[float]]):
+        try:
+            self._index = OrderedSnapIndex(points)
+        except NodeOrderError:
+            _warn_of_scattered_points()
+            self._index = _build_snap_index_in_hilbert_order(points)
+
+    @classmethod
+    def from_array(cls, node_points: array | memoryview) -> "SnapIndex":
+        """Return the index of the points of one array.
+
+        Args:
+            node_points: The latitude then the longitude of each point, as network
+                files store them: float64 degrees, or int32 units of 1e-7 degree.
+                For points in a spatial order, the index may read the array in
+                place and keep it. Do not change its values afterwards: build a
+                new index.
+
+        Raises:
+            TypeError: The array holds neither float64 nor int32 values.
+            ValueError: The array holds an odd count of values or no value, or a
+                coordinate is not a finite number.
+        """
+        index = cls.__new__(cls)
+        try:
+            index._index = OrderedSnapIndex.from_array(node_points)
+        except NodeOrderError:
+            _warn_of_scattered_points()
+            index._index = _build_snap_index_in_hilbert_order(
+                array_views.NodePoints(node_points)
+            )
+        return index
+
+    def closest_idx(self, point: Sequence[float]) -> int:
+        """Return the id of the point closest to `point`, a `[latitude, longitude]`
+        pair in degrees."""
+        return self._index.closest_idx(point)
+
+    def closest_idx_per_quadrant(
+        self, point: Sequence[float]
+    ) -> dict[str, int | None]:
+        """Return the id of the closest point in each quadrant around `point`.
+
+        A point is north of `point` if its latitude is the same or higher, and south
+        if it is the same or lower. It is east if it lies within 180 degrees of
+        longitude eastwards, and west likewise.
+
+        Returns:
+            A dict with the keys 'ne', 'nw', 'se' and 'sw'. A value is None when the
+            quadrant holds no point.
+        """
+        return self._index.closest_idx_per_quadrant(point)
+
+
+def _warn_of_scattered_points():
+    """Warns the caller of `SnapIndex` that its points are scattered in the
+    order given, and says how to sort them."""
+    warnings.warn(
+        "The points are scattered in the order given. SnapIndex indexed "
+        "a copy that it sorted along a Hilbert curve, and it answers with the "
+        "ids of the order given. Sort the points once before the call to avoid "
+        "the sort and the copy at each build: "
+        "order = scgraph.helpers.hilbert.get_hilbert_order(points); "
+        "points = [points[i] for i in order]. "
+        "The ids are then the positions in the sorted list.",
+        # The warning names the line that called `SnapIndex` or `from_array`
+        stacklevel=3,
+    )
 
 
 class _CombinedSnapIndex:
@@ -357,15 +464,23 @@ def _build_snap_index(
     except NodeOrderError:
         # A graph built from a list, or one with many added nodes, does not keep
         # nearby nodes together
-        points = (
-            list(nodes) if node_ids is None else [nodes[i] for i in node_ids]
-        )
-        order = array("q", get_hilbert_order(points))
-        index = OrderedSnapIndex([points[i] for i in order])
-        if node_ids is not None:
-            # A position in `points` becomes the id of its node
-            order = array("q", [node_ids[i] for i in order])
-        return NodeIdSnapIndex(order, index, nodes)
+        return _build_snap_index_in_hilbert_order(nodes, node_ids)
+
+
+def _build_snap_index_in_hilbert_order(
+    nodes: Sequence, node_ids: range | array | None = None
+) -> NodeIdSnapIndex:
+    """
+    Builds the snapping index of the nodes, or of the nodes `node_ids` alone, from a
+    copy of their points in Hilbert order. The index answers with the ids of the nodes.
+    """
+    points = list(nodes) if node_ids is None else [nodes[i] for i in node_ids]
+    order = array("q", get_hilbert_order(points))
+    index = OrderedSnapIndex([points[i] for i in order])
+    if node_ids is not None:
+        # A position in `points` becomes the id of its node
+        order = array("q", [node_ids[i] for i in order])
+    return NodeIdSnapIndex(order, index, nodes)
 
 
 def _find_node_ids(
