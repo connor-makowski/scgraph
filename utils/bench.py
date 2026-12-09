@@ -34,8 +34,8 @@ Two uses of one script:
    5 MiB. --compare then prints the tables of benchmark.md with both versions side by
    side. A cell shows the change in bold where the rule finds one, and ≈ elsewhere.
    These tables leave out the Added memory of the prepare section, which is mostly
-   noise. The first version may not
-   have a state: release 3.6.0 has the pass-through rule only. In the tables, a row
+   noise. The first version may not have a state: release 3.6.0 has the
+   pass-through rule only. In the tables, a row
    of such a state is compared with the `Pass-Through (Full)` row of the first
    version, and its cell is marked ¹. A surprising row is simply
    re-run.
@@ -77,8 +77,8 @@ Europe, the part of this network inside WESTERN_EUROPE_BOX. The part keeps the n
 of the box and the edges between them, then its largest connected part: about
 110,000 nodes. Its first state is Star-Mesh (Full), or Pass-Through (Full) in a
 version without the star-mesh rule. Its second state is Star-Mesh, 2 Levels (Full),
-without the hierarchy columns: a hierarchy searches the first level, so its times
-are those of the first state. The part is measured with the C++ build, when
+without the hierarchy columns: a second build would take as long as the first, and
+a hierarchy searches the first level, so its times are those of the first state. The part is measured with the C++ build, when
 world_highways_and_marnet is among the networks. It has no route between
 continents, and its times do not predict the times of the whole network.
 
@@ -158,8 +158,8 @@ from pathlib import Path
 
 BENCHMARK_MD_PATH = Path(__file__).resolve().parent.parent / "benchmark.md"
 SECTIONS = "load prepare query grid misc snap synthetic".split()
-# The run with no --only skips the synthetic section, so that it stays under
-# 30 seconds with C++
+# The run with no --only skips the synthetic section, so that it stays at about
+# 40 seconds with C++
 DEFAULT_SECTIONS = [section for section in SECTIONS if section != "synthetic"]
 # Passed explicitly: 3.6.0 reads only its cache_dir argument, not the variable
 CACHE_DIR = os.environ.get("SCGRAPH_CACHE_DIR")
@@ -423,10 +423,12 @@ def time_geograph_reduction(geo, iterations, reduction_rule, level_count):
         return None
 
 
-def bench_state(results, net, geo, state, pairs, has_hierarchies):
+def bench_reduction_state(
+    results, net, geo, state, pairs, should_build_hierarchies
+):
     """Write the rows of one state of a geograph in the prepare and query sections.
     The geograph builds the reduction of the state, then its hierarchies if
-    `has_hierarchies`. The queries run between `pairs`, and a network without
+    `should_build_hierarchies`. The queries run between `pairs`, and a network without
     pairs gets no query row. Return False when the version does not have the
     state."""
     name, iterations, reduction_rule, level_count = state
@@ -442,10 +444,10 @@ def bench_state(results, net, geo, state, pairs, has_hierarchies):
             return False
         added = memory_read() - before if before is not None else None
         kept_nodes, kept_edges = reduced_counts(geo.graph_object)
-    elif has_hierarchies:
+    elif should_build_hierarchies:
         kept_edges = sum(len(edges) for edges in geo.graph)
     # The counts come first, so that every row starts with the same columns
-    if iterations or has_hierarchies:
+    if iterations or should_build_hierarchies:
         results.cell("prepare", row, "Kept nodes", kept_nodes, "count")
         if kept_edges is not None:
             results.cell("prepare", row, "Kept edges", kept_edges, "count")
@@ -459,7 +461,7 @@ def bench_state(results, net, geo, state, pairs, has_hierarchies):
     if iterations:
         results.cell("prepare", row, "Reduce", ms)
         results.cell("prepare", row, "Added", added, unit="MiB")
-    if has_hierarchies:
+    if should_build_hierarchies:
         for _, label, method_name in HIERARCHIES:
             # Release 3.6.0 builds a hierarchy on the graph of the geograph
             create = getattr(geo, method_name, None) or getattr(
@@ -470,7 +472,7 @@ def bench_state(results, net, geo, state, pairs, has_hierarchies):
         return True
     results.cell("query", row, "Kept nodes", kept_nodes, unit="count")
     algorithms = ALGORITHMS + [
-        hierarchy[:2] for hierarchy in HIERARCHIES if has_hierarchies
+        hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies
     ]
     for algorithm, label in algorithms:
         # About 1 s per query on the world network: it would double the run
@@ -534,20 +536,38 @@ def build_western_europe():
     )
 
 
+def bench_grid_hierarchies(results):
+    """Section prepare: CH Prep and TNR Prep on an open grid. A grid has many paths
+    of equal length: the costly case for a hierarchy."""
+    from scgraph import Graph, GridGraph
+
+    print("  - 50x50 grid")
+    g = Graph(
+        GridGraph(
+            x_size=50, y_size=50, blocks=[], add_exterior_walls=True
+        ).graph
+    )
+    row = ["50x50 Open Grid", "Not Reduced"]
+    ms, _ = timed(g.create_contraction_hierarchy)
+    results.cell("prepare", row, "CH Prep", ms)
+    ms, _ = timed(g.create_tnr_hierarchy, num_transit_nodes=20)
+    results.cell("prepare", row, "TNR Prep", ms)
+
+
 def bench_western_europe(results):
     """Sections prepare and query of WESTERN_EUROPE: one state with one level and
     the hierarchies, then the state with two levels."""
     geo = build_western_europe()
     states = {state[0]: state for state in REDUCTION_STATES}
 
-    def bench(name, has_hierarchies):
-        return bench_state(
+    def bench(name, should_build_hierarchies):
+        return bench_reduction_state(
             results,
             WESTERN_EUROPE,
             geo,
             states[name],
             WESTERN_EUROPE_PAIRS,
-            has_hierarchies,
+            should_build_hierarchies,
         )
 
     # A version without the star-mesh rule has the pass-through rule
@@ -654,7 +674,7 @@ def bench_networks(results, networks):
             "query" in sections and net in QUERY_PAIRS
         ):
             for state in REDUCTION_STATES:
-                bench_state(
+                bench_reduction_state(
                     results,
                     net,
                     geo,
@@ -1315,6 +1335,9 @@ def run(sections, networks, json_path, commit):
     if "grid" in sections:
         print("\nGridGraph...")
         bench_gridgraphs(results)
+    if "prepare" in sections:
+        print("\nHierarchies of a grid...")
+        bench_grid_hierarchies(results)
     # Western Europe is a part of the world network. In pure Python, its TNR Prep
     # alone takes minutes, so the C++ build alone measures it.
     has_western_europe = (
