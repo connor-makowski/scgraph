@@ -317,7 +317,7 @@ def _line(node_count):
 def _reduce_a_graph(node_count, **settings):
     graph = CppGraph(_line(node_count))
     graph.create_reduction(max_node_count_of_chain=1, **settings)
-    return graph.reduction_level_table
+    return graph.reduction_level_statistics
 
 
 def _reduce_a_geograph(node_count, **settings):
@@ -326,11 +326,11 @@ def _reduce_a_geograph(node_count, **settings):
         nodes=[[0, node_id * 0.01] for node_id in range(node_count)],
     )
     geograph.create_reduction(max_node_count_of_chain=1, **settings)
-    return geograph.reduction_level_table
+    return geograph.reduction_level_statistics
 
 
 # The setting routes_to_the_boundary chooses the form of each level of a
-# reduction, and reduction_level_table shows it. The docstring of
+# reduction, and reduction_level_statistics shows it. The docstring of
 # Graph.create_reduction gives the rule of "auto". Each graph is a line. With
 # chains of 1 node, each level keeps one node in two. The largest chain has 1
 # node, so a level with "auto" searches its routes from 140 kept nodes up. The
@@ -420,8 +420,8 @@ def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
     without_beaten_edges.create_reduction(**settings, **{limit: None})
 
     assert (
-        without_beaten_edges.reduction_level_table[1]["edge_count"]
-        < with_beaten_edges.reduction_level_table[1]["edge_count"]
+        without_beaten_edges.reduction_level_statistics[1]["edge_count"]
+        < with_beaten_edges.reduction_level_statistics[1]["edge_count"]
     )
     assert (
         without_beaten_edges.dijkstra(0, 15)["length"]
