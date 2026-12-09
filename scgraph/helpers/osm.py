@@ -528,8 +528,8 @@ def warn_of_closed_classes(class_names: Iterable[str], traveler: str) -> None:
     if closed:
         warnings.warn(
             f"The classes {closed} are closed to a {traveler}: the load keeps "
-            "their ways only where a tag opens them. For another traveler, pass "
-            "traveler='truck', 'bike' or 'walker'",
+            "their ways only where a tag opens them. Name the traveler of these "
+            "classes with the argument traveler",
             stacklevel=3,
         )
 
