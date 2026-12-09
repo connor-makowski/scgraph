@@ -333,7 +333,7 @@ def _reduce_a_geograph(node_count, **settings):
 # geograph tells the kernel that the reduction has two levels.
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
-    "build_reduction_stats, node_count, settings, kept_node_counts_and_forms",
+    "build_reduction_statistics, node_count, settings, kept_node_counts_and_forms",
     [
         pytest.param(
             _reduce_a_graph,
@@ -383,9 +383,9 @@ def _reduce_a_geograph(node_count, **settings):
     ],
 )
 def test_routes_to_the_boundary_chooses_the_form_of_each_level(
-    build_reduction_stats, node_count, settings, kept_node_counts_and_forms
+    build_reduction_statistics, node_count, settings, kept_node_counts_and_forms
 ):
-    table = build_reduction_stats(node_count, **settings)
+    table = build_reduction_statistics(node_count, **settings)
 
     assert [
         (row["kept_node_count"], row["routes_to_the_boundary"]) for row in table

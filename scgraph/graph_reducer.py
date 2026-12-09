@@ -934,8 +934,8 @@ class GraphReducer:
             no_outgoing_edges = {}
             second_level_graph = scgraph.graph.Graph(
                 [
-                    no_outgoing_edges if is_reduced else edges_of_node
-                    for is_reduced, edges_of_node in zip(
+                    no_outgoing_edges if node_is_reduced else edges_of_node
+                    for node_is_reduced, edges_of_node in zip(
                         self.is_reduced, self.reduced_graph
                     )
                 ]

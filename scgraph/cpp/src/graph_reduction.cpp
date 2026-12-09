@@ -728,33 +728,35 @@ void write_edges_between_kept_nodes(
         return !node_is_reduced[destination_node_id] && destination_node_id != node_id &&
                (metric_count > 1 || weights[edge_id] != std::numeric_limits<double>::infinity());
     };
-    // node_first_edge_ids[v] is the id in edges_between_kept_nodes of the first edge of node v.
-    // node_first_edge_ids[v + 1] ends them.
-    std::vector<int32_t> node_first_edge_ids(node_count + 1, 0);
+    // first_edge_between_kept_nodes_ids[v] is the id in edges_between_kept_nodes of the first
+    // edge of node v. first_edge_between_kept_nodes_ids[v + 1] ends them.
+    std::vector<int32_t> first_edge_between_kept_nodes_ids(node_count + 1, 0);
     for (const std::vector<ContractedEdge>& contracted_edges : contracted_edges_of_each_thread) {
         for (const ContractedEdge& edge : contracted_edges) {
-            ++node_first_edge_ids[edge.origin_node_id + 1];
+            ++first_edge_between_kept_nodes_ids[edge.origin_node_id + 1];
         }
     }
     for (int32_t node_id = 0; node_id < node_count; ++node_id) {
         if (!node_is_reduced[node_id]) {
             for (int32_t edge_id = edges.node_first_edge_ids[node_id]; edge_id < edges.node_first_edge_ids[node_id + 1];
                  ++edge_id) {
-                node_first_edge_ids[node_id + 1] += should_copy_edge(node_id, edge_id);
+                first_edge_between_kept_nodes_ids[node_id + 1] += should_copy_edge(node_id, edge_id);
             }
         }
-        node_first_edge_ids[node_id + 1] += node_first_edge_ids[node_id];
+        first_edge_between_kept_nodes_ids[node_id + 1] += first_edge_between_kept_nodes_ids[node_id];
     }
-    std::vector<EdgeBetweenKeptNodes> edges_between_kept_nodes(node_first_edge_ids[node_count]);
-    std::vector<double> weights_of_edges_between_kept_nodes(metric_count > 1 ? node_first_edge_ids[node_count] * metric_count
-                                                                             : 0);
-    // node_next_edge_ids[v] is the id in edges_between_kept_nodes where the next edge of node v goes.
-    std::vector<int32_t> node_next_edge_ids(node_first_edge_ids.begin(), node_first_edge_ids.end() - 1);
+    std::vector<EdgeBetweenKeptNodes> edges_between_kept_nodes(first_edge_between_kept_nodes_ids[node_count]);
+    std::vector<double> weights_of_edges_between_kept_nodes(
+        metric_count > 1 ? first_edge_between_kept_nodes_ids[node_count] * metric_count : 0);
+    // next_edge_between_kept_nodes_ids[v] is the id in edges_between_kept_nodes where the next
+    // edge of node v goes.
+    std::vector<int32_t> next_edge_between_kept_nodes_ids(first_edge_between_kept_nodes_ids.begin(),
+                                                          first_edge_between_kept_nodes_ids.end() - 1);
     // add_edge adds an edge from the kept node `node_id`. get_weight(m) returns its weight in
     // the metric m.
     const auto add_edge = [&](int32_t node_id, int32_t destination_node_id, int32_t first_hidden_node_id,
                               int32_t last_hidden_node_id, const auto& get_weight) {
-        const int32_t weights_id = node_next_edge_ids[node_id]++;
+        const int32_t weights_id = next_edge_between_kept_nodes_ids[node_id]++;
         edges_between_kept_nodes[weights_id] = {destination_node_id, first_hidden_node_id, last_hidden_node_id,
                                                 weights_id, get_weight(0)};
         for (size_t metric_id = 0; metric_count > 1 && metric_id < metric_count; ++metric_id) {
@@ -796,8 +798,10 @@ void write_edges_between_kept_nodes(
     // second one.
     std::vector<int32_t> edge_last_hidden_node_ids;
     for (int32_t node_id = 0; node_id < node_count; ++node_id) {
-        EdgeBetweenKeptNodes* const row_begin = edges_between_kept_nodes.data() + node_first_edge_ids[node_id];
-        EdgeBetweenKeptNodes* const row_end = edges_between_kept_nodes.data() + node_first_edge_ids[node_id + 1];
+        EdgeBetweenKeptNodes* const row_begin =
+            edges_between_kept_nodes.data() + first_edge_between_kept_nodes_ids[node_id];
+        EdgeBetweenKeptNodes* const row_end =
+            edges_between_kept_nodes.data() + first_edge_between_kept_nodes_ids[node_id + 1];
         // The sort orders a row by the kept node, then by the weights, metric after metric, then
         // by the first hidden node. An edge of the graph has the first hidden node -1.
         std::sort(row_begin, row_end, [&](const EdgeBetweenKeptNodes& a, const EdgeBetweenKeptNodes& b) {

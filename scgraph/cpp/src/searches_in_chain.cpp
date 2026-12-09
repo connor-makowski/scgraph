@@ -412,8 +412,9 @@ std::vector<int32_t> find_hidden_nodes_of_contracted_edge(const GraphEdgeArrays&
         throw std::logic_error("no route of chain " + std::to_string(chain_id) + " joins the ends of a contracted edge");
     }
     std::vector<int32_t> hidden_node_ids;
-    for (size_t path_step_id = 1; path_step_id + 1 < closest_path->first.size(); ++path_step_id) {
-        hidden_node_ids.push_back(reduced_node_ids[closest_path->first[path_step_id]]);
+    for (size_t index_in_closest_path = 1; index_in_closest_path + 1 < closest_path->first.size();
+         ++index_in_closest_path) {
+        hidden_node_ids.push_back(reduced_node_ids[closest_path->first[index_in_closest_path]]);
     }
     return hidden_node_ids;
 }

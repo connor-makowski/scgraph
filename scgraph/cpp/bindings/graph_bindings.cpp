@@ -352,7 +352,7 @@ enum class GraphAttribute {
 
 // This function returns the view of the attribute `attribute` of the Graph `graph`. The class of
 // the view says what an item is: the marks of the reduction, the chain ids, or the edges of a node.
-static nb::object create_view_of(nb::handle graph, GraphAttribute attribute) {
+static nb::object build_view_of(nb::handle graph, GraphAttribute attribute) {
     const char* class_name = "NodeEdges";
     if (attribute == GraphAttribute::IS_REDUCED) {
         class_name = "ReductionMarks";
@@ -365,12 +365,12 @@ static nb::object create_view_of(nb::handle graph, GraphAttribute attribute) {
 // This function returns the getter of an attribute of the reduction. A getter is the function that
 // Python calls at each read of the attribute. The getter returns None when the graph has no
 // reduction. Otherwise it returns the view of the attribute.
-static auto make_reduction_view_getter(GraphAttribute attribute) {
+static auto build_reduction_view_getter(GraphAttribute attribute) {
     return [attribute](nb::handle self) -> nb::object {
         if (!nb::cast<const Graph&>(self).get_has_reduced_graph()) {
             return nb::none();
         }
-        return create_view_of(self, attribute);
+        return build_view_of(self, attribute);
     };
 }
 
@@ -696,7 +696,7 @@ NB_MODULE(cpp, m) {
              "Get the number of nodes in the graph")
         .def_prop_ro("_edit_count", &Graph::edit_count,
              "The number of calls of add_node, add_edge, remove_node and remove_edge that changed the graph. GeoGraph reads it")
-        .def_prop_ro("graph", [](nb::handle self) { return create_view_of(self, GraphAttribute::GRAPH); },
+        .def_prop_ro("graph", [](nb::handle self) { return build_view_of(self, GraphAttribute::GRAPH); },
              "The edges of each node, as a read-only sequence of dictionaries {destination id: weight}. A read of "
              "graph[node_id] builds the dictionary of one node from the graph as it is now. The docstring of "
              "scgraph.array_views.NodeEdges describes the view")
@@ -710,20 +710,20 @@ NB_MODULE(cpp, m) {
                              "`Graph.unreduced_graph` is deprecated. Read `graph`, which is the same. Release 5.0 removes it.",
                              1) < 0)
                 throw nb::python_error();
-            return create_view_of(self, GraphAttribute::GRAPH);
+            return build_view_of(self, GraphAttribute::GRAPH);
         }, "Deprecated: the same as graph. Release 5.0 removes it")
         .def("_get_edge_arrays", &graph_csr, nb::arg("order") = nb::none(),
              "The graph (unreduced) as edges by origin: int32 node_first_edge_ids and edge_destination_node_ids, float64 weights, "
              "in the order searches visit them (read-only views of the graph's arrays); with an order (order[new] = old), the rows "
              "in that order, edge_destination_node_ids renumbered (one copy). GeoGraph calls this method: it is not in the public "
              "API and may change")
-        .def_prop_ro("inverse_graph", [](nb::handle self) { return create_view_of(self, GraphAttribute::INVERSE_GRAPH); },
+        .def_prop_ro("inverse_graph", [](nb::handle self) { return build_view_of(self, GraphAttribute::INVERSE_GRAPH); },
              "The inverse of the graph, every edge reversed, as a read-only sequence of dictionaries")
-        .def_prop_ro("search_graph", [](nb::handle self) { return create_view_of(self, GraphAttribute::SEARCH_GRAPH); },
+        .def_prop_ro("search_graph", [](nb::handle self) { return build_view_of(self, GraphAttribute::SEARCH_GRAPH); },
              "The graph searched by the algorithms, as a read-only sequence of dictionaries: reduced_graph after "
              "create_reduction(), else graph. The choice is made at each read of an item")
         .def_prop_ro("search_inverse_graph", [](nb::handle self) {
-            return create_view_of(self, GraphAttribute::SEARCH_INVERSE_GRAPH);
+            return build_view_of(self, GraphAttribute::SEARCH_INVERSE_GRAPH);
         }, "The inverse searched by the bidirectional algorithms, as a read-only sequence of dictionaries: "
            "reduced_inverse_graph after create_reduction(), else inverse_graph")
         .def("create_reduction", [](Graph& self, nb::handle iterations, nb::handle reduction_rule,
@@ -850,11 +850,11 @@ NB_MODULE(cpp, m) {
              "reduction that create_reduction() builds. The graph keeps the reduction alive. GeoGraph calls this method")
         .def_prop_ro("_reduction", &Graph::get_reduction,
              "The reduction that the graph reads, or None")
-        .def_prop_ro("reduced_graph", make_reduction_view_getter(GraphAttribute::REDUCED_GRAPH),
+        .def_prop_ro("reduced_graph", build_reduction_view_getter(GraphAttribute::REDUCED_GRAPH),
              "The reduced graph, as a read-only sequence of dictionaries, or None without a reduction")
-        .def_prop_ro("is_reduced", make_reduction_view_getter(GraphAttribute::IS_REDUCED),
+        .def_prop_ro("is_reduced", build_reduction_view_getter(GraphAttribute::IS_REDUCED),
              "True for each reduced node, as a read-only sequence, or None without a reduction")
-        .def_prop_ro("reduced_node_chain_ids", make_reduction_view_getter(GraphAttribute::REDUCED_NODE_CHAIN_IDS),
+        .def_prop_ro("reduced_node_chain_ids", build_reduction_view_getter(GraphAttribute::REDUCED_NODE_CHAIN_IDS),
              "The chain id of each reduced node and None for a kept node, as a read-only sequence, or None "
              "without a reduction")
         .def("is_same_chain", &Graph::is_same_chain,
@@ -869,7 +869,7 @@ NB_MODULE(cpp, m) {
             }
             return reduced_connections(self, false);
         })
-        .def_prop_ro("reduced_inverse_graph", make_reduction_view_getter(GraphAttribute::REDUCED_INVERSE_GRAPH),
+        .def_prop_ro("reduced_inverse_graph", build_reduction_view_getter(GraphAttribute::REDUCED_INVERSE_GRAPH),
              "The inverse of the reduced graph, as a read-only sequence of dictionaries, or None without a "
              "reduction")
         .def_prop_ro("reduced_inverse_graph_connections", [](const Graph& self) -> std::optional<nb::list> {
