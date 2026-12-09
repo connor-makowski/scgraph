@@ -1225,7 +1225,7 @@ class GraphAlgorithms:
 
     # Mark search entry points that handle reduction directly instead of
     # using `@algorithm`, so `list_graph_algorithms` finds every algorithm.
-    setattr(a_star, "_is_graph_algorithm", True)
+    a_star._is_graph_algorithm = True
 
     def _a_star_great_circle(
         self,
@@ -1764,7 +1764,7 @@ class GraphAlgorithms:
         res["path"] = self.expand_path(res["path"])
         return res
 
-    setattr(tnr, "_is_graph_algorithm", True)
+    tnr._is_graph_algorithm = True
 
     def contraction_hierarchy(
         self,
@@ -1807,7 +1807,7 @@ class GraphAlgorithms:
         res["path"] = self.expand_path(res["path"])
         return res
 
-    setattr(contraction_hierarchy, "_is_graph_algorithm", True)
+    contraction_hierarchy._is_graph_algorithm = True
 
 
 class Graph(
