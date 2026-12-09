@@ -33,6 +33,7 @@ with open(SETTINGS_PATH) as settings_file:
     SETTINGS = json.load(settings_file)
 os.environ["STREET_LEVEL_REGIONS"] = ",".join(SETTINGS["regions"])
 os.environ["STREET_LEVEL_CLASSES"] = SETTINGS["classes"]
+os.environ["STREET_LEVEL_TRAVELER"] = SETTINGS.get("traveler", "car")
 os.environ.pop("STREET_LEVEL_PLANET", None)
 sys.path.insert(0, HERE)
 
@@ -81,6 +82,7 @@ def main():
     result = {
         "regions": SETTINGS["regions"],
         "class_set": SETTINGS["classes"],
+        "traveler": SETTINGS.get("traveler", "car"),
         "build_seconds": round(time.time() - began),
         "build_peak_mib": read_peak_mib(),
     }

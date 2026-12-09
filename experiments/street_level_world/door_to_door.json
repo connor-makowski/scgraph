@@ -4,5 +4,6 @@
     "europe/france/haute-normandie",
     "north-america/us/massachusetts"
   ],
-  "classes": "all"
+  "classes": "bikes",
+  "traveler": "bike"
 }

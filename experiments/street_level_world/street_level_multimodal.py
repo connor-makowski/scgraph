@@ -51,9 +51,14 @@ CLASS_SETS = {
     "towns": MAIN + REGIONAL,
     "cars": MAIN + REGIONAL + LOCAL,
     "all": MAIN + REGIONAL + LOCAL + SOFT,
+    # The streets where a bike may ride, as scgraph names them
+    "bikes": list(osm.STREETS_FOR_BIKES),
 }
 
 CLASS_SET = os.environ.get("STREET_LEVEL_CLASSES", "main")
+# Who follows the routes: `car`, `truck`, `bike` or `walker`. The traveler chooses
+# the open ways, their directions, the open ferries and the turn restrictions.
+TRAVELER = os.environ.get("STREET_LEVEL_TRAVELER", "car")
 IS_PLANET = os.environ.get("STREET_LEVEL_PLANET") == "1"
 REGIONS = [
     region
@@ -81,8 +86,12 @@ download = regional.download
     regional.select_main_roads_with_class,
     regional.select_vehicle_ferries_with_class,
     _,
-) = osm.build_selects_for_classes([*ROAD_CLASSES, *FERRIES], "road")
-regional.read_turn_restrictions = osm.read_turn_restrictions
+) = osm.build_selects_for_classes(
+    [*ROAD_CLASSES, *FERRIES], "road", traveler=TRAVELER
+)
+regional.read_turn_restrictions = functools.partial(
+    osm.read_turn_restrictions, traveler=TRAVELER
+)
 regional.build_way_pieces = functools.partial(
     osm.build_way_pieces, class_ids=CLASS_IDS
 )
