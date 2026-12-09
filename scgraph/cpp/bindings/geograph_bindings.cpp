@@ -1,8 +1,8 @@
 // Bindings of the kernels that read the arrays of a GeoGraph.
 // They read the points of the nodes and the shapes of the edges (NodePoints, EdgeShapes).
 // They also give the snapping index, the selection of node modes, the weights of a metric,
-// the Pareto paths between two sets of nodes, on the network or on a reduction, and the edges
-// with a reversed shape of a write.
+// the Pareto paths between two sets of nodes, on the network or on a reduction, the edge ids of
+// a path, and the edges with a reversed shape of a write.
 // NB_MODULE in graph_bindings.cpp calls bind_geograph.
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
@@ -20,6 +20,7 @@
 #include <vector>
 #include "../src/coordinates.hpp"
 #include "../src/snap_index.hpp"
+#include "../src/edge_ids_of_path.hpp"
 #include "../src/edge_selection.hpp"
 #include "../src/kept_node_graph.hpp"
 #include "../src/metric_weights.hpp"
@@ -308,6 +309,15 @@ void bind_geograph(nb::module_& m) {
        "key of the next label when the search stopped at max_search_labels (else infinity); explained in "
        "scgraph/cpp/src/kept_node_graph.hpp, same result as "
        "scgraph.helpers.kept_node_graph.find_pareto_paths_on_reduction");
+
+    m.def("find_edge_ids_of_path", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
+                                      std::vector<int64_t> path) {
+        return find_edge_ids_of_path({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
+                                     {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)}, path);
+    }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("path"),
+       "The id of the edge between each two consecutive nodes of a path, as a list; explained in "
+       "scgraph/cpp/src/edge_ids_of_path.hpp, same result as "
+       "scgraph.helpers.edge_ids_of_path.find_edge_ids_of_path");
 
     m.def("shape_path", &shape_path<double>, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("edge_first_shape_point_ids"),
           nb::arg("edge_has_reversed_shape"), nb::arg("shape_points"), nb::arg("path"), nb::arg("coordinates"));

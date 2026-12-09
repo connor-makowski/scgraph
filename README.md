@@ -23,6 +23,8 @@ pip install scgraph
 
 pip installs an optional C++ extension, which makes scgraph faster. Without the extension, scgraph uses its pure-Python code, with the same results.
 
+Check the build with `scgraph.utils.has_cpp()`. When the extension is missing, scgraph logs one warning at its import.
+
 To install the pure-Python code only, set `SCGRAPH_NO_BUILD=1` in the environment, then run `pip install --no-binary scgraph scgraph`.
 
 ## A First Route

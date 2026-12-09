@@ -30,9 +30,17 @@ protected:
     std::vector<std::unordered_map<int, double>> contracting_graph;
     std::vector<std::unordered_map<int, double>> contracting_inverse_graph;
     std::vector<bool> contracted;
+    // contracted_edge_count_of_each_node and hierarchy_depth_of_each_node hold two terms of
+    // default_heuristic. The contraction of a neighbor changes them. The docstring of
+    // CHGraphPreprocessing.default_heuristic in contraction_hierarchies.py defines them.
+    std::vector<int> contracted_edge_count_of_each_node;
+    std::vector<int> hierarchy_depth_of_each_node;
     int settled_limit;
     mutable std::vector<double> witness_distances;
     mutable std::vector<int> witness_visited;
+    // witness_targets holds the length of the shortcut to each target of a witness search,
+    // and -1 for a node that is not a target. A shortcut can have an infinite length, so
+    // infinity cannot also mean "not a target".
     mutable std::vector<double> witness_targets;
     mutable std::vector<int> witness_target_ids;
     mutable std::vector<bool> witness_resolved;

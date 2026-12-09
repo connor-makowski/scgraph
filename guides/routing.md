@@ -364,7 +364,7 @@ Each conversion uses 1 mile = 1.609344 km and 1 foot = 0.3048 m.
 
 ## Logging
 
-scgraph prints nothing. It reports through the `logging` module of Python, on the logger `scgraph`.
+scgraph reports through the `logging` module of Python, on the logger `scgraph`. One message shows with no setup of logging. It is the WARNING at the import of scgraph, when the C++ extension is missing (README, *Installation*).
 
 Show the INFO messages to see the progress of a long call. Four calls can be long: the first load of a released network, `build_geograph`, `load_from_geojson` and `get_multi_path_geojson`. A download then logs its progress at each tenth of its size. A build of the reduction also logs one line, with its duration. The first query or `prepare()` after a load or after `create_reduction(lazy=True)` builds the reduction, and the first query or `prepare()` after a change of the metrics builds it again:
 
