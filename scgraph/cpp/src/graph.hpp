@@ -9,6 +9,7 @@
 #include <memory>
 #include "graph_utils.hpp"
 #include "graph_reducer.hpp"
+#include "reduced_query.hpp"
 
 #include "contraction_hierarchies.hpp"
 #include "transit_node_routing.hpp"
@@ -65,19 +66,6 @@ struct TNRSettings {
 class Graph : public GraphReducer {
 private:
     enum class HierarchyCoreMode : uint8_t { Full, Level1, Level2 };
-    struct ReducedQueryOptions {
-        bool length_only = false;
-        bool allow_negative_weights = false;
-        bool allow_second_level = true;
-        size_t min_second_level_kept_nodes = 0;
-    };
-    struct SearchOutput {
-        double length = std::numeric_limits<double>::infinity();
-        int first_node = -1;
-        int last_node = -1;
-        std::vector<int32_t> edge_ids;
-        std::vector<int> node_path;
-    };
     struct KeptTreeData {
         std::vector<int> predecessors;
         std::vector<int32_t> pred_edges;
@@ -92,34 +80,18 @@ private:
     std::optional<TNRSettings> tnr_settings_;
     std::unordered_map<int, KeptTreeData> kept_cache_;
     // Composed L2 kept_id -> L1 original node_id mapping (built lazily on 2-level A*/CH/TNR).
+    mutable std::atomic<bool> l2_kept_to_orig_ready_{false};
     mutable std::vector<int32_t> l2_kept_to_orig_;
-    const std::vector<int32_t>& get_l2_kept_to_orig() const;
 
     std::pair<const Graph*, HierarchyCoreMode> select_hierarchy_owner();
     std::shared_ptr<CHGraph> build_ch_hierarchy();
     std::shared_ptr<TNRGraph> build_tnr_hierarchy();
-    static std::optional<GraphResult> search_same_chain_intra(
-        const Graph& level,
-        const std::vector<std::pair<int, double>>& orig_entries,
-        const std::vector<std::pair<int, double>>& dest_entries,
-        bool length_only,
-        size_t* out_scans = nullptr
-    );
     // The largest and the median finite weight of the graph that is not reduced, empty until
     // a bucket search computes them
     mutable std::optional<std::pair<double, double>> finite_weights_cache_;
     std::pair<double, double> get_largest_and_median_finite_weight(const CsrGraph& g) const;
 
-    // Unified outer reducer wrapper: runs any search engine on dense 0..K-1 kept-node CSR
-    // (recursing across reduction levels automatically) and expands paths in O(1) per edge.
-    template <typename SearchFn>
-    GraphResult run_on_reduced_entries(
-        const std::vector<std::pair<int, double>>& input_orig,
-        const std::vector<std::pair<int, double>>& input_dest,
-        const ReducedQueryOptions& options,
-        const int32_t* parent_to_orig,
-        SearchFn&& search_fn
-    );
+    // Unified outer reducer wrapper (implemented via reduced_query.hpp).
     template <typename SearchFn>
     GraphResult run_on_reduced_graph(
         const NodeIdVariant& origin_id,
@@ -166,6 +138,7 @@ public:
         kept_cache_.clear();
         GraphUtils::set_cache(std::move(new_cache));
     }
+    const std::vector<int32_t>& get_l2_kept_to_orig() const;
 
     // Tree algorithms
     TreeData get_shortest_path_tree(const NodeIdVariant& origin_id);

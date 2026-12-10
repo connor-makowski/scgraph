@@ -104,7 +104,7 @@ void GraphReducer::drop_reduction() {
     kept_edge_reduction_edge_ids_.clear();
     kept_inverse_graph_built_ = false;
     kept_inverse_graph_.clear();
-    kept_finite_weights_cache_.reset();
+    kept_finite_weights_ready_.store(false, std::memory_order_release);
     kept_hidden_start_.clear();
     kept_hidden_len_.clear();
     kept_hidden_pool_.clear();
@@ -178,7 +178,7 @@ void GraphReducer::ensure_kept_graph() const {
     kept_graph_ = CsrGraph(std::move(kept_off), std::move(kept_dst), std::move(kept_w));
     kept_inverse_graph_built_ = false;
     kept_inverse_graph_.clear();
-    kept_finite_weights_cache_.reset();
+    kept_finite_weights_ready_.store(false, std::memory_order_release);
     kept_hidden_start_.clear();
     kept_hidden_len_.clear();
     kept_hidden_pool_.clear();

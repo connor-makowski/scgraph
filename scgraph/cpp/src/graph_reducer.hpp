@@ -5,6 +5,7 @@
 #include <string>
 #include <optional>
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include <functional>
 #include <span>
@@ -102,7 +103,8 @@ protected:
     mutable std::vector<int32_t> kept_edge_reduction_edge_ids_;
     mutable bool kept_inverse_graph_built_ = false;
     mutable CsrGraph kept_inverse_graph_;
-    mutable std::optional<std::pair<double, double>> kept_finite_weights_cache_;
+    mutable std::atomic<bool> kept_finite_weights_ready_{false};
+    mutable std::pair<double, double> kept_finite_weights_cache_{0.0, 0.0};
     // Lazy per-kept-edge hidden-node cache used when !reduction_->has_routes_to_the_boundary().
     mutable std::vector<int32_t> kept_hidden_start_;
     mutable std::vector<int32_t> kept_hidden_len_;
@@ -230,6 +232,8 @@ public:
     // Kept-node CSR helpers used by every reduced-graph search and hierarchy.
     void ensure_kept_graph() const;
     void ensure_kept_inverse_graph() const;
+    const CsrGraph& get_reduced_graph_csr() const { return reduced_graph; }
+    const CsrGraph& get_reduced_inverse_graph_csr() const { return reduced_inverse_graph; }
     const CsrGraph& get_kept_graph() const { return kept_graph_; }
     const CsrGraph& get_kept_inverse_graph() const { return kept_inverse_graph_; }
     const std::vector<int32_t>& get_kept_node_ids() const { return kept_node_ids_; }
