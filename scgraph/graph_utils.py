@@ -19,6 +19,7 @@ the arguments of a loader that the reduction reads, and
 a `Graph`.
 """
 
+import inspect
 import threading
 from array import array
 from collections.abc import Callable, Iterable
@@ -41,6 +42,37 @@ GRAPH_PREPARE_TARGETS = frozenset({"reduction", "hierarchy"})
 GRAPH_RESET_CACHE_TARGETS = frozenset(
     {"reduction", "hierarchy", "shortest_path_trees"}
 )
+
+
+BUILTIN_LENGTH_ONLY_ALGORITHMS: frozenset[str] = frozenset(
+    {
+        "dijkstra",
+        "bidirectional_dijkstra",
+        "dijkstra_buckets",
+        "bidirectional_buckets",
+        "dijkstra_negative",
+        "a_star",
+        "bellman_ford",
+        "bmssp",
+        "cached_shortest_path",
+        "contraction_hierarchy",
+        "tnr",
+    }
+)
+
+
+def supports_length_only(
+    algorithm_fn: str | Callable, search_function: Callable
+) -> bool:
+    """Return True when `search_function` accepts a `length_only` keyword."""
+    if isinstance(algorithm_fn, str) and (
+        algorithm_fn in BUILTIN_LENGTH_ONLY_ALGORITHMS
+    ):
+        return True
+    try:
+        return "length_only" in inspect.signature(search_function).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def list_graph_algorithms(graph_object: object) -> list[str]:

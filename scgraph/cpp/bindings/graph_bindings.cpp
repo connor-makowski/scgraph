@@ -951,56 +951,68 @@ NB_MODULE(cpp, m) {
         // Shortest path algorithms - all return dicts
         .def("dijkstra", [](Graph& self,
                             const NodeIdVariant& origin_id,
-                            const NodeIdVariant& destination_id) -> nb::dict {
-            return graph_result_to_dict(self.dijkstra(origin_id, destination_id));
-        }, nb::arg("origin_id"), nb::arg("destination_id"),
+                            const NodeIdVariant& destination_id,
+                            bool length_only) -> nb::dict {
+            return graph_result_to_dict(self.dijkstra(origin_id, destination_id, length_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
            "Find shortest path using Dijkstra's algorithm")
 
         .def("bidirectional_dijkstra", [](Graph& self,
                                           const NodeIdVariant& origin_id,
-                                          const NodeIdVariant& destination_id) -> nb::dict {
-            return graph_result_to_dict(self.bidirectional_dijkstra(origin_id, destination_id));
-        }, nb::arg("origin_id"), nb::arg("destination_id"),
+                                          const NodeIdVariant& destination_id,
+                                          bool length_only) -> nb::dict {
+            return graph_result_to_dict(self.bidirectional_dijkstra(origin_id, destination_id, length_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
            "Find shortest path using bidirectional Dijkstra's algorithm")
 
         .def("dijkstra_buckets", [](Graph& self,
                                     const NodeIdVariant& origin_id,
                                     const NodeIdVariant& destination_id,
                                     std::optional<double> max_edge_weight,
-                                    std::optional<double> bucket_width) -> nb::dict {
-            return graph_result_to_dict(self.dijkstra_buckets(origin_id, destination_id, max_edge_weight, bucket_width));
+                                    std::optional<double> bucket_width,
+                                    bool length_only) -> nb::dict {
+            return graph_result_to_dict(
+                self.dijkstra_buckets(origin_id, destination_id, max_edge_weight, bucket_width, length_only)
+            );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("max_edge_weight") = nb::none(), nb::kw_only(), nb::arg("bucket_width") = nb::none(),
+           nb::arg("length_only") = false,
            "Find shortest path using Dijkstra with buckets")
 
         .def("bidirectional_buckets", [](Graph& self,
                                          const NodeIdVariant& origin_id,
                                          const NodeIdVariant& destination_id,
                                          std::optional<double> max_edge_weight,
-                                         std::optional<double> bucket_width) -> nb::dict {
-            return graph_result_to_dict(self.bidirectional_buckets(origin_id, destination_id, max_edge_weight, bucket_width));
+                                         std::optional<double> bucket_width,
+                                         bool length_only) -> nb::dict {
+            return graph_result_to_dict(
+                self.bidirectional_buckets(origin_id, destination_id, max_edge_weight, bucket_width, length_only)
+            );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("max_edge_weight") = nb::none(), nb::kw_only(), nb::arg("bucket_width") = nb::none(),
+           nb::arg("length_only") = false,
            "Find shortest path using bidirectional Dijkstra with buckets")
 
         .def("dijkstra_negative", [](Graph& self,
                                      const NodeIdVariant& origin_id,
                                      const NodeIdVariant& destination_id,
-                                     std::optional<int> cycle_check_iterations) -> nb::dict {
+                                     std::optional<int> cycle_check_iterations,
+                                     bool length_only) -> nb::dict {
             return graph_result_to_dict(
-                self.dijkstra_negative(origin_id, destination_id, cycle_check_iterations)
+                self.dijkstra_negative(origin_id, destination_id, cycle_check_iterations, length_only)
             );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("cycle_check_iterations") = nb::none(),
+           nb::arg("cycle_check_iterations") = nb::none(), nb::arg("length_only") = false,
            "Find shortest path using Dijkstra with negative cycle detection")
 
         .def("a_star", [](Graph& self,
                           const NodeIdVariant& origin_id,
                           const NodeIdVariant& destination_id,
-                          std::function<double(int, int)> heuristic_fn) -> nb::dict {
-            return graph_result_to_dict(self.a_star(origin_id, destination_id, heuristic_fn));
+                          std::function<double(int, int)> heuristic_fn,
+                          bool length_only) -> nb::dict {
+            return graph_result_to_dict(self.a_star(origin_id, destination_id, heuristic_fn, length_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("heuristic_fn") = nullptr,
+           nb::arg("heuristic_fn") = nullptr, nb::arg("length_only") = false,
            "Find shortest path using A* algorithm with optional heuristic")
 
         .def("_a_star_great_circle", [](Graph& self,
@@ -1008,15 +1020,18 @@ NB_MODULE(cpp, m) {
                                        const NodeIdVariant& destination_id,
                                        DoubleArray latitudes,
                                        DoubleArray longitudes,
-                                       double radius) -> nb::dict {
+                                       double radius,
+                                       bool length_only) -> nb::dict {
             if (latitudes.shape(0) < (size_t)self.size() || longitudes.shape(0) < (size_t)self.size()) {
                 throw std::invalid_argument("latitudes and longitudes must have an entry for every graph node");
             }
             return graph_result_to_dict(
-                self.a_star_great_circle(origin_id, destination_id, latitudes.data(), longitudes.data(), radius)
+                self.a_star_great_circle(
+                    origin_id, destination_id, latitudes.data(), longitudes.data(), radius, length_only
+                )
             );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("latitudes"), nb::arg("longitudes"), nb::arg("radius"),
+           nb::arg("latitudes"), nb::arg("longitudes"), nb::arg("radius"), nb::arg("length_only") = false,
            "A* with the great-circle distance as heuristic, computed natively from node latitudes and longitudes in radians")
 
         .def_static("_from_edge_arrays", &csr_graph,
@@ -1025,9 +1040,10 @@ NB_MODULE(cpp, m) {
 
         .def("bellman_ford", [](Graph& self,
                                 const NodeIdVariant& origin_id,
-                                const NodeIdVariant& destination_id) -> nb::dict {
-            return graph_result_to_dict(self.bellman_ford(origin_id, destination_id));
-        }, nb::arg("origin_id"), nb::arg("destination_id"),
+                                const NodeIdVariant& destination_id,
+                                bool length_only) -> nb::dict {
+            return graph_result_to_dict(self.bellman_ford(origin_id, destination_id, length_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
            "Find shortest path using Bellman-Ford algorithm")
 
         // The C++ search does not use `use_constant_degree_graph`. The binding takes
@@ -1036,10 +1052,11 @@ NB_MODULE(cpp, m) {
         .def("bmssp", [](Graph& self,
                          const NodeIdVariant& origin_id,
                          const NodeIdVariant& destination_id,
-                         bool /*use_constant_degree_graph*/) -> nb::dict {
-            return graph_result_to_dict(self.bmssp(origin_id, destination_id));
+                         bool /*use_constant_degree_graph*/,
+                         bool length_only) -> nb::dict {
+            return graph_result_to_dict(self.bmssp(origin_id, destination_id, length_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("use_constant_degree_graph") = true,
+           nb::arg("use_constant_degree_graph") = true, nb::arg("length_only") = false,
            "Find shortest path using BMSSP algorithm (falls back to Dijkstra in C++ backend)")
 
         // Cached shortest path

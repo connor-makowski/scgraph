@@ -146,6 +146,7 @@ the version.
 import argparse
 import gc
 import glob
+import inspect
 import json
 import math
 import os
@@ -161,7 +162,7 @@ from importlib import metadata
 from pathlib import Path
 
 BENCHMARK_MD_PATH = Path(__file__).resolve().parent.parent / "benchmark.md"
-SECTIONS = "load prepare query grid misc snap synthetic".split()
+SECTIONS = "load prepare query distance grid misc snap synthetic".split()
 # The run with no --only skips the synthetic section, so that it stays at about
 # 40 seconds with C++
 DEFAULT_SECTIONS = [section for section in SECTIONS if section != "synthetic"]
@@ -366,7 +367,12 @@ def summarize(out):
             for path in (out[0], out[-1])
         ]
         return [len(out), *totals]
-    return round_length(out.get("length") if isinstance(out, dict) else None)
+    if isinstance(out, dict):
+        length = out.get("length")
+        if length is None and "metric_totals" in out:
+            length = out["metric_totals"].get("length")
+        return round_length(length)
+    return None
 
 
 def round_length(length):
@@ -520,24 +526,38 @@ def bench_reduction_state(
                 geo.graph_object, method_name
             )
             results.cell("prepare", row, f"{label} Prep", timed(create)[0])
-    if not pairs or "query" not in results.sections:
+    if not pairs or not ({"query", "distance"} & set(results.sections)):
         return True
-    results.cell("query", row, "Kept nodes", kept_nodes, unit="count")
     algorithms = ALGORITHMS + [
         hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies
     ]
-    for algorithm, label in algorithms:
-        # About 1 s per query on the world network: it would double the run
-        if algorithm == "bmssp" and net == "world_highways_and_marnet":
-            continue
-        mean_time(
-            results,
-            "query",
-            row,
-            label,
-            query_calls(geo, pairs, algorithm),
-            f"{net}|{name}|{algorithm}",
-        )
+    if "query" in results.sections:
+        results.cell("query", row, "Kept nodes", kept_nodes, unit="count")
+        for algorithm, label in algorithms:
+            # About 1 s per query on the world network: it would double the run
+            if algorithm == "bmssp" and net == "world_highways_and_marnet":
+                continue
+            mean_time(
+                results,
+                "query",
+                row,
+                label,
+                query_calls(geo, pairs, algorithm),
+                f"{net}|{name}|{algorithm}",
+            )
+    if "distance" in results.sections:
+        results.cell("distance", row, "Kept nodes", kept_nodes, unit="count")
+        for algorithm, label in algorithms:
+            if algorithm == "bmssp" and net == "world_highways_and_marnet":
+                continue
+            mean_time(
+                results,
+                "distance",
+                row,
+                label,
+                query_calls(geo, pairs, algorithm, totals_only=True),
+                f"{net}|{name}|{algorithm}|distance",
+            )
     return True
 
 
@@ -664,10 +684,16 @@ def reduced_counts(graph_object):
     return nodes, edges
 
 
-def query_calls(geo, pairs, algorithm):
+def query_calls(geo, pairs, algorithm, totals_only=False):
     kwargs = {"algorithm_fn": algorithm}
     if algorithm == "a_star":
         kwargs["algorithm_kwargs"] = {"heuristic_fn": geo.haversine}
+    if totals_only:
+        params = inspect.signature(geo.get_shortest_path).parameters
+        if "totals_only" in params:
+            kwargs["totals_only"] = True
+        else:
+            kwargs["length_only"] = True
     return [
         lambda u=u, v=v: geo.get_shortest_path(point(u), point(v), **kwargs)
         for u, v in pairs
@@ -730,7 +756,7 @@ def bench_networks(results, networks):
         results.cell("load", [net], "Peak", peak, unit="MiB")
 
         if "prepare" in sections or (
-            "query" in sections and net in QUERY_PAIRS
+            {"query", "distance"} & set(sections) and net in QUERY_PAIRS
         ):
             from scgraph.utils import has_cpp
 
@@ -1287,6 +1313,10 @@ TABLES = {
     "load": ("Built-in GeoGraph Loading", ["Network"]),
     "prepare": ("Graph Preparation", ["Network", "State"]),
     "query": ("Shortest Path Queries on GeoGraphs", ["Graph", "State"]),
+    "distance": (
+        "Distance-Only Queries on GeoGraphs (totals_only=True)",
+        ["Graph", "State"],
+    ),
     "grid": ("GridGraph Pathfinding & Obstacles", ["Configuration"]),
     "misc": (
         "Specialized Features & Operations",
@@ -1414,8 +1444,8 @@ def run(sections, networks, json_path, commit):
     print("=" * 80)
     results = Results(sections)
     t0 = time.perf_counter()
-    if {"load", "prepare", "query"} & set(sections):
-        print("\nNetworks (load, prepare, query)...")
+    if {"load", "prepare", "query", "distance"} & set(sections):
+        print("\nNetworks (load, prepare, query, distance)...")
         bench_networks(results, networks)
     if "grid" in sections:
         print("\nGridGraph...")
@@ -1428,8 +1458,8 @@ def run(sections, networks, json_path, commit):
     has_western_europe = (
         "world_highways_and_marnet" in networks and env["backend"] == "C++"
     )
-    if has_western_europe and {"prepare", "query"} & set(sections):
-        print("\nWestern Europe (prepare, query)...")
+    if has_western_europe and {"prepare", "query", "distance"} & set(sections):
+        print("\nWestern Europe (prepare, query, distance)...")
         bench_western_europe(results)
     if "misc" in sections:
         print("\nSpecialized features...")
@@ -1879,7 +1909,7 @@ def main():
     )
     parser.add_argument(
         "--networks",
-        help="comma-separated networks for load, prepare and query (misc uses"
+        help="comma-separated networks for load, prepare, query and distance (misc uses"
         " marnet and us_freeway; the rows of Western Europe need"
         " world_highways_and_marnet): " + ",".join(NETWORKS),
     )
