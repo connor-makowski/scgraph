@@ -1,4 +1,5 @@
 #include <queue>
+#include <deque>
 #include <cmath>
 #include <algorithm>
 #include <stdexcept>
@@ -9,348 +10,8 @@
 #include "bucket_ring.hpp"
 #include "bmssp.hpp"
 
-void Graph::load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_destination_node_ids, const double* weights, int n, int64_t m,
-                     std::shared_ptr<const void> owner) {
-    if (n < 0 || node_first_edge_ids[0] != 0 || node_first_edge_ids[n] != m) {
-        throw std::invalid_argument("node_first_edge_ids must start at 0 and end at the number of edges");
-    }
-    // node_first_edge_ids first: edge_destination_node_ids are read only within [0, m)
-    for (int u = 0; u < n; ++u) {
-        if (node_first_edge_ids[u] > node_first_edge_ids[u + 1]) {
-            throw std::invalid_argument("node_first_edge_ids must be non-decreasing");
-        }
-    }
-    for (int u = 0; u < n; ++u) {
-        for (int32_t j = node_first_edge_ids[u]; j < node_first_edge_ids[u + 1]; ++j) {
-            if (edge_destination_node_ids[j] < 0 || edge_destination_node_ids[j] >= n) {
-                throw std::invalid_argument(
-                    "Destination id " + std::to_string(edge_destination_node_ids[j]) + " at origin " +
-                    std::to_string(u) + " is not in the graph");
-            }
-        }
-    }
-    if (owner) {
-        this->set_graph(CsrGraph(std::move(owner), node_first_edge_ids, edge_destination_node_ids, weights, n, m));
-    } else {
-        this->set_graph(CsrGraph(std::vector<int32_t>(node_first_edge_ids, node_first_edge_ids + n + 1),
-                                  std::vector<int32_t>(edge_destination_node_ids, edge_destination_node_ids + m),
-                                  std::vector<double>(weights, weights + m)));
-    }
-    this->reset_cache();
-}
-
-void Graph::reset_cache() {
-    GraphReducer::reset_cache();
-    ch_graph_ = nullptr;
-    tnr_graph_ = nullptr;
-    ch_core_mode_ = HierarchyCoreMode::Full;
-    tnr_core_mode_ = HierarchyCoreMode::Full;
-    finite_weights_cache_.reset();
-}
-
-void Graph::reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool reset_shortest_path_trees) {
-    if (reset_reduction) {
-        drop_reduction();
-        finite_weights_cache_.reset();
-        reset_hierarchy = true;
-        reset_shortest_path_trees = true;
-    }
-    if (reset_hierarchy) {
-        ch_graph_ = nullptr;
-        tnr_graph_ = nullptr;
-        ch_core_mode_ = HierarchyCoreMode::Full;
-        tnr_core_mode_ = HierarchyCoreMode::Full;
-    }
-    if (reset_shortest_path_trees) {
-        GraphUtils::reset_cache();
-    }
-}
-
-// The largest and the median finite weight of the searched graph, which the bucket searches
-// read. For a reduced graph they are numbers of its reduction: a search does not read every
-// weight of a reduction. Same rule as GraphAlgorithms._get_largest_and_median_finite_weight in
-// graph.py.
-std::pair<double, double> Graph::get_largest_and_median_finite_weight(const CsrGraph& g) {
-    if (&g == &this->reduced_graph) {
-        return {reduction_->largest_finite_weights[reduction_metric_id_],
-                reduction_->median_finite_weights[reduction_metric_id_]};
-    }
-    if (!finite_weights_cache_.has_value()) {
-        finite_weights_cache_ = find_largest_and_median_finite_weight(g.all_weights());
-    }
-    return *finite_weights_cache_;
-}
-
-template <typename QueryFn>
-GraphResult Graph::run_query_with_reducer(
-    const NodeIdVariant& origin_id,
-    const NodeIdVariant& destination_id,
-    QueryFn&& query_fn,
-    bool bidirectional,
-    bool uses_caller_graph
-) {
-    ensure_reduction();
-    if (!reduction_) {
-        return query_fn(*this, this->graph(), origin_id, destination_id);
-    }
-    if (is_same_chain(origin_id, destination_id)) {
-        return query_fn(*this, this->graph(), origin_id, destination_id);
-    }
-    // With a second level, the search runs on the graph of the second level, which answers the
-    // query between kept nodes of this graph in the same way. Its path holds kept nodes of
-    // this graph only. A search with uses_caller_graph stays on this graph.
-    Graph* const second_level_graph = uses_caller_graph ? nullptr : second_level_graph_.get();
-    const auto search_between_kept_nodes = [&](const NodeIdVariant& origin, const NodeIdVariant& destination) {
-        return second_level_graph
-                   ? second_level_graph->run_query_with_reducer(origin, destination, query_fn, bidirectional)
-                   : query_fn(*this, this->reduced_graph, origin, destination);
-    };
-
-    // Bidirectional searches must start and end on non-reduced nodes: only there
-    // is reduced_inverse_graph exactly the reverse of reduced_graph. Their reduced
-    // origins are replaced by the boundary nodes they reach (rows of
-    // reduced_graph); reduced destinations are replaced below for every search.
-    // One-sided searches keep a reduced origin: they only read reduced_graph.
-    // A reduction without routes to the boundary (graph_reduction.hpp) has none to read.
-    // Every search then starts from the boundary nodes. A search inside the chain gives the
-    // routes to the boundary of a reduced origin or destination.
-    // In the graph of the second level, the row of a reduced node of this graph is empty. So with
-    // a second level, every search starts from the boundary nodes too.
-    const bool has_routes_to_the_boundary = reduction_->has_routes_to_the_boundary();
-    int reduced_origin_of_query_fn = -1;
-    NodeIdVariant search_origin = origin_id;
-    std::unordered_map<int, int> origin_map;
-    auto origin_entries = get_node_entries(origin_id);
-    // A search with uses_caller_graph keeps a tree for each origin (cached_shortest_path). On a
-    // reduction without routes to the boundary, it starts the tree of a reduced origin from the
-    // boundary nodes itself, once. So this function does not search the chain of the origin at
-    // each query: it only puts the origin back at the start of the path.
-    const bool query_fn_finds_the_boundary_of_the_origin = uses_caller_graph && !has_routes_to_the_boundary;
-    bool any_reduced_origin = false;
-    if (query_fn_finds_the_boundary_of_the_origin) {
-        const int oid = origin_entries.front().first;
-        if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
-            reduced_origin_of_query_fn = oid;
-        }
-    } else if (bidirectional || !has_routes_to_the_boundary || second_level_graph) {
-        for (const auto& [oid, _] : origin_entries) {
-            if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
-                any_reduced_origin = true;
-                break;
-            }
-        }
-    }
-    if (any_reduced_origin) {
-        std::unordered_map<int, double> boundary_origins;
-        for (const auto& [oid, o_start] : origin_entries) {
-            std::vector<std::pair<int, double>> exits;
-            if (oid >= 0 && oid < (int)is_reduced.size() && is_reduced[oid]) {
-                if (has_routes_to_the_boundary) {
-                    exits = reduced_graph[oid].to_vector();
-                } else {
-                    for (const RouteToTheBoundary& route :
-                         find_routes_to_the_boundary(this->graph(), *reduction_, oid, false)) {
-                        exits.emplace_back(route.kept_node_id, route.weight);
-                    }
-                }
-            } else {
-                exits.emplace_back(oid, 0.0);
-            }
-            for (const auto& [exit_u, exit_dist] : exits) {
-                double total = o_start + exit_dist;
-                auto it = boundary_origins.find(exit_u);
-                if (it == boundary_origins.end() || total < it->second) {
-                    boundary_origins[exit_u] = total;
-                    origin_map[exit_u] = oid;
-                }
-            }
-        }
-        if (boundary_origins.empty()) {
-            throw PathNotFoundException("The origin and destination nodes are not connected.");
-        }
-        search_origin = boundary_origins;
-    }
-    auto restore_origin = [&origin_map, reduced_origin_of_query_fn](std::vector<int> path) {
-        if (!path.empty()) {
-            auto it = origin_map.find(path.front());
-            if (it != origin_map.end() && it->second != path.front()) {
-                path.insert(path.begin(), it->second);
-            } else if (reduced_origin_of_query_fn >= 0 && reduced_origin_of_query_fn != path.front()) {
-                path.insert(path.begin(), reduced_origin_of_query_fn);
-            }
-        }
-        return path;
-    };
-
-    auto dest_entries = get_node_entries(destination_id);
-    bool any_reduced = false;
-    for (const auto& [did, _] : dest_entries) {
-        if (did >= 0 && did < (int)is_reduced.size() && is_reduced[did]) {
-            any_reduced = true;
-            break;
-        }
-    }
-    if (!any_reduced) {
-        GraphResult res = search_between_kept_nodes(search_origin, destination_id);
-        res.path = expand_path(restore_origin(res.path));
-        return res;
-    }
-
-    std::unordered_map<int, double> boundary_dests;
-    std::unordered_map<int, std::pair<int, std::vector<int>>> boundary_reconstruct;
-
-    for (const auto& [did, d_exit] : dest_entries) {
-        if (did < 0 || did >= (int)is_reduced.size() || !is_reduced[did]) {
-            if (boundary_dests.find(did) == boundary_dests.end() || d_exit < boundary_dests[did]) {
-                boundary_dests[did] = d_exit;
-                boundary_reconstruct[did] = {did, {}};
-            }
-        } else if (!has_routes_to_the_boundary) {
-            for (RouteToTheBoundary& route : find_routes_to_the_boundary(this->graph(), *reduction_, did, true)) {
-                const double total_exit = d_exit + route.weight;
-                if (boundary_dests.find(route.kept_node_id) == boundary_dests.end() ||
-                    total_exit < boundary_dests[route.kept_node_id]) {
-                    boundary_dests[route.kept_node_id] = total_exit;
-                    boundary_reconstruct[route.kept_node_id] = {did, std::move(route.hidden_node_ids)};
-                }
-            }
-        } else {
-            // Each edge of the row is a route from a boundary node. Of several edges from one
-            // boundary node, the one with the smallest weight stays.
-            const auto node_first_edge_ids = reduced_inverse_graph.all_node_first_edge_ids();
-            const auto edge_destination_node_ids = reduced_inverse_graph.all_edge_destination_node_ids();
-            const auto weights = reduced_inverse_graph.all_weights();
-            for (int32_t edge_id = node_first_edge_ids[did]; edge_id < node_first_edge_ids[did + 1]; ++edge_id) {
-                const int entry_u = edge_destination_node_ids[edge_id];
-                double total_exit = d_exit + weights[edge_id];
-                if (boundary_dests.find(entry_u) == boundary_dests.end() || total_exit < boundary_dests[entry_u]) {
-                    boundary_dests[entry_u] = total_exit;
-                    boundary_reconstruct[entry_u] = {did, hidden_nodes_of_edge(edge_id, true)};
-                }
-            }
-        }
-    }
-
-    if (boundary_dests.empty()) {
-        throw PathNotFoundException("The origin and destination nodes are not connected.");
-    }
-
-    GraphResult res = search_between_kept_nodes(search_origin, boundary_dests);
-    std::vector<int> expanded = expand_path(restore_origin(res.path));
-    if (!res.path.empty()) {
-        int meeting_bound = res.path.back();
-        auto it = boundary_reconstruct.find(meeting_bound);
-        if (it != boundary_reconstruct.end()) {
-            int orig_did = it->second.first;
-            const auto& conn = it->second.second;
-            if (!conn.empty()) {
-                expanded.insert(expanded.end(), conn.begin(), conn.end());
-            }
-            if (orig_did != meeting_bound) {
-                expanded.push_back(orig_did);
-            }
-        }
-    }
-    res.path = expanded;
-    return res;
-}
-
-// Tree algorithms
-TreeData Graph::get_shortest_path_tree(const NodeIdVariant& origin_id) {
-    input_check(origin_id, 0);
-    return shortest_path_tree(this->graph(), origin_id);
-}
-
-TreeData Graph::shortest_path_tree(const CsrGraph& g,
-                                   const NodeIdVariant& origin_id) const {
-    auto origin_entries = get_node_entries(origin_id);
-
-    const size_t n = g.size();
-    std::vector<double> distance_matrix(n, std::numeric_limits<double>::infinity());
-    std::vector<int> predecessors(n, -1);
-
-    using PQElement = std::pair<double, int>;
-    std::priority_queue<PQElement, std::vector<PQElement>, std::greater<>> open_leaves;
-
-    for (const auto& [oid, odist] : origin_entries) {
-        distance_matrix[oid] = odist;
-        open_leaves.emplace(odist, oid);
-    }
-
-    while (!open_leaves.empty()) {
-        auto [current_distance, current_id] = open_leaves.top();
-        open_leaves.pop();
-
-        if (current_distance > distance_matrix[current_id]) continue;
-
-        for (const auto& [connected_id, connected_distance] : g[current_id]) {
-            const double possible_distance = current_distance + connected_distance;
-            if (possible_distance < distance_matrix[connected_id]) {
-                distance_matrix[connected_id] = possible_distance;
-                predecessors[connected_id] = current_id;
-                open_leaves.emplace(possible_distance, connected_id);
-            }
-        }
-    }
-
-    return TreeData{origin_id, predecessors, distance_matrix};
-}
-
-GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, const TreeData& tree_data, bool length_only) {
-    auto origin_entries = get_node_entries(origin_id);
-    auto tree_origin_entries = get_node_entries(tree_data.origin_id);
-
-    double start_dist = 0.0;
-    if (tree_origin_entries.size() == 1) {
-        int tree_root = tree_origin_entries[0].first;
-        bool found = false;
-        for (const auto& [oid, odist] : origin_entries) {
-            if (oid == tree_root) {
-                start_dist = odist - tree_origin_entries[0].second;
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            throw std::runtime_error("The origin node must be the same as the spanning node for this function to work.");
-        }
-    }
-
-    auto dest_entries = get_node_entries(destination_id);
-    double best_dist = std::numeric_limits<double>::infinity();
-    int best_target = -1;
-    for (const auto& [did, ddist] : dest_entries) {
-        if (tree_data.distance_matrix[did] != std::numeric_limits<double>::infinity()) {
-            double tot = start_dist + tree_data.distance_matrix[did] + ddist;
-            if (tot < best_dist) {
-                best_dist = tot;
-                best_target = did;
-            }
-        }
-    }
-
-    if (best_target == -1 || best_dist == std::numeric_limits<double>::infinity()) {
-        throw PathNotFoundException("The origin and destination nodes are not connected.");
-    }
-
-    if (length_only) {
-        return GraphResult{{}, best_dist};
-    }
-
-    std::vector<int> current_path;
-    int current_id = best_target;
-    current_path.push_back(best_target);
-
-    while (current_id != -1 && tree_data.predecessors[current_id] != -1) {
-        current_id = tree_data.predecessors[current_id];
-        current_path.push_back(current_id);
-    }
-
-    std::reverse(current_path.begin(), current_path.end());
-    return GraphResult{current_path, best_dist};
-}
-
 namespace {
+
 // The state of a node in a search. A "stamp" is the number of the search that last wrote a
 // state. A search reads a state only when its stamp is the stamp of the search, so no search
 // has to clear the states of the search before it.
@@ -362,25 +23,22 @@ struct SearchNodeState {
 static_assert(sizeof(SearchNodeState) == 16,
               "SearchNodeState must stay 16 bytes (four per 64-byte cache line)");
 
-// The state of a node in a bidirectional search, with one stamp for each side
+// The state of a node in a bidirectional search, with one stamp for each side.
 struct BidirNodeState {
     double forward_dist;
     double backward_dist;
     int forward_pred;
     int backward_pred;
-    uint32_t forward_stamp = 0;   // a search never uses the stamp 0
-    uint32_t backward_stamp = 0;  // a search never uses the stamp 0
+    uint32_t forward_stamp = 0;
+    uint32_t backward_stamp = 0;
 };
 
-// The states of the nodes, kept from one search to the next
 template <typename NodeState>
 class StampedNodeStates {
     std::vector<NodeState> states_;
     uint32_t current_stamp_ = 0;
 
 public:
-    // Returns the states of at least node_count nodes, and the stamp of a new search. When
-    // the 32-bit stamp comes back to 0, every state is reset, so an old stamp cannot match.
     std::pair<NodeState*, uint32_t> acquire(size_t node_count) {
         if (states_.size() < node_count) {
             states_.resize(node_count);
@@ -394,1225 +52,82 @@ public:
     }
 };
 
-// The path from an origin to node, read backward along the predecessors of the states of
-// the search with this stamp
-std::vector<int> build_path_from_states(const SearchNodeState* states, uint32_t stamp, int node) {
-    std::vector<int> path{node};
-    while (states[node].stamp == stamp && states[node].pred != -1) {
-        node = states[node].pred;
-        path.push_back(node);
-    }
-    std::reverse(path.begin(), path.end());
-    return path;
-}
+// Reusable O(1) target lookup table with zero-memory-lookup fast path for 0 or 1 targets.
+struct StampedTargetMap {
+    std::vector<double> dist;
+    std::vector<uint32_t> stamp;
+    uint32_t cur_stamp = 0;
+    double min_dist = std::numeric_limits<double>::infinity();
+    int single_id = -2;  // -2 = empty, >= 0 = single target id, -1 = use stamp table
+    double single_dist = 0.0;
 
-// An entry of the A* queue. The queue gives the entry with the smallest key
-// first; equal keys are ordered by distance, then by node, as in pure Python.
-struct AStarQueueEntry {
-    double key;       // distance from the origin plus heuristic of the node
-    double distance;  // distance from the origin when the node was queued
-    int node;
-
-    bool operator>(const AStarQueueEntry& other) const {
-        return std::tie(key, distance, node) > std::tie(other.key, other.distance, other.node);
-    }
-};
-
-// The buffers of an A* search. The heuristic of each node is kept apart from its state, so
-// that a state stays 16 bytes. A value is valid when the state of its node has the stamp of
-// the search.
-struct AStarBuffers {
-    StampedNodeStates<SearchNodeState> node_states;
-    std::vector<double> node_heuristics;
-    std::vector<AStarQueueEntry> queue_entries;
-};
-
-// True while an A* search runs on this thread. A heuristic_fn of the caller can call a_star
-// again. With the buffers of the thread, this nested search would empty the queue of the
-// outer search and overwrite its node states, and the outer search would return a wrong
-// length. So a nested search uses buffers of its own.
-thread_local bool tl_astar_is_running = false;
-
-// Sets a flag to true, and puts its previous value back when the scope ends, also by an
-// exception
-struct RestoreOnExit {
-    bool& flag;
-    const bool previous_value;
-
-    explicit RestoreOnExit(bool& flag_to_set) : flag(flag_to_set), previous_value(flag_to_set) {
-        flag = true;
-    }
-    ~RestoreOnExit() {
-        flag = previous_value;
-    }
-    RestoreOnExit(const RestoreOnExit&) = delete;
-    RestoreOnExit& operator=(const RestoreOnExit&) = delete;
-};
-
-thread_local StampedNodeStates<SearchNodeState> tl_dijkstra_states;
-thread_local std::vector<std::pair<double, int>> tl_dijkstra_open;
-thread_local AStarBuffers tl_astar_buffers;
-thread_local StampedNodeStates<BidirNodeState> tl_bidir_states;
-thread_local std::vector<std::pair<double, int>> tl_bidir_forward_open;
-thread_local std::vector<std::pair<double, int>> tl_bidir_backward_open;
-// Thread-local rings and batch buffer for bucket searches (see bucket_ring.hpp). Safe per
-// thread because no bucket search calls back into caller code.
-thread_local std::vector<std::vector<int>> tl_forward_buckets;
-thread_local std::vector<std::vector<int>> tl_backward_buckets;
-thread_local std::vector<int> tl_bucket_batch;
-
-// The number of node scans of the last search in this thread. A search that counts its
-// node scans writes it once, at its end. reset_node_scans empties it
-thread_local std::optional<size_t> tl_node_scans;
-}
-
-void reset_node_scans() {
-    tl_node_scans.reset();
-}
-
-std::optional<size_t> get_last_node_scans() {
-    return tl_node_scans;
-}
-
-// Shortest path algorithms
-GraphResult Graph::dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
-    input_check(origin_id, destination_id);
-
-    auto run_dijkstra = [](Graph&, const CsrGraph& g,
-                               const NodeIdVariant& orig,
-                               const NodeIdVariant& dest) -> GraphResult {
-        auto origin_entries = get_node_entries(orig);
-        auto dest_entries = get_node_entries(dest);
-        std::unordered_map<int, double> dest_map;
-        for (const auto& [did, ddist] : dest_entries) {
-            dest_map[did] = ddist;
+    void reset(size_t n, const std::vector<std::pair<int, double>>& entries) {
+        min_dist = std::numeric_limits<double>::infinity();
+        single_id = -2;
+        single_dist = 0.0;
+        if (entries.empty()) {
+            return;
         }
-
-        const size_t n = g.size();
-        const auto [state, stamp] = tl_dijkstra_states.acquire(n);
-
-        auto& open_leaves = tl_dijkstra_open;
-        open_leaves.clear();
-        const std::greater<> compare;
-
-        double best_dist = std::numeric_limits<double>::infinity();
-        int best_target = -1;
-
-        for (const auto& [oid, odist] : origin_entries) {
-            state[oid].dist = odist;
-            state[oid].pred = -1;
-            state[oid].stamp = stamp;
-            open_leaves.emplace_back(odist, oid);
-            std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
-
-            auto it = dest_map.find(oid);
-            if (it != dest_map.end()) {
-                double direct = odist + it->second;
-                if (direct < best_dist) {
-                    best_dist = direct;
-                    best_target = oid;
-                }
+        if (entries.size() == 1) {
+            if (std::isfinite(entries[0].second)) {
+                single_id = entries[0].first;
+                single_dist = entries[0].second;
+                min_dist = single_dist;
             }
+            return;
         }
-
-        size_t node_scans = 0;
-        while (!open_leaves.empty()) {
-            std::pop_heap(open_leaves.begin(), open_leaves.end(), compare);
-            auto [current_distance, current_id] = open_leaves.back();
-            open_leaves.pop_back();
-
-            if (state[current_id].stamp == stamp && current_distance > state[current_id].dist) continue;
-            if (current_distance >= best_dist) break;
-
-            ++node_scans;
-            for (const auto& [connected_id, connected_distance] : g[current_id]) {
-                const double possible_distance = current_distance + connected_distance;
-                if (state[connected_id].stamp != stamp || possible_distance < state[connected_id].dist) {
-                    state[connected_id].dist = possible_distance;
-                    state[connected_id].pred = current_id;
-                    state[connected_id].stamp = stamp;
-                    open_leaves.emplace_back(possible_distance, connected_id);
-                    std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
-
-                    auto it = dest_map.find(connected_id);
-                    if (it != dest_map.end()) {
-                        double total_d = possible_distance + it->second;
-                        if (total_d < best_dist) {
-                            best_dist = total_d;
-                            best_target = connected_id;
-                        }
-                    }
-                }
-            }
+        if (stamp.size() < n) {
+            stamp.resize(n, 0);
+            dist.resize(n, 0.0);
         }
-
-        tl_node_scans = node_scans;
-        if (best_target == -1 || best_dist == std::numeric_limits<double>::infinity()) {
-            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        if (++cur_stamp == 0) {
+            std::fill(stamp.begin(), stamp.end(), 0);
+            cur_stamp = 1;
         }
-
-        return GraphResult{
-            build_path_from_states(state, stamp, best_target),
-            best_dist
-        };
-    };
-
-    return run_query_with_reducer(origin_id, destination_id, run_dijkstra);
-}
-
-GraphResult Graph::bidirectional_dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
-    input_check(origin_id, destination_id);
-
-    auto run_bidir = [](
-        Graph& graph_of_the_level,
-        const CsrGraph& fwd_g,
-        const NodeIdVariant& orig,
-        const NodeIdVariant& dest
-    ) -> GraphResult {
-        bool is_reduced_g = (&fwd_g == &graph_of_the_level.reduced_graph);
-        const auto& inv_g =
-            is_reduced_g ? graph_of_the_level.reduced_inverse_graph
-                         : (graph_of_the_level.ensure_inverse_graph(), graph_of_the_level.inverse_graph);
-
-        auto origin_entries = get_node_entries(orig);
-        auto dest_entries = get_node_entries(dest);
-        std::unordered_map<int, double> orig_map(origin_entries.begin(), origin_entries.end());
-        std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
-
-        const size_t n = fwd_g.size();
-        const auto [state, stamp] = tl_bidir_states.acquire(n);
-
-        auto& forward_open = tl_bidir_forward_open;
-        auto& backward_open = tl_bidir_backward_open;
-        forward_open.clear();
-        backward_open.clear();
-        const std::greater<> compare;
-
-        double best_dist = std::numeric_limits<double>::infinity();
-        int meeting_node = -1;
-
-        for (const auto& [oid, odist] : origin_entries) {
-            state[oid].forward_dist = odist;
-            state[oid].forward_pred = -1;
-            state[oid].forward_stamp = stamp;
-            forward_open.emplace_back(odist, oid);
-            std::push_heap(forward_open.begin(), forward_open.end(), compare);
-        }
-
-        for (const auto& [did, ddist] : dest_entries) {
-            state[did].backward_dist = ddist;
-            state[did].backward_pred = -1;
-            state[did].backward_stamp = stamp;
-            backward_open.emplace_back(ddist, did);
-            std::push_heap(backward_open.begin(), backward_open.end(), compare);
-
-            auto it = orig_map.find(did);
-            if (it != orig_map.end()) {
-                double cand = it->second + ddist;
-                if (cand < best_dist) {
-                    best_dist = cand;
-                    meeting_node = did;
-                }
-            }
-        }
-
-        size_t node_scans = 0;
-        while (!forward_open.empty() && !backward_open.empty()) {
-            const double top_fwd = forward_open.front().first;
-            const double top_bwd = backward_open.front().first;
-            if (top_fwd + top_bwd >= best_dist) {
-                break;
-            }
-
-            if (top_fwd <= top_bwd) {
-                std::pop_heap(forward_open.begin(), forward_open.end(), compare);
-                auto [cur_d, u] = forward_open.back();
-                forward_open.pop_back();
-
-                if (state[u].forward_stamp == stamp && cur_d == state[u].forward_dist) {
-                    ++node_scans;
-                    for (const auto& [v, w] : fwd_g[u]) {
-                        const double new_d = cur_d + w;
-                        if (state[v].forward_stamp != stamp || new_d < state[v].forward_dist) {
-                            state[v].forward_dist = new_d;
-                            state[v].forward_pred = u;
-                            state[v].forward_stamp = stamp;
-                            if (state[v].backward_stamp == stamp) {
-                                const double total_d = new_d + state[v].backward_dist;
-                                if (total_d < best_dist) {
-                                    best_dist = total_d;
-                                    meeting_node = v;
-                                }
-                            }
-                            if (new_d + top_bwd < best_dist) {
-                                forward_open.emplace_back(new_d, v);
-                                std::push_heap(forward_open.begin(), forward_open.end(), compare);
-                            }
-                        }
-                    }
-                }
-            } else {
-                std::pop_heap(backward_open.begin(), backward_open.end(), compare);
-                auto [cur_d, v] = backward_open.back();
-                backward_open.pop_back();
-
-                if (state[v].backward_stamp == stamp && cur_d == state[v].backward_dist) {
-                    ++node_scans;
-                    for (const auto& [u, w] : inv_g[v]) {
-                        const double new_d = cur_d + w;
-                        if (state[u].backward_stamp != stamp || new_d < state[u].backward_dist) {
-                            state[u].backward_dist = new_d;
-                            state[u].backward_pred = v;
-                            state[u].backward_stamp = stamp;
-                            if (state[u].forward_stamp == stamp) {
-                                const double total_d = state[u].forward_dist + new_d;
-                                if (total_d < best_dist) {
-                                    best_dist = total_d;
-                                    meeting_node = u;
-                                }
-                            }
-                            if (new_d + top_fwd < best_dist) {
-                                backward_open.emplace_back(new_d, u);
-                                std::push_heap(backward_open.begin(), backward_open.end(), compare);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        tl_node_scans = node_scans;
-        if (meeting_node == -1 || best_dist == std::numeric_limits<double>::infinity()) {
-            throw PathNotFoundException("The origin and destination nodes are not connected.");
-        }
-
-        std::vector<int> forward_path;
-        int curr = meeting_node;
-        while (curr != -1) {
-            forward_path.push_back(curr);
-            if (orig_map.find(curr) != orig_map.end() && (state[curr].forward_stamp != stamp || state[curr].forward_pred == -1)) {
-                break;
-            }
-            curr = (state[curr].forward_stamp == stamp) ? state[curr].forward_pred : -1;
-        }
-        std::reverse(forward_path.begin(), forward_path.end());
-
-        std::vector<int> backward_path;
-        curr = meeting_node;
-        while (curr != -1) {
-            if (dest_map.find(curr) != dest_map.end() && (state[curr].backward_stamp != stamp || state[curr].backward_pred == -1)) {
-                break;
-            }
-            curr = (state[curr].backward_stamp == stamp) ? state[curr].backward_pred : -1;
-            if (curr != -1) {
-                backward_path.push_back(curr);
-            }
-        }
-
-        forward_path.insert(forward_path.end(), backward_path.begin(), backward_path.end());
-        return GraphResult{forward_path, best_dist};
-    };
-
-    return run_query_with_reducer(origin_id, destination_id, run_bidir, true);
-}
-
-// Bucket searches (Dial's algorithm). bucket_ring.hpp explains the bucket width, the ring
-// size, the search steps and why the result is right.
-GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                     std::optional<double> max_edge_weight,
-                                     std::optional<double> bucket_width) {
-    input_check(origin_id, destination_id);
-
-    auto run_buckets = [max_edge_weight, bucket_width](
-        Graph& graph_of_the_level,
-        const CsrGraph& g,
-        const NodeIdVariant& orig,
-        const NodeIdVariant& dest
-    ) -> GraphResult {
-        auto origin_entries = get_node_entries(orig);
-        auto dest_entries = get_node_entries(dest);
-        // A node at an infinite distance has no bucket. On a reduced graph, a boundary node
-        // gets this distance when its path to the node of the query takes an edge whose
-        // weight is infinite. A caller can also give this distance.
-        auto is_at_infinite_distance = [](const std::pair<int, double>& entry) {
-            return !std::isfinite(entry.second);
-        };
-        std::erase_if(origin_entries, is_at_infinite_distance);
-        std::erase_if(dest_entries, is_at_infinite_distance);
-        std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
-
-        const auto [largest_finite_weight, median_finite_weight] =
-            graph_of_the_level.get_largest_and_median_finite_weight(g);
-        const auto [width, ring_size, ring_mask] = get_bucket_ring_parameters(
-            largest_finite_weight, median_finite_weight, max_edge_weight, bucket_width);
-
-        const size_t n = g.size();
-        const auto [state, stamp] = tl_dijkstra_states.acquire(n);
-
-        auto& buckets = tl_forward_buckets;
-        BucketRingForOneSearch ring_for_search{buckets, ring_size};
-
-        int64_t min_orig_dist = std::numeric_limits<int64_t>::max();
-        for (const auto& [oid, odist] : origin_entries) {
-            state[oid].dist = odist;
-            state[oid].pred = -1;
-            state[oid].stamp = stamp;
-            int64_t ob = get_start_bucket_number(odist, width);
-            buckets[ob & ring_mask].push_back(oid);
-            if (ob < min_orig_dist) {
-                min_orig_dist = ob;
-            }
-        }
-
-        int64_t current_bucket_number = origin_entries.empty() ? 0 : min_orig_dist;
-        size_t nodes_in_buckets = origin_entries.size();
-
-        double best_dist = std::numeric_limits<double>::infinity();
-        int best_target = -1;
-
-        for (const auto& [did, ddist] : dest_entries) {
-            if (state[did].stamp == stamp) {
-                double direct = state[did].dist + ddist;
-                if (direct < best_dist) {
-                    best_dist = direct;
-                    best_target = did;
-                }
-            }
-        }
-
-        // The current bucket is relaxed as one batch; nodes re-inserted into it wait for the
-        // next batch
-        auto& batch = tl_bucket_batch;
-        batch.clear();
-        size_t node_scans = 0;
-        while (nodes_in_buckets > 0) {
-            int bucket_idx = static_cast<int>(current_bucket_number & ring_mask);
-            while (buckets[bucket_idx].empty()) {
-                current_bucket_number++;
-                bucket_idx = static_cast<int>(current_bucket_number & ring_mask);
-                if (nodes_in_buckets == 0) break;
-                if (best_dist < static_cast<double>(current_bucket_number) * width) break;
-            }
-
-            if (nodes_in_buckets == 0 || best_dist < static_cast<double>(current_bucket_number) * width) break;
-
-            batch.swap(buckets[bucket_idx]);
-            nodes_in_buckets -= batch.size();
-
-            for (int current_id : batch) {
-                const double node_distance = state[current_id].dist;
-                if (static_cast<int64_t>(node_distance / width) < current_bucket_number) {
-                    continue;
-                }
-
-                ++node_scans;
-                for (const auto& [connected_id, connected_distance] : g[current_id]) {
-                    double possible_distance = node_distance + connected_distance;
-                    if (state[connected_id].stamp != stamp || possible_distance < state[connected_id].dist) {
-                        state[connected_id].dist = possible_distance;
-                        state[connected_id].pred = current_id;
-                        state[connected_id].stamp = stamp;
-
-                        auto it = dest_map.find(connected_id);
-                        if (it != dest_map.end()) {
-                            double tot = possible_distance + it->second;
-                            if (tot < best_dist) {
-                                best_dist = tot;
-                                best_target = connected_id;
-                            }
-                        }
-
-                        if (possible_distance < best_dist) {
-                            buckets[static_cast<int64_t>(possible_distance / width) & ring_mask].push_back(connected_id);
-                            nodes_in_buckets++;
-                        }
-                    }
-                }
-            }
-            batch.clear();
-        }
-
-        tl_node_scans = node_scans;
-        if (best_target == -1 || best_dist == std::numeric_limits<double>::infinity()) {
-            throw PathNotFoundException("The origin and destination nodes are not connected.");
-        }
-
-        return GraphResult{build_path_from_states(state, stamp, best_target), best_dist};
-    };
-
-    return run_query_with_reducer(origin_id, destination_id, run_buckets);
-}
-
-GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                         std::optional<double> max_edge_weight,
-                                         std::optional<double> bucket_width) {
-    input_check(origin_id, destination_id);
-
-    auto run_bidir_buckets = [max_edge_weight, bucket_width](
-        Graph& graph_of_the_level,
-        const CsrGraph& fwd_g,
-        const NodeIdVariant& orig,
-        const NodeIdVariant& dest
-    ) -> GraphResult {
-        bool is_reduced_g = (&fwd_g == &graph_of_the_level.reduced_graph);
-        const auto& inv_g =
-            is_reduced_g ? graph_of_the_level.reduced_inverse_graph
-                         : (graph_of_the_level.ensure_inverse_graph(), graph_of_the_level.inverse_graph);
-
-        auto origin_entries = get_node_entries(orig);
-        auto dest_entries = get_node_entries(dest);
-        // A node at an infinite distance has no bucket. On a reduced graph, a boundary node
-        // gets this distance when its path to the node of the query takes an edge whose
-        // weight is infinite. A caller can also give this distance.
-        auto is_at_infinite_distance = [](const std::pair<int, double>& entry) {
-            return !std::isfinite(entry.second);
-        };
-        std::erase_if(origin_entries, is_at_infinite_distance);
-        std::erase_if(dest_entries, is_at_infinite_distance);
-        std::unordered_map<int, double> orig_map(origin_entries.begin(), origin_entries.end());
-        std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
-
-        const auto [largest_finite_weight, median_finite_weight] =
-            graph_of_the_level.get_largest_and_median_finite_weight(fwd_g);
-        const auto [width, ring_size, ring_mask] = get_bucket_ring_parameters(
-            largest_finite_weight, median_finite_weight, max_edge_weight, bucket_width);
-
-        const size_t n = fwd_g.size();
-        const auto [state, stamp] = tl_bidir_states.acquire(n);
-
-        auto& forward_buckets = tl_forward_buckets;
-        auto& backward_buckets = tl_backward_buckets;
-        BucketRingForOneSearch forward_ring_for_search{forward_buckets, ring_size};
-        BucketRingForOneSearch backward_ring_for_search{backward_buckets, ring_size};
-
-        double best_dist = std::numeric_limits<double>::infinity();
-        int meeting_node = -1;
-
-        int64_t min_fwd = std::numeric_limits<int64_t>::max();
-        for (const auto& [oid, odist] : origin_entries) {
-            state[oid].forward_dist = odist;
-            state[oid].forward_pred = -1;
-            state[oid].forward_stamp = stamp;
-            int64_t ob = get_start_bucket_number(odist, width);
-            forward_buckets[ob & ring_mask].push_back(oid);
-            if (ob < min_fwd) {
-                min_fwd = ob;
-            }
-        }
-
-        int64_t min_bwd = std::numeric_limits<int64_t>::max();
-        for (const auto& [did, ddist] : dest_entries) {
-            state[did].backward_dist = ddist;
-            state[did].backward_pred = -1;
-            state[did].backward_stamp = stamp;
-            int64_t db = get_start_bucket_number(ddist, width);
-            backward_buckets[db & ring_mask].push_back(did);
-            if (db < min_bwd) {
-                min_bwd = db;
-            }
-
-            auto it = orig_map.find(did);
-            if (it != orig_map.end()) {
-                double cand = it->second + ddist;
-                if (cand < best_dist) {
-                    best_dist = cand;
-                    meeting_node = did;
-                }
-            }
-        }
-
-        int64_t forward_bucket_number = origin_entries.empty() ? 0 : min_fwd;
-        int64_t backward_bucket_number = dest_entries.empty() ? 0 : min_bwd;
-        size_t fwd_nodes_in_buckets = origin_entries.size();
-        size_t bwd_nodes_in_buckets = dest_entries.size();
-
-        auto& batch = tl_bucket_batch;
-        batch.clear();
-        size_t node_scans = 0;
-        while (fwd_nodes_in_buckets > 0 && bwd_nodes_in_buckets > 0) {
-            int fwd_bucket_idx = static_cast<int>(forward_bucket_number & ring_mask);
-            while (forward_buckets[fwd_bucket_idx].empty()) {
-                forward_bucket_number++;
-                fwd_bucket_idx = static_cast<int>(forward_bucket_number & ring_mask);
-                if (fwd_nodes_in_buckets == 0) break;
-                if (static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) break;
-            }
-
-            int bwd_bucket_idx = static_cast<int>(backward_bucket_number & ring_mask);
-            while (backward_buckets[bwd_bucket_idx].empty()) {
-                backward_bucket_number++;
-                bwd_bucket_idx = static_cast<int>(backward_bucket_number & ring_mask);
-                if (bwd_nodes_in_buckets == 0) break;
-                if (static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) break;
-            }
-
-            if (fwd_nodes_in_buckets == 0 || bwd_nodes_in_buckets == 0 ||
-                static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) {
-                break;
-            }
-
-            // The current bucket of the side with the lower cursor is relaxed as one batch;
-            // nodes re-inserted into it wait for the next batch
-            if (forward_bucket_number <= backward_bucket_number) {
-                batch.swap(forward_buckets[fwd_bucket_idx]);
-                fwd_nodes_in_buckets -= batch.size();
-
-                for (int u : batch) {
-                    if (state[u].forward_stamp == stamp && static_cast<int64_t>(state[u].forward_dist / width) < forward_bucket_number) {
-                        continue;
-                    }
-
-                    double cur_d = state[u].forward_dist;
-                    ++node_scans;
-                    for (const auto& [v, w] : fwd_g[u]) {
-                        double new_d = cur_d + w;
-                        if (state[v].forward_stamp != stamp || new_d < state[v].forward_dist) {
-                            state[v].forward_dist = new_d;
-                            state[v].forward_pred = u;
-                            state[v].forward_stamp = stamp;
-                            if (state[v].backward_stamp == stamp) {
-                                double total_d = new_d + state[v].backward_dist;
-                                if (total_d < best_dist) {
-                                    best_dist = total_d;
-                                    meeting_node = v;
-                                }
-                            }
-                            if (new_d + static_cast<double>(backward_bucket_number) * width < best_dist) {
-                                forward_buckets[static_cast<int64_t>(new_d / width) & ring_mask].push_back(v);
-                                fwd_nodes_in_buckets++;
-                            }
-                        }
-                    }
-                }
-            } else {
-                batch.swap(backward_buckets[bwd_bucket_idx]);
-                bwd_nodes_in_buckets -= batch.size();
-
-                for (int v : batch) {
-                    if (state[v].backward_stamp == stamp && static_cast<int64_t>(state[v].backward_dist / width) < backward_bucket_number) {
-                        continue;
-                    }
-
-                    double cur_d = state[v].backward_dist;
-                    ++node_scans;
-                    for (const auto& [u, w] : inv_g[v]) {
-                        double new_d = cur_d + w;
-                        if (state[u].backward_stamp != stamp || new_d < state[u].backward_dist) {
-                            state[u].backward_dist = new_d;
-                            state[u].backward_pred = v;
-                            state[u].backward_stamp = stamp;
-                            if (state[u].forward_stamp == stamp) {
-                                double total_d = state[u].forward_dist + new_d;
-                                if (total_d < best_dist) {
-                                    best_dist = total_d;
-                                    meeting_node = u;
-                                }
-                            }
-                            if (new_d + static_cast<double>(forward_bucket_number) * width < best_dist) {
-                                backward_buckets[static_cast<int64_t>(new_d / width) & ring_mask].push_back(u);
-                                bwd_nodes_in_buckets++;
-                            }
-                        }
-                    }
-                }
-            }
-            batch.clear();
-        }
-
-        tl_node_scans = node_scans;
-        if (meeting_node == -1 || best_dist == std::numeric_limits<double>::infinity()) {
-            throw PathNotFoundException("The origin and destination nodes are not connected.");
-        }
-
-        std::vector<int> forward_path;
-        int curr = meeting_node;
-        while (curr != -1) {
-            forward_path.push_back(curr);
-            if (orig_map.find(curr) != orig_map.end() && (state[curr].forward_stamp != stamp || state[curr].forward_pred == -1)) {
-                break;
-            }
-            curr = (state[curr].forward_stamp == stamp) ? state[curr].forward_pred : -1;
-        }
-        std::reverse(forward_path.begin(), forward_path.end());
-
-        std::vector<int> backward_path;
-        curr = meeting_node;
-        while (curr != -1) {
-            if (dest_map.find(curr) != dest_map.end() && (state[curr].backward_stamp != stamp || state[curr].backward_pred == -1)) {
-                break;
-            }
-            curr = (state[curr].backward_stamp == stamp) ? state[curr].backward_pred : -1;
-            if (curr != -1) {
-                backward_path.push_back(curr);
-            }
-        }
-
-        forward_path.insert(forward_path.end(), backward_path.begin(), backward_path.end());
-        return GraphResult{forward_path, best_dist};
-    };
-
-    return run_query_with_reducer(origin_id, destination_id, run_bidir_buckets, true);
-}
-
-GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                     std::optional<int> cycle_check_iterations) {
-    input_check(origin_id, destination_id);
-
-    auto run_negative = [cycle_check_iterations](
-        Graph& graph_of_the_level,
-        const CsrGraph& g,
-        const NodeIdVariant& orig,
-        const NodeIdVariant& dest
-    ) -> GraphResult {
-        auto origin_entries = get_node_entries(orig);
-        auto dest_entries = get_node_entries(dest);
-
-        size_t n = g.size();
-        std::vector<double> distance_matrix(n, std::numeric_limits<double>::infinity());
-        std::vector<int> predecessor(n, -1);
-
-        using PQElement = std::pair<double, int>;
-        std::priority_queue<PQElement, std::vector<PQElement>, std::greater<PQElement>> open_leaves;
-
-        for (const auto& [oid, odist] : origin_entries) {
-            distance_matrix[oid] = odist;
-            open_leaves.push({odist, oid});
-        }
-
-        int cycle_iteration = 0;
-        int check_iterations = cycle_check_iterations.value_or(n);
-
-        while (!open_leaves.empty()) {
-            auto [current_distance, current_id] = open_leaves.top();
-            open_leaves.pop();
-
-            if (current_distance == distance_matrix[current_id]) {
-                cycle_iteration++;
-                if (cycle_iteration >= check_iterations) {
-                    cycle_iteration = 0;
-                    graph_of_the_level.cycle_check(predecessor, current_id);
-                }
-
-                for (const auto& [connected_id, connected_distance] : g[current_id]) {
-                    double possible_distance = current_distance + connected_distance;
-                    if (possible_distance < distance_matrix[connected_id]) {
-                        distance_matrix[connected_id] = possible_distance;
-                        predecessor[connected_id] = current_id;
-                        open_leaves.push({possible_distance, connected_id});
-                    }
-                }
-            }
-        }
-
-        double best_dist = std::numeric_limits<double>::infinity();
-        int best_target = -1;
-        for (const auto& [did, ddist] : dest_entries) {
-            if (distance_matrix[did] != std::numeric_limits<double>::infinity()) {
-                double tot = distance_matrix[did] + ddist;
-                if (tot < best_dist) {
-                    best_dist = tot;
-                    best_target = did;
-                }
-            }
-        }
-
-        if (best_target == -1 || best_dist == std::numeric_limits<double>::infinity()) {
-            throw PathNotFoundException("The origin and destination nodes are not connected.");
-        }
-
-        return GraphResult{
-            graph_of_the_level.reconstruct_path(best_target, predecessor),
-            best_dist
-        };
-    };
-
-    return run_query_with_reducer(origin_id, destination_id, run_negative);
-}
-
-// A* computes the heuristic of a node with one call of heuristic_fn per
-// destination node. Above this number of destination nodes, A* is slower than
-// Dijkstra on the built-in networks. The heuristic is then the smallest exit
-// distance, and the search scans the nodes in the order of Dijkstra.
-constexpr size_t MAX_DESTINATION_NODES_WITH_HEURISTIC = 4;
-
-template <typename EstimateFn>
-GraphResult Graph::run_a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                               size_t destination_node_count, EstimateFn&& estimate_to_destination) {
-    const bool calls_heuristic = destination_node_count <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
-    auto run_astar = [calls_heuristic, &estimate_to_destination](
-        Graph&,
-        const CsrGraph& g,
-        const NodeIdVariant& orig,
-        const NodeIdVariant& dest
-    ) -> GraphResult {
-        auto origin_entries = get_node_entries(orig);
-        auto dest_entries = get_node_entries(dest);
-        std::unordered_map<int, double> dest_map(dest_entries.begin(), dest_entries.end());
-
-        size_t n = g.size();
-        // A search called from heuristic_fn uses buffers of its own. The buffers grow before
-        // the flag is set, so a failed allocation leaves the flag as it was.
-        AStarBuffers nested_buffers;
-        AStarBuffers& buffers = tl_astar_is_running ? nested_buffers : tl_astar_buffers;
-        const auto [state, stamp] = buffers.node_states.acquire(n);
-        if (buffers.node_heuristics.size() < n) {
-            buffers.node_heuristics.resize(n);
-        }
-        buffers.queue_entries.clear();
-        RestoreOnExit restore{tl_astar_is_running};
-        auto* node_heuristics = buffers.node_heuristics.data();
-        auto& open_leaves = buffers.queue_entries;
-        const std::greater<> compare;
-
-        // Every route ends with an exit distance, so this distance is a lower
-        // bound on every graph. The explanation of graph.py gives the example.
-        double smallest_exit_distance = std::numeric_limits<double>::infinity();
-        for (const auto& [did, ddist] : dest_entries) {
-            smallest_exit_distance = std::min(smallest_exit_distance, ddist);
-        }
-        auto h_to_dest = [&](int u) -> double {
-            if (!calls_heuristic) {
-                return smallest_exit_distance;
-            }
-            return std::max(smallest_exit_distance, estimate_to_destination(u));
-        };
-
-        double best_dist = std::numeric_limits<double>::infinity();
-        int best_target = -1;
-
-        for (const auto& [oid, odist] : origin_entries) {
-            state[oid].dist = odist;
-            state[oid].pred = -1;
-            state[oid].stamp = stamp;
-            node_heuristics[oid] = h_to_dest(oid);
-            open_leaves.push_back({odist + node_heuristics[oid], odist, oid});
-            std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
-
-            auto it = dest_map.find(oid);
-            if (it != dest_map.end()) {
-                double cand = odist + it->second;
-                if (cand < best_dist) {
-                    best_dist = cand;
-                    best_target = oid;
-                }
-            }
-        }
-
-        size_t node_scans = 0;
-        while (!open_leaves.empty()) {
-            std::pop_heap(open_leaves.begin(), open_leaves.end(), compare);
-            const auto [key, current_distance, current_id] = open_leaves.back();
-            open_leaves.pop_back();
-
-            // No route through a node left in the queue is shorter than its key.
-            if (key >= best_dist) {
-                break;
-            }
-            // A shorter distance to this node was found after this entry.
-            if (current_distance > state[current_id].dist) {
+        size_t count = 0;
+        int last_id = -1;
+        for (const auto& [id, d] : entries) {
+            if (!std::isfinite(d)) {
                 continue;
             }
-
-            ++node_scans;
-            for (const auto& [connected_id, connected_distance] : g[current_id]) {
-                double possible_distance = current_distance + connected_distance;
-                const bool was_reached = (state[connected_id].stamp == stamp);
-                if (!was_reached || possible_distance < state[connected_id].dist) {
-                    state[connected_id].dist = possible_distance;
-                    state[connected_id].pred = current_id;
-                    state[connected_id].stamp = stamp;
-                    // A node reached again keeps its heuristic.
-                    if (!was_reached) {
-                        node_heuristics[connected_id] = h_to_dest(connected_id);
-                    }
-
-                    auto it = dest_map.find(connected_id);
-                    if (it != dest_map.end()) {
-                        double tot = possible_distance + it->second;
-                        if (tot < best_dist) {
-                            best_dist = tot;
-                            best_target = connected_id;
-                        }
-                    }
-
-                    double connected_key = possible_distance + node_heuristics[connected_id];
-                    if (connected_key < best_dist) {
-                        open_leaves.push_back({connected_key, possible_distance, connected_id});
-                        std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
-                    }
+            if (stamp[id] != cur_stamp) {
+                stamp[id] = cur_stamp;
+                dist[id] = d;
+                ++count;
+                last_id = id;
+                if (d < min_dist) {
+                    min_dist = d;
+                }
+            } else if (d < dist[id]) {
+                dist[id] = d;
+                if (d < min_dist) {
+                    min_dist = d;
                 }
             }
         }
-
-        tl_node_scans = node_scans;
-        if (best_target == -1 || best_dist == std::numeric_limits<double>::infinity()) {
-            throw PathNotFoundException("The origin and destination nodes are not connected.");
-        }
-
-        return GraphResult{build_path_from_states(state, stamp, best_target), best_dist};
-    };
-
-    return run_query_with_reducer(origin_id, destination_id, run_astar);
-}
-
-GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                          std::function<double(int, int)> heuristic_fn) {
-    if (!heuristic_fn) {
-        return dijkstra(origin_id, destination_id);
-    }
-
-    input_check(origin_id, destination_id);
-
-    // The estimate reads the destination nodes of this call. On a reduced
-    // graph, the search gets boundary nodes in their place.
-    const auto destination_entries = get_node_entries(destination_id);
-    auto estimate_to_destination = [&heuristic_fn, &destination_entries](int node) -> double {
-        double smallest_estimate = std::numeric_limits<double>::infinity();
-        for (const auto& [did, ddist] : destination_entries) {
-            smallest_estimate = std::min(smallest_estimate, heuristic_fn(node, did) + ddist);
-        }
-        return smallest_estimate;
-    };
-    return run_a_star(origin_id, destination_id, destination_entries.size(), estimate_to_destination);
-}
-
-GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                       const double* latitudes, const double* longitudes, double radius) {
-    input_check(origin_id, destination_id);
-
-    // A destination node of the call, with the values that the formula reads
-    struct DestinationPoint {
-        double latitude;
-        double longitude;
-        double cos_latitude;
-        double exit_distance;
-    };
-    std::vector<DestinationPoint> destinations;
-    for (const auto& [did, ddist] : get_node_entries(destination_id)) {
-        destinations.push_back({latitudes[did], longitudes[did], std::cos(latitudes[did]), ddist});
-    }
-    // The formula and the order of its operations are those of
-    // _a_star_great_circle in graph.py. A square is x * x and a root is
-    // std::sqrt: both are correctly rounded IEEE operations, so both builds compute the
-    // same values. std::pow can differ in the last bit.
-    auto estimate_to_destination = [latitudes, longitudes, radius, &destinations](int node) -> double {
-        const double node_latitude = latitudes[node];
-        const double node_longitude = longitudes[node];
-        const double cos_node_latitude = std::cos(node_latitude);
-        double smallest_estimate = std::numeric_limits<double>::infinity();
-        for (const auto& destination : destinations) {
-            const double sin_half_latitude_difference = std::sin((destination.latitude - node_latitude) / 2);
-            const double sin_half_longitude_difference = std::sin((destination.longitude - node_longitude) / 2);
-            const double a = sin_half_latitude_difference * sin_half_latitude_difference
-                + cos_node_latitude * destination.cos_latitude
-                * (sin_half_longitude_difference * sin_half_longitude_difference);
-            const double estimate = 2 * std::asin(std::sqrt(a)) * radius + destination.exit_distance;
-            smallest_estimate = std::min(smallest_estimate, estimate);
-        }
-        return smallest_estimate;
-    };
-    return run_a_star(origin_id, destination_id, destinations.size(), estimate_to_destination);
-}
-
-GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
-    input_check(origin_id, destination_id);
-
-    auto run_bf = [](
-        Graph& graph_of_the_level,
-        const CsrGraph& g,
-        const NodeIdVariant& orig,
-        const NodeIdVariant& dest
-    ) -> GraphResult {
-        auto origin_entries = get_node_entries(orig);
-        auto dest_entries = get_node_entries(dest);
-
-        size_t n = g.size();
-        std::vector<double> distance_matrix(n, std::numeric_limits<double>::infinity());
-        std::vector<int> predecessor(n, -1);
-
-        for (const auto& [oid, odist] : origin_entries) {
-            distance_matrix[oid] = odist;
-        }
-
-        for (size_t i = 0; i < n; ++i) {
-            bool updated = false;
-            for (size_t current_id = 0; current_id < n; ++current_id) {
-                double current_distance = distance_matrix[current_id];
-                if (current_distance == std::numeric_limits<double>::infinity()) {
-                    continue;
-                }
-
-                for (const auto& [connected_id, connected_distance] : g[current_id]) {
-                    double possible_distance = current_distance + connected_distance;
-                    if (possible_distance < distance_matrix[connected_id]) {
-                        distance_matrix[connected_id] = possible_distance;
-                        predecessor[connected_id] = current_id;
-                        updated = true;
-                        if (i == n - 1) {
-                            throw NegativeCycleException("Graph contains a negative weight cycle");
-                        }
-                    }
-                }
-            }
-            if (!updated) {
-                break;
-            }
-        }
-
-        double best_dist = std::numeric_limits<double>::infinity();
-        int best_target = -1;
-        for (const auto& [did, ddist] : dest_entries) {
-            if (distance_matrix[did] != std::numeric_limits<double>::infinity()) {
-                double tot = distance_matrix[did] + ddist;
-                if (tot < best_dist) {
-                    best_dist = tot;
-                    best_target = did;
-                }
-            }
-        }
-
-        if (best_target == -1 || best_dist == std::numeric_limits<double>::infinity()) {
-            throw PathNotFoundException("The origin and destination nodes are not connected.");
-        }
-
-        return GraphResult{
-            graph_of_the_level.reconstruct_path(best_target, predecessor),
-            best_dist
-        };
-    };
-
-    return run_query_with_reducer(origin_id, destination_id, run_bf);
-}
-
-GraphResult Graph::bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
-    input_check(origin_id, destination_id);
-
-    auto run_bmssp = [](
-        Graph&,
-        const CsrGraph& g,
-        const NodeIdVariant& orig,
-        const NodeIdVariant& dest
-    ) -> GraphResult {
-        auto origin_entries = get_node_entries(orig);
-        auto dest_entries = get_node_entries(dest);
-        const size_t n = g.size();
-
-        const bool multi_source = (origin_entries.size() > 1 || (!origin_entries.empty() && origin_entries.front().second != 0.0));
-
-        std::vector<double> distances;
-        std::vector<int>    preds;
-
-        if (!multi_source && origin_entries.size() == 1) {
-            spp_expected::bmssp<double> solver(g.to_rows());
-            solver.prepare_graph(false);
-
-            int src = origin_entries.front().first;
-            auto [dist, pred] = solver.execute(src);
-            distances = std::move(dist);
-            preds     = std::move(pred);
-        } else {
-            std::vector<std::vector<std::pair<int, double>>> augmented = g.to_rows();
-            std::vector<std::pair<int, double>> super_edges;
-            super_edges.reserve(origin_entries.size());
-            for (const auto& [oid, odist] : origin_entries) {
-                super_edges.emplace_back(oid, odist);
-            }
-            augmented.push_back(std::move(super_edges));
-
-            spp_expected::bmssp<double> aug_solver(augmented);
-            aug_solver.prepare_graph(false);
-
-            int super_src = static_cast<int>(augmented.size()) - 1;
-            auto [dist, pred] = aug_solver.execute(super_src);
-
-            dist.resize(n);
-            pred.resize(n);
-
-            for (size_t i = 0; i < n; ++i) {
-                if (pred[i] == super_src) {
-                    pred[i] = -1;
-                }
-            }
-
-            distances = std::move(dist);
-            preds     = std::move(pred);
-        }
-
-        const double solver_inf = std::numeric_limits<double>::max() / 10.0;
-        double best_dist = std::numeric_limits<double>::infinity();
-        int best_target = -1;
-
-        for (const auto& [did, ddist] : dest_entries) {
-            if (distances[did] < solver_inf) {
-                double tot = distances[did] + ddist;
-                if (tot < best_dist) {
-                    best_dist = tot;
-                    best_target = did;
-                }
-            }
-        }
-
-        if (best_target == -1 || best_dist == std::numeric_limits<double>::infinity()) {
-            throw PathNotFoundException("The origin and destination nodes are not connected.");
-        }
-
-        std::vector<int> path;
-        {
-            int cur = best_target;
-            while (true) {
-                path.push_back(cur);
-                int p = preds[cur];
-                if (p == cur || p == -1) break;
-                cur = p;
-            }
-            std::reverse(path.begin(), path.end());
-        }
-
-        return GraphResult{path, best_dist};
-    };
-
-    return run_query_with_reducer(origin_id, destination_id, run_bmssp);
-}
-
-GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
-    input_check(origin_id, destination_id);
-    int orig = -1;
-    bool is_single_origin = false;
-
-    if (std::holds_alternative<int>(origin_id)) {
-        orig = std::get<int>(origin_id);
-        is_single_origin = true;
-    } else if (std::holds_alternative<std::unordered_map<int, double>>(origin_id)) {
-        const auto& map = std::get<std::unordered_map<int, double>>(origin_id);
-        if (map.size() == 1) {
-            orig = map.begin()->first;
-            is_single_origin = true;
-        }
-    } else if (std::holds_alternative<std::set<int>>(origin_id)) {
-        const auto& s = std::get<std::set<int>>(origin_id);
-        if (s.size() == 1) {
-            orig = *s.begin();
-            is_single_origin = true;
+        if (count == 1) {
+            single_id = last_id;
+            single_dist = dist[last_id];
+        } else if (count > 1) {
+            single_id = -1;
         }
     }
 
-    if (is_single_origin) {
-        // After create_reduction(), this method builds its shortest path tree on the reduced
-        // graph. The other searches also run on the reduced graph.
-        auto run_cached = [this, orig, length_only, &origin_id, &destination_id](
-                              Graph&,
-                              const CsrGraph& g,
-                              const NodeIdVariant& orig_v,
-                              const NodeIdVariant& dest) -> GraphResult {
-            if (reduction_ && is_same_chain(origin_id, destination_id)) {
-                // Same chain: solved on the original graph, not cached
-                auto res = dijkstra(orig_v, dest);
-                if (length_only) {
-                    res.path = {};
-                }
-                return res;
+    inline bool lookup(int id, double& out_dist) const {
+        if (single_id != -1) {
+            if (id == single_id) {
+                out_dist = single_dist;
+                return true;
             }
-            if (reduction_ && !reduction_->has_routes_to_the_boundary() && is_reduced[orig]) {
-                // The reduction has no routes to the boundary for this origin. Its tree starts at
-                // the boundary nodes of its chain, with the weights of its routes. The cache keeps
-                // this tree, so a later query from the same origin avoids rebuilding the tree.
-                // The start distance of the query is added to the length of each route.
-                if (cache[orig].predecessors.empty()) {
-                    std::unordered_map<int, double> tree_origin;
-                    for (const RouteToTheBoundary& route :
-                         find_routes_to_the_boundary(this->graph(), *reduction_, orig, false)) {
-                        tree_origin[route.kept_node_id] = route.weight;
-                    }
-                    if (tree_origin.empty()) {
-                        throw PathNotFoundException("The origin and destination nodes are not connected.");
-                    }
-                    cache[orig] = shortest_path_tree(g, tree_origin);
-                    // The tree holds the distance of the origin to itself, as the tree of a
-                    // reduction with routes to the boundary does.
-                    cache[orig].distance_matrix[orig] = 0.0;
-                }
-                GraphResult res = get_tree_path(cache[orig].origin_id, dest, cache[orig], length_only);
-                res.length += get_node_entries(origin_id).front().second;
-                return res;
-            }
-            if (cache[orig].predecessors.empty()) {
-                cache[orig] = shortest_path_tree(g, orig);
-            }
-            return get_tree_path(orig_v, dest, cache[orig], length_only);
-        };
-        // The cached trees belong to this graph object, so the search keeps the caller's graph
-        // and stays on the first level.
-        return run_query_with_reducer(origin_id, destination_id, run_cached, false, true);
-    }
-
-    auto res = dijkstra(origin_id, destination_id);
-    if (length_only) {
-        res.path = {};
-    }
-    return res;
-}
-
-std::pair<const Graph*, Graph::HierarchyCoreMode> Graph::select_compact_core_owner() {
-    if (!reduction_) {
-        return {nullptr, HierarchyCoreMode::Full};
-    }
-    validate_non_negative_weights();
-    // Only build the hierarchy on level 2 when level 2 keeps enough nodes to form a
-    // routing skeleton; if level 2 collapses almost the entire level-1 core into one
-    // chain, level 1's compact core is already tiny and avoids chain-wide Dijkstra.
-    constexpr size_t MIN_SECOND_LEVEL_KEPT_NODES = 32;
-    if (second_level_graph_ && second_level_graph_->reduction_) {
-        second_level_graph_->ensure_compact_core(is_reduced);
-        if (second_level_graph_->get_kept_node_ids().size() >= MIN_SECOND_LEVEL_KEPT_NODES) {
-            return {second_level_graph_.get(), HierarchyCoreMode::Level2};
+            return false;
         }
-    }
-    ensure_compact_core();
-    if (!get_kept_node_ids().empty()) {
-        return {this, HierarchyCoreMode::Level1};
-    }
-    return {nullptr, HierarchyCoreMode::Full};
-}
-
-std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
-    ensure_reduction();
-    const CHSettings settings = *ch_settings_;
-    try {
-        const auto [owner, mode] = select_compact_core_owner();
-        ch_core_mode_ = mode;
-        if (owner != nullptr) {
-            ch_graph_ = owner->create_compact_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
-        } else {
-            ch_graph_ = create_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
+        if (stamp[id] == cur_stamp) {
+            out_dist = dist[id];
+            return true;
         }
-    } catch (...) {
-        remove_contraction_hierarchy();
-        throw;
+        return false;
     }
-    return ch_graph_;
-}
-
-std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
-    ensure_reduction();
-    const TNRSettings settings = *tnr_settings_;
-    try {
-        const auto [owner, mode] = select_compact_core_owner();
-        tnr_core_mode_ = mode;
-        if (owner != nullptr) {
-            tnr_graph_ = owner->create_compact_tnr_graph(
-                settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
-        } else {
-            tnr_graph_ = create_tnr_graph(
-                settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
-        }
-    } catch (...) {
-        remove_tnr_hierarchy();
-        throw;
-    }
-    return tnr_graph_;
-}
-
-namespace {
+};
 
 struct BoundarySlot {
     double dist;
@@ -1634,8 +149,7 @@ struct StampedBoundaryMap {
         if (slots.size() < capacity) {
             slots.resize(capacity);
         }
-        ++current_stamp;
-        if (current_stamp == 0) {
+        if (++current_stamp == 0) {
             std::fill(slots.begin(), slots.end(), BoundarySlot{});
             current_stamp = 1;
         }
@@ -1693,6 +207,71 @@ struct StampedBoundaryMap {
     }
 };
 
+struct AStarQueueEntry {
+    double key;       // distance from the origin plus heuristic of the node
+    double distance;  // distance from the origin when the node was queued
+    int node;
+
+    bool operator>(const AStarQueueEntry& other) const {
+        return std::tie(key, distance, node) > std::tie(other.key, other.distance, other.node);
+    }
+};
+
+struct AStarBuffers {
+    StampedNodeStates<SearchNodeState> node_states;
+    std::vector<double> node_heuristics;
+    std::vector<AStarQueueEntry> queue_entries;
+    StampedTargetMap dest_targets;
+};
+
+struct RestoreOnExit {
+    bool& flag;
+    const bool previous_value;
+
+    explicit RestoreOnExit(bool& flag_to_set) : flag(flag_to_set), previous_value(flag_to_set) {
+        flag = true;
+    }
+    ~RestoreOnExit() { flag = previous_value; }
+    RestoreOnExit(const RestoreOnExit&) = delete;
+    RestoreOnExit& operator=(const RestoreOnExit&) = delete;
+};
+
+struct DepthGuard {
+    size_t& depth;
+    explicit DepthGuard(size_t& d) : depth(d) { ++depth; }
+    ~DepthGuard() { --depth; }
+    DepthGuard(const DepthGuard&) = delete;
+    DepthGuard& operator=(const DepthGuard&) = delete;
+};
+
+thread_local bool tl_astar_is_running = false;
+thread_local StampedNodeStates<SearchNodeState> tl_dijkstra_states;
+thread_local std::vector<std::pair<double, int>> tl_dijkstra_open;
+thread_local StampedTargetMap tl_dest_targets;
+thread_local AStarBuffers tl_astar_buffers;
+thread_local StampedNodeStates<BidirNodeState> tl_bidir_states;
+thread_local std::vector<std::pair<double, int>> tl_bidir_forward_open;
+thread_local std::vector<std::pair<double, int>> tl_bidir_backward_open;
+thread_local std::vector<std::vector<int>> tl_forward_buckets;
+thread_local std::vector<std::vector<int>> tl_backward_buckets;
+thread_local std::vector<int> tl_bucket_batch;
+thread_local std::optional<size_t> tl_node_scans;
+
+// Per-recursion-depth reusable boundary maps (depth 0 = L1, depth 1 = L2, depth 2+ = nested A*).
+// std::deque guarantees reference stability across resize() during recursive descent.
+thread_local std::deque<std::pair<StampedBoundaryMap, StampedBoundaryMap>> tl_boundary_stack;
+thread_local size_t tl_reducer_depth = 0;
+
+// Reusable scratch for search_same_chain_intra.
+thread_local std::vector<uint32_t> tl_dest_chain_stamp;
+thread_local std::vector<uint32_t> tl_shared_chain_stamp;
+thread_local uint32_t tl_chain_stamp_val = 0;
+thread_local std::vector<std::pair<int, double>> tl_sc_orig;
+thread_local std::vector<std::pair<int, double>> tl_sc_dest;
+thread_local std::vector<double> tl_sc_dest_dist;
+thread_local std::vector<uint32_t> tl_sc_dest_stamp;
+thread_local uint32_t tl_sc_dest_stamp_val = 0;
+
 void fill_entries_into(const NodeIdVariant& id, std::vector<std::pair<int, double>>& out) {
     out.clear();
     if (std::holds_alternative<int>(id)) {
@@ -1712,22 +291,70 @@ void fill_entries_into(const NodeIdVariant& id, std::vector<std::pair<int, doubl
     }
 }
 
-void populate_boundary_map(
-    const Graph& level,
-    const CsrGraph& base_graph,
-    const CsrGraph& reduced_csr,
-    const std::vector<std::pair<int, double>>& input_entries,
-    bool inverse,
-    bool use_core_ids,
-    bool length_only,
-    StampedBoundaryMap& out_map
-) {
+std::vector<int> build_path_from_states(const SearchNodeState* states, uint32_t stamp, int node) {
+    std::vector<int> path{node};
+    while (states[node].stamp == stamp && states[node].pred != -1) {
+        node = states[node].pred;
+        path.push_back(node);
+    }
+    std::reverse(path.begin(), path.end());
+    return path;
+}
+
+std::vector<int> build_bidir_path_from_states(const BidirNodeState* states, uint32_t stamp, int meeting_node) {
+    std::vector<int> path;
+    int curr = meeting_node;
+    while (curr != -1) {
+        path.push_back(curr);
+        curr = (states[curr].forward_stamp == stamp) ? states[curr].forward_pred : -1;
+    }
+    std::reverse(path.begin(), path.end());
+    curr = meeting_node;
+    while (curr != -1) {
+        curr = (states[curr].backward_stamp == stamp) ? states[curr].backward_pred : -1;
+        if (curr != -1) {
+            path.push_back(curr);
+        }
+    }
+    return path;
+}
+
+bool entries_share_chain(std::span<const int32_t> chain_ids,
+                         const std::vector<std::pair<int, double>>& orig_entries,
+                         const std::vector<std::pair<int, double>>& dest_entries) {
+    if (chain_ids.empty() || orig_entries.empty() || dest_entries.empty()) {
+        return false;
+    }
+    const int n = static_cast<int>(chain_ids.size());
+    for (const auto& [oid, _] : orig_entries) {
+        if (oid < 0 || oid >= n) {
+            continue;
+        }
+        const int32_t oc = chain_ids[oid];
+        if (oc < 0) {
+            continue;
+        }
+        for (const auto& [did, __] : dest_entries) {
+            if (did >= 0 && did < n && chain_ids[did] == oc) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void populate_kept_boundary_map(const Graph& level,
+                                const CsrGraph& base_graph,
+                                const CsrGraph& reduced_csr,
+                                const std::vector<std::pair<int, double>>& input_entries,
+                                bool inverse,
+                                bool length_only,
+                                StampedBoundaryMap& out_map) {
     const auto is_red = level.get_is_reduced_internal();
     const auto& reduction = level.get_reduction();
     const bool has_routes = reduction->has_routes_to_the_boundary();
-    const auto& node_to_core = level.get_node_to_core_id();
-    const size_t capacity = use_core_ids ? level.get_kept_node_ids().size() : static_cast<size_t>(base_graph.size());
-    out_map.reset(capacity);
+    const auto& node_to_kept = level.get_node_to_kept_id();
+    out_map.reset(level.get_kept_node_ids().size());
 
     const auto r_off = has_routes ? reduced_csr.all_node_first_edge_ids() : std::span<const int32_t>{};
     const auto r_dst = has_routes ? reduced_csr.all_edge_destination_node_ids() : std::span<const int32_t>{};
@@ -1738,7 +365,7 @@ void populate_boundary_map(
             continue;
         }
         if (!is_red[nid]) {
-            const int key = use_core_ids ? node_to_core[nid] : nid;
+            const int key = node_to_kept[nid];
             if (key >= 0) {
                 out_map.relax(key, start_d, nid, -1);
             }
@@ -1748,8 +375,7 @@ void populate_boundary_map(
                 if (!std::isfinite(w)) {
                     continue;
                 }
-                const int kept_u = r_dst[e];
-                const int key = use_core_ids ? node_to_core[kept_u] : kept_u;
+                const int key = node_to_kept[r_dst[e]];
                 if (key >= 0) {
                     out_map.relax(key, start_d + w, nid, e);
                 }
@@ -1760,7 +386,7 @@ void populate_boundary_map(
                 if (!std::isfinite(route.weight)) {
                     continue;
                 }
-                const int key = use_core_ids ? node_to_core[route.kept_node_id] : route.kept_node_id;
+                const int key = node_to_kept[route.kept_node_id];
                 if (key >= 0) {
                     if (inverse && !length_only) {
                         out_map.relax_with_hidden(key, start_d + route.weight, nid, std::move(route.hidden_node_ids));
@@ -1773,14 +399,12 @@ void populate_boundary_map(
     }
 }
 
-void append_origin_leg_from_slot(
-    const CsrGraph& base_graph,
-    const GraphReduction& reduction,
-    const BoundarySlot* slot,
-    int kept_node,
-    std::vector<int>& out
-) {
-    if (slot == nullptr || slot->orig_node == kept_node) {
+void append_origin_leg_from_slot(const CsrGraph& base_graph,
+                                 const GraphReduction& reduction,
+                                 const BoundarySlot* slot,
+                                 int kept_orig_node,
+                                 std::vector<int>& out) {
+    if (slot == nullptr || slot->orig_node == kept_orig_node) {
         return;
     }
     const int orig_src = slot->orig_node;
@@ -1791,19 +415,17 @@ void append_origin_leg_from_slot(
         }
     } else {
         const int32_t chain_id = reduction.node_chain_ids[orig_src];
-        std::vector<int> hidden = find_hidden_nodes_between(base_graph, reduction, orig_src, kept_node, chain_id);
+        std::vector<int> hidden = find_hidden_nodes_between(base_graph, reduction, orig_src, kept_orig_node, chain_id);
         out.insert(out.end(), hidden.begin(), hidden.end());
     }
 }
 
-void append_dest_leg_from_slot(
-    const GraphReduction& reduction,
-    const StampedBoundaryMap& dest_map,
-    const BoundarySlot* slot,
-    int kept_node,
-    std::vector<int>& out
-) {
-    if (slot == nullptr || slot->orig_node == kept_node) {
+void append_dest_leg_from_slot(const GraphReduction& reduction,
+                               const StampedBoundaryMap& dest_map,
+                               const BoundarySlot* slot,
+                               int kept_orig_node,
+                               std::vector<int>& out) {
+    if (slot == nullptr || slot->orig_node == kept_orig_node) {
         return;
     }
     if (reduction.has_routes_to_the_boundary()) {
@@ -1819,30 +441,143 @@ void append_dest_leg_from_slot(
     out.push_back(slot->orig_node);
 }
 
-thread_local std::vector<std::pair<int, double>> tl_input_orig;
-thread_local std::vector<std::pair<int, double>> tl_input_dest;
-thread_local StampedBoundaryMap tl_l1_orig_map;
-thread_local StampedBoundaryMap tl_l1_dest_map;
-thread_local StampedBoundaryMap tl_core_orig_map;
-thread_local StampedBoundaryMap tl_core_dest_map;
-
-thread_local std::vector<uint32_t> tl_dest_chain_stamp;
-thread_local std::vector<uint32_t> tl_shared_chain_stamp;
-thread_local uint32_t tl_chain_stamp_val = 0;
-thread_local std::vector<std::pair<int, double>> tl_sc_orig;
-thread_local std::vector<std::pair<int, double>> tl_sc_dest;
-thread_local std::vector<double> tl_sc_dest_dist;
-thread_local std::vector<uint32_t> tl_sc_dest_stamp;
-thread_local uint32_t tl_sc_dest_stamp_val = 0;
-
 }  // namespace
+
+void reset_node_scans() {
+    tl_node_scans.reset();
+}
+
+std::optional<size_t> get_last_node_scans() {
+    return tl_node_scans;
+}
+
+void Graph::load_csr(const int32_t* node_first_edge_ids, const int32_t* edge_destination_node_ids, const double* weights,
+                     int n, int64_t m, std::shared_ptr<const void> owner) {
+    if (n < 0 || node_first_edge_ids[0] != 0 || node_first_edge_ids[n] != m) {
+        throw std::invalid_argument("node_first_edge_ids must start at 0 and end at the number of edges");
+    }
+    for (int u = 0; u < n; ++u) {
+        if (node_first_edge_ids[u] > node_first_edge_ids[u + 1]) {
+            throw std::invalid_argument("node_first_edge_ids must be non-decreasing");
+        }
+    }
+    for (int u = 0; u < n; ++u) {
+        for (int32_t j = node_first_edge_ids[u]; j < node_first_edge_ids[u + 1]; ++j) {
+            if (edge_destination_node_ids[j] < 0 || edge_destination_node_ids[j] >= n) {
+                throw std::invalid_argument(
+                    "Destination id " + std::to_string(edge_destination_node_ids[j]) + " at origin " +
+                    std::to_string(u) + " is not in the graph");
+            }
+        }
+    }
+    if (owner) {
+        this->set_graph(CsrGraph(std::move(owner), node_first_edge_ids, edge_destination_node_ids, weights, n, m));
+    } else {
+        this->set_graph(CsrGraph(std::vector<int32_t>(node_first_edge_ids, node_first_edge_ids + n + 1),
+                                 std::vector<int32_t>(edge_destination_node_ids, edge_destination_node_ids + m),
+                                 std::vector<double>(weights, weights + m)));
+    }
+    this->reset_cache();
+}
+
+void Graph::reset_cache() {
+    GraphReducer::reset_cache();
+    ch_graph_ = nullptr;
+    tnr_graph_ = nullptr;
+    ch_core_mode_ = HierarchyCoreMode::Full;
+    tnr_core_mode_ = HierarchyCoreMode::Full;
+    kept_cache_.clear();
+    l2_kept_to_orig_.clear();
+    finite_weights_cache_.reset();
+}
+
+void Graph::reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool reset_shortest_path_trees) {
+    if (reset_reduction) {
+        drop_reduction();
+        l2_kept_to_orig_.clear();
+        finite_weights_cache_.reset();
+        reset_hierarchy = true;
+        reset_shortest_path_trees = true;
+    }
+    if (reset_hierarchy) {
+        ch_graph_ = nullptr;
+        tnr_graph_ = nullptr;
+        ch_core_mode_ = HierarchyCoreMode::Full;
+        tnr_core_mode_ = HierarchyCoreMode::Full;
+    }
+    if (reset_shortest_path_trees) {
+        kept_cache_.clear();
+        GraphUtils::reset_cache();
+    }
+}
+
+const std::vector<int32_t>& Graph::get_l2_kept_to_orig() const {
+    std::lock_guard<std::mutex> lock(kept_cache_mutex_);
+    if (l2_kept_to_orig_.empty() && second_level_graph_ && second_level_graph_->reduction_) {
+        second_level_graph_->ensure_kept_graph();
+        const auto& l2_kept = second_level_graph_->get_kept_node_ids();
+        l2_kept_to_orig_.resize(l2_kept.size());
+        for (size_t i = 0; i < l2_kept.size(); ++i) {
+            l2_kept_to_orig_[i] = kept_node_ids_[l2_kept[i]];
+        }
+    }
+    return l2_kept_to_orig_;
+}
+
+std::pair<double, double> Graph::get_largest_and_median_finite_weight(const CsrGraph& g) const {
+    if (&g == &this->kept_graph_) {
+        std::lock_guard<std::mutex> lock(kept_cache_mutex_);
+        if (!kept_finite_weights_cache_.has_value()) {
+            kept_finite_weights_cache_ = find_largest_and_median_finite_weight(g.all_weights());
+        }
+        return *kept_finite_weights_cache_;
+    }
+    if (&g == &this->reduced_graph) {
+        return {reduction_->largest_finite_weights[reduction_metric_id_],
+                reduction_->median_finite_weights[reduction_metric_id_]};
+    }
+    if (!finite_weights_cache_.has_value()) {
+        finite_weights_cache_ = find_largest_and_median_finite_weight(g.all_weights());
+    }
+    return *finite_weights_cache_;
+}
+
+std::unordered_map<int, TreeData> Graph::materialize_cache() const {
+    if (kept_cache_.empty() || !reduction_) {
+        return cache;
+    }
+    std::unordered_map<int, TreeData> out = cache;
+    const int n = this->size();
+    const double inf = std::numeric_limits<double>::infinity();
+    for (const auto& [orig, kt] : kept_cache_) {
+        std::vector<double> dists(static_cast<size_t>(n), inf);
+        std::vector<int> preds(static_cast<size_t>(n), -1);
+        for (size_t c = 0; c < kept_node_ids_.size(); ++c) {
+            const int v = kept_node_ids_[c];
+            dists[v] = kt.distances[c];
+            if (kt.predecessors[c] >= 0) {
+                preds[v] = kept_node_ids_[kt.predecessors[c]];
+            } else if (std::isfinite(kt.distances[c]) && v != orig) {
+                preds[v] = orig;
+            }
+        }
+        dists[orig] = 0.0;
+        preds[orig] = -1;
+        out[orig] = TreeData{orig, std::move(preds), std::move(dists)};
+    }
+    return out;
+}
 
 std::optional<GraphResult> Graph::search_same_chain_intra(
     const Graph& level,
     const std::vector<std::pair<int, double>>& orig_entries,
     const std::vector<std::pair<int, double>>& dest_entries,
-    bool length_only
+    bool length_only,
+    size_t* out_scans
 ) {
+    if (out_scans != nullptr) {
+        *out_scans = 0;
+    }
     const auto chain_ids = level.reduced_node_chain_ids;
     if (chain_ids.empty() || orig_entries.empty() || dest_entries.empty()) {
         return std::nullopt;
@@ -1914,6 +649,9 @@ std::optional<GraphResult> Graph::search_same_chain_intra(
 
     // Chain-restricted Dijkstra (touches only reduced nodes in shared chains).
     const CsrGraph& fwd_g = level.graph();
+    const auto off = fwd_g.all_node_first_edge_ids();
+    const auto dst = fwd_g.all_edge_destination_node_ids();
+    const auto wts = fwd_g.all_weights();
     const std::greater<> compare;
     if (tl_sc_dest_stamp.size() < n) {
         tl_sc_dest_stamp.resize(n, 0);
@@ -1959,6 +697,7 @@ std::optional<GraphResult> Graph::search_same_chain_intra(
         }
     }
 
+    size_t scans = 0;
     while (!open_leaves.empty()) {
         std::pop_heap(open_leaves.begin(), open_leaves.end(), compare);
         const auto [cur_d, u] = open_leaves.back();
@@ -1969,9 +708,15 @@ std::optional<GraphResult> Graph::search_same_chain_intra(
         if (cur_d + min_dest_d >= best_dist) {
             break;
         }
+        ++scans;
         const int32_t u_chain = chain_ids[u];
-        for (const auto& [v, w] : fwd_g[u]) {
-            if (chain_ids[v] != u_chain || !std::isfinite(w)) {
+        for (int32_t e = off[u], end = off[u + 1]; e < end; ++e) {
+            const int v = dst[e];
+            if (chain_ids[v] != u_chain) {
+                continue;
+            }
+            const double w = wts[e];
+            if (!std::isfinite(w)) {
                 continue;
             }
             const double new_d = cur_d + w;
@@ -1993,6 +738,9 @@ std::optional<GraphResult> Graph::search_same_chain_intra(
             }
         }
     }
+    if (out_scans != nullptr) {
+        *out_scans = scans;
+    }
 
     if (best_target == -1 || !std::isfinite(best_dist)) {
         return std::nullopt;
@@ -2003,152 +751,1450 @@ std::optional<GraphResult> Graph::search_same_chain_intra(
     return GraphResult{build_path_from_states(state, stamp, best_target), best_dist};
 }
 
-template <typename Hierarchy>
-GraphResult Graph::run_single_level_compact_hierarchy(
-    const Graph& level,
+template <typename SearchFn>
+GraphResult Graph::run_on_reduced_entries(
     const std::vector<std::pair<int, double>>& input_orig,
     const std::vector<std::pair<int, double>>& input_dest,
-    bool length_only,
-    const Hierarchy& hierarchy
+    const ReducedQueryOptions& options,
+    const int32_t* parent_to_orig,
+    SearchFn&& search_fn
 ) {
-    // Any path between endpoints sharing a chain either stays strictly inside that chain
-    // (handled by search_same_chain_intra) or visits at least one kept node (handled by
-    // the compact-core hierarchy below).
-    std::optional<GraphResult> intra_res =
-        search_same_chain_intra(level, input_orig, input_dest, length_only);
-
-    const auto& kept_ids = level.get_kept_node_ids();
-    const auto& core_orig_eids = level.get_compact_core_orig_edge_ids();
-    const bool has_routes = level.reduction_->has_routes_to_the_boundary();
-
-    populate_boundary_map(level, level.graph(), level.reduced_graph, input_orig, false, true, length_only, tl_core_orig_map);
-    populate_boundary_map(level, level.graph(), level.reduced_inverse_graph, input_dest, true, true, length_only, tl_core_dest_map);
-
-    if (tl_core_orig_map.entries.empty() || tl_core_dest_map.entries.empty()) {
-        if (intra_res.has_value()) {
-            return std::move(*intra_res);
-        }
-        throw PathNotFoundException("No path found between origin and destination");
+    if (!reduction_) {
+        SearchOutput out = search_fn(*this, this->graph(), parent_to_orig, false, input_orig, input_dest);
+        return {options.length_only ? std::vector<int>{} : std::move(out.node_path), out.length};
     }
 
-    // All edge weights in the hierarchy are non-negative, so any path through the kept core
-    // has length at least min_orig + min_dest.
-    if (intra_res.has_value() && intra_res->length <= tl_core_orig_map.min_dist + tl_core_dest_map.min_dist) {
+    // Negative-weight engines cannot prune via Dijkstra intra-chain or lower bounds.
+    if (options.allow_negative_weights && entries_share_chain(reduced_node_chain_ids, input_orig, input_dest)) {
+        SearchOutput out = search_fn(*this, this->graph(), parent_to_orig, false, input_orig, input_dest);
+        return {options.length_only ? std::vector<int>{} : std::move(out.node_path), out.length};
+    }
+
+    ensure_kept_graph();
+
+    size_t intra_scans = 0;
+    std::optional<GraphResult> intra_res;
+    if (!options.allow_negative_weights) {
+        intra_res = search_same_chain_intra(*this, input_orig, input_dest, options.length_only, &intra_scans);
+    }
+
+    // Acquire per-depth reusable boundary maps (handles L1 -> L2 recursion and nested A* cleanly).
+    const size_t depth = tl_reducer_depth;
+    DepthGuard depth_guard{tl_reducer_depth};
+    if (tl_boundary_stack.size() <= depth) {
+        tl_boundary_stack.resize(depth + 1);
+    }
+    StampedBoundaryMap& orig_map = tl_boundary_stack[depth].first;
+    StampedBoundaryMap& dest_map = tl_boundary_stack[depth].second;
+
+    populate_kept_boundary_map(*this, this->graph(), reduced_graph, input_orig, false, options.length_only, orig_map);
+    populate_kept_boundary_map(*this, this->graph(), reduced_inverse_graph, input_dest, true, options.length_only, dest_map);
+
+    if (orig_map.entries.empty() || dest_map.entries.empty()) {
+        if (intra_res.has_value()) {
+            tl_node_scans = intra_scans;
+            return std::move(*intra_res);
+        }
+        throw PathNotFoundException("The origin and destination nodes are not connected.");
+    }
+
+    if (!options.allow_negative_weights && intra_res.has_value() &&
+        intra_res->length <= orig_map.min_dist + dest_map.min_dist) {
+        tl_node_scans = intra_scans;
         return std::move(*intra_res);
     }
 
-    struct CoreOriginLegCtx {
-        const Graph* level;
-        const StampedBoundaryMap* orig_map;
-    };
-    CoreOriginLegCtx origin_leg_ctx{&level, &tl_core_orig_map};
+    const bool descend_to_l2 =
+        options.allow_second_level &&
+        second_level_graph_ != nullptr &&
+        second_level_graph_->reduction_ != nullptr &&
+        static_cast<size_t>(second_level_graph_->reduction_->kept_node_count) >= options.min_second_level_kept_nodes;
 
-    CHGraph::CoreExpansionContext ctx;
-    if (!length_only) {
-        ctx.core_to_orig = kept_ids.data();
-        ctx.core_orig_edge_ids = core_orig_eids.data();
-        ctx.orig_reduced_graph = &level.reduction_->reduced_graph;
-        ctx.has_routes_to_the_boundary = has_routes;
-        ctx.append_searched_hidden = &GraphReducer::append_searched_core_hidden_cb;
-        ctx.reducer_ptr = static_cast<const GraphReducer*>(&level);
-        ctx.origin_leg_ctx = &origin_leg_ctx;
-        ctx.append_origin_leg = [](const void* raw, int first_core, std::vector<int>& out) {
-            const auto* lc = static_cast<const CoreOriginLegCtx*>(raw);
-            append_origin_leg_from_slot(
-                lc->level->graph(),
-                *lc->level->reduction_,
-                lc->orig_map->find(first_core),
-                lc->level->get_kept_node_ids()[first_core],
-                out);
-        };
-    }
+    double core_dist = std::numeric_limits<double>::infinity();
+    int first_kept = -1;
+    int last_kept = -1;
+    std::vector<int32_t> kept_edges;
+    std::vector<int> kept_nodes;
 
-    int first_core = -1;
-    int last_core = -1;
-    GraphResult res;
     try {
-        res = hierarchy.search_entries_core_expanded(
-            tl_core_orig_map.entries, tl_core_dest_map.entries, length_only, ctx, first_core, last_core);
+        if (descend_to_l2) {
+            const int32_t* l2_to_orig = parent_to_orig ? parent_to_orig : get_l2_kept_to_orig().data();
+            GraphResult l2_res = second_level_graph_->run_on_reduced_entries(
+                orig_map.entries, dest_map.entries, options, l2_to_orig, search_fn);
+            core_dist = l2_res.length;
+            if (!options.length_only && !l2_res.path.empty()) {
+                first_kept = l2_res.path.front();
+                last_kept = l2_res.path.back();
+                kept_nodes = std::move(l2_res.path);
+            }
+        } else {
+            const int32_t* to_orig = parent_to_orig ? parent_to_orig : kept_node_ids_.data();
+            SearchOutput out = search_fn(*this, kept_graph_, to_orig, !options.length_only, orig_map.entries, dest_map.entries);
+            core_dist = out.length;
+            first_kept = out.first_node;
+            last_kept = out.last_node;
+            kept_edges = std::move(out.edge_ids);
+            kept_nodes = std::move(out.node_path);
+            if (!options.length_only && first_kept < 0 && !kept_nodes.empty()) {
+                first_kept = kept_nodes.front();
+                last_kept = kept_nodes.back();
+            }
+        }
     } catch (const PathNotFoundException&) {
         if (intra_res.has_value()) {
+            tl_node_scans = intra_scans;
             return std::move(*intra_res);
         }
         throw;
     }
 
-    if (intra_res.has_value() && intra_res->length <= res.length) {
+    if (intra_scans > 0 && tl_node_scans.has_value()) {
+        *tl_node_scans += intra_scans;
+    }
+
+    if (intra_res.has_value() && intra_res->length <= core_dist) {
         return std::move(*intra_res);
     }
 
-    if (!length_only && last_core != -1) {
-        append_dest_leg_from_slot(
-            *level.reduction_, tl_core_dest_map, tl_core_dest_map.find(last_core), kept_ids[last_core], res.path);
+    if (options.length_only) {
+        return {{}, core_dist};
     }
-    return res;
+
+    std::vector<int> path;
+    path.reserve(std::max<size_t>(64, (kept_edges.size() + kept_nodes.size() + 4) * 4));
+    if (first_kept >= 0) {
+        append_origin_leg_from_slot(this->graph(), *reduction_, orig_map.find(first_kept), kept_node_ids_[first_kept], path);
+    }
+    if (!kept_edges.empty() || (kept_nodes.empty() && first_kept >= 0)) {
+        append_expanded_kept_edges(first_kept, kept_edges, path);
+    } else if (!kept_nodes.empty()) {
+        append_expanded_kept_nodes(kept_nodes, path);
+    }
+    if (last_kept >= 0) {
+        append_dest_leg_from_slot(*reduction_, dest_map, dest_map.find(last_kept), kept_node_ids_[last_kept], path);
+    }
+    return {std::move(path), core_dist};
 }
 
-template <typename Hierarchy>
-GraphResult Graph::run_compact_core_hierarchy(
+template <typename SearchFn>
+GraphResult Graph::run_on_reduced_graph(
     const NodeIdVariant& origin_id,
     const NodeIdVariant& destination_id,
-    bool length_only,
-    const Hierarchy& hierarchy,
-    bool on_second_level
+    const ReducedQueryOptions& options,
+    SearchFn&& search_fn
 ) {
-    fill_entries_into(origin_id, tl_input_orig);
-    fill_entries_into(destination_id, tl_input_dest);
+    ensure_reduction();
+    std::vector<std::pair<int, double>> input_orig;
+    std::vector<std::pair<int, double>> input_dest;
+    fill_entries_into(origin_id, input_orig);
+    fill_entries_into(destination_id, input_dest);
+    return run_on_reduced_entries(input_orig, input_dest, options, nullptr, std::forward<SearchFn>(search_fn));
+}
 
-    if (!on_second_level) {
-        return run_single_level_compact_hierarchy(*this, tl_input_orig, tl_input_dest, length_only, hierarchy);
-    }
+// Tree algorithms
+TreeData Graph::get_shortest_path_tree(const NodeIdVariant& origin_id) {
+    input_check(origin_id, 0);
+    return shortest_path_tree(this->graph(), origin_id);
+}
 
-    // Two-level reduction: handle intra-chain level-1 routes locally, map endpoints to
-    // level-1 kept nodes via zero-allocation stamped maps, query level 2, then expand.
-    std::optional<GraphResult> intra_l1 =
-        search_same_chain_intra(*this, tl_input_orig, tl_input_dest, length_only);
+TreeData Graph::shortest_path_tree(const CsrGraph& g, const NodeIdVariant& origin_id) const {
+    auto origin_entries = get_node_entries(origin_id);
 
-    populate_boundary_map(*this, this->graph(), reduced_graph, tl_input_orig, false, false, length_only, tl_l1_orig_map);
-    populate_boundary_map(*this, this->graph(), reduced_inverse_graph, tl_input_dest, true, false, length_only, tl_l1_dest_map);
+    const size_t n = g.size();
+    std::vector<double> distance_matrix(n, std::numeric_limits<double>::infinity());
+    std::vector<int> predecessors(n, -1);
 
-    if (tl_l1_orig_map.entries.empty() || tl_l1_dest_map.entries.empty()) {
-        if (intra_l1.has_value()) {
-            return std::move(*intra_l1);
+    using PQElement = std::pair<double, int>;
+    std::priority_queue<PQElement, std::vector<PQElement>, std::greater<>> open_leaves;
+
+    for (const auto& [oid, odist] : origin_entries) {
+        if (odist < distance_matrix[oid]) {
+            distance_matrix[oid] = odist;
+            open_leaves.emplace(odist, oid);
         }
-        throw PathNotFoundException("No path found between origin and destination");
     }
 
-    if (intra_l1.has_value() && intra_l1->length <= tl_l1_orig_map.min_dist + tl_l1_dest_map.min_dist) {
-        return std::move(*intra_l1);
-    }
+    const auto off = g.all_node_first_edge_ids();
+    const auto dst = g.all_edge_destination_node_ids();
+    const auto wts = g.all_weights();
 
-    GraphResult res;
-    try {
-        res = run_single_level_compact_hierarchy(
-            *second_level_graph_, tl_l1_orig_map.entries, tl_l1_dest_map.entries, length_only, hierarchy);
-    } catch (const PathNotFoundException&) {
-        if (intra_l1.has_value()) {
-            return std::move(*intra_l1);
+    while (!open_leaves.empty()) {
+        auto [current_distance, current_id] = open_leaves.top();
+        open_leaves.pop();
+
+        if (current_distance > distance_matrix[current_id]) continue;
+
+        for (int32_t e = off[current_id], end = off[current_id + 1]; e < end; ++e) {
+            const int connected_id = dst[e];
+            const double possible_distance = current_distance + wts[e];
+            if (possible_distance < distance_matrix[connected_id]) {
+                distance_matrix[connected_id] = possible_distance;
+                predecessors[connected_id] = current_id;
+                open_leaves.emplace(possible_distance, connected_id);
+            }
         }
-        throw;
     }
 
-    if (intra_l1.has_value() && intra_l1->length <= res.length) {
-        return std::move(*intra_l1);
+    return TreeData{origin_id, std::move(predecessors), std::move(distance_matrix)};
+}
+
+Graph::KeptTreeData Graph::kept_shortest_path_tree(
+    const CsrGraph& g,
+    const std::vector<std::pair<int, double>>& origin_entries,
+    double offset_to_subtract
+) {
+    const size_t k = g.size();
+    KeptTreeData tree;
+    tree.distances.assign(k, std::numeric_limits<double>::infinity());
+    tree.predecessors.assign(k, -1);
+    tree.pred_edges.assign(k, -1);
+
+    auto& open_leaves = tl_dijkstra_open;
+    open_leaves.clear();
+    const std::greater<> compare;
+
+    for (const auto& [oid, odist] : origin_entries) {
+        const double d = odist - offset_to_subtract;
+        if (d < tree.distances[oid]) {
+            tree.distances[oid] = d;
+            open_leaves.emplace_back(d, oid);
+            std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
+        }
     }
 
-    if (length_only || res.path.empty()) {
+    const auto off = g.all_node_first_edge_ids();
+    const auto dst = g.all_edge_destination_node_ids();
+    const auto wts = g.all_weights();
+
+    while (!open_leaves.empty()) {
+        std::pop_heap(open_leaves.begin(), open_leaves.end(), compare);
+        const auto [cur_d, u] = open_leaves.back();
+        open_leaves.pop_back();
+        if (cur_d > tree.distances[u]) {
+            continue;
+        }
+        for (int32_t e = off[u], end = off[u + 1]; e < end; ++e) {
+            const double nd = cur_d + wts[e];
+            const int v = dst[e];
+            if (nd < tree.distances[v]) {
+                tree.distances[v] = nd;
+                tree.predecessors[v] = u;
+                tree.pred_edges[v] = e;
+                open_leaves.emplace_back(nd, v);
+                std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
+            }
+        }
+    }
+    return tree;
+}
+
+GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                 const TreeData& tree_data, bool length_only) {
+    auto origin_entries = get_node_entries(origin_id);
+    auto tree_origin_entries = get_node_entries(tree_data.origin_id);
+
+    double start_dist = 0.0;
+    if (tree_origin_entries.size() == 1) {
+        int tree_root = tree_origin_entries[0].first;
+        bool found = false;
+        for (const auto& [oid, odist] : origin_entries) {
+            if (oid == tree_root) {
+                start_dist = odist - tree_origin_entries[0].second;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            throw std::runtime_error("The origin node must be the same as the spanning node for this function to work.");
+        }
+    }
+
+    auto dest_entries = get_node_entries(destination_id);
+    double best_dist = std::numeric_limits<double>::infinity();
+    int best_target = -1;
+    for (const auto& [did, ddist] : dest_entries) {
+        if (tree_data.distance_matrix[did] != std::numeric_limits<double>::infinity()) {
+            double tot = start_dist + tree_data.distance_matrix[did] + ddist;
+            if (tot < best_dist) {
+                best_dist = tot;
+                best_target = did;
+            }
+        }
+    }
+
+    if (best_target == -1 || best_dist == std::numeric_limits<double>::infinity()) {
+        throw PathNotFoundException("The origin and destination nodes are not connected.");
+    }
+
+    if (length_only) {
+        return GraphResult{{}, best_dist};
+    }
+
+    std::vector<int> current_path;
+    int current_id = best_target;
+    current_path.push_back(best_target);
+
+    while (current_id != -1 && tree_data.predecessors[current_id] != -1) {
+        current_id = tree_data.predecessors[current_id];
+        current_path.push_back(current_id);
+    }
+
+    std::reverse(current_path.begin(), current_path.end());
+    return GraphResult{std::move(current_path), best_dist};
+}
+
+// Shortest path algorithms
+GraphResult Graph::dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
+    input_check(origin_id, destination_id);
+
+    auto run_dijkstra = [](const Graph&, const CsrGraph& g, const int32_t*, bool,
+                           const std::vector<std::pair<int, double>>& origin_entries,
+                           const std::vector<std::pair<int, double>>& dest_entries) -> SearchOutput {
+        const size_t n = g.size();
+        tl_dest_targets.reset(n, dest_entries);
+        const double min_dest_d = tl_dest_targets.min_dist;
+        const double inf = std::numeric_limits<double>::infinity();
+
+        const auto [state, stamp] = tl_dijkstra_states.acquire(n);
+        auto& open_leaves = tl_dijkstra_open;
+        open_leaves.clear();
+        const std::greater<> compare;
+
+        double best_dist = inf;
+        int best_target = -1;
+
+        for (const auto& [oid, odist] : origin_entries) {
+            const double prev_d = (state[oid].stamp == stamp) ? state[oid].dist : inf;
+            if (odist < prev_d) {
+                state[oid].dist = odist;
+                state[oid].pred = -1;
+                state[oid].stamp = stamp;
+                open_leaves.emplace_back(odist, oid);
+                std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
+            }
+            double target_d = 0.0;
+            if (state[oid].stamp == stamp && tl_dest_targets.lookup(oid, target_d)) {
+                const double direct = state[oid].dist + target_d;
+                if (direct < best_dist) {
+                    best_dist = direct;
+                    best_target = oid;
+                }
+            }
+        }
+
+        const auto off = g.all_node_first_edge_ids();
+        const auto dst = g.all_edge_destination_node_ids();
+        const auto wts = g.all_weights();
+
+        size_t node_scans = 0;
+        while (!open_leaves.empty()) {
+            std::pop_heap(open_leaves.begin(), open_leaves.end(), compare);
+            const auto [current_distance, current_id] = open_leaves.back();
+            open_leaves.pop_back();
+
+            if (current_distance > state[current_id].dist) continue;
+            if (current_distance + min_dest_d >= best_dist) break;
+
+            ++node_scans;
+            for (int32_t e = off[current_id], end = off[current_id + 1]; e < end; ++e) {
+                const int connected_id = dst[e];
+                const double possible_distance = current_distance + wts[e];
+                const double prev_d = (state[connected_id].stamp == stamp) ? state[connected_id].dist : inf;
+                if (possible_distance < prev_d) {
+                    state[connected_id].dist = possible_distance;
+                    state[connected_id].pred = current_id;
+                    state[connected_id].stamp = stamp;
+                    double target_d = 0.0;
+                    if (tl_dest_targets.lookup(connected_id, target_d)) {
+                        const double total_d = possible_distance + target_d;
+                        if (total_d < best_dist) {
+                            best_dist = total_d;
+                            best_target = connected_id;
+                        }
+                    }
+                    if (possible_distance + min_dest_d < best_dist) {
+                        open_leaves.emplace_back(possible_distance, connected_id);
+                        std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
+                    }
+                }
+            }
+        }
+
+        tl_node_scans = node_scans;
+        if (best_target == -1 || !std::isfinite(best_dist)) {
+            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        }
+
+        SearchOutput out;
+        out.length = best_dist;
+        out.node_path = build_path_from_states(state, stamp, best_target);
+        return out;
+    };
+
+    return run_on_reduced_graph(origin_id, destination_id, {}, run_dijkstra);
+}
+
+GraphResult Graph::bidirectional_dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
+    input_check(origin_id, destination_id);
+
+    auto run_bidir = [](Graph& level, const CsrGraph& fwd_g, const int32_t*, bool,
+                        const std::vector<std::pair<int, double>>& origin_entries,
+                        const std::vector<std::pair<int, double>>& dest_entries) -> SearchOutput {
+        const bool is_kept = (&fwd_g == &level.get_kept_graph());
+        if (is_kept) {
+            level.ensure_kept_inverse_graph();
+        } else {
+            level.ensure_inverse_graph();
+        }
+        const CsrGraph& inv_g = is_kept ? level.get_kept_inverse_graph() : level.inverse_graph;
+
+        const size_t n = fwd_g.size();
+        const double inf = std::numeric_limits<double>::infinity();
+        const auto [state, stamp] = tl_bidir_states.acquire(n);
+
+        auto& forward_open = tl_bidir_forward_open;
+        auto& backward_open = tl_bidir_backward_open;
+        forward_open.clear();
+        backward_open.clear();
+        const std::greater<> compare;
+
+        double best_dist = inf;
+        int meeting_node = -1;
+
+        for (const auto& [oid, odist] : origin_entries) {
+            const double prev_d = (state[oid].forward_stamp == stamp) ? state[oid].forward_dist : inf;
+            if (odist < prev_d) {
+                state[oid].forward_dist = odist;
+                state[oid].forward_pred = -1;
+                state[oid].forward_stamp = stamp;
+                forward_open.emplace_back(odist, oid);
+                std::push_heap(forward_open.begin(), forward_open.end(), compare);
+            }
+        }
+
+        for (const auto& [did, ddist] : dest_entries) {
+            const double prev_d = (state[did].backward_stamp == stamp) ? state[did].backward_dist : inf;
+            if (ddist < prev_d) {
+                state[did].backward_dist = ddist;
+                state[did].backward_pred = -1;
+                state[did].backward_stamp = stamp;
+                backward_open.emplace_back(ddist, did);
+                std::push_heap(backward_open.begin(), backward_open.end(), compare);
+            }
+            if (state[did].forward_stamp == stamp && state[did].backward_stamp == stamp) {
+                const double cand = state[did].forward_dist + state[did].backward_dist;
+                if (cand < best_dist) {
+                    best_dist = cand;
+                    meeting_node = did;
+                }
+            }
+        }
+
+        const auto f_off = fwd_g.all_node_first_edge_ids();
+        const auto f_dst = fwd_g.all_edge_destination_node_ids();
+        const auto f_wts = fwd_g.all_weights();
+        const auto b_off = inv_g.all_node_first_edge_ids();
+        const auto b_dst = inv_g.all_edge_destination_node_ids();
+        const auto b_wts = inv_g.all_weights();
+
+        size_t node_scans = 0;
+        while (!forward_open.empty() && !backward_open.empty()) {
+            const double top_fwd = forward_open.front().first;
+            const double top_bwd = backward_open.front().first;
+            if (top_fwd + top_bwd >= best_dist) {
+                break;
+            }
+
+            if (top_fwd <= top_bwd) {
+                std::pop_heap(forward_open.begin(), forward_open.end(), compare);
+                const auto [cur_d, u] = forward_open.back();
+                forward_open.pop_back();
+
+                if (cur_d == state[u].forward_dist) {
+                    ++node_scans;
+                    for (int32_t e = f_off[u], end = f_off[u + 1]; e < end; ++e) {
+                        const int v = f_dst[e];
+                        const double new_d = cur_d + f_wts[e];
+                        const double prev_d = (state[v].forward_stamp == stamp) ? state[v].forward_dist : inf;
+                        if (new_d < prev_d) {
+                            state[v].forward_dist = new_d;
+                            state[v].forward_pred = u;
+                            state[v].forward_stamp = stamp;
+                            if (state[v].backward_stamp == stamp) {
+                                const double total_d = new_d + state[v].backward_dist;
+                                if (total_d < best_dist) {
+                                    best_dist = total_d;
+                                    meeting_node = v;
+                                }
+                            }
+                            if (new_d + top_bwd < best_dist) {
+                                forward_open.emplace_back(new_d, v);
+                                std::push_heap(forward_open.begin(), forward_open.end(), compare);
+                            }
+                        }
+                    }
+                }
+            } else {
+                std::pop_heap(backward_open.begin(), backward_open.end(), compare);
+                const auto [cur_d, v] = backward_open.back();
+                backward_open.pop_back();
+
+                if (cur_d == state[v].backward_dist) {
+                    ++node_scans;
+                    for (int32_t e = b_off[v], end = b_off[v + 1]; e < end; ++e) {
+                        const int u = b_dst[e];
+                        const double new_d = cur_d + b_wts[e];
+                        const double prev_d = (state[u].backward_stamp == stamp) ? state[u].backward_dist : inf;
+                        if (new_d < prev_d) {
+                            state[u].backward_dist = new_d;
+                            state[u].backward_pred = v;
+                            state[u].backward_stamp = stamp;
+                            if (state[u].forward_stamp == stamp) {
+                                const double total_d = state[u].forward_dist + new_d;
+                                if (total_d < best_dist) {
+                                    best_dist = total_d;
+                                    meeting_node = u;
+                                }
+                            }
+                            if (new_d + top_fwd < best_dist) {
+                                backward_open.emplace_back(new_d, u);
+                                std::push_heap(backward_open.begin(), backward_open.end(), compare);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        tl_node_scans = node_scans;
+        if (meeting_node == -1 || !std::isfinite(best_dist)) {
+            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        }
+
+        SearchOutput out;
+        out.length = best_dist;
+        out.node_path = build_bidir_path_from_states(state, stamp, meeting_node);
+        return out;
+    };
+
+    return run_on_reduced_graph(origin_id, destination_id, {}, run_bidir);
+}
+
+// Bucket searches (Dial's algorithm). bucket_ring.hpp explains the bucket width, the ring
+// size, the search steps and why the result is right.
+GraphResult Graph::dijkstra_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                    std::optional<double> max_edge_weight,
+                                    std::optional<double> bucket_width) {
+    input_check(origin_id, destination_id);
+
+    auto run_buckets = [max_edge_weight, bucket_width](
+        const Graph& level, const CsrGraph& g, const int32_t*, bool,
+        const std::vector<std::pair<int, double>>& origin_entries,
+        const std::vector<std::pair<int, double>>& dest_entries) -> SearchOutput {
+        const auto [largest_finite_weight, median_finite_weight] =
+            level.get_largest_and_median_finite_weight(g);
+        const auto [width, ring_size, ring_mask] = get_bucket_ring_parameters(
+            largest_finite_weight, median_finite_weight, max_edge_weight, bucket_width);
+
+        const size_t n = g.size();
+        const double inf = std::numeric_limits<double>::infinity();
+        tl_dest_targets.reset(n, dest_entries);
+        const auto [state, stamp] = tl_dijkstra_states.acquire(n);
+
+        auto& buckets = tl_forward_buckets;
+        BucketRingForOneSearch ring_for_search{buckets, ring_size};
+
+        int64_t min_orig_dist = std::numeric_limits<int64_t>::max();
+        size_t nodes_in_buckets = 0;
+        double best_dist = inf;
+        int best_target = -1;
+
+        for (const auto& [oid, odist] : origin_entries) {
+            const double prev_d = (state[oid].stamp == stamp) ? state[oid].dist : inf;
+            if (odist < prev_d) {
+                state[oid].dist = odist;
+                state[oid].pred = -1;
+                state[oid].stamp = stamp;
+                const int64_t ob = get_start_bucket_number(odist, width);
+                buckets[ob & ring_mask].push_back(oid);
+                ++nodes_in_buckets;
+                if (ob < min_orig_dist) {
+                    min_orig_dist = ob;
+                }
+            }
+            double target_d = 0.0;
+            if (state[oid].stamp == stamp && tl_dest_targets.lookup(oid, target_d)) {
+                const double direct = state[oid].dist + target_d;
+                if (direct < best_dist) {
+                    best_dist = direct;
+                    best_target = oid;
+                }
+            }
+        }
+
+        int64_t current_bucket_number = (nodes_in_buckets == 0) ? 0 : min_orig_dist;
+        const auto off = g.all_node_first_edge_ids();
+        const auto dst = g.all_edge_destination_node_ids();
+        const auto wts = g.all_weights();
+
+        auto& batch = tl_bucket_batch;
+        batch.clear();
+        size_t node_scans = 0;
+        while (nodes_in_buckets > 0) {
+            int bucket_idx = static_cast<int>(current_bucket_number & ring_mask);
+            while (buckets[bucket_idx].empty()) {
+                current_bucket_number++;
+                bucket_idx = static_cast<int>(current_bucket_number & ring_mask);
+                if (nodes_in_buckets == 0) break;
+                if (best_dist < static_cast<double>(current_bucket_number) * width) break;
+            }
+
+            if (nodes_in_buckets == 0 || best_dist < static_cast<double>(current_bucket_number) * width) break;
+
+            batch.swap(buckets[bucket_idx]);
+            nodes_in_buckets -= batch.size();
+
+            for (int current_id : batch) {
+                const double node_distance = state[current_id].dist;
+                if (static_cast<int64_t>(node_distance / width) < current_bucket_number) {
+                    continue;
+                }
+
+                ++node_scans;
+                for (int32_t e = off[current_id], end = off[current_id + 1]; e < end; ++e) {
+                    const int connected_id = dst[e];
+                    const double possible_distance = node_distance + wts[e];
+                    const double prev_d = (state[connected_id].stamp == stamp) ? state[connected_id].dist : inf;
+                    if (possible_distance < prev_d) {
+                        state[connected_id].dist = possible_distance;
+                        state[connected_id].pred = current_id;
+                        state[connected_id].stamp = stamp;
+                        double target_d = 0.0;
+                        if (tl_dest_targets.lookup(connected_id, target_d)) {
+                            const double tot = possible_distance + target_d;
+                            if (tot < best_dist) {
+                                best_dist = tot;
+                                best_target = connected_id;
+                            }
+                        }
+                        if (possible_distance < best_dist) {
+                            buckets[static_cast<int64_t>(possible_distance / width) & ring_mask].push_back(connected_id);
+                            nodes_in_buckets++;
+                        }
+                    }
+                }
+            }
+            batch.clear();
+        }
+
+        tl_node_scans = node_scans;
+        if (best_target == -1 || !std::isfinite(best_dist)) {
+            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        }
+
+        SearchOutput out;
+        out.length = best_dist;
+        out.node_path = build_path_from_states(state, stamp, best_target);
+        return out;
+    };
+
+    return run_on_reduced_graph(origin_id, destination_id, {}, run_buckets);
+}
+
+GraphResult Graph::bidirectional_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                         std::optional<double> max_edge_weight,
+                                         std::optional<double> bucket_width) {
+    input_check(origin_id, destination_id);
+
+    auto run_bidir_buckets = [max_edge_weight, bucket_width](
+        Graph& level, const CsrGraph& fwd_g, const int32_t*, bool,
+        const std::vector<std::pair<int, double>>& origin_entries,
+        const std::vector<std::pair<int, double>>& dest_entries) -> SearchOutput {
+        const bool is_kept = (&fwd_g == &level.get_kept_graph());
+        if (is_kept) {
+            level.ensure_kept_inverse_graph();
+        } else {
+            level.ensure_inverse_graph();
+        }
+        const CsrGraph& inv_g = is_kept ? level.get_kept_inverse_graph() : level.inverse_graph;
+
+        const auto [largest_finite_weight, median_finite_weight] =
+            level.get_largest_and_median_finite_weight(fwd_g);
+        const auto [width, ring_size, ring_mask] = get_bucket_ring_parameters(
+            largest_finite_weight, median_finite_weight, max_edge_weight, bucket_width);
+
+        const size_t n = fwd_g.size();
+        const double inf = std::numeric_limits<double>::infinity();
+        const auto [state, stamp] = tl_bidir_states.acquire(n);
+
+        auto& forward_buckets = tl_forward_buckets;
+        auto& backward_buckets = tl_backward_buckets;
+        BucketRingForOneSearch forward_ring_for_search{forward_buckets, ring_size};
+        BucketRingForOneSearch backward_ring_for_search{backward_buckets, ring_size};
+
+        double best_dist = inf;
+        int meeting_node = -1;
+
+        int64_t min_fwd = std::numeric_limits<int64_t>::max();
+        size_t fwd_nodes_in_buckets = 0;
+        for (const auto& [oid, odist] : origin_entries) {
+            const double prev_d = (state[oid].forward_stamp == stamp) ? state[oid].forward_dist : inf;
+            if (odist < prev_d) {
+                state[oid].forward_dist = odist;
+                state[oid].forward_pred = -1;
+                state[oid].forward_stamp = stamp;
+                const int64_t ob = get_start_bucket_number(odist, width);
+                forward_buckets[ob & ring_mask].push_back(oid);
+                ++fwd_nodes_in_buckets;
+                if (ob < min_fwd) {
+                    min_fwd = ob;
+                }
+            }
+        }
+
+        int64_t min_bwd = std::numeric_limits<int64_t>::max();
+        size_t bwd_nodes_in_buckets = 0;
+        for (const auto& [did, ddist] : dest_entries) {
+            const double prev_d = (state[did].backward_stamp == stamp) ? state[did].backward_dist : inf;
+            if (ddist < prev_d) {
+                state[did].backward_dist = ddist;
+                state[did].backward_pred = -1;
+                state[did].backward_stamp = stamp;
+                const int64_t db = get_start_bucket_number(ddist, width);
+                backward_buckets[db & ring_mask].push_back(did);
+                ++bwd_nodes_in_buckets;
+                if (db < min_bwd) {
+                    min_bwd = db;
+                }
+            }
+            if (state[did].forward_stamp == stamp && state[did].backward_stamp == stamp) {
+                const double cand = state[did].forward_dist + state[did].backward_dist;
+                if (cand < best_dist) {
+                    best_dist = cand;
+                    meeting_node = did;
+                }
+            }
+        }
+
+        int64_t forward_bucket_number = (fwd_nodes_in_buckets == 0) ? 0 : min_fwd;
+        int64_t backward_bucket_number = (bwd_nodes_in_buckets == 0) ? 0 : min_bwd;
+
+        const auto f_off = fwd_g.all_node_first_edge_ids();
+        const auto f_dst = fwd_g.all_edge_destination_node_ids();
+        const auto f_wts = fwd_g.all_weights();
+        const auto b_off = inv_g.all_node_first_edge_ids();
+        const auto b_dst = inv_g.all_edge_destination_node_ids();
+        const auto b_wts = inv_g.all_weights();
+
+        auto& batch = tl_bucket_batch;
+        batch.clear();
+        size_t node_scans = 0;
+        while (fwd_nodes_in_buckets > 0 && bwd_nodes_in_buckets > 0) {
+            int fwd_bucket_idx = static_cast<int>(forward_bucket_number & ring_mask);
+            while (forward_buckets[fwd_bucket_idx].empty()) {
+                forward_bucket_number++;
+                fwd_bucket_idx = static_cast<int>(forward_bucket_number & ring_mask);
+                if (fwd_nodes_in_buckets == 0) break;
+                if (static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) break;
+            }
+
+            int bwd_bucket_idx = static_cast<int>(backward_bucket_number & ring_mask);
+            while (backward_buckets[bwd_bucket_idx].empty()) {
+                backward_bucket_number++;
+                bwd_bucket_idx = static_cast<int>(backward_bucket_number & ring_mask);
+                if (bwd_nodes_in_buckets == 0) break;
+                if (static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) break;
+            }
+
+            if (fwd_nodes_in_buckets == 0 || bwd_nodes_in_buckets == 0 ||
+                static_cast<double>(forward_bucket_number + backward_bucket_number) * width >= best_dist) {
+                break;
+            }
+
+            if (forward_bucket_number <= backward_bucket_number) {
+                batch.swap(forward_buckets[fwd_bucket_idx]);
+                fwd_nodes_in_buckets -= batch.size();
+
+                for (int u : batch) {
+                    if (static_cast<int64_t>(state[u].forward_dist / width) < forward_bucket_number) {
+                        continue;
+                    }
+                    const double cur_d = state[u].forward_dist;
+                    ++node_scans;
+                    for (int32_t e = f_off[u], end = f_off[u + 1]; e < end; ++e) {
+                        const int v = f_dst[e];
+                        const double new_d = cur_d + f_wts[e];
+                        const double prev_d = (state[v].forward_stamp == stamp) ? state[v].forward_dist : inf;
+                        if (new_d < prev_d) {
+                            state[v].forward_dist = new_d;
+                            state[v].forward_pred = u;
+                            state[v].forward_stamp = stamp;
+                            if (state[v].backward_stamp == stamp) {
+                                const double total_d = new_d + state[v].backward_dist;
+                                if (total_d < best_dist) {
+                                    best_dist = total_d;
+                                    meeting_node = v;
+                                }
+                            }
+                            if (new_d + static_cast<double>(backward_bucket_number) * width < best_dist) {
+                                forward_buckets[static_cast<int64_t>(new_d / width) & ring_mask].push_back(v);
+                                fwd_nodes_in_buckets++;
+                            }
+                        }
+                    }
+                }
+            } else {
+                batch.swap(backward_buckets[bwd_bucket_idx]);
+                bwd_nodes_in_buckets -= batch.size();
+
+                for (int v : batch) {
+                    if (static_cast<int64_t>(state[v].backward_dist / width) < backward_bucket_number) {
+                        continue;
+                    }
+                    const double cur_d = state[v].backward_dist;
+                    ++node_scans;
+                    for (int32_t e = b_off[v], end = b_off[v + 1]; e < end; ++e) {
+                        const int u = b_dst[e];
+                        const double new_d = cur_d + b_wts[e];
+                        const double prev_d = (state[u].backward_stamp == stamp) ? state[u].backward_dist : inf;
+                        if (new_d < prev_d) {
+                            state[u].backward_dist = new_d;
+                            state[u].backward_pred = v;
+                            state[u].backward_stamp = stamp;
+                            if (state[u].forward_stamp == stamp) {
+                                const double total_d = state[u].forward_dist + new_d;
+                                if (total_d < best_dist) {
+                                    best_dist = total_d;
+                                    meeting_node = u;
+                                }
+                            }
+                            if (new_d + static_cast<double>(forward_bucket_number) * width < best_dist) {
+                                backward_buckets[static_cast<int64_t>(new_d / width) & ring_mask].push_back(u);
+                                bwd_nodes_in_buckets++;
+                            }
+                        }
+                    }
+                }
+            }
+            batch.clear();
+        }
+
+        tl_node_scans = node_scans;
+        if (meeting_node == -1 || !std::isfinite(best_dist)) {
+            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        }
+
+        SearchOutput out;
+        out.length = best_dist;
+        out.node_path = build_bidir_path_from_states(state, stamp, meeting_node);
+        return out;
+    };
+
+    return run_on_reduced_graph(origin_id, destination_id, {}, run_bidir_buckets);
+}
+
+GraphResult Graph::dijkstra_negative(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                     std::optional<int> cycle_check_iterations) {
+    input_check(origin_id, destination_id);
+
+    auto run_negative = [cycle_check_iterations](
+        const Graph& level, const CsrGraph& g, const int32_t*, bool,
+        const std::vector<std::pair<int, double>>& origin_entries,
+        const std::vector<std::pair<int, double>>& dest_entries) -> SearchOutput {
+        const size_t n = g.size();
+        std::vector<double> distance_matrix(n, std::numeric_limits<double>::infinity());
+        std::vector<int> predecessor(n, -1);
+
+        using PQElement = std::pair<double, int>;
+        std::priority_queue<PQElement, std::vector<PQElement>, std::greater<PQElement>> open_leaves;
+
+        for (const auto& [oid, odist] : origin_entries) {
+            if (odist < distance_matrix[oid]) {
+                distance_matrix[oid] = odist;
+                open_leaves.push({odist, oid});
+            }
+        }
+
+        int cycle_iteration = 0;
+        const int check_iterations = std::max(1, cycle_check_iterations.value_or(static_cast<int>(n)));
+        const auto off = g.all_node_first_edge_ids();
+        const auto dst = g.all_edge_destination_node_ids();
+        const auto wts = g.all_weights();
+
+        while (!open_leaves.empty()) {
+            const auto [current_distance, current_id] = open_leaves.top();
+            open_leaves.pop();
+
+            if (current_distance == distance_matrix[current_id]) {
+                cycle_iteration++;
+                if (cycle_iteration >= check_iterations) {
+                    cycle_iteration = 0;
+                    level.cycle_check(predecessor, current_id);
+                }
+
+                for (int32_t e = off[current_id], end = off[current_id + 1]; e < end; ++e) {
+                    const int connected_id = dst[e];
+                    const double possible_distance = current_distance + wts[e];
+                    if (possible_distance < distance_matrix[connected_id]) {
+                        distance_matrix[connected_id] = possible_distance;
+                        predecessor[connected_id] = current_id;
+                        open_leaves.push({possible_distance, connected_id});
+                    }
+                }
+            }
+        }
+
+        double best_dist = std::numeric_limits<double>::infinity();
+        int best_target = -1;
+        for (const auto& [did, ddist] : dest_entries) {
+            if (distance_matrix[did] != std::numeric_limits<double>::infinity()) {
+                const double tot = distance_matrix[did] + ddist;
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    best_target = did;
+                }
+            }
+        }
+
+        if (best_target == -1 || !std::isfinite(best_dist)) {
+            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        }
+
+        SearchOutput out;
+        out.length = best_dist;
+        out.node_path = level.reconstruct_path(best_target, predecessor);
+        return out;
+    };
+
+    ReducedQueryOptions opts;
+    opts.allow_negative_weights = true;
+    return run_on_reduced_graph(origin_id, destination_id, opts, run_negative);
+}
+
+// A* computes the heuristic of a node with one call of heuristic_fn per
+// destination node. Above this number of destination nodes, A* is slower than
+// Dijkstra on the built-in networks.
+constexpr size_t MAX_DESTINATION_NODES_WITH_HEURISTIC = 4;
+
+template <typename EstimateFn>
+GraphResult Graph::run_a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                              size_t destination_node_count, EstimateFn&& estimate_to_destination) {
+    const bool calls_heuristic = destination_node_count <= MAX_DESTINATION_NODES_WITH_HEURISTIC;
+    auto run_astar = [calls_heuristic, &estimate_to_destination](
+        const Graph&, const CsrGraph& g, const int32_t* to_orig, bool,
+        const std::vector<std::pair<int, double>>& origin_entries,
+        const std::vector<std::pair<int, double>>& dest_entries) -> SearchOutput {
+        const size_t n = g.size();
+        const double inf = std::numeric_limits<double>::infinity();
+        AStarBuffers nested_buffers;
+        AStarBuffers& buffers = tl_astar_is_running ? nested_buffers : tl_astar_buffers;
+        const auto [state, stamp] = buffers.node_states.acquire(n);
+        if (buffers.node_heuristics.size() < n) {
+            buffers.node_heuristics.resize(n);
+        }
+        buffers.queue_entries.clear();
+        buffers.dest_targets.reset(n, dest_entries);
+        RestoreOnExit restore{tl_astar_is_running};
+
+        auto* node_heuristics = buffers.node_heuristics.data();
+        auto& open_leaves = buffers.queue_entries;
+        const std::greater<> compare;
+
+        const double smallest_exit_distance = buffers.dest_targets.min_dist;
+        auto h_to_dest = [&](int u) -> double {
+            if (!calls_heuristic) {
+                return smallest_exit_distance;
+            }
+            const int orig_u = to_orig ? to_orig[u] : u;
+            return std::max(smallest_exit_distance, estimate_to_destination(orig_u));
+        };
+
+        double best_dist = inf;
+        int best_target = -1;
+
+        for (const auto& [oid, odist] : origin_entries) {
+            const bool was_reached = (state[oid].stamp == stamp);
+            const double prev_d = was_reached ? state[oid].dist : inf;
+            if (odist < prev_d) {
+                state[oid].dist = odist;
+                state[oid].pred = -1;
+                state[oid].stamp = stamp;
+                if (!was_reached) {
+                    node_heuristics[oid] = h_to_dest(oid);
+                }
+                open_leaves.push_back({odist + node_heuristics[oid], odist, oid});
+                std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
+            }
+            double target_d = 0.0;
+            if (state[oid].stamp == stamp && buffers.dest_targets.lookup(oid, target_d)) {
+                const double cand = state[oid].dist + target_d;
+                if (cand < best_dist) {
+                    best_dist = cand;
+                    best_target = oid;
+                }
+            }
+        }
+
+        const auto off = g.all_node_first_edge_ids();
+        const auto dst = g.all_edge_destination_node_ids();
+        const auto wts = g.all_weights();
+
+        size_t node_scans = 0;
+        while (!open_leaves.empty()) {
+            std::pop_heap(open_leaves.begin(), open_leaves.end(), compare);
+            const auto [key, current_distance, current_id] = open_leaves.back();
+            open_leaves.pop_back();
+
+            if (key >= best_dist) {
+                break;
+            }
+            if (current_distance > state[current_id].dist) {
+                continue;
+            }
+
+            ++node_scans;
+            for (int32_t e = off[current_id], end = off[current_id + 1]; e < end; ++e) {
+                const int connected_id = dst[e];
+                const double possible_distance = current_distance + wts[e];
+                const bool was_reached = (state[connected_id].stamp == stamp);
+                const double prev_d = was_reached ? state[connected_id].dist : inf;
+                if (possible_distance < prev_d) {
+                    state[connected_id].dist = possible_distance;
+                    state[connected_id].pred = current_id;
+                    state[connected_id].stamp = stamp;
+                    if (!was_reached) {
+                        node_heuristics[connected_id] = h_to_dest(connected_id);
+                    }
+
+                    double target_d = 0.0;
+                    if (buffers.dest_targets.lookup(connected_id, target_d)) {
+                        const double tot = possible_distance + target_d;
+                        if (tot < best_dist) {
+                            best_dist = tot;
+                            best_target = connected_id;
+                        }
+                    }
+
+                    const double connected_key = possible_distance + node_heuristics[connected_id];
+                    if (connected_key < best_dist) {
+                        open_leaves.push_back({connected_key, possible_distance, connected_id});
+                        std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
+                    }
+                }
+            }
+        }
+
+        tl_node_scans = node_scans;
+        if (best_target == -1 || !std::isfinite(best_dist)) {
+            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        }
+
+        SearchOutput out;
+        out.length = best_dist;
+        out.node_path = build_path_from_states(state, stamp, best_target);
+        return out;
+    };
+
+    return run_on_reduced_graph(origin_id, destination_id, {}, run_astar);
+}
+
+GraphResult Graph::a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                          std::function<double(int, int)> heuristic_fn) {
+    if (!heuristic_fn) {
+        return dijkstra(origin_id, destination_id);
+    }
+
+    input_check(origin_id, destination_id);
+    const auto destination_entries = get_node_entries(destination_id);
+    auto estimate_to_destination = [&heuristic_fn, &destination_entries](int node) -> double {
+        double smallest_estimate = std::numeric_limits<double>::infinity();
+        for (const auto& [did, ddist] : destination_entries) {
+            smallest_estimate = std::min(smallest_estimate, heuristic_fn(node, did) + ddist);
+        }
+        return smallest_estimate;
+    };
+    return run_a_star(origin_id, destination_id, destination_entries.size(), estimate_to_destination);
+}
+
+GraphResult Graph::a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                       const double* latitudes, const double* longitudes, double radius) {
+    input_check(origin_id, destination_id);
+
+    struct DestinationPoint {
+        double latitude;
+        double longitude;
+        double cos_latitude;
+        double exit_distance;
+    };
+    std::vector<DestinationPoint> destinations;
+    for (const auto& [did, ddist] : get_node_entries(destination_id)) {
+        destinations.push_back({latitudes[did], longitudes[did], std::cos(latitudes[did]), ddist});
+    }
+    auto estimate_to_destination = [latitudes, longitudes, radius, &destinations](int node) -> double {
+        const double node_latitude = latitudes[node];
+        const double node_longitude = longitudes[node];
+        const double cos_node_latitude = std::cos(node_latitude);
+        double smallest_estimate = std::numeric_limits<double>::infinity();
+        for (const auto& destination : destinations) {
+            const double sin_half_latitude_difference = std::sin((destination.latitude - node_latitude) / 2);
+            const double sin_half_longitude_difference = std::sin((destination.longitude - node_longitude) / 2);
+            const double a = sin_half_latitude_difference * sin_half_latitude_difference
+                + cos_node_latitude * destination.cos_latitude
+                * (sin_half_longitude_difference * sin_half_longitude_difference);
+            const double estimate = 2 * std::asin(std::sqrt(a)) * radius + destination.exit_distance;
+            smallest_estimate = std::min(smallest_estimate, estimate);
+        }
+        return smallest_estimate;
+    };
+    return run_a_star(origin_id, destination_id, destinations.size(), estimate_to_destination);
+}
+
+GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
+    input_check(origin_id, destination_id);
+
+    auto run_bf = [](const Graph& level, const CsrGraph& g, const int32_t*, bool,
+                     const std::vector<std::pair<int, double>>& origin_entries,
+                     const std::vector<std::pair<int, double>>& dest_entries) -> SearchOutput {
+        const size_t n = g.size();
+        std::vector<double> distance_matrix(n, std::numeric_limits<double>::infinity());
+        std::vector<int> predecessor(n, -1);
+
+        for (const auto& [oid, odist] : origin_entries) {
+            if (odist < distance_matrix[oid]) {
+                distance_matrix[oid] = odist;
+            }
+        }
+
+        const auto off = g.all_node_first_edge_ids();
+        const auto dst = g.all_edge_destination_node_ids();
+        const auto wts = g.all_weights();
+
+        for (size_t i = 0; i < n; ++i) {
+            bool updated = false;
+            for (size_t current_id = 0; current_id < n; ++current_id) {
+                const double current_distance = distance_matrix[current_id];
+                if (current_distance == std::numeric_limits<double>::infinity()) {
+                    continue;
+                }
+                for (int32_t e = off[current_id], end = off[current_id + 1]; e < end; ++e) {
+                    const int connected_id = dst[e];
+                    const double possible_distance = current_distance + wts[e];
+                    if (possible_distance < distance_matrix[connected_id]) {
+                        distance_matrix[connected_id] = possible_distance;
+                        predecessor[connected_id] = static_cast<int>(current_id);
+                        updated = true;
+                        if (i == n - 1) {
+                            throw NegativeCycleException("Graph contains a negative weight cycle");
+                        }
+                    }
+                }
+            }
+            if (!updated) {
+                break;
+            }
+        }
+
+        double best_dist = std::numeric_limits<double>::infinity();
+        int best_target = -1;
+        for (const auto& [did, ddist] : dest_entries) {
+            if (distance_matrix[did] != std::numeric_limits<double>::infinity()) {
+                const double tot = distance_matrix[did] + ddist;
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    best_target = did;
+                }
+            }
+        }
+
+        if (best_target == -1 || !std::isfinite(best_dist)) {
+            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        }
+
+        SearchOutput out;
+        out.length = best_dist;
+        out.node_path = level.reconstruct_path(best_target, predecessor);
+        return out;
+    };
+
+    ReducedQueryOptions opts;
+    opts.allow_negative_weights = true;
+    return run_on_reduced_graph(origin_id, destination_id, opts, run_bf);
+}
+
+GraphResult Graph::bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) {
+    input_check(origin_id, destination_id);
+
+    auto run_bmssp = [](const Graph&, const CsrGraph& g, const int32_t*, bool,
+                        const std::vector<std::pair<int, double>>& origin_entries,
+                        const std::vector<std::pair<int, double>>& dest_entries) -> SearchOutput {
+        const size_t n = g.size();
+        // spp_expected::bmssp requires at least 2 nodes; handle trivial 0/1-node cores directly.
+        if (n < 2) {
+            double best_o = std::numeric_limits<double>::infinity();
+            for (const auto& [oid, odist] : origin_entries) {
+                if (oid == 0 && odist < best_o) best_o = odist;
+            }
+            double best_d = std::numeric_limits<double>::infinity();
+            for (const auto& [did, ddist] : dest_entries) {
+                if (did == 0 && ddist < best_d) best_d = ddist;
+            }
+            const double tot = best_o + best_d;
+            if (!std::isfinite(tot)) {
+                throw PathNotFoundException("The origin and destination nodes are not connected.");
+            }
+            SearchOutput out;
+            out.length = tot;
+            out.node_path = {0};
+            return out;
+        }
+        const bool multi_source =
+            (origin_entries.size() > 1 || (!origin_entries.empty() && origin_entries.front().second != 0.0));
+
+        std::vector<double> distances;
+        std::vector<int> preds;
+
+        if (!multi_source && origin_entries.size() == 1) {
+            spp_expected::bmssp<double> solver(g.to_rows());
+            solver.prepare_graph(false);
+
+            const int src = origin_entries.front().first;
+            auto [dist, pred] = solver.execute(src);
+            distances = std::move(dist);
+            preds = std::move(pred);
+        } else {
+            std::vector<std::vector<std::pair<int, double>>> augmented = g.to_rows();
+            std::vector<std::pair<int, double>> super_edges;
+            super_edges.reserve(origin_entries.size());
+            for (const auto& [oid, odist] : origin_entries) {
+                super_edges.emplace_back(oid, odist);
+            }
+            augmented.push_back(std::move(super_edges));
+
+            spp_expected::bmssp<double> aug_solver(augmented);
+            aug_solver.prepare_graph(false);
+
+            const int super_src = static_cast<int>(augmented.size()) - 1;
+            auto [dist, pred] = aug_solver.execute(super_src);
+
+            dist.resize(n);
+            pred.resize(n);
+            for (size_t i = 0; i < n; ++i) {
+                if (pred[i] == super_src) {
+                    pred[i] = -1;
+                }
+            }
+            distances = std::move(dist);
+            preds = std::move(pred);
+        }
+
+        const double solver_inf = std::numeric_limits<double>::max() / 10.0;
+        double best_dist = std::numeric_limits<double>::infinity();
+        int best_target = -1;
+
+        for (const auto& [did, ddist] : dest_entries) {
+            if (distances[did] < solver_inf) {
+                const double tot = distances[did] + ddist;
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    best_target = did;
+                }
+            }
+        }
+
+        if (best_target == -1 || !std::isfinite(best_dist)) {
+            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        }
+
+        std::vector<int> path;
+        int cur = best_target;
+        while (true) {
+            path.push_back(cur);
+            const int p = preds[cur];
+            if (p == cur || p == -1) break;
+            cur = p;
+        }
+        std::reverse(path.begin(), path.end());
+
+        SearchOutput out;
+        out.length = best_dist;
+        out.node_path = std::move(path);
+        return out;
+    };
+
+    return run_on_reduced_graph(origin_id, destination_id, {}, run_bmssp);
+}
+
+GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
+    input_check(origin_id, destination_id);
+    ensure_reduction();
+
+    int orig = -1;
+    double orig_offset = 0.0;
+    bool is_single_origin = false;
+    if (std::holds_alternative<int>(origin_id)) {
+        orig = std::get<int>(origin_id);
+        is_single_origin = true;
+    } else if (std::holds_alternative<std::unordered_map<int, double>>(origin_id)) {
+        const auto& map = std::get<std::unordered_map<int, double>>(origin_id);
+        if (map.size() == 1) {
+            orig = map.begin()->first;
+            orig_offset = map.begin()->second;
+            is_single_origin = true;
+        }
+    } else if (std::holds_alternative<std::set<int>>(origin_id)) {
+        const auto& s = std::get<std::set<int>>(origin_id);
+        if (s.size() == 1) {
+            orig = *s.begin();
+            is_single_origin = true;
+        }
+    }
+
+    if (!is_single_origin) {
+        auto res = dijkstra(origin_id, destination_id);
+        if (length_only) {
+            res.path.clear();
+        }
         return res;
     }
 
-    const int first_kept = res.path.front();
-    const int last_kept = res.path.back();
-    std::vector<int> expanded;
-    expanded.reserve(res.path.size() * 4);
-    append_origin_leg_from_slot(this->graph(), *reduction_, tl_l1_orig_map.find(first_kept), first_kept, expanded);
-    append_expanded_kept_path(res.path, expanded);
-    append_dest_leg_from_slot(*reduction_, tl_l1_dest_map, tl_l1_dest_map.find(last_kept), last_kept, expanded);
-    res.path = std::move(expanded);
-    return res;
+    if (!reduction_) {
+        if (cache[orig].predecessors.empty()) {
+            cache[orig] = shortest_path_tree(this->graph(), orig);
+        }
+        return get_tree_path(origin_id, destination_id, cache[orig], length_only);
+    }
+
+    // If an external tree was loaded via set_cache(), use it directly.
+    if (kept_cache_.find(orig) == kept_cache_.end()) {
+        auto it = cache.find(orig);
+        if (it != cache.end() && !it->second.predecessors.empty()) {
+            if (is_same_chain(origin_id, destination_id)) {
+                auto res = dijkstra(origin_id, destination_id);
+                if (length_only) {
+                    res.path.clear();
+                }
+                return res;
+            }
+            return get_tree_path(origin_id, destination_id, it->second, length_only);
+        }
+    }
+
+    auto run_cached = [this, orig, orig_offset, length_only](
+        const Graph&, const CsrGraph& g, const int32_t*, bool want_edges,
+        const std::vector<std::pair<int, double>>& kept_orig,
+        const std::vector<std::pair<int, double>>& kept_dest) -> SearchOutput {
+        auto it = kept_cache_.find(orig);
+        if (it == kept_cache_.end()) {
+            it = kept_cache_.emplace(orig, kept_shortest_path_tree(g, kept_orig, orig_offset)).first;
+        }
+        const KeptTreeData& tree = it->second;
+        double best_dist = std::numeric_limits<double>::infinity();
+        int best_target = -1;
+        for (const auto& [did, ddist] : kept_dest) {
+            const double td = tree.distances[did];
+            if (std::isfinite(td) && std::isfinite(ddist)) {
+                const double tot = orig_offset + td + ddist;
+                if (tot < best_dist) {
+                    best_dist = tot;
+                    best_target = did;
+                }
+            }
+        }
+        if (best_target == -1 || !std::isfinite(best_dist)) {
+            throw PathNotFoundException("The origin and destination nodes are not connected.");
+        }
+        SearchOutput out;
+        out.length = best_dist;
+        if (!length_only) {
+            out.last_node = best_target;
+            if (want_edges) {
+                int cur = best_target;
+                while (tree.predecessors[cur] != -1) {
+                    out.edge_ids.push_back(tree.pred_edges[cur]);
+                    cur = tree.predecessors[cur];
+                }
+                out.first_node = cur;
+                std::reverse(out.edge_ids.begin(), out.edge_ids.end());
+            } else {
+                int cur = best_target;
+                while (cur != -1) {
+                    out.node_path.push_back(cur);
+                    cur = tree.predecessors[cur];
+                }
+                std::reverse(out.node_path.begin(), out.node_path.end());
+            }
+        }
+        return out;
+    };
+
+    ReducedQueryOptions opts;
+    opts.length_only = length_only;
+    opts.allow_second_level = false;
+    return run_on_reduced_graph(origin_id, destination_id, opts, run_cached);
+}
+
+std::pair<const Graph*, Graph::HierarchyCoreMode> Graph::select_hierarchy_owner() {
+    if (!reduction_) {
+        return {nullptr, HierarchyCoreMode::Full};
+    }
+    validate_non_negative_weights();
+    // Only build the hierarchy on level 2 when level 2 keeps enough nodes to form a
+    // routing skeleton; if level 2 collapses almost the entire level-1 core into one
+    // chain, level 1's kept graph is already tiny and avoids chain-wide Dijkstra.
+    constexpr size_t MIN_SECOND_LEVEL_KEPT_NODES = 32;
+    if (second_level_graph_ && second_level_graph_->reduction_) {
+        second_level_graph_->ensure_kept_graph();
+        if (second_level_graph_->get_kept_node_ids().size() >= MIN_SECOND_LEVEL_KEPT_NODES) {
+            return {second_level_graph_.get(), HierarchyCoreMode::Level2};
+        }
+    }
+    ensure_kept_graph();
+    if (!get_kept_node_ids().empty()) {
+        return {this, HierarchyCoreMode::Level1};
+    }
+    return {nullptr, HierarchyCoreMode::Full};
+}
+
+std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
+    ensure_reduction();
+    const CHSettings settings = *ch_settings_;
+    try {
+        const auto [owner, mode] = select_hierarchy_owner();
+        ch_core_mode_ = mode;
+        if (owner != nullptr) {
+            const std::vector<int32_t>* to_orig =
+                (mode == HierarchyCoreMode::Level2) ? &get_l2_kept_to_orig() : nullptr;
+            ch_graph_ = owner->create_kept_ch_graph(settings.heuristic_fn.call, settings.settled_limit, to_orig);
+        } else {
+            ch_graph_ = create_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
+        }
+    } catch (...) {
+        remove_contraction_hierarchy();
+        throw;
+    }
+    return ch_graph_;
+}
+
+std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
+    ensure_reduction();
+    const TNRSettings settings = *tnr_settings_;
+    try {
+        const auto [owner, mode] = select_hierarchy_owner();
+        tnr_core_mode_ = mode;
+        if (owner != nullptr) {
+            const std::vector<int32_t>* to_orig =
+                (mode == HierarchyCoreMode::Level2) ? &get_l2_kept_to_orig() : nullptr;
+            tnr_graph_ = owner->create_kept_tnr_graph(
+                settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit, to_orig);
+        } else {
+            tnr_graph_ = create_tnr_graph(
+                settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
+        }
+    } catch (...) {
+        remove_tnr_hierarchy();
+        throw;
+    }
+    return tnr_graph_;
 }
 
 void Graph::prepare(bool prepare_reduction, bool prepare_hierarchy) {
@@ -2187,8 +2233,6 @@ std::shared_ptr<CHGraph> Graph::create_contraction_hierarchy(HeuristicCallback h
 }
 
 void Graph::remove_contraction_hierarchy() {
-    // Move settings out before destruction so releasing a Python callable cannot
-    // observe a half-cleared Graph during cyclic GC tp_clear.
     auto old_settings = std::move(ch_settings_);
     ch_settings_.reset();
     ch_graph_ = nullptr;
@@ -2205,13 +2249,24 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
         build_ch_hierarchy();
     }
     if (ch_core_mode_ != HierarchyCoreMode::Full) {
-        return run_compact_core_hierarchy(
-            origin_id, destination_id, length_only, *ch_graph_, ch_core_mode_ == HierarchyCoreMode::Level2);
+        ReducedQueryOptions opts;
+        opts.length_only = length_only;
+        opts.allow_second_level = (ch_core_mode_ == HierarchyCoreMode::Level2);
+        auto run_ch = [ch = ch_graph_.get(), length_only](
+            const Graph&, const CsrGraph&, const int32_t*, bool,
+            const std::vector<std::pair<int, double>>& orig,
+            const std::vector<std::pair<int, double>>& dest) -> SearchOutput {
+            SearchOutput out;
+            out.length = ch->search_entries_edges(
+                orig, dest, length_only, out.first_node, out.last_node, out.edge_ids, out.node_path);
+            return out;
+        };
+        return run_on_reduced_graph(origin_id, destination_id, opts, run_ch);
     }
     if (is_same_chain(origin_id, destination_id)) {
         auto res = dijkstra(origin_id, destination_id);
         if (length_only) {
-            res.path = {};
+            res.path.clear();
         }
         return res;
     }
@@ -2271,13 +2326,24 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
         build_tnr_hierarchy();
     }
     if (tnr_core_mode_ != HierarchyCoreMode::Full) {
-        return run_compact_core_hierarchy(
-            origin_id, destination_id, length_only, *tnr_graph_, tnr_core_mode_ == HierarchyCoreMode::Level2);
+        ReducedQueryOptions opts;
+        opts.length_only = length_only;
+        opts.allow_second_level = (tnr_core_mode_ == HierarchyCoreMode::Level2);
+        auto run_tnr = [tnr = tnr_graph_.get(), length_only](
+            const Graph&, const CsrGraph&, const int32_t*, bool,
+            const std::vector<std::pair<int, double>>& orig,
+            const std::vector<std::pair<int, double>>& dest) -> SearchOutput {
+            SearchOutput out;
+            out.length = tnr->search_entries_edges(
+                orig, dest, length_only, out.first_node, out.last_node, out.edge_ids, out.node_path);
+            return out;
+        };
+        return run_on_reduced_graph(origin_id, destination_id, opts, run_tnr);
     }
     if (is_same_chain(origin_id, destination_id)) {
         auto res = dijkstra(origin_id, destination_id);
         if (length_only) {
-            res.path = {};
+            res.path.clear();
         }
         return res;
     }
@@ -2287,4 +2353,3 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
     }
     return res;
 }
-

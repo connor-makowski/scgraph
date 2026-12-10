@@ -65,58 +65,67 @@ struct TNRSettings {
 class Graph : public GraphReducer {
 private:
     enum class HierarchyCoreMode : uint8_t { Full, Level1, Level2 };
+    struct ReducedQueryOptions {
+        bool length_only = false;
+        bool allow_negative_weights = false;
+        bool allow_second_level = true;
+        size_t min_second_level_kept_nodes = 0;
+    };
+    struct SearchOutput {
+        double length = std::numeric_limits<double>::infinity();
+        int first_node = -1;
+        int last_node = -1;
+        std::vector<int32_t> edge_ids;
+        std::vector<int> node_path;
+    };
+    struct KeptTreeData {
+        std::vector<int> predecessors;
+        std::vector<int32_t> pred_edges;
+        std::vector<double> distances;
+    };
+
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
     HierarchyCoreMode ch_core_mode_ = HierarchyCoreMode::Full;
     HierarchyCoreMode tnr_core_mode_ = HierarchyCoreMode::Full;
     std::optional<CHSettings> ch_settings_;
     std::optional<TNRSettings> tnr_settings_;
-    std::pair<const Graph*, HierarchyCoreMode> select_compact_core_owner();
+    std::unordered_map<int, KeptTreeData> kept_cache_;
+    // Composed L2 kept_id -> L1 original node_id mapping (built lazily on 2-level A*/CH/TNR).
+    mutable std::vector<int32_t> l2_kept_to_orig_;
+    const std::vector<int32_t>& get_l2_kept_to_orig() const;
+
+    std::pair<const Graph*, HierarchyCoreMode> select_hierarchy_owner();
     std::shared_ptr<CHGraph> build_ch_hierarchy();
     std::shared_ptr<TNRGraph> build_tnr_hierarchy();
     static std::optional<GraphResult> search_same_chain_intra(
         const Graph& level,
         const std::vector<std::pair<int, double>>& orig_entries,
         const std::vector<std::pair<int, double>>& dest_entries,
-        bool length_only
-    );
-    template <typename Hierarchy>
-    GraphResult run_single_level_compact_hierarchy(
-        const Graph& level,
-        const std::vector<std::pair<int, double>>& input_orig,
-        const std::vector<std::pair<int, double>>& input_dest,
         bool length_only,
-        const Hierarchy& hierarchy
-    );
-    template <typename Hierarchy>
-    GraphResult run_compact_core_hierarchy(
-        const NodeIdVariant& origin_id,
-        const NodeIdVariant& destination_id,
-        bool length_only,
-        const Hierarchy& hierarchy,
-        bool on_second_level
+        size_t* out_scans = nullptr
     );
     // The largest and the median finite weight of the graph that is not reduced, empty until
     // a bucket search computes them
-    std::optional<std::pair<double, double>> finite_weights_cache_;
-    std::pair<double, double> get_largest_and_median_finite_weight(const CsrGraph& g);
+    mutable std::optional<std::pair<double, double>> finite_weights_cache_;
+    std::pair<double, double> get_largest_and_median_finite_weight(const CsrGraph& g) const;
 
-    // This method answers a query with the search `query_fn`. On a reduced graph, it gives the
-    // search the kept nodes around a reduced origin or destination, and it expands the path.
-    // query_fn(graph_of_the_level, searched_graph, origin, destination) runs one search.
-    // `graph_of_the_level` is the graph object whose rows the search reads. It is this graph, or
-    // the graph of its second level. `searched_graph` is the graph or the reduced graph of this
-    // object. `bidirectional` is true for a search from the two ends. `uses_caller_graph` is
-    // true for a search that reads data of the caller's graph object, as cached_shortest_path
-    // reads the trees of its cache. Such a search runs on this graph and never descends into
-    // second_level_graph_.
-    template <typename QueryFn>
-    GraphResult run_query_with_reducer(
+    // Unified outer reducer wrapper: runs any search engine on dense 0..K-1 kept-node CSR
+    // (recursing across reduction levels automatically) and expands paths in O(1) per edge.
+    template <typename SearchFn>
+    GraphResult run_on_reduced_entries(
+        const std::vector<std::pair<int, double>>& input_orig,
+        const std::vector<std::pair<int, double>>& input_dest,
+        const ReducedQueryOptions& options,
+        const int32_t* parent_to_orig,
+        SearchFn&& search_fn
+    );
+    template <typename SearchFn>
+    GraphResult run_on_reduced_graph(
         const NodeIdVariant& origin_id,
         const NodeIdVariant& destination_id,
-        QueryFn&& query_fn,
-        bool bidirectional = false,
-        bool uses_caller_graph = false
+        const ReducedQueryOptions& options,
+        SearchFn&& search_fn
     );
     // The A* search of a_star and a_star_great_circle. It calls
     // estimate_to_destination(node) only when destination_node_count is at most
@@ -131,6 +140,11 @@ private:
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,
                                 const NodeIdVariant& origin_id) const;
+    static KeptTreeData kept_shortest_path_tree(
+        const CsrGraph& g,
+        const std::vector<std::pair<int, double>>& origin_entries,
+        double offset_to_subtract
+    );
 
 public:
     // A graph without nodes: load_csr gives it its edges
@@ -147,6 +161,11 @@ public:
     // Clear selected built caches in memory while keeping saved settings.
     // Clearing `reduction` also clears `hierarchy` and `shortest_path_trees`.
     void reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool reset_shortest_path_trees);
+    std::unordered_map<int, TreeData> materialize_cache() const;
+    void set_cache(std::unordered_map<int, TreeData> new_cache) {
+        kept_cache_.clear();
+        GraphUtils::set_cache(std::move(new_cache));
+    }
 
     // Tree algorithms
     TreeData get_shortest_path_tree(const NodeIdVariant& origin_id);

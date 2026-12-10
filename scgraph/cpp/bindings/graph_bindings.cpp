@@ -823,8 +823,16 @@ NB_MODULE(cpp, m) {
         }, "Gives one row for each level that the reduction of this graph has built. The docstring of "
            "scgraph.graph.Graph.reduction_level_statistics describes the rows")
         .def_prop_ro("_second_level_graph", &Graph::get_second_level_graph,
-             "The graph of the second level, or None. It holds the kept nodes of this graph, with the edges of the "
+             "The graph of the second level, or None. It holds the kept nodes of this graph (0..K-1), with the edges of the "
              "reduced graph between them, and it reads its own reduction")
+        .def_prop_ro("_kept_node_ids", [](const Graph& self) {
+            self.ensure_kept_graph();
+            return self.get_kept_node_ids();
+        }, "The original node id of each kept node (0..K-1)")
+        .def_prop_ro("_node_to_kept_id", [](const Graph& self) {
+            self.ensure_kept_graph();
+            return self.get_node_to_kept_id();
+        }, "The kept node id (0..K-1) of each original node, or -1 if reduced")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
              "reduction that create_reduction() builds. The graph keeps the reduction alive. GeoGraph calls this method")
@@ -867,7 +875,7 @@ NB_MODULE(cpp, m) {
             for (int i = 0; i < self.size(); ++i) {
                 cache_list.append(nb::int_(0));
             }
-            for (const auto& [origin, tree_data] : self.get_cache()) {
+            for (const auto& [origin, tree_data] : self.materialize_cache()) {
                 if (!is_empty_tree_data(tree_data)) {
                     cache_list[origin] = tree_data_to_dict(tree_data);
                 }

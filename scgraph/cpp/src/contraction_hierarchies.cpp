@@ -1069,7 +1069,7 @@ void CHGraph::finalize_hierarchy(std::vector<std::vector<UpwardBuildEdge>>& upwa
             if (a1 >= 0 && a2 >= 0) {
                 fwd_unpack_[a] = {a1, a2};
             } else {
-                const int oe = fwd_oeid[a] >= 0 ? (-1 - fwd_oeid[a]) : -1;
+                const int oe = fwd_oeid[a] >= 0 ? (-2 - fwd_oeid[a]) : -1;
                 fwd_unpack_[a] = {oe, int_to_node_[fwd_targets_[a]]};
             }
         }
@@ -1088,7 +1088,7 @@ void CHGraph::finalize_hierarchy(std::vector<std::vector<UpwardBuildEdge>>& upwa
             if (a1 >= 0 && a2 >= 0) {
                 bwd_unpack_[a] = {a1, a2};
             } else {
-                const int oe = bwd_oeid[a] >= 0 ? (-1 - bwd_oeid[a]) : -1;
+                const int oe = bwd_oeid[a] >= 0 ? (-2 - bwd_oeid[a]) : -1;
                 bwd_unpack_[a] = {oe, int_to_node_[u]};
             }
         }
@@ -1358,42 +1358,28 @@ void CHGraph::unpack_bwd_arc(int arc_id, std::vector<int>& out) const {
     }
 }
 
-static inline void append_base_core_arc_expanded(int32_t first,
-                                                 int32_t core_head,
-                                                 const CHGraph::CoreExpansionContext& ctx,
-                                                 std::vector<int>& out) {
-    const int core_eid = -1 - first;
-    if (core_eid >= 0) {
-        const int32_t orig_e = ctx.core_orig_edge_ids[core_eid];
-        if (ctx.orig_reduced_graph->edge_nearest_hidden_node_ids[orig_e] != -1) {
-            if (ctx.has_routes_to_the_boundary) {
-                append_hidden_nodes(*ctx.orig_reduced_graph, orig_e, out);
-            } else {
-                ctx.append_searched_hidden(ctx.reducer_ptr, core_eid, orig_e, out);
-            }
-        }
-    }
-    out.push_back(ctx.core_to_orig[core_head]);
-}
-
-void CHGraph::unpack_fwd_arc_expanded(int arc_id, const CoreExpansionContext& ctx, std::vector<int>& out) const {
+bool CHGraph::unpack_fwd_arc_edges(int arc_id, std::vector<int32_t>& out_edges) const {
     const UnpackArc u = fwd_unpack_[arc_id];
     if (u.first < 0) {
-        append_base_core_arc_expanded(u.first, u.second, ctx, out);
-    } else {
-        unpack_bwd_arc_expanded(u.first, ctx, out);
-        unpack_fwd_arc_expanded(u.second, ctx, out);
+        if (u.first == -1) {
+            return false;
+        }
+        out_edges.push_back(-2 - u.first);
+        return true;
     }
+    return unpack_bwd_arc_edges(u.first, out_edges) && unpack_fwd_arc_edges(u.second, out_edges);
 }
 
-void CHGraph::unpack_bwd_arc_expanded(int arc_id, const CoreExpansionContext& ctx, std::vector<int>& out) const {
+bool CHGraph::unpack_bwd_arc_edges(int arc_id, std::vector<int32_t>& out_edges) const {
     const UnpackArc u = bwd_unpack_[arc_id];
     if (u.first < 0) {
-        append_base_core_arc_expanded(u.first, u.second, ctx, out);
-    } else {
-        unpack_bwd_arc_expanded(u.first, ctx, out);
-        unpack_fwd_arc_expanded(u.second, ctx, out);
+        if (u.first == -1) {
+            return false;
+        }
+        out_edges.push_back(-2 - u.first);
+        return true;
     }
+    return unpack_bwd_arc_edges(u.first, out_edges) && unpack_fwd_arc_edges(u.second, out_edges);
 }
 
 std::vector<int> CHGraph::reconstruct_ch_path_from_state(int meeting_int) const {
@@ -1419,36 +1405,40 @@ std::vector<int> CHGraph::reconstruct_ch_path_from_state(int meeting_int) const 
     return path;
 }
 
-std::vector<int> CHGraph::reconstruct_core_expanded_path(int meeting_int,
-                                                         const CoreExpansionContext& ctx,
-                                                         int& out_first_core,
-                                                         int& out_last_core) const {
+void CHGraph::reconstruct_ch_edges_from_state(int meeting_int,
+                                              int& out_first,
+                                              int& out_last,
+                                              std::vector<int32_t>& out_edges,
+                                              std::vector<int>& out_nodes) const {
     query_up_arcs_.clear();
     int x = meeting_int;
     while (query_fwd_pred_[x].node != -1) {
         query_up_arcs_.push_back(query_fwd_pred_[x].arc);
         x = query_fwd_pred_[x].node;
     }
-    out_first_core = int_to_node_[x];
+    out_first = int_to_node_[x];
 
-    std::vector<int> path;
-    path.reserve(std::max<size_t>(128, query_up_arcs_.size() * 8));
-    if (ctx.append_origin_leg != nullptr) {
-        ctx.append_origin_leg(ctx.origin_leg_ctx, out_first_core, path);
-    }
-    path.push_back(ctx.core_to_orig[out_first_core]);
-
+    out_edges.clear();
+    out_nodes.clear();
+    bool ok = true;
     for (int i = static_cast<int>(query_up_arcs_.size()) - 1; i >= 0; --i) {
-        unpack_fwd_arc_expanded(query_up_arcs_[i], ctx, path);
+        if (!unpack_fwd_arc_edges(query_up_arcs_[i], out_edges)) {
+            ok = false;
+            break;
+        }
     }
-
     x = meeting_int;
     while (query_bwd_pred_[x].node != -1) {
-        unpack_bwd_arc_expanded(query_bwd_pred_[x].arc, ctx, path);
+        if (ok && !unpack_bwd_arc_edges(query_bwd_pred_[x].arc, out_edges)) {
+            ok = false;
+        }
         x = query_bwd_pred_[x].node;
     }
-    out_last_core = int_to_node_[x];
-    return path;
+    out_last = int_to_node_[x];
+    if (!ok) {
+        out_edges.clear();
+        out_nodes = reconstruct_ch_path_from_state(meeting_int);
+    }
 }
 
 GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
@@ -1494,12 +1484,13 @@ GraphResult CHGraph::search_entries(const std::vector<std::pair<int, double>>& o
     return {reconstruct_ch_path_from_state(meeting_int), best_dist};
 }
 
-GraphResult CHGraph::search_entries_core_expanded(const std::vector<std::pair<int, double>>& origin_entries,
-                                                  const std::vector<std::pair<int, double>>& dest_entries,
-                                                  bool length_only,
-                                                  const CoreExpansionContext& ctx,
-                                                  int& out_first_core,
-                                                  int& out_last_core) const {
+double CHGraph::search_entries_edges(const std::vector<std::pair<int, double>>& origin_entries,
+                                     const std::vector<std::pair<int, double>>& dest_entries,
+                                     bool length_only,
+                                     int& out_first,
+                                     int& out_last,
+                                     std::vector<int32_t>& out_edges,
+                                     std::vector<int>& out_nodes) const {
     const auto [best_dist, meeting_int] = length_only
         ? run_bidirectional_search<false>(origin_entries, dest_entries)
         : run_bidirectional_search<true>(origin_entries, dest_entries);
@@ -1507,10 +1498,13 @@ GraphResult CHGraph::search_entries_core_expanded(const std::vector<std::pair<in
     if (meeting_int == -1 || !std::isfinite(best_dist)) {
         throw PathNotFoundException("No path found between origin and destination");
     }
+    out_edges.clear();
+    out_nodes.clear();
     if (length_only) {
-        out_first_core = -1;
-        out_last_core = -1;
-        return {{}, best_dist};
+        out_first = -1;
+        out_last = -1;
+        return best_dist;
     }
-    return {reconstruct_core_expanded_path(meeting_int, ctx, out_first_core, out_last_core), best_dist};
+    reconstruct_ch_edges_from_state(meeting_int, out_first, out_last, out_edges, out_nodes);
+    return best_dist;
 }

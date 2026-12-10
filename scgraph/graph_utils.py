@@ -477,6 +477,11 @@ def read_target_names(
 # None means that no search counted its node scans since the last reset.
 _last_search_in_thread = threading.local()
 
+# Active kept-graph search state for the current thread in pure Python.
+# When `_active_kept_search.graph is self`, `search_graph`,
+# `search_inverse_graph`, and `_input_check` read the dense 0..K-1 kept graph.
+_active_kept_search = threading.local()
+
 
 def normalize_node_input(
     node_input: int | set[int] | dict[int, int | float],
@@ -642,6 +647,8 @@ class GraphUtils:
     def search_graph(self) -> list[dict[int, int | float]]:
         """The graph searched by the algorithms: `reduced_graph` after `create_reduction()`, else
         `graph`."""
+        if getattr(_active_kept_search, "graph", None) is self:
+            return self._kept_graph
         if getattr(self, "reduced_graph", None) is not None:
             return self.reduced_graph
         return self.graph
@@ -650,6 +657,9 @@ class GraphUtils:
     def search_inverse_graph(self) -> list[dict[int, int | float]]:
         """The inverse searched by the bidirectional algorithms: `reduced_inverse_graph`
         after `create_reduction()`, else `inverse_graph`."""
+        if getattr(_active_kept_search, "graph", None) is self:
+            self._ensure_kept_inverse_graph()
+            return self._kept_inverse_graph
         if getattr(self, "reduced_inverse_graph", None) is not None:
             return self.reduced_inverse_graph
         return self.inverse_graph
@@ -678,9 +688,14 @@ class GraphUtils:
 
         - The origin and the destination, each as a dict of node ids and distances
         """
+        node_count = (
+            len(self._kept_graph)
+            if getattr(_active_kept_search, "graph", None) is self
+            else len(self.graph)
+        )
         return (
-            check_node_input(origin_id, len(self.graph), "Origin"),
-            check_node_input(destination_id, len(self.graph), "Destination"),
+            check_node_input(origin_id, node_count, "Origin"),
+            check_node_input(destination_id, node_count, "Destination"),
         )
 
     def get_path_weight(self, path: list[int]) -> int | float:

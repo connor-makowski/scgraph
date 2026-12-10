@@ -25,30 +25,14 @@
 #include <utility>
 #include <vector>
 #include "csr_graph.hpp"
-#include "graph_reduction.hpp"
 #include "graph_utils.hpp"
 
 class CHGraph {
-public:
-    // Optional inline expansion context for compact kept-core reduced graphs: expands each
-    // unpacked base core arc directly into original node IDs without intermediate vectors
-    // or per-hop binary searches.
-    struct CoreExpansionContext {
-        const int32_t* core_to_orig = nullptr;
-        const int32_t* core_orig_edge_ids = nullptr;
-        const ReducedGraphArrays* orig_reduced_graph = nullptr;
-        bool has_routes_to_the_boundary = false;
-        void (*append_searched_hidden)(const void* reducer, int core_eid, int32_t orig_e, std::vector<int>& out) = nullptr;
-        const void* reducer_ptr = nullptr;
-        void (*append_origin_leg)(const void* ctx, int first_core, std::vector<int>& out) = nullptr;
-        const void* origin_leg_ctx = nullptr;
-    };
-
 protected:
     // Packed 8-byte unpacking record stored cold (never read during length-only searches).
     // When `first >= 0`: shortcut splitting into backward arc `first` and forward arc `second`.
-    // When `first < 0`: original base arc with CSR edge id `-1 - first` (or -1 if unknown)
-    // and external head node `second`.
+    // When `first <= -2`: original base arc with CSR edge id `-2 - first` and external head `second`.
+    // When `first == -1`: original base arc with unknown CSR edge id and external head `second`.
     struct UnpackArc {
         int32_t first;
         int32_t second;
@@ -270,13 +254,14 @@ protected:
     static int find_sorted_arc(const std::vector<int>& offsets, const std::vector<int>& targets, int u, int v);
     void unpack_fwd_arc(int arc_id, std::vector<int>& out) const;
     void unpack_bwd_arc(int arc_id, std::vector<int>& out) const;
-    void unpack_fwd_arc_expanded(int arc_id, const CoreExpansionContext& ctx, std::vector<int>& out) const;
-    void unpack_bwd_arc_expanded(int arc_id, const CoreExpansionContext& ctx, std::vector<int>& out) const;
+    bool unpack_fwd_arc_edges(int arc_id, std::vector<int32_t>& out_edges) const;
+    bool unpack_bwd_arc_edges(int arc_id, std::vector<int32_t>& out_edges) const;
     std::vector<int> reconstruct_ch_path_from_state(int meeting_int) const;
-    std::vector<int> reconstruct_core_expanded_path(int meeting_int,
-                                                    const CoreExpansionContext& ctx,
-                                                    int& out_first_core,
-                                                    int& out_last_core) const;
+    void reconstruct_ch_edges_from_state(int meeting_int,
+                                         int& out_first,
+                                         int& out_last,
+                                         std::vector<int32_t>& out_edges,
+                                         std::vector<int>& out_nodes) const;
 
     template <bool TrackPath>
     std::pair<double, int> finish_bidirectional_search(uint16_t st, double best_dist, int meeting_int) const;
@@ -317,12 +302,13 @@ public:
     GraphResult search_entries(const std::vector<std::pair<int, double>>& origin_entries,
                                const std::vector<std::pair<int, double>>& dest_entries,
                                bool length_only = false) const;
-    GraphResult search_entries_core_expanded(const std::vector<std::pair<int, double>>& origin_entries,
-                                             const std::vector<std::pair<int, double>>& dest_entries,
-                                             bool length_only,
-                                             const CoreExpansionContext& ctx,
-                                             int& out_first_core,
-                                             int& out_last_core) const;
+    double search_entries_edges(const std::vector<std::pair<int, double>>& origin_entries,
+                                const std::vector<std::pair<int, double>>& dest_entries,
+                                bool length_only,
+                                int& out_first,
+                                int& out_last,
+                                std::vector<int32_t>& out_edges,
+                                std::vector<int>& out_nodes) const;
     GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const {
         return search(origin_id, destination_id, length_only);
     }

@@ -215,6 +215,7 @@ the shortest length from node 0 to node 15 in the grid.
 
 import gc
 import inspect
+import operator
 import warnings
 from collections.abc import Callable
 from functools import wraps
@@ -230,6 +231,7 @@ from scgraph.graph_utils import (
     check_node_input,
     normalize_node_input,
     read_reduction_settings,
+    _active_kept_search,
     _last_search_in_thread,
 )
 from scgraph.helpers.graph_reduction import (
@@ -263,6 +265,7 @@ def algorithm(
     bidirectional: bool = False,
     name: str | None = None,
     uses_caller_graph: bool = False,
+    use_kept_graph: bool = False,
 ) -> Callable:
     """
     Function:
@@ -299,6 +302,7 @@ def algorithm(
                 *args,
                 is_bidirectional=bidirectional,
                 uses_caller_graph=uses_caller_graph,
+                use_kept_graph=use_kept_graph,
                 **kwargs,
             )
 
@@ -376,6 +380,33 @@ def _replace_reduced_nodes(
     if not kept_node_distances:
         raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
     return kept_node_distances, replaced_node_ids
+
+
+def _map_node_input(
+    node_input: int | set[int] | dict[int, int | float],
+    node_to_kept_id: list[int],
+) -> int | set[int] | dict[int, int | float]:
+    # Remap an origin or destination from 0..N-1 to dense kept node ids 0..K-1.
+    if isinstance(node_input, set):
+        return {node_to_kept_id[operator.index(u)] for u in node_input}
+    if isinstance(node_input, dict):
+        return {
+            node_to_kept_id[operator.index(u)]: d for u, d in node_input.items()
+        }
+    return node_to_kept_id[operator.index(node_input)]
+
+
+def _replace_call_arg(
+    args: list,
+    kwargs: dict,
+    name: str,
+    position: int,
+    value: object,
+) -> None:
+    if name in kwargs or len(args) <= position:
+        kwargs[name] = value
+    else:
+        args[position] = value
 
 
 def _without_gc(fn):
@@ -494,44 +525,70 @@ class GraphReducer:
         self.is_reduced = None
         self.reduced_node_chain_ids = None
         self._second_level_graph = None
-        self._compact_core_built = False
-        self._kept_node_ids = []
-        self._node_to_core_id = []
-        self._compact_reduced_graph = []
+        self._kept_graph: list[dict[int, int | float]] | None = None
+        self._kept_inverse_graph: list[dict[int, int | float]] | None = None
+        self._kept_node_ids_list: list[int] | None = None
+        self._node_to_kept_id_list: list[int] | None = None
+        self._composed_parent_to_orig: list[int] | None = None
+        self._composed_to_orig: list[int] | None = None
 
-    def _ensure_compact_core(
-        self, excluded_mask: bytes | list[bool] | None = None
-    ) -> None:
-        """Build the compact kept-core graph (0..K-1) for CH/TNR on a reduced graph."""
-        if (
-            getattr(self, "_compact_core_built", False)
-            or self._reduction is None
-        ):
+    def _ensure_kept_graph(self) -> None:
+        """Build the dense 0..K-1 kept-node graph lazily from the reduction."""
+        if self._kept_graph is not None or self._reduction is None:
             return
         is_reduced = self._reduction.node_is_reduced
         n = len(is_reduced)
-        kept_node_ids: list[int] = []
-        node_to_core_id = [-1] * n
-        for u in range(n):
-            if not is_reduced[u] and (
-                excluded_mask is None or not excluded_mask[u]
-            ):
-                node_to_core_id[u] = len(kept_node_ids)
-                kept_node_ids.append(u)
+        kept_node_ids = [u for u in range(n) if not is_reduced[u]]
+        node_to_kept_id = [-1] * n
+        for kept_id, orig_id in enumerate(kept_node_ids):
+            node_to_kept_id[orig_id] = kept_id
         reduced_graph = self.reduced_graph
         assert reduced_graph is not None
-        compact_graph: list[dict[int, int | float]] = []
-        for u in kept_node_ids:
-            row: dict[int, int | float] = {}
-            for v, w in reduced_graph[u].items():
-                cv = node_to_core_id[v]
-                if cv >= 0:
-                    row[cv] = w
-            compact_graph.append(row)
-        self._kept_node_ids = kept_node_ids
-        self._node_to_core_id = node_to_core_id
-        self._compact_reduced_graph = compact_graph
-        self._compact_core_built = True
+        kept_graph: list[dict[int, int | float]] = [
+            {
+                node_to_kept_id[v]: w
+                for v, w in reduced_graph[u].items()
+                if node_to_kept_id[v] >= 0
+            }
+            for u in kept_node_ids
+        ]
+        self._kept_node_ids_list = kept_node_ids
+        self._node_to_kept_id_list = node_to_kept_id
+        self._kept_graph = kept_graph
+        self._kept_inverse_graph = None
+
+    def _ensure_kept_inverse_graph(self) -> None:
+        """Build the reverse of `_kept_graph` lazily on first bidirectional use."""
+        if self._kept_inverse_graph is not None:
+            return
+        self._ensure_kept_graph()
+        assert self._kept_graph is not None
+        kept_inverse_graph: list[dict[int, int | float]] = [
+            {} for _ in range(len(self._kept_graph))
+        ]
+        for u, row in enumerate(self._kept_graph):
+            for v, w in row.items():
+                kept_inverse_graph[v][u] = w
+        self._kept_inverse_graph = kept_inverse_graph
+
+    @property
+    def _kept_node_ids(self) -> list[int]:
+        self._ensure_kept_graph()
+        return self._kept_node_ids_list or []
+
+    @property
+    def _node_to_kept_id(self) -> list[int]:
+        self._ensure_kept_graph()
+        return self._node_to_kept_id_list or []
+
+    def _get_or_build_to_orig(self, parent_to_orig: list[int]) -> list[int]:
+        if self._composed_parent_to_orig is not parent_to_orig:
+            self._composed_parent_to_orig = parent_to_orig
+            self._composed_to_orig = [
+                parent_to_orig[u] for u in self._kept_node_ids
+            ]
+        assert self._composed_to_orig is not None
+        return self._composed_to_orig
 
     def _find_hidden_nodes(
         self, node_id: int, kept_node_id: int, inverse: bool
@@ -903,12 +960,20 @@ class GraphReducer:
             NegativeCycleError: A search of the reduction of the second level
                 found a cycle of negative length.
         """
-        if len(node_is_reduced) != len(self._graph):
-            raise ValueError("expected one mark per node")
         if self._reduction is None:
+            if len(node_is_reduced) != len(self._graph):
+                raise ValueError("expected one mark per node")
             return
+        self._ensure_kept_graph()
+        kept_node_ids = self._kept_node_ids
+        if len(node_is_reduced) == len(self._graph):
+            compact_marks = bytes(node_is_reduced[u] for u in kept_node_ids)
+        elif len(node_is_reduced) == len(kept_node_ids):
+            compact_marks = bytes(node_is_reduced)
+        else:
+            raise ValueError("expected one mark per node")
         self._add_second_level_marked_by(
-            lambda second_level_graph: node_is_reduced,
+            lambda second_level_graph: compact_marks,
             routes_to_the_boundary,
             max_edge_count_of_node_to_remove_beaten_edges,
         )
@@ -918,9 +983,18 @@ class GraphReducer:
         for a node that the second level reduces), or None when this graph has no
         second level."""
         second_level_graph = self._second_level_graph
-        if second_level_graph is None or second_level_graph._reduction is None:
+        if (
+            self._reduction is None
+            or second_level_graph is None
+            or second_level_graph._reduction is None
+        ):
             return None
-        return bytes(second_level_graph._reduction.node_is_reduced)
+        self._ensure_kept_graph()
+        l2_marks = second_level_graph._reduction.node_is_reduced
+        expanded = bytearray(len(self._graph))
+        for kept_id, orig_id in enumerate(self._kept_node_ids):
+            expanded[orig_id] = l2_marks[kept_id]
+        return bytes(expanded)
 
     @property
     def _second_level_kept_node_count(self) -> int | None:
@@ -933,12 +1007,7 @@ class GraphReducer:
             or second_level_graph._reduction is None
         ):
             return None
-        # The graph of the second level has a row for every node of this graph.
-        # No test marks a node without an edge, so its reduction counts the
-        # reduced nodes of the first level as kept nodes.
-        return second_level_graph._reduction.kept_node_count - (
-            self._reduction.node_count - self._reduction.kept_node_count
-        )
+        return second_level_graph._reduction.kept_node_count
 
     @_without_gc
     def _add_second_level_marked_by(
@@ -947,27 +1016,17 @@ class GraphReducer:
         routes_to_the_boundary: str,
         max_edge_count_of_node_to_remove_beaten_edges: int | None,
     ) -> None:
-        # Build the graph of the second level, and keep it in `_second_level_graph`.
-        # `mark_nodes(second_level_graph)` returns the marks of the second level, and
-        # the graph of the second level reads the reduction of these marks.
-        # `scgraph.graph` imports this module, so this module imports
-        # `scgraph.graph` only when the method runs.
+        # Build the dense K_1-node graph of the second level, and keep it in
+        # `_second_level_graph`. `mark_nodes(second_level_graph)` returns the
+        # marks of the second level, and the graph of the second level reads
+        # the reduction of these marks. `scgraph.graph` imports this module, so
+        # this module imports `scgraph.graph` only when the method runs.
         import scgraph.graph
 
         try:
-            # The graph of the second level shares the outgoing edges of each
-            # kept node with `reduced_graph`, and one empty dict for every
-            # reduced node of the first level. Nothing edits this graph, so
-            # nothing is copied.
-            no_outgoing_edges = {}
-            second_level_graph = scgraph.graph.Graph(
-                [
-                    no_outgoing_edges if node_is_reduced else edges_of_node
-                    for node_is_reduced, edges_of_node in zip(
-                        self.is_reduced, self.reduced_graph
-                    )
-                ]
-            )
+            self._ensure_kept_graph()
+            assert self._kept_graph is not None
+            second_level_graph = scgraph.graph.Graph(self._kept_graph)
             second_level_graph._reduce_with(
                 second_level_graph._build_reduction_from_marks(
                     mark_nodes(second_level_graph),
@@ -1077,6 +1136,8 @@ class GraphReducer:
         *args,
         is_bidirectional: bool = False,
         uses_caller_graph: bool = False,
+        use_kept_graph: bool = False,
+        _parent_to_orig: list[int] | None = None,
         **kwargs,
     ) -> object:
         """
@@ -1085,7 +1146,7 @@ class GraphReducer:
         - Run a graph routing function on the reduced graph.
         - Same-chain queries route directly on the unreduced graph.
         - A reduced destination is replaced by the boundary nodes of its row of `reduced_inverse_graph`.
-        - For a bidirectional algorithm, a reduced origin is also replaced by the boundary nodes of its row of `reduced_graph`.
+        - For a bidirectional algorithm or dense kept-graph execution, a reduced origin is also replaced by the boundary nodes of its row of `reduced_graph`.
         - With a second level, reduced origins are also replaced, and the search runs on the reduced graph of the second level, unless `uses_caller_graph` is True.
 
         Required Arguments:
@@ -1120,8 +1181,10 @@ class GraphReducer:
             check_node_input(destination_id, len(is_reduced), "Destination")
 
         # 1. Same-chain check: solve on unreduced graph with dijkstra
-        if destination_id is not None and self.is_same_chain(
-            origin_id, destination_id
+        if (
+            origin_id is not None
+            and destination_id is not None
+            and self.is_same_chain(origin_id, destination_id)
         ):
             length_only = kwargs.get("length_only", False)
             if len(args) > 2:  # length_only may also be passed by position
@@ -1136,96 +1199,129 @@ class GraphReducer:
                 self, origin_id, destination_id, length_only
             )
 
-        dest_dict = (
-            None
-            if destination_id is None
-            else normalize_node_input(destination_id)
-        )
-
-        # Bidirectional searches must start and end on non-reduced nodes: only
-        # there is reduced_inverse_graph exactly the reverse of reduced_graph.
-        # Their reduced origins are replaced by the boundary nodes they reach
-        # (rows of reduced_graph); reduced destinations are replaced by their
-        # boundary entry nodes for every search (step 3). One-sided searches
-        # keep a reduced origin: they only read reduced_graph. A search on the
-        # second level also replaces a reduced origin, because the graph of the
-        # second level has no row for a reduced node of this level.
         second_level_graph = (
             None
-            if uses_caller_graph
+            if uses_caller_graph or origin_id is None
             else getattr(self, "_second_level_graph", None)
         )
-        origin_dict = (
-            None if origin_id is None else normalize_node_input(origin_id)
-        )
-        origin_map = {}
-        if (
-            (is_bidirectional or second_level_graph is not None)
-            and origin_dict is not None
-            and any(is_reduced[oid] for oid in origin_dict)
-        ):
-            effective_origin_dict, origin_map = _replace_reduced_nodes(
-                origin_dict, is_reduced, self.reduced_graph
-            )
-            args = list(args)
-            if "origin_id" in kwargs or not args:
-                kwargs = dict(kwargs)
-                kwargs["origin_id"] = effective_origin_dict
-            else:
-                args[0] = effective_origin_dict
+        needs_kept_endpoints = second_level_graph is not None or use_kept_graph
+        call_args = list(args)
+        call_kwargs = dict(kwargs)
 
-        def search(*search_args, **search_kwargs):
-            # A search visits kept nodes only, so with a second level it runs on
-            # the reduced graph of the second level. Its path holds the node ids
-            # of this graph.
-            if second_level_graph is None:
-                return func(self, *search_args, **search_kwargs)
-            return GraphReducer.run_with_reduced(
+        # Bidirectional searches, kept-graph searches, and second-level searches
+        # must start and end on kept nodes: replace any reduced origin by the
+        # boundary kept nodes of its row of `reduced_graph`.
+        origin_map: dict[int, int] = {}
+        effective_origin = origin_id
+        if origin_id is not None:
+            origin_dict = normalize_node_input(origin_id)
+            if (is_bidirectional or needs_kept_endpoints) and any(
+                is_reduced[oid] for oid in origin_dict
+            ):
+                effective_origin, origin_map = _replace_reduced_nodes(
+                    origin_dict, is_reduced, self.reduced_graph
+                )
+                _replace_call_arg(
+                    call_args, call_kwargs, "origin_id", 0, effective_origin
+                )
+
+        # Replace any reduced destination by the boundary kept nodes of its row
+        # of `reduced_inverse_graph`.
+        destination_map: dict[int, int] = {}
+        effective_dest = destination_id
+        if destination_id is not None:
+            dest_dict = normalize_node_input(destination_id)
+            if any(is_reduced[did] for did in dest_dict):
+                effective_dest, destination_map = _replace_reduced_nodes(
+                    dest_dict, is_reduced, self.reduced_inverse_graph
+                )
+                _replace_call_arg(
+                    call_args, call_kwargs, "destination_id", 1, effective_dest
+                )
+
+        if second_level_graph is not None:
+            kept_node_ids = self._kept_node_ids
+            node_to_kept_id = self._node_to_kept_id
+            _replace_call_arg(
+                call_args,
+                call_kwargs,
+                "origin_id",
+                0,
+                _map_node_input(effective_origin, node_to_kept_id),
+            )
+            if effective_dest is not None:
+                _replace_call_arg(
+                    call_args,
+                    call_kwargs,
+                    "destination_id",
+                    1,
+                    _map_node_input(effective_dest, node_to_kept_id),
+                )
+            child_to_orig = (
+                kept_node_ids
+                if _parent_to_orig is None
+                else [_parent_to_orig[u] for u in kept_node_ids]
+            )
+            res = GraphReducer.run_with_reduced(
                 second_level_graph,
                 func,
-                *search_args,
+                *call_args,
                 is_bidirectional=is_bidirectional,
-                **search_kwargs,
+                use_kept_graph=use_kept_graph,
+                _parent_to_orig=child_to_orig,
+                **call_kwargs,
             )
-
-        def restore_origin(path):
-            if (
-                path
-                and path[0] in origin_map
-                and origin_map[path[0]] != path[0]
-            ):
-                return [origin_map[path[0]]] + path
-            return path
-
-        # 2. Unreduced destinations (or None)
-        if dest_dict is None or all(
-            not is_reduced[did] for did in dest_dict.keys()
-        ):
-            res = search(*args, **kwargs)
-            if isinstance(res, dict) and "path" in res:
-                res["path"] = self.expand_path(restore_origin(res["path"]))
-            return res
-
-        # 3. Reduced destination(s), replaced by their boundary entry nodes
-        effective_dest_dict, destination_map = _replace_reduced_nodes(
-            dest_dict, is_reduced, self.reduced_inverse_graph
-        )
-
-        call_kwargs = dict(kwargs)
-        call_args = list(args)
-        if "destination_id" in call_kwargs:
-            call_kwargs["destination_id"] = effective_dest_dict
-        elif len(call_args) > 1:
-            call_args[1] = effective_dest_dict
+            if isinstance(res, dict) and res.get("path"):
+                res["path"] = [kept_node_ids[k] for k in res["path"]]
+        elif use_kept_graph and origin_id is not None:
+            kept_node_ids = self._kept_node_ids
+            node_to_kept_id = self._node_to_kept_id
+            _replace_call_arg(
+                call_args,
+                call_kwargs,
+                "origin_id",
+                0,
+                _map_node_input(effective_origin, node_to_kept_id),
+            )
+            if effective_dest is not None:
+                _replace_call_arg(
+                    call_args,
+                    call_kwargs,
+                    "destination_id",
+                    1,
+                    _map_node_input(effective_dest, node_to_kept_id),
+                )
+            to_orig = (
+                kept_node_ids
+                if _parent_to_orig is None
+                else self._get_or_build_to_orig(_parent_to_orig)
+            )
+            prev_graph = getattr(_active_kept_search, "graph", None)
+            prev_to_orig = getattr(_active_kept_search, "to_orig", None)
+            _active_kept_search.graph = self
+            _active_kept_search.to_orig = to_orig
+            try:
+                res = func(self, *call_args, **call_kwargs)
+            finally:
+                _active_kept_search.graph = prev_graph
+                _active_kept_search.to_orig = prev_to_orig
+            if isinstance(res, dict) and res.get("path"):
+                res["path"] = [kept_node_ids[k] for k in res["path"]]
         else:
-            call_kwargs["destination_id"] = effective_dest_dict
+            res = func(self, *call_args, **call_kwargs)
 
-        res = search(*call_args, **call_kwargs)
-        if not isinstance(res, dict):
+        if not isinstance(res, dict) or not res.get("path"):
             return res
 
-        if "path" in res and res["path"]:
-            expanded_path = self.expand_path(restore_origin(res["path"]))
+        path = res["path"]
+        if (
+            origin_map
+            and path[0] in origin_map
+            and origin_map[path[0]] != path[0]
+        ):
+            path = [origin_map[path[0]]] + path
+        expanded_path = self.expand_path(path)
+        if destination_map:
             reached_boundary = expanded_path[-1]
             destination = destination_map.get(
                 reached_boundary, reached_boundary
@@ -1236,8 +1332,7 @@ class GraphReducer:
                 expanded_path += self.expand_path(
                     [reached_boundary, destination]
                 )[1:]
-            res["path"] = expanded_path
-
+        res["path"] = expanded_path
         return res
 
     def _dijkstra_on_same_chain(
