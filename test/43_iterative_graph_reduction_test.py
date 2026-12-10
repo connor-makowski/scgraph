@@ -330,9 +330,8 @@ def _reduce_a_geograph(node_count, **settings):
 # reduction, and reduction_level_statistics shows it. The docstring of
 # Graph.create_reduction gives the rule of "auto". Each graph is a line. With
 # chains of 1 node, each level keeps one node in two. The largest chain has 1
-# node, so a level with "auto" searches its routes from 140 kept nodes up. The
-# id of a case gives its arithmetic. The case of a geograph shows that the
-# geograph tells the kernel that the reduction has two levels.
+# node, so level 1 with "auto" searches its routes from 140 kept nodes up,
+# while higher levels (level 2 and above) store their routes under "auto".
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
     "build_reduction_statistics, node_count, settings, kept_node_counts_and_forms",
@@ -353,10 +352,24 @@ def _reduce_a_geograph(node_count, **settings):
         ),
         pytest.param(
             _reduce_a_graph,
+            100,
+            {"level_count": 2},
+            [(50, "stored"), (25, "stored")],
+            id="small 2-level: stored, then stored",
+        ),
+        pytest.param(
+            _reduce_a_graph,
             1200,
             {"level_count": 2},
-            [(600, "stored"), (300, "searched")],
-            id="first of two levels: stored; 300 kept >= 140 x 1: searched",
+            [(600, "searched"), (300, "stored")],
+            id="600 kept >= 140 x 1: searched at level 1; higher level stored",
+        ),
+        pytest.param(
+            _reduce_a_graph,
+            1200,
+            {"level_count": 3},
+            [(600, "searched"), (300, "stored"), (150, "stored")],
+            id="3-level auto: searched at level 1; higher levels stored",
         ),
         pytest.param(
             _reduce_a_graph,
@@ -370,17 +383,17 @@ def _reduce_a_geograph(node_count, **settings):
             1200,
             {
                 "level_count": 2,
-                "routes_to_the_boundary": ["searched", "stored"],
+                "routes_to_the_boundary": ["stored", "searched"],
             },
-            [(600, "searched"), (300, "stored")],
-            id="searched, then stored",
+            [(600, "stored"), (300, "searched")],
+            id="explicit stored, then searched",
         ),
         pytest.param(
             _reduce_a_geograph,
             1200,
             {"level_count": 2},
-            [(600, "stored"), (300, "searched")],
-            id="geograph, first of two levels: stored; 300 kept >= 140 x 1: searched",
+            [(600, "searched"), (300, "stored")],
+            id="geograph 2-level auto: searched at level 1; higher level stored",
         ),
     ],
 )

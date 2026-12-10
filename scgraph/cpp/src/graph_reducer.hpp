@@ -22,7 +22,8 @@ struct ReductionSettings {
     int iterations = -1;
     std::string reduction_rule = "star_mesh";
     int level_count = 1;
-    std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN;
+    // max_node_count_of_chain_of_each_level holds the chain limit of each level, in order.
+    std::vector<std::optional<int32_t>> max_node_count_of_chain_of_each_level = {DEFAULT_MAX_NODE_COUNT_OF_CHAIN};
     // routes_to_the_boundary_of_each_level holds the setting routes_to_the_boundary of each
     // level, in the order of the levels. It has level_count values.
     std::vector<RoutesToTheBoundary> routes_to_the_boundary_of_each_level = {RoutesToTheBoundary::AUTO};
@@ -137,7 +138,9 @@ protected:
     // error leaves this graph not reduced, as an error of the first level does.
     void add_second_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
                                   RoutesToTheBoundary routes_to_the_boundary,
-                                  std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
+                                  std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges,
+                                  bool skip_if_empty_marks = false,
+                                  int min_reduction_percent = 0);
 
     // Builds the reduction saved in reduction_settings_. On error, forgets reduction_settings_
     // and leaves the graph unreduced.
@@ -162,7 +165,8 @@ public:
     // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the second level. An error
     // leaves the graph not reduced.
     void add_second_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary,
-                        std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
+                        std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges,
+                        int min_reduction_percent = 0);
     // This method adds a second level from marks, and runs no test. `node_is_reduced` holds the
     // marks of the second level of another graph. That graph has the same kept nodes as this
     // graph, and the same edges between them. `node_is_reduced` has one byte for each node, 1
@@ -263,14 +267,14 @@ public:
     // for each node, 1 for a reduced node. The reduction has one metric: the weights of the
     // graph. The kernel build_graph_reduction (graph_reduction.hpp) reads the edges and the
     // inverse edges that the graph holds, and frees the inverse edges when it has read them.
-    // `routes_to_the_boundary` and `is_first_of_two_levels` are the arguments of
+    // `routes_to_the_boundary` and `is_higher_level` are the arguments of
     // build_graph_reduction, which chooses with them whether the reduction has routes to the
     // boundary. `max_edge_count_of_node_to_remove_beaten_edges` is the limit of the removal of
     // the beaten edges (graph_reduction.hpp, BEATEN EDGES). The graph does not read the
     // reduction. GeoGraph calls this method.
     std::shared_ptr<GraphReduction> build_reduction_from_marks(
         std::span<const uint8_t> node_is_reduced, RoutesToTheBoundary routes_to_the_boundary,
-        bool is_first_of_two_levels, std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
+        bool is_higher_level, std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
 
     // Configures a reduction and builds it now unless `lazy` is true. Saved settings survive
     // edits and reset_cache() until remove_reduction() is called. The binding checks the settings

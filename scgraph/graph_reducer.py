@@ -246,6 +246,8 @@ from scgraph.helpers.node_counts_of_chains import (
 )
 from scgraph.helpers.node_marking import mark_reduced_nodes
 from scgraph.helpers.reduction_rules import (
+    MAX_AUTO_LEVEL_COUNT,
+    MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL,
     SECOND_LEVEL_TESTS,
     REDUCTION_RULES,
     should_add_second_level,
@@ -447,15 +449,24 @@ def build_reduction_level_statistics(graph: "GraphReducer") -> list[dict]:
     rows = [
         _describe_level("first level", reduction, reduction.kept_node_count)
     ]
-    second_level_kept_node_count = graph._second_level_kept_node_count
-    if second_level_kept_node_count is not None:
+    current = graph
+    level_index = 1
+    while True:
+        next_level = getattr(current, "_second_level_graph", None)
+        if next_level is None or next_level._reduction is None:
+            break
+        label = (
+            "second level" if level_index == 1 else f"level {level_index + 1}"
+        )
         rows.append(
             _describe_level(
-                "second level",
-                graph._second_level_graph._reduction,
-                second_level_kept_node_count,
+                label,
+                next_level._reduction,
+                next_level._reduction.kept_node_count,
             )
         )
+        current = next_level
+        level_index += 1
     return rows
 
 
@@ -720,29 +731,42 @@ class GraphReducer:
         limits = (
             settings.max_edge_count_of_node_to_remove_beaten_edges_of_each_level
         )
+        chain_limits = settings.max_node_count_of_chain_of_each_level
         try:
             node_is_reduced = self._mark_reduced_nodes(
                 settings.iterations,
                 settings.reduction_rule,
-                settings.max_node_count_of_chain,
+                chain_limits[0],
             )
-            has_two_levels = settings.level_count == 2
             self._reduce_with(
                 self._build_reduction_from_marks(
                     node_is_reduced,
                     settings.routes_to_the_boundary_of_each_level[0],
-                    has_two_levels,
+                    False,
                     limits[0],
                 ),
                 0,
             )
-            if has_two_levels:
-                self._add_second_level(
+            auto_levels = settings.level_count == -1
+            max_levels = (
+                MAX_AUTO_LEVEL_COUNT if auto_levels else settings.level_count
+            )
+            min_pct = MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL if auto_levels else 0
+            current = self
+            for level_idx in range(1, max_levels):
+                slot = 1 if auto_levels else level_idx
+                chain_limit = chain_limits[slot]
+                assert chain_limit is not None
+                current._add_second_level(
                     settings.iterations,
-                    settings.max_node_count_of_chain,
-                    settings.routes_to_the_boundary_of_each_level[1],
-                    limits[1],
+                    chain_limit,
+                    settings.routes_to_the_boundary_of_each_level[slot],
+                    limits[slot],
+                    min_reduction_percent=min_pct,
                 )
+                if current._second_level_graph is None:
+                    break
+                current = current._second_level_graph
         except Exception:
             self._reduction_settings = None
             self.reset_cache()
@@ -754,7 +778,13 @@ class GraphReducer:
         *,
         reduction_rule: str = "star_mesh",
         level_count: int = 1,
-        max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+        max_node_count_of_chain: (
+            int
+            | None
+            | str
+            | list[int | None | str]
+            | tuple[int | None | str, ...]
+        ) = "auto",
         routes_to_the_boundary: str | list[str] | tuple[str, ...] = "auto",
         max_edge_count_of_node_to_remove_beaten_edges: (
             int | None | str | list | tuple
@@ -792,17 +822,19 @@ class GraphReducer:
             - Default: "star_mesh"
         - `level_count`:
             - Type: int
-            - What: The count of levels: 1 or 2.
-              - Choose 2 for many searches between two edits. A search then visits fewer nodes, and the build takes more time and memory.
-              - A graph gets its second level only when its first level keeps more nodes than `max_node_count_of_chain`.
-              - `cached_shortest_path`, `contraction_hierarchy` and `tnr` search the first level.
+            - What: The count of levels: `-1` or an int of 1 or more.
+              - `-1` builds levels automatically until convergence (stopping once a level hides fewer than 30% of the remaining nodes or fits in a single chain).
+              - Choose `-1` or 2+ for many searches between edits. Each extra level reduces the kept nodes of the level below, so searches visit fewer nodes.
+              - A higher level is added only while the previous level keeps more nodes than its `max_node_count_of_chain` and marks at least one node.
+              - `contraction_hierarchy` and `tnr` build on the deepest level that keeps at least 32 nodes.
             - Default: 1
         - `max_node_count_of_chain`:
-            - Type: int | None
-            - What: The largest node count of a chain: an int of 1 or more, or None for no limit.
-              - A larger limit reduces more nodes, so a search visits fewer nodes, and the build takes more time.
-              - Two levels need a limit.
-            - Default: 256
+            - Type: int | None | str | list[int | None | str] | tuple[int | None | str, ...]
+            - What: The largest node count of a chain: an int of 1 or more, None for no limit (level 1 only), `"auto"`, or a list with one value per level.
+              - A larger limit reduces more nodes per level, so a search visits fewer nodes, and the build takes more time.
+              - `"auto"`: 256 for 1 or 2 levels; `[64, 128, 128]` for 3 levels; 64 at every level for 4 or more levels or `level_count=-1`.
+              - Higher levels need an int limit (or `"auto"`).
+            - Default: "auto"
         - `routes_to_the_boundary`:
             - Type: str | list[str] | tuple[str, ...]
             - What: The form of the routes to the boundary of a level. A route to the boundary joins a reduced node to a kept node next to its chain.
@@ -811,11 +843,9 @@ class GraphReducer:
               - Choose `"stored"` also for `distance_matrix` and for many calls of `cached_shortest_path` from the same origins. Such a query reads a tree and runs no search of the graph. With `"searched"`, the searches inside the chains take most of its time.
               - `"searched"`: A search finds the routes inside the chain. The level uses less memory and builds faster, and each search takes more time.
               - `"auto"`: scgraph chooses, by the rule of `"auto"` below.
-              - With two levels, `["searched", "stored"]` uses less memory than `"auto"`, and a search stays fast. `"searched"` uses the least memory.
-              - The rule of `"auto"`. The first level of two levels stores its routes, because a search then visits the few kept nodes of the second level.
-              - A geograph with metrics other than `length` is an exception. `get_pareto_paths` searches the kept nodes of its first level, so this level follows the rule of another level. `["stored", "auto"]` stores the routes of its first level, for a faster search by one metric.
-              - Another level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. The rule counts only the kept nodes that have an edge.
-              - Example: a level keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so the level stores its routes.
+              - The rule of `"auto"`. Level 1 stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain (counting only kept nodes with an edge), and searches them otherwise. Because level 1 has no boundary fan-out, searching level 1 on large graphs cuts memory and build time substantially for a small query cost.
+              - Higher levels (level 2 and above) always store their routes under `"auto"`, because they receive multi-terminal boundary fan-out from the level below.
+              - Example: level 1 keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so level 1 stores its routes.
               - With `"auto"`, a level with a negative weight stores its routes. With the C++ extension, `"searched"` raises a `ValueError` on such a level.
               - On a level without stored routes, a hierarchy or a read of `reduced_graph_connections` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
               - The pure-Python build stores the routes of every level, so `"searched"` gives a `UserWarning`.
@@ -895,29 +925,16 @@ class GraphReducer:
         max_node_count_of_chain: int,
         routes_to_the_boundary: str,
         max_edge_count_of_node_to_remove_beaten_edges: int | None,
+        min_reduction_percent: int = 0,
     ) -> None:
         """
-        Add the second level of a reduction with `level_count=2`. Do nothing
-        when one chain can contain every kept node of the graph. The section
-        THE SECOND LEVEL of this module gives the reason. `create_reduction()`
-        and `GeoGraph` call this method.
+        Add the next level of a multi-level reduction. Do nothing when one chain
+        can contain every kept node of the graph, when no node is marked, or
+        when the marked fraction is below `min_reduction_percent`.
+        `create_reduction()` and `GeoGraph` call this method.
 
         An error leaves the graph not reduced, as an error of the first level
         does.
-
-        Args:
-            iterations: The largest count of passes of each stage and of each
-                later test.
-            max_node_count_of_chain: The largest node count of a chain of the
-                second level.
-            routes_to_the_boundary: The setting of the second level. Only the C++
-                build reads it.
-            max_edge_count_of_node_to_remove_beaten_edges: The limit of the
-                removal of the beaten edges of the second level, an int or None.
-
-        Raises:
-            NegativeCycleError: A search of the reduction of the second level
-                found a cycle of negative length.
         """
         if self._reduction is None or not should_add_second_level(
             self._reduction.kept_node_count, max_node_count_of_chain
@@ -933,6 +950,8 @@ class GraphReducer:
             ),
             routes_to_the_boundary,
             max_edge_count_of_node_to_remove_beaten_edges,
+            skip_if_empty_marks=True,
+            min_reduction_percent=min_reduction_percent,
         )
 
     def _add_second_level_from_marks(
@@ -976,6 +995,7 @@ class GraphReducer:
             lambda second_level_graph: compact_marks,
             routes_to_the_boundary,
             max_edge_count_of_node_to_remove_beaten_edges,
+            skip_if_empty_marks=False,
         )
 
     def _get_second_level_marks(self) -> bytes | None:
@@ -1015,23 +1035,35 @@ class GraphReducer:
         mark_nodes: Callable,
         routes_to_the_boundary: str,
         max_edge_count_of_node_to_remove_beaten_edges: int | None,
+        skip_if_empty_marks: bool = False,
+        min_reduction_percent: int = 0,
     ) -> None:
-        # Build the dense K_1-node graph of the second level, and keep it in
+        # Build the dense K-node graph of the next level, and keep it in
         # `_second_level_graph`. `mark_nodes(second_level_graph)` returns the
-        # marks of the second level, and the graph of the second level reads
-        # the reduction of these marks. `scgraph.graph` imports this module, so
-        # this module imports `scgraph.graph` only when the method runs.
+        # marks of the level, and the child graph reads the reduction of these
+        # marks. `scgraph.graph` imports this module, so this module imports
+        # `scgraph.graph` only when the method runs.
         import scgraph.graph
 
         try:
             self._ensure_kept_graph()
             assert self._kept_graph is not None
             second_level_graph = scgraph.graph.Graph(self._kept_graph)
+            marks = mark_nodes(second_level_graph)
+            if skip_if_empty_marks or min_reduction_percent > 0:
+                marked_count = sum(1 for m in marks if m)
+                if marked_count == 0:
+                    return
+                if (
+                    min_reduction_percent > 0
+                    and marked_count * 100 < len(marks) * min_reduction_percent
+                ):
+                    return
             second_level_graph._reduce_with(
                 second_level_graph._build_reduction_from_marks(
-                    mark_nodes(second_level_graph),
+                    marks,
                     routes_to_the_boundary,
-                    False,
+                    True,
                     max_edge_count_of_node_to_remove_beaten_edges,
                 ),
                 0,
@@ -1046,7 +1078,7 @@ class GraphReducer:
         self,
         node_is_reduced: bytes | list[bool],
         routes_to_the_boundary: str,
-        is_first_of_two_levels: bool,
+        is_higher_level: bool,
         max_edge_count_of_node_to_remove_beaten_edges: int | None,
     ) -> GraphReduction:
         """
@@ -1057,7 +1089,7 @@ class GraphReducer:
         The graph does not read the reduction. `GeoGraph` calls this method.
 
         The C++ kernel chooses with `routes_to_the_boundary` and
-        `is_first_of_two_levels` whether the reduction has routes to the
+        `is_higher_level` whether the reduction has routes to the
         boundary. The pure-Python kernel builds the routes to the boundary of
         every reduced node, because its searches read them.
 
@@ -1137,6 +1169,7 @@ class GraphReducer:
         is_bidirectional: bool = False,
         uses_caller_graph: bool = False,
         use_kept_graph: bool = False,
+        max_descent_levels: int = -1,
         _parent_to_orig: list[int] | None = None,
         **kwargs,
     ) -> object:
@@ -1199,9 +1232,10 @@ class GraphReducer:
                 self, origin_id, destination_id, length_only
             )
 
+        effective_max_descent = 0 if uses_caller_graph else max_descent_levels
         second_level_graph = (
             None
-            if uses_caller_graph or origin_id is None
+            if effective_max_descent == 0 or origin_id is None
             else getattr(self, "_second_level_graph", None)
         )
         needs_kept_endpoints = second_level_graph is not None or use_kept_graph
@@ -1260,7 +1294,10 @@ class GraphReducer:
             child_to_orig = (
                 kept_node_ids
                 if _parent_to_orig is None
-                else [_parent_to_orig[u] for u in kept_node_ids]
+                else self._get_or_build_to_orig(_parent_to_orig)
+            )
+            next_descent = (
+                effective_max_descent - 1 if effective_max_descent > 0 else -1
             )
             res = GraphReducer.run_with_reduced(
                 second_level_graph,
@@ -1268,6 +1305,7 @@ class GraphReducer:
                 *call_args,
                 is_bidirectional=is_bidirectional,
                 use_kept_graph=use_kept_graph,
+                max_descent_levels=next_descent,
                 _parent_to_orig=child_to_orig,
                 **call_kwargs,
             )

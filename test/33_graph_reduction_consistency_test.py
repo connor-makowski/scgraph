@@ -908,5 +908,88 @@ def test_cached_tree_of_a_reduced_origin_holds_the_distance_of_the_origin(
     assert g.get_cache()[2]["distance_matrix"] == [float("inf"), 1, 0, 1]
 
 
+def test_multi_level_reduction_with_per_level_chain_limits(graph_class):
+    # A 10x10 weighted grid gives enough nodes to populate 3 and 4 reduction
+    # levels when each level uses a small chain cap.
+    side = 10
+    rows = []
+    for r in range(side):
+        for c in range(side):
+            edges = {}
+            for nr, nc in ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)):
+                if 0 <= nr < side and 0 <= nc < side:
+                    edges[nr * side + nc] = 1.0 + ((r + c + nr + nc) % 3) * 0.1
+            rows.append(edges)
+
+    reference = graph_class(deepcopy(rows))
+    reduced = graph_class(deepcopy(rows))
+    reduced.create_reduction(
+        level_count=4,
+        max_node_count_of_chain=[4, 3, 2, 2],
+    )
+
+    stats = reduced.reduction_level_statistics
+    assert len(stats) >= 3
+    assert [row["name"] for row in stats[:3]] == [
+        "first level",
+        "second level",
+        "level 3",
+    ]
+    assert stats[0]["kept_node_count"] > stats[1]["kept_node_count"]
+    assert stats[1]["kept_node_count"] > stats[2]["kept_node_count"]
+
+    # Also verify "auto" chain limits resolve cleanly for 3 and 4 levels.
+    from scgraph.graph_utils import read_reduction_settings
+
+    assert read_reduction_settings(
+        -1, "star_mesh", 1, "auto", "auto", False
+    ).max_node_count_of_chain_of_each_level == (256,)
+    assert read_reduction_settings(
+        -1, "star_mesh", 2, "auto", "auto", False
+    ).max_node_count_of_chain_of_each_level == (256, 256)
+    assert read_reduction_settings(
+        -1, "star_mesh", 3, "auto", "auto", False
+    ).max_node_count_of_chain_of_each_level == (64, 128, 128)
+    assert read_reduction_settings(
+        -1, "star_mesh", 4, "auto", "auto", False
+    ).max_node_count_of_chain_of_each_level == (64, 64, 64, 64)
+    assert read_reduction_settings(
+        -1, "star_mesh", 3, ["auto", 32, "auto"], "auto", False
+    ).max_node_count_of_chain_of_each_level == (64, 32, 128)
+    assert read_reduction_settings(
+        -1, "star_mesh", -1, "auto", "auto", False
+    ).max_node_count_of_chain_of_each_level == (64, 64)
+
+    def manhattan(u, v):
+        return abs(u // side - v // side) + abs(u % side - v % side)
+
+    pairs = [(0, 99), (5, 94), (11, 88), (23, 77), (0, 1), (45, 55)]
+
+    # Verify automatic multi-level reduction (level_count=-1) converges and
+    # matches exact shortest path lengths across all algorithms.
+    auto_reduced = graph_class(deepcopy(rows))
+    auto_reduced.create_reduction(level_count=-1, max_node_count_of_chain=4)
+    auto_stats = auto_reduced.reduction_level_statistics
+    assert len(auto_stats) >= 2
+    assert auto_stats[-1]["kept_node_count"] < auto_stats[0]["kept_node_count"]
+
+    for target_graph in (reduced, auto_reduced):
+        for orig, dest in pairs:
+            expected = reference.dijkstra(orig, dest)
+            for res in (
+                target_graph.dijkstra(orig, dest),
+                target_graph.bidirectional_dijkstra(orig, dest),
+                target_graph.dijkstra_buckets(orig, dest),
+                target_graph.bidirectional_buckets(orig, dest),
+                target_graph.a_star(orig, dest, heuristic_fn=manhattan),
+                target_graph.contraction_hierarchy(orig, dest),
+                target_graph.tnr(orig, dest),
+            ):
+                assert res["length"] == pytest.approx(expected["length"])
+                assert target_graph.get_path_weight(
+                    res["path"]
+                ) == pytest.approx(expected["length"])
+
+
 if __name__ == "__main__":
     test_reduction_consistency()

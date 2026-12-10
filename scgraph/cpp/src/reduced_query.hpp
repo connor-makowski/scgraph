@@ -28,8 +28,9 @@
 struct ReducedQueryOptions {
     bool length_only = false;
     bool allow_negative_weights = false;
-    bool allow_second_level = true;
-    size_t min_second_level_kept_nodes = 0;
+    // Maximum number of higher levels to descend from the caller graph (-1 = all available levels,
+    // 0 = stay on level 1, 1 = descend to level 2, k = descend up to level k + 1).
+    int max_descent_levels = -1;
 };
 
 struct SearchOutput {
@@ -372,6 +373,7 @@ GraphResult run_reduced_entries(
     const std::vector<std::pair<int, double>>& input_orig,
     const std::vector<std::pair<int, double>>& input_dest,
     const ReducedQueryOptions& options,
+    int remaining_descent,
     const int32_t* parent_to_orig,
     ReducedQueryScratch& scratch,
     std::optional<size_t>& node_scans,
@@ -426,12 +428,11 @@ GraphResult run_reduced_entries(
         return std::move(*intra_res);
     }
 
-    const auto& second_level = level.get_second_level_graph();
-    const bool descend_to_l2 =
-        options.allow_second_level &&
-        second_level != nullptr &&
-        second_level->get_reduction() != nullptr &&
-        static_cast<size_t>(second_level->get_reduction()->kept_node_count) >= options.min_second_level_kept_nodes;
+    const auto& next_level = level.get_second_level_graph();
+    const bool descend =
+        (remaining_descent != 0) &&
+        next_level != nullptr &&
+        next_level->get_reduction() != nullptr;
 
     double core_dist = std::numeric_limits<double>::infinity();
     int first_kept = -1;
@@ -439,22 +440,23 @@ GraphResult run_reduced_entries(
     std::vector<int32_t> kept_edges;
     std::vector<int> kept_nodes;
     const auto& kept_node_ids = level.get_kept_node_ids();
+    const int32_t* my_to_orig = level.get_kept_to_root_orig(parent_to_orig).data();
 
     try {
-        if (descend_to_l2) {
-            const int32_t* l2_to_orig = parent_to_orig ? parent_to_orig : level.get_l2_kept_to_orig().data();
-            GraphResult l2_res = run_reduced_entries(
-                *second_level, orig_map.entries, dest_map.entries, options, l2_to_orig, scratch, node_scans, search_fn);
-            core_dist = l2_res.length;
-            if (!options.length_only && !l2_res.path.empty()) {
-                first_kept = l2_res.path.front();
-                last_kept = l2_res.path.back();
-                kept_nodes = std::move(l2_res.path);
+        if (descend) {
+            const int next_remaining = (remaining_descent > 0) ? (remaining_descent - 1) : -1;
+            GraphResult child_res = run_reduced_entries(
+                *next_level, orig_map.entries, dest_map.entries, options, next_remaining,
+                my_to_orig, scratch, node_scans, search_fn);
+            core_dist = child_res.length;
+            if (!options.length_only && !child_res.path.empty()) {
+                first_kept = child_res.path.front();
+                last_kept = child_res.path.back();
+                kept_nodes = std::move(child_res.path);
             }
         } else {
-            const int32_t* to_orig = parent_to_orig ? parent_to_orig : kept_node_ids.data();
             SearchOutput out = search_fn(
-                level, level.get_kept_graph(), to_orig, !options.length_only, orig_map.entries, dest_map.entries);
+                level, level.get_kept_graph(), my_to_orig, !options.length_only, orig_map.entries, dest_map.entries);
             core_dist = out.length;
             first_kept = out.first_node;
             last_kept = out.last_node;

@@ -65,7 +65,6 @@ struct TNRSettings {
 
 class Graph : public GraphReducer {
 private:
-    enum class HierarchyCoreMode : uint8_t { Full, Level1, Level2 };
     struct KeptTreeData {
         std::vector<int> predecessors;
         std::vector<int32_t> pred_edges;
@@ -74,16 +73,17 @@ private:
 
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
-    HierarchyCoreMode ch_core_mode_ = HierarchyCoreMode::Full;
-    HierarchyCoreMode tnr_core_mode_ = HierarchyCoreMode::Full;
+    // 0 = full/unreduced graph, 1 = level 1 kept graph, 2 = level 2 kept graph, ...
+    int ch_hierarchy_level_ = 0;
+    int tnr_hierarchy_level_ = 0;
     std::optional<CHSettings> ch_settings_;
     std::optional<TNRSettings> tnr_settings_;
     std::unordered_map<int, KeptTreeData> kept_cache_;
-    // Composed L2 kept_id -> L1 original node_id mapping (built lazily on 2-level A*/CH/TNR).
-    mutable std::atomic<bool> l2_kept_to_orig_ready_{false};
-    mutable std::vector<int32_t> l2_kept_to_orig_;
+    // Composed kept_id -> root original node_id mapping for higher levels (built lazily once).
+    mutable std::atomic<bool> kept_to_root_orig_ready_{false};
+    mutable std::vector<int32_t> kept_to_root_orig_;
 
-    std::pair<const Graph*, HierarchyCoreMode> select_hierarchy_owner();
+    std::tuple<const Graph*, int, const std::vector<int32_t>*> select_hierarchy_owner();
     std::shared_ptr<CHGraph> build_ch_hierarchy();
     std::shared_ptr<TNRGraph> build_tnr_hierarchy();
     // The largest and the median finite weight of the graph that is not reduced, empty until
@@ -138,7 +138,7 @@ public:
         kept_cache_.clear();
         GraphUtils::set_cache(std::move(new_cache));
     }
-    const std::vector<int32_t>& get_l2_kept_to_orig() const;
+    const std::vector<int32_t>& get_kept_to_root_orig(const int32_t* parent_to_orig) const;
 
     // Tree algorithms
     TreeData get_shortest_path_tree(const NodeIdVariant& origin_id);

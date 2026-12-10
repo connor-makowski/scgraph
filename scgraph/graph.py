@@ -1609,28 +1609,37 @@ class GraphAlgorithms:
 
     def _select_hierarchy_owner(
         self,
-    ) -> tuple["Graph | None", bool, list[int] | None]:
-        """Return `(owner, on_second_level, to_orig)` for kept-graph CH/TNR builds."""
+    ) -> tuple["Graph | None", int, list[int] | None]:
+        """Return `(owner, level, to_orig)` for kept-graph CH/TNR builds."""
         if self._reduction is None:
-            return None, False, None
+            return None, 0, None
         self._validate_non_negative_weights_for_hierarchy()
         self._ensure_kept_graph()
-        if (
-            self._second_level_graph is not None
-            and self._second_level_graph._reduction is not None
+        if not self._kept_node_ids:
+            return None, 0, None
+        best_owner: "Graph" = self
+        best_level = 1
+        best_to_orig = self._kept_node_ids
+
+        cur: "Graph" = self
+        cur_level = 1
+        cur_to_orig = self._kept_node_ids
+        while (
+            cur._second_level_graph is not None
+            and cur._second_level_graph._reduction is not None
         ):
-            self._second_level_graph._ensure_kept_graph()
-            l2_kept_ids = self._second_level_graph._kept_node_ids
-            if len(l2_kept_ids) >= 32:
-                l1_kept_ids = self._kept_node_ids
-                return (
-                    self._second_level_graph,
-                    True,
-                    [l1_kept_ids[k] for k in l2_kept_ids],
-                )
-        if self._kept_node_ids:
-            return self, False, self._kept_node_ids
-        return None, False, None
+            nxt = cur._second_level_graph
+            nxt._ensure_kept_graph()
+            cur_level += 1
+            nxt_kept = nxt._kept_node_ids
+            if len(nxt_kept) < 32:
+                break
+            cur_to_orig = [cur_to_orig[k] for k in nxt_kept]
+            best_owner = nxt
+            best_level = cur_level
+            best_to_orig = cur_to_orig
+            cur = nxt
+        return best_owner, best_level, best_to_orig
 
     def _build_ch_hierarchy(self) -> CHGraph:
         """Build the CH hierarchy from `_ch_settings`, after ensuring any
@@ -1638,7 +1647,7 @@ class GraphAlgorithms:
         self._ensure_reduction()
         settings = self._ch_settings
         try:
-            owner, on_second_level, to_orig = self._select_hierarchy_owner()
+            owner, level, to_orig = self._select_hierarchy_owner()
             if owner is not None and to_orig is not None:
                 user_h = settings.heuristic_fn
                 kept_h = (
@@ -1651,11 +1660,9 @@ class GraphAlgorithms:
                     settled_limit=settings.settled_limit,
                     heuristic_fn=kept_h,
                 )
-                self._ch_on_kept_graph = True
-                self._ch_on_second_level = on_second_level
+                self._ch_hierarchy_level = level
                 return self._ch_graph
-            self._ch_on_kept_graph = False
-            self._ch_on_second_level = False
+            self._ch_hierarchy_level = 0
             self._ch_graph = CHGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1665,8 +1672,7 @@ class GraphAlgorithms:
         except Exception:
             self._ch_settings = None
             self._ch_graph = None
-            self._ch_on_kept_graph = False
-            self._ch_on_second_level = False
+            self._ch_hierarchy_level = 0
             raise
         return self._ch_graph
 
@@ -1676,7 +1682,7 @@ class GraphAlgorithms:
         self._ensure_reduction()
         settings = self._tnr_settings
         try:
-            owner, on_second_level, to_orig = self._select_hierarchy_owner()
+            owner, level, to_orig = self._select_hierarchy_owner()
             if owner is not None and to_orig is not None:
                 user_h = settings.heuristic_fn
                 kept_h = (
@@ -1693,11 +1699,9 @@ class GraphAlgorithms:
                     num_transit_nodes=n_transit,
                     heuristic_fn=kept_h,
                 )
-                self._tnr_on_kept_graph = True
-                self._tnr_on_second_level = on_second_level
+                self._tnr_hierarchy_level = level
                 return self._tnr_graph
-            self._tnr_on_kept_graph = False
-            self._tnr_on_second_level = False
+            self._tnr_hierarchy_level = 0
             self._tnr_graph = TNRGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1710,8 +1714,7 @@ class GraphAlgorithms:
         except Exception:
             self._tnr_settings = None
             self._tnr_graph = None
-            self._tnr_on_kept_graph = False
-            self._tnr_on_second_level = False
+            self._tnr_hierarchy_level = 0
             raise
         return self._tnr_graph
 
@@ -1785,8 +1788,7 @@ class GraphAlgorithms:
         if self._ch_settings != new_settings:
             self._ch_settings = new_settings
             self._ch_graph = None
-            self._ch_on_kept_graph = False
-            self._ch_on_second_level = False
+            self._ch_hierarchy_level = 0
         if lazy:
             return None
         if self._ch_graph is None:
@@ -1801,8 +1803,7 @@ class GraphAlgorithms:
         """
         self._ch_settings = None
         self._ch_graph = None
-        self._ch_on_kept_graph = False
-        self._ch_on_second_level = False
+        self._ch_hierarchy_level = 0
 
     def create_tnr_hierarchy(
         self,
@@ -1875,8 +1876,7 @@ class GraphAlgorithms:
         if self._tnr_settings != new_settings:
             self._tnr_settings = new_settings
             self._tnr_graph = None
-            self._tnr_on_kept_graph = False
-            self._tnr_on_second_level = False
+            self._tnr_hierarchy_level = 0
         if lazy:
             return None
         if self._tnr_graph is None:
@@ -1891,8 +1891,7 @@ class GraphAlgorithms:
         """
         self._tnr_settings = None
         self._tnr_graph = None
-        self._tnr_on_kept_graph = False
-        self._tnr_on_second_level = False
+        self._tnr_hierarchy_level = 0
 
     def tnr(
         self,
@@ -1933,7 +1932,7 @@ class GraphAlgorithms:
                 self._tnr_settings = TNRSettings()
             self._build_tnr_hierarchy()
         tnr_graph = self._tnr_graph
-        if self._tnr_on_kept_graph:
+        if self._tnr_hierarchy_level > 0:
             return self.run_with_reduced(
                 lambda _g, origin_id, destination_id, length_only=False: tnr_graph.search(
                     origin_id, destination_id, length_only=length_only
@@ -1941,7 +1940,7 @@ class GraphAlgorithms:
                 origin_id=origin_id,
                 destination_id=destination_id,
                 is_bidirectional=True,
-                uses_caller_graph=not self._tnr_on_second_level,
+                max_descent_levels=self._tnr_hierarchy_level - 1,
                 use_kept_graph=True,
                 length_only=length_only,
             )
@@ -1989,7 +1988,7 @@ class GraphAlgorithms:
                 self._ch_settings = CHSettings()
             self._build_ch_hierarchy()
         ch_graph = self._ch_graph
-        if self._ch_on_kept_graph:
+        if self._ch_hierarchy_level > 0:
             return self.run_with_reduced(
                 lambda _g, origin_id, destination_id, length_only=False: ch_graph.search(
                     origin_id, destination_id, length_only=length_only
@@ -1997,7 +1996,7 @@ class GraphAlgorithms:
                 origin_id=origin_id,
                 destination_id=destination_id,
                 is_bidirectional=True,
-                uses_caller_graph=not self._ch_on_second_level,
+                max_descent_levels=self._ch_hierarchy_level - 1,
                 use_kept_graph=True,
                 length_only=length_only,
             )
@@ -2240,10 +2239,8 @@ class Graph(
             self._finite_weights = None
         if "hierarchy" in selected or "reduction" in selected:
             self._ch_graph = self._tnr_graph = None
-            self._ch_on_kept_graph = False
-            self._ch_on_second_level = False
-            self._tnr_on_kept_graph = False
-            self._tnr_on_second_level = False
+            self._ch_hierarchy_level = 0
+            self._tnr_hierarchy_level = 0
         if "shortest_path_trees" in selected or "reduction" in selected:
             self._kept_cache: dict[int, dict] = {}
             super().reset_cache()

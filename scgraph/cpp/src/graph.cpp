@@ -68,19 +68,19 @@ void Graph::reset_cache() {
     GraphReducer::reset_cache();
     ch_graph_ = nullptr;
     tnr_graph_ = nullptr;
-    ch_core_mode_ = HierarchyCoreMode::Full;
-    tnr_core_mode_ = HierarchyCoreMode::Full;
+    ch_hierarchy_level_ = 0;
+    tnr_hierarchy_level_ = 0;
     kept_cache_.clear();
-    l2_kept_to_orig_ready_.store(false, std::memory_order_release);
-    l2_kept_to_orig_.clear();
+    kept_to_root_orig_ready_.store(false, std::memory_order_release);
+    kept_to_root_orig_.clear();
     finite_weights_cache_.reset();
 }
 
 void Graph::reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool reset_shortest_path_trees) {
     if (reset_reduction) {
         drop_reduction();
-        l2_kept_to_orig_ready_.store(false, std::memory_order_release);
-        l2_kept_to_orig_.clear();
+        kept_to_root_orig_ready_.store(false, std::memory_order_release);
+        kept_to_root_orig_.clear();
         finite_weights_cache_.reset();
         reset_hierarchy = true;
         reset_shortest_path_trees = true;
@@ -88,8 +88,8 @@ void Graph::reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool
     if (reset_hierarchy) {
         ch_graph_ = nullptr;
         tnr_graph_ = nullptr;
-        ch_core_mode_ = HierarchyCoreMode::Full;
-        tnr_core_mode_ = HierarchyCoreMode::Full;
+        ch_hierarchy_level_ = 0;
+        tnr_hierarchy_level_ = 0;
     }
     if (reset_shortest_path_trees) {
         kept_cache_.clear();
@@ -97,21 +97,22 @@ void Graph::reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool
     }
 }
 
-const std::vector<int32_t>& Graph::get_l2_kept_to_orig() const {
-    if (l2_kept_to_orig_ready_.load(std::memory_order_acquire)) {
-        return l2_kept_to_orig_;
+const std::vector<int32_t>& Graph::get_kept_to_root_orig(const int32_t* parent_to_orig) const {
+    if (parent_to_orig == nullptr) {
+        return kept_node_ids_;
+    }
+    if (kept_to_root_orig_ready_.load(std::memory_order_acquire)) {
+        return kept_to_root_orig_;
     }
     std::lock_guard<std::mutex> lock(kept_cache_mutex_);
-    if (!l2_kept_to_orig_ready_.load(std::memory_order_relaxed) && second_level_graph_ && second_level_graph_->reduction_) {
-        second_level_graph_->ensure_kept_graph();
-        const auto& l2_kept = second_level_graph_->get_kept_node_ids();
-        l2_kept_to_orig_.resize(l2_kept.size());
-        for (size_t i = 0; i < l2_kept.size(); ++i) {
-            l2_kept_to_orig_[i] = kept_node_ids_[l2_kept[i]];
+    if (!kept_to_root_orig_ready_.load(std::memory_order_relaxed)) {
+        kept_to_root_orig_.resize(kept_node_ids_.size());
+        for (size_t i = 0; i < kept_node_ids_.size(); ++i) {
+            kept_to_root_orig_[i] = parent_to_orig[kept_node_ids_[i]];
         }
-        l2_kept_to_orig_ready_.store(true, std::memory_order_release);
+        kept_to_root_orig_ready_.store(true, std::memory_order_release);
     }
-    return l2_kept_to_orig_;
+    return kept_to_root_orig_;
 }
 
 std::pair<double, double> Graph::get_largest_and_median_finite_weight(const CsrGraph& g) const {
@@ -175,7 +176,8 @@ GraphResult Graph::run_on_reduced_graph(
     fill_entries_into(origin_id, input_orig);
     fill_entries_into(destination_id, input_dest);
     return run_reduced_entries(
-        *this, input_orig, input_dest, options, nullptr, tl_reduced_scratch, tl_node_scans, std::forward<SearchFn>(search_fn));
+        *this, input_orig, input_dest, options, options.max_descent_levels, nullptr,
+        tl_reduced_scratch, tl_node_scans, std::forward<SearchFn>(search_fn));
 }
 
 // Tree algorithms
@@ -1419,41 +1421,54 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 
     ReducedQueryOptions opts;
     opts.length_only = length_only;
-    opts.allow_second_level = false;
+    opts.max_descent_levels = 0;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_cached);
 }
 
-std::pair<const Graph*, Graph::HierarchyCoreMode> Graph::select_hierarchy_owner() {
+std::tuple<const Graph*, int, const std::vector<int32_t>*> Graph::select_hierarchy_owner() {
     if (!reduction_) {
-        return {nullptr, HierarchyCoreMode::Full};
+        return {nullptr, 0, nullptr};
     }
     validate_non_negative_weights();
-    // Only build the hierarchy on level 2 when level 2 keeps enough nodes to form a
-    // routing skeleton; if level 2 collapses almost the entire level-1 core into one
-    // chain, level 1's kept graph is already tiny and avoids chain-wide Dijkstra.
-    constexpr size_t MIN_SECOND_LEVEL_KEPT_NODES = 32;
-    if (second_level_graph_ && second_level_graph_->reduction_) {
-        second_level_graph_->ensure_kept_graph();
-        if (second_level_graph_->get_kept_node_ids().size() >= MIN_SECOND_LEVEL_KEPT_NODES) {
-            return {second_level_graph_.get(), HierarchyCoreMode::Level2};
-        }
-    }
+    // Walk levels L1 -> L2 -> ... -> LN and select the deepest level that still keeps
+    // enough nodes to form a routing skeleton. If a higher level collapses almost the
+    // entire previous core into one chain, stay on the previous level.
+    constexpr size_t MIN_HIGHER_LEVEL_KEPT_NODES = 32;
     ensure_kept_graph();
-    if (!get_kept_node_ids().empty()) {
-        return {this, HierarchyCoreMode::Level1};
+    if (get_kept_node_ids().empty()) {
+        return {nullptr, 0, nullptr};
     }
-    return {nullptr, HierarchyCoreMode::Full};
+    const Graph* best_owner = this;
+    int best_level = 1;
+    const std::vector<int32_t>* best_to_orig = &get_kept_node_ids();
+
+    const Graph* cur = this;
+    int cur_level = 1;
+    const int32_t* cur_to_orig = get_kept_node_ids().data();
+    while (cur->get_second_level_graph() && cur->get_second_level_graph()->get_reduction()) {
+        const Graph* next = cur->get_second_level_graph().get();
+        next->ensure_kept_graph();
+        ++cur_level;
+        const auto& next_to_orig = next->get_kept_to_root_orig(cur_to_orig);
+        if (next->get_kept_node_ids().size() < MIN_HIGHER_LEVEL_KEPT_NODES) {
+            break;
+        }
+        best_owner = next;
+        best_level = cur_level;
+        best_to_orig = &next_to_orig;
+        cur = next;
+        cur_to_orig = next_to_orig.data();
+    }
+    return {best_owner, best_level, best_to_orig};
 }
 
 std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
     ensure_reduction();
     const CHSettings settings = *ch_settings_;
     try {
-        const auto [owner, mode] = select_hierarchy_owner();
-        ch_core_mode_ = mode;
+        const auto [owner, level, to_orig] = select_hierarchy_owner();
+        ch_hierarchy_level_ = level;
         if (owner != nullptr) {
-            const std::vector<int32_t>* to_orig =
-                (mode == HierarchyCoreMode::Level2) ? &get_l2_kept_to_orig() : nullptr;
             ch_graph_ = owner->create_kept_ch_graph(settings.heuristic_fn.call, settings.settled_limit, to_orig);
         } else {
             ch_graph_ = create_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
@@ -1469,11 +1484,9 @@ std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
     ensure_reduction();
     const TNRSettings settings = *tnr_settings_;
     try {
-        const auto [owner, mode] = select_hierarchy_owner();
-        tnr_core_mode_ = mode;
+        const auto [owner, level, to_orig] = select_hierarchy_owner();
+        tnr_hierarchy_level_ = level;
         if (owner != nullptr) {
-            const std::vector<int32_t>* to_orig =
-                (mode == HierarchyCoreMode::Level2) ? &get_l2_kept_to_orig() : nullptr;
             tnr_graph_ = owner->create_kept_tnr_graph(
                 settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit, to_orig);
         } else {
@@ -1511,7 +1524,7 @@ std::shared_ptr<CHGraph> Graph::create_contraction_hierarchy(HeuristicCallback h
     if (!ch_settings_ || !ch_settings_->matches(new_settings)) {
         ch_settings_ = std::move(new_settings);
         ch_graph_ = nullptr;
-        ch_core_mode_ = HierarchyCoreMode::Full;
+        ch_hierarchy_level_ = 0;
     }
     if (lazy) {
         return nullptr;
@@ -1526,7 +1539,7 @@ void Graph::remove_contraction_hierarchy() {
     auto old_settings = std::move(ch_settings_);
     ch_settings_.reset();
     ch_graph_ = nullptr;
-    ch_core_mode_ = HierarchyCoreMode::Full;
+    ch_hierarchy_level_ = 0;
 }
 
 GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
@@ -1538,10 +1551,10 @@ GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const N
         }
         build_ch_hierarchy();
     }
-    if (ch_core_mode_ != HierarchyCoreMode::Full) {
+    if (ch_hierarchy_level_ > 0) {
         ReducedQueryOptions opts;
         opts.length_only = length_only;
-        opts.allow_second_level = (ch_core_mode_ == HierarchyCoreMode::Level2);
+        opts.max_descent_levels = ch_hierarchy_level_ - 1;
         auto run_ch = [ch = ch_graph_.get(), length_only](
             const Graph&, const CsrGraph&, const int32_t*, bool,
             const std::vector<std::pair<int, double>>& orig,
@@ -1581,7 +1594,7 @@ std::shared_ptr<TNRGraph> Graph::create_tnr_hierarchy(int num_transit_nodes,
     if (!tnr_settings_ || !tnr_settings_->matches(new_settings)) {
         tnr_settings_ = std::move(new_settings);
         tnr_graph_ = nullptr;
-        tnr_core_mode_ = HierarchyCoreMode::Full;
+        tnr_hierarchy_level_ = 0;
     }
     if (lazy) {
         return nullptr;
@@ -1596,14 +1609,14 @@ void Graph::remove_tnr_hierarchy() {
     auto old_settings = std::move(tnr_settings_);
     tnr_settings_.reset();
     tnr_graph_ = nullptr;
-    tnr_core_mode_ = HierarchyCoreMode::Full;
+    tnr_hierarchy_level_ = 0;
 }
 
 void Graph::set_tnr_graph(std::shared_ptr<TNRGraph> tnr_graph) {
     auto old_settings = std::move(tnr_settings_);
     tnr_settings_.reset();
     tnr_graph_ = tnr_graph;
-    tnr_core_mode_ = HierarchyCoreMode::Full;
+    tnr_hierarchy_level_ = 0;
 }
 
 GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
@@ -1615,10 +1628,10 @@ GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& dest
         }
         build_tnr_hierarchy();
     }
-    if (tnr_core_mode_ != HierarchyCoreMode::Full) {
+    if (tnr_hierarchy_level_ > 0) {
         ReducedQueryOptions opts;
         opts.length_only = length_only;
-        opts.allow_second_level = (tnr_core_mode_ == HierarchyCoreMode::Level2);
+        opts.max_descent_levels = tnr_hierarchy_level_ - 1;
         auto run_tnr = [tnr = tnr_graph_.get(), length_only](
             const Graph&, const CsrGraph&, const int32_t*, bool,
             const std::vector<std::pair<int, double>>& orig,

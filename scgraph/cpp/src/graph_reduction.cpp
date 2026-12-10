@@ -994,12 +994,12 @@ void build_reduction_with_routes_to_the_boundary(const GraphEdgeArrays& edges,
 // std::invalid_argument for SEARCHED with one metric and a negative weight.
 bool should_omit_routes_to_the_boundary(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
                                         std::span<const int32_t> node_chain_ids, int32_t chain_count,
-                                        RoutesToTheBoundary routes_to_the_boundary, bool is_first_of_two_levels) {
+                                        RoutesToTheBoundary routes_to_the_boundary, bool is_higher_level) {
     if (routes_to_the_boundary == RoutesToTheBoundary::STORED) {
         return false;
     }
     if (routes_to_the_boundary == RoutesToTheBoundary::AUTO) {
-        if ((is_first_of_two_levels && edges.weights_of_metrics.size() == 1) || chain_count == 0) {
+        if (is_higher_level || chain_count == 0) {
             return false;
         }
         // The rule of AUTO (should_store_routes_to_the_boundary in graph_reduction.hpp) reads two
@@ -1126,7 +1126,7 @@ void remove_beaten_edges_from_reduction(std::span<const uint8_t> node_is_reduced
 std::shared_ptr<GraphReduction> build_reduction(const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges,
                                                 std::span<const uint8_t> node_is_reduced,
                                                 const std::function<void()>& free_inverse_edges,
-                                                RoutesToTheBoundary routes_to_the_boundary, bool is_first_of_two_levels,
+                                                RoutesToTheBoundary routes_to_the_boundary, bool is_higher_level,
                                                 std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges,
                                                 const std::function<void()>& add_inverse_weights) {
     auto arrays = std::make_shared<OwnedArrays>();
@@ -1140,7 +1140,7 @@ std::shared_ptr<GraphReduction> build_reduction(const GraphEdgeArrays& edges, co
     reduction->node_chain_ids = arrays->node_chain_ids;
 
     if (should_omit_routes_to_the_boundary(edges, inverse_edges, arrays->node_chain_ids, chain_count,
-                                           routes_to_the_boundary, is_first_of_two_levels)) {
+                                           routes_to_the_boundary, is_higher_level)) {
         build_reduction_without_routes_to_the_boundary(edges, inverse_edges, chain_count,
                                                        free_inverse_edges, *arrays, *reduction);
     } else {
@@ -1183,16 +1183,16 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
                                                       std::span<const uint8_t> node_is_reduced,
                                                       const std::function<void()>& free_inverse_edges,
                                                       RoutesToTheBoundary routes_to_the_boundary,
-                                                      bool is_first_of_two_levels,
+                                                      bool is_higher_level,
                                                       std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges) {
     return build_reduction(edges, inverse_edges, node_is_reduced, free_inverse_edges, routes_to_the_boundary,
-                           is_first_of_two_levels, max_edge_count_of_node_to_remove_beaten_edges, nullptr);
+                           is_higher_level, max_edge_count_of_node_to_remove_beaten_edges, nullptr);
 }
 
 std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edges,
                                                       std::span<const uint8_t> node_is_reduced,
                                                       RoutesToTheBoundary routes_to_the_boundary,
-                                                      bool is_first_of_two_levels,
+                                                      bool is_higher_level,
                                                       std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges) {
     if (edges.weights_of_metrics.size() > 1) {
         for (const std::span<const double>& weights : edges.weights_of_metrics) {
@@ -1219,6 +1219,6 @@ std::shared_ptr<GraphReduction> build_graph_reduction(const GraphEdgeArrays& edg
         add_inverse_weights();
     }
     return build_reduction(edges, inverse_edge_arrays, node_is_reduced, [&inverse_edges] { inverse_edges.reset(); },
-                           routes_to_the_boundary, is_first_of_two_levels, max_edge_count_of_node_to_remove_beaten_edges,
+                           routes_to_the_boundary, is_higher_level, max_edge_count_of_node_to_remove_beaten_edges,
                            has_one_metric ? nullptr : add_inverse_weights);
 }

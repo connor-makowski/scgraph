@@ -202,7 +202,10 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
-        lambda geograph: geograph.create_reduction(level_count=3),
+        lambda geograph: geograph.create_reduction(level_count=0),
+        lambda geograph: geograph.create_reduction(
+            level_count=2, max_node_count_of_chain=[256, 32, 16]
+        ),
         lambda geograph: geograph.create_reduction(
             routes_to_the_boundary="sometimes"
         ),
@@ -443,11 +446,15 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
         ({_LIMIT: "all"}, "must be an int, None or 'auto', not 'all'"),
         (
             {"max_node_count_of_chain": True},
-            "max_node_count_of_chain must be an int or None, not True",
+            "max_node_count_of_chain must be an int, None or 'auto', not True",
         ),
         (
             {"max_node_count_of_chain": 1.5},
-            "max_node_count_of_chain must be an int or None, not 1.5",
+            "max_node_count_of_chain must be an int, None or 'auto', not 1.5",
+        ),
+        (
+            {"max_node_count_of_chain": "big"},
+            "max_node_count_of_chain must be an int, None or 'auto', not 'big'",
         ),
     ],
 )
@@ -492,8 +499,27 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
     "settings, message",
     [
         ({"reduction_rule": "contraction"}, "not 'contraction'"),
-        ({"level_count": 0}, "level_count must be 1 or 2, not 0"),
-        ({"level_count": 3}, "level_count must be 1 or 2, not 3"),
+        ({"level_count": 0}, "level_count must be -1 or 1 or more, not 0"),
+        ({"level_count": -2}, "level_count must be -1 or 1 or more, not -2"),
+        (
+            {"level_count": -1, "max_node_count_of_chain": None},
+            "max_node_count_of_chain must be an int with level_count=-1",
+        ),
+        (
+            {"level_count": -1, "max_node_count_of_chain": [64, 64]},
+            "max_node_count_of_chain cannot be a list or tuple with level_count=-1",
+        ),
+        (
+            {
+                "level_count": -1,
+                "routes_to_the_boundary": ["searched", "stored"],
+            },
+            "routes_to_the_boundary cannot be a list or tuple with level_count=-1",
+        ),
+        (
+            {"level_count": -1, _LIMIT: [0, 256]},
+            f"{_LIMIT} cannot be a list or tuple with level_count=-1",
+        ),
         (
             {"max_node_count_of_chain": 0},
             "max_node_count_of_chain must be 1 or more, not 0",
@@ -501,6 +527,18 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
         (
             {"level_count": 2, "max_node_count_of_chain": None},
             "max_node_count_of_chain must be an int with level_count=2",
+        ),
+        (
+            {"level_count": 3, "max_node_count_of_chain": [256, 32]},
+            "max_node_count_of_chain has 2 values, and level_count is 3",
+        ),
+        (
+            {"level_count": 3, "max_node_count_of_chain": [None, 32, None]},
+            "max_node_count_of_chain must be an int for the third level, not None",
+        ),
+        (
+            {"level_count": 3, "max_node_count_of_chain": [256, 0, 16]},
+            "max_node_count_of_chain must be 1 or more for the second level, not 0",
         ),
         (
             {"routes_to_the_boundary": "sometimes"},

@@ -11,7 +11,7 @@ the order of the kept nodes, which is the order of a row. `graph_reduction.hpp`
 defines a label. Each label has one entry in the priority queue of its search, and
 this entry holds the weights of the label. And it always builds the routes to the
 boundary of every reduced node, because the pure-Python searches read them. It takes
-the arguments `routes_to_the_boundary` and `is_first_of_two_levels` of the C++
+the arguments `routes_to_the_boundary` and `is_higher_level` of the C++
 kernel, and does not read them.
 """
 
@@ -216,7 +216,7 @@ def build_graph_reduction(
     weights_of_metrics: list[array | memoryview],
     node_is_reduced: bytes | bytearray | memoryview,
     routes_to_the_boundary: str = RoutesToTheBoundary.STORED,
-    is_first_of_two_levels: bool = False,
+    is_higher_level: bool = False,
 ) -> GraphReduction:
     """
     Build the reduction of a graph, for one metric or more.
@@ -234,8 +234,8 @@ def build_graph_reduction(
             a reduction rule marked, and 0 for a kept node.
         routes_to_the_boundary: The setting of the level. This kernel stores
             the routes to the boundary with every value.
-        is_first_of_two_levels: True for the first level of a reduction with
-            two levels. This kernel does not read it.
+        is_higher_level: True for level 2 and above of a multi-level
+            reduction. This kernel does not read it.
 
     Returns:
         The reduction. `scgraph/cpp/src/graph_reduction.hpp` explains it.
