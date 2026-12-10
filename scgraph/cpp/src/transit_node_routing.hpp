@@ -41,15 +41,15 @@ private:
     std::vector<int> bwd_access_offsets_;
     std::vector<std::pair<int, double>> bwd_access_entries_;
 
-    // 128-bit search-space locality bitmasks + sorted exact search-space cones
-    // (Arz-Luxen-Sanders exact locality filter: bitmask rejects fast, sorted merge
-    // eliminates all hash false positives).
+    // 128-bit search-space locality bitmasks + distance-bearing search-space cones
+    // (Arz-Luxen-Sanders exact locality filter: bitmask rejects fast, distance-sorted
+    // cones eliminate false positives and resolve distance-only local queries directly).
     std::vector<SpaceMask> fwd_space_mask_;
     std::vector<SpaceMask> bwd_space_mask_;
     std::vector<int> fwd_cone_offsets_;
-    std::vector<int> fwd_cone_nodes_;
+    std::vector<std::pair<int, double>> fwd_cone_entries_;
     std::vector<int> bwd_cone_offsets_;
-    std::vector<int> bwd_cone_nodes_;
+    std::vector<std::pair<int, double>> bwd_cone_entries_;
 
     // Precomputed CH transit-subgraph paths for O(hops) global path reconstruction.
     // up_fwd_parent_[i * num_transit + m] = local parent of transit m in upward CH from transit i
@@ -82,6 +82,8 @@ private:
     mutable std::vector<AccessBest> query_b_best_;
     mutable std::vector<int> query_f_active_;
     mutable std::vector<int> query_b_active_;
+    mutable std::vector<std::pair<double, int>> query_f_sorted_;
+    mutable std::vector<std::pair<double, int>> query_b_sorted_;
     mutable uint32_t access_stamp_ = 0;
     uint32_t next_access_stamp() const;
     mutable std::vector<double> query_orig_dist_;
@@ -136,7 +138,7 @@ private:
 public:
     // Constructor for preprocessing from unordered_map adjacency lists
     TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
-             int settled_limit = 50,
+             int settled_limit = 500,
              int num_transit_nodes = 100,
              std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
              const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
@@ -159,7 +161,7 @@ public:
              const std::unordered_map<std::pair<int, int>, double, pair_hash>& distance_table,
              const std::vector<std::unordered_map<int, double>>& forward_access_nodes,
              const std::vector<std::unordered_map<int, double>>& backward_access_nodes,
-             int settled_limit = 50);
+             int settled_limit = 500);
 
     // Search
     GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;

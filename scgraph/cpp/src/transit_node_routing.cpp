@@ -10,7 +10,7 @@ namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr int kAccessBlockSize = 16;
-constexpr size_t kMaxStoredConeSize = 128;
+constexpr size_t kMaxStoredConeSize = 256;
 
 void check_num_transit_nodes(int num_transit_nodes) {
     if (num_transit_nodes < 0) {
@@ -29,25 +29,6 @@ inline void set_mask_bit(uint64_t& lo, uint64_t& hi, int node_id) {
     } else {
         hi |= (1ULL << (bit - 64U));
     }
-}
-
-inline bool sorted_ranges_intersect(const int* a, int a_len, const int* b, int b_len) {
-    if ((a_len > 0 && a[0] == -1) || (b_len > 0 && b[0] == -1)) {
-        return true;
-    }
-    int i = 0;
-    int j = 0;
-    while (i < a_len && j < b_len) {
-        if (a[i] == b[j]) {
-            return true;
-        }
-        if (a[i] < b[j]) {
-            ++i;
-        } else {
-            ++j;
-        }
-    }
-    return false;
 }
 
 struct HeapEntry {
@@ -316,8 +297,8 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
     if (nodes_count == 0) {
         fwd_cone_offsets_.assign(1, 0);
         bwd_cone_offsets_.assign(1, 0);
-        fwd_cone_nodes_.clear();
-        bwd_cone_nodes_.clear();
+        fwd_cone_entries_.clear();
+        bwd_cone_entries_.clear();
         if (compute_access_nodes) {
             fwd_access_offsets_.assign(1, 0);
             bwd_access_offsets_.assign(1, 0);
@@ -329,8 +310,8 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
 
     std::vector<std::vector<std::pair<int, double>>> fwd_lists;
     std::vector<std::vector<std::pair<int, double>>> bwd_lists;
-    std::vector<std::vector<int>> fwd_cones(nodes_count);
-    std::vector<std::vector<int>> bwd_cones(nodes_count);
+    std::vector<std::vector<std::pair<int, double>>> fwd_cones(nodes_count);
+    std::vector<std::vector<std::pair<int, double>>> bwd_cones(nodes_count);
     if (compute_access_nodes) {
         fwd_lists.resize(nodes_count);
         bwd_lists.resize(nodes_count);
@@ -368,7 +349,7 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
         }
 
         auto run_cone = [&](int ext_start, bool forward, SpaceMask& mask,
-                            std::vector<int>& out_cone,
+                            std::vector<std::pair<int, double>>& out_cone,
                             std::vector<std::pair<int, double>>* out_list) {
             const int start_int = node_to_int_[ext_start];
             const int start_tn = tn_int_idx[start_int];
@@ -427,7 +408,7 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
                 set_mask_bit(lo, hi, u);
                 if (!cone_overflow) {
                     if (out_cone.size() < kMaxStoredConeSize) {
-                        out_cone.push_back(u);
+                        out_cone.emplace_back(u, d);
                     } else {
                         cone_overflow = true;
                     }
@@ -450,9 +431,7 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
                 }
             }
             if (cone_overflow) {
-                out_cone.assign(1, -1);
-            } else {
-                std::sort(out_cone.begin(), out_cone.end());
+                out_cone.assign(1, {-1, 0.0});
             }
             mask = {lo, hi};
 
@@ -487,8 +466,8 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
         offsets[n] = static_cast<int>(flat.size());
     };
 
-    pack_csr(fwd_cones, fwd_cone_offsets_, fwd_cone_nodes_);
-    pack_csr(bwd_cones, bwd_cone_offsets_, bwd_cone_nodes_);
+    pack_csr(fwd_cones, fwd_cone_offsets_, fwd_cone_entries_);
+    pack_csr(bwd_cones, bwd_cone_offsets_, bwd_cone_entries_);
     if (compute_access_nodes) {
         pack_csr(fwd_lists, fwd_access_offsets_, fwd_access_entries_);
         pack_csr(bwd_lists, bwd_access_offsets_, bwd_access_entries_);
@@ -1046,22 +1025,62 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
             }
         }
 
-        // Exact Arz-Luxen-Sanders search-space locality filter:
-        // fast 128-bit mask check followed by exact sorted-cone intersection.
-        bool local_overlap =
-            ((fwd_space_mask_[s].lo & bwd_space_mask_[t].lo) |
-             (fwd_space_mask_[s].hi & bwd_space_mask_[t].hi)) != 0;
-        if (local_overlap) {
+        // Exact Arz-Luxen-Sanders search-space locality filter with distance-bearing cones:
+        // fast 128-bit mask check followed by exact cone-distance intersection. When neither
+        // cone overflowed, distance-only local queries resolve directly without local CH.
+        bool need_local_search = false;
+        if (((fwd_space_mask_[s].lo & bwd_space_mask_[t].lo) |
+             (fwd_space_mask_[s].hi & bwd_space_mask_[t].hi)) != 0) {
             const int fc_start = fwd_cone_offsets_[s];
-            const int fc_len = fwd_cone_offsets_[s + 1] - fc_start;
+            const int fc_end = fwd_cone_offsets_[s + 1];
             const int bc_start = bwd_cone_offsets_[t];
-            const int bc_len = bwd_cone_offsets_[t + 1] - bc_start;
-            local_overlap = sorted_ranges_intersect(
-                fwd_cone_nodes_.data() + fc_start, fc_len,
-                bwd_cone_nodes_.data() + bc_start, bc_len);
+            const int bc_end = bwd_cone_offsets_[t + 1];
+            const auto* fc_entries = fwd_cone_entries_.data();
+            const auto* bc_entries = bwd_cone_entries_.data();
+            if ((fc_start < fc_end && fc_entries[fc_start].first == -1) ||
+                (bc_start < bc_end && bc_entries[bc_start].first == -1)) {
+                need_local_search = true;
+            } else if (fc_start < fc_end && bc_start < bc_end) {
+                const uint32_t nstamp = next_node_query_stamp();
+                double* cone_min_fwd = query_cone_min_fwd_.data();
+                uint32_t* cone_stamp = query_cone_stamp_.data();
+                bool any_stamped = false;
+                for (int i = fc_start; i < fc_end; ++i) {
+                    const double df = fc_entries[i].second;
+                    if (df >= best_dist) {
+                        break;
+                    }
+                    const int x = fc_entries[i].first;
+                    cone_stamp[x] = nstamp;
+                    cone_min_fwd[x] = df;
+                    any_stamped = true;
+                }
+                if (any_stamped) {
+                    for (int i = bc_start; i < bc_end; ++i) {
+                        const double db = bc_entries[i].second;
+                        if (db >= best_dist) {
+                            break;
+                        }
+                        const int x = bc_entries[i].first;
+                        if (cone_stamp[x] == nstamp) {
+                            const double cand = cone_min_fwd[x] + db;
+                            if (cand < best_dist) {
+                                if (length_only) {
+                                    best_dist = cand;
+                                    best_tf = -1;
+                                    best_tb = -1;
+                                } else {
+                                    need_local_search = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        if (local_overlap) {
+        if (need_local_search) {
             const std::vector<std::pair<int, double>> orig_vec = {{s, 0.0}};
             const std::vector<std::pair<int, double>> dest_vec = {{t, 0.0}};
             auto local_res = local_search(orig_vec, dest_vec, best_dist, length_only);
@@ -1133,18 +1152,6 @@ double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& 
             orig_stamp[s] = nstamp;
             orig_dist[s] = d_s;
         }
-        f_mask.lo |= fwd_space_mask_[s].lo;
-        f_mask.hi |= fwd_space_mask_[s].hi;
-        for (int fi = fwd_access_offsets_[s], end = fwd_access_offsets_[s + 1]; fi < end; ++fi) {
-            const auto [loc, df] = fwd_access_entries_[fi];
-            const double tot = d_s + df;
-            if (f_best[loc].stamp != acc_stamp) {
-                f_active.push_back(loc);
-                f_best[loc] = {tot, s, df, acc_stamp};
-            } else if (tot < f_best[loc].total) {
-                f_best[loc] = {tot, s, df, acc_stamp};
-            }
-        }
     }
 
     for (const auto& [t, d_t] : dest_entries) {
@@ -1161,56 +1168,125 @@ double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& 
                 direct_node = t;
             }
         }
-        b_mask.lo |= bwd_space_mask_[t].lo;
-        b_mask.hi |= bwd_space_mask_[t].hi;
-        for (int bi = bwd_access_offsets_[t], end = bwd_access_offsets_[t + 1]; bi < end; ++bi) {
-            const auto [loc, db] = bwd_access_entries_[bi];
-            const double tot = d_t + db;
-            if (tot < min_b_tot) {
-                min_b_tot = tot;
+    }
+
+    if (std::isfinite(min_orig_d) && std::isfinite(min_dest_d) && min_orig_d + min_dest_d < best_dist) {
+        for (const auto& [s, d_s] : origin_entries) {
+            if (!std::isfinite(d_s) || d_s + min_dest_d >= best_dist) {
+                continue;
             }
-            if (b_best[loc].stamp != acc_stamp) {
-                b_active.push_back(loc);
-                b_best[loc] = {tot, t, db, acc_stamp};
-            } else if (tot < b_best[loc].total) {
-                b_best[loc] = {tot, t, db, acc_stamp};
+            f_mask.lo |= fwd_space_mask_[s].lo;
+            f_mask.hi |= fwd_space_mask_[s].hi;
+            for (int fi = fwd_access_offsets_[s], end = fwd_access_offsets_[s + 1]; fi < end; ++fi) {
+                const auto [loc, df] = fwd_access_entries_[fi];
+                const double tot = d_s + df;
+                if (tot + min_dest_d >= best_dist) {
+                    continue;
+                }
+                if (f_best[loc].stamp != acc_stamp) {
+                    f_active.push_back(loc);
+                    f_best[loc] = {tot, s, df, acc_stamp};
+                } else if (tot < f_best[loc].total) {
+                    f_best[loc] = {tot, s, df, acc_stamp};
+                }
+            }
+        }
+
+        for (const auto& [t, d_t] : dest_entries) {
+            if (!std::isfinite(d_t) || min_orig_d + d_t >= best_dist) {
+                continue;
+            }
+            b_mask.lo |= bwd_space_mask_[t].lo;
+            b_mask.hi |= bwd_space_mask_[t].hi;
+            for (int bi = bwd_access_offsets_[t], end = bwd_access_offsets_[t + 1]; bi < end; ++bi) {
+                const auto [loc, db] = bwd_access_entries_[bi];
+                const double tot = d_t + db;
+                if (min_orig_d + tot >= best_dist) {
+                    continue;
+                }
+                if (tot < min_b_tot) {
+                    min_b_tot = tot;
+                }
+                if (b_best[loc].stamp != acc_stamp) {
+                    b_active.push_back(loc);
+                    b_best[loc] = {tot, t, db, acc_stamp};
+                } else if (tot < b_best[loc].total) {
+                    b_best[loc] = {tot, t, db, acc_stamp};
+                }
             }
         }
     }
 
     int best_tf = -1;
     int best_tb = -1;
-    const double* dt = distance_table_flat.data();
-    for (const int tf_loc : f_active) {
-        const double df_tot = f_best[tf_loc].total;
-        if (df_tot + min_b_tot >= best_dist) {
-            continue;
+    if (!f_active.empty() && !b_active.empty()) {
+        auto& f_sorted = query_f_sorted_;
+        auto& b_sorted = query_b_sorted_;
+        f_sorted.clear();
+        b_sorted.clear();
+        for (const int tf_loc : f_active) {
+            const double tot = f_best[tf_loc].total;
+            if (tot + min_b_tot < best_dist) {
+                f_sorted.emplace_back(tot, tf_loc);
+            }
         }
-        const double* dt_row = dt + static_cast<size_t>(tf_loc) * num_transit;
+        double min_f_tot = kInf;
+        for (const auto& [tot, _] : f_sorted) {
+            if (tot < min_f_tot) {
+                min_f_tot = tot;
+            }
+        }
         for (const int tb_loc : b_active) {
-            const double tot = df_tot + dt_row[tb_loc] + b_best[tb_loc].total;
-            if (tot < best_dist) {
-                best_dist = tot;
-                best_tf = tf_loc;
-                best_tb = tb_loc;
-                direct_node = -1;
+            const double tot = b_best[tb_loc].total;
+            if (min_f_tot + tot < best_dist) {
+                b_sorted.emplace_back(tot, tb_loc);
+            }
+        }
+        if (!f_sorted.empty() && !b_sorted.empty()) {
+            auto by_tot = [](const std::pair<double, int>& a, const std::pair<double, int>& b) {
+                return a.first < b.first;
+            };
+            std::sort(f_sorted.begin(), f_sorted.end(), by_tot);
+            std::sort(b_sorted.begin(), b_sorted.end(), by_tot);
+            const double b0 = b_sorted.front().first;
+            const double* dt = distance_table_flat.data();
+            const size_t nt = static_cast<size_t>(num_transit);
+            for (const auto& [df_tot, tf_loc] : f_sorted) {
+                if (df_tot + b0 >= best_dist) {
+                    break;
+                }
+                const double* dt_row = dt + static_cast<size_t>(tf_loc) * nt;
+                for (const auto& [db_tot, tb_loc] : b_sorted) {
+                    const double base = df_tot + db_tot;
+                    if (base >= best_dist) {
+                        break;
+                    }
+                    const double tot = base + dt_row[tb_loc];
+                    if (tot < best_dist) {
+                        best_dist = tot;
+                        best_tf = tf_loc;
+                        best_tb = tb_loc;
+                        direct_node = -1;
+                    }
+                }
             }
         }
     }
 
-    // Exact multi-terminal locality filter in O((|orig| + |dest|) * cone_len):
-    // stamp each reachable forward cone node with the minimum origin distance d_s,
-    // then scan backward cones to test whether any pair (s, t) with d_s + d_t < best_dist
-    // shares a search-space node.
-    bool local_overlap = false;
+    // Exact multi-terminal locality filter with distance-bearing cones:
+    // stamp each reachable forward cone node with min(d_s + d_f(s, x)), breaking early
+    // once d_s + d_f + min_dest_d >= best_dist, then scan backward cones to test whether
+    // any local path beats best_dist. When no active cone overflowed, distance-only queries
+    // resolve directly without calling local_search_meeting.
+    bool need_local_search = false;
     if (std::isfinite(min_orig_d) && std::isfinite(min_dest_d) && min_orig_d + min_dest_d < best_dist &&
         ((f_mask.lo & b_mask.lo) | (f_mask.hi & b_mask.hi)) != 0) {
         double* cone_min_fwd = query_cone_min_fwd_.data();
         uint32_t* cone_stamp = query_cone_stamp_.data();
         const int* fc_off = fwd_cone_offsets_.data();
-        const int* fc_nodes = fwd_cone_nodes_.data();
+        const auto* fc_entries = fwd_cone_entries_.data();
         const int* bc_off = bwd_cone_offsets_.data();
-        const int* bc_nodes = bwd_cone_nodes_.data();
+        const auto* bc_entries = bwd_cone_entries_.data();
 
         bool any_stamped = false;
         for (const auto& [s, d_s] : origin_entries) {
@@ -1223,21 +1299,25 @@ double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& 
             }
             const int fc_start = fc_off[s];
             const int fc_end = fc_off[s + 1];
-            if (fc_start < fc_end && fc_nodes[fc_start] == -1) {
-                local_overlap = true;
+            if (fc_start < fc_end && fc_entries[fc_start].first == -1) {
+                need_local_search = true;
                 break;
             }
             for (int i = fc_start; i < fc_end; ++i) {
-                const int x = fc_nodes[i];
-                if (cone_stamp[x] != nstamp || d_s < cone_min_fwd[x]) {
+                const double tot_f = d_s + fc_entries[i].second;
+                if (tot_f + min_dest_d >= best_dist) {
+                    break;
+                }
+                const int x = fc_entries[i].first;
+                if (cone_stamp[x] != nstamp || tot_f < cone_min_fwd[x]) {
                     cone_stamp[x] = nstamp;
-                    cone_min_fwd[x] = d_s;
+                    cone_min_fwd[x] = tot_f;
                     any_stamped = true;
                 }
             }
         }
 
-        if (!local_overlap && any_stamped) {
+        if (!need_local_search && any_stamped) {
             for (const auto& [t, d_t] : dest_entries) {
                 if (!std::isfinite(d_t) || min_orig_d + d_t >= best_dist) {
                     continue;
@@ -1248,25 +1328,39 @@ double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& 
                 }
                 const int bc_start = bc_off[t];
                 const int bc_end = bc_off[t + 1];
-                if (bc_start < bc_end && bc_nodes[bc_start] == -1) {
-                    local_overlap = true;
+                if (bc_start < bc_end && bc_entries[bc_start].first == -1) {
+                    need_local_search = true;
                     break;
                 }
                 for (int i = bc_start; i < bc_end; ++i) {
-                    const int x = bc_nodes[i];
-                    if (cone_stamp[x] == nstamp && cone_min_fwd[x] + d_t < best_dist) {
-                        local_overlap = true;
+                    const double tot_b = d_t + bc_entries[i].second;
+                    if (min_orig_d + tot_b >= best_dist) {
                         break;
                     }
+                    const int x = bc_entries[i].first;
+                    if (cone_stamp[x] == nstamp) {
+                        const double cand = cone_min_fwd[x] + tot_b;
+                        if (cand < best_dist) {
+                            if (length_only) {
+                                best_dist = cand;
+                                best_tf = -1;
+                                best_tb = -1;
+                                direct_node = -1;
+                            } else {
+                                need_local_search = true;
+                                break;
+                            }
+                        }
+                    }
                 }
-                if (local_overlap) {
+                if (need_local_search) {
                     break;
                 }
             }
         }
     }
 
-    if (local_overlap) {
+    if (need_local_search) {
         const auto [local_dist, meeting_int] = local_search_meeting(origin_entries, dest_entries, best_dist, length_only);
         if (meeting_int != -1) {
             if (!length_only) {

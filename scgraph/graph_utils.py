@@ -150,7 +150,7 @@ class CHSettings:
     """Saved arguments of `create_contraction_hierarchy`, kept across edits and `reset_cache()`."""
 
     heuristic_fn: Callable | None = None
-    settled_limit: int = 50
+    settled_limit: int = 500
 
 
 @dataclass(frozen=True)
@@ -158,7 +158,7 @@ class TNRSettings:
     """Saved arguments of `create_tnr_hierarchy`, kept across edits and `reset_cache()`."""
 
     num_transit_nodes: int = 100
-    settled_limit: int = 50
+    settled_limit: int = 500
     heuristic_fn: Callable | None = None
 
 
@@ -183,7 +183,7 @@ def _read_hierarchy_count(value: object, name: str) -> int:
 
 
 def check_hierarchy_options(
-    settled_limit: object = 50,
+    settled_limit: object = 500,
     heuristic_fn: object = None,
     lazy: object = False,
     num_transit_nodes: object = _UNSET,
