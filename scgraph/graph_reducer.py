@@ -250,6 +250,7 @@ from scgraph.helpers.reduction_rules import (
     MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL,
     SECOND_LEVEL_TESTS,
     REDUCTION_RULES,
+    should_add_auto_level,
     should_add_second_level,
 )
 
@@ -757,6 +758,13 @@ class GraphReducer:
                 slot = 1 if auto_levels else level_idx
                 chain_limit = chain_limits[slot]
                 assert chain_limit is not None
+                if auto_levels and (
+                    current._reduction is None
+                    or not should_add_auto_level(
+                        current._reduction.kept_node_count, chain_limit
+                    )
+                ):
+                    break
                 current._add_second_level(
                     settings.iterations,
                     chain_limit,

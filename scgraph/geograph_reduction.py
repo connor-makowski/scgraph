@@ -130,6 +130,7 @@ from scgraph.helpers.graph_reduction import RoutesToTheBoundary
 from scgraph.helpers.reduction_rules import (
     MAX_AUTO_LEVEL_COUNT,
     MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL,
+    should_add_auto_level,
 )
 from scgraph.metrics import Metric
 from scgraph.step_logs import log_step
@@ -523,6 +524,13 @@ class GeoGraphReduction:
             slot = 1 if auto_levels else level_id
             chain_limit = settings.max_node_count_of_chain_of_each_level[slot]
             assert chain_limit is not None
+            if auto_levels and (
+                current._reduction is None
+                or not should_add_auto_level(
+                    current._reduction.kept_node_count, chain_limit
+                )
+            ):
+                break
             current._add_second_level(
                 settings.iterations,
                 chain_limit,

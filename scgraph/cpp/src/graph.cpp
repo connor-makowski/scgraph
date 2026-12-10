@@ -171,6 +171,14 @@ GraphResult Graph::run_on_reduced_graph(
     SearchFn&& search_fn
 ) {
     ensure_reduction();
+    if (tl_reduced_scratch.depth == 0) {
+        fill_entries_into(origin_id, tl_reduced_scratch.root_orig);
+        fill_entries_into(destination_id, tl_reduced_scratch.root_dest);
+        return run_reduced_entries(
+            *this, tl_reduced_scratch.root_orig, tl_reduced_scratch.root_dest,
+            options, options.max_descent_levels, nullptr,
+            tl_reduced_scratch, tl_node_scans, std::forward<SearchFn>(search_fn));
+    }
     std::vector<std::pair<int, double>> input_orig;
     std::vector<std::pair<int, double>> input_dest;
     fill_entries_into(origin_id, input_orig);

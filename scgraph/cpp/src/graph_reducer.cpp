@@ -455,9 +455,14 @@ void GraphReducer::build_configured_reduction() {
         Graph* current = static_cast<Graph*>(this);
         for (int level_idx = 1; level_idx < max_levels; ++level_idx) {
             const int slot = auto_levels ? 1 : level_idx;
+            const int32_t chain_limit = *settings.max_node_count_of_chain_of_each_level[slot];
+            if (auto_levels && (!current->get_reduction() ||
+                                !should_add_auto_level(current->get_reduction()->kept_node_count, chain_limit))) {
+                break;
+            }
             current->add_second_level(
                 settings.iterations,
-                *settings.max_node_count_of_chain_of_each_level[slot],
+                chain_limit,
                 settings.routes_to_the_boundary_of_each_level[slot],
                 settings.max_edge_count_of_node_to_remove_beaten_edges_of_each_level[slot],
                 min_pct);
