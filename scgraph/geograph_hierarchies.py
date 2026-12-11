@@ -32,7 +32,7 @@ class GeoGraphHierarchies:
         *,
         metric: str | None = None,
         heuristic_fn: Callable[["CHGraph", int], int | float] | None = None,
-        settled_limit: int = 50,
+        settled_limit: int = 500,
         lazy: bool = False,
     ) -> "CHGraph | None":
         """
@@ -56,7 +56,7 @@ class GeoGraphHierarchies:
         - `settled_limit`:
             - Type: int
             - What: Maximum settled nodes per witness search (0 or more)
-            - Default: 50
+            - Default: 500
         - `lazy`:
             - Type: bool
             - What: If True, record the settings without building and return None. If False, build now and return the `CHGraph`
@@ -139,7 +139,7 @@ class GeoGraphHierarchies:
         *,
         metric: str | None = None,
         num_transit_nodes: int = 100,
-        settled_limit: int = 50,
+        settled_limit: int = 500,
         heuristic_fn: Callable[["CHGraph", int], int | float] | None = None,
         lazy: bool = False,
     ) -> "TNRGraph | None":

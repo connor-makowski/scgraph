@@ -241,7 +241,7 @@ protected:
 
     int nodes_count = 0;
     std::vector<int> ranks;
-    int settled_limit = 50;
+    int settled_limit = 500;
 
     // Cache-optimized topological permutation mapping external node id <-> internal CH id.
     // Every upward arc u -> v satisfies node_to_int_[u] < node_to_int_[v].
@@ -371,7 +371,7 @@ public:
 
     // Constructor from unordered_map adjacency lists (public Python / C++ API)
     CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
-            int settled_limit = 50,
+            int settled_limit = 500,
             std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
             const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
 
@@ -388,7 +388,7 @@ public:
             CsrGraph backward_graph,
             const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
             const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
-            int settled_limit = 50);
+            int settled_limit = 500);
 
     // Search
     GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;
