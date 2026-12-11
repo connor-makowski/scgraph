@@ -73,8 +73,8 @@
 //      follow from a higher node x to u. If d(x) < d(u), and d(x) plus the weight is not
 //      above d(u), then u is "stalled": the side does not follow the arcs of u.
 //   5. Path. The query follows the parents from the meeting node to both ends, and unpacks
-//      each shortcut into its two arcs. search_entries_core_expanded also adds the hidden
-//      nodes of each contracted edge of a reduction (CoreExpansionContext).
+//      each shortcut into its two arcs. On a reduced graph, run_reduced_entries then adds the
+//      hidden nodes of each edge of the path (reduced_query.hpp, step 8).
 //   Example: from node 0 to node 3. The forward search takes node 0. It reaches node 1 at 1,
 //   and node 3 at 4 through the shortcut. The backward search takes node 3: the best length
 //   is 4. The forward search takes node 1, and reaches node 2 at 3. At node 2, the arc 3-2

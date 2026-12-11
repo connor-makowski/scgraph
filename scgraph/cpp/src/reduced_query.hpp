@@ -76,6 +76,10 @@
 //   8. Path expansion: the path starts with the route from the end to the first kept node, from
 //      its slot. Each kept id becomes its node id, with the hidden nodes of each kept edge
 //      between two of them. The route from the last kept node to the end follows.
+//   With several origin entries or several destination entries, as on a higher level, step 3
+//   runs later, and step 5 compares nothing. Step 3 then runs after step 6, and skips a chain
+//   that cannot give a route shorter than the length of step 6. It also runs when a map is
+//   empty, or when step 6 finds no route.
 //   Step 6 goes down one level at each call, and search_fn runs once, on the kept graph of the
 //   last level. On the way back, each level runs step 8 on the path of the level below.
 //   ReducedQueryOptions::max_descent_levels stops the descent: -1 goes down to the last level, and
@@ -85,9 +89,10 @@
 //   is in both maps, at 7 + 3 = 10. Through kept id 0, a route has 2 + 9 + 3 = 14. Step 8 turns
 //   the path [1] into [1, 2, 3, 4, 5], with the length 10.
 //   Example on two levels: suppose that level 2 hides its node 1. Level 2 gets the ends
-//   {0: 2, 1: 7} and {1: 3, 2: 5}, where node 1 is in chain 0. Its step 3 gives the length 10 and
-//   the path [1]. Its step 4 gives the maps {0: 2, 1: 15} and {0: 12, 1: 5}. 10 is above 2 + 5,
-//   so step 6 runs, and gives 14. Step 7 keeps 10, and level 1 expands [1] as above.
+//   {0: 2, 1: 7} and {1: 3, 2: 5}, where node 1 is in chain 0. Each end has two entries, so
+//   step 3 waits. Step 4 gives the maps {0: 2, 1: 15} and {0: 12, 1: 5}, and step 6 gives 14.
+//   Step 3 then searches chain 0 for a route below 14, and gives the length 10 and the path
+//   [1]. Step 7 keeps 10, and level 1 expands [1] as above.
 //
 // WHY THE RESULT IS RIGHT
 //   A route between two entries stays in the reduced nodes of one chain, or it passes through a
