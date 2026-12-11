@@ -45,7 +45,7 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 | Command | What it does |
 |---|---|
 | `uv run pytest` / `uv run pytest test/NN_*.py` | Run all tests in the local venv or a specific test file |
-| `uv run nox` | Run tests (C++ then no-C++) across Python 3.11–3.14 and PyPy 3.11 (no-C++ only), and the lint session |
+| `uv run nox` | Run tests (C++ then no-C++) across Python 3.11–3.15 and PyPy 3.11 (no-C++ only), and the lint session |
 | `uv run nox -s tests-3.14` | Run both build variants on a single Python version |
 | `uv run utils/bench.py` | Run timing benchmarks (about 40 s) and write `benchmark.md`. Sections in its docstring: `load`, `prepare`, `query`, `grid`, `misc`, `snap`, and `synthetic` with `--only` |
 | `python3 utils/compare_versions.py BASE HEAD` | Benchmark two git refs side by side; options in `--help` |
