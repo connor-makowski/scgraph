@@ -44,7 +44,7 @@ struct HeuristicCallback {
 
 struct CHSettings {
     HeuristicCallback heuristic_fn;
-    int settled_limit = 50;
+    int settled_limit = 500;
 
     bool matches(const CHSettings& other) const {
         return settled_limit == other.settled_limit && heuristic_fn.matches(other.heuristic_fn);
@@ -53,7 +53,7 @@ struct CHSettings {
 
 struct TNRSettings {
     int num_transit_nodes = 100;
-    int settled_limit = 50;
+    int settled_limit = 500;
     HeuristicCallback heuristic_fn;
 
     bool matches(const TNRSettings& other) const {
@@ -183,7 +183,7 @@ public:
 
     // Contraction Hierarchies
     std::shared_ptr<CHGraph> create_contraction_hierarchy(HeuristicCallback heuristic_fn = {},
-                                                          int settled_limit = 50,
+                                                          int settled_limit = 500,
                                                           bool lazy = false);
     void remove_contraction_hierarchy();
     std::shared_ptr<CHGraph> get_ch_graph() const { return ch_graph_; }
@@ -194,7 +194,7 @@ public:
     // Transit Node Routing
     std::shared_ptr<TNRGraph> create_tnr_hierarchy(int num_transit_nodes = 100,
                                                    HeuristicCallback heuristic_fn = {},
-                                                   int settled_limit = 50,
+                                                   int settled_limit = 500,
                                                    bool lazy = false);
     void remove_tnr_hierarchy();
     std::shared_ptr<TNRGraph> get_tnr_graph() const { return tnr_graph_; }
