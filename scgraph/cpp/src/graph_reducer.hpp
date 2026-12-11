@@ -248,12 +248,12 @@ public:
     void append_expanded_kept_nodes(const std::vector<int>& kept_nodes, std::vector<int>& out) const;
     void validate_non_negative_weights() const;
     std::function<double(CHGraph*, int)> wrap_heuristic(std::function<double(CHGraph*, int)> heuristic_fn = nullptr) const;
-    std::shared_ptr<CHGraph> create_kept_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 500,
+    std::shared_ptr<CHGraph> create_kept_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50,
                                                   const std::vector<int32_t>* to_orig = nullptr) const;
     std::shared_ptr<TNRGraph> create_kept_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
-                                                    int settled_limit = 500, const std::vector<int32_t>* to_orig = nullptr) const;
-    std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 500) const;
-    std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 500) const;
+                                                    int settled_limit = 50, const std::vector<int32_t>* to_orig = nullptr) const;
+    std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
+    std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
 
     // This method returns the marks of the first level of the reduction rule `reduction_rule`
     // ("star_triangle", "star_mesh" or "pass_through"), one byte for each node: 1

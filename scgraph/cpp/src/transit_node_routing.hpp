@@ -1,16 +1,103 @@
-// Transit Node Routing (TNR): a contraction hierarchy with a table of distances. The
-// docstring of scgraph/transit_node_routing.py explains the data and the query, with an
-// example: read it first.
+// TNRGraph finds shortest routes with Transit Node Routing (TNR). TNR is a contraction
+// hierarchy (CH, contraction_hierarchies.hpp) with a table of distances between its
+// most important nodes.
 //
-// Preprocessing selects the top-ranked nodes as transit nodes, computes their exact
-// all-pairs distance table (plus meeting nodes and parent/arc pointers) entirely within
-// the small transit subgraph of the CH, and computes dominance-pruned forward/backward
-// access-node tables alongside 128-bit search-space locality bitmasks and exact sorted
-// search-space cones (Arz-Luxen-Sanders, 2013) in parallel via run_tasks_on_threads.
+// WHAT IT ANSWERS
+//   search gives the shortest route from an origin to a destination, with the inputs and
+//   the result of CHGraph::search. With length_only, the result holds the length and an
+//   empty path. When no route exists, search throws PathNotFoundException.
+//   Example: a ring of four nodes has edges both ways 0-1: 2, 0-3: 3, 1-2: 6 and 2-3: 7.
+//   A heuristic_fn that returns the node id gives the ranks 0, 1, 2, 3, and the shortcuts
+//   1-3 and 3-1, of length 5. Take 2 transit nodes. From node 0 to node 1, search gives
+//   [0, 1], of length 2. From node 0 to node 2, it gives [0, 1, 2], of length 8.
 //
-// Queries evaluate the flat CSR access-node table in O(|A_f| * |A_b|), skip the local CH
-// search whenever the 128-bit masks or sorted cones are disjoint (provably no local path
-// exists), and reconstruct global paths directly via the winning transit pair (s -> t_f -> t_b -> t).
+// TERMS
+//   A "transit node" is one of the num_transit_nodes nodes of highest rank.
+//   An "upward search" from a node is the forward search of a CH query, run to the end.
+//   It reads the edges to higher ranks and uses the stall rule of the CH query. It does
+//   not scan the edges of a transit node.
+//   The "access nodes" of a node are the transit nodes that its upward search reaches,
+//   with their distances. An access node is dropped when another access node, plus the
+//   table, gives a route that is not longer.
+//   The "distance table" gives the shortest distance from each transit node to each other.
+//   A route is "local" when its highest node is not a transit node. "Locality" is the
+//   question whether a local route can be shorter than the routes through the table.
+//   The forward "cone" of a node lists the nodes that its upward search settles and does
+//   not stall, except the transit nodes. The backward cone does the same on the edges
+//   from higher ranks.
+//   Example on the ring: the transit nodes are 3 and 2. The forward access nodes of node
+//   0 are 3 at 3, and 2 at 8 (through node 1, at 2 + 6). The forward cone of node 0 is
+//   node 0 at 0 and node 1 at 2. The backward cone of node 1 is node 1 at 0.
+//
+// HOW THE DATA IS STORED
+//   The access nodes and the cones are flat arrays with an array of offsets: the entries
+//   of node u go from offsets[u] to offsets[u + 1]. distance_table_flat holds the table,
+//   row by row, by position of the transit node in transit_nodes_vec_.
+//   A cone entry is a pair (internal id of the node in the CH, upward distance), 16 bytes.
+//   The upward search settles the nodes in order of distance, so a cone is sorted by
+//   distance. The distance lets a query compute a local length from two cones alone.
+//   A cone holds at most kMaxStoredConeSize (256) entries, so at most 4 KiB. A cone with
+//   more nodes is stored as one entry (-1, 0), and a query then runs a local CH search.
+//   Each node also has a 128-bit "mask" for each direction. Each node of the cone sets one
+//   bit, chosen by a hash of its internal id, also above the cap. A transit node has an
+//   empty cone and an empty mask.
+//   Example on the ring, with node ids in place of internal ids: fwd_cone_offsets_ is
+//   [0, 2, 3, 3, 3], and fwd_cone_entries_ is [(0, 0), (1, 2), (1, 0)].
+//
+// HOW A BUILD RUNS
+//   1. CHGraph builds the hierarchy, and init_tnr selects the transit nodes.
+//   2. build_transit_tables runs two Dijkstra searches from each transit node, one on the
+//      edges to higher ranks and one on the edges from higher ranks. Both read only the
+//      transit nodes. The table gets the smallest sum of two distances at a common node.
+//      Transit nodes have the highest ranks, so an upward route from one stays on them.
+//   3. build_access_nodes_and_masks runs the two upward searches of every node, on several
+//      threads. They give the access nodes, the cones and the masks.
+//   A load from saved state reads the transit nodes, the table and the access nodes from
+//   the file. It runs steps 2 and 3, and keeps the table and the access nodes of the file.
+//   Example on the ring: from node 2, the first search reaches node 3 at 7. From node 3,
+//   the second search stays at node 3, at 0. The table gives 7 from node 2 to node 3.
+//
+// HOW A QUERY RUNS
+//   For one origin s and one destination t:
+//   1. Table lookup. Each forward access node a of s and backward access node b of t give
+//      d(s, a) + table(a, b) + d(b, t). The smallest sum is the "table length".
+//   2. Masks. If the forward mask of s and the backward mask of t share no bit, no local
+//      route exists, and the table length is the answer.
+//   3. Cap. If a cone is above the cap, a local CH search runs, with the table length as
+//      its first best length.
+//   4. Cones. The query marks each node of the forward cone of s with its distance. It
+//      then reads the backward cone of t. A marked node gives a local length, the sum of
+//      its two distances. Each scan stops at the first distance that is not below the best
+//      length, because the next distances are not lower.
+//   5. With length_only, the smallest length of steps 1 and 4 is the answer. Without it,
+//      a local length below the table length starts a local CH search, which gives the
+//      path. Otherwise, the path goes through the best pair of access nodes.
+//   With several origins or destinations, or start and exit distances, the steps are the
+//   same. Each distance then includes the start or exit distance of its node.
+//   Example on the ring, from 0 to 1. Step 1 gives 3 + 0 + 5 = 8 through node 3, the
+//   smallest of 8, 14, 16 and 20. In step 4, node 1 is in both cones, at 2 and at 0, so
+//   the local length is 2. From 0 to 2, node 2 is a transit node: its mask is empty, and
+//   step 2 gives 8 + 0 + 0 = 8 through node 2. With a table length of 8 and a forward
+//   cone at the distances 0, 2 and 9, step 4 marks 2 nodes and stops at 9.
+//
+// WHY THE RESULT IS RIGHT
+//   Each length of steps 1 and 4 is the length of a real route, so no answer is too short.
+//   The hierarchy has a shortest route that goes up in rank, then down. Its highest node
+//   is m.
+//   - m is a transit node. The route meets a first transit node a and a last one b. The
+//     access nodes and the table give a sum that is not above the length of this route.
+//   - m is not a transit node. Every node of the route ranks below m, so no transit node
+//     is on it. m is in both cones, and the sum of its distances is the shortest length.
+//     A scan stops before m only if one distance of m is already not below the best.
+//   A node of both cones sets the same bit in both masks. So masks with no common bit
+//   prove that no local route exists. Above the cap, the local CH search replaces step 4.
+//
+// THE PURE-PYTHON VERSION
+//   scgraph/transit_node_routing.py stores each cone as a set of node ids, without
+//   distances, without a cap and without masks. When a forward cone and a backward cone
+//   share a node, it runs the local search, also with length_only. Both builds give the
+//   same lengths. With length_only and start or exit distances, the C++ cones add the same
+//   numbers in another order, so a length may differ in its last bit.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -138,7 +225,7 @@ private:
 public:
     // Constructor for preprocessing from unordered_map adjacency lists
     TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
-             int settled_limit = 500,
+             int settled_limit = 50,
              int num_transit_nodes = 100,
              std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
              const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
@@ -161,7 +248,7 @@ public:
              const std::unordered_map<std::pair<int, int>, double, pair_hash>& distance_table,
              const std::vector<std::unordered_map<int, double>>& forward_access_nodes,
              const std::vector<std::unordered_map<int, double>>& backward_access_nodes,
-             int settled_limit = 500);
+             int settled_limit = 50);
 
     // Search
     GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;

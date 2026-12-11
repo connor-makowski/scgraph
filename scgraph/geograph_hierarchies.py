@@ -32,7 +32,7 @@ class GeoGraphHierarchies:
         *,
         metric: str | None = None,
         heuristic_fn: Callable[["CHGraph", int], int | float] | None = None,
-        settled_limit: int = 500,
+        settled_limit: int = 50,
         lazy: bool = False,
     ) -> "CHGraph | None":
         """
@@ -138,7 +138,7 @@ class GeoGraphHierarchies:
         *,
         metric: str | None = None,
         num_transit_nodes: int = 100,
-        settled_limit: int = 500,
+        settled_limit: int = 50,
         heuristic_fn: Callable[["CHGraph", int], int | float] | None = None,
         lazy: bool = False,
     ) -> "TNRGraph | None":

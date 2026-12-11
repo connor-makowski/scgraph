@@ -1762,7 +1762,7 @@ class GraphAlgorithms:
         *,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         ch_graph_kwargs: dict | None = None,
-        settled_limit: int = 500,
+        settled_limit: int = 50,
         lazy: bool = False,
     ) -> CHGraph | None:
         """
@@ -1841,7 +1841,7 @@ class GraphAlgorithms:
         *,
         num_transit_nodes: int = 100,
         tnr_graph_kwargs: dict | None = None,
-        settled_limit: int = 500,
+        settled_limit: int = 50,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         lazy: bool = False,
     ) -> TNRGraph | None:
