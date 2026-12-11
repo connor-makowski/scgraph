@@ -205,7 +205,6 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
         lambda geograph: geograph.create_reduction(level_count=0),
-        lambda geograph: geograph.create_reduction(level_count="2"),
         lambda geograph: geograph.create_reduction(
             level_count=2, max_node_count_of_chain=[256, 32, 16]
         ),
@@ -237,6 +236,7 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             max_node_count_of_chain=True
         ),
         lambda geograph: geograph.create_reduction(routes_to_the_boundary=5),
+        lambda geograph: geograph.create_reduction(level_count="2"),
         # A loader checks its arguments before it reads its file, which does
         # not exist here
         lambda geograph: geograph.load_from_scgraph(
@@ -438,6 +438,8 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
             " str, not ['stored', 5]",
         ),
         ({"lazy": "yes"}, "lazy must be a bool, not 'yes'"),
+        ({"level_count": "2"}, _LEVEL_COUNT_MESSAGE + "'2'"),
+        ({"level_count": True}, _LEVEL_COUNT_MESSAGE + "True"),
         ({_LIMIT: True}, f"{_LIMIT} must be an int, None or 'auto', not True"),
         ({_LIMIT: 1.5}, f"{_LIMIT} must be an int, None or 'auto', not 1.5"),
         ({_LIMIT: "all"}, "must be an int, None or 'auto', not 'all'"),
@@ -499,8 +501,6 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
         ({"level_count": 0}, _LEVEL_COUNT_MESSAGE + "0"),
         ({"level_count": -1}, _LEVEL_COUNT_MESSAGE + "-1"),
         ({"level_count": 17}, _LEVEL_COUNT_MESSAGE + "17"),
-        ({"level_count": "2"}, _LEVEL_COUNT_MESSAGE + "'2'"),
-        ({"level_count": True}, _LEVEL_COUNT_MESSAGE + "True"),
         (
             {"level_count": "auto", "max_node_count_of_chain": None},
             "max_node_count_of_chain must be an int when level_count is not 1",
