@@ -515,9 +515,12 @@ static ReductionSettings read_reduction_settings(nb::handle iterations, nb::hand
     ReductionSettings result{*read_int32_count(settings.attr("iterations")),
                              nb::cast<std::string>(settings.attr("reduction_rule")),
                              nb::cast<int>(settings.attr("level_count")),
-                             read_int32_count(settings.attr("max_node_count_of_chain")),
+                             {},
                              {},
                              {}};
+    for (nb::handle value : settings.attr("max_node_count_of_chain_of_each_level")) {
+        result.max_node_count_of_chain_of_each_level.push_back(read_int32_count(value));
+    }
     for (nb::handle value : settings.attr("routes_to_the_boundary_of_each_level")) {
         result.routes_to_the_boundary_of_each_level.push_back(
             convert_routes_to_the_boundary(nb::cast<std::string>(value)));
@@ -589,21 +592,21 @@ NB_MODULE(cpp, m) {
 
     m.def("build_graph_reduction", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                       std::vector<DoubleArray> weights_of_metrics, Uint8Array node_is_reduced,
-                                      const std::string& routes_to_the_boundary, bool is_first_of_two_levels) {
+                                      const std::string& routes_to_the_boundary, bool is_higher_level) {
         GraphEdgeArrays edges{as_span(node_first_edge_ids), as_span(edge_destination_node_ids), {}};
         for (const auto& weights : weights_of_metrics) edges.weights_of_metrics.push_back(as_span(weights));
         const RoutesToTheBoundary routes = convert_routes_to_the_boundary(routes_to_the_boundary);
         // The kernel reads the arrays only: other Python threads may run
         nb::gil_scoped_release release;
-        return build_graph_reduction(edges, as_span(node_is_reduced), routes, is_first_of_two_levels);
+        return build_graph_reduction(edges, as_span(node_is_reduced), routes, is_higher_level);
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
        nb::arg("node_is_reduced"), nb::arg("routes_to_the_boundary") = "stored",
-       nb::arg("is_first_of_two_levels") = false,
+       nb::arg("is_higher_level") = false,
        "The reduction of a graph for one metric or more, from its edges by origin, the weights of each metric by edge "
        "id and one mark per node; explained in scgraph/cpp/src/graph_reduction.hpp, same search results as "
        "scgraph.helpers.graph_reduction.build_graph_reduction. routes_to_the_boundary is the setting of the level: "
-       "'stored', 'searched' or 'auto'. is_first_of_two_levels is true for the first level of a reduction with "
-       "two levels. Without routes to the boundary, the rows of the reduced nodes stay empty. The pure-Python "
+       "'stored', 'searched' or 'auto'. is_higher_level is true for level 2 and above of a multi-level reduction. "
+       "Without routes to the boundary, the rows of the reduced nodes stay empty. The pure-Python "
        "kernel takes the same arguments, and builds the routes to the boundary of every reduced node");
 
     nb::exception<PathNotFoundException>(m, "PathNotFoundError", PyExc_RuntimeError);
@@ -738,11 +741,11 @@ NB_MODULE(cpp, m) {
             self.create_reduction(settings, nb::cast<bool>(lazy));
         }, nb::arg("iterations").none() = -1, nb::kw_only(), nb::arg("reduction_rule").none() = "star_mesh",
              nb::arg("level_count").none() = 1,
-             nb::arg("max_node_count_of_chain").none() = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+             nb::arg("max_node_count_of_chain").none() = "auto",
              nb::arg("routes_to_the_boundary").none() = "auto",
              nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none() = "auto", nb::arg("lazy").none() = false,
              nb::sig("def create_reduction(self, iterations: int = -1, *, reduction_rule: str = 'star_mesh', "
-                     "level_count: int = 1, max_node_count_of_chain: int | None = 256, "
+                     "level_count: int | str = 1, max_node_count_of_chain: int | None | str | list[int | None | str] | tuple[int | None | str, ...] = 'auto', "
                      "routes_to_the_boundary: str | list[str] | tuple[str, ...] = 'auto', "
                      "max_edge_count_of_node_to_remove_beaten_edges: int | None | str | list | tuple = 'auto', "
                      "lazy: bool = False) -> None"),
@@ -768,31 +771,34 @@ NB_MODULE(cpp, m) {
              "reduction. GeoGraph calls this method")
         .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced,
                                                const std::string& routes_to_the_boundary,
-                                               bool is_first_of_two_levels,
+                                               bool is_higher_level,
                                                nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
             if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("expected one mark per node");
             }
             return self.build_reduction_from_marks(
-                as_span(node_is_reduced), convert_routes_to_the_boundary(routes_to_the_boundary), is_first_of_two_levels,
+                as_span(node_is_reduced), convert_routes_to_the_boundary(routes_to_the_boundary), is_higher_level,
                 read_int32_count(max_edge_count_of_node_to_remove_beaten_edges));
-        }, nb::arg("node_is_reduced"), nb::arg("routes_to_the_boundary"), nb::arg("is_first_of_two_levels"),
+        }, nb::arg("node_is_reduced"), nb::arg("routes_to_the_boundary"), nb::arg("is_higher_level"),
            nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none(),
              "The reduction of the weights of the graph, as its one metric, from the marks of a reduction rule (one "
              "byte for each node, 1 for a reduced node). The kernel build_graph_reduction chooses with "
-             "routes_to_the_boundary and is_first_of_two_levels whether the reduction has routes to the boundary. "
+             "routes_to_the_boundary and is_higher_level whether the reduction has routes to the boundary. "
              "The graph does not read the reduction. GeoGraph calls this method")
         .def("_add_second_level", [](Graph& self, nb::handle iterations, nb::handle max_node_count_of_chain,
                                    const std::string& routes_to_the_boundary,
-                                   nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
+                                   nb::handle max_edge_count_of_node_to_remove_beaten_edges,
+                                   int min_reduction_percent) {
             self.add_second_level(*read_int32_count(iterations), *read_int32_count(max_node_count_of_chain),
                                 convert_routes_to_the_boundary(routes_to_the_boundary),
-                                read_int32_count(max_edge_count_of_node_to_remove_beaten_edges));
+                                read_int32_count(max_edge_count_of_node_to_remove_beaten_edges),
+                                min_reduction_percent);
         }, nb::arg("iterations"), nb::arg("max_node_count_of_chain"), nb::arg("routes_to_the_boundary"),
            nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none(),
-             "Add the second level of a reduction with level_count=2. The method does nothing when one chain can "
-             "contain every kept node of the graph. routes_to_the_boundary is the setting of the second level. "
-             "GeoGraph calls this method after _reduce_with")
+           nb::arg("min_reduction_percent") = 0,
+             "Add the next level of a multi-level reduction. Does nothing when one chain can "
+             "contain every kept node of the graph, no node is marked, or the marked fraction is "
+             "below min_reduction_percent. GeoGraph calls this method after _reduce_with")
         .def("_add_second_level_from_marks", [](Graph& self, Uint8Array node_is_reduced,
                                               const std::string& routes_to_the_boundary,
                                               nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
@@ -823,8 +829,16 @@ NB_MODULE(cpp, m) {
         }, "Gives one row for each level that the reduction of this graph has built. The docstring of "
            "scgraph.graph.Graph.reduction_level_statistics describes the rows")
         .def_prop_ro("_second_level_graph", &Graph::get_second_level_graph,
-             "The graph of the second level, or None. It holds the kept nodes of this graph, with the edges of the "
+             "The graph of the second level, or None. It holds the kept nodes of this graph (0..K-1), with the edges of the "
              "reduced graph between them, and it reads its own reduction")
+        .def_prop_ro("_kept_node_ids", [](const Graph& self) {
+            self.ensure_kept_graph();
+            return self.get_kept_node_ids();
+        }, "The original node id of each kept node (0..K-1)")
+        .def_prop_ro("_node_to_kept_id", [](const Graph& self) {
+            self.ensure_kept_graph();
+            return self.get_node_to_kept_id();
+        }, "The kept node id (0..K-1) of each original node, or -1 if reduced")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
              "reduction that create_reduction() builds. The graph keeps the reduction alive. GeoGraph calls this method")
@@ -867,7 +881,7 @@ NB_MODULE(cpp, m) {
             for (int i = 0; i < self.size(); ++i) {
                 cache_list.append(nb::int_(0));
             }
-            for (const auto& [origin, tree_data] : self.get_cache()) {
+            for (const auto& [origin, tree_data] : self.materialize_cache()) {
                 if (!is_empty_tree_data(tree_data)) {
                     cache_list[origin] = tree_data_to_dict(tree_data);
                 }
