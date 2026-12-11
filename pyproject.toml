@@ -127,7 +127,7 @@ no-build-isolation-package = []
 "Documentation" = "https://connor-makowski.github.io/scgraph/scgraph.html"
 
 [tool.cibuildwheel]
-build = "cp311-* cp312-* cp313-* cp314-*"
+build = "cp311-* cp312-* cp313-* cp314-* cp315-*"
 skip = "*-win32 *_i686 pp*"
 test-command = "pytest {project}/test"
 test-requires = ["pytest>=9.0.3"]
