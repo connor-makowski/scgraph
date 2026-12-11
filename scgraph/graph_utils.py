@@ -31,7 +31,10 @@ import operator
 from scgraph.deprecations import warn_deprecated
 from scgraph.errors import NegativeCycleError
 from scgraph.helpers.graph_reduction import RoutesToTheBoundary
-from scgraph.helpers.reduction_rules import REDUCTION_RULES
+from scgraph.helpers.reduction_rules import (
+    MAX_AUTO_LEVEL_COUNT,
+    REDUCTION_RULES,
+)
 from scgraph.helpers.node_counts_of_chains import (
     DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
 )
@@ -93,6 +96,7 @@ class ReductionSettings:
 
     iterations: int = -1
     reduction_rule: str = "star_mesh"
+    # -1 stands for `level_count="auto"`.
     level_count: int = 1
     # One value for each level, in the order of the levels.
     max_node_count_of_chain_of_each_level: tuple[int | None, ...] = (
@@ -110,6 +114,9 @@ class ReductionSettings:
 
     @property
     def max_node_count_of_chain(self) -> int | None:
+        """The chain limit of the first level.
+        `max_node_count_of_chain_of_each_level` holds the limit of each level.
+        """
         return self.max_node_count_of_chain_of_each_level[0]
 
 
@@ -240,14 +247,12 @@ def _read_iterations(iterations: object, name: str = "iterations") -> int:
 
 
 def _level_name(level_id: int) -> str:
-    # Human-readable ordinal for a 0-based reduction level id.
-    if level_id == 0:
-        return "first"
-    if level_id == 1:
-        return "second"
-    if level_id == 2:
-        return "third"
-    return f"{level_id + 1}th"
+    # The name of a level in the messages and in `reduction_level_statistics`,
+    # from its id: 0 for the first level. A reduction has 16 levels or fewer,
+    # so every ordinal after "third" ends with "th".
+    if level_id < 3:
+        return ("first", "second", "third")[level_id] + " level"
+    return f"{level_id + 1}th level"
 
 
 def _auto_max_edge_count_of_level(level_id: int) -> int:
@@ -290,8 +295,7 @@ def _read_max_node_count_of_chain(
         if value is None:
             if level_count != 1:
                 raise ValueError(
-                    f"{name} must be an int with level_count={level_count}, not"
-                    " None"
+                    f"{name} must be an int when level_count is not 1, not None"
                 )
             return (None,)
         count = _read_count(value, name, "an int, None or 'auto'")
@@ -300,7 +304,7 @@ def _read_max_node_count_of_chain(
         return (count,) * slot_count
     if level_count == -1:
         raise ValueError(
-            f"{name} cannot be a list or tuple with level_count=-1. Give one"
+            f"{name} cannot be a list or tuple with level_count='auto'. Give one"
             " value for every level, or pass an explicit level_count."
         )
     if len(value) != level_count:
@@ -311,12 +315,12 @@ def _read_max_node_count_of_chain(
         )
     limits: list[int | None] = []
     for level_id, item in enumerate(value):
-        where = f" for the {_level_name(level_id)} level"
+        where = f" for the {_level_name(level_id)}"
         if isinstance(item, str) and item == "auto":
             limits.append(_auto_max_node_count_of_chain(level_id, level_count))
         elif item is None:
             if level_id > 0:
-                raise ValueError(f"{name} must be an int{where}, not None")
+                raise ValueError(f"{name}{where} must be an int, not None")
             limits.append(None)
         else:
             accepted = (
@@ -327,7 +331,7 @@ def _read_max_node_count_of_chain(
             count = _read_count(item, name + where, accepted)
             if count < 1:
                 raise ValueError(
-                    f"{name} must be 1 or more{where}, not {count}"
+                    f"{name}{where} must be 1 or more, not {count}"
                 )
             limits.append(count)
     return tuple(limits)
@@ -347,7 +351,7 @@ def _read_routes_to_the_boundary(
     ):
         raise ValueError(
             "routes_to_the_boundary cannot be a list or tuple with"
-            " level_count=-1. Give one value for every level, or pass an"
+            " level_count='auto'. Give one value for every level, or pass an"
             " explicit level_count."
         )
     values = (
@@ -375,8 +379,8 @@ def _read_routes_to_the_boundary(
             raise ValueError(
                 f"routes_to_the_boundary must be {choices}, not {value!r}"
                 if is_one_value
-                else f"routes_to_the_boundary must be {choices} for each"
-                f" level, not {value!r} for the {_level_name(level_id)} level"
+                else f"routes_to_the_boundary for the {_level_name(level_id)}"
+                f" must be {choices}, not {value!r}"
             )
     return tuple(RoutesToTheBoundary(value) for value in values)
 
@@ -392,7 +396,7 @@ def _read_max_edge_count_of_node_to_remove_beaten_edges(
     is_one_value = not isinstance(value, (list, tuple))
     if not is_one_value and level_count == -1:
         raise ValueError(
-            f"{name} cannot be a list or tuple with level_count=-1. Give one"
+            f"{name} cannot be a list or tuple with level_count='auto'. Give one"
             " value for every level, or pass an explicit level_count."
         )
     values = [value] * slot_count if is_one_value else value
@@ -404,15 +408,13 @@ def _read_max_edge_count_of_node_to_remove_beaten_edges(
         )
     limits = []
     for level_id, item in enumerate(values):
-        where = (
-            "" if is_one_value else f" for the {_level_name(level_id)} level"
-        )
+        where = "" if is_one_value else f" for the {_level_name(level_id)}"
         if isinstance(item, str) and item == "auto":
             item = _auto_max_edge_count_of_level(level_id)
         elif item is not None:
             item = _read_count(item, name + where, "an int, None or 'auto'")
             if item < 0:
-                raise ValueError(f"{name} must be 0 or more{where}, not {item}")
+                raise ValueError(f"{name}{where} must be 0 or more, not {item}")
         limits.append(item)
     return tuple(limits)
 
@@ -461,10 +463,16 @@ def read_reduction_settings(
             f"reduction_rule must be {_join_choices(REDUCTION_RULES)}, not"
             f" {reduction_rule!r}"
         )
-    level_count = _read_count(level_count, "level_count")
-    if level_count != -1 and level_count < 1:
+    if isinstance(level_count, str) and level_count == "auto":
+        level_count = -1
+    elif (
+        isinstance(level_count, bool)
+        or not isinstance(level_count, int)
+        or not 1 <= level_count <= MAX_AUTO_LEVEL_COUNT
+    ):
         raise ValueError(
-            f"level_count must be -1 or 1 or more, not {level_count}"
+            "level_count must be 'auto' or an int from 1 to"
+            f" {MAX_AUTO_LEVEL_COUNT}, not {level_count!r}"
         )
     max_node_count_of_chain_of_each_level = _read_max_node_count_of_chain(
         max_node_count_of_chain, level_count
