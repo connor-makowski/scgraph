@@ -304,19 +304,20 @@ def test_contraction_order_with_a_heuristic_that_calls_default_heuristic():
 
 # The rule `pass_through` keeps the nodes 1, 2 and 6 of this graph. The
 # hierarchy holds them only, as its nodes 0, 1 and 2. A custom heuristic gets
-# these ids, so it can call `default_heuristic`. Only the pure-Python class has
-# this method. The shortest route from node 1 to node 0, [1, 3, 0], has the
-# length 10.
-def test_a_heuristic_on_a_reduced_graph_can_call_default_heuristic():
-    def heuristic(hierarchy, node_id):
-        return hierarchy.default_heuristic(node_id)
+# these ids, not the node ids of the graph.
+def test_a_heuristic_on_a_reduced_graph_gets_the_node_ids_of_the_hierarchy(
+    graph_class,
+):
+    node_ids_given = set()
 
-    g = PythonGraph([dict(d) for d in _REDUCED_GRAPH])
+    def heuristic(hierarchy, node_id):
+        node_ids_given.add(node_id)
+        return node_id
+
+    g = graph_class([dict(d) for d in _REDUCED_GRAPH])
     g.create_reduction(reduction_rule="pass_through")
     g.create_contraction_hierarchy(heuristic_fn=heuristic)
-    g.create_tnr_hierarchy(heuristic_fn=heuristic)
-    assert g.contraction_hierarchy(1, 0)["length"] == 10
-    assert g.tnr(1, 0)["length"] == 10
+    assert node_ids_given == {0, 1, 2}
 
 
 # Node 3 is added next to node 0, and node 4 next to node 3. The path from node 2
