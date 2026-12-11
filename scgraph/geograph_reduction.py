@@ -174,7 +174,7 @@ class GeoGraphReduction:
         iterations: int = -1,
         *,
         reduction_rule: str = "star_mesh",
-        level_count: int = 1,
+        level_count: int | str = 1,
         max_node_count_of_chain: (
             int
             | None
@@ -215,8 +215,8 @@ class GeoGraphReduction:
             - What: The test that marks a node to reduce. `Graph.create_reduction` describes each reduction rule.
             - Default: "star_mesh"
         - `level_count`:
-            - Type: int
-            - What: The count of levels, `-1` or 1 or more. `-1` builds levels automatically until convergence. Choose `-1` or 2+ for many searches between edits. The graph of each metric builds its own higher levels.
+            - Type: int | str
+            - What: The count of levels: an int from 1 to 16, or `"auto"`. `Graph.create_reduction` gives the rule of `"auto"`. Choose 2 or more, or `"auto"`, for many searches between edits. The graph of each metric builds its own higher levels.
             - Default: 1
         - `max_node_count_of_chain`:
             - Type: int | None | str | list[int | None | str] | tuple[int | None | str, ...]
@@ -403,7 +403,11 @@ class GeoGraphReduction:
             values = {
                 "iterations": settings.iterations,
                 "reduction_rule": settings.reduction_rule,
-                "level_count": settings.level_count,
+                "level_count": (
+                    "auto"
+                    if settings.level_count == -1
+                    else settings.level_count
+                ),
                 "max_node_count_of_chain": settings.max_node_count_of_chain,
             }
         else:

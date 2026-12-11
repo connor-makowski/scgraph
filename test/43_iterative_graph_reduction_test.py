@@ -437,3 +437,43 @@ def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
         without_beaten_edges.dijkstra(0, 15)["length"]
         == with_beaten_edges.dijkstra(0, 15)["length"]
     )
+
+
+def _square_grid(side):
+    # A grid of side x side nodes, with an edge of weight 1 between two
+    # neighbors in both directions. A neighbor is in the same row or in the
+    # same column.
+    return [
+        {
+            v: 1
+            for v in (u - side, u - 1, u + 1, u + side)
+            if 0 <= v < side * side
+            and (v // side == u // side or v % side == u % side)
+        }
+        for u in range(side * side)
+    ]
+
+
+# With level_count="auto", create_reduction() adds no level that reduces fewer
+# than 30 % of the nodes of the level below. With chains of 2 nodes, the levels
+# of this grid of 5 x 5 nodes keep 14 nodes, then 8. A third level would keep 6
+# of these 8 nodes: it would reduce 25 % of them.
+def test_automatic_levels_stop_before_a_level_that_reduces_few_nodes(
+    graph_class,
+):
+    g = graph_class(_square_grid(5))
+    g.create_reduction(level_count="auto", max_node_count_of_chain=2)
+
+    assert len(g.reduction_level_statistics) == 2
+
+
+# The hierarchy of a reduced graph holds the kept nodes of the deepest level
+# that keeps 32 nodes or more. With chains of 4 nodes, the levels of this grid
+# of 10 x 10 nodes keep 67 nodes, then 32, then 18 and fewer.
+def test_a_hierarchy_holds_the_kept_nodes_of_the_deepest_level_of_32_nodes(
+    graph_class,
+):
+    g = graph_class(_square_grid(10))
+    g.create_reduction(level_count="auto", max_node_count_of_chain=4)
+
+    assert g.create_contraction_hierarchy().nodes_count == 32

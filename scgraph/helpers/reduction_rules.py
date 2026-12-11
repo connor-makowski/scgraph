@@ -268,8 +268,9 @@ def should_add_second_level(
 
 
 # Minimum percentage of nodes a higher level must hide to be attached when
-# level_count == -1, minimum number of chains of kept nodes required before
-# adding another automatic level, and safety cap on automatic levels.
+# level_count="auto", smallest count of kept nodes for a new automatic level,
+# as a multiple of the chain limit of this level (fewer nodes would form 1 or 2
+# chains only), and largest count of automatic levels.
 MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30
 MIN_CHAINS_FOR_AUTO_LEVEL = 3
 MAX_AUTO_LEVEL_COUNT = 16
