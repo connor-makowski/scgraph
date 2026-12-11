@@ -513,6 +513,7 @@ flowchart TD
 * the kept graph of the reduction, its inverse, and the maps between node ids and kept ids. The first search or the build of a higher level builds the kept graph and the maps. The first bidirectional search builds the inverse. The kept graph holds a copy of the edges of the reduced graph between kept nodes;
 * the graph of the next level (`_second_level_graph`), with its own reduction and its own caches, and so on for each higher level;
 * in the C++ build, the second reduction with stored routes. A level without stored routes builds it at the first read of `reduced_graph_connections` or `reduced_inverse_graph_connections`;
+* in the C++ build, the hidden nodes of the kept edges that the searches found on a level without stored routes;
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 

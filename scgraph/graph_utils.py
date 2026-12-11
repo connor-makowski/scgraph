@@ -465,15 +465,15 @@ def read_reduction_settings(
         )
     if isinstance(level_count, str) and level_count == "auto":
         level_count = -1
-    elif (
-        isinstance(level_count, bool)
-        or not isinstance(level_count, int)
-        or not 1 <= level_count <= MAX_AUTO_LEVEL_COUNT
-    ):
-        raise ValueError(
+    else:
+        message = (
             "level_count must be 'auto' or an int from 1 to"
             f" {MAX_AUTO_LEVEL_COUNT}, not {level_count!r}"
         )
+        if isinstance(level_count, bool) or not isinstance(level_count, int):
+            raise TypeError(message)
+        if not 1 <= level_count <= MAX_AUTO_LEVEL_COUNT:
+            raise ValueError(message)
     max_node_count_of_chain_of_each_level = _read_max_node_count_of_chain(
         max_node_count_of_chain, level_count
     )

@@ -857,7 +857,7 @@ class GraphReducer:
               - A higher level always stores its routes with `"auto"`. A query at a higher level starts from every boundary node of its origin at the level below. Each of these nodes would need a search of its routes.
               - Example: level 1 keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so level 1 stores its routes.
               - With `"auto"`, a level with a negative weight stores its routes. With the C++ extension, `"searched"` raises a `ValueError` on such a level.
-              - On a level without stored routes, a hierarchy or a read of `reduced_graph_connections` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
+              - On a level without stored routes, a read of `reduced_graph_connections` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
               - The pure-Python build stores the routes of every level, so `"searched"` gives a `UserWarning`.
             - Default: "auto"
         - `max_edge_count_of_node_to_remove_beaten_edges`:
