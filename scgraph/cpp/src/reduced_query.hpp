@@ -48,10 +48,6 @@ struct ReducedQueryScratch {
     std::deque<std::pair<StampedBoundaryMap, StampedBoundaryMap>> boundary_stack;
     size_t depth = 0;
 
-    // Reusable root entry buffers for depth 0 (avoids per-query heap allocations).
-    std::vector<std::pair<int, double>> root_orig;
-    std::vector<std::pair<int, double>> root_dest;
-
     // Reusable scratch for search_same_chain_intra.
     std::vector<uint32_t> dest_chain_stamp;
     std::vector<uint32_t> shared_chain_stamp;

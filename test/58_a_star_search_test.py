@@ -121,11 +121,12 @@ def test_a_star_returns_the_shortest_path_when_its_heuristic_calls_a_star(
     graph_class,
 ):
     graph = graph_class(GRAPH_WITH_A_TAIL)
-    # A chain of 64 nodes, larger than the graph of the outer search
+    # A chain of 64 nodes, larger than the graph of the outer search. The
+    # inner search starts at node 40, which the outer graph does not have.
     chain = graph_class([{node + 1: 1.0} for node in range(63)] + [{}])
 
     def heuristic_that_searches_the_chain(node, destination):
-        chain.a_star(0, 63, heuristic_fn=lambda node, destination: 0.0)
+        chain.a_star(40, 63, heuristic_fn=lambda node, destination: 0.0)
         return 0.0
 
     assert graph.a_star(

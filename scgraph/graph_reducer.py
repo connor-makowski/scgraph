@@ -834,6 +834,7 @@ class GraphReducer:
               - `-1` builds levels automatically until convergence (stopping once a level hides fewer than 30% of the remaining nodes or fits in a single chain).
               - Choose `-1` or 2+ for many searches between edits. Each extra level reduces the kept nodes of the level below, so searches visit fewer nodes.
               - A higher level is added only while the previous level keeps more nodes than its `max_node_count_of_chain` and marks at least one node.
+              - With automatic levels, a higher level is added only while the previous level keeps more than 3 times `max_node_count_of_chain` nodes. Fewer kept nodes would form only 1 or 2 dense chains.
               - `contraction_hierarchy` and `tnr` build on the deepest level that keeps at least 32 nodes.
             - Default: 1
         - `max_node_count_of_chain`:
