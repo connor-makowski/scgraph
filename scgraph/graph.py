@@ -1690,6 +1690,9 @@ class GraphAlgorithms:
             nxt._ensure_kept_graph()
             cur_level += 1
             nxt_kept = nxt._kept_node_ids
+            # Keep the next level only if it has a sufficient number of kept nodes.
+            # Could be adjusted based on the size of the graph.
+            # For now setting to 32 as an initial choice to prevent over condensation of the hierarchy.
             if len(nxt_kept) < 32:
                 break
             cur_to_orig = [cur_to_orig[k] for k in nxt_kept]

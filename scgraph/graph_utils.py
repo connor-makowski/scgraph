@@ -297,10 +297,15 @@ def _auto_max_edge_count_of_level(level_id: int) -> int:
 
 
 def _auto_max_node_count_of_chain(level_id: int, level_count: int) -> int:
-    # For 1 or 2 levels, keep the 256-node cap. For 3 levels, use 64 at level 1
-    # (low searched-L1 cost and fill-in) and 128 at levels 2-3. For 4+ levels
-    # or automatic levels (-1), 64 at every level gives ~3-5x shrinkage per
-    # level without dense cliques.
+    # 1 or 2 levels use 256 per level
+    #    - This quickly condenses the network
+    # 3 levels use 64 at level 1 and 128 above.
+    #    - This balances the network density across levels
+    #    - It is a tradeoff to balance search efficiency for exit and entry.
+    # 4 or more levels (or auto) use 64 
+    #    - It helps prevent dense cliques across levels.
+    #    - It helps balance the network density on higher levels.
+
     if level_count == -1 or level_count >= 4:
         return 64
     if level_count <= 2:

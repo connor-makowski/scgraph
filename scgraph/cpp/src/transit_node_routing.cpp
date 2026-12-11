@@ -10,6 +10,8 @@ namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr int kAccessBlockSize = 16;
+// Each stored TNR cone caps at 256 entries (4 KiB) to bound memory while covering normal local
+// cones without a local CH search.
 constexpr size_t kMaxStoredConeSize = 256;
 
 void check_num_transit_nodes(int num_transit_nodes) {

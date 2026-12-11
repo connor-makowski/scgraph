@@ -131,6 +131,9 @@ from scgraph.graph_utils import (
     check_number,
 )
 
+# A witness search stops after 6 arcs because longer bypasses are less common.
+# Moving this higher slows down contraction and one off empirical test show little value in doing so.
+# Further tests could explore different hop limits for witness searches.
 _WITNESS_HOP_LIMIT = 6
 # Two sums of the same weights in another order can differ in their last
 # digits. The contraction and the TNR build count a route that is longer by

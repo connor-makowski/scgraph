@@ -1452,9 +1452,9 @@ std::tuple<const Graph*, int, const std::vector<int32_t>*> Graph::select_hierarc
         return {nullptr, 0, nullptr};
     }
     validate_non_negative_weights();
-    // Walk levels L1 -> L2 -> ... -> LN and select the deepest level that still keeps
-    // enough nodes to form a routing skeleton. If a higher level collapses almost the
-    // entire previous core into one chain, stay on the previous level.
+    // Keep the next level only if it has a sufficient number of kept nodes.
+    // Could be adjusted based on the size of the graph.
+    // For now setting to 32 as an initial choice to prevent over condensation of the hierarchy.
     constexpr size_t MIN_HIGHER_LEVEL_KEPT_NODES = 32;
     ensure_kept_graph();
     if (get_kept_node_ids().empty()) {

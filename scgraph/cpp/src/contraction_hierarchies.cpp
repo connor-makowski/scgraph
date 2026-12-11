@@ -9,6 +9,9 @@
 namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
+// A witness search stops after 6 arcs because longer bypasses are less common.
+// Moving this higher slows down contraction and one off empirical test show little value in doing so.
+// Further tests could explore different hop limits for witness searches.
 constexpr int kWitnessHopLimit = 6;
 
 // Throws std::invalid_argument (ValueError in Python) for a negative or NaN weight, with a
