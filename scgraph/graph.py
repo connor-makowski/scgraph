@@ -396,11 +396,14 @@ class GraphAlgorithms:
         best_dest_node: int,
         best_dist: float,
         predecessor: list[int],
+        length_only: bool = False,
     ) -> dict:
         """The path and the length that a search gives. Raises
         `PathNotFoundError` when no destination was reached."""
         if best_dest_node == -1 or best_dist == float("inf"):
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
+        if length_only:
+            return {"path": [], "length": best_dist}
         return {
             "path": self._reconstruct_path(best_dest_node, predecessor),
             "length": best_dist,
@@ -411,6 +414,7 @@ class GraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -432,7 +436,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -486,13 +493,16 @@ class GraphAlgorithms:
                             )
 
         _last_search_in_thread.node_scans = node_scans
-        return self._get_search_result(best_dest_node, best_dist, predecessor)
+        return self._get_search_result(
+            best_dest_node, best_dist, predecessor, length_only
+        )
 
     @algorithm(bidirectional=True, _use_kept_graph=True)
     def bidirectional_dijkstra(
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -514,7 +524,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -595,6 +608,8 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
+        if length_only:
+            return {"path": [], "length": best_dist}
 
         forward_path = self._reconstruct_path(meeting_node, forward_pred)
         # The backward predecessors lead from the meeting node to the destination
@@ -641,6 +656,7 @@ class GraphAlgorithms:
         max_edge_weight: float | None = None,
         *,
         bucket_width: float | None = None,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -671,6 +687,10 @@ class GraphAlgorithms:
             - Type: int | float | None
             - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,536 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -783,7 +803,9 @@ class GraphAlgorithms:
                             nodes_in_buckets += 1
 
         _last_search_in_thread.node_scans = node_scans
-        return self._get_search_result(best_dest_node, best_dist, predecessor)
+        return self._get_search_result(
+            best_dest_node, best_dist, predecessor, length_only
+        )
 
     @algorithm(bidirectional=True, _use_kept_graph=True)
     def bidirectional_buckets(
@@ -793,6 +815,7 @@ class GraphAlgorithms:
         max_edge_weight: float | None = None,
         *,
         bucket_width: float | None = None,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -823,6 +846,10 @@ class GraphAlgorithms:
             - Type: int | float | None
             - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,536 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -991,6 +1018,8 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
+        if length_only:
+            return {"path": [], "length": best_dist}
 
         forward_path = self._reconstruct_path(meeting_node, forward_pred)
         # The backward predecessors lead from the meeting node to the destination
@@ -1009,6 +1038,7 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         cycle_check_iterations: int | None = None,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1039,6 +1069,10 @@ class GraphAlgorithms:
             - Type: int | None
             - What: The number of iterations to loop over before checking for negative cycles
             - Default: None (Then set to the number of nodes in the graph)
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -1080,13 +1114,16 @@ class GraphAlgorithms:
         best_dest_node, best_dist = self._find_best_destination(
             distance_matrix, dest_dict
         )
-        return self._get_search_result(best_dest_node, best_dist, predecessor)
+        return self._get_search_result(
+            best_dest_node, best_dist, predecessor, length_only
+        )
 
     def a_star(
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         heuristic_fn: Callable[[int, int], int | float] | None = None,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1116,12 +1153,16 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         if heuristic_fn is None:
             return self.dijkstra(
                 origin_id=origin_id,
                 destination_id=destination_id,
+                length_only=length_only,
             )
         _, dest_dict = self._input_check(origin_id, destination_id)
         # The estimate reads the destination nodes of this call. On a reduced
@@ -1142,6 +1183,7 @@ class GraphAlgorithms:
                 if len(dest_dict) <= _MAX_DESTINATION_NODES_WITH_HEURISTIC
                 else None
             ),
+            length_only=length_only,
         )
 
     @algorithm(_use_kept_graph=True)
@@ -1150,6 +1192,7 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         estimate_to_destination: Callable[[int], int | float] | None,
+        length_only: bool = False,
     ) -> dict:
         """Run the A* search of `a_star` on the search graph.
 
@@ -1264,7 +1307,9 @@ class GraphAlgorithms:
                             (connected_key, possible_distance, connected_id),
                         )
         _last_search_in_thread.node_scans = node_scans
-        return self._get_search_result(best_dest_node, best_dist, predecessor)
+        return self._get_search_result(
+            best_dest_node, best_dist, predecessor, length_only
+        )
 
     # Mark search entry points that handle reduction directly instead of
     # using `@algorithm`, so `list_graph_algorithms` finds every algorithm.
@@ -1277,6 +1322,7 @@ class GraphAlgorithms:
         latitudes: array | memoryview,
         longitudes: array | memoryview,
         radius: float,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1341,6 +1387,7 @@ class GraphAlgorithms:
             origin_id=origin_id,
             destination_id=destination_id,
             heuristic_fn=heuristic_fn,
+            length_only=length_only,
         )
 
     @algorithm(_use_kept_graph=True)
@@ -1348,6 +1395,7 @@ class GraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1368,7 +1416,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -1405,7 +1456,9 @@ class GraphAlgorithms:
         best_dest_node, best_dist = self._find_best_destination(
             distance_matrix, dest_dict
         )
-        return self._get_search_result(best_dest_node, best_dist, predecessor)
+        return self._get_search_result(
+            best_dest_node, best_dist, predecessor, length_only
+        )
 
     @algorithm(_use_kept_graph=True)
     def bmssp(
@@ -1413,6 +1466,7 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         use_constant_degree_graph: bool = True,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1443,7 +1497,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         search_graph = self.search_graph
         if (
@@ -1452,7 +1509,10 @@ class GraphAlgorithms:
             or len(search_graph) < 2
         ):
             return GraphAlgorithms.dijkstra.__wrapped__(
-                self, origin_id=origin_id, destination_id=destination_id
+                self,
+                origin_id=origin_id,
+                destination_id=destination_id,
+                length_only=length_only,
             )
         if self._bmssp_graph is None:
             self._bmssp_graph = Bmssp(
@@ -1478,7 +1538,7 @@ class GraphAlgorithms:
                 raise
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE) from error
         return {
-            "path": output["path"],
+            "path": [] if length_only else output["path"],
             "length": output["length"],
         }
 
@@ -1594,13 +1654,11 @@ class GraphAlgorithms:
                 length_only=length_only,
             )
 
-        res = self.dijkstra(
+        return self.dijkstra(
             origin_id=origin_id,
             destination_id=destination_id,
+            length_only=length_only,
         )
-        if length_only:
-            res["path"] = []
-        return res
 
     def _validate_non_negative_weights_for_hierarchy(self) -> None:
         for origin_id, row in enumerate(self.graph):

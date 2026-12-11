@@ -32,7 +32,7 @@ from math import inf, isfinite
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
 from scgraph.errors import PathNotFoundError
-from scgraph.graph_utils import list_graph_algorithms
+from scgraph.graph_utils import list_graph_algorithms, supports_length_only
 from scgraph.node_snapping import get_connected_node_distances
 from scgraph.turn_restrictions import (
     find_route_end_at_junction,
@@ -873,6 +873,16 @@ class GeoGraphRouting:
         else:
             had_ch_settings = graph_object._has_ch_settings
             had_tnr_settings = graph_object._has_tnr_settings
+            if (
+                (totals_only or length_only)
+                and "length_only" not in algorithm_kwargs
+                and (
+                    circuity_ratio == 1.0
+                    or (len(origin_id) == 1 and len(destination_id) == 1)
+                )
+                and supports_length_only(algorithm_fn, search_function)
+            ):
+                algorithm_kwargs["length_only"] = True
             try:
                 output = self._find_route(
                     search_function,

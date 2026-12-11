@@ -460,7 +460,7 @@ def main():
     parser.add_argument(
         "--networks",
         metavar="NAMES",
-        help="networks for load, prepare and query, comma-separated (default: all"
+        help="networks for load, prepare, query and distance, comma-separated (default: all"
         " five; see bench.py --help)",
     )
     parser.add_argument(
