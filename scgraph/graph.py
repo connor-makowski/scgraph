@@ -409,7 +409,7 @@ class GraphAlgorithms:
             "length": best_dist,
         }
 
-    @algorithm(use_kept_graph=True)
+    @algorithm(_use_kept_graph=True)
     def dijkstra(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -497,7 +497,7 @@ class GraphAlgorithms:
             best_dest_node, best_dist, predecessor, length_only
         )
 
-    @algorithm(bidirectional=True, use_kept_graph=True)
+    @algorithm(bidirectional=True, _use_kept_graph=True)
     def bidirectional_dijkstra(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -648,7 +648,7 @@ class GraphAlgorithms:
 
     # Pure-Python bucket searches (Dial's algorithm). See
     # `scgraph/cpp/src/bucket_ring.hpp` for the full explanation.
-    @algorithm(use_kept_graph=True)
+    @algorithm(_use_kept_graph=True)
     def dijkstra_buckets(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -807,7 +807,7 @@ class GraphAlgorithms:
             best_dest_node, best_dist, predecessor, length_only
         )
 
-    @algorithm(bidirectional=True, use_kept_graph=True)
+    @algorithm(bidirectional=True, _use_kept_graph=True)
     def bidirectional_buckets(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1032,7 +1032,7 @@ class GraphAlgorithms:
             "length": best_dist,
         }
 
-    @algorithm(use_kept_graph=True)
+    @algorithm(_use_kept_graph=True)
     def dijkstra_negative(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1186,7 +1186,7 @@ class GraphAlgorithms:
             length_only=length_only,
         )
 
-    @algorithm(use_kept_graph=True)
+    @algorithm(_use_kept_graph=True)
     def _run_a_star(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1390,7 +1390,7 @@ class GraphAlgorithms:
             length_only=length_only,
         )
 
-    @algorithm(use_kept_graph=True)
+    @algorithm(_use_kept_graph=True)
     def bellman_ford(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1460,7 +1460,7 @@ class GraphAlgorithms:
             best_dest_node, best_dist, predecessor, length_only
         )
 
-    @algorithm(use_kept_graph=True)
+    @algorithm(_use_kept_graph=True)
     def bmssp(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1707,16 +1707,11 @@ class GraphAlgorithms:
         try:
             owner, level, to_orig = self._select_hierarchy_owner()
             if owner is not None and to_orig is not None:
-                user_h = settings.heuristic_fn
-                kept_h = (
-                    None
-                    if user_h is None
-                    else (lambda ch, cid: user_h(ch, to_orig[cid]))
-                )
                 self._ch_graph = CHGraph(
                     graph=owner._kept_graph,
                     settled_limit=settings.settled_limit,
-                    heuristic_fn=kept_h,
+                    # The heuristic gets the id of a node in the hierarchy.
+                    heuristic_fn=settings.heuristic_fn,
                 )
                 self._ch_hierarchy_level = level
                 return self._ch_graph
@@ -1742,12 +1737,6 @@ class GraphAlgorithms:
         try:
             owner, level, to_orig = self._select_hierarchy_owner()
             if owner is not None and to_orig is not None:
-                user_h = settings.heuristic_fn
-                kept_h = (
-                    None
-                    if user_h is None
-                    else (lambda ch, cid: user_h(ch, to_orig[cid]))
-                )
                 n_transit = min(
                     settings.num_transit_nodes, max(1, len(to_orig))
                 )
@@ -1755,7 +1744,8 @@ class GraphAlgorithms:
                     graph=owner._kept_graph,
                     settled_limit=settings.settled_limit,
                     num_transit_nodes=n_transit,
-                    heuristic_fn=kept_h,
+                    # The heuristic gets the id of a node in the hierarchy.
+                    heuristic_fn=settings.heuristic_fn,
                 )
                 self._tnr_hierarchy_level = level
                 return self._tnr_graph
@@ -1799,12 +1789,13 @@ class GraphAlgorithms:
         - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `contraction_hierarchy()` search or `prepare()` builds the hierarchy again with the same settings.
         - Call `remove_contraction_hierarchy()` to drop the hierarchy and forget its settings.
         - Calling this method again with the same settings keeps an existing hierarchy.
+        - On a reduced graph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `contraction_hierarchy()` of the graph, which takes the node ids of the graph.
 
         Optional Arguments:
 
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy
             - Default: None
         - `ch_graph_kwargs`:
             - Type: dict | None
@@ -1879,6 +1870,7 @@ class GraphAlgorithms:
         - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `tnr()` search or `prepare()` builds the hierarchy again with the same settings.
         - Call `remove_tnr_hierarchy()` to drop the hierarchy and forget its settings.
         - Calling this method again with the same settings keeps an existing hierarchy.
+        - On a reduced graph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `tnr()` of the graph, which takes the node ids of the graph.
 
         Optional Arguments:
 
@@ -1896,7 +1888,7 @@ class GraphAlgorithms:
             - Default: 50
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy
             - Default: None
         - `lazy`:
             - Type: bool
@@ -2304,7 +2296,9 @@ class Graph(
             super().reset_cache()
 
     def get_cache(self) -> list[dict | None]:
-        """Return cached shortest path trees, materializing kept-graph trees."""
+        """Return the cached shortest path trees. On a reduced graph, the call
+        first moves each tree of the kept nodes into the cache, as a tree with
+        one entry for each node of the graph."""
         if self._kept_cache and self._reduction is not None:
             self._ensure_kept_graph()
             n = len(self._graph)
@@ -2336,5 +2330,8 @@ class Graph(
         return super().get_cache()
 
     def set_cache(self, new_cache: list[dict | int]) -> None:
+        """Set the cached shortest path trees, as `GraphUtils.set_cache` does,
+        and forget the trees that `cached_shortest_path` built on the kept
+        nodes of a reduced graph."""
         self._kept_cache.clear()
         super().set_cache(new_cache)

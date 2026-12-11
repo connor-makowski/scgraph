@@ -428,7 +428,7 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
 
     // Expand start_node (hop 1) inline so direct 1-hop witnesses resolve without touching the heap.
     size_t resolved_count = 0;
-    double limit_tol = max_dist + 1e-9;
+    double limit_tol = max_dist * kMaxRatioOfEqualLengths;
     for (const auto& edge : active_out_[start_node]) {
         const int neighbor_id = edge.target;
         if (neighbor_id == avoid_node) {
@@ -443,7 +443,7 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
         witness_hops_[neighbor_id] = 1;
         if (witness_target_stamp_[neighbor_id] == tgen &&
             !witness_resolved_[neighbor_id] &&
-            nd <= witness_targets_[neighbor_id] + 1e-9) {
+            nd <= witness_targets_[neighbor_id] * kMaxRatioOfEqualLengths) {
             witness_resolved_[neighbor_id] = 1;
             if (++resolved_count >= num_targets) {
                 return;
@@ -466,7 +466,7 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
                 }
             }
         }
-        limit_tol = unresolved_max + 1e-9;
+        limit_tol = unresolved_max * kMaxRatioOfEqualLengths;
     }
 
     int settled_count = 1;
@@ -505,7 +505,7 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
                 witness_hops_[neighbor_id] = next_hops;
                 if (witness_target_stamp_[neighbor_id] == tgen &&
                     !witness_resolved_[neighbor_id] &&
-                    nd <= witness_targets_[neighbor_id] + 1e-9) {
+                    nd <= witness_targets_[neighbor_id] * kMaxRatioOfEqualLengths) {
                     witness_resolved_[neighbor_id] = 1;
                     if (++resolved_count >= num_targets) {
                         return;
@@ -572,7 +572,7 @@ int CHGraph::evaluate_shortcuts(int node_id) const {
                 continue;
             }
             const double sc_dist = in_w + out_edge.weight;
-            if (witness_seen_stamp_[dst] != witness_stamp_ || witness_distances_[dst] > sc_dist + 1e-9) {
+            if (witness_seen_stamp_[dst] != witness_stamp_ || witness_distances_[dst] > sc_dist * kMaxRatioOfEqualLengths) {
                 const int hops = in_edge.hops + out_edge.hops;
                 eval_added_hops_ += hops;
                 eval_shortcuts_.push_back({src, dst, node_id, hops, sc_dist});
@@ -659,7 +659,7 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
                 if (!heuristic_fn && !up_to_date[top_id]) {
                     top_est += static_cast<double>(level_[top_id] - pushed_level[top_id]);
                 }
-                if (current_heuristic > top_est + 1e-9) {
+                if (current_heuristic > top_est) {
                     pushed_level[node_id] = level_[node_id];
                     open_leaves.push({current_heuristic, node_id});
                     continue;
@@ -933,14 +933,14 @@ void CHGraph::finalize_hierarchy(std::vector<std::vector<UpwardBuildEdge>>& upwa
                     const int v = fwd_targets_[c];
                     if (f_st[v] == tst) {
                         const int uv = f_arc_of[v];
-                        if (ux + fwd_weights_[c] < fwd_weights_[uv] - 1e-12) {
+                        if ((ux + fwd_weights_[c]) * kMaxRatioOfEqualLengths < fwd_weights_[uv]) {
                             keep_f[uv] = 0;
                         }
                     }
                 }
                 for (int c = bwd_offsets_[x], ce = bwd_offsets_[x + 1]; c < ce; ++c) {
                     const int y = bwd_targets_[c];
-                    if (f_st[y] == tst && fwd_weights_[f_arc_of[y]] + bwd_weights_[c] < ux - 1e-12) {
+                    if (f_st[y] == tst && (fwd_weights_[f_arc_of[y]] + bwd_weights_[c]) * kMaxRatioOfEqualLengths < ux) {
                         keep_f[a] = 0;
                         break;
                     }
@@ -954,14 +954,14 @@ void CHGraph::finalize_hierarchy(std::vector<std::vector<UpwardBuildEdge>>& upwa
                     const int v = bwd_targets_[c];
                     if (b_st[v] == tst) {
                         const int vu = b_arc_of[v];
-                        if (xu + bwd_weights_[c] < bwd_weights_[vu] - 1e-12) {
+                        if ((xu + bwd_weights_[c]) * kMaxRatioOfEqualLengths < bwd_weights_[vu]) {
                             keep_b[vu] = 0;
                         }
                     }
                 }
                 for (int c = fwd_offsets_[x], ce = fwd_offsets_[x + 1]; c < ce; ++c) {
                     const int y = fwd_targets_[c];
-                    if (b_st[y] == tst && bwd_weights_[b_arc_of[y]] + fwd_weights_[c] < xu - 1e-12) {
+                    if (b_st[y] == tst && (bwd_weights_[b_arc_of[y]] + fwd_weights_[c]) * kMaxRatioOfEqualLengths < xu) {
                         keep_b[a] = 0;
                         break;
                     }

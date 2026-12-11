@@ -802,7 +802,7 @@ bool TNRGraph::reconstruct_access_leg(int start_node,
     const int* tgt = forward ? fwd_targets_.data() : bwd_targets_.data();
     const double* wts = forward ? fwd_weights_.data() : bwd_weights_.data();
     const int* tn_int_idx = int_transit_to_local_.data();
-    const double limit = target_dist + 1e-9;
+    const double limit = target_dist * kMaxRatioOfEqualLengths;
 
     st_arr[start_int] = st;
     d_arr[start_int] = 0.0;
@@ -862,7 +862,8 @@ std::optional<std::vector<int>> TNRGraph::reconstruct_transit_path(int origin_no
                                                                    int dest_node) const {
     const size_t idx = static_cast<size_t>(tf_local) * num_transit + tb_local;
     const int meeting_local = transit_meeting_local_[idx];
-    if (meeting_local == -1 || std::abs(transit_ch_dist_[idx] - distance_table_flat[idx]) > 1e-9) {
+    if (meeting_local == -1 || transit_ch_dist_[idx] > distance_table_flat[idx] * kMaxRatioOfEqualLengths ||
+        distance_table_flat[idx] > transit_ch_dist_[idx] * kMaxRatioOfEqualLengths) {
         return std::nullopt;
     }
 
@@ -912,7 +913,8 @@ bool TNRGraph::reconstruct_transit_edges(int origin_node,
                                          std::vector<int>& out_nodes) const {
     const size_t idx = static_cast<size_t>(tf_local) * num_transit + tb_local;
     const int meeting_local = transit_meeting_local_[idx];
-    if (meeting_local == -1 || std::abs(transit_ch_dist_[idx] - distance_table_flat[idx]) > 1e-9) {
+    if (meeting_local == -1 || transit_ch_dist_[idx] > distance_table_flat[idx] * kMaxRatioOfEqualLengths ||
+        distance_table_flat[idx] > transit_ch_dist_[idx] * kMaxRatioOfEqualLengths) {
         return false;
     }
 

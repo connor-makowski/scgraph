@@ -194,8 +194,8 @@ Most users need no option. This table gives the calls to add for each use:
 | What you do | What to call |
 |---|---|
 | You load a released network and ask a few routes, or one distance matrix | Nothing. The first query builds a reduction with one level |
-| You ask thousands of routes on one network in one process | `geograph.create_reduction(level_count=2)` after the load, then `geograph.prepare()` before the first route. Or a hierarchy ([Hierarchies: CH and TNR](#hierarchies-ch-and-tnr)) |
-| You run a server for days with a memory limit | The calls of the line above. When the memory is short, add `routes_to_the_boundary=["searched", "stored"]`, or `"searched"` for the least memory, and free a structure with `reset_cache(targets)` ([Preparing Upfront and Clearing Caches](#preparing-upfront-and-clearing-caches)) |
+| You ask thousands of routes on one network in one process | `geograph.create_reduction(level_count="auto")` after the load, then `geograph.prepare()` before the first route. Or a hierarchy ([Hierarchies: CH and TNR](#hierarchies-ch-and-tnr)) |
+| You run a server for days with a memory limit | The calls of the line above. When the memory is short, add `routes_to_the_boundary="searched"` for the least memory, and free a structure with `reset_cache(targets)` ([Preparing Upfront and Clearing Caches](#preparing-upfront-and-clearing-caches)) |
 | You create several metrics and ask for Pareto paths | Nothing. One reduction serves every metric |
 | You add and remove nodes and edges between queries | Nothing: the next query builds the reduction again. Before a long loop of edits and queries, call `remove_reduction()` |
 | You use the pure-Python build | Nothing. The results are the same. The routes to the boundary are always stored |
@@ -206,10 +206,10 @@ Each option of `create_reduction()` exchanges build time, memory and search time
 |---|---|---|---|
 | `iterations` | `-1`: passes until a pass hides no node | `iterations=1` runs one pass of each of the two stages, so `create_reduction()` takes less time | Fewer nodes are hidden, so each search visits more nodes |
 | `reduction_rule` | `"star_mesh"` | `"star_triangle"` and `"pass_through"` take less time on a small network, on one or two processors and in pure Python | `"star_triangle"` and `"pass_through"` hide fewer nodes, so each search visits more nodes |
-| `level_count` | `1` | With `2`, the reduction reduces the graph of its kept nodes once more. `create_reduction()` takes more time, and the reduction uses more memory | With `2`, a search visits fewer nodes, so it takes less time |
-| `max_node_count_of_chain` | `256` nodes in a chain of hidden nodes | A larger limit, or `None` for no limit, makes `create_reduction()` take more time, because a chain then holds more routes | A smaller limit hides fewer nodes, so each search visits more nodes |
+| `level_count` | `1`. An integer from 1 to 16, or `"auto"` | Each level after the first reduces the kept nodes of the level below once more. `create_reduction()` takes more time, and the reduction uses more memory | With more levels, a search visits fewer nodes, so it takes less time |
+| `max_node_count_of_chain` | `"auto"`: the largest node count of a chain of hidden nodes at each level, from the count of levels (below). One value, or a list with one value for each level | A larger limit, or `None` for no limit, makes `create_reduction()` take more time, because a chain then holds more routes. Only the first level accepts `None` | A smaller limit hides fewer nodes, so each search visits more nodes |
 | `routes_to_the_boundary` | `"auto"`: scgraph chooses for each level. One value, or a list with one value for each level | With `"searched"`, a level stores no route from a reduced node to the kept nodes next to its chain. The reduction then uses less memory, and its build takes less time. The pure-Python build always stores these routes | With `"searched"`, a query searches the chain of a reduced origin or destination, and the chain of each contracted edge of its path. So a search takes more time |
-| `max_edge_count_of_node_to_remove_beaten_edges` | `"auto"`: `0` at the first level, `256` at the second level. One value, or a list with one value for each level | A beaten edge joins two kept nodes, and a route of two edges through another kept node is shorter. A larger limit, or `None` for no limit, removes more beaten edges and makes `create_reduction()` take more time | A smaller limit, or `0`, keeps more beaten edges, so each search reads more edges |
+| `max_edge_count_of_node_to_remove_beaten_edges` | `"auto"`: `0` at the first level, `256` at every higher level. One value, or a list with one value for each level | A beaten edge joins two kept nodes, and a route of two edges through another kept node is shorter. A larger limit, or `None` for no limit, removes more beaten edges and makes `create_reduction()` take more time | A smaller limit, or `0`, keeps more beaten edges, so each search reads more edges |
 | `lazy` | `False`: builds the reduction at the call, for example at the start of a server | `lazy=True` records the settings and builds nothing, as the loaders do | The first query or `prepare()` that needs the reduction builds it |
 
 One reduction serves every metric of the geograph. For a loaded network, create your metrics before the first query. After `create_reduction()`, a metric that you create makes the next query or `prepare()` build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
@@ -224,20 +224,38 @@ A **reduction rule** marks the nodes that `create_reduction()` hides. `reduction
 
 Of these reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. With the C++ extension, each reduction rule runs on several threads ([Threads](#threads)).
 
-`level_count=2` reduces in two levels. The first level is the reduction of `reduction_rule`. The second level reduces the kept nodes once more, with tests that accept more new edges, when they are more than `max_node_count_of_chain`. With fewer kept nodes, the reduction has one level. Two levels need a limit, so `max_node_count_of_chain=None` then raises a `ValueError`. At the second level, the first test runs in two stages (stage 1 on several threads with the C++ extension), and each later test runs on one thread. `iterations` counts the passes of each stage and of each later test.
+`level_count` gives the largest count of levels. The first level is the reduction of `reduction_rule`. Each higher level reduces the kept nodes of the level below once more, with tests that accept more new edges. `create_reduction()` adds a level only when the level below keeps more nodes than `max_node_count_of_chain` of the new level, and when the tests hide at least one node:
 
-Choose `level_count=2` when the searches between two edits save more time than `create_reduction()` adds. Example: `create_reduction()` takes 3 s more and each search takes 1 ms less, so two levels pay back after 3,000 searches. After a load, call `geograph.create_reduction(level_count=2)`. `cached_shortest_path`, `distance_matrix`, `get_pareto_paths`, `contraction_hierarchy` and `tnr` search the first level, so their times do not change. When the first level keeps about `max_node_count_of_chain` nodes, two levels make no search faster.
+| `level_count` | The levels that `create_reduction()` builds |
+|---|---|
+| An integer from 1 to 16 | Levels until this count, or until it cannot add a level |
+| `"auto"` | The same, and it also stops when a new level hides less than 30 % of the nodes of its graph. It builds 16 levels at most |
 
-`routes_to_the_boundary` chooses, for each level, whether the level stores its routes to the boundary or a search finds them. A route to the boundary joins a reduced node to a kept node next to its chain. The docstring of `Graph.create_reduction` gives the rule of `"auto"`, and when to choose each value. With two levels, `["searched", "stored"]` uses less memory than `"auto"`, and a search stays fast. `"searched"` uses the least memory.
+A higher level needs a chain limit, so `max_node_count_of_chain=None` raises a `ValueError` for any level after the first. At a higher level, the first test runs in two stages (stage 1 on several threads with the C++ extension), and each later test runs on one thread. `iterations` counts the passes of each stage and of each later test.
+
+Choose more levels when the searches between two edits save more time than `create_reduction()` adds. Example: `create_reduction()` takes 3 s more and each search takes 1 ms less, so the levels pay back after 3,000 searches. After a load, call `geograph.create_reduction(level_count="auto")`. Give an integer in place of `"auto"` to limit the build time and the memory of the reduction. `cached_shortest_path`, `distance_matrix` and `get_pareto_paths` search the first level, so their times do not change. `contraction_hierarchy` and `tnr` build their hierarchy on the deepest level that keeps 32 nodes or more. When the first level keeps about `max_node_count_of_chain` nodes, more levels make no search faster.
+
+`max_node_count_of_chain="auto"` gives each level a chain limit from the count of levels:
+
+| `level_count` | The limit of each level |
+|---|---|
+| 1 or 2 | 256 |
+| 3 | 64, then 128 and 128 |
+| 4 to 16, or `"auto"` | 64 |
+
+Keep `"auto"` unless you compare the build time and the search time of other limits on your network. A larger limit hides more nodes at each level, so a search visits fewer nodes, and `create_reduction()` takes more time.
+
+`routes_to_the_boundary` chooses, for each level, whether the level stores its routes to the boundary or a search finds them. A route to the boundary joins a reduced node to a kept node next to its chain. The docstring of `Graph.create_reduction` gives the rule of `"auto"`, and when to choose each value. With `"auto"`, every higher level stores its routes. `"searched"` uses the least memory.
 
 `reduction_level_statistics` shows what the reduction has built. It has one row for each level. A read builds nothing, so call `prepare()` first:
 
 ```python
-north_america.create_reduction(level_count=2)
+north_america.create_reduction(level_count="auto")
 north_america.prepare(["reduction"])
 print(north_america.reduction_level_statistics)
-# [{'name': 'first level', 'kept_node_count': ..., 'stored_edge_count': ..., 'routes_to_the_boundary': 'stored'},
-#  {'name': 'second level', 'kept_node_count': ..., 'stored_edge_count': ..., 'routes_to_the_boundary': ...}]
+# [{'name': 'first level', 'kept_node_count': ..., 'stored_edge_count': ..., 'routes_to_the_boundary': ...},
+#  {'name': 'second level', 'kept_node_count': ..., 'stored_edge_count': ..., 'routes_to_the_boundary': 'stored'},
+#  ...]
 ```
 
 No value changes a length. On a level that searches its routes, a hierarchy and the first read of `reduced_graph_connections` build a second reduction with stored routes. The graph then uses more memory.
@@ -289,12 +307,14 @@ from scgraph import CHGraph, TNRGraph
 ch = oceania_roads.create_contraction_hierarchy()
 ch.save_as_chjson("oceania_roads.chjson")
 ch = CHGraph.load_from_chjson("oceania_roads.chjson")
-# A hierarchy answers a query between two node ids: ch.get_shortest_path(origin_id, destination_id)
+# A hierarchy answers a query between two of its node ids: ch.get_shortest_path(origin_id, destination_id)
 
 tnr = oceania_roads.create_tnr_hierarchy()
 tnr.save_as_tnrjson("oceania_roads.tnrjson")
 tnr = TNRGraph.load_from_tnrjson("oceania_roads.tnrjson")
 ```
+
+On a reduced graph, such as a loaded network, the returned hierarchy holds the kept nodes only, numbered from 0 in the order of their node ids. To query with the node ids of the graph, use `get_shortest_path` with `algorithm_fn`, or call `remove_reduction()` before you create the hierarchy.
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#trees-and-hierarchies) explains how a tree and a hierarchy answer a query.
 

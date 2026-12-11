@@ -268,6 +268,6 @@ def should_add_second_level(
 
 
 # Minimum percentage of nodes a higher level must hide to be attached when
-# level_count == -1, and safety cap on automatic levels.
+# level_count="auto", and safety cap on automatic levels.
 MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30
 MAX_AUTO_LEVEL_COUNT = 16

@@ -663,32 +663,17 @@ std::function<double(CHGraph*, int)> GraphReducer::wrap_heuristic(std::function<
     };
 }
 
+// The heuristic gets the id of a node in the hierarchy, so that it can call default_heuristic.
 std::shared_ptr<CHGraph> GraphReducer::create_kept_ch_graph(
-    std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit,
-    const std::vector<int32_t>* to_orig) const {
-    std::function<double(CHGraph*, int)> kept_heuristic = nullptr;
-    if (heuristic_fn) {
-        const std::vector<int32_t> map = to_orig ? *to_orig : kept_node_ids_;
-        kept_heuristic = [map, heuristic_fn](CHGraph* ch, int kept_id) {
-            return heuristic_fn(ch, map[kept_id]);
-        };
-    }
-    return std::make_shared<CHGraph>(kept_graph_, settled_limit, std::move(kept_heuristic));
+    std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {
+    return std::make_shared<CHGraph>(kept_graph_, settled_limit, std::move(heuristic_fn));
 }
 
 std::shared_ptr<TNRGraph> GraphReducer::create_kept_tnr_graph(
-    int num_transit_nodes, std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit,
-    const std::vector<int32_t>* to_orig) const {
+    int num_transit_nodes, std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {
     const int k = static_cast<int>(kept_node_ids_.size());
     const int n_transit = std::min(num_transit_nodes, std::max(1, k));
-    std::function<double(CHGraph*, int)> kept_heuristic = nullptr;
-    if (heuristic_fn) {
-        const std::vector<int32_t> map = to_orig ? *to_orig : kept_node_ids_;
-        kept_heuristic = [map, heuristic_fn](CHGraph* ch, int kept_id) {
-            return heuristic_fn(ch, map[kept_id]);
-        };
-    }
-    return std::make_shared<TNRGraph>(kept_graph_, settled_limit, n_transit, std::move(kept_heuristic));
+    return std::make_shared<TNRGraph>(kept_graph_, settled_limit, n_transit, std::move(heuristic_fn));
 }
 
 std::shared_ptr<CHGraph> GraphReducer::create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {

@@ -745,7 +745,7 @@ NB_MODULE(cpp, m) {
              nb::arg("routes_to_the_boundary").none() = "auto",
              nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none() = "auto", nb::arg("lazy").none() = false,
              nb::sig("def create_reduction(self, iterations: int = -1, *, reduction_rule: str = 'star_mesh', "
-                     "level_count: int = 1, max_node_count_of_chain: int | None | str | list[int | None | str] | tuple[int | None | str, ...] = 'auto', "
+                     "level_count: int | str = 1, max_node_count_of_chain: int | None | str | list[int | None | str] | tuple[int | None | str, ...] = 'auto', "
                      "routes_to_the_boundary: str | list[str] | tuple[str, ...] = 'auto', "
                      "max_edge_count_of_node_to_remove_beaten_edges: int | None | str | list | tuple = 'auto', "
                      "lazy: bool = False) -> None"),

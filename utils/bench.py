@@ -73,15 +73,16 @@ the same network, the same state and the same pairs of points. CH Prep and TNR P
 are the times of create_contraction_hierarchy and of create_tnr_hierarchy with their
 default settings, after the reduction of the row. The columns CH and TNR of the
 query section then search these hierarchies. oak_ridge_maritime, north_america_rail,
-marnet and us_freeway get these columns for every state, and world_highways_and_marnet
-gets them for Star-Mesh (L-1) (in C++). On world_highways_and_marnet without multi-level
-reduction, CH Prep takes minutes and TNR Prep needs more than 2 GiB, so 1-level
-hierarchies on a large road network are measured on Western Europe, the part of this
-network inside WESTERN_EUROPE_BOX. The part keeps the nodes
+marnet and us_freeway get these columns for every state. world_highways_and_marnet
+gets them for Star-Mesh, Automatic Levels (Full), with the C++ build. On
+world_highways_and_marnet with one level, CH Prep takes minutes, and TNR Prep needs
+more than 2 GiB. So the hierarchies of one level on a large road network are measured on
+Western Europe, the part of this network inside WESTERN_EUROPE_BOX. The part keeps the nodes
 of the box and the edges between them, then its largest connected part: about
-110,000 nodes. Its first state is Star-Mesh (L1), or Pass-Through (Full) in a
-version without the star-mesh rule. Its second state is Star-Mesh (L-1), also with
-the hierarchy columns. The part is measured with the C++ build, when
+110,000 nodes. Its first state is Star-Mesh (Full), or Pass-Through (Full) in a
+version without the star-mesh rule. Its second state is Star-Mesh, 2 Levels (Full),
+without the hierarchy columns, as in the versions before automatic levels. Its third
+state is Star-Mesh, Automatic Levels (Full), with the hierarchy columns. The part is measured with the C++ build, when
 world_highways_and_marnet is among the networks. It has no route between
 continents, and its times do not predict the times of the whole network.
 
@@ -128,8 +129,11 @@ sequence in one process, so a row's time and memory depend on the rows before it
 compare runs of the same --only and --networks. Reduction states are explicit:
 
     Not Reduced             no reduction (the loads pass reduce_iterations=0)
-    Star-Mesh (L1)          the star-mesh reduction rule, with level_count=1
-    Star-Mesh (L-1)         the star-mesh reduction rule, with level_count=-1 (auto multi-level)
+    Pass-Through (Full)     the reduction rule of the pass-through nodes
+    Star-Triangle (Full)    the star-triangle reduction rule
+    Star-Mesh (Full)        the star-mesh reduction rule
+    Star-Mesh, 2 Levels (Full)  the star-mesh reduction rule, with level_count=2
+    Star-Mesh, Automatic Levels (Full)  the star-mesh reduction rule, with level_count="auto"
 
 "Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
 A state of n passes would be named "Pass-Through (n Pass)". A geograph builds its
@@ -245,16 +249,23 @@ HIERARCHY_NETWORKS = [
 # count of levels of its reduction
 REDUCTION_STATES = [
     ("Not Reduced", 0, None, 1),
-    ("Star-Mesh (L1)", -1, "star_mesh", 1),
-    ("Star-Mesh (L-1)", -1, "star_mesh", -1),
+    ("Pass-Through (Full)", -1, "pass_through", 1),
+    ("Star-Triangle (Full)", -1, "star_triangle", 1),
+    ("Star-Mesh (Full)", -1, "star_mesh", 1),
+    ("Star-Mesh, 2 Levels (Full)", -1, "star_mesh", 2),
+    ("Star-Mesh, Automatic Levels (Full)", -1, "star_mesh", "auto"),
 ]
 
 # The state that a comparison reads in its first version, for a state that this
-# version does not have. Release 3.6.0 has the pass-through rule only, and
-# earlier 4.0 commits have level_count=1 (and 2) without level_count=-1.
+# version does not have. Release 3.6.0 has the pass-through rule only, so a row of
+# another reduction rule is compared with its `Pass-Through (Full)` row. A row with
+# two levels is compared with the row of its reduction rule with one level, and a
+# row with automatic levels with the row of two levels.
 REFERENCE_STATE_OF_MISSING_STATE = {
-    "Star-Mesh (L1)": "Pass-Through (Full)",
-    "Star-Mesh (L-1)": "Star-Mesh (L1)",
+    "Star-Triangle (Full)": "Pass-Through (Full)",
+    "Star-Mesh (Full)": "Pass-Through (Full)",
+    "Star-Mesh, 2 Levels (Full)": "Star-Mesh (Full)",
+    "Star-Mesh, Automatic Levels (Full)": "Star-Mesh, 2 Levels (Full)",
 }
 # The frozen scenario of the Pareto paths (see the docstring): the network, the
 # metric "hours" (also created by the misc section), the width in degrees of the
@@ -408,7 +419,7 @@ def time_reduce(graph_object, iterations, reduction_rule, level_count):
             )[0]
         except (AttributeError, TypeError, ValueError):
             # The version has no create_reduction(), no parameter `level_count`,
-            # or does not accept this value of `level_count` (such as -1)
+            # or does not accept this value of `level_count` (such as "auto")
             return None
     reduction_method = get_reduction_method(graph_object)
     try:
@@ -645,16 +656,10 @@ def bench_western_europe(results):
         )
 
     # A version without the star-mesh rule has the pass-through rule
-    if not bench("Star-Mesh (L1)", True):
-        bench_reduction_state(
-            results,
-            WESTERN_EUROPE,
-            geo,
-            ("Pass-Through (Full)", -1, "pass_through", 1),
-            WESTERN_EUROPE_PAIRS,
-            True,
-        )
-    bench("Star-Mesh (L-1)", True)
+    if not bench("Star-Mesh (Full)", True):
+        bench("Pass-Through (Full)", True)
+    bench("Star-Mesh, 2 Levels (Full)", False)
+    bench("Star-Mesh, Automatic Levels (Full)", True)
 
 
 def load_reduced_geograph(net):
@@ -764,7 +769,7 @@ def bench_networks(results, networks):
 
             for state in REDUCTION_STATES:
                 should_build_hierarchies = net in HIERARCHY_NETWORKS or (
-                    state[3] == -1 and has_cpp()
+                    state[3] == "auto" and has_cpp()
                 )
                 bench_reduction_state(
                     results,
@@ -1144,8 +1149,9 @@ def build_ladder(leg_count):
 
 # The operations of the synthetic section. A reduction has the name of its
 # state in REDUCTION_STATES.
-ONE_LEVEL, MULTI_LEVEL = "Star-Mesh (L1)", "Star-Mesh (L-1)"
-REDUCTIONS = [ONE_LEVEL, MULTI_LEVEL]
+ONE_LEVEL, TWO_LEVELS = "Star-Mesh (Full)", "Star-Mesh, 2 Levels (Full)"
+AUTOMATIC_LEVELS = "Star-Mesh, Automatic Levels (Full)"
+REDUCTIONS = [ONE_LEVEL, TWO_LEVELS, AUTOMATIC_LEVELS]
 CH_PREP = "CH Prep"
 SEARCH_COUNT = 200
 SEARCHES = f"{SEARCH_COUNT} Dijkstra Searches, {ONE_LEVEL}"
