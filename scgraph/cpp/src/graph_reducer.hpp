@@ -97,7 +97,7 @@ protected:
     // Dense kept-node CSR (only the K kept nodes of this level, numbered 0..K-1) used by all
     // reduced-graph searches, hierarchies, and level-2 construction.
     mutable std::mutex kept_cache_mutex_;
-    mutable bool kept_graph_built_ = false;
+    mutable std::atomic<bool> kept_graph_built_{false};
     mutable std::vector<int32_t> kept_node_ids_;
     mutable std::vector<int32_t> node_to_kept_id_;
     mutable CsrGraph kept_graph_;
@@ -248,10 +248,9 @@ public:
     void append_expanded_kept_nodes(const std::vector<int>& kept_nodes, std::vector<int>& out) const;
     void validate_non_negative_weights() const;
     std::function<double(CHGraph*, int)> wrap_heuristic(std::function<double(CHGraph*, int)> heuristic_fn = nullptr) const;
-    std::shared_ptr<CHGraph> create_kept_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50,
-                                                  const std::vector<int32_t>* to_orig = nullptr) const;
+    std::shared_ptr<CHGraph> create_kept_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
     std::shared_ptr<TNRGraph> create_kept_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
-                                                    int settled_limit = 50, const std::vector<int32_t>* to_orig = nullptr) const;
+                                                    int settled_limit = 50) const;
     std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
     std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
 

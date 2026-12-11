@@ -23,9 +23,10 @@ from u to w skips. `forward_graph[u]` holds the edges from u to the nodes of hig
 shortcuts included. `backward_graph[w]` holds the edges into w from the nodes of higher
 rank, and `backward_graph[w][u]` is the weight of the edge from u to w.
 
-Example: the order is 0, 1, 2, 3. The contraction of node 0 adds the shortcuts from 1 to
-3 and from 3 to 1, of length 5, so `shortcuts` is `{(1, 3): 0, (3, 1): 0}`.
-`forward_graph[1]` is `{2: 6, 3: 5}`, and `backward_graph[2]` is `{3: 7}`.
+Example: the order is 2, 3, 0, 1, so `ranks` is `[2, 3, 0, 1]`. The contraction of node 2
+adds no shortcut. The route 1, 0, 3, of length 5, is shorter than the route 1, 2, 3, of
+length 13. The later contractions add no shortcut either, so `shortcuts` is `{}`.
+`forward_graph[2]` is `{1: 6, 3: 7}`, and `backward_graph[0]` is `{1: 2}`.
 
 HOW A RUN GOES
 
@@ -72,15 +73,19 @@ shortcut from u to w by the edges from u to v and from v to w, with v =
 `shortcuts[(u, w)]`, iteratively until only original edges remain.
 
 Example: every node has the starting importance 0.2, and node 0 comes first by its id.
-Its importance is 0 + 2 / 5 + 4 / 5 = 1.2. Node 0 goes back into the queue, and every
-other node evaluates to 1.2 as well. Node 0 then gets rank 0. The witness search from
-node 1 stops at the distance 5. The route 1, 2, 3 has the length 13, so the contraction
-adds the shortcut from 1 to 3. Node 1 then gets rank 1, node 2 rank 2, and node 3 rank
-3. From 1 to 3, the forward search follows the shortcut to node 3, at 5. The path
-`[1, 3]` unpacks to `[1, 0, 3]`.
-From 0 to 2, the forward search reaches node 1 at 2 and node 3 at 3. The backward search
-reaches node 3 at 7, for a candidate of 10. Then the forward search reaches node 2 at 8
-through node 1, and the result is `[0, 1, 2]`, of length 8.
+Without node 0, the shortest route from 1 to 3 is 1, 2, 3, of length 13. So node 0 needs
+the shortcuts from 1 to 3 and from 3 to 1, of length 5. Its importance is
+0 + 2 / 5 + 4 / 5 = 1.2, so node 0 goes back into the queue. Node 1 also gets 1.2 and
+goes back into the queue. Node 2 needs no shortcut, because the witness search from node
+1 finds the route 1, 0, 3, of length 5. Its importance is -1 / (1 + 0) = -1, and node 2
+gets rank 0. Node 3 now has node 0 as its only neighbor. Its importance is
+-1 / (1 + 1) = -0.5, and node 3 gets rank 1. Node 0 then gets rank 2, and node 1 rank 3.
+From 1 to 3, the forward search holds node 1 only, because node 1 has the highest rank.
+The backward search reaches node 0 at 3, then node 1 at 3 + 2 = 5. The result is
+`[1, 0, 3]`, of length 5.
+From 0 to 2, the forward search reaches node 1 at 2. The backward search reaches node 1
+at 6 and node 3 at 7. The two searches meet at node 1, and the result is `[0, 1, 2]`, of
+length 2 + 6 = 8.
 
 WHY THE RESULT IS RIGHT
 
@@ -90,8 +95,8 @@ distances between the nodes that are left. A witness search that stops early onl
 shortcuts that are not needed. So for each pair of nodes, a shortest route exists that
 goes up in rank, then down. The forward search finds its upward part, and the backward
 search finds its downward part. The two meet at its highest node. Example: the route
-1, 0, 3 goes down to node 0, of rank 0. The shortcut from 1 to 3 replaces it by a route
-that goes up from rank 1 to rank 3.
+1, 0, 3 starts at node 1, of rank 3. It goes down to node 0, of rank 2, and to node 3, of
+rank 1. So it needs no shortcut, and the two searches meet at node 1.
 
 The upward edges of a node are its edges to and from the nodes of higher rank. The
 preprocessing reads them in the rows of the node after the last contraction. A
@@ -99,8 +104,8 @@ contraction removes the contracted node from the rows of its neighbors. So no ro
 node that is not contracted names a contracted node. A later contraction changes only
 the rows of nodes that are not contracted. It also adds shortcuts only between such
 nodes. So the rows of a contracted node never change after its contraction. Example:
-node 0 of the ring is contracted first. Its rows name nodes 1 and 3, so
-`forward_graph[0]` is `{1: 2, 3: 3}`.
+node 2 of the ring is contracted first. Its rows name nodes 1 and 3, so
+`forward_graph[2]` is `{1: 6, 3: 7}`.
 
 The weights are not negative, so each side takes its distances from its queue in
 increasing order. A route through a node that a side holds at the distance d is at least
@@ -109,8 +114,9 @@ does not queue it. For the same reason, the search can stop when both queue head
 or above the best length. A skipped entry loses no route, because the side holds its
 node at a shorter distance. Either the node is in the queue at that distance, or that
 distance is not below the best length and the node needs no scan. Example: from 0 to
-2, the best length becomes 8 when the forward search reaches node 2 through node 1.
-Node 2 is not queued, because 8 is not below 8. These two searches skip no entry.
+2, the best length becomes 8 when the two searches meet at node 1. The backward search
+then scans node 3, at 7, and reaches node 0 at 7 + 3 = 10. Node 0 is not queued, because
+10 is not below 8. These two searches skip no entry.
 """
 
 import json
@@ -126,6 +132,10 @@ from scgraph.graph_utils import (
 )
 
 _WITNESS_HOP_LIMIT = 6
+# Two sums of the same weights in another order can differ in their last
+# digits. The contraction and the TNR build count a route that is longer by
+# this ratio or less as equally long, whatever the scale of the weights.
+_MAX_RATIO_OF_EQUAL_LENGTHS = 1.0 + 1e-12
 
 
 def _check_hierarchy_weight(
@@ -374,7 +384,10 @@ class CHGraphPreprocessing:
 
             for out_neighbor_id in witness_target_ids:
                 shortcut_distance = witness_targets[out_neighbor_id]
-                if distances[out_neighbor_id] > shortcut_distance + 1e-9:
+                if (
+                    distances[out_neighbor_id]
+                    > shortcut_distance * _MAX_RATIO_OF_EQUAL_LENGTHS
+                ):
                     hops = in_hop + out_hops_row.get(out_neighbor_id, 1)
                     self._eval_added_hops += hops
                     shortcuts.append(
@@ -446,7 +459,7 @@ class CHGraphPreprocessing:
 
         # Expand start_node (hop 1) inline so direct 1-hop witnesses resolve
         # without touching the heap.
-        limit_tol = max_dist + 1e-9
+        limit_tol = max_dist * _MAX_RATIO_OF_EQUAL_LENGTHS
         for neighbor_id, weight in contracting_graph[start_node].items():
             if neighbor_id == avoid_node or contracted[neighbor_id]:
                 continue
@@ -460,7 +473,7 @@ class CHGraphPreprocessing:
             if (
                 target_limit is not None
                 and not witness_resolved[neighbor_id]
-                and weight <= target_limit + 1e-9
+                and weight <= target_limit * _MAX_RATIO_OF_EQUAL_LENGTHS
             ):
                 witness_resolved[neighbor_id] = True
                 resolved_count += 1
@@ -478,7 +491,7 @@ class CHGraphPreprocessing:
                     lim = targets[tid]
                     if lim > unresolved_max:
                         unresolved_max = lim
-            limit_tol = unresolved_max + 1e-9
+            limit_tol = unresolved_max * _MAX_RATIO_OF_EQUAL_LENGTHS
 
         settled_count = 1
         while open_leaves and settled_count < settled_limit:
@@ -515,7 +528,8 @@ class CHGraphPreprocessing:
                     if (
                         target_limit is not None
                         and not witness_resolved[neighbor_id]
-                        and possible_distance <= target_limit + 1e-9
+                        and possible_distance
+                        <= target_limit * _MAX_RATIO_OF_EQUAL_LENGTHS
                     ):
                         witness_resolved[neighbor_id] = True
                         resolved_count += 1
@@ -628,7 +642,7 @@ class CHGraphPreprocessing:
                             hierarchy_depth_of_each_node[top_id]
                             - pushed_level[top_id]
                         )
-                    if current_heuristic > top_est + 1e-9:
+                    if current_heuristic > top_est:
                         pushed_level[node_id] = hierarchy_depth_of_each_node[
                             node_id
                         ]

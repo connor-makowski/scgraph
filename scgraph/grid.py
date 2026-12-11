@@ -573,7 +573,8 @@ class GridGraph:
             - Default: {}
         - `length_only`
             - Type: bool
-            - What: If True, skips path reconstruction and returns only `{"length": length}`. Cannot be combined with `output_path=True`.
+            - What: If True, the search builds no path. The result holds the length only, as `{"length": length}`. The length is the same as with False.
+            - Note: A ValueError is raised if `output_path` is also True.
             - Default: False
         - `**kwargs`
             - Additional keyword arguments. These are included for forwards and backwards compatibility reasons, but are not currently used.

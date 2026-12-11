@@ -12,9 +12,25 @@
 
 #include "graph_utils.hpp"
 
-// Reusable stamped search states, target lookup tables, boundary projection maps,
-// and path reconstruction helpers shared by the routing algorithms in graph.cpp
-// and the outer reduced-graph runner in reduced_query.hpp.
+// The structures of this file hold the state of one search, for the searches of graph.cpp and for
+// run_reduced_entries (reduced_query.hpp). graph.cpp keeps one instance of each structure for each
+// thread (thread_local). So a search reuses the memory of the previous search of its thread.
+// Two threads never write the same instance. This matters because a search that
+// calls a Python function, such as a heuristic_fn, can let the interpreter run another thread.
+// - SearchNodeState: the distance and the predecessor of a node in a search in one direction.
+//   BidirNodeState holds them for both directions of a bidirectional search.
+// - StampedNodeStates: the state of every node. Each search gets a new stamp, and a state with
+//   another stamp counts as not visited. So no search clears the array.
+// - StampedTargetMap: the exit distance of each destination node. TargetView is a copy of its
+//   fields that a search keeps in local variables during its loop.
+// - StampedBoundaryMap, with one BoundarySlot for each kept node: the kept nodes that one end of a
+//   query reaches (reduced_query.hpp, HOW THE DATA IS STORED).
+// - AStarQueueEntry: an item of the queue of A*. AStarBuffers: the node states, the heuristic
+//   values, the queue and the destinations of A*.
+// - RestoreOnExit and DepthGuard set a flag or a depth, and give it back its value when the scope
+//   ends, also after an exception.
+// - fill_entries_into gives the entries of an origin or of a destination. build_path_from_states
+//   and build_bidir_path_from_states give the path of a search from the states of its nodes.
 
 // The state of a node in a single-sided search. A "stamp" is the number of the search
 // that last wrote a state. A search reads a state only when its stamp matches the

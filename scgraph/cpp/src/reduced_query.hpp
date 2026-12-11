@@ -14,16 +14,96 @@
 #include "search_buffers.hpp"
 #include "searches_in_chain.hpp"
 
-// Outer execution framework for running any shortest-path search engine on a
-// reduced Graph (one or two levels).
+// run_reduced_entries answers one query of any search on a reduced graph, over any number of
+// levels. Each algorithm of graph.cpp gives its search as a function, search_fn.
 //
-// Each routing algorithm passes a search lambda operating on a dense CSR graph
-// (0..K-1 when reduced, 0..N-1 when unreduced). This header handles:
-//   1. Bounded intra-chain search when origin and destination share a chain.
-//   2. Zero-allocation boundary projection onto kept nodes (0..K-1) via
-//      StampedBoundaryMap, supporting both stored and searched boundary routes.
-//   3. Recursive descent into a dense K_1-node second_level_graph_ when enabled.
-//   4. Path expansion (origin leg, kept edges/nodes, destination leg).
+// WHAT IT ANSWERS
+//   Each end of a query is a list of "entries": a node id with a start distance, or an exit
+//   distance for the destination. An int end is one entry at distance 0 (fill_entries_into).
+//   The result is the length of the shortest route from an origin entry to a destination
+//   entry, with these distances, and the node ids of this route. The length is the length on
+//   the graph without reduction. Of two routes with the same length, the path can be either.
+//
+// TERMS
+//   A reduction hides the "reduced nodes" of a graph. The other nodes are "kept nodes". A
+//   "chain" is a group of reduced nodes joined by edges. A "boundary node" of a chain is a kept
+//   node with an edge to or from the chain. A contracted edge joins two kept nodes, and stands
+//   for the shortest route between them through reduced nodes, its "hidden nodes".
+//   A "level" is one reduction, held by one Graph. Level 1 reduces the graph of the caller.
+//   Level 2 reduces the kept graph of level 1, and so on (get_second_level_graph).
+//   The "kept graph" of a level holds its K kept nodes, with the "kept ids" 0 to K-1 in the
+//   order of their node ids. A kept id of level n is a node id of level n + 1.
+//   Example, used in every part: a path of 7 nodes, with edges both ways:
+//     0-1: 2, 1-2: 3, 2-3: 4, 3-4: 1, 4-5: 2, 5-6: 5
+//   A reduction hides nodes 1, 2, 4 and 5. Chain 0 holds nodes 1 and 2, between the boundary
+//   nodes 0 and 3. Chain 1 holds 4 and 5, between 3 and 6. Kept ids 0, 1, 2 are nodes 0, 3, 6.
+//
+// HOW THE DATA IS STORED
+//   Each level (GraphReducer in graph_reducer.hpp) holds:
+//   - kept_node_ids_, the node id of each kept id, and node_to_kept_id_, the kept id of each
+//     node, or -1 for a reduced node;
+//   - kept_graph_: for each kept node, the edges of its row of reduced_graph that end at a kept
+//     node. Of two edges to one kept node, it keeps the one with the smaller weight.
+//     kept_edge_reduction_edge_ids_ gives the edge of reduced_graph that holds its hidden nodes;
+//   - get_kept_to_root_orig: the node id in the graph of the caller of each kept id, for A*.
+//   A StampedBoundaryMap (search_buffers.hpp) holds the kept nodes that one end reaches. Its
+//   slot for a kept id holds the shortest distance from the end, the entry at the other end of
+//   this route, and the route: an edge id of a reduced graph, or hidden nodes. Its list `entries`
+//   holds the pairs (kept id, distance). They are the ends of the search on the kept nodes.
+//   Example: kept_node_ids_ is [0, 3, 6], and node_to_kept_id_ is [0, -1, -1, 1, -1, -1, 2].
+//   The kept graph has the rows {1: 9}, {0: 9, 2: 8} and {1: 8}. Its edge from kept id 0 to
+//   kept id 1 has the weight 2 + 3 + 4 = 9, and it hides nodes 1 and 2.
+//
+// HOW A QUERY RUNS
+//   run_reduced_entries runs these steps on one level.
+//   1. On a level without reduction, search_fn searches the edges of the level, and the query ends.
+//   2. When an origin entry and a destination entry are in one chain (entries_share_chain), a
+//      search that accepts negative weights searches the edges of the level, and skips steps 3 to 8.
+//   3. Search in a chain: search_same_chain_intra runs Dijkstra on the reduced nodes of each chain
+//      that holds an origin entry and a destination entry. Step 6 cannot find these routes,
+//      because they pass through no kept node.
+//   4. Boundary maps: populate_kept_boundary_map gives each end its kept nodes. A kept entry
+//      keeps its distance. A reduced entry adds the weight of each of its routes to the boundary.
+//      These routes are its row of reduced_graph (reduced_inverse_graph for the destination).
+//      On a level that does not store them, find_routes_to_the_boundary searches the chain.
+//   5. When a map is empty, the result of step 3 is the answer, or PathNotFoundException is
+//      thrown. When the result of step 3 is not above the smallest distance of the origin map
+//      plus the smallest distance of the destination map, it is the answer.
+//   6. Level search: when remaining_descent is not 0 and the next level has a reduction,
+//      run_reduced_entries runs on the next level, with the entries of the two maps as its ends.
+//      Otherwise search_fn searches the kept graph, between the entries of the two maps.
+//   7. The smaller length of steps 3 and 6 is the answer. Step 3 wins a tie.
+//   8. Path expansion: the path starts with the route from the end to the first kept node, from
+//      its slot. Each kept id becomes its node id, with the hidden nodes of each kept edge
+//      between two of them. The route from the last kept node to the end follows.
+//   Step 6 goes down one level at each call, and search_fn runs once, on the kept graph of the
+//   last level. On the way back, each level runs step 8 on the path of the level below.
+//   ReducedQueryOptions::max_descent_levels stops the descent: -1 goes down to the last level, and
+//   k goes down k levels at most. cached_shortest_path gives 0. A hierarchy on level n gives n - 1.
+//   Example on one level: from node 1 to node 5, step 3 finds no chain with both ends. Step 4
+//   gives the origin map {0: 2, 1: 7} and the destination map {1: 3, 2: 5}. In step 6, kept id 1
+//   is in both maps, at 7 + 3 = 10. Through kept id 0, a route has 2 + 9 + 3 = 14. Step 8 turns
+//   the path [1] into [1, 2, 3, 4, 5], with the length 10.
+//   Example on two levels: suppose that level 2 hides its node 1. Level 2 gets the ends
+//   {0: 2, 1: 7} and {1: 3, 2: 5}, where node 1 is in chain 0. Its step 3 gives the length 10 and
+//   the path [1]. Its step 4 gives the maps {0: 2, 1: 15} and {0: 12, 1: 5}. 10 is above 2 + 5,
+//   so step 6 runs, and gives 14. Step 7 keeps 10, and level 1 expands [1] as above.
+//
+// WHY THE RESULT IS RIGHT
+//   A route between two entries stays in the reduced nodes of one chain, or it passes through a
+//   kept node. Step 3 finds the shortest route of the first kind. A route of the second kind
+//   reaches its first kept node through reduced nodes only, and step 4 gives the shortest such
+//   part. Between two kept nodes, the kept graph gives the shortest length on the graph of the
+//   level (graph_reduction.hpp). So step 6 finds the shortest route of the second kind. With
+//   weights of 0 or more, such a route is not shorter than the sum of the smallest distances of
+//   the two maps, so step 5 is right. A level reduces the kept graph of the level below, so the
+//   same reasons hold at each level. The hidden nodes of an edge form a route with the weight of
+//   the edge, so the expanded path has the length of the result.
+//   Example: the path 1, 2, 3, 4, 5 has the length 3 + 4 + 1 + 2 = 10 in the graph of the caller.
+//
+// THE PURE-PYTHON VERSION
+//   GraphReducer.run_with_reduced (scgraph/graph_reducer.py) gives the same lengths. When an origin
+//   node and a destination node share a chain, it runs Dijkstra on the graph of the level alone.
 
 struct ReducedQueryOptions {
     bool length_only = false;
@@ -47,10 +127,6 @@ struct ReducedQueryScratch {
     // std::deque guarantees reference stability across resize() during recursive descent.
     std::deque<std::pair<StampedBoundaryMap, StampedBoundaryMap>> boundary_stack;
     size_t depth = 0;
-
-    // Reusable root entry buffers for depth 0 (avoids per-query heap allocations).
-    std::vector<std::pair<int, double>> root_orig;
-    std::vector<std::pair<int, double>> root_dest;
 
     // Reusable scratch for search_same_chain_intra.
     std::vector<uint32_t> dest_chain_stamp;

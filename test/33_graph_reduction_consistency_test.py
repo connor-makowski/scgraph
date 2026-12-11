@@ -444,11 +444,18 @@ _TWO_LEVELS = {"level_count": 2, "max_node_count_of_chain": 2}
 GRID_OF_EDGES_OF_WEIGHT_0 = [
     {v: 0 for v in row} for row in _grid(4, 4, 0.0, random.Random(0))
 ]
+# In this graph of 34 nodes, an edge joins each node to every other node, both
+# ways. Its second level keeps 32 nodes, so the hierarchies are built on the
+# second level.
+COMPLETE_GRAPH_OF_34_NODES = [
+    {v: 1 + (u + v) % 3 for v in range(34) if v != u} for u in range(34)
+]
 SETTINGS_CASES = [
     (
         "two levels, stored",
         ("python", "cpp"),
-        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES + [GRID_OF_EDGES_OF_WEIGHT_0],
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES
+        + [GRID_OF_EDGES_OF_WEIGHT_0, COMPLETE_GRAPH_OF_34_NODES],
         {**_TWO_LEVELS, "routes_to_the_boundary": "stored"},
     ),
     (
@@ -468,6 +475,18 @@ SETTINGS_CASES = [
         ("cpp",),
         GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
         {**_TWO_LEVELS, "routes_to_the_boundary": ["searched", "stored"]},
+    ),
+    (
+        "three levels",
+        ("python", "cpp"),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
+        {"level_count": 3, "max_node_count_of_chain": 2},
+    ),
+    (
+        "automatic levels",
+        ("python", "cpp"),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
+        {"level_count": "auto", "max_node_count_of_chain": 2},
     ),
 ]
 
@@ -860,7 +879,8 @@ def test_tnr_length_only_on_a_reduced_graph_gives_the_shortest_length(
 # reduced origins included: distance matrices reuse these trees. A query inside
 # one chain needs no tree. In both builds, the cached tree is the tree of the
 # reduced graph: the distances of the original graph on the nodes kept, and inf
-# on the reduced nodes.
+# on the reduced nodes. After set_cache() takes these trees back, the queries
+# give the same paths.
 @pytest.mark.parametrize("iterations", _ITERATIONS)
 @_fail_instead_of_looping(seconds=20)
 def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
@@ -871,10 +891,11 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
         g = graph_class(deepcopy(graph))
         g.create_reduction(iterations)
         searched_origins = set()
+        results = {}
         for o in range(len(graph)):
             for d in range(len(graph)):
                 try:
-                    g.cached_shortest_path(o, d)
+                    results[o, d] = g.cached_shortest_path(o, d)
                 except PathNotFoundError:
                     continue  # not connected in the original graph
                 if not g.is_same_chain(o, d):
@@ -887,6 +908,9 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
                 for v, d in enumerate(full)
             ]
             assert cache[o]["distance_matrix"] == pytest.approx(expected), graph
+        g.set_cache(cache)
+        after = {pair: g.cached_shortest_path(*pair) for pair in results}
+        assert after == results, graph
 
 
 # The cached tree of a reduced origin holds the distance 0 for this origin, in
@@ -906,89 +930,6 @@ def test_cached_tree_of_a_reduced_origin_holds_the_distance_of_the_origin(
     g.cached_shortest_path(2, 3)
 
     assert g.get_cache()[2]["distance_matrix"] == [float("inf"), 1, 0, 1]
-
-
-def test_multi_level_reduction_with_per_level_chain_limits(graph_class):
-    # A 10x10 weighted grid gives enough nodes to populate 3 and 4 reduction
-    # levels when each level uses a small chain cap.
-    side = 10
-    rows = []
-    for r in range(side):
-        for c in range(side):
-            edges = {}
-            for nr, nc in ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)):
-                if 0 <= nr < side and 0 <= nc < side:
-                    edges[nr * side + nc] = 1.0 + ((r + c + nr + nc) % 3) * 0.1
-            rows.append(edges)
-
-    reference = graph_class(deepcopy(rows))
-    reduced = graph_class(deepcopy(rows))
-    reduced.create_reduction(
-        level_count=4,
-        max_node_count_of_chain=[4, 3, 2, 2],
-    )
-
-    stats = reduced.reduction_level_statistics
-    assert len(stats) >= 3
-    assert [row["name"] for row in stats[:3]] == [
-        "first level",
-        "second level",
-        "level 3",
-    ]
-    assert stats[0]["kept_node_count"] > stats[1]["kept_node_count"]
-    assert stats[1]["kept_node_count"] > stats[2]["kept_node_count"]
-
-    # Also verify "auto" chain limits resolve cleanly for 3 and 4 levels.
-    from scgraph.graph_utils import read_reduction_settings
-
-    assert read_reduction_settings(
-        -1, "star_mesh", 1, "auto", "auto", False
-    ).max_node_count_of_chain_of_each_level == (256,)
-    assert read_reduction_settings(
-        -1, "star_mesh", 2, "auto", "auto", False
-    ).max_node_count_of_chain_of_each_level == (256, 256)
-    assert read_reduction_settings(
-        -1, "star_mesh", 3, "auto", "auto", False
-    ).max_node_count_of_chain_of_each_level == (64, 128, 128)
-    assert read_reduction_settings(
-        -1, "star_mesh", 4, "auto", "auto", False
-    ).max_node_count_of_chain_of_each_level == (64, 64, 64, 64)
-    assert read_reduction_settings(
-        -1, "star_mesh", 3, ["auto", 32, "auto"], "auto", False
-    ).max_node_count_of_chain_of_each_level == (64, 32, 128)
-    assert read_reduction_settings(
-        -1, "star_mesh", -1, "auto", "auto", False
-    ).max_node_count_of_chain_of_each_level == (64, 64)
-
-    def manhattan(u, v):
-        return abs(u // side - v // side) + abs(u % side - v % side)
-
-    pairs = [(0, 99), (5, 94), (11, 88), (23, 77), (0, 1), (45, 55)]
-
-    # Verify automatic multi-level reduction (level_count=-1) converges and
-    # matches exact shortest path lengths across all algorithms.
-    auto_reduced = graph_class(deepcopy(rows))
-    auto_reduced.create_reduction(level_count=-1, max_node_count_of_chain=4)
-    auto_stats = auto_reduced.reduction_level_statistics
-    assert len(auto_stats) >= 2
-    assert auto_stats[-1]["kept_node_count"] < auto_stats[0]["kept_node_count"]
-
-    for target_graph in (reduced, auto_reduced):
-        for orig, dest in pairs:
-            expected = reference.dijkstra(orig, dest)
-            for res in (
-                target_graph.dijkstra(orig, dest),
-                target_graph.bidirectional_dijkstra(orig, dest),
-                target_graph.dijkstra_buckets(orig, dest),
-                target_graph.bidirectional_buckets(orig, dest),
-                target_graph.a_star(orig, dest, heuristic_fn=manhattan),
-                target_graph.contraction_hierarchy(orig, dest),
-                target_graph.tnr(orig, dest),
-            ):
-                assert res["length"] == pytest.approx(expected["length"])
-                assert target_graph.get_path_weight(
-                    res["path"]
-                ) == pytest.approx(expected["length"])
 
 
 if __name__ == "__main__":

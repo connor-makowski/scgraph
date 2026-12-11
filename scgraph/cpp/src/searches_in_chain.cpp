@@ -131,23 +131,45 @@ void find_contracted_edges_of_the_chain(
 
 namespace {
 
+// An edge that the inverse search follows backwards. The search leaves the reduced node of
+// `index`, the destination of the edge, and reaches its origin: a reduced node or an inbound node.
 struct BoundarySearchedEdge {
+    // The place in reduced_node_ids of the reduced node that the search leaves.
     int32_t index;
+    // The place in reduced_node_ids of the other end, or -1 when it is a kept node.
     int32_t other_index;
+    // The place in inbound_node_ids of the other end, or -1 when it is a reduced node.
     int32_t kept_index;
+    // The weight of the edge.
     double weight;
 };
 
+// The arrays of find_routes_to_the_boundary. Each thread keeps them between two searches, so
+// that a search does not allocate them again.
 struct BoundarySearchScratch {
+    // Forward search: the kept nodes that the search reaches, in the order of the search.
     std::vector<int32_t> kept_node_ids;
+    // Inverse search: the edges into the reduced nodes of the chain, in the order of the graph.
     std::vector<BoundarySearchedEdge> raw_edges;
+    // Inverse search: the edges of raw_edges in ascending `index`, after a bucket sort.
     std::vector<BoundarySearchedEdge> sorted_edges;
+    // first_edge_index[i] is the place in sorted_edges of the first edge that leaves the reduced
+    // node of index i. first_edge_index[i + 1] ends them.
     std::vector<int32_t> first_edge_index;
+    // During the bucket sort: the next free place in sorted_edges for the edges of each index.
     std::vector<int32_t> bucket_pos;
+    // By index: the distance between the node and each reduced node.
     std::vector<double> distances;
+    // By index: the index of the reduced node before each reduced node in the search, -1 when
+    // unreached or for the node itself. The search fills it only when need_hidden is true.
     std::vector<int32_t> previous_indexes;
+    // By place in kept_node_ids (forward) or in inbound_node_ids (inverse): the distance
+    // between the node and each kept node.
     std::vector<double> kept_distances;
+    // By place in inbound_node_ids: the index of the reduced node before each kept node in the
+    // search. The search fills it only when need_hidden is true.
     std::vector<int32_t> kept_previous_indexes;
+    // The reduced nodes to visit, as (distance, index), in a heap with the smallest distance first.
     std::vector<std::pair<double, int32_t>> to_visit;
 };
 
@@ -159,6 +181,7 @@ std::vector<RouteToTheBoundary> find_routes_to_the_boundary(
     const CsrGraph& edges, const GraphReduction& reduction, int node_id, bool inverse, bool need_hidden) {
     const double infinity = std::numeric_limits<double>::infinity();
     const int32_t chain_id = reduction.node_chain_ids[node_id];
+    // The reduced nodes of the chain, in ascending id. An index is a place in this list.
     const std::span<const int32_t> reduced_node_ids =
         get_nodes_of_the_chain(reduction.index_of_the_first_reduced_node_of_each_chain,
                                reduction.reduced_node_ids_of_all_chains, chain_id);
@@ -318,6 +341,8 @@ std::vector<RouteToTheBoundary> find_routes_to_the_boundary(
         RouteToTheBoundary& route = routes.emplace_back(
             RouteToTheBoundary{inbound_node_ids[kept_index], s.kept_distances[kept_index], {}});
         if (need_hidden) {
+            // This loop collects the reduced nodes from the kept node towards the node, without
+            // the node itself.
             for (int32_t index = s.kept_previous_indexes[kept_index]; index != node_index;
                  index = s.previous_indexes[index]) {
                 route.hidden_node_ids.push_back(reduced_node_ids[index]);

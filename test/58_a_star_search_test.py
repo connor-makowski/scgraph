@@ -117,15 +117,33 @@ def test_a_star_on_a_reduced_graph_returns_the_shortest_path_with_a_heuristic_to
     }
 
 
+# On a reduced graph of three levels, the heuristic gets the node ids of the
+# lattice, so the straight line stays a lower bound. Node 78 is at (6, 6) and
+# node 70 at (5, 10): the shortest route has 1 + 4 = 5 edges.
+def test_a_star_gives_the_heuristic_the_node_ids_of_a_graph_of_three_levels(
+    graph_class,
+):
+    lattice = graph_class(LATTICE)
+    lattice.create_reduction(level_count=3, max_node_count_of_chain=4)
+
+    def straight_line(node, destination):
+        rows = node // SIDE - destination // SIDE
+        columns = node % SIDE - destination % SIDE
+        return (rows**2 + columns**2) ** 0.5
+
+    assert lattice.a_star(78, 70, heuristic_fn=straight_line)["length"] == 5.0
+
+
 def test_a_star_returns_the_shortest_path_when_its_heuristic_calls_a_star(
     graph_class,
 ):
     graph = graph_class(GRAPH_WITH_A_TAIL)
-    # A chain of 64 nodes, larger than the graph of the outer search
+    # A chain of 64 nodes, larger than the graph of the outer search. The
+    # inner search starts at node 40, which the outer graph does not have.
     chain = graph_class([{node + 1: 1.0} for node in range(63)] + [{}])
 
     def heuristic_that_searches_the_chain(node, destination):
-        chain.a_star(0, 63, heuristic_fn=lambda node, destination: 0.0)
+        chain.a_star(40, 63, heuristic_fn=lambda node, destination: 0.0)
         return 0.0
 
     assert graph.a_star(

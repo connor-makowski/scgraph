@@ -171,14 +171,8 @@ GraphResult Graph::run_on_reduced_graph(
     SearchFn&& search_fn
 ) {
     ensure_reduction();
-    if (tl_reduced_scratch.depth == 0) {
-        fill_entries_into(origin_id, tl_reduced_scratch.root_orig);
-        fill_entries_into(destination_id, tl_reduced_scratch.root_dest);
-        return run_reduced_entries(
-            *this, tl_reduced_scratch.root_orig, tl_reduced_scratch.root_dest,
-            options, options.max_descent_levels, nullptr,
-            tl_reduced_scratch, tl_node_scans, std::forward<SearchFn>(search_fn));
-    }
+    // The entries are local: a search started by an A* heuristic on this
+    // thread must not overwrite the entries that the outer search reads.
     std::vector<std::pair<int, double>> input_orig;
     std::vector<std::pair<int, double>> input_dest;
     fill_entries_into(origin_id, input_orig);
@@ -1399,30 +1393,26 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
         return get_tree_path(origin_id, destination_id, cache[orig], length_only);
     }
 
-    // If an external tree was loaded via set_cache(), use it directly.
-    if (kept_cache_.find(orig) == kept_cache_.end()) {
-        auto it = cache.find(orig);
-        if (it != cache.end() && !it->second.predecessors.empty()) {
-            if (is_same_chain(origin_id, destination_id)) {
-                auto res = dijkstra(origin_id, destination_id);
-                if (length_only) {
-                    res.path.clear();
-                }
-                return res;
-            }
-            return get_tree_path(origin_id, destination_id, it->second, length_only);
-        }
-    }
-
     auto run_cached = [this, orig, orig_offset, length_only](
         const Graph&, const CsrGraph& g, const int32_t*, bool want_edges,
         const std::vector<std::pair<int, double>>& kept_orig,
         const std::vector<std::pair<int, double>>& kept_dest) -> SearchOutput {
-        auto it = kept_cache_.find(orig);
-        if (it == kept_cache_.end()) {
-            it = kept_cache_.emplace(orig, kept_shortest_path_tree(g, kept_orig, orig_offset)).first;
+        // Two threads may query one graph. The lock guards the map, and the tree is built outside
+        // it. A reference to an element of an unordered_map stays valid when the map grows.
+        const KeptTreeData* cached_tree = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(kept_cache_mutex_);
+            auto it = kept_cache_.find(orig);
+            if (it != kept_cache_.end()) {
+                cached_tree = &it->second;
+            }
         }
-        const KeptTreeData& tree = it->second;
+        if (cached_tree == nullptr) {
+            KeptTreeData built_tree = kept_shortest_path_tree(g, kept_orig, orig_offset);
+            std::lock_guard<std::mutex> lock(kept_cache_mutex_);
+            cached_tree = &kept_cache_.emplace(orig, std::move(built_tree)).first->second;
+        }
+        const KeptTreeData& tree = *cached_tree;
         double best_dist = std::numeric_limits<double>::infinity();
         int best_target = -1;
         for (const auto& [did, ddist] : kept_dest) {
@@ -1512,7 +1502,7 @@ std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
         const auto [owner, level, to_orig] = select_hierarchy_owner();
         ch_hierarchy_level_ = level;
         if (owner != nullptr) {
-            ch_graph_ = owner->create_kept_ch_graph(settings.heuristic_fn.call, settings.settled_limit, to_orig);
+            ch_graph_ = owner->create_kept_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
         } else {
             ch_graph_ = create_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
         }
@@ -1531,7 +1521,7 @@ std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
         tnr_hierarchy_level_ = level;
         if (owner != nullptr) {
             tnr_graph_ = owner->create_kept_tnr_graph(
-                settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit, to_orig);
+                settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
         } else {
             tnr_graph_ = create_tnr_graph(
                 settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
