@@ -36,6 +36,8 @@ _ALL_NON_NEGATIVE_ALGORITHMS = [
     ("contraction_hierarchy", {}),
     ("tnr", {}),
 ]
+# The tests give "tnr" 4 transit nodes. With a transit node at every node,
+# the TNR table alone would give each length.
 
 
 @pytest.mark.parametrize(
@@ -47,6 +49,7 @@ def test_unreduced_graph_length_only_matches_full_search(
     graph_class, algorithm, kwargs
 ):
     graph = graph_class(_weighted_grid(8))
+    graph.create_tnr_hierarchy(num_transit_nodes=4, lazy=True)
     method = getattr(graph, algorithm)
 
     full = method(0, 63, **kwargs)
@@ -74,6 +77,7 @@ def test_unreduced_graph_length_only_matches_full_search(
                 "routes_to_the_boundary": "searched",
             },
             id="l1_searched",
+            marks=pytest.mark.filterwarnings("ignore:The pure-Python build"),
         ),
         pytest.param(
             {"level_count": -1, "max_node_count_of_chain": 4},
@@ -86,6 +90,7 @@ def test_reduced_graph_length_only_matches_full_search(
 ):
     graph = graph_class(_weighted_grid(8))
     graph.create_reduction(**reduction_kwargs)
+    graph.create_tnr_hierarchy(num_transit_nodes=4, lazy=True)
     method = getattr(graph, algorithm)
 
     full = method(0, 63, **kwargs)
@@ -104,6 +109,7 @@ def test_multi_terminal_length_only_matches_full_search(
 ):
     graph = graph_class(_weighted_grid(8))
     graph.create_reduction(level_count=-1, max_node_count_of_chain=4)
+    graph.create_tnr_hierarchy(num_transit_nodes=4, lazy=True)
     method = getattr(graph, algorithm)
     origin = {0: 0.5, 1: 1.2, 8: 0.8}
     destination = {63: 0.3, 62: 0.9, 55: 0.4}
@@ -266,12 +272,12 @@ def test_gridgraph_length_only_matches_full_search():
     )
 
     full = grid.get_shortest_path(
-        origin_node=(1, 1),
+        origin_node=(0.5, 1),
         destination_node=(18, 18),
         algorithm_fn="bidirectional_buckets",
     )
     short = grid.get_shortest_path(
-        origin_node=(1, 1),
+        origin_node=(0.5, 1),
         destination_node=(18, 18),
         algorithm_fn="bidirectional_buckets",
         length_only=True,

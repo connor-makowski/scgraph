@@ -436,7 +436,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -521,7 +524,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -681,6 +687,10 @@ class GraphAlgorithms:
             - Type: int | float | None
             - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,536 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -836,6 +846,10 @@ class GraphAlgorithms:
             - Type: int | float | None
             - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,536 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -1055,6 +1069,10 @@ class GraphAlgorithms:
             - Type: int | None
             - What: The number of iterations to loop over before checking for negative cycles
             - Default: None (Then set to the number of nodes in the graph)
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -1135,7 +1153,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         if heuristic_fn is None:
             return self.dijkstra(
@@ -1395,7 +1416,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -1473,7 +1497,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         search_graph = self.search_graph
         if (

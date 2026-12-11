@@ -52,6 +52,8 @@ Subsets (--only) and the changes that need them:
     query      get_shortest_path per algorithm, CH and TNR included, and
                get_pareto_paths on us_freeway, in each state (graph.py, geograph.py
                queries, cpp/src/graph*, cpp/src/pareto_paths.hpp)
+    distance   get_shortest_path per algorithm with totals_only=True, in each
+               state (length_only in graph.py and cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
     misc       distance matrix, cached shortest path, a metric and a query by it,
                Visvalingam
