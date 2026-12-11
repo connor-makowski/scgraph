@@ -1397,22 +1397,11 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
         const Graph&, const CsrGraph& g, const int32_t*, bool want_edges,
         const std::vector<std::pair<int, double>>& kept_orig,
         const std::vector<std::pair<int, double>>& kept_dest) -> SearchOutput {
-        // Two threads may query one graph. The lock guards the map, and the tree is built outside
-        // it. A reference to an element of an unordered_map stays valid when the map grows.
-        const KeptTreeData* cached_tree = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(kept_cache_mutex_);
-            auto it = kept_cache_.find(orig);
-            if (it != kept_cache_.end()) {
-                cached_tree = &it->second;
-            }
+        auto it = kept_cache_.find(orig);
+        if (it == kept_cache_.end()) {
+            it = kept_cache_.emplace(orig, kept_shortest_path_tree(g, kept_orig, orig_offset)).first;
         }
-        if (cached_tree == nullptr) {
-            KeptTreeData built_tree = kept_shortest_path_tree(g, kept_orig, orig_offset);
-            std::lock_guard<std::mutex> lock(kept_cache_mutex_);
-            cached_tree = &kept_cache_.emplace(orig, std::move(built_tree)).first->second;
-        }
-        const KeptTreeData& tree = *cached_tree;
+        const KeptTreeData& tree = it->second;
         double best_dist = std::numeric_limits<double>::infinity();
         int best_target = -1;
         for (const auto& [did, ddist] : kept_dest) {
