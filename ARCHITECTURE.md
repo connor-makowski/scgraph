@@ -250,6 +250,8 @@ Three algorithms of `Graph` prepare a structure once and then answer queries fro
 
 `CHGraph` and `TNRGraph` are read-only and expose no edit methods. Edits belong on `Graph` or `GeoGraph`, which drop built hierarchies in O(1) while keeping their declared settings (`CHSettings` / `TNRSettings`). Passing `lazy=True` records settings without building; `remove_contraction_hierarchy()` and `remove_tnr_hierarchy()` drop the hierarchy and forget its settings. `GeoGraph` exposes the same four methods with a `metric` keyword argument, keeping per-metric settings alive across edits, `reset_cache()`, and reduction rebuilds. `contraction_hierarchy` and `tnr` build their hierarchy at the first query if it does not exist. A hierarchy can be saved and loaded (`save_as_chjson` / `CHGraph.load_from_chjson`, `save_as_tnrjson` / `TNRGraph.load_from_tnrjson`).
 
+On a reduced graph, `Graph` builds a hierarchy on the kept nodes only (section 4). It takes the kept nodes of the second level when this level keeps 32 nodes or more, and those of the first level otherwise. The hierarchy numbers the kept nodes from 0, in the order of their node ids. Its `search`, its `ranks` and its saved file use these numbers, and `heuristic_fn` receives them. `contraction_hierarchy` and `tnr` translate the node ids of each query, and give the path in the node ids of the graph. The two builds can build different hierarchies that give the same lengths. Only the C++ build removes the upward edges that a route of two edges beats, and only its `TNRGraph` stores a limited count of nodes of the upward search from each node.
+
 ---
 
 ## 3. Answering a Geographic Query
@@ -383,7 +385,7 @@ The code, the tests and the documents use these words for a reduction, each with
    * The setting `routes_to_the_boundary` gives each level `"stored"`, `"searched"` or `"auto"`. The docstring of `Graph.create_reduction` gives the rule of `"auto"`.
    * The kernel `build_graph_reduction` applies the rule. Its caller passes the value of the level, and tells whether the level is the first of two levels. The kernel knows the count of metrics.
    * The pure-Python kernel always stores the routes.
-   * A hierarchy and `reduced_graph_connections` read stored routes. On a level without them, the graph builds a second reduction with stored routes. A hierarchy query takes the hidden nodes of its path from this second reduction.
+   * `reduced_graph_connections` reads stored routes. On a level without them, the graph builds a second reduction with stored routes at the first read. A hierarchy query on such a level finds the hidden nodes of its path with a search in the chain. The graph keeps these hidden nodes for the next queries.
 4. **Add a second level (`level_count=2` only)**: Steps 1 to 3 are the first level. The graph of the second level holds the kept nodes of the first level, with the edges of the reduced graph between them, and empty rows for first-level reduced nodes so node ids do not change. `create_reduction()` reduces this graph in the same way, with tests that accept extra edges: `has_no_more_extra_edges_than` with a bound that doubles from 1 to 1,024, then `has_neighbor`. A graph gets a second level only when it has more kept nodes than one chain can contain. A level also removes beaten edges through kept nodes that have at most `max_edge_count_of_node_to_remove_beaten_edges` outgoing edges (with `"auto"`, `0` at the first level and `256` at the second level). A beaten edge joins two of its kept nodes, and a route of two edges through a third kept node is shorter (`scgraph/cpp/src/graph_reduction.hpp`, *BEATEN EDGES*). The docstring of `scgraph/graph_reducer.py` explains the second level, with an example (*THE SECOND LEVEL*).
 5. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: the search runs on the reduced graph (or on the graph of the second level when the graph has one).
@@ -414,6 +416,7 @@ Each row of the table names a part of the reduction. It gives the functions of t
 | The second level | `GraphReducer._add_second_level`, `_add_second_level_marked_by` | `GraphReducer::add_second_level`, `add_second_level_marked_by` | The cases "two levels" of the general test of `test/33` |
 | The beaten edges of a second level | `helpers/graph_reduction._remove_beaten_edges_from_reduction` | `remove_beaten_edges_from_reduction` in `graph_reduction.cpp` | The case "two levels, stored" of the general test of `test/33` |
 | A query at a reduced node | `GraphReducer.run_with_reduced` (*) | `Graph::run_query_with_reducer` (*) in `graph.cpp`, `find_routes_to_the_boundary` in `searches_in_chain.cpp` | The general test of `test/33` |
+| A hierarchy query on a reduced graph | `Graph._run_compact_core_hierarchy`, which calls `run_with_reduced`, and `GraphReducer._ensure_compact_core` | `Graph::run_compact_core_hierarchy`, `run_single_level_compact_hierarchy` and `search_same_chain_intra` in `graph.cpp`, and `GraphReducer::ensure_compact_core` | The general test of `test/33` |
 | The expansion of a path | `GraphReducer.expand_path`, `_find_hidden_nodes` (*) | `GraphReducer::expand_path`, `hidden_nodes` (*) | The general test of `test/33` |
 | What a reduction has built | `graph_reducer.build_reduction_level_statistics` | The binding calls the Python function | `test/43`, `test/68` |
 | The reduction of a geograph | `GeoGraphReduction._build_reduction` in `geograph_reduction.py` | It calls the kernel of the build | `test/62` |
@@ -502,7 +505,8 @@ flowchart TD
 * the shortest path trees of `cached_shortest_path`;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the graph of the second level (`_second_level_graph`), with its own reduction and its own caches;
-* in the C++ build, the second reduction with stored routes. A level without stored routes builds it for a hierarchy, or at the first read of `reduced_graph_connections` or `reduced_inverse_graph_connections`;
+* in the C++ build, the second reduction with stored routes. A level without stored routes builds it at the first read of `reduced_graph_connections` or `reduced_inverse_graph_connections`;
+* the graph of the kept nodes that a hierarchy is built on, and the hidden nodes that the hierarchy queries found;
 * the hierarchies (`CHGraph` and `TNRGraph`);
 * the graph that `bmssp` builds, the largest edge weight and the bucket width.
 

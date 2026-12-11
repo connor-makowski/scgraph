@@ -738,6 +738,35 @@ def test_reduced_graph_matches_unreduced_graph(
                     ), case
 
 
+# In this graph of 34 nodes, an edge joins each node to every other node, both
+# ways. Its second level keeps 32 nodes, so the hierarchies are built on the
+# second level. The general test does not hold this graph, because `bmssp` in
+# pure Python takes too long on a graph with so many edges.
+COMPLETE_GRAPH_OF_34_NODES = [
+    {v: 1 + (u + v) % 3 for v in range(34) if v != u} for u in range(34)
+]
+
+
+@pytest.mark.parametrize("algorithm", ["contraction_hierarchy", "tnr"])
+def test_a_hierarchy_on_the_second_level_finds_the_shortest_paths(
+    graph_class, algorithm
+):
+    graph = COMPLETE_GRAPH_OF_34_NODES
+    reference = graph_class(deepcopy(graph))
+    g = graph_class(deepcopy(graph))
+    g.create_reduction(**_TWO_LEVELS)
+    for o in range(34):
+        for d in range(34):
+            result = getattr(g, algorithm)(o, d)
+            path = result["path"]
+            assert (path[0], path[-1]) == (o, d)
+            assert (
+                sum(graph[u][v] for u, v in zip(path, path[1:]))
+                == result["length"]
+                == reference.dijkstra(o, d)["length"]
+            )
+
+
 # With the C++ extension and routes_to_the_boundary="searched",
 # create_reduction() omits the routes to the boundary. The row of a reduced node
 # in the reduced graphs then comes from a search in its chain. The attributes

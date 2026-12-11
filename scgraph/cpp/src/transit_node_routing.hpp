@@ -1,49 +1,138 @@
 // Transit Node Routing (TNR): a contraction hierarchy with a table of distances. The
 // docstring of scgraph/transit_node_routing.py explains the data and the query, with an
-// example: read it first. This class follows its names and its steps.
+// example: read it first.
+//
+// Preprocessing selects the top-ranked nodes as transit nodes, computes their exact
+// all-pairs distance table (plus meeting nodes and parent/arc pointers) entirely within
+// the small transit subgraph of the CH, and computes dominance-pruned forward/backward
+// access-node tables alongside 128-bit search-space locality bitmasks and exact sorted
+// search-space cones (Arz-Luxen-Sanders, 2013) in parallel via run_tasks_on_threads.
+//
+// Queries evaluate the flat CSR access-node table in O(|A_f| * |A_b|), skip the local CH
+// search whenever the 128-bit masks or sorted cones are disjoint (provably no local path
+// exists), and reconstruct global paths directly via the winning transit pair (s -> t_f -> t_b -> t).
 #pragma once
-#include <vector>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <set>
 #include <unordered_map>
 #include <utility>
-#include <set>
-#include <optional>
-#include <functional>
+#include <vector>
 #include "contraction_hierarchies.hpp"
 
 class TNRGraph : public CHGraph {
 private:
-    std::set<int> transit_nodes;
-    std::unordered_map<std::pair<int, int>, double, pair_hash> distance_table;
-    std::vector<std::unordered_map<int, double>> forward_access_nodes;
-    std::vector<std::unordered_map<int, double>> backward_access_nodes;
+    struct SpaceMask {
+        uint64_t lo = 0;
+        uint64_t hi = 0;
+    };
 
-    // Fast lookup cache for queries
+    std::set<int> transit_nodes;
+    std::vector<int> transit_nodes_vec_;
     std::vector<int> transit_node_to_local_idx;
+    std::vector<int> int_transit_to_local_;
     std::vector<double> distance_table_flat;
     int num_transit = 0;
-    // The transit id of a transit node is its position in transit_nodes, read from
-    // transit_node_to_local_idx. In one query, query_forward_access_[transit_id] is the
-    // shortest distance from the origin to this transit node through the access nodes.
-    // query_backward_access_ holds the distances from the transit nodes to the destination.
-    // Between two queries, every entry is infinity. The two *_transit_ids_ lists hold the
-    // transit ids whose entries the query wrote, so that the reset sets only these entries back to infinity. An
-    // object runs one query at a time: the binding keeps the interpreter lock during a search.
-    mutable std::vector<double> query_forward_access_;
-    mutable std::vector<double> query_backward_access_;
-    mutable std::vector<int> query_forward_transit_ids_;
-    mutable std::vector<int> query_backward_transit_ids_;
 
-    // Helper methods
-    void initialize_fast_lookup();
-    std::optional<GraphResult> local_search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, double upper_bound, bool length_only) const;
+    // Flat CSR access-node tables storing (local_transit_idx, distance).
+    std::vector<int> fwd_access_offsets_;
+    std::vector<std::pair<int, double>> fwd_access_entries_;
+    std::vector<int> bwd_access_offsets_;
+    std::vector<std::pair<int, double>> bwd_access_entries_;
+
+    // 128-bit search-space locality bitmasks + sorted exact search-space cones
+    // (Arz-Luxen-Sanders exact locality filter: bitmask rejects fast, sorted merge
+    // eliminates all hash false positives).
+    std::vector<SpaceMask> fwd_space_mask_;
+    std::vector<SpaceMask> bwd_space_mask_;
+    std::vector<int> fwd_cone_offsets_;
+    std::vector<int> fwd_cone_nodes_;
+    std::vector<int> bwd_cone_offsets_;
+    std::vector<int> bwd_cone_nodes_;
+
+    // Precomputed CH transit-subgraph paths for O(hops) global path reconstruction.
+    // up_fwd_parent_[i * num_transit + m] = local parent of transit m in upward CH from transit i
+    // up_fwd_arc_[i * num_transit + m] = CH forward arc id from parent to m
+    // up_bwd_parent_[j * num_transit + m] = local parent of transit m in downward CH to transit j
+    // up_bwd_arc_[j * num_transit + m] = CH backward arc id from parent to m
+    // transit_meeting_local_[i * num_transit + j] = local index of meeting transit node (-1 if none)
+    std::vector<int> up_fwd_parent_;
+    std::vector<int> up_fwd_arc_;
+    std::vector<int> up_bwd_parent_;
+    std::vector<int> up_bwd_arc_;
+    std::vector<int> transit_meeting_local_;
+    std::vector<double> transit_ch_dist_;
+
+    // Lazy unordered_map caches for serialization and Python properties.
+    mutable bool tnr_maps_built_ = false;
+    mutable std::unordered_map<std::pair<int, int>, double, pair_hash> distance_table;
+    mutable std::vector<std::unordered_map<int, double>> forward_access_nodes;
+    mutable std::vector<std::unordered_map<int, double>> backward_access_nodes;
+
+    // Reusable stamp-reset scratch buffers for multi-terminal TNR queries.
+    // An object runs one query at a time: the binding holds the GIL during a search.
+    struct AccessBest {
+        double total = 0.0;
+        int endpoint = -1;
+        double leg_dist = 0.0;
+        uint32_t stamp = 0;
+    };
+    mutable std::vector<AccessBest> query_f_best_;
+    mutable std::vector<AccessBest> query_b_best_;
+    mutable std::vector<int> query_f_active_;
+    mutable std::vector<int> query_b_active_;
+    mutable uint32_t access_stamp_ = 0;
+    uint32_t next_access_stamp() const;
+
+    void init_tnr(int num_transit_nodes);
+    void build_transit_tables();
+    void build_access_nodes_and_masks(bool compute_access_nodes);
+    void build_access_csr_from_maps();
+    void ensure_tnr_maps_built() const;
+
+    std::pair<double, int> local_search_meeting(const std::vector<std::pair<int, double>>& origin_entries,
+                                                const std::vector<std::pair<int, double>>& dest_entries,
+                                                double upper_bound,
+                                                bool length_only) const;
+    std::optional<GraphResult> local_search(const std::vector<std::pair<int, double>>& origin_entries,
+                                            const std::vector<std::pair<int, double>>& dest_entries,
+                                            double upper_bound,
+                                            bool length_only) const;
+    bool reconstruct_access_leg(int start_node,
+                                int target_transit,
+                                double target_dist,
+                                bool forward,
+                                std::vector<int>& out_arcs) const;
+    std::optional<std::vector<int>> reconstruct_transit_path(int origin_node,
+                                                             int tf_local,
+                                                             double df,
+                                                             int tb_local,
+                                                             double db,
+                                                             int dest_node,
+                                                             const CoreExpansionContext* ctx = nullptr) const;
+    template <bool CoreExpanded>
+    GraphResult search_entries_impl(const std::vector<std::pair<int, double>>& origin_entries,
+                                    const std::vector<std::pair<int, double>>& dest_entries,
+                                    bool length_only,
+                                    const CoreExpansionContext* ctx,
+                                    int* out_first_core,
+                                    int* out_last_core) const;
 
 public:
-    // Constructor for preprocessing
+    // Constructor for preprocessing from unordered_map adjacency lists
     TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
              int settled_limit = 50,
              int num_transit_nodes = 100,
              std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
              const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
+
+    // Internal constructor directly from CsrGraph
+    TNRGraph(const CsrGraph& graph,
+             int settled_limit,
+             int num_transit_nodes,
+             std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
+             const CsrGraph* inverse_graph = nullptr);
 
     // Constructor for loading from saved state
     TNRGraph(int nodes_count,
@@ -60,13 +149,31 @@ public:
 
     // Search
     GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;
+    GraphResult search_entries(const std::vector<std::pair<int, double>>& origin_entries,
+                               const std::vector<std::pair<int, double>>& dest_entries,
+                               bool length_only = false) const;
+    GraphResult search_entries_core_expanded(const std::vector<std::pair<int, double>>& origin_entries,
+                                             const std::vector<std::pair<int, double>>& dest_entries,
+                                             bool length_only,
+                                             const CoreExpansionContext& ctx,
+                                             int& out_first_core,
+                                             int& out_last_core) const;
     GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const {
         return search(origin_id, destination_id, length_only);
     }
-    
-    // Accessors for serialization (optional, but good to have)
+
+    // Accessors for serialization and Python properties
     const std::set<int>& get_transit_nodes() const { return transit_nodes; }
-    const std::unordered_map<std::pair<int, int>, double, pair_hash>& get_distance_table() const { return distance_table; }
-    const std::vector<std::unordered_map<int, double>>& get_forward_access_nodes() const { return forward_access_nodes; }
-    const std::vector<std::unordered_map<int, double>>& get_backward_access_nodes() const { return backward_access_nodes; }
+    const std::unordered_map<std::pair<int, int>, double, pair_hash>& get_distance_table() const {
+        ensure_tnr_maps_built();
+        return distance_table;
+    }
+    const std::vector<std::unordered_map<int, double>>& get_forward_access_nodes() const {
+        ensure_tnr_maps_built();
+        return forward_access_nodes;
+    }
+    const std::vector<std::unordered_map<int, double>>& get_backward_access_nodes() const {
+        ensure_tnr_maps_built();
+        return backward_access_nodes;
+    }
 };
