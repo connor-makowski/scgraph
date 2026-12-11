@@ -129,144 +129,226 @@ void find_contracted_edges_of_the_chain(
     }
 }
 
+namespace {
+
+// An edge that the inverse search follows backwards. The search leaves the reduced node of
+// `index`, the destination of the edge, and reaches its origin: a reduced node or an inbound node.
+struct BoundarySearchedEdge {
+    // The place in reduced_node_ids of the reduced node that the search leaves.
+    int32_t index;
+    // The place in reduced_node_ids of the other end, or -1 when it is a kept node.
+    int32_t other_index;
+    // The place in inbound_node_ids of the other end, or -1 when it is a reduced node.
+    int32_t kept_index;
+    // The weight of the edge.
+    double weight;
+};
+
+// The arrays of find_routes_to_the_boundary. Each thread keeps them between two searches, so
+// that a search does not allocate them again.
+struct BoundarySearchScratch {
+    // Forward search: the kept nodes that the search reaches, in the order of the search.
+    std::vector<int32_t> kept_node_ids;
+    // Inverse search: the edges into the reduced nodes of the chain, in the order of the graph.
+    std::vector<BoundarySearchedEdge> raw_edges;
+    // Inverse search: the edges of raw_edges in ascending `index`, after a bucket sort.
+    std::vector<BoundarySearchedEdge> sorted_edges;
+    // first_edge_index[i] is the place in sorted_edges of the first edge that leaves the reduced
+    // node of index i. first_edge_index[i + 1] ends them.
+    std::vector<int32_t> first_edge_index;
+    // During the bucket sort: the next free place in sorted_edges for the edges of each index.
+    std::vector<int32_t> bucket_pos;
+    // By index: the distance between the node and each reduced node.
+    std::vector<double> distances;
+    // By index: the index of the reduced node before each reduced node in the search, -1 when
+    // unreached or for the node itself. The search fills it only when need_hidden is true.
+    std::vector<int32_t> previous_indexes;
+    // By place in kept_node_ids (forward) or in inbound_node_ids (inverse): the distance
+    // between the node and each kept node.
+    std::vector<double> kept_distances;
+    // By place in inbound_node_ids: the index of the reduced node before each kept node in the
+    // search. The search fills it only when need_hidden is true.
+    std::vector<int32_t> kept_previous_indexes;
+    // The reduced nodes to visit, as (distance, index), in a heap with the smallest distance first.
+    std::vector<std::pair<double, int32_t>> to_visit;
+};
+
+thread_local BoundarySearchScratch tl_boundary_scratch;
+
+}  // namespace
+
 std::vector<RouteToTheBoundary> find_routes_to_the_boundary(
-    const CsrGraph& edges, const GraphReduction& reduction, int node_id, bool inverse) {
+    const CsrGraph& edges, const GraphReduction& reduction, int node_id, bool inverse, bool need_hidden) {
     const double infinity = std::numeric_limits<double>::infinity();
     const int32_t chain_id = reduction.node_chain_ids[node_id];
     // The reduced nodes of the chain, in ascending id. An index is a place in this list.
     const std::span<const int32_t> reduced_node_ids =
         get_nodes_of_the_chain(reduction.index_of_the_first_reduced_node_of_each_chain,
                                reduction.reduced_node_ids_of_all_chains, chain_id);
-    // True for a reduced node of the chain.
-    const auto is_in_chain = [&](int other_id) { return reduction.node_chain_ids[other_id] == chain_id; };
-    // The kept nodes at the other end of the routes. For a row of reduced_inverse_graph they
-    // are the inbound nodes of the chain. For a row of reduced_graph the search finds them.
-    std::vector<int32_t> kept_node_ids;
-    if (inverse) {
-        // The inbound nodes of the chain, in ascending id.
-        const std::span<const int32_t> inbound_node_ids =
-            get_nodes_of_the_chain(reduction.index_of_the_first_inbound_node_of_each_chain,
-                                   reduction.inbound_node_ids_of_all_chains, chain_id);
-        kept_node_ids.assign(inbound_node_ids.begin(), inbound_node_ids.end());
-    }
-    // SearchedEdge holds an edge that the search follows from a reduced node. Its field `index`
-    // is the place in reduced_node_ids of the reduced node that the search leaves. The other end
-    // is a reduced node or a kept node. Its field `other_index` is the place of the other end in
-    // reduced_node_ids, or -1 when it is a kept node. `kept_index` is the place of the other end
-    // in kept_node_ids, or -1 when it is a reduced node. So exactly one of the two is -1. The
-    // search of a row of reduced_graph follows the edges forwards: the reduced node of `index` is
-    // the origin of the edge and the other end is its destination. The search of a row of
-    // reduced_inverse_graph follows the edges backwards. It follows the edges into each reduced
-    // node, from the reduced nodes and from the inbound nodes of the chain. There the reduced
-    // node of `index` is the destination of the edge and the other end is its origin.
-    struct SearchedEdge {
-        int32_t index, other_index, kept_index;
-        double weight;
-    };
-    std::vector<SearchedEdge> searched_edges;
-    // The origin is a reduced node when `origin_kept_index` is -1, and a kept node when
-    // `origin_index` is -1.
-    const auto add_edges_of = [&](int origin_node_id, int32_t origin_index, int32_t origin_kept_index) {
-        for (const auto& [destination_node_id, weight] : edges[origin_node_id]) {
-            if (is_in_chain(destination_node_id)) {
-                const int32_t destination_index =
-                    find_index_in_the_reduced_node_ids_of_the_chain(reduced_node_ids, destination_node_id);
-                if (inverse) {
-                    searched_edges.push_back({destination_index, origin_index, origin_kept_index, weight});
+    const size_t chain_size = reduced_node_ids.size();
+    const int32_t* chain_ids_ptr = reduction.node_chain_ids.data();
+
+    const auto off = edges.all_node_first_edge_ids();
+    const auto dst = edges.all_edge_destination_node_ids();
+    const auto wts = edges.all_weights();
+
+    auto& s = tl_boundary_scratch;
+    s.kept_node_ids.clear();
+    s.distances.assign(chain_size, infinity);
+    s.to_visit.clear();
+    const std::greater<std::pair<double, int32_t>> compare;
+
+    const int32_t node_index = find_index_in_the_reduced_node_ids_of_the_chain(reduced_node_ids, node_id);
+    s.distances[node_index] = 0.0;
+    s.to_visit.emplace_back(0.0, node_index);
+
+    if (!inverse) {
+        // Forward boundary search: read CSR rows directly without copying or sorting edges.
+        s.kept_distances.clear();
+        while (!s.to_visit.empty()) {
+            std::pop_heap(s.to_visit.begin(), s.to_visit.end(), compare);
+            const auto [distance, index] = s.to_visit.back();
+            s.to_visit.pop_back();
+            if (distance > s.distances[index]) {
+                continue;
+            }
+            const int32_t u = reduced_node_ids[index];
+            for (int32_t e = off[u], end = off[u + 1]; e < end; ++e) {
+                const int32_t v = dst[e];
+                const double candidate = distance + wts[e];
+                if (chain_ids_ptr[v] == chain_id) {
+                    const int32_t other_index =
+                        find_index_in_the_reduced_node_ids_of_the_chain(reduced_node_ids, v);
+                    if (candidate < s.distances[other_index]) {
+                        s.distances[other_index] = candidate;
+                        s.to_visit.emplace_back(candidate, other_index);
+                        std::push_heap(s.to_visit.begin(), s.to_visit.end(), compare);
+                    }
                 } else {
-                    searched_edges.push_back({origin_index, destination_index, -1, weight});
+                    auto found = std::find(s.kept_node_ids.begin(), s.kept_node_ids.end(), v);
+                    size_t kept_index;
+                    if (found == s.kept_node_ids.end()) {
+                        kept_index = s.kept_node_ids.size();
+                        s.kept_node_ids.push_back(v);
+                        s.kept_distances.push_back(candidate);
+                    } else {
+                        kept_index = static_cast<size_t>(found - s.kept_node_ids.begin());
+                        if (candidate < s.kept_distances[kept_index]) {
+                            s.kept_distances[kept_index] = candidate;
+                        }
+                    }
                 }
-            } else if (!inverse) {
-                // The origin is a reduced node and the destination is not: the destination is kept
-                auto found = std::find(kept_node_ids.begin(), kept_node_ids.end(), destination_node_id);
-                if (found == kept_node_ids.end()) {
-                    found = kept_node_ids.insert(found, destination_node_id);
-                }
-                searched_edges.push_back(
-                    {origin_index, -1, static_cast<int32_t>(found - kept_node_ids.begin()), weight});
             }
         }
-    };
-    for (size_t index = 0; index < reduced_node_ids.size(); ++index) {
-        add_edges_of(reduced_node_ids[index], static_cast<int32_t>(index), -1);
-    }
-    if (inverse) {
-        for (size_t kept_index = 0; kept_index < kept_node_ids.size(); ++kept_index) {
-            add_edges_of(kept_node_ids[kept_index], -1, static_cast<int32_t>(kept_index));
+
+        std::vector<RouteToTheBoundary> routes;
+        routes.reserve(s.kept_node_ids.size());
+        for (size_t kept_index = 0; kept_index < s.kept_node_ids.size(); ++kept_index) {
+            if (s.kept_distances[kept_index] != infinity) {
+                routes.push_back(RouteToTheBoundary{s.kept_node_ids[kept_index], s.kept_distances[kept_index], {}});
+            }
         }
-    }
-    std::stable_sort(searched_edges.begin(), searched_edges.end(),
-                     [](const SearchedEdge& a, const SearchedEdge& b) { return a.index < b.index; });
-    // first_edge_index[i] is the place in searched_edges of the first edge that leaves the reduced
-    // node of index i. first_edge_index[i + 1] ends them.
-    std::vector<int32_t> first_edge_index(reduced_node_ids.size() + 1, 0);
-    for (const SearchedEdge& edge : searched_edges) {
-        ++first_edge_index[edge.index + 1];
-    }
-    for (size_t index = 0; index < reduced_node_ids.size(); ++index) {
-        first_edge_index[index + 1] += first_edge_index[index];
+        std::sort(routes.begin(), routes.end(), [](const RouteToTheBoundary& a, const RouteToTheBoundary& b) {
+            return a.kept_node_id < b.kept_node_id;
+        });
+        return routes;
     }
 
-    // This is one Dijkstra search from the node, inside its chain. It keeps for each reduced node
-    // and each kept node its distance, and the index of the reduced node before it in the search.
-    // By index: the distance between the node and each reduced node.
-    std::vector<double> distances(reduced_node_ids.size(), infinity);
-    // By index: the index of the reduced node before each reduced node in the search, -1 when
-    // unreached (or for the starting node itself), and `node_index` for a neighbor of the start.
-    std::vector<int32_t> previous_indexes(reduced_node_ids.size(), -1);
-    // By kept_index: the distance between the node and each kept node.
-    std::vector<double> kept_distances(kept_node_ids.size(), infinity);
-    // By kept_index: the index of the reduced node before each kept node in the search.
-    std::vector<int32_t> kept_previous_indexes(kept_node_ids.size(), -1);
-    // The reduced nodes to visit, as (distance, index), the smallest distance first.
-    ReducedNodesToVisit to_visit;
-    // The index of the node itself.
-    const int32_t node_index = find_index_in_the_reduced_node_ids_of_the_chain(reduced_node_ids, node_id);
-    distances[node_index] = 0.0;
-    to_visit.emplace(0.0, node_index);
-    while (!to_visit.empty()) {
-        const auto [distance, index] = to_visit.top();
-        to_visit.pop();
-        if (distance > distances[index]) {
+    // Inverse boundary search: collect incoming edges into the chain and bucket-sort in O(E).
+    const std::span<const int32_t> inbound_node_ids =
+        get_nodes_of_the_chain(reduction.index_of_the_first_inbound_node_of_each_chain,
+                               reduction.inbound_node_ids_of_all_chains, chain_id);
+    const size_t kept_count = inbound_node_ids.size();
+
+    s.raw_edges.clear();
+    s.first_edge_index.assign(chain_size + 1, 0);
+
+    for (size_t index = 0; index < chain_size; ++index) {
+        const int32_t u = reduced_node_ids[index];
+        for (int32_t e = off[u], end = off[u + 1]; e < end; ++e) {
+            const int32_t v = dst[e];
+            if (chain_ids_ptr[v] == chain_id) {
+                const int32_t dest_index =
+                    find_index_in_the_reduced_node_ids_of_the_chain(reduced_node_ids, v);
+                s.raw_edges.push_back({dest_index, static_cast<int32_t>(index), -1, wts[e]});
+                ++s.first_edge_index[dest_index + 1];
+            }
+        }
+    }
+    for (size_t kept_index = 0; kept_index < kept_count; ++kept_index) {
+        const int32_t u = inbound_node_ids[kept_index];
+        for (int32_t e = off[u], end = off[u + 1]; e < end; ++e) {
+            const int32_t v = dst[e];
+            if (chain_ids_ptr[v] == chain_id) {
+                const int32_t dest_index =
+                    find_index_in_the_reduced_node_ids_of_the_chain(reduced_node_ids, v);
+                s.raw_edges.push_back({dest_index, -1, static_cast<int32_t>(kept_index), wts[e]});
+                ++s.first_edge_index[dest_index + 1];
+            }
+        }
+    }
+    for (size_t index = 0; index < chain_size; ++index) {
+        s.first_edge_index[index + 1] += s.first_edge_index[index];
+    }
+    s.sorted_edges.resize(s.raw_edges.size());
+    s.bucket_pos.assign(s.first_edge_index.begin(), s.first_edge_index.begin() + chain_size);
+    for (const BoundarySearchedEdge& edge : s.raw_edges) {
+        s.sorted_edges[s.bucket_pos[edge.index]++] = edge;
+    }
+
+    s.kept_distances.assign(kept_count, infinity);
+    if (need_hidden) {
+        s.previous_indexes.assign(chain_size, -1);
+        s.kept_previous_indexes.assign(kept_count, -1);
+    }
+
+    while (!s.to_visit.empty()) {
+        std::pop_heap(s.to_visit.begin(), s.to_visit.end(), compare);
+        const auto [distance, index] = s.to_visit.back();
+        s.to_visit.pop_back();
+        if (distance > s.distances[index]) {
             continue;
         }
-        for (int32_t edge_index = first_edge_index[index]; edge_index < first_edge_index[index + 1];
-             ++edge_index) {
-            const SearchedEdge& edge = searched_edges[edge_index];
+        for (int32_t edge_index = s.first_edge_index[index], end = s.first_edge_index[index + 1];
+             edge_index < end; ++edge_index) {
+            const BoundarySearchedEdge& edge = s.sorted_edges[edge_index];
             const double candidate = distance + edge.weight;
             if (edge.other_index >= 0) {
-                if (candidate < distances[edge.other_index]) {
-                    distances[edge.other_index] = candidate;
-                    previous_indexes[edge.other_index] = index;
-                    to_visit.emplace(candidate, edge.other_index);
+                if (candidate < s.distances[edge.other_index]) {
+                    s.distances[edge.other_index] = candidate;
+                    if (need_hidden) {
+                        s.previous_indexes[edge.other_index] = index;
+                    }
+                    s.to_visit.emplace_back(candidate, edge.other_index);
+                    std::push_heap(s.to_visit.begin(), s.to_visit.end(), compare);
                 }
-            } else if (candidate < kept_distances[edge.kept_index]) {
-                kept_distances[edge.kept_index] = candidate;
-                kept_previous_indexes[edge.kept_index] = index;
+            } else if (candidate < s.kept_distances[edge.kept_index]) {
+                s.kept_distances[edge.kept_index] = candidate;
+                if (need_hidden) {
+                    s.kept_previous_indexes[edge.kept_index] = index;
+                }
             }
         }
     }
 
+    // inbound_node_ids is already sorted in ascending node id order.
     std::vector<RouteToTheBoundary> routes;
-    for (size_t kept_index = 0; kept_index < kept_node_ids.size(); ++kept_index) {
-        if (kept_distances[kept_index] == infinity) {
+    routes.reserve(kept_count);
+    for (size_t kept_index = 0; kept_index < kept_count; ++kept_index) {
+        if (s.kept_distances[kept_index] == infinity) {
             continue;
         }
         RouteToTheBoundary& route = routes.emplace_back(
-            RouteToTheBoundary{kept_node_ids[kept_index], kept_distances[kept_index], {}});
-        if (inverse) {
+            RouteToTheBoundary{inbound_node_ids[kept_index], s.kept_distances[kept_index], {}});
+        if (need_hidden) {
             // This loop collects the reduced nodes from the kept node towards the node, without
             // the node itself.
-            for (int32_t index = kept_previous_indexes[kept_index]; index != node_index;
-                 index = previous_indexes[index]) {
+            for (int32_t index = s.kept_previous_indexes[kept_index]; index != node_index;
+                 index = s.previous_indexes[index]) {
                 route.hidden_node_ids.push_back(reduced_node_ids[index]);
             }
         }
     }
-    // A row is in ascending id of its kept nodes
-    std::sort(routes.begin(), routes.end(), [](const RouteToTheBoundary& a, const RouteToTheBoundary& b) {
-        return a.kept_node_id < b.kept_node_id;
-    });
     return routes;
 }
 

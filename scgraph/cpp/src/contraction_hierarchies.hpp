@@ -356,7 +356,8 @@ protected:
                                          std::vector<int>& out_nodes) const;
 
     template <bool TrackPath>
-    std::pair<double, int> finish_bidirectional_search(uint16_t st, double best_dist, int meeting_int) const;
+    std::pair<double, int> finish_bidirectional_search(uint16_t st, double best_dist, int meeting_int,
+                                                       double min_orig_d, double min_dest_d) const;
 
     template <bool TrackPath>
     std::pair<double, int> run_single_pair_search(int ext_s, int ext_t) const;

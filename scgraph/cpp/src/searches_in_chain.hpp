@@ -163,7 +163,7 @@ void find_contracted_edges_of_the_chain(
 // its hidden nodes. The routes of reduced_graph hold no hidden node, because no caller reads
 // them.
 std::vector<RouteToTheBoundary> find_routes_to_the_boundary(
-    const CsrGraph& edges, const GraphReduction& reduction, int node_id, bool inverse);
+    const CsrGraph& edges, const GraphReduction& reduction, int node_id, bool inverse, bool need_hidden = true);
 
 // This function returns the nodes between the two ends of a shortest route from
 // `origin_node_id` to `destination_node_id`. The inner nodes of this route are all reduced nodes

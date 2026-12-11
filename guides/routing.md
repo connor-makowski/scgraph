@@ -229,7 +229,7 @@ Of these reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass
 | `level_count` | The levels that `create_reduction()` builds |
 |---|---|
 | An integer from 1 to 16 | Levels until this count, or until it cannot add a level |
-| `"auto"` | The same, and it also stops when a new level hides less than 30 % of the nodes of its graph. It builds 16 levels at most |
+| `"auto"` | The same, and it also stops when a new level hides less than 30 % of the nodes of its graph, or when its graph has 3 times its chain limit or fewer nodes. It builds 16 levels at most |
 
 A higher level needs a chain limit, so `max_node_count_of_chain=None` raises a `ValueError` for any level after the first. At a higher level, the first test runs in two stages (stage 1 on several threads with the C++ extension), and each later test runs on one thread. `iterations` counts the passes of each stage and of each later test.
 

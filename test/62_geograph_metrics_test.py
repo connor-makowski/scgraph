@@ -1711,13 +1711,19 @@ def test_the_legs_of_a_route_add_up_to_its_length_and_to_its_totals(
 # the points of this route: it has no edge. The first destination is 0.05
 # degree east of the west town: both points of the query snap to this town.
 # The second one is 0.01 degree from the origin: the straight line is shorter
-# than the way to the town.
+# than the way to the town. The third one is 0.06 degree from the origin and
+# 0.04 degree from the town. The route goes through the town, because the
+# destination is closer to the town than to the origin.
 DIRECT_ROUTES = {
     "both points snap to one node": (
         [0.0, 0.05],
         [[0.0, -0.1], [0.0, 0.0], [0.0, 0.05]],
     ),
     "the straight line is shorter": ([0.0, -0.11], [[0.0, -0.1], [0.0, -0.11]]),
+    "the destination is closer to the town": (
+        [0.0, -0.04],
+        [[0.0, -0.1], [0.0, 0.0], [0.0, -0.04]],
+    ),
 }
 
 

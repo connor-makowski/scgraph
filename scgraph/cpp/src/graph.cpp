@@ -171,6 +171,8 @@ GraphResult Graph::run_on_reduced_graph(
     SearchFn&& search_fn
 ) {
     ensure_reduction();
+    // The entries are local: a search started by an A* heuristic on this
+    // thread must not overwrite the entries that the outer search reads.
     std::vector<std::pair<int, double>> input_orig;
     std::vector<std::pair<int, double>> input_dest;
     fill_entries_into(origin_id, input_orig);

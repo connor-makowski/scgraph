@@ -76,6 +76,10 @@
 //   8. Path expansion: the path starts with the route from the end to the first kept node, from
 //      its slot. Each kept id becomes its node id, with the hidden nodes of each kept edge
 //      between two of them. The route from the last kept node to the end follows.
+//   With several origin entries or several destination entries, as on a higher level, step 3
+//   runs later, and step 5 compares nothing. Step 3 then runs after step 6, and skips a chain
+//   that cannot give a route shorter than the length of step 6. It also runs when a map is
+//   empty, or when step 6 finds no route.
 //   Step 6 goes down one level at each call, and search_fn runs once, on the kept graph of the
 //   last level. On the way back, each level runs step 8 on the path of the level below.
 //   ReducedQueryOptions::max_descent_levels stops the descent: -1 goes down to the last level, and
@@ -85,9 +89,10 @@
 //   is in both maps, at 7 + 3 = 10. Through kept id 0, a route has 2 + 9 + 3 = 14. Step 8 turns
 //   the path [1] into [1, 2, 3, 4, 5], with the length 10.
 //   Example on two levels: suppose that level 2 hides its node 1. Level 2 gets the ends
-//   {0: 2, 1: 7} and {1: 3, 2: 5}, where node 1 is in chain 0. Its step 3 gives the length 10 and
-//   the path [1]. Its step 4 gives the maps {0: 2, 1: 15} and {0: 12, 1: 5}. 10 is above 2 + 5,
-//   so step 6 runs, and gives 14. Step 7 keeps 10, and level 1 expands [1] as above.
+//   {0: 2, 1: 7} and {1: 3, 2: 5}, where node 1 is in chain 0. Each end has two entries, so
+//   step 3 waits. Step 4 gives the maps {0: 2, 1: 15} and {0: 12, 1: 5}, and step 6 gives 14.
+//   Step 3 then searches chain 0 for a route below 14, and gives the length 10 and the path
+//   [1]. Step 7 keeps 10, and level 1 expands [1] as above.
 //
 // WHY THE RESULT IS RIGHT
 //   A route between two entries stays in the reduced nodes of one chain, or it passes through a
@@ -131,6 +136,8 @@ struct ReducedQueryScratch {
     // Reusable scratch for search_same_chain_intra.
     std::vector<uint32_t> dest_chain_stamp;
     std::vector<uint32_t> shared_chain_stamp;
+    std::vector<double> dest_chain_min_d;
+    std::vector<double> orig_chain_min_d;
     uint32_t chain_stamp_val = 0;
     std::vector<std::pair<int, double>> sc_orig;
     std::vector<std::pair<int, double>> sc_dest;
@@ -204,7 +211,7 @@ inline void populate_kept_boundary_map(const GraphReducer& level,
             }
         } else {
             for (RouteToTheBoundary& route :
-                 find_routes_to_the_boundary(base_graph, *reduction, nid, inverse)) {
+                 find_routes_to_the_boundary(base_graph, *reduction, nid, inverse, inverse && !length_only)) {
                 if (!std::isfinite(route.weight)) {
                     continue;
                 }
@@ -269,6 +276,7 @@ inline std::optional<GraphResult> search_same_chain_intra(
     const std::vector<std::pair<int, double>>& dest_entries,
     bool length_only,
     ReducedQueryScratch& scratch,
+    double upper_bound = std::numeric_limits<double>::infinity(),
     size_t* out_scans = nullptr
 ) {
     if (out_scans != nullptr) {
@@ -286,7 +294,7 @@ inline std::optional<GraphResult> search_same_chain_intra(
     if (orig_entries.size() == 1 && dest_entries.size() == 1) {
         const auto [s, d_s] = orig_entries[0];
         const auto [t, d_t] = dest_entries[0];
-        if (!std::isfinite(d_s) || !std::isfinite(d_t)) {
+        if (!std::isfinite(d_s) || !std::isfinite(d_t) || d_s + d_t >= upper_bound) {
             return std::nullopt;
         }
         const int32_t cs = chain_ids[s];
@@ -302,6 +310,8 @@ inline std::optional<GraphResult> search_same_chain_intra(
         if (scratch.dest_chain_stamp.size() < n) {
             scratch.dest_chain_stamp.resize(n, 0);
             scratch.shared_chain_stamp.resize(n, 0);
+            scratch.dest_chain_min_d.resize(n, 0.0);
+            scratch.orig_chain_min_d.resize(n, 0.0);
         }
         if (++scratch.chain_stamp_val == 0) {
             std::fill(scratch.dest_chain_stamp.begin(), scratch.dest_chain_stamp.end(), 0);
@@ -316,7 +326,12 @@ inline std::optional<GraphResult> search_same_chain_intra(
             }
             const int32_t c = chain_ids[did];
             if (c >= 0) {
-                scratch.dest_chain_stamp[c] = cstamp;
+                if (scratch.dest_chain_stamp[c] != cstamp) {
+                    scratch.dest_chain_stamp[c] = cstamp;
+                    scratch.dest_chain_min_d[c] = ddist;
+                } else if (ddist < scratch.dest_chain_min_d[c]) {
+                    scratch.dest_chain_min_d[c] = ddist;
+                }
             }
         }
         for (const auto& [oid, odist] : orig_entries) {
@@ -324,9 +339,15 @@ inline std::optional<GraphResult> search_same_chain_intra(
                 continue;
             }
             const int32_t c = chain_ids[oid];
-            if (c >= 0 && scratch.dest_chain_stamp[c] == cstamp) {
+            if (c >= 0 && scratch.dest_chain_stamp[c] == cstamp &&
+                odist + scratch.dest_chain_min_d[c] < upper_bound) {
                 scratch.sc_orig.emplace_back(oid, odist);
-                scratch.shared_chain_stamp[c] = cstamp;
+                if (scratch.shared_chain_stamp[c] != cstamp) {
+                    scratch.shared_chain_stamp[c] = cstamp;
+                    scratch.orig_chain_min_d[c] = odist;
+                } else if (odist < scratch.orig_chain_min_d[c]) {
+                    scratch.orig_chain_min_d[c] = odist;
+                }
             }
         }
         if (scratch.sc_orig.empty()) {
@@ -337,9 +358,13 @@ inline std::optional<GraphResult> search_same_chain_intra(
                 continue;
             }
             const int32_t c = chain_ids[did];
-            if (c >= 0 && scratch.shared_chain_stamp[c] == cstamp) {
+            if (c >= 0 && scratch.shared_chain_stamp[c] == cstamp &&
+                scratch.orig_chain_min_d[c] + ddist < upper_bound) {
                 scratch.sc_dest.emplace_back(did, ddist);
             }
+        }
+        if (scratch.sc_dest.empty()) {
+            return std::nullopt;
         }
     }
 
@@ -375,7 +400,7 @@ inline std::optional<GraphResult> search_same_chain_intra(
     auto& open_leaves = scratch.sc_open;
     open_leaves.clear();
 
-    double best_dist = inf;
+    double best_dist = upper_bound;
     int best_target = -1;
 
     for (const auto& [oid, odist] : scratch.sc_orig) {
@@ -384,8 +409,10 @@ inline std::optional<GraphResult> search_same_chain_intra(
             state[oid].dist = odist;
             state[oid].pred = -1;
             state[oid].stamp = stamp;
-            open_leaves.emplace_back(odist, oid);
-            std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
+            if (odist + min_dest_d < best_dist) {
+                open_leaves.emplace_back(odist, oid);
+                std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
+            }
         }
         if (scratch.sc_dest_stamp[oid] == dst_stamp) {
             const double direct = state[oid].dist + scratch.sc_dest_dist[oid];
@@ -476,8 +503,11 @@ GraphResult run_reduced_entries(
 
     size_t intra_scans = 0;
     std::optional<GraphResult> intra_res;
-    if (!options.allow_negative_weights) {
-        intra_res = search_same_chain_intra(level, input_orig, input_dest, options.length_only, scratch, &intra_scans);
+    const bool single_pair = (input_orig.size() == 1 && input_dest.size() == 1);
+    const double inf = std::numeric_limits<double>::infinity();
+    if (!options.allow_negative_weights && single_pair) {
+        intra_res = search_same_chain_intra(
+            level, input_orig, input_dest, options.length_only, scratch, inf, &intra_scans);
     }
 
     // Acquire per-depth reusable boundary maps (handles L1 -> L2 recursion and nested A* cleanly).
@@ -495,6 +525,10 @@ GraphResult run_reduced_entries(
         level, level.edges(), level.get_reduced_inverse_graph_csr(), input_dest, true, options.length_only, dest_map);
 
     if (orig_map.entries.empty() || dest_map.entries.empty()) {
+        if (!options.allow_negative_weights && !single_pair) {
+            intra_res = search_same_chain_intra(
+                level, input_orig, input_dest, options.length_only, scratch, inf, &intra_scans);
+        }
         if (intra_res.has_value()) {
             node_scans = intra_scans;
             return std::move(*intra_res);
@@ -514,7 +548,7 @@ GraphResult run_reduced_entries(
         next_level != nullptr &&
         next_level->get_reduction() != nullptr;
 
-    double core_dist = std::numeric_limits<double>::infinity();
+    double core_dist = inf;
     int first_kept = -1;
     int last_kept = -1;
     std::vector<int32_t> kept_edges;
@@ -548,11 +582,22 @@ GraphResult run_reduced_entries(
             }
         }
     } catch (const PathNotFoundException&) {
+        if (!options.allow_negative_weights && !single_pair) {
+            intra_res = search_same_chain_intra(
+                level, input_orig, input_dest, options.length_only, scratch, inf, &intra_scans);
+        }
         if (intra_res.has_value()) {
             node_scans = intra_scans;
             return std::move(*intra_res);
         }
         throw;
+    }
+
+    // For multi-entry levels (L2..LN), defer intra-chain search until core_dist is known
+    // so chains whose entry/exit distances already exceed core_dist are skipped in O(1).
+    if (!options.allow_negative_weights && !single_pair) {
+        intra_res = search_same_chain_intra(
+            level, input_orig, input_dest, options.length_only, scratch, core_dist, &intra_scans);
     }
 
     if (intra_scans > 0 && node_scans.has_value()) {

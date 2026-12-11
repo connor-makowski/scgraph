@@ -84,6 +84,12 @@ private:
     mutable std::vector<int> query_b_active_;
     mutable uint32_t access_stamp_ = 0;
     uint32_t next_access_stamp() const;
+    mutable std::vector<double> query_orig_dist_;
+    mutable std::vector<uint32_t> query_orig_stamp_;
+    mutable std::vector<double> query_cone_min_fwd_;
+    mutable std::vector<uint32_t> query_cone_stamp_;
+    mutable uint32_t node_query_stamp_ = 0;
+    uint32_t next_node_query_stamp() const;
 
     void init_tnr(int num_transit_nodes);
     void build_transit_tables();
