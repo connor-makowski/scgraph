@@ -600,25 +600,13 @@ std::function<double(CHGraph*, int)> GraphReducer::wrap_heuristic(std::function<
 }
 
 std::shared_ptr<CHGraph> GraphReducer::create_compact_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {
-    std::function<double(CHGraph*, int)> core_heuristic = nullptr;
-    if (heuristic_fn) {
-        core_heuristic = [this, heuristic_fn](CHGraph* ch, int core_id) {
-            return heuristic_fn(ch, kept_node_ids_[core_id]);
-        };
-    }
-    return std::make_shared<CHGraph>(compact_reduced_graph_, settled_limit, std::move(core_heuristic));
+    return std::make_shared<CHGraph>(compact_reduced_graph_, settled_limit, std::move(heuristic_fn));
 }
 
 std::shared_ptr<TNRGraph> GraphReducer::create_compact_tnr_graph(int num_transit_nodes, std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {
     const int k = static_cast<int>(kept_node_ids_.size());
     const int n_transit = std::min(num_transit_nodes, std::max(1, k));
-    std::function<double(CHGraph*, int)> core_heuristic = nullptr;
-    if (heuristic_fn) {
-        core_heuristic = [this, heuristic_fn](CHGraph* ch, int core_id) {
-            return heuristic_fn(ch, kept_node_ids_[core_id]);
-        };
-    }
-    return std::make_shared<TNRGraph>(compact_reduced_graph_, settled_limit, n_transit, std::move(core_heuristic));
+    return std::make_shared<TNRGraph>(compact_reduced_graph_, settled_limit, n_transit, std::move(heuristic_fn));
 }
 
 std::shared_ptr<CHGraph> GraphReducer::create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn, int settled_limit) const {

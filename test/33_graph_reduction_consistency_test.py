@@ -444,11 +444,18 @@ _TWO_LEVELS = {"level_count": 2, "max_node_count_of_chain": 2}
 GRID_OF_EDGES_OF_WEIGHT_0 = [
     {v: 0 for v in row} for row in _grid(4, 4, 0.0, random.Random(0))
 ]
+# In this graph of 34 nodes, an edge joins each node to every other node, both
+# ways. Its second level keeps 32 nodes, so the hierarchies are built on the
+# second level.
+COMPLETE_GRAPH_OF_34_NODES = [
+    {v: 1 + (u + v) % 3 for v in range(34) if v != u} for u in range(34)
+]
 SETTINGS_CASES = [
     (
         "two levels, stored",
         ("python", "cpp"),
-        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES + [GRID_OF_EDGES_OF_WEIGHT_0],
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES
+        + [GRID_OF_EDGES_OF_WEIGHT_0, COMPLETE_GRAPH_OF_34_NODES],
         {**_TWO_LEVELS, "routes_to_the_boundary": "stored"},
     ),
     (

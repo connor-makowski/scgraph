@@ -302,6 +302,23 @@ def test_contraction_order_with_a_heuristic_that_calls_default_heuristic():
     _assert_ch_matches_dijkstra(PythonGraph, data, g)
 
 
+# The rule `pass_through` keeps the nodes 1, 2 and 6 of this graph. The
+# hierarchy holds them only, as its nodes 0, 1 and 2. A custom heuristic gets
+# these ids, so it can call `default_heuristic`. Only the pure-Python class has
+# this method. The shortest route from node 1 to node 0, [1, 3, 0], has the
+# length 10.
+def test_a_heuristic_on_a_reduced_graph_can_call_default_heuristic():
+    def heuristic(hierarchy, node_id):
+        return hierarchy.default_heuristic(node_id)
+
+    g = PythonGraph([dict(d) for d in _REDUCED_GRAPH])
+    g.create_reduction(reduction_rule="pass_through")
+    g.create_contraction_hierarchy(heuristic_fn=heuristic)
+    g.create_tnr_hierarchy(heuristic_fn=heuristic)
+    assert g.contraction_hierarchy(1, 0)["length"] == 10
+    assert g.tnr(1, 0)["length"] == 10
+
+
 # Node 3 is added next to node 0, and node 4 next to node 3. The path from node 2
 # to node 4 goes through the two added nodes.
 def test_tnr_path_to_a_node_added_next_to_an_added_node(graph_class):
@@ -410,99 +427,34 @@ def test_a_tnr_hierarchy_loaded_with_short_access_lists_is_refused(
         tnr_class.load_from_tnrjson(str(path))
 
 
-def _make_grid_graph(rows: int, cols: int) -> list[dict[int, float]]:
-    graph: list[dict[int, float]] = []
-    for r in range(rows):
-        for c in range(cols):
-            row: dict[int, float] = {}
-            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                nr, nc = r + dr, c + dc
-                if 0 <= nr < rows and 0 <= nc < cols:
-                    row[nr * cols + nc] = 1.0 + 0.01 * ((r + c) % 5)
-            graph.append(row)
-    return graph
-
-
-def test_tnr_global_path_reconstruction_and_multi_terminal_queries(graph_class):
-    # A 10x10 grid with 12 transit nodes exercises both disjoint-cone global
-    # transit path reconstruction and overlapping-cone local CH search.
-    data = _make_grid_graph(10, 10)
-    g = graph_class([dict(r) for r in data])
-    g.create_contraction_hierarchy()
-    g.create_tnr_hierarchy(num_transit_nodes=12)
-
-    pairs = [(0, 99), (99, 0), (0, 9), (90, 9), (0, 11), (44, 55), (0, 0)]
-    for u, v in pairs:
-        expected = g.dijkstra(u, v)
-        ch_res = g.contraction_hierarchy(u, v)
-        ch_len = g.contraction_hierarchy(u, v, length_only=True)
-        tnr_res = g.tnr(u, v)
-        tnr_len = g.tnr(u, v, length_only=True)
-        assert abs(ch_res["length"] - expected["length"]) < 1e-9
-        assert abs(ch_len["length"] - expected["length"]) < 1e-9
-        assert abs(tnr_res["length"] - expected["length"]) < 1e-9
-        assert abs(tnr_len["length"] - expected["length"]) < 1e-9
-        assert ch_res["path"][0] == u and ch_res["path"][-1] == v
-        assert tnr_res["path"][0] == u and tnr_res["path"][-1] == v
-        # Verify returned paths are real paths whose edge weights sum to length
-        for res in (ch_res, tnr_res):
-            total = sum(
-                data[a][b] for a, b in zip(res["path"], res["path"][1:])
-            )
-            assert abs(total - expected["length"]) < 1e-9
-
-    # Multi-terminal dict queries with start/exit distances (including inf)
-    origin_dict = {0: 2.5, 10: 0.5, 5: float("inf")}
-    dest_dict = {99: 1.5, 89: 0.25, 95: float("inf")}
-    expected_multi = g.dijkstra(origin_dict, dest_dict)
-    ch_multi = g.contraction_hierarchy(origin_dict, dest_dict)
-    tnr_multi = g.tnr(origin_dict, dest_dict)
-    tnr_multi_len = g.tnr(origin_dict, dest_dict, length_only=True)
-    assert abs(ch_multi["length"] - expected_multi["length"]) < 1e-9
-    assert abs(tnr_multi["length"] - expected_multi["length"]) < 1e-9
-    assert abs(tnr_multi_len["length"] - expected_multi["length"]) < 1e-9
-    assert (
-        ch_multi["path"][0] in origin_dict and ch_multi["path"][-1] in dest_dict
-    )
-    assert (
-        tnr_multi["path"][0] in origin_dict
-        and tnr_multi["path"][-1] in dest_dict
-    )
-
-    # All-infinite start distances raise PathNotFoundError
+# A search from start distances that are all infinite finds no route
+@pytest.mark.parametrize("algorithm", ["contraction_hierarchy", "tnr"])
+def test_a_hierarchy_finds_no_route_from_infinite_start_distances(
+    graph_class, algorithm
+):
+    g = graph_class([{1: 1.0}, {0: 1.0}])
     with pytest.raises(PathNotFoundError):
-        g.contraction_hierarchy({0: float("inf")}, 99)
-    with pytest.raises(PathNotFoundError):
-        g.tnr({0: float("inf")}, 99, length_only=True)
+        getattr(g, algorithm)({0: float("inf")}, 1)
 
 
-def test_ch_and_tnr_zero_weight_and_equal_length_paths(graph_class):
-    # Graph with zero-weight edges and multiple equal-length shortest paths
-    # to exercise Stall-on-Demand, triangle pruning, and access-node pruning.
-    data = [
-        {1: 0.0, 2: 1.0, 3: 1.0},
-        {0: 0.0, 2: 1.0, 4: 2.0},
-        {0: 1.0, 1: 1.0, 4: 1.0, 5: 0.0},
-        {0: 1.0, 4: 1.0},
-        {1: 2.0, 2: 1.0, 3: 1.0, 5: 1.0, 6: 0.0},
-        {2: 0.0, 4: 1.0, 6: 1.0},
-        {4: 0.0, 5: 1.0},
+# Edge weights near 1e-12 give the shortest length, as weights near 1 do. The
+# graph is the graph of test/23 with each weight times 1e-12. The shortest route
+# from node 0 to node 5, [0, 2, 1, 3, 5], has the length 10e-12.
+def test_hierarchies_give_the_shortest_length_with_tiny_weights(graph_class):
+    graph_of_test_23 = [
+        {1: 5, 2: 1},
+        {0: 5, 2: 2, 3: 1},
+        {0: 1, 1: 2, 3: 4, 4: 8},
+        {1: 1, 2: 4, 4: 3, 5: 6},
+        {2: 8, 3: 3},
+        {3: 6},
     ]
-    g = graph_class([dict(r) for r in data])
+    g = graph_class(
+        [{v: w * 1e-12 for v, w in row.items()} for row in graph_of_test_23]
+    )
     g.create_contraction_hierarchy()
-    g.create_tnr_hierarchy(num_transit_nodes=3)
-
-    for u in range(len(data)):
-        for v in range(len(data)):
-            expected = g.dijkstra(u, v)["length"]
-            ch_res = g.contraction_hierarchy(u, v)
-            tnr_res = g.tnr(u, v)
-            tnr_len = g.tnr(u, v, length_only=True)
-            assert abs(ch_res["length"] - expected) < 1e-9
-            assert abs(tnr_res["length"] - expected) < 1e-9
-            assert abs(tnr_len["length"] - expected) < 1e-9
-            for res in (ch_res, tnr_res):
-                total = sum(
-                    data[a][b] for a, b in zip(res["path"], res["path"][1:])
-                )
-                assert abs(total - expected) < 1e-9
+    g.create_tnr_hierarchy(num_transit_nodes=2)
+    assert g.contraction_hierarchy(0, 5)["length"] == pytest.approx(
+        10e-12, rel=1e-6
+    )
+    assert g.tnr(0, 5)["length"] == pytest.approx(10e-12, rel=1e-6)

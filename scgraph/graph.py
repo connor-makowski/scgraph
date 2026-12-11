@@ -1588,6 +1588,10 @@ class GraphAlgorithms:
             self._second_level_graph._ensure_compact_core(
                 self._reduction.node_is_reduced
             )
+            # With fewer nodes kept at both levels, the first level is already
+            # small. A hierarchy on the second level would then add searches
+            # inside the chains. MIN_SECOND_LEVEL_KEPT_NODES in graph.cpp is the
+            # same rule in C++.
             if len(self._second_level_graph._kept_node_ids) >= 32:
                 return self._second_level_graph, True
         self._ensure_compact_core(None)
@@ -1603,17 +1607,10 @@ class GraphAlgorithms:
         try:
             core_owner, on_second_level = self._select_compact_core_owner()
             if core_owner is not None:
-                kept_ids = core_owner._kept_node_ids
-                user_h = settings.heuristic_fn
-                core_h = (
-                    None
-                    if user_h is None
-                    else (lambda ch, cid: user_h(ch, kept_ids[cid]))
-                )
                 self._ch_graph = CHGraph(
                     graph=core_owner._compact_reduced_graph,
                     settled_limit=settings.settled_limit,
-                    heuristic_fn=core_h,
+                    heuristic_fn=settings.heuristic_fn,
                 )
                 self._ch_uses_compact_core = True
                 self._ch_on_second_level = on_second_level
@@ -1643,12 +1640,6 @@ class GraphAlgorithms:
             core_owner, on_second_level = self._select_compact_core_owner()
             if core_owner is not None:
                 kept_ids = core_owner._kept_node_ids
-                user_h = settings.heuristic_fn
-                core_h = (
-                    None
-                    if user_h is None
-                    else (lambda ch, cid: user_h(ch, kept_ids[cid]))
-                )
                 n_transit = min(
                     settings.num_transit_nodes, max(1, len(kept_ids))
                 )
@@ -1656,7 +1647,7 @@ class GraphAlgorithms:
                     graph=core_owner._compact_reduced_graph,
                     settled_limit=settings.settled_limit,
                     num_transit_nodes=n_transit,
-                    heuristic_fn=core_h,
+                    heuristic_fn=settings.heuristic_fn,
                 )
                 self._tnr_uses_compact_core = True
                 self._tnr_on_second_level = on_second_level
@@ -1703,12 +1694,13 @@ class GraphAlgorithms:
         - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `contraction_hierarchy()` search or `prepare()` builds the hierarchy again with the same settings.
         - Call `remove_contraction_hierarchy()` to drop the hierarchy and forget its settings.
         - Calling this method again with the same settings keeps an existing hierarchy.
+        - On a reduced graph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `contraction_hierarchy()` of the graph, which takes the node ids of the graph.
 
         Optional Arguments:
 
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy
             - Default: None
         - `ch_graph_kwargs`:
             - Type: dict | None
@@ -1785,6 +1777,7 @@ class GraphAlgorithms:
         - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `tnr()` search or `prepare()` builds the hierarchy again with the same settings.
         - Call `remove_tnr_hierarchy()` to drop the hierarchy and forget its settings.
         - Calling this method again with the same settings keeps an existing hierarchy.
+        - On a reduced graph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `tnr()` of the graph, which takes the node ids of the graph.
 
         Optional Arguments:
 
@@ -1802,7 +1795,7 @@ class GraphAlgorithms:
             - Default: 50
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy
             - Default: None
         - `lazy`:
             - Type: bool

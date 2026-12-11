@@ -193,7 +193,8 @@ reduction of the second level, and its search reads the reduced graph of the sec
 Each level then expands the path with its own hidden nodes. The algorithm gets the graph
 of the second level as its argument `self`. `cached_shortest_path` reads the trees that
 the graph of the caller keeps. So it sets `uses_caller_graph=True`, and it searches the
-reduced graph of the first level. The hierarchies do too.
+reduced graph of the first level. A hierarchy is built on the second level when 32
+nodes or more are kept at both levels. Otherwise, it is built on the first level.
 
 Example: `dijkstra(0, 15)` on the grid. Node 0 is reduced at the first level, so the
 origin becomes its row `{2: 2, 4: 1, 5: 2}`. Node 15 is kept at the first level and

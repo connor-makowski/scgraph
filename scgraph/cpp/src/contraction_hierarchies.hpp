@@ -1,19 +1,105 @@
-// Contraction Hierarchies (CH): shortest paths on a graph prepared once. The docstring of
-// scgraph/contraction_hierarchies.py explains the preprocessing and the query, with an
-// example: read it first.
+// CHGraph finds shortest routes with Contraction Hierarchies (CH). A build prepares the graph
+// once. Then each query searches only upward from its origin and from its destination.
 //
-// Preprocessing contracts nodes in lazy priority order over compact active-edge adjacency
-// vectors, using the level + edge-quotient + hop-quotient heuristic and hop-limited
-// multi-target witness searches with inline 1-hop checks, relax-time early exit, a 4-ary
-// heap, and 32-bit stamp-reset arrays. After contraction, internal node IDs are reordered
-// into a cache-friendly topological layout that keeps upward search cones contiguous while
-// preserving node_to_int_[u] < node_to_int_[v] for every upward arc u -> v. Strictly
-// dominated upward arcs are pruned by a 2-hop triangle pass, and O(1) arc-ID shortcut
-// unpacking records are stored cold in 8-byte structs separate from the hot search arrays.
+// WORDS
+//   ARCHITECTURE.md calls a CHGraph or a TNRGraph a "hierarchy". This class adds four words.
+//   The "rank" of a node is its place in the order of contraction, from 0. The "level" of a
+//   node (level_) is its depth in the hierarchy, not a level of a reduction. A contraction
+//   raises the level of each neighbor above the level of the contracted node. An "arc" is an
+//   edge of the hierarchy: a shortcut or an input edge. A "hop" is an input edge that an arc
+//   stands for, so an input edge is 1 hop.
 //
-// Queries run bidirectional upward Dijkstra with a 4-ary indexed priority queue
-// (in-place decrease-key), 16-bit stamp-reset distance arrays, Stall-on-Demand, and
-// template-specialized path tracking so length-only queries skip all predecessor writes.
+// WHAT IT ANSWERS
+//   search returns the shortest route between an origin and a destination, and its length.
+//   An origin or a destination is a node id, a set of node ids, or start or exit distances.
+//   On a reduced graph, Graph builds the hierarchy on the kept nodes only (ARCHITECTURE.md,
+//   section 4). The hierarchy numbers them from 0 in the order of their node ids, and Graph
+//   translates the node ids of each query and of its path.
+//   Example for every part: a ring of five nodes has edges both ways, 0-1: 1, 1-2: 2,
+//   2-3: 2, 3-4: 2 and 4-0: 2. The shortest route from node 0 to node 3 is [0, 4, 3]. In the
+//   parts below, "a-b" is the arc from node a to node b.
+//
+// HOW A BUILD GOES
+//   1. Order. A priority queue holds the nodes that are not contracted, by importance. A node
+//      starts at 0.05 times its count of arcs. The node at the head gets a new importance
+//      from heuristic_fn or default_heuristic. If the new value is above the next value in
+//      the queue, the node returns to the queue. Else the node gets the next rank.
+//      default_heuristic gives -1 / (1 + level) to a node that needs no shortcut. Else it
+//      gives level + shortcuts / (1 + arcs) + hops of the shortcuts / (1 + hops of the arcs),
+//      for the arcs into and from the node.
+//   2. Contraction. To contract a node v is to remove it from the graph that is left. For arcs
+//      u-v and v-w, the build adds a shortcut u-w with the length of the route u, v, w. It adds
+//      no shortcut when a "witness" exists: another route from u to w that is not longer. The
+//      arcs of v to the nodes that are left become the upward arcs of v.
+//   3. Witness search. A Dijkstra search from u avoids v and the contracted nodes. It stops
+//      when each w has a witness, at the length of the longest route u, v, w, or after it
+//      settles settled_limit nodes. It follows no route of more than 6 arcs (kWitnessHopLimit
+//      counts arcs, not hops). An early stop can only add a shortcut that is not needed.
+//   4. Beaten arcs, in the C++ build only, when settled_limit is 5 or more. An upward arc u-v
+//      is "beaten" when a route of two arcs is shorter: up to x and up to v, or up to x and
+//      down to v. Such an arc can come from the input graph, or from a witness search that
+//      stopped at a limit. The build removes it, but keeps the two arcs of each kept shortcut.
+//      Example: upward arcs u-x: 1, x-v: 2 and u-v: 5. The build removes u-v, as 1 + 2 < 5.
+//   Example: all nodes start at 0.05 * 4 = 0.2. Each node needs 2 shortcuts and gets
+//   0 + 2 / 5 + 4 / 5 = 1.2. Nodes 0 to 3 return to the queue, because 1.2 is above 0.2.
+//   Node 4 gets rank 0, because its 1.2 is not above the 1.2 of node 0. Its witness search
+//   from node 3 stops at the length 4, before the route 3, 2, 1, 0 of length 5. So the build
+//   adds the shortcuts 3-0 and 0-3, of length 4. Then the route 1, 2, 3 (4) is a witness for
+//   1, 0, 3 (5). Nodes 0, 1, 2 and 3 need no shortcut and get ranks 1 to 4. No arc is beaten.
+//
+// HOW THE DATA IS STORED
+//   Internal ids. A walk starts at each node that no arc from a lower node reaches. It follows
+//   the upward arcs, the node of lowest rank first. The nodes of one walk get consecutive
+//   internal ids, so the nodes of one search are near each other in memory. Each arc leads to
+//   a higher internal id. node_to_int_ and int_to_node_ convert node ids and internal ids.
+//   Rows. The forward arcs of a node lead to nodes of higher rank. The forward arcs of the
+//   internal id i are in fwd_targets_ and fwd_weights_, from fwd_offsets_[i] to
+//   fwd_offsets_[i + 1] - 1, by increasing target. The backward arcs of a node come from nodes
+//   of higher rank, in bwd_* of the same form. fwd_unpack_ and bwd_unpack_ hold the record of
+//   each arc: the ids of the two arcs of a shortcut, or the end node of an input edge.
+//   Example: here the internal ids are the ranks. fwd_offsets_ is [0, 2, 4, 5, 6, 6],
+//   fwd_targets_ is [1, 4, 2, 4, 3, 4] and fwd_weights_ is [2, 2, 1, 4, 2, 2]. Forward arc 3
+//   is the shortcut 0-3. Its record holds backward arc 0 (0-4) and forward arc 1 (4-3).
+//
+// HOW A QUERY GOES
+//   1. Two searches. The forward search starts at the origin and follows forward arcs. The
+//      backward search starts at the destination and follows backward arcs. Each side keeps
+//      a 4-ary heap of nodes by distance, and queues a node only below the best length.
+//   2. Turns. The two sides take turns. A side stops when its heap is empty, or when its head
+//      is at the best length or more. The query ends when both sides stop.
+//   3. Meeting. When a side takes a node that the other side has reached, the sum of the two
+//      distances is a candidate. The best length is the smallest candidate.
+//   4. Stall test. A side holds the node u at d(u). It reads each arc that its search would
+//      follow from a higher node x to u. If d(x) < d(u), and d(x) plus the weight is not
+//      above d(u), then u is "stalled": the side does not follow the arcs of u.
+//   5. Path. The query follows the parents from the meeting node to both ends, and unpacks
+//      each shortcut into its two arcs. search_entries_core_expanded also adds the hidden
+//      nodes of each contracted edge of a reduction (CoreExpansionContext).
+//   Example: from node 0 to node 3. The forward search takes node 0. It reaches node 1 at 1,
+//   and node 3 at 4 through the shortcut. The backward search takes node 3: the best length
+//   is 4. The forward search takes node 1, and reaches node 2 at 3. At node 2, the arc 3-2
+//   gives 4 + 2 = 6, above 3: node 2 is not stalled. Its arc to node 3 gives 5, not below 4.
+//   Both sides stop, and the path [0, 3] unpacks to [0, 4, 3].
+//
+// WHY THE RESULT IS RIGHT
+//   Each arc stands for a route of the input graph with the same length. So no candidate is
+//   below the shortest length. Each contraction gives each route u, v, w a shortcut or a
+//   witness, and so keeps the distances between the nodes that are left. So each pair of
+//   nodes joined by a route has a shortest route that goes up in rank, then down. The forward
+//   search finds its upward part, and the backward search finds its downward part. No weight
+//   is negative, so a side takes its nodes by increasing distance and can stop at the best
+//   length.
+//   A beaten arc is on no shortest route, because a shorter route joins its two ends.
+//   If d(x) + weight < d(u), d(u) is not the shortest distance to u. A side holds each node of
+//   the upward part of a shortest route at its shortest distance. So u is not on this part.
+//   If d(x) + weight = d(u), the route through x, a node of higher rank, is as short.
+//   A witness can be longer than the route through v by the ratio kMaxRatioOfEqualLengths.
+//   So a length can differ from the length of a Dijkstra search in its last digits.
+//
+// THE PURE-PYTHON VERSION
+//   scgraph/contraction_hierarchies.py follows steps 1 to 3 of HOW A BUILD GOES. It has no
+//   internal ids, and it removes no beaten arc. Its query takes the side with the smaller heap
+//   head, in place of turns. So the two builds can hold other arcs, but give the same lengths.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -27,6 +113,12 @@
 #include "csr_graph.hpp"
 #include "graph_reduction.hpp"
 #include "graph_utils.hpp"
+
+// Two sums of the same weights in another order can differ in their last digits. The
+// contraction and the TNR build count a route that is longer by this ratio or less as
+// equally long, whatever the scale of the weights. The pure-Python twin is
+// _MAX_RATIO_OF_EQUAL_LENGTHS in contraction_hierarchies.py.
+inline constexpr double kMaxRatioOfEqualLengths = 1.0 + 1e-12;
 
 class CHGraph {
 public:
