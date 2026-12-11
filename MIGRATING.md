@@ -61,7 +61,7 @@ This page lists what release 4.0 changes for a user of scgraph 3.6, and what to 
 | scgraph prints nothing. The parameters `silent` and `show_progress` have no effect and give a `DeprecationWarning` | Remove them from your calls. Show the messages with `logging`: see [Logging](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#logging) |
 | In pure Python, `get_path_weight` raises `ValueError` for a missing edge, and `bmssp` raises `PathNotFoundError` when no path exists | These are the exceptions of the C++ build |
 | Each result of `get_shortest_path` has one more key, `metric_totals`: the total of each metric along the route | Nothing, unless your code compares a whole result |
-| `length_only` is deprecated, and gives a `DeprecationWarning` | Write `totals_only=True`, and read `metric_totals["length"]` |
+| `length_only` of `GeoGraph.get_shortest_path` is deprecated, and gives a `DeprecationWarning`. The searches of `Graph` and `GridGraph.get_shortest_path` have a `length_only` of their own. It is not deprecated. With it, the search builds no path and returns the length | Write `totals_only=True`, and read `metric_totals["length"]` |
 | `get_shortest_path` gives a `DeprecationWarning` for each keyword that it does not take, and still ignores it. Release 5.0 will raise a `TypeError` | Remove the keyword from your call, or correct its spelling |
 | A length in miles or in feet moves by 0.006 % at most. A length in km does not move | Nothing |
 | With `load_from_osmnx_graph(graph, weight_key="travel_time")`, `route["length"]` is now the km of the fastest route, not its seconds | Read the seconds in `route["metric_totals"]["travel_time"]`. `get_path_weight` and `distance_matrix` still give seconds on this geograph |
