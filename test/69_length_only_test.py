@@ -80,7 +80,7 @@ def test_unreduced_graph_length_only_matches_full_search(
             marks=pytest.mark.filterwarnings("ignore:The pure-Python build"),
         ),
         pytest.param(
-            {"level_count": -1, "max_node_count_of_chain": 4},
+            {"level_count": "auto", "max_node_count_of_chain": 4},
             id="multi_level_auto",
         ),
     ],
@@ -108,7 +108,7 @@ def test_multi_terminal_length_only_matches_full_search(
     graph_class, algorithm, kwargs
 ):
     graph = graph_class(_weighted_grid(8))
-    graph.create_reduction(level_count=-1, max_node_count_of_chain=4)
+    graph.create_reduction(level_count="auto", max_node_count_of_chain=4)
     graph.create_tnr_hierarchy(num_transit_nodes=4, lazy=True)
     method = getattr(graph, algorithm)
     origin = {0: 0.5, 1: 1.2, 8: 0.8}
@@ -208,7 +208,7 @@ def test_geograph_totals_only_matches_full_query(marnet, algorithm):
     geo = GeoGraph(
         graph=deepcopy(marnet.graph), nodes=[list(p) for p in marnet.nodes]
     )
-    geo.create_reduction(level_count=-1)
+    geo.create_reduction(level_count="auto")
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
     algo_kwargs = (
