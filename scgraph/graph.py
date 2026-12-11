@@ -1731,12 +1731,13 @@ class GraphAlgorithms:
         - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `contraction_hierarchy()` search or `prepare()` builds the hierarchy again with the same settings.
         - Call `remove_contraction_hierarchy()` to drop the hierarchy and forget its settings.
         - Calling this method again with the same settings keeps an existing hierarchy.
+        - On a reduced graph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `contraction_hierarchy()` of the graph, which takes the node ids of the graph.
 
         Optional Arguments:
 
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy
             - Default: None
         - `ch_graph_kwargs`:
             - Type: dict | None
@@ -1811,6 +1812,7 @@ class GraphAlgorithms:
         - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `tnr()` search or `prepare()` builds the hierarchy again with the same settings.
         - Call `remove_tnr_hierarchy()` to drop the hierarchy and forget its settings.
         - Calling this method again with the same settings keeps an existing hierarchy.
+        - On a reduced graph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `tnr()` of the graph, which takes the node ids of the graph.
 
         Optional Arguments:
 
@@ -1828,7 +1830,7 @@ class GraphAlgorithms:
             - Default: 50
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy
             - Default: None
         - `lazy`:
             - Type: bool

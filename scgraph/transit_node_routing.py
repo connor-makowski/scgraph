@@ -9,7 +9,7 @@ extends `CHGraph`. Its preprocessing first builds the hierarchy of
 `TNRGraph` at its first query (`create_tnr_hierarchy`) and keeps it.
 
 Example: take the ring of `contraction_hierarchies.py`, with edges both ways: 0-1: 2,
-0-3: 3, 1-2: 6, 2-3: 7. The ranks of nodes 0 to 3 are 0, 1, 2 and 3. With
+0-3: 3, 1-2: 6, 2-3: 7. The ranks of nodes 0 to 3 are 2, 3, 0 and 1. With
 `num_transit_nodes=2`, the route from node 0 to node 2 is `[0, 1, 2]`, of length 8.
 
 HOW THE DATA IS STORED
@@ -23,10 +23,10 @@ at u. `distance_table[(s, t)]` is the shortest distance from the transit node s 
 transit node t, computed inside the transit subgraph of the hierarchy. Each node also
 stores its upward search-space cone so queries can tell when no local path can exist.
 
-Example: the transit nodes are 3 and 2. `forward_access_nodes[0]` is `{3: 3, 2: 8}`,
-because the upward search reaches node 2 through node 1, at 2 + 6.
-`backward_access_nodes[1]` is `{3: 5, 2: 6}`. `backward_access_nodes[2]` is `{2: 0}`,
-because node 2 is a transit node itself. `distance_table[(3, 2)]` is 7.
+Example: the transit nodes are 1 and 0. `distance_table[(1, 0)]` is 2.
+`forward_access_nodes[2]` is `{1: 6}`. The upward search from node 2 also reaches node 0
+through node 3, at 7 + 3 = 10. But node 1 dominates node 0, because 6 + 2 is below 10.
+`forward_access_nodes[0]` is `{0: 0}`, because node 0 is a transit node itself.
 
 HOW A RUN GOES
 
@@ -47,11 +47,11 @@ HOW A RUN GOES
    length. Otherwise it reconstructs the global path through the winning transit pair
    (falling back to `CHGraph.search` when needed).
 
-Example: from 0 to 1, the best candidate is 3 + 0 + 5 = 8, through node 3 on both
-sides. The local search finds the edge from 0 to 1, of length 2, and returns `[0, 1]`.
-From 0 to 2, the candidates are 8 + 0 + 0 = 8 through node 2, and 3 + 7 + 0 = 10
-through nodes 3 and 2. The local search reaches node 2 at 8 too, which is not shorter.
-So the length is 8, and path reconstruction gives `[0, 1, 2]`.
+Example: from 0 to 2, the forward access node is node 0, at 0. The backward access node
+is node 1, at 6. The only candidate is 0 + `distance_table[(0, 1)]` + 6 = 0 + 2 + 6 = 8.
+The forward cone of node 0 is empty, because node 0 is a transit node. So the cones are
+disjoint, and the local search is skipped. The length is 8, and path reconstruction
+gives `[0, 1, 2]`.
 
 WHY THE RESULT IS RIGHT
 
@@ -64,16 +64,19 @@ because it never needs to scan the edges of a transit node. If its highest node 
 transit node, its upward part meets a first transit node s. Its downward part meets a
 last transit node t. The access nodes give at most the length of the route up to s, and
 of the route from t. The table gives the exact distance from s to t. So the table length
-is not above the shortest length. Example: the shortest route 0, 1, 2 goes up to node 2,
-a transit node. Here s and t are both node 2, and the candidate 8 + 0 + 0 is the
-shortest length.
+is not above the shortest length. Example: the shortest route 0, 1, 2 goes up from node
+0 to node 1, then down to node 2. Here s is node 0 and t is node 1, and the candidate
+0 + 2 + 6 is the shortest length.
 """
 
 import json
 from heapq import heappush, heappop, heapify
 from math import isfinite
 from collections.abc import Callable
-from scgraph.contraction_hierarchies import CHGraph
+from scgraph.contraction_hierarchies import (
+    CHGraph,
+    _MAX_RATIO_OF_EQUAL_LENGTHS,
+)
 from scgraph.graph_utils import check_hierarchy_options
 from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import check_node_input, normalize_node_input
@@ -532,7 +535,7 @@ class TNRGraphAlgorithms:
             return [start_node]
         graph = self.forward_graph if forward else self.backward_graph
         transit_nodes = self.transit_nodes
-        limit = target_dist + 1e-9
+        limit = target_dist * _MAX_RATIO_OF_EQUAL_LENGTHS
         dist = {start_node: 0.0}
         parent = {start_node: -1}
         pq = [(0.0, start_node)]
@@ -580,7 +583,10 @@ class TNRGraphAlgorithms:
             return None
         ch_d = self._transit_ch_dist.get((tf, tb), float("inf"))
         tab_d = self.distance_table.get((tf, tb), float("inf"))
-        if abs(ch_d - tab_d) > 1e-9:
+        if (
+            ch_d > tab_d * _MAX_RATIO_OF_EQUAL_LENGTHS
+            or tab_d > ch_d * _MAX_RATIO_OF_EQUAL_LENGTHS
+        ):
             return None
 
         leg_fwd = self._reconstruct_access_leg(origin_node, tf, df, True)

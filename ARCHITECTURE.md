@@ -250,6 +250,8 @@ Three algorithms of `Graph` prepare a structure once and then answer queries fro
 
 `CHGraph` and `TNRGraph` are read-only and expose no edit methods. Edits belong on `Graph` or `GeoGraph`, which drop built hierarchies in O(1) while keeping their declared settings (`CHSettings` / `TNRSettings`). Passing `lazy=True` records settings without building; `remove_contraction_hierarchy()` and `remove_tnr_hierarchy()` drop the hierarchy and forget its settings. `GeoGraph` exposes the same four methods with a `metric` keyword argument, keeping per-metric settings alive across edits, `reset_cache()`, and reduction rebuilds. `contraction_hierarchy` and `tnr` build their hierarchy at the first query if it does not exist. A hierarchy can be saved and loaded (`save_as_chjson` / `CHGraph.load_from_chjson`, `save_as_tnrjson` / `TNRGraph.load_from_tnrjson`).
 
+On a reduced graph, `Graph` builds a hierarchy on the kept nodes only (section 4). It takes the kept nodes of the deepest level that keeps 32 nodes or more, or those of the first level when no deeper level keeps as many. The hierarchy numbers the kept nodes from 0, in the order of their node ids. Its `search`, its `ranks` and its saved file use these numbers, and `heuristic_fn` receives them. `contraction_hierarchy` and `tnr` translate the node ids of each query, and give the path in the node ids of the graph. The two builds can build different hierarchies that give the same lengths. Only the C++ build removes the upward edges that a route of two edges beats, and only its `TNRGraph` stores a limited count of nodes of the upward search from each node.
+
 ---
 
 ## 3. Answering a Geographic Query
