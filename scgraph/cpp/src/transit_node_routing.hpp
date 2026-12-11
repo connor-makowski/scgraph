@@ -77,8 +77,7 @@
 //   Example on the ring, from 0 to 1. Step 1 gives 3 + 0 + 5 = 8 through node 3, the
 //   smallest of 8, 14, 16 and 20. In step 4, node 1 is in both cones, at 2 and at 0, so
 //   the local length is 2. From 0 to 2, node 2 is a transit node: its mask is empty, and
-//   step 2 gives 8 + 0 + 0 = 8 through node 2. With a table length of 8 and a forward
-//   cone at the distances 0, 2 and 9, step 4 marks 2 nodes and stops at 9.
+//   step 2 gives 8 + 0 + 0 = 8 through node 2.
 //
 // WHY THE RESULT IS RIGHT
 //   Each length of steps 1 and 4 is the length of a real route, so no answer is too short.
