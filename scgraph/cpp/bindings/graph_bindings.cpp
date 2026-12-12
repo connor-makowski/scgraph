@@ -1087,10 +1087,10 @@ NB_MODULE(cpp, m) {
                 return self.create_contraction_hierarchy(std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
             });
         }, nb::kw_only(), nb::arg("heuristic_fn").none() = nb::none(),
-           nb::arg("ch_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 50,
+           nb::arg("ch_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 500,
            nb::arg("lazy").none() = false,
            nb::sig("def create_contraction_hierarchy(self, *, heuristic_fn: collections.abc.Callable | None = None, "
-                   "ch_graph_kwargs: dict | None = None, settled_limit: int = 50, lazy: bool = False) -> CHGraph | None"),
+                   "ch_graph_kwargs: dict | None = None, settled_limit: int = 500, lazy: bool = False) -> CHGraph | None"),
            "Configure and optionally build a Contraction Hierarchies (CH) graph")
         .def("remove_contraction_hierarchy", &Graph::remove_contraction_hierarchy,
              "Drop the CH hierarchy of this graph and forget its settings")
@@ -1119,10 +1119,10 @@ NB_MODULE(cpp, m) {
                 return self.create_tnr_hierarchy(*transit, std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
             });
         }, nb::kw_only(), nb::arg("num_transit_nodes").none() = 100,
-           nb::arg("tnr_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 50,
+           nb::arg("tnr_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 500,
            nb::arg("heuristic_fn").none() = nb::none(), nb::arg("lazy").none() = false,
            nb::sig("def create_tnr_hierarchy(self, *, num_transit_nodes: int = 100, "
-                   "tnr_graph_kwargs: dict | None = None, settled_limit: int = 50, "
+                   "tnr_graph_kwargs: dict | None = None, settled_limit: int = 500, "
                    "heuristic_fn: collections.abc.Callable | None = None, lazy: bool = False) -> TNRGraph | None"),
            "Configure and optionally build a Transit Node Routing (TNR) graph")
         .def("remove_tnr_hierarchy", &Graph::remove_tnr_hierarchy,
@@ -1155,10 +1155,10 @@ NB_MODULE(cpp, m) {
                 new (self) CHGraph(graph, limit, std::move(heuristic_callback), inverse_graph);
             });
         },
-             nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 50,
+             nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 500,
              nb::arg("heuristic_fn").none() = nb::none(), nb::arg("inverse_graph") = nb::none(),
              nb::sig("def __init__(self, graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], *, "
-                     "settled_limit: int = 50, heuristic_fn: collections.abc.Callable | None = None, "
+                     "settled_limit: int = 500, heuristic_fn: collections.abc.Callable | None = None, "
                      "inverse_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]] | None = None) -> None"),
              "Initialize and preprocess a read-only CHGraph")
         .def("__init__", [](CHGraph* self,
@@ -1175,14 +1175,14 @@ NB_MODULE(cpp, m) {
         },
              nb::arg("nodes_count"), nb::arg("ranks"), nb::arg("forward_graph"),
              nb::arg("backward_graph"), nb::arg("shortcuts"), nb::arg("original_graph"),
-             nb::arg("settled_limit").none() = 50,
+             nb::arg("settled_limit").none() = 500,
              // The two graphs are read as Python objects, so nanobind would show them as object
              nb::sig("def __init__(self, nodes_count: int, ranks: collections.abc.Sequence[int], "
                      "forward_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
                      "backward_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
                      "shortcuts: collections.abc.Mapping[tuple[int, int], int], "
                      "original_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]] | None, "
-                     "settled_limit: int = 50) -> None"),
+                     "settled_limit: int = 500) -> None"),
              "Initialize a read-only CHGraph from pre-calculated data")
         .def("search", [](CHGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.search(origin_id, destination_id, length_only));
@@ -1287,11 +1287,11 @@ NB_MODULE(cpp, m) {
                         new (self) TNRGraph(graph, limit, *transit, std::move(heuristic_callback), inverse_graph);
                     });
                 },
-                     nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 50,
+                     nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 500,
                      nb::arg("num_transit_nodes").none() = 100, nb::arg("heuristic_fn").none() = nb::none(),
                      nb::arg("inverse_graph") = nb::none(),
                      nb::sig("def __init__(self, graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], *, "
-                             "settled_limit: int = 50, num_transit_nodes: int = 100, "
+                             "settled_limit: int = 500, num_transit_nodes: int = 100, "
                              "heuristic_fn: collections.abc.Callable | None = None, "
                              "inverse_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]] | None = None) -> None"),
                      "Initialize and preprocess a read-only TNRGraph")
@@ -1316,7 +1316,7 @@ NB_MODULE(cpp, m) {
               nb::arg("backward_graph"), nb::arg("shortcuts"), nb::arg("original_graph"),
               nb::arg("transit_nodes"), nb::arg("distance_table"),
               nb::arg("forward_access_nodes"), nb::arg("backward_access_nodes"),
-              nb::arg("settled_limit").none() = 50,
+              nb::arg("settled_limit").none() = 500,
               // The two graphs are read as Python objects, so nanobind would show them as object
               nb::sig("def __init__(self, nodes_count: int, ranks: collections.abc.Sequence[int], "
                       "forward_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
@@ -1327,7 +1327,7 @@ NB_MODULE(cpp, m) {
                       "distance_table: collections.abc.Mapping[tuple[int, int], float], "
                       "forward_access_nodes: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
                       "backward_access_nodes: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
-                      "settled_limit: int = 50) -> None"),
+                      "settled_limit: int = 500) -> None"),
               "Initialize a read-only TNRGraph from pre-calculated data")
             .def("search", [](TNRGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.search(origin_id, destination_id, length_only));

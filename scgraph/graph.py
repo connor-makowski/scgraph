@@ -1690,6 +1690,9 @@ class GraphAlgorithms:
             nxt._ensure_kept_graph()
             cur_level += 1
             nxt_kept = nxt._kept_node_ids
+            # Keep the next level only if it has a sufficient number of kept nodes.
+            # Could be adjusted based on the size of the graph.
+            # For now setting to 32 as an initial choice to prevent over condensation of the hierarchy.
             if len(nxt_kept) < 32:
                 break
             cur_to_orig = [cur_to_orig[k] for k in nxt_kept]
@@ -1779,7 +1782,7 @@ class GraphAlgorithms:
         *,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         ch_graph_kwargs: dict | None = None,
-        settled_limit: int = 50,
+        settled_limit: int = 500,
         lazy: bool = False,
     ) -> CHGraph | None:
         """
@@ -1804,7 +1807,7 @@ class GraphAlgorithms:
         - `settled_limit`:
             - Type: int
             - What: Maximum settled nodes per witness search (0 or more)
-            - Default: 50
+            - Default: 500
         - `lazy`:
             - Type: bool
             - What: If True, record the settings without building and return None. If False, build now and return the `CHGraph`
@@ -1859,7 +1862,7 @@ class GraphAlgorithms:
         *,
         num_transit_nodes: int = 100,
         tnr_graph_kwargs: dict | None = None,
-        settled_limit: int = 50,
+        settled_limit: int = 500,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         lazy: bool = False,
     ) -> TNRGraph | None:
@@ -1885,7 +1888,7 @@ class GraphAlgorithms:
         - `settled_limit`:
             - Type: int
             - What: Maximum settled nodes per witness search (0 or more)
-            - Default: 50
+            - Default: 500
         - `heuristic_fn`:
             - Type: Callable | None
             - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy

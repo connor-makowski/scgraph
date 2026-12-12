@@ -51,7 +51,7 @@ Witness search. For a node v and a route u, v, w, a witness is another route fro
 that is not longer. An edge from u to w that is not longer is a witness. Otherwise a
 hop-limited Dijkstra search from u, which avoids v and the contracted nodes, looks for
 one. It goes no further than the longest route through v that it checks, and at most 6
-hops. It also stops after it has scanned `settled_limit` nodes (default 50). A shortcut
+hops. It also stops after it has scanned `settled_limit` nodes (default 500). A shortcut
 is added when this search finds no witness.
 
 Query. `search` runs two Dijkstra searches that only go up in rank. The forward search
@@ -131,6 +131,9 @@ from scgraph.graph_utils import (
     check_number,
 )
 
+# A witness search stops after 6 arcs because longer bypasses are less common.
+# Moving this higher slows down contraction and one off empirical test show little value in doing so.
+# Further tests could explore different hop limits for witness searches.
 _WITNESS_HOP_LIMIT = 6
 # Two sums of the same weights in another order can differ in their last
 # digits. The contraction and the TNR build count a route that is longer by
@@ -1009,7 +1012,7 @@ class CHGraph(
         shortcuts: dict[str | tuple[int, int], int] | None = None,
         nodes_count: int | None = None,
         original_graph: list[dict[int, int | float]] | None = None,
-        settled_limit: int = 50,
+        settled_limit: int = 500,
         inverse_graph: list[dict[int, int | float]] | None = None,
     ):
         """
@@ -1057,7 +1060,7 @@ class CHGraph(
         - `settled_limit`
             - Type: int
             - What: Maximum settled nodes per witness search (0 or more)
-            - Default: 50
+            - Default: 500
 
         Raises:
 

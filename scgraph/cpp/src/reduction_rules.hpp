@@ -310,11 +310,13 @@ inline bool should_add_second_level(int kept_node_count, int32_t max_node_count_
     return kept_node_count > max_node_count_of_chain;
 }
 
-// Minimum percentage of nodes a higher level must hide to be attached when level_count == -1,
-// minimum number of chains of kept nodes required before adding another automatic level (so a
-// tiny core does not collapse into 1-2 dense chains), and safety cap on automatic levels.
+// An automatic level stops when a pass hides fewer than 30 % of nodes because the extra boundary
+// scans outweigh the smaller core.
 inline constexpr int MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30;
+// An automatic level stops at 3 chain limits of kept nodes or fewer because fewer nodes collapse
+// into one or two dense chains.
 inline constexpr int MIN_CHAINS_FOR_AUTO_LEVEL = 3;
+// Cap automatic levels at 16 to bound recursion depth on pathological graphs.
 inline constexpr int MAX_AUTO_LEVEL_COUNT = 16;
 
 inline bool should_add_auto_level(int kept_node_count, int32_t max_node_count_of_chain) {
