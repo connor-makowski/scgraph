@@ -1032,7 +1032,7 @@ class GraphAlgorithms:
             "length": best_dist,
         }
 
-    @algorithm(_use_kept_graph=True)
+    @algorithm(_use_kept_graph=True, _accepts_negative_weights=True)
     def dijkstra_negative(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1390,7 +1390,7 @@ class GraphAlgorithms:
             length_only=length_only,
         )
 
-    @algorithm(_use_kept_graph=True)
+    @algorithm(_use_kept_graph=True, _accepts_negative_weights=True)
     def bellman_ford(
         self,
         origin_id: int | set[int] | dict[int, int | float],

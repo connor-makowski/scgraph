@@ -840,14 +840,18 @@ class GraphUtils:
 
         - The origin and the destination, each as a dict of node ids and distances
         """
-        node_count = (
-            len(self._kept_graph)
-            if getattr(_active_kept_search, "graph", None) is self
-            else len(self.graph)
-        )
+        if getattr(_active_kept_search, "graph", None) is self:
+            # `run_with_reduced` checked the origin and the destination of the
+            # caller. It replaced each reduced node by kept nodes, at the
+            # distance of a route through reduced nodes. With a negative weight,
+            # this distance can be negative, as in the C++ build.
+            return (
+                normalize_node_input(origin_id),
+                normalize_node_input(destination_id),
+            )
         return (
-            check_node_input(origin_id, node_count, "Origin"),
-            check_node_input(destination_id, node_count, "Destination"),
+            check_node_input(origin_id, len(self.graph), "Origin"),
+            check_node_input(destination_id, len(self.graph), "Destination"),
         )
 
     def get_path_weight(self, path: list[int]) -> int | float:

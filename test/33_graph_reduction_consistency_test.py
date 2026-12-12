@@ -365,12 +365,11 @@ ROUTES_TO_THE_BOUNDARY_OF_EACH_BUILD = {
 # route.
 NEGATIVE_WEIGHT_GRAPH = [{1: -1, 2: -3}, {2: -3}, {}, {}]
 
-# The graphs with a negative weight that the general test checks, for each build
-# and each search that accepts a negative weight. create_reduction() accepts a
-# negative weight with the C++ extension only (see its docstring).
+# The graphs with a negative weight that the general test checks, for each
+# search that accepts a negative weight.
 GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
-    ("cpp", "bellman_ford"): [NEGATIVE_WEIGHT_GRAPH],
-    ("cpp", "dijkstra_negative"): [NEGATIVE_WEIGHT_GRAPH],
+    "bellman_ford": [NEGATIVE_WEIGHT_GRAPH],
+    "dijkstra_negative": [NEGATIVE_WEIGHT_GRAPH],
 }
 
 # In this graph, five nodes are joined to each other, both ways. `star_triangle`
@@ -656,7 +655,7 @@ def _list_reduced_graphs(
     # Dijkstra's algorithm does not accept a negative weight, so the shortest
     # lengths of these graphs come from bellman_ford
     for graph, reduction_rule in itertools.product(
-        GRAPHS_WITH_A_NEGATIVE_WEIGHT.get((build, algorithm), []),
+        GRAPHS_WITH_A_NEGATIVE_WEIGHT.get(algorithm, []),
         _REDUCTION_RULES,
     ):
         g = graph_class(deepcopy(graph))

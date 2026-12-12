@@ -275,6 +275,7 @@ def algorithm(
     name: str | None = None,
     uses_caller_graph: bool = False,
     _use_kept_graph: bool = False,
+    _accepts_negative_weights: bool = False,
 ) -> Callable:
     """
     Function:
@@ -315,6 +316,7 @@ def algorithm(
                 is_bidirectional=bidirectional,
                 uses_caller_graph=uses_caller_graph,
                 use_kept_graph=_use_kept_graph,
+                accepts_negative_weights=_accepts_negative_weights,
                 **kwargs,
             )
 
@@ -816,7 +818,7 @@ class GraphReducer:
         - The graph keeps the settings across edits and `reset_cache()`, and builds the reduction again at the next search or `prepare()`. `remove_reduction()` removes the settings.
         - `reduced_graph`, `reduced_inverse_graph`, their connections, `reduced_node_chain_ids` and `is_reduced` describe the first level. `reduction_level_statistics` describes each level.
         - Every setting gives the same route lengths. With another value of a setting, a search can return another route of the same length.
-        - With the C++ extension, `bellman_ford` and `dijkstra_negative` accept a negative weight. In pure Python, a weight must not be negative.
+        - `bellman_ford` and `dijkstra_negative` accept a negative weight. In pure Python, a reduction with two levels or more does not accept it: a search can then raise a `ValueError` or return a wrong length.
         - The build raises `NegativeCycleError` when it finds a cycle of negative length through reduced nodes. A failed build removes the settings.
 
         Optional Arguments:
@@ -1187,6 +1189,7 @@ class GraphReducer:
         is_bidirectional: bool = False,
         uses_caller_graph: bool = False,
         use_kept_graph: bool = False,
+        accepts_negative_weights: bool = False,
         max_descent_levels: int = -1,
         _parent_to_orig: list[int] | None = None,
         **kwargs,
@@ -1231,12 +1234,19 @@ class GraphReducer:
         if destination_id is not None:
             check_node_input(destination_id, len(is_reduced), "Destination")
 
-        # 1. Same-chain check: solve on unreduced graph with dijkstra
+        # 1. Same-chain check: solve on the unreduced graph
         if (
             origin_id is not None
             and destination_id is not None
             and self.is_same_chain(origin_id, destination_id)
         ):
+            if accepts_negative_weights:
+                # Dijkstra's algorithm can miss a route of negative length. As
+                # in the C++ build, the search itself runs on the graph without
+                # reduction. `scgraph.graph` imports this module.
+                import scgraph.graph
+
+                return func(scgraph.graph.Graph(self.graph), *args, **kwargs)
             length_only = kwargs.get("length_only", False)
             if len(args) > 2:  # length_only may also be passed by position
                 length_only = (
