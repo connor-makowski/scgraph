@@ -271,7 +271,7 @@ def should_add_second_level(
 # reasons.
 MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30
 MIN_CHAINS_FOR_AUTO_LEVEL = 3
-MAX_AUTO_LEVEL_COUNT = 16
+MAX_LEVEL_COUNT = 16
 
 
 def should_add_auto_level(

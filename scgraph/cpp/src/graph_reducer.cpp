@@ -450,7 +450,7 @@ void GraphReducer::build_configured_reduction() {
                         settings.max_edge_count_of_node_to_remove_beaten_edges_of_each_level[0]),
                     0);
         const bool auto_levels = (settings.level_count == -1);
-        const int max_levels = auto_levels ? MAX_AUTO_LEVEL_COUNT : settings.level_count;
+        const int max_levels = auto_levels ? MAX_LEVEL_COUNT : settings.level_count;
         const int min_pct = auto_levels ? MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL : 0;
         Graph* current = static_cast<Graph*>(this);
         for (int level_idx = 1; level_idx < max_levels; ++level_idx) {

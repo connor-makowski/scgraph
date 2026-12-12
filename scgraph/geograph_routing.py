@@ -861,21 +861,23 @@ class GeoGraphRouting:
         if use_single_node_int:
             nodes = self.nodes
             origin_node_id = snap_index.closest_idx(origin)
-            dest_node_id = snap_index.closest_idx(destination)
-            origin_dist = haversine(
+            destination_node_id = snap_index.closest_idx(destination)
+            origin_distance = haversine(
                 origin,
                 nodes[origin_node_id],
                 circuity=node_addition_circuity,
                 units=units,
             )
-            dest_dist = haversine(
+            destination_distance = haversine(
                 destination,
-                nodes[dest_node_id],
+                nodes[destination_node_id],
                 circuity=node_addition_circuity,
                 units=units,
             )
             is_direct = direct_length <= (
-                origin_dist if origin_dist < dest_dist else dest_dist
+                origin_distance
+                if origin_distance < destination_distance
+                else destination_distance
             )
             if metric != "length":
                 off_graph_weight_per_unit = self._read_metric(
@@ -883,8 +885,8 @@ class GeoGraphRouting:
                 ).off_graph_weight_per_km / get_units_per_km(units)
                 if off_graph_weight_per_unit != 1.0:
                     direct_length *= off_graph_weight_per_unit
-                    origin_dist *= off_graph_weight_per_unit
-                    dest_dist *= off_graph_weight_per_unit
+                    origin_distance *= off_graph_weight_per_unit
+                    destination_distance *= off_graph_weight_per_unit
             if debug_enabled:
                 graph_object._reset_node_scans()
             if is_direct:
@@ -905,7 +907,7 @@ class GeoGraphRouting:
                         search_function,
                         algorithm_kwargs,
                         origin_node_id,
-                        dest_node_id,
+                        destination_node_id,
                         metric,
                         pass_length_only=pass_length_only,
                     )
@@ -913,15 +915,17 @@ class GeoGraphRouting:
                     self._store_implicit_hierarchy_settings(
                         metric, graph_object, had_ch_settings, had_tnr_settings
                     )
-                output["length"] += (origin_dist + dest_dist) * circuity_ratio
+                output["length"] += (
+                    origin_distance + destination_distance
+                ) * circuity_ratio
             if debug_enabled:
                 self._log_query_values(
                     algorithm_fn,
                     graph_object,
                     origin,
                     destination,
-                    {origin_node_id: origin_dist},
-                    {dest_node_id: dest_dist},
+                    {origin_node_id: origin_distance},
+                    {destination_node_id: destination_distance},
                 )
         else:
             # If auto lat lon bounds are needed, then calculate them.

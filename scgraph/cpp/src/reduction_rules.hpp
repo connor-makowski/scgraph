@@ -317,7 +317,7 @@ inline constexpr int MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30;
 // into one or two dense chains.
 inline constexpr int MIN_CHAINS_FOR_AUTO_LEVEL = 3;
 // Cap automatic levels at 16 to bound recursion depth on pathological graphs.
-inline constexpr int MAX_AUTO_LEVEL_COUNT = 16;
+inline constexpr int MAX_LEVEL_COUNT = 16;
 
 inline bool should_add_auto_level(int kept_node_count, int32_t max_node_count_of_chain) {
     return static_cast<int64_t>(kept_node_count) >

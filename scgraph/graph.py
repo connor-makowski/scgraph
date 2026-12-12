@@ -1992,8 +1992,8 @@ class GraphAlgorithms:
                 origin_id=origin_id,
                 destination_id=destination_id,
                 is_bidirectional=True,
-                max_descent_levels=self._tnr_hierarchy_level - 1,
-                use_kept_graph=True,
+                _max_descent_levels=self._tnr_hierarchy_level - 1,
+                _use_kept_graph=True,
                 length_only=length_only,
             )
         res = tnr_graph.search(
@@ -2048,8 +2048,8 @@ class GraphAlgorithms:
                 origin_id=origin_id,
                 destination_id=destination_id,
                 is_bidirectional=True,
-                max_descent_levels=self._ch_hierarchy_level - 1,
-                use_kept_graph=True,
+                _max_descent_levels=self._ch_hierarchy_level - 1,
+                _use_kept_graph=True,
                 length_only=length_only,
             )
         res = ch_graph.search(

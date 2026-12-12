@@ -237,7 +237,7 @@ from scgraph.graph_utils import (
     normalize_node_input,
     read_reduction_settings,
     _active_kept_search,
-    _level_name,
+    _get_level_name,
     _last_search_in_thread,
 )
 from scgraph.helpers.graph_reduction import (
@@ -252,7 +252,7 @@ from scgraph.helpers.node_counts_of_chains import (
 )
 from scgraph.helpers.node_marking import mark_reduced_nodes
 from scgraph.helpers.reduction_rules import (
-    MAX_AUTO_LEVEL_COUNT,
+    MAX_LEVEL_COUNT,
     MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL,
     SECOND_LEVEL_TESTS,
     REDUCTION_RULES,
@@ -315,8 +315,8 @@ def algorithm(
                 *args,
                 is_bidirectional=bidirectional,
                 uses_caller_graph=uses_caller_graph,
-                use_kept_graph=_use_kept_graph,
-                accepts_negative_weights=_accepts_negative_weights,
+                _use_kept_graph=_use_kept_graph,
+                _accepts_negative_weights=_accepts_negative_weights,
                 **kwargs,
             )
 
@@ -459,7 +459,9 @@ def build_reduction_level_statistics(graph: "GraphReducer") -> list[dict]:
     if reduction is None:
         return []
     rows = [
-        _describe_level(_level_name(0), reduction, reduction.kept_node_count)
+        _describe_level(
+            _get_level_name(0), reduction, reduction.kept_node_count
+        )
     ]
     current = graph
     level_index = 1
@@ -469,7 +471,7 @@ def build_reduction_level_statistics(graph: "GraphReducer") -> list[dict]:
             break
         rows.append(
             _describe_level(
-                _level_name(level_index),
+                _get_level_name(level_index),
                 next_level._reduction,
                 next_level._reduction.kept_node_count,
             )
@@ -759,7 +761,7 @@ class GraphReducer:
             # `settings.level_count` is -1 for `level_count="auto"`.
             auto_levels = settings.level_count == -1
             max_levels = (
-                MAX_AUTO_LEVEL_COUNT if auto_levels else settings.level_count
+                MAX_LEVEL_COUNT if auto_levels else settings.level_count
             )
             min_pct = MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL if auto_levels else 0
             current = self
@@ -1188,9 +1190,9 @@ class GraphReducer:
         *args,
         is_bidirectional: bool = False,
         uses_caller_graph: bool = False,
-        use_kept_graph: bool = False,
-        accepts_negative_weights: bool = False,
-        max_descent_levels: int = -1,
+        _use_kept_graph: bool = False,
+        _accepts_negative_weights: bool = False,
+        _max_descent_levels: int = -1,
         _parent_to_orig: list[int] | None = None,
         **kwargs,
     ) -> object:
@@ -1240,7 +1242,7 @@ class GraphReducer:
             and destination_id is not None
             and self.is_same_chain(origin_id, destination_id)
         ):
-            if accepts_negative_weights:
+            if _accepts_negative_weights:
                 # Dijkstra's algorithm can miss a route of negative length. As
                 # in the C++ build, the search itself runs on the graph without
                 # reduction. `scgraph.graph` imports this module.
@@ -1260,13 +1262,13 @@ class GraphReducer:
                 self, origin_id, destination_id, length_only
             )
 
-        effective_max_descent = 0 if uses_caller_graph else max_descent_levels
+        effective_max_descent = 0 if uses_caller_graph else _max_descent_levels
         second_level_graph = (
             None
             if effective_max_descent == 0 or origin_id is None
             else getattr(self, "_second_level_graph", None)
         )
-        needs_kept_endpoints = second_level_graph is not None or use_kept_graph
+        needs_kept_endpoints = second_level_graph is not None or _use_kept_graph
         call_args = list(args)
         call_kwargs = dict(kwargs)
 
@@ -1320,10 +1322,10 @@ class GraphReducer:
                     _map_node_input(effective_dest, node_to_kept_id),
                 )
             # Only the built-in searches of the pure-Python build set
-            # `use_kept_graph`. The C++ `Graph` has no `_get_or_build_to_orig`.
+            # `_use_kept_graph`. The C++ `Graph` has no `_get_or_build_to_orig`.
             child_to_orig = (
                 None
-                if not use_kept_graph
+                if not _use_kept_graph
                 else (
                     kept_node_ids
                     if _parent_to_orig is None
@@ -1338,14 +1340,14 @@ class GraphReducer:
                 func,
                 *call_args,
                 is_bidirectional=is_bidirectional,
-                use_kept_graph=use_kept_graph,
-                max_descent_levels=next_descent,
+                _use_kept_graph=_use_kept_graph,
+                _max_descent_levels=next_descent,
                 _parent_to_orig=child_to_orig,
                 **call_kwargs,
             )
             if isinstance(res, dict) and res.get("path"):
                 res["path"] = [kept_node_ids[k] for k in res["path"]]
-        elif use_kept_graph and origin_id is not None:
+        elif _use_kept_graph and origin_id is not None:
             kept_node_ids = self._kept_node_ids
             node_to_kept_id = self._node_to_kept_id
             _replace_call_arg(

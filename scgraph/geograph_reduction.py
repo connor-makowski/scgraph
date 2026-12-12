@@ -123,12 +123,12 @@ from typing import TYPE_CHECKING
 from scgraph.graph_utils import (
     SEARCHED_ROUTES_ARE_STORED_IN_PURE_PYTHON,
     ReductionSettings,
-    _auto_max_edge_count_of_level,
+    _get_auto_max_edge_count_of_node_to_remove_beaten_edges,
     read_reduction_settings,
 )
 from scgraph.helpers.graph_reduction import RoutesToTheBoundary
 from scgraph.helpers.reduction_rules import (
-    MAX_AUTO_LEVEL_COUNT,
+    MAX_LEVEL_COUNT,
     MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL,
     should_add_auto_level,
 )
@@ -519,9 +519,7 @@ class GeoGraphReduction:
         start_level: int = 1,
     ) -> None:
         auto_levels = settings.level_count == -1
-        max_levels = (
-            MAX_AUTO_LEVEL_COUNT if auto_levels else settings.level_count
-        )
+        max_levels = MAX_LEVEL_COUNT if auto_levels else settings.level_count
         min_pct = MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL if auto_levels else 0
         current = start_graph
         for level_id in range(start_level, max_levels):
@@ -560,7 +558,9 @@ class GeoGraphReduction:
         ):
             return (
                 RoutesToTheBoundary.STORED,
-                _auto_max_edge_count_of_level(level_id),
+                _get_auto_max_edge_count_of_node_to_remove_beaten_edges(
+                    level_id
+                ),
             )
         slot = (
             (0 if level_id == 0 else 1)
