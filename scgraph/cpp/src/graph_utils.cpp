@@ -57,8 +57,23 @@ std::vector<std::pair<int, double>> check_node_input(const NodeIdVariant& node_i
 }
 
 void GraphUtils::input_check(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id) const {
-    check_node_input(origin_id, size(), "Origin");
-    check_node_input(destination_id, size(), "Destination");
+    const int n = size();
+    if (std::holds_alternative<int>(origin_id)) {
+        const int s = std::get<int>(origin_id);
+        if (s < 0 || s >= n) {
+            check_node_id(s, n, "Origin node");
+        }
+    } else {
+        check_node_input(origin_id, n, "Origin");
+    }
+    if (std::holds_alternative<int>(destination_id)) {
+        const int t = std::get<int>(destination_id);
+        if (t < 0 || t >= n) {
+            check_node_id(t, n, "Destination node");
+        }
+    } else {
+        check_node_input(destination_id, n, "Destination");
+    }
 }
 
 std::vector<int> GraphUtils::reconstruct_path(int destination_id, const std::vector<int>& predecessor) const {

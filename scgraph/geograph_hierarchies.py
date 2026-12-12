@@ -41,6 +41,7 @@ class GeoGraphHierarchies:
         - Configure and optionally build a Contraction Hierarchies (CH) hierarchy for one metric.
         - The geograph keeps these settings across edits, `reset_cache()`, and reduction rebuilds.
         - Call `remove_contraction_hierarchy(metric=...)` to drop the hierarchy and forget its settings.
+        - On a reduced geograph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `get_shortest_path(..., algorithm_fn="contraction_hierarchy")`, which takes points.
 
         Optional Arguments:
 
@@ -50,7 +51,7 @@ class GeoGraphHierarchies:
             - Default: None
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced geograph, `node_id` is the id of the node in the returned hierarchy
             - Default: None
         - `settled_limit`:
             - Type: int
@@ -148,6 +149,7 @@ class GeoGraphHierarchies:
         - Configure and optionally build a Transit Node Routing (TNR) hierarchy for one metric.
         - The geograph keeps these settings across edits, `reset_cache()`, and reduction rebuilds.
         - Call `remove_tnr_hierarchy(metric=...)` to drop the hierarchy and forget its settings.
+        - On a reduced geograph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `get_shortest_path(..., algorithm_fn="tnr")`, which takes points.
 
         Optional Arguments:
 

@@ -8,16 +8,15 @@ from scgraph.graph import Graph as PythonGraph
 # Adversarial contraction graph:
 # 1 -> 2 -> 3 (weight 1.5 + 1.5 = 3.0)
 # 1 -> 0 -> 4 -> 3 (weight 1.0 + 1.0 + 1.0 = 3.0)
-# Node 4 has high degree, so it is contracted after 1 and 3.
-# Node 0 and 1 also have higher degrees so they are contracted after 2.
-# When 2 is contracted, 0, 1, 4 are all uncontracted.
+# Nodes 0, 1, 3, and 4 have attached leaf chains so they reach higher levels and
+# degrees than node 2, ensuring node 2 is contracted while 0, 1, 3, 4 are active.
 # - High settled_limit finds witness path 1 -> 0 -> 4 -> 3 and skips shortcut (1, 3).
 # - Low settled_limit aborts and adds shortcut (1, 3) via 2.
 _ADVERSARIAL_GRAPH = [
     {4: 1.0, 12: 1.0, 13: 1.0},  # 0
     {2: 1.5, 0: 1.0, 11: 1.0},  # 1
     {3: 1.5},  # 2
-    {},  # 3
+    {16: 1.0},  # 3
     {3: 1.0, 5: 1.0, 6: 1.0, 7: 1.0, 8: 1.0, 9: 1.0, 10: 1.0},  # 4
     {},  # 5
     {},  # 6
@@ -28,6 +27,10 @@ _ADVERSARIAL_GRAPH = [
     {},  # 11
     {},  # 12
     {},  # 13
+    {15: 1.0},  # 14 -> 15 -> 1 raises level[1] to 2
+    {1: 1.0},  # 15
+    {17: 1.0},  # 16 -> 17 raises level[3] to 2
+    {},  # 17
 ]
 
 
@@ -299,6 +302,24 @@ def test_contraction_order_with_a_heuristic_that_calls_default_heuristic():
     _assert_ch_matches_dijkstra(PythonGraph, data, g)
 
 
+# The rule `pass_through` keeps the nodes 1, 2 and 6 of this graph. The
+# hierarchy holds them only, as its nodes 0, 1 and 2. A custom heuristic gets
+# these ids, not the node ids of the graph.
+def test_a_heuristic_on_a_reduced_graph_gets_the_node_ids_of_the_hierarchy(
+    graph_class,
+):
+    node_ids_given = set()
+
+    def heuristic(hierarchy, node_id):
+        node_ids_given.add(node_id)
+        return node_id
+
+    g = graph_class([dict(d) for d in _REDUCED_GRAPH])
+    g.create_reduction(reduction_rule="pass_through")
+    g.create_contraction_hierarchy(heuristic_fn=heuristic)
+    assert node_ids_given == {0, 1, 2}
+
+
 # Node 3 is added next to node 0, and node 4 next to node 3. The path from node 2
 # to node 4 goes through the two added nodes.
 def test_tnr_path_to_a_node_added_next_to_an_added_node(graph_class):
@@ -405,3 +426,36 @@ def test_a_tnr_hierarchy_loaded_with_short_access_lists_is_refused(
     path.write_text(json.dumps({**_SAVED_TNR_HIERARCHY, **changed_part}))
     with pytest.raises(ValueError):
         tnr_class.load_from_tnrjson(str(path))
+
+
+# A search from start distances that are all infinite finds no route
+@pytest.mark.parametrize("algorithm", ["contraction_hierarchy", "tnr"])
+def test_a_hierarchy_finds_no_route_from_infinite_start_distances(
+    graph_class, algorithm
+):
+    g = graph_class([{1: 1.0}, {0: 1.0}])
+    with pytest.raises(PathNotFoundError):
+        getattr(g, algorithm)({0: float("inf")}, 1)
+
+
+# Edge weights near 1e-12 give the shortest length, as weights near 1 do. The
+# graph is the graph of test/23 with each weight times 1e-12. The shortest route
+# from node 0 to node 5, [0, 2, 1, 3, 5], has the length 10e-12.
+def test_hierarchies_give_the_shortest_length_with_tiny_weights(graph_class):
+    graph_of_test_23 = [
+        {1: 5, 2: 1},
+        {0: 5, 2: 2, 3: 1},
+        {0: 1, 1: 2, 3: 4, 4: 8},
+        {1: 1, 2: 4, 4: 3, 5: 6},
+        {2: 8, 3: 3},
+        {3: 6},
+    ]
+    g = graph_class(
+        [{v: w * 1e-12 for v, w in row.items()} for row in graph_of_test_23]
+    )
+    g.create_contraction_hierarchy()
+    g.create_tnr_hierarchy(num_transit_nodes=2)
+    assert g.contraction_hierarchy(0, 5)["length"] == pytest.approx(
+        10e-12, rel=1e-6
+    )
+    assert g.tnr(0, 5)["length"] == pytest.approx(10e-12, rel=1e-6)

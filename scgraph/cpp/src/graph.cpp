@@ -43,6 +43,8 @@ void Graph::reset_cache() {
     GraphReducer::reset_cache();
     ch_graph_ = nullptr;
     tnr_graph_ = nullptr;
+    ch_core_mode_ = HierarchyCoreMode::Full;
+    tnr_core_mode_ = HierarchyCoreMode::Full;
     finite_weights_cache_.reset();
 }
 
@@ -56,6 +58,8 @@ void Graph::reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool
     if (reset_hierarchy) {
         ch_graph_ = nullptr;
         tnr_graph_ = nullptr;
+        ch_core_mode_ = HierarchyCoreMode::Full;
+        tnr_core_mode_ = HierarchyCoreMode::Full;
     }
     if (reset_shortest_path_trees) {
         GraphUtils::reset_cache();
@@ -1548,11 +1552,39 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     return res;
 }
 
+std::pair<const Graph*, Graph::HierarchyCoreMode> Graph::select_compact_core_owner() {
+    if (!reduction_) {
+        return {nullptr, HierarchyCoreMode::Full};
+    }
+    validate_non_negative_weights();
+    // Only build the hierarchy on level 2 when level 2 keeps enough nodes to form a
+    // routing skeleton; if level 2 collapses almost the entire level-1 core into one
+    // chain, level 1's compact core is already tiny and avoids chain-wide Dijkstra.
+    constexpr size_t MIN_SECOND_LEVEL_KEPT_NODES = 32;
+    if (second_level_graph_ && second_level_graph_->reduction_) {
+        second_level_graph_->ensure_compact_core(is_reduced);
+        if (second_level_graph_->get_kept_node_ids().size() >= MIN_SECOND_LEVEL_KEPT_NODES) {
+            return {second_level_graph_.get(), HierarchyCoreMode::Level2};
+        }
+    }
+    ensure_compact_core();
+    if (!get_kept_node_ids().empty()) {
+        return {this, HierarchyCoreMode::Level1};
+    }
+    return {nullptr, HierarchyCoreMode::Full};
+}
+
 std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
     ensure_reduction();
     const CHSettings settings = *ch_settings_;
     try {
-        ch_graph_ = create_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
+        const auto [owner, mode] = select_compact_core_owner();
+        ch_core_mode_ = mode;
+        if (owner != nullptr) {
+            ch_graph_ = owner->create_compact_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
+        } else {
+            ch_graph_ = create_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
+        }
     } catch (...) {
         remove_contraction_hierarchy();
         throw;
@@ -1564,12 +1596,559 @@ std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
     ensure_reduction();
     const TNRSettings settings = *tnr_settings_;
     try {
-        tnr_graph_ = create_tnr_graph(settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
+        const auto [owner, mode] = select_compact_core_owner();
+        tnr_core_mode_ = mode;
+        if (owner != nullptr) {
+            tnr_graph_ = owner->create_compact_tnr_graph(
+                settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
+        } else {
+            tnr_graph_ = create_tnr_graph(
+                settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
+        }
     } catch (...) {
         remove_tnr_hierarchy();
         throw;
     }
     return tnr_graph_;
+}
+
+namespace {
+
+struct BoundarySlot {
+    double dist;
+    int orig_node;
+    int32_t edge_id;
+    int32_t entry_index;
+    int32_t hidden_index;
+    uint32_t stamp = 0;
+};
+
+struct StampedBoundaryMap {
+    std::vector<BoundarySlot> slots;
+    std::vector<std::pair<int, double>> entries;
+    std::vector<std::vector<int>> hidden_vecs;
+    uint32_t current_stamp = 0;
+    double min_dist = std::numeric_limits<double>::infinity();
+
+    void reset(size_t capacity) {
+        if (slots.size() < capacity) {
+            slots.resize(capacity);
+        }
+        ++current_stamp;
+        if (current_stamp == 0) {
+            std::fill(slots.begin(), slots.end(), BoundarySlot{});
+            current_stamp = 1;
+        }
+        entries.clear();
+        hidden_vecs.clear();
+        min_dist = std::numeric_limits<double>::infinity();
+    }
+
+    bool relax(int key, double dist, int orig_node, int32_t edge_id) {
+        BoundarySlot& s = slots[key];
+        if (s.stamp != current_stamp) {
+            s.stamp = current_stamp;
+            s.dist = dist;
+            s.orig_node = orig_node;
+            s.edge_id = edge_id;
+            s.entry_index = static_cast<int32_t>(entries.size());
+            s.hidden_index = -1;
+            entries.emplace_back(key, dist);
+            if (dist < min_dist) {
+                min_dist = dist;
+            }
+            return true;
+        }
+        if (dist < s.dist) {
+            s.dist = dist;
+            s.orig_node = orig_node;
+            s.edge_id = edge_id;
+            s.hidden_index = -1;
+            entries[s.entry_index].second = dist;
+            if (dist < min_dist) {
+                min_dist = dist;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    bool relax_with_hidden(int key, double dist, int orig_node, std::vector<int>&& hidden) {
+        if (!relax(key, dist, orig_node, -1)) {
+            return false;
+        }
+        if (!hidden.empty()) {
+            slots[key].hidden_index = static_cast<int32_t>(hidden_vecs.size());
+            hidden_vecs.push_back(std::move(hidden));
+        }
+        return true;
+    }
+
+    const BoundarySlot* find(int key) const {
+        if (key < 0 || static_cast<size_t>(key) >= slots.size()) {
+            return nullptr;
+        }
+        const BoundarySlot& s = slots[key];
+        return (s.stamp == current_stamp) ? &s : nullptr;
+    }
+};
+
+void fill_entries_into(const NodeIdVariant& id, std::vector<std::pair<int, double>>& out) {
+    out.clear();
+    if (std::holds_alternative<int>(id)) {
+        out.emplace_back(std::get<int>(id), 0.0);
+    } else if (std::holds_alternative<std::unordered_map<int, double>>(id)) {
+        const auto& m = std::get<std::unordered_map<int, double>>(id);
+        out.reserve(m.size());
+        for (const auto& [nid, dist] : m) {
+            out.emplace_back(nid, dist);
+        }
+    } else if (std::holds_alternative<std::set<int>>(id)) {
+        const auto& s = std::get<std::set<int>>(id);
+        out.reserve(s.size());
+        for (int nid : s) {
+            out.emplace_back(nid, 0.0);
+        }
+    }
+}
+
+void populate_boundary_map(
+    const Graph& level,
+    const CsrGraph& base_graph,
+    const CsrGraph& reduced_csr,
+    const std::vector<std::pair<int, double>>& input_entries,
+    bool inverse,
+    bool use_core_ids,
+    bool length_only,
+    StampedBoundaryMap& out_map
+) {
+    const auto is_red = level.get_is_reduced_internal();
+    const auto& reduction = level.get_reduction();
+    const bool has_routes = reduction->has_routes_to_the_boundary();
+    const auto& node_to_core = level.get_node_to_core_id();
+    const size_t capacity = use_core_ids ? level.get_kept_node_ids().size() : static_cast<size_t>(base_graph.size());
+    out_map.reset(capacity);
+
+    const auto r_off = has_routes ? reduced_csr.all_node_first_edge_ids() : std::span<const int32_t>{};
+    const auto r_dst = has_routes ? reduced_csr.all_edge_destination_node_ids() : std::span<const int32_t>{};
+    const auto r_w = has_routes ? reduced_csr.all_weights() : std::span<const double>{};
+
+    for (const auto& [nid, start_d] : input_entries) {
+        if (!std::isfinite(start_d)) {
+            continue;
+        }
+        if (!is_red[nid]) {
+            const int key = use_core_ids ? node_to_core[nid] : nid;
+            if (key >= 0) {
+                out_map.relax(key, start_d, nid, -1);
+            }
+        } else if (has_routes) {
+            for (int32_t e = r_off[nid]; e < r_off[nid + 1]; ++e) {
+                const double w = r_w[e];
+                if (!std::isfinite(w)) {
+                    continue;
+                }
+                const int kept_u = r_dst[e];
+                const int key = use_core_ids ? node_to_core[kept_u] : kept_u;
+                if (key >= 0) {
+                    out_map.relax(key, start_d + w, nid, e);
+                }
+            }
+        } else {
+            for (RouteToTheBoundary& route :
+                 find_routes_to_the_boundary(base_graph, *reduction, nid, inverse)) {
+                if (!std::isfinite(route.weight)) {
+                    continue;
+                }
+                const int key = use_core_ids ? node_to_core[route.kept_node_id] : route.kept_node_id;
+                if (key >= 0) {
+                    if (inverse && !length_only) {
+                        out_map.relax_with_hidden(key, start_d + route.weight, nid, std::move(route.hidden_node_ids));
+                    } else {
+                        out_map.relax(key, start_d + route.weight, nid, -1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+void append_origin_leg_from_slot(
+    const CsrGraph& base_graph,
+    const GraphReduction& reduction,
+    const BoundarySlot* slot,
+    int kept_node,
+    std::vector<int>& out
+) {
+    if (slot == nullptr || slot->orig_node == kept_node) {
+        return;
+    }
+    const int orig_src = slot->orig_node;
+    out.push_back(orig_src);
+    if (reduction.has_routes_to_the_boundary()) {
+        if (slot->edge_id != -1) {
+            append_hidden_nodes(reduction.reduced_graph, slot->edge_id, out);
+        }
+    } else {
+        const int32_t chain_id = reduction.node_chain_ids[orig_src];
+        std::vector<int> hidden = find_hidden_nodes_between(base_graph, reduction, orig_src, kept_node, chain_id);
+        out.insert(out.end(), hidden.begin(), hidden.end());
+    }
+}
+
+void append_dest_leg_from_slot(
+    const GraphReduction& reduction,
+    const StampedBoundaryMap& dest_map,
+    const BoundarySlot* slot,
+    int kept_node,
+    std::vector<int>& out
+) {
+    if (slot == nullptr || slot->orig_node == kept_node) {
+        return;
+    }
+    if (reduction.has_routes_to_the_boundary()) {
+        if (slot->edge_id != -1) {
+            const size_t before = out.size();
+            append_hidden_nodes(reduction.reduced_inverse_graph, slot->edge_id, out);
+            std::reverse(out.begin() + static_cast<std::ptrdiff_t>(before), out.end());
+        }
+    } else if (slot->hidden_index >= 0) {
+        const auto& hidden = dest_map.hidden_vecs[slot->hidden_index];
+        out.insert(out.end(), hidden.begin(), hidden.end());
+    }
+    out.push_back(slot->orig_node);
+}
+
+thread_local std::vector<std::pair<int, double>> tl_input_orig;
+thread_local std::vector<std::pair<int, double>> tl_input_dest;
+thread_local StampedBoundaryMap tl_l1_orig_map;
+thread_local StampedBoundaryMap tl_l1_dest_map;
+thread_local StampedBoundaryMap tl_core_orig_map;
+thread_local StampedBoundaryMap tl_core_dest_map;
+
+thread_local std::vector<uint32_t> tl_dest_chain_stamp;
+thread_local std::vector<uint32_t> tl_shared_chain_stamp;
+thread_local uint32_t tl_chain_stamp_val = 0;
+thread_local std::vector<std::pair<int, double>> tl_sc_orig;
+thread_local std::vector<std::pair<int, double>> tl_sc_dest;
+thread_local std::vector<double> tl_sc_dest_dist;
+thread_local std::vector<uint32_t> tl_sc_dest_stamp;
+thread_local uint32_t tl_sc_dest_stamp_val = 0;
+
+}  // namespace
+
+std::optional<GraphResult> Graph::search_same_chain_intra(
+    const Graph& level,
+    const std::vector<std::pair<int, double>>& orig_entries,
+    const std::vector<std::pair<int, double>>& dest_entries,
+    bool length_only
+) {
+    const auto chain_ids = level.reduced_node_chain_ids;
+    if (chain_ids.empty() || orig_entries.empty() || dest_entries.empty()) {
+        return std::nullopt;
+    }
+    const size_t n = chain_ids.size();
+
+    tl_sc_orig.clear();
+    tl_sc_dest.clear();
+
+    if (orig_entries.size() == 1 && dest_entries.size() == 1) {
+        const auto [s, d_s] = orig_entries[0];
+        const auto [t, d_t] = dest_entries[0];
+        if (!std::isfinite(d_s) || !std::isfinite(d_t)) {
+            return std::nullopt;
+        }
+        const int32_t cs = chain_ids[s];
+        if (cs < 0 || cs != chain_ids[t]) {
+            return std::nullopt;
+        }
+        if (s == t) {
+            return GraphResult{length_only ? std::vector<int>{} : std::vector<int>{s}, d_s + d_t};
+        }
+        tl_sc_orig.emplace_back(s, d_s);
+        tl_sc_dest.emplace_back(t, d_t);
+    } else {
+        if (tl_dest_chain_stamp.size() < n) {
+            tl_dest_chain_stamp.resize(n, 0);
+            tl_shared_chain_stamp.resize(n, 0);
+        }
+        if (++tl_chain_stamp_val == 0) {
+            std::fill(tl_dest_chain_stamp.begin(), tl_dest_chain_stamp.end(), 0);
+            std::fill(tl_shared_chain_stamp.begin(), tl_shared_chain_stamp.end(), 0);
+            tl_chain_stamp_val = 1;
+        }
+        const uint32_t cstamp = tl_chain_stamp_val;
+
+        for (const auto& [did, ddist] : dest_entries) {
+            if (!std::isfinite(ddist)) {
+                continue;
+            }
+            const int32_t c = chain_ids[did];
+            if (c >= 0) {
+                tl_dest_chain_stamp[c] = cstamp;
+            }
+        }
+        for (const auto& [oid, odist] : orig_entries) {
+            if (!std::isfinite(odist)) {
+                continue;
+            }
+            const int32_t c = chain_ids[oid];
+            if (c >= 0 && tl_dest_chain_stamp[c] == cstamp) {
+                tl_sc_orig.emplace_back(oid, odist);
+                tl_shared_chain_stamp[c] = cstamp;
+            }
+        }
+        if (tl_sc_orig.empty()) {
+            return std::nullopt;
+        }
+        for (const auto& [did, ddist] : dest_entries) {
+            if (!std::isfinite(ddist)) {
+                continue;
+            }
+            const int32_t c = chain_ids[did];
+            if (c >= 0 && tl_shared_chain_stamp[c] == cstamp) {
+                tl_sc_dest.emplace_back(did, ddist);
+            }
+        }
+    }
+
+    // Chain-restricted Dijkstra (touches only reduced nodes in shared chains).
+    const CsrGraph& fwd_g = level.graph();
+    const std::greater<> compare;
+    if (tl_sc_dest_stamp.size() < n) {
+        tl_sc_dest_stamp.resize(n, 0);
+        tl_sc_dest_dist.resize(n, 0.0);
+    }
+    if (++tl_sc_dest_stamp_val == 0) {
+        std::fill(tl_sc_dest_stamp.begin(), tl_sc_dest_stamp.end(), 0);
+        tl_sc_dest_stamp_val = 1;
+    }
+    const uint32_t dst_stamp = tl_sc_dest_stamp_val;
+    double min_dest_d = std::numeric_limits<double>::infinity();
+    for (const auto& [did, ddist] : tl_sc_dest) {
+        if (tl_sc_dest_stamp[did] != dst_stamp || ddist < tl_sc_dest_dist[did]) {
+            tl_sc_dest_stamp[did] = dst_stamp;
+            tl_sc_dest_dist[did] = ddist;
+            if (ddist < min_dest_d) {
+                min_dest_d = ddist;
+            }
+        }
+    }
+
+    const auto [state, stamp] = tl_dijkstra_states.acquire(n);
+    auto& open_leaves = tl_dijkstra_open;
+    open_leaves.clear();
+
+    double best_dist = std::numeric_limits<double>::infinity();
+    int best_target = -1;
+
+    for (const auto& [oid, odist] : tl_sc_orig) {
+        if (state[oid].stamp != stamp || odist < state[oid].dist) {
+            state[oid].dist = odist;
+            state[oid].pred = -1;
+            state[oid].stamp = stamp;
+            open_leaves.emplace_back(odist, oid);
+            std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
+        }
+        if (tl_sc_dest_stamp[oid] == dst_stamp) {
+            const double direct = state[oid].dist + tl_sc_dest_dist[oid];
+            if (direct < best_dist) {
+                best_dist = direct;
+                best_target = oid;
+            }
+        }
+    }
+
+    while (!open_leaves.empty()) {
+        std::pop_heap(open_leaves.begin(), open_leaves.end(), compare);
+        const auto [cur_d, u] = open_leaves.back();
+        open_leaves.pop_back();
+        if (cur_d > state[u].dist) {
+            continue;
+        }
+        if (cur_d + min_dest_d >= best_dist) {
+            break;
+        }
+        const int32_t u_chain = chain_ids[u];
+        for (const auto& [v, w] : fwd_g[u]) {
+            if (chain_ids[v] != u_chain || !std::isfinite(w)) {
+                continue;
+            }
+            const double new_d = cur_d + w;
+            if (state[v].stamp != stamp || new_d < state[v].dist) {
+                state[v].dist = new_d;
+                state[v].pred = u;
+                state[v].stamp = stamp;
+                if (tl_sc_dest_stamp[v] == dst_stamp) {
+                    const double tot = new_d + tl_sc_dest_dist[v];
+                    if (tot < best_dist) {
+                        best_dist = tot;
+                        best_target = v;
+                    }
+                }
+                if (new_d + min_dest_d < best_dist) {
+                    open_leaves.emplace_back(new_d, v);
+                    std::push_heap(open_leaves.begin(), open_leaves.end(), compare);
+                }
+            }
+        }
+    }
+
+    if (best_target == -1 || !std::isfinite(best_dist)) {
+        return std::nullopt;
+    }
+    if (length_only) {
+        return GraphResult{{}, best_dist};
+    }
+    return GraphResult{build_path_from_states(state, stamp, best_target), best_dist};
+}
+
+template <typename Hierarchy>
+GraphResult Graph::run_single_level_compact_hierarchy(
+    const Graph& level,
+    const std::vector<std::pair<int, double>>& input_orig,
+    const std::vector<std::pair<int, double>>& input_dest,
+    bool length_only,
+    const Hierarchy& hierarchy
+) {
+    // Any path between endpoints sharing a chain either stays strictly inside that chain
+    // (handled by search_same_chain_intra) or visits at least one kept node (handled by
+    // the compact-core hierarchy below).
+    std::optional<GraphResult> intra_res =
+        search_same_chain_intra(level, input_orig, input_dest, length_only);
+
+    const auto& kept_ids = level.get_kept_node_ids();
+    const auto& core_orig_eids = level.get_compact_core_orig_edge_ids();
+    const bool has_routes = level.reduction_->has_routes_to_the_boundary();
+
+    populate_boundary_map(level, level.graph(), level.reduced_graph, input_orig, false, true, length_only, tl_core_orig_map);
+    populate_boundary_map(level, level.graph(), level.reduced_inverse_graph, input_dest, true, true, length_only, tl_core_dest_map);
+
+    if (tl_core_orig_map.entries.empty() || tl_core_dest_map.entries.empty()) {
+        if (intra_res.has_value()) {
+            return std::move(*intra_res);
+        }
+        throw PathNotFoundException("No path found between origin and destination");
+    }
+
+    // All edge weights in the hierarchy are non-negative, so any path through the kept core
+    // has length at least min_orig + min_dest.
+    if (intra_res.has_value() && intra_res->length <= tl_core_orig_map.min_dist + tl_core_dest_map.min_dist) {
+        return std::move(*intra_res);
+    }
+
+    struct CoreOriginLegCtx {
+        const Graph* level;
+        const StampedBoundaryMap* orig_map;
+    };
+    CoreOriginLegCtx origin_leg_ctx{&level, &tl_core_orig_map};
+
+    CHGraph::CoreExpansionContext ctx;
+    if (!length_only) {
+        ctx.core_to_orig = kept_ids.data();
+        ctx.core_orig_edge_ids = core_orig_eids.data();
+        ctx.orig_reduced_graph = &level.reduction_->reduced_graph;
+        ctx.has_routes_to_the_boundary = has_routes;
+        ctx.append_searched_hidden = &GraphReducer::append_searched_core_hidden_cb;
+        ctx.reducer_ptr = static_cast<const GraphReducer*>(&level);
+        ctx.origin_leg_ctx = &origin_leg_ctx;
+        ctx.append_origin_leg = [](const void* raw, int first_core, std::vector<int>& out) {
+            const auto* lc = static_cast<const CoreOriginLegCtx*>(raw);
+            append_origin_leg_from_slot(
+                lc->level->graph(),
+                *lc->level->reduction_,
+                lc->orig_map->find(first_core),
+                lc->level->get_kept_node_ids()[first_core],
+                out);
+        };
+    }
+
+    int first_core = -1;
+    int last_core = -1;
+    GraphResult res;
+    try {
+        res = hierarchy.search_entries_core_expanded(
+            tl_core_orig_map.entries, tl_core_dest_map.entries, length_only, ctx, first_core, last_core);
+    } catch (const PathNotFoundException&) {
+        if (intra_res.has_value()) {
+            return std::move(*intra_res);
+        }
+        throw;
+    }
+
+    if (intra_res.has_value() && intra_res->length <= res.length) {
+        return std::move(*intra_res);
+    }
+
+    if (!length_only && last_core != -1) {
+        append_dest_leg_from_slot(
+            *level.reduction_, tl_core_dest_map, tl_core_dest_map.find(last_core), kept_ids[last_core], res.path);
+    }
+    return res;
+}
+
+template <typename Hierarchy>
+GraphResult Graph::run_compact_core_hierarchy(
+    const NodeIdVariant& origin_id,
+    const NodeIdVariant& destination_id,
+    bool length_only,
+    const Hierarchy& hierarchy,
+    bool on_second_level
+) {
+    fill_entries_into(origin_id, tl_input_orig);
+    fill_entries_into(destination_id, tl_input_dest);
+
+    if (!on_second_level) {
+        return run_single_level_compact_hierarchy(*this, tl_input_orig, tl_input_dest, length_only, hierarchy);
+    }
+
+    // Two-level reduction: handle intra-chain level-1 routes locally, map endpoints to
+    // level-1 kept nodes via zero-allocation stamped maps, query level 2, then expand.
+    std::optional<GraphResult> intra_l1 =
+        search_same_chain_intra(*this, tl_input_orig, tl_input_dest, length_only);
+
+    populate_boundary_map(*this, this->graph(), reduced_graph, tl_input_orig, false, false, length_only, tl_l1_orig_map);
+    populate_boundary_map(*this, this->graph(), reduced_inverse_graph, tl_input_dest, true, false, length_only, tl_l1_dest_map);
+
+    if (tl_l1_orig_map.entries.empty() || tl_l1_dest_map.entries.empty()) {
+        if (intra_l1.has_value()) {
+            return std::move(*intra_l1);
+        }
+        throw PathNotFoundException("No path found between origin and destination");
+    }
+
+    if (intra_l1.has_value() && intra_l1->length <= tl_l1_orig_map.min_dist + tl_l1_dest_map.min_dist) {
+        return std::move(*intra_l1);
+    }
+
+    GraphResult res;
+    try {
+        res = run_single_level_compact_hierarchy(
+            *second_level_graph_, tl_l1_orig_map.entries, tl_l1_dest_map.entries, length_only, hierarchy);
+    } catch (const PathNotFoundException&) {
+        if (intra_l1.has_value()) {
+            return std::move(*intra_l1);
+        }
+        throw;
+    }
+
+    if (intra_l1.has_value() && intra_l1->length <= res.length) {
+        return std::move(*intra_l1);
+    }
+
+    if (length_only || res.path.empty()) {
+        return res;
+    }
+
+    const int first_kept = res.path.front();
+    const int last_kept = res.path.back();
+    std::vector<int> expanded;
+    expanded.reserve(res.path.size() * 4);
+    append_origin_leg_from_slot(this->graph(), *reduction_, tl_l1_orig_map.find(first_kept), first_kept, expanded);
+    append_expanded_kept_path(res.path, expanded);
+    append_dest_leg_from_slot(*reduction_, tl_l1_dest_map, tl_l1_dest_map.find(last_kept), last_kept, expanded);
+    res.path = std::move(expanded);
+    return res;
 }
 
 void Graph::prepare(bool prepare_reduction, bool prepare_hierarchy) {
@@ -1596,6 +2175,7 @@ std::shared_ptr<CHGraph> Graph::create_contraction_hierarchy(HeuristicCallback h
     if (!ch_settings_ || !ch_settings_->matches(new_settings)) {
         ch_settings_ = std::move(new_settings);
         ch_graph_ = nullptr;
+        ch_core_mode_ = HierarchyCoreMode::Full;
     }
     if (lazy) {
         return nullptr;
@@ -1612,23 +2192,28 @@ void Graph::remove_contraction_hierarchy() {
     auto old_settings = std::move(ch_settings_);
     ch_settings_.reset();
     ch_graph_ = nullptr;
+    ch_core_mode_ = HierarchyCoreMode::Full;
 }
 
 GraphResult Graph::contraction_hierarchy(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
     input_check(origin_id, destination_id);
     ensure_reduction();
+    if (ch_graph_ == nullptr) {
+        if (!ch_settings_) {
+            ch_settings_ = CHSettings{};
+        }
+        build_ch_hierarchy();
+    }
+    if (ch_core_mode_ != HierarchyCoreMode::Full) {
+        return run_compact_core_hierarchy(
+            origin_id, destination_id, length_only, *ch_graph_, ch_core_mode_ == HierarchyCoreMode::Level2);
+    }
     if (is_same_chain(origin_id, destination_id)) {
         auto res = dijkstra(origin_id, destination_id);
         if (length_only) {
             res.path = {};
         }
         return res;
-    }
-    if (ch_graph_ == nullptr) {
-        if (!ch_settings_) {
-            ch_settings_ = CHSettings{};
-        }
-        build_ch_hierarchy();
     }
     auto res = ch_graph_->search(origin_id, destination_id, length_only);
     if (reduction_ && !length_only) {
@@ -1651,6 +2236,7 @@ std::shared_ptr<TNRGraph> Graph::create_tnr_hierarchy(int num_transit_nodes,
     if (!tnr_settings_ || !tnr_settings_->matches(new_settings)) {
         tnr_settings_ = std::move(new_settings);
         tnr_graph_ = nullptr;
+        tnr_core_mode_ = HierarchyCoreMode::Full;
     }
     if (lazy) {
         return nullptr;
@@ -1665,29 +2251,35 @@ void Graph::remove_tnr_hierarchy() {
     auto old_settings = std::move(tnr_settings_);
     tnr_settings_.reset();
     tnr_graph_ = nullptr;
+    tnr_core_mode_ = HierarchyCoreMode::Full;
 }
 
 void Graph::set_tnr_graph(std::shared_ptr<TNRGraph> tnr_graph) {
     auto old_settings = std::move(tnr_settings_);
     tnr_settings_.reset();
     tnr_graph_ = tnr_graph;
+    tnr_core_mode_ = HierarchyCoreMode::Full;
 }
 
 GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
     input_check(origin_id, destination_id);
     ensure_reduction();
+    if (tnr_graph_ == nullptr) {
+        if (!tnr_settings_) {
+            tnr_settings_ = TNRSettings{};
+        }
+        build_tnr_hierarchy();
+    }
+    if (tnr_core_mode_ != HierarchyCoreMode::Full) {
+        return run_compact_core_hierarchy(
+            origin_id, destination_id, length_only, *tnr_graph_, tnr_core_mode_ == HierarchyCoreMode::Level2);
+    }
     if (is_same_chain(origin_id, destination_id)) {
         auto res = dijkstra(origin_id, destination_id);
         if (length_only) {
             res.path = {};
         }
         return res;
-    }
-    if (tnr_graph_ == nullptr) {
-        if (!tnr_settings_) {
-            tnr_settings_ = TNRSettings{};
-        }
-        build_tnr_hierarchy();
     }
     auto res = tnr_graph_->search(origin_id, destination_id, length_only);
     if (reduction_ && !length_only) {

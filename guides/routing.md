@@ -287,12 +287,14 @@ from scgraph import CHGraph, TNRGraph
 ch = oceania_roads.create_contraction_hierarchy()
 ch.save_as_chjson("oceania_roads.chjson")
 ch = CHGraph.load_from_chjson("oceania_roads.chjson")
-# A hierarchy answers a query between two node ids: ch.get_shortest_path(origin_id, destination_id)
+# A hierarchy answers a query between two of its node ids: ch.get_shortest_path(origin_id, destination_id)
 
 tnr = oceania_roads.create_tnr_hierarchy()
 tnr.save_as_tnrjson("oceania_roads.tnrjson")
 tnr = TNRGraph.load_from_tnrjson("oceania_roads.tnrjson")
 ```
+
+On a reduced graph, such as a loaded network, the returned hierarchy holds the kept nodes only, numbered from 0 in the order of their node ids. To query with the node ids of the graph, use `get_shortest_path` with `algorithm_fn`, or call `remove_reduction()` before you create the hierarchy.
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#trees-and-hierarchies) explains how a tree and a hierarchy answer a query.
 

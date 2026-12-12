@@ -143,7 +143,7 @@ from scgraph.graph_utils import (
     normalize_node_input,
     read_target_names,
 )
-from scgraph.contraction_hierarchies import CHGraph
+from scgraph.contraction_hierarchies import CHGraph, _check_hierarchy_weight
 from scgraph.transit_node_routing import TNRGraph
 from bmsspy import Bmssp
 from scgraph.graph_reducer import GraphReducer, algorithm
@@ -1529,12 +1529,94 @@ class GraphAlgorithms:
             res["path"] = []
         return res
 
+    def _validate_non_negative_weights_for_hierarchy(self) -> None:
+        for origin_id, row in enumerate(self.graph):
+            for destination_id, weight in row.items():
+                _check_hierarchy_weight(origin_id, destination_id, weight)
+
+    def _run_compact_core_hierarchy(
+        self,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+        length_only: bool,
+        hierarchy: CHGraph | TNRGraph,
+        on_second_level: bool,
+    ) -> dict:
+        def _search_core(
+            level_graph: "Graph",
+            origin_id: int | set[int] | dict[int, int | float],
+            destination_id: int | set[int] | dict[int, int | float],
+            length_only: bool = False,
+        ) -> dict:
+            node_to_core = level_graph._node_to_core_id
+            kept_ids = level_graph._kept_node_ids
+
+            def _to_core(node_input):
+                if isinstance(node_input, int):
+                    return node_to_core[node_input]
+                if isinstance(node_input, (set, frozenset)):
+                    return {node_to_core[u] for u in node_input}
+                return {node_to_core[u]: d for u, d in node_input.items()}
+
+            res = hierarchy.search(
+                _to_core(origin_id),
+                _to_core(destination_id),
+                length_only=length_only,
+            )
+            if not length_only and res["path"]:
+                res["path"] = [kept_ids[c] for c in res["path"]]
+            return res
+
+        return self.run_with_reduced(
+            _search_core,
+            origin_id=origin_id,
+            destination_id=destination_id,
+            is_bidirectional=True,
+            uses_caller_graph=not on_second_level,
+            length_only=length_only,
+        )
+
+    def _select_compact_core_owner(self) -> tuple["Graph | None", bool]:
+        """Return `(owner, on_second_level)` for compact-core CH/TNR builds."""
+        if self._reduction is None:
+            return None, False
+        self._validate_non_negative_weights_for_hierarchy()
+        if (
+            self._second_level_graph is not None
+            and self._second_level_graph._reduction is not None
+        ):
+            self._second_level_graph._ensure_compact_core(
+                self._reduction.node_is_reduced
+            )
+            # With fewer nodes kept at both levels, the first level is already
+            # small. A hierarchy on the second level would then add searches
+            # inside the chains. MIN_SECOND_LEVEL_KEPT_NODES in graph.cpp is the
+            # same rule in C++.
+            if len(self._second_level_graph._kept_node_ids) >= 32:
+                return self._second_level_graph, True
+        self._ensure_compact_core(None)
+        if self._kept_node_ids:
+            return self, False
+        return None, False
+
     def _build_ch_hierarchy(self) -> CHGraph:
         """Build the CH hierarchy from `_ch_settings`, after ensuring any
         configured reduction is ready."""
         self._ensure_reduction()
         settings = self._ch_settings
         try:
+            core_owner, on_second_level = self._select_compact_core_owner()
+            if core_owner is not None:
+                self._ch_graph = CHGraph(
+                    graph=core_owner._compact_reduced_graph,
+                    settled_limit=settings.settled_limit,
+                    heuristic_fn=settings.heuristic_fn,
+                )
+                self._ch_uses_compact_core = True
+                self._ch_on_second_level = on_second_level
+                return self._ch_graph
+            self._ch_uses_compact_core = False
+            self._ch_on_second_level = False
             self._ch_graph = CHGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1544,6 +1626,8 @@ class GraphAlgorithms:
         except Exception:
             self._ch_settings = None
             self._ch_graph = None
+            self._ch_uses_compact_core = False
+            self._ch_on_second_level = False
             raise
         return self._ch_graph
 
@@ -1553,6 +1637,23 @@ class GraphAlgorithms:
         self._ensure_reduction()
         settings = self._tnr_settings
         try:
+            core_owner, on_second_level = self._select_compact_core_owner()
+            if core_owner is not None:
+                kept_ids = core_owner._kept_node_ids
+                n_transit = min(
+                    settings.num_transit_nodes, max(1, len(kept_ids))
+                )
+                self._tnr_graph = TNRGraph(
+                    graph=core_owner._compact_reduced_graph,
+                    settled_limit=settings.settled_limit,
+                    num_transit_nodes=n_transit,
+                    heuristic_fn=settings.heuristic_fn,
+                )
+                self._tnr_uses_compact_core = True
+                self._tnr_on_second_level = on_second_level
+                return self._tnr_graph
+            self._tnr_uses_compact_core = False
+            self._tnr_on_second_level = False
             self._tnr_graph = TNRGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1565,6 +1666,8 @@ class GraphAlgorithms:
         except Exception:
             self._tnr_settings = None
             self._tnr_graph = None
+            self._tnr_uses_compact_core = False
+            self._tnr_on_second_level = False
             raise
         return self._tnr_graph
 
@@ -1591,12 +1694,13 @@ class GraphAlgorithms:
         - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `contraction_hierarchy()` search or `prepare()` builds the hierarchy again with the same settings.
         - Call `remove_contraction_hierarchy()` to drop the hierarchy and forget its settings.
         - Calling this method again with the same settings keeps an existing hierarchy.
+        - On a reduced graph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `contraction_hierarchy()` of the graph, which takes the node ids of the graph.
 
         Optional Arguments:
 
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy
             - Default: None
         - `ch_graph_kwargs`:
             - Type: dict | None
@@ -1638,6 +1742,8 @@ class GraphAlgorithms:
         if self._ch_settings != new_settings:
             self._ch_settings = new_settings
             self._ch_graph = None
+            self._ch_uses_compact_core = False
+            self._ch_on_second_level = False
         if lazy:
             return None
         if self._ch_graph is None:
@@ -1652,6 +1758,8 @@ class GraphAlgorithms:
         """
         self._ch_settings = None
         self._ch_graph = None
+        self._ch_uses_compact_core = False
+        self._ch_on_second_level = False
 
     def create_tnr_hierarchy(
         self,
@@ -1669,6 +1777,7 @@ class GraphAlgorithms:
         - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `tnr()` search or `prepare()` builds the hierarchy again with the same settings.
         - Call `remove_tnr_hierarchy()` to drop the hierarchy and forget its settings.
         - Calling this method again with the same settings keeps an existing hierarchy.
+        - On a reduced graph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `tnr()` of the graph, which takes the node ids of the graph.
 
         Optional Arguments:
 
@@ -1686,7 +1795,7 @@ class GraphAlgorithms:
             - Default: 50
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy
             - Default: None
         - `lazy`:
             - Type: bool
@@ -1724,6 +1833,8 @@ class GraphAlgorithms:
         if self._tnr_settings != new_settings:
             self._tnr_settings = new_settings
             self._tnr_graph = None
+            self._tnr_uses_compact_core = False
+            self._tnr_on_second_level = False
         if lazy:
             return None
         if self._tnr_graph is None:
@@ -1738,6 +1849,8 @@ class GraphAlgorithms:
         """
         self._tnr_settings = None
         self._tnr_graph = None
+        self._tnr_uses_compact_core = False
+        self._tnr_on_second_level = False
 
     def tnr(
         self,
@@ -1777,6 +1890,14 @@ class GraphAlgorithms:
             if self._tnr_settings is None:
                 self._tnr_settings = TNRSettings()
             self._build_tnr_hierarchy()
+        if self._tnr_uses_compact_core:
+            return self._run_compact_core_hierarchy(
+                origin_id,
+                destination_id,
+                length_only,
+                self._tnr_graph,
+                self._tnr_on_second_level,
+            )
         res = self._tnr_graph.search(
             origin_id, destination_id, length_only=length_only
         )
@@ -1820,6 +1941,14 @@ class GraphAlgorithms:
             if self._ch_settings is None:
                 self._ch_settings = CHSettings()
             self._build_ch_hierarchy()
+        if self._ch_uses_compact_core:
+            return self._run_compact_core_hierarchy(
+                origin_id,
+                destination_id,
+                length_only,
+                self._ch_graph,
+                self._ch_on_second_level,
+            )
         res = self._ch_graph.search(
             origin_id, destination_id, length_only=length_only
         )
@@ -2059,5 +2188,9 @@ class Graph(
             self._finite_weights = None
         if "hierarchy" in selected or "reduction" in selected:
             self._ch_graph = self._tnr_graph = None
+            self._ch_uses_compact_core = False
+            self._ch_on_second_level = False
+            self._tnr_uses_compact_core = False
+            self._tnr_on_second_level = False
         if "shortest_path_trees" in selected or "reduction" in selected:
             super().reset_cache()

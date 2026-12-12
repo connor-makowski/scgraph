@@ -23,9 +23,10 @@ from u to w skips. `forward_graph[u]` holds the edges from u to the nodes of hig
 shortcuts included. `backward_graph[w]` holds the edges into w from the nodes of higher
 rank, and `backward_graph[w][u]` is the weight of the edge from u to w.
 
-Example: the order is 0, 1, 2, 3. The contraction of node 0 adds the shortcuts from 1 to
-3 and from 3 to 1, of length 5, so `shortcuts` is `{(1, 3): 0, (3, 1): 0}`.
-`forward_graph[1]` is `{2: 6, 3: 5}`, and `backward_graph[2]` is `{3: 7}`.
+Example: the order is 2, 3, 0, 1, so `ranks` is `[2, 3, 0, 1]`. The contraction of node 2
+adds no shortcut. The route 1, 0, 3, of length 5, is shorter than the route 1, 2, 3, of
+length 13. The later contractions add no shortcut either, so `shortcuts` is `{}`.
+`forward_graph[2]` is `{1: 6, 3: 7}`, and `backward_graph[0]` is `{1: 2}`.
 
 HOW A RUN GOES
 
@@ -37,8 +38,8 @@ them. Its out row is in `contracting_graph`. Its in row is in
 Order. The importance of a node is a number that gives its place in the order of
 contraction. The node of lowest importance is contracted first. A priority queue holds
 the nodes that are not contracted, by importance. The head of the queue is the node of
-lowest importance in the queue. The starting importance of a node is its number of edges
-in and out. The node at the head of the queue gets a new importance,
+lowest importance in the queue. The starting importance of a node is 0.05 times its
+number of edges in and out. The node at the head of the queue gets a new importance,
 `heuristic_fn(self, node)`, unless its importance is up to date. If the new importance
 is above the importance of the next node in the queue, the node goes back into the
 queue. Otherwise, the node is contracted and gets the next rank. A contraction removes
@@ -48,38 +49,43 @@ the formula, with an example.
 
 Witness search. For a node v and a route u, v, w, a witness is another route from u to w
 that is not longer. An edge from u to w that is not longer is a witness. Otherwise a
-Dijkstra search from u, which avoids v and the contracted nodes, looks for one. It goes
-no further than the longest route through v that it checks. It also stops after it has
-scanned `settled_limit` nodes (default 50). A shortcut is added when this search finds
-no witness.
+hop-limited Dijkstra search from u, which avoids v and the contracted nodes, looks for
+one. It goes no further than the longest route through v that it checks, and at most 6
+hops. It also stops after it has scanned `settled_limit` nodes (default 50). A shortcut
+is added when this search finds no witness.
 
 Query. `search` runs two Dijkstra searches that only go up in rank. The forward search
 starts at the origin and reads `forward_graph`. The backward search starts at the
 destination and reads `backward_graph`. Each side has a queue of nodes by distance. The
 head of the queue of a side is its entry of smallest distance. At each step, the side
-whose queue head has the smaller distance scans its next node. To scan a node is to
-relax each of its edges. To relax an edge, the side adds the weight of the edge to the
-distance of the node. It keeps this sum for the neighbor when the sum is below the
-distance that it holds for the neighbor. When one side lowers the distance of a node
-that the other side has reached, the sum of the two distances is a candidate length. The
-smallest candidate is the best length. A side skips an entry of its queue whose distance
-is above the distance that it holds for the node. Such an entry is old. The side reached
-the node again later, at a shorter distance. A side queues a node only when its distance
-is below the best length. The search stops when the head of each queue is at or above
-the best length. `_unpack_shortcut` then replaces each shortcut from u to w by the edges
-from u to v and from v to w, with v = `shortcuts[(u, w)]`, and repeats this on the two
-edges.
+whose queue head has the smaller distance scans its next node. Stall-on-Demand skips
+relaxing the upward edges of a node when a higher-rank neighbor already gives a
+distance that is not longer through a downward edge. To relax an edge, the side adds
+the weight of the edge to the distance of the node. It keeps this sum for the neighbor
+when the sum is below the distance that it holds for the neighbor. When one side lowers
+the distance of a node that the other side has reached, the sum of the two distances is
+a candidate length. The smallest candidate is the best length. A side skips an entry of
+its queue whose distance is above the distance that it holds for the node. Such an entry
+is old. The side reached the node again later, at a shorter distance. A side queues a
+node only when its distance is below the best length. The search stops when the head of
+each queue is at or above the best length. `_unpack_shortcut` then replaces each
+shortcut from u to w by the edges from u to v and from v to w, with v =
+`shortcuts[(u, w)]`, iteratively until only original edges remain.
 
-Example: every node has the starting importance 4, and node 0 comes first by its id. Its
-importance is 2 x 2 shortcuts - 2 edges in - 2 edges out = 0. This importance is not
-above 4, the importance of node 1, so node 0 gets rank 0. The witness search from node 1
-stops at the distance 5. The route 1, 2, 3 has the length 13, so the contraction adds
-the shortcut from 1 to 3. Node 1 then gets the importance -4 and rank 1. Node 2 gets
-rank 2, and node 3 gets rank 3. From 1 to 3, the forward search follows the shortcut to
-node 3, at 5. The path `[1, 3]` unpacks to `[1, 0, 3]`.
-From 0 to 2, the forward search reaches node 1 at 2 and node 3 at 3. The backward search
-reaches node 3 at 7, for a candidate of 10. Then the forward search reaches node 2 at 8
-through node 1, and the result is `[0, 1, 2]`, of length 8.
+Example: every node has the starting importance 0.2, and node 0 comes first by its id.
+Without node 0, the shortest route from 1 to 3 is 1, 2, 3, of length 13. So node 0 needs
+the shortcuts from 1 to 3 and from 3 to 1, of length 5. Its importance is
+0 + 2 / 5 + 4 / 5 = 1.2, so node 0 goes back into the queue. Node 1 also gets 1.2 and
+goes back into the queue. Node 2 needs no shortcut, because the witness search from node
+1 finds the route 1, 0, 3, of length 5. Its importance is -1 / (1 + 0) = -1, and node 2
+gets rank 0. Node 3 now has node 0 as its only neighbor. Its importance is
+-1 / (1 + 1) = -0.5, and node 3 gets rank 1. Node 0 then gets rank 2, and node 1 rank 3.
+From 1 to 3, the forward search holds node 1 only, because node 1 has the highest rank.
+The backward search reaches node 0 at 3, then node 1 at 3 + 2 = 5. The result is
+`[1, 0, 3]`, of length 5.
+From 0 to 2, the forward search reaches node 1 at 2. The backward search reaches node 1
+at 6 and node 3 at 7. The two searches meet at node 1, and the result is `[0, 1, 2]`, of
+length 2 + 6 = 8.
 
 WHY THE RESULT IS RIGHT
 
@@ -89,8 +95,8 @@ distances between the nodes that are left. A witness search that stops early onl
 shortcuts that are not needed. So for each pair of nodes, a shortest route exists that
 goes up in rank, then down. The forward search finds its upward part, and the backward
 search finds its downward part. The two meet at its highest node. Example: the route
-1, 0, 3 goes down to node 0, of rank 0. The shortcut from 1 to 3 replaces it by a route
-that goes up from rank 1 to rank 3.
+1, 0, 3 starts at node 1, of rank 3. It goes down to node 0, of rank 2, and to node 3, of
+rank 1. So it needs no shortcut, and the two searches meet at node 1.
 
 The upward edges of a node are its edges to and from the nodes of higher rank. The
 preprocessing reads them in the rows of the node after the last contraction. A
@@ -98,8 +104,8 @@ contraction removes the contracted node from the rows of its neighbors. So no ro
 node that is not contracted names a contracted node. A later contraction changes only
 the rows of nodes that are not contracted. It also adds shortcuts only between such
 nodes. So the rows of a contracted node never change after its contraction. Example:
-node 0 of the ring is contracted first. Its rows name nodes 1 and 3, so
-`forward_graph[0]` is `{1: 2, 3: 3}`.
+node 2 of the ring is contracted first. Its rows name nodes 1 and 3, so
+`forward_graph[2]` is `{1: 6, 3: 7}`.
 
 The weights are not negative, so each side takes its distances from its queue in
 increasing order. A route through a node that a side holds at the distance d is at least
@@ -108,12 +114,14 @@ does not queue it. For the same reason, the search can stop when both queue head
 or above the best length. A skipped entry loses no route, because the side holds its
 node at a shorter distance. Either the node is in the queue at that distance, or that
 distance is not below the best length and the node needs no scan. Example: from 0 to
-2, the best length becomes 8 when the forward search reaches node 2 through node 1.
-Node 2 is not queued, because 8 is not below 8. These two searches skip no entry.
+2, the best length becomes 8 when the two searches meet at node 1. The backward search
+then scans node 3, at 7, and reaches node 0 at 7 + 3 = 10. Node 0 is not queued, because
+10 is not below 8. These two searches skip no entry.
 """
 
 import json
 from heapq import heappush, heappop, heapify
+from math import isfinite
 from collections.abc import Callable
 from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import (
@@ -122,6 +130,12 @@ from scgraph.graph_utils import (
     check_node_input,
     check_number,
 )
+
+_WITNESS_HOP_LIMIT = 6
+# Two sums of the same weights in another order can differ in their last
+# digits. The contraction and the TNR build count a route that is longer by
+# this ratio or less as equally long, whatever the scale of the weights.
+_MAX_RATIO_OF_EQUAL_LENGTHS = 1.0 + 1e-12
 
 
 def _check_hierarchy_weight(
@@ -248,54 +262,25 @@ class CHGraphPreprocessing:
 
         - Return the importance of a node. The preprocessing contracts the
           node of lowest importance first.
-        - A good order adds few shortcuts. Then the preprocessing and the
-          queries read few edges.
+        - A good order adds few shortcuts and keeps hierarchy levels shallow.
+          Then the preprocessing and the queries read few edges.
         - A shortcut is an edge that a contraction adds between two neighbors
           of the contracted node. It has the length of the route through the
           contracted node.
-        - `in` and `out` are the sizes of the in row and of the out row of the
-          node. The module docstring defines the rows.
+        - `level` is the hierarchy depth of the node. It is 0 at the start,
+          and contracting a neighbor of depth d raises the node's depth to at
+          least d + 1.
         - `shortcuts` is the count of shortcuts that the contraction of the
-          node needs.
-        - The contracted edge count of a node is the number of edges that the
-          contractions of other nodes removed from its rows.
-        - The depth of a node is 0 at the start. The contraction of a node of
-          depth d gives each of its neighbors the larger of their depth and
-          d + 1.
-        - A node that needs no shortcut gets the importance `-(in + out)`.
-          This importance has no term that makes the node wait. So the node
-          goes before a node with the same edges that needs a shortcut.
-        - A node that needs shortcuts gets the importance
-          `2 * shortcuts - in - out + 0.5 * contracted_edge_count + 0.5 * depth`.
-        - A shortcut has the weight 2, and an edge that the contraction
-          removes has the weight 1. So a node whose contraction adds as many
-          shortcuts as it removes edges gets an importance above 0, and it
-          waits.
-        - The contracted edge count and the depth have the weight 0.5. So one
-          more edge changes the importance more than one more contracted edge
-          or one more level of depth.
-        - The weights 2 and 0.5 are choices of this implementation. Another
-          weight changes the order of the contractions, and so the time of the
-          preprocessing and of the queries. It never changes a length.
-        - The contracted edge count makes a node wait when the nodes around
-          it are contracted. So the contractions spread over the whole graph.
-        - The depth makes a node wait when many levels of contracted nodes
-          are below it. So a search of a query goes up through fewer levels.
+          node needs, and `added_hops` is the sum of original edges represented
+          by those shortcuts.
+        - `removed_arcs` is `1 + in + out`, and `removed_hops` is 1 plus the
+          sum of original edges represented by the incident edges.
+        - The importance is `-1 / (1 + level)` when `shortcuts` is 0, so
+          zero-shortcut nodes peel away first (shallowest level first).
+          Otherwise it is `level + shortcuts / removed_arcs + added_hops / removed_hops`.
         - Example: node 1 joins nodes 0, 2 and 3, with edges of weight 1 in
-          both directions. The starting importance of node 1 is 6, its count
-          of edges. The starting importance of nodes 0, 2 and 3 is 2.
-        - Node 0 comes first by its id. It needs no shortcut, so its
-          importance is -(1 + 1) = -2. This importance is not above 2, the
-          importance of node 2, so node 0 gets rank 0.
-        - After this contraction, node 1 has a contracted edge count of 2 and
-          a depth of 1. It needs 2 shortcuts, from 2 to 3 and from 3 to 2.
-          Its importance would be 2 * 2 - 2 - 2 + 0.5 * 2 + 0.5 * 1 = 1.5.
-        - The preprocessing does not compute this value. Node 1 keeps its
-          starting importance 6, so nodes 2 and 3 come first. Each gets the
-          importance -2, and ranks 1 and 2.
-        - Node 1 is evaluated last. It has no edge left and needs no
-          shortcut, so its importance is 0. It gets rank 3, and the hierarchy
-          has no shortcut.
+          both directions. Nodes 0, 2 and 3 each need 0 shortcuts at level 0,
+          giving importance -1.0, so they are contracted before node 1.
 
         Required Arguments:
 
@@ -305,7 +290,7 @@ class CHGraphPreprocessing:
 
         Returns:
 
-        - The importance of the node. It is an int or a float.
+        - The importance of the node as a float.
         """
         contracting_graph = self.contracting_graph
         contracting_inverse_graph = self.contracting_inverse_graph
@@ -316,24 +301,27 @@ class CHGraphPreprocessing:
         ):
             self._shortcuts_cache_table[node_id] = found_shortcuts
 
-        # A contraction removes the contracted node from the rows of its
-        # neighbors. So the rows of a node that is not contracted hold only
-        # nodes that are not contracted.
-        in_edges = len(contracting_inverse_graph[node_id])
-        out_edges = len(contracting_graph[node_id])
+        in_row = contracting_inverse_graph[node_id]
+        out_row = contracting_graph[node_id]
         if shortcuts_needed == 0:
-            return -(in_edges + out_edges)
+            return -1.0 / (1.0 + self._hierarchy_depth_of_each_node[node_id])
+        removed_arcs = 1 + len(in_row) + len(out_row)
+        in_hops = self._in_hops[node_id]
+        out_hops = self._out_hops[node_id]
+        removed_hops = (
+            1
+            + sum(in_hops.get(nb, 1) for nb in in_row)
+            + sum(out_hops.get(nb, 1) for nb in out_row)
+        )
         return (
-            2 * shortcuts_needed
-            - in_edges
-            - out_edges
-            + 0.5 * self._contracted_edge_count_of_each_node[node_id]
-            + 0.5 * self._hierarchy_depth_of_each_node[node_id]
+            self._hierarchy_depth_of_each_node[node_id]
+            + shortcuts_needed / removed_arcs
+            + self._eval_added_hops / removed_hops
         )
 
     def _count_shortcuts(
         self, node_id: int
-    ) -> tuple[int, list[tuple[int, int, int | float, int]]]:
+    ) -> tuple[int, list[tuple[int, int, int | float, int, int]]]:
         """
         Function:
 
@@ -349,21 +337,28 @@ class CHGraphPreprocessing:
 
         - A tuple of (count, list_of_shortcuts) where:
             - count: The number of shortcuts needed
-            - list_of_shortcuts: A list of tuples (in_neighbor_id, out_neighbor_id, shortcut_distance, node_id) representing each shortcut
+            - list_of_shortcuts: A list of tuples (in_neighbor_id, out_neighbor_id, shortcut_distance, node_id, hops)
         """
-        shortcuts = []
+        shortcuts: list[tuple[int, int, int | float, int, int]] = []
+        self._eval_added_hops = 0
         in_neighbors = self.contracting_inverse_graph[node_id]
         out_neighbors = self.contracting_graph[node_id]
+        if not in_neighbors or not out_neighbors:
+            return 0, shortcuts
+
         contracted = self.contracted
+        in_hops_row = self._in_hops[node_id]
+        out_hops_row = self._out_hops[node_id]
+        _inf = float("inf")
 
         for in_neighbor_id, in_weight in in_neighbors.items():
             if contracted[in_neighbor_id]:
                 continue
+            in_hop = in_hops_row.get(in_neighbor_id, 1)
 
-            # Max distance we care about for witness search from in_neighbor_id
-            max_dist = 0
-            witness_targets = {}
-            witness_target_ids = []
+            max_dist = 0.0
+            witness_targets: dict[int, float] = {}
+            witness_target_ids: list[int] = []
             for out_neighbor_id, out_weight in out_neighbors.items():
                 if (
                     contracted[out_neighbor_id]
@@ -371,15 +366,6 @@ class CHGraphPreprocessing:
                 ):
                     continue
                 shortcut_distance = in_weight + out_weight
-
-                # Direct edge check
-                if out_neighbor_id in self.contracting_graph[in_neighbor_id]:
-                    if (
-                        self.contracting_graph[in_neighbor_id][out_neighbor_id]
-                        <= shortcut_distance + 1e-9
-                    ):
-                        continue
-
                 witness_targets[out_neighbor_id] = shortcut_distance
                 witness_target_ids.append(out_neighbor_id)
                 if shortcut_distance > max_dist:
@@ -388,7 +374,6 @@ class CHGraphPreprocessing:
             if not witness_target_ids:
                 continue
 
-            # Witness search from in_neighbor_id
             distances = self._witness_search(
                 in_neighbor_id,
                 node_id,
@@ -400,21 +385,23 @@ class CHGraphPreprocessing:
             for out_neighbor_id in witness_target_ids:
                 shortcut_distance = witness_targets[out_neighbor_id]
                 if (
-                    not self._witness_resolved[out_neighbor_id]
-                    or distances[out_neighbor_id] > shortcut_distance + 1e-9
+                    distances[out_neighbor_id]
+                    > shortcut_distance * _MAX_RATIO_OF_EQUAL_LENGTHS
                 ):
+                    hops = in_hop + out_hops_row.get(out_neighbor_id, 1)
+                    self._eval_added_hops += hops
                     shortcuts.append(
                         (
                             in_neighbor_id,
                             out_neighbor_id,
                             shortcut_distance,
                             node_id,
+                            hops,
                         )
                     )
 
-            # Cleanup search state
             for v in self._witness_visited:
-                self._witness_distances[v] = float("inf")
+                self._witness_distances[v] = _inf
             self._witness_visited.clear()
 
             for t in witness_target_ids:
@@ -433,7 +420,7 @@ class CHGraphPreprocessing:
         """
         Function:
 
-        - Perform a Dijkstra search to find paths from start_node to other nodes
+        - Perform a hop-limited Dijkstra search to find paths from start_node to other nodes
           without passing through avoid_node, up to a maximum distance
         - Used during contraction to determine if a shortcut is necessary
 
@@ -456,52 +443,100 @@ class CHGraphPreprocessing:
         witness_distances = self._witness_distances
         witness_resolved = self._witness_resolved
         witness_visited = self._witness_visited
+        witness_hops = self._witness_hops
         contracting_graph = self.contracting_graph
         contracted = self.contracted
         settled_limit = self.settled_limit
         _inf = float("inf")
 
         witness_distances[start_node] = 0.0
+        witness_hops[start_node] = 0
         witness_visited.append(start_node)
 
-        open_leaves = [(0.0, start_node)]
-        settled_count = 0
+        open_leaves: list[tuple[float, int]] = []
         resolved_count = 0
         num_targets = len(target_ids)
 
-        while open_leaves:
-            current_distance, current_id = heappop(open_leaves)
-            if current_distance > max_dist:
+        # Expand start_node (hop 1) inline so direct 1-hop witnesses resolve
+        # without touching the heap.
+        limit_tol = max_dist * _MAX_RATIO_OF_EQUAL_LENGTHS
+        for neighbor_id, weight in contracting_graph[start_node].items():
+            if neighbor_id == avoid_node or contracted[neighbor_id]:
                 continue
+            if weight > limit_tol:
+                continue
+            if witness_distances[neighbor_id] == _inf:
+                witness_visited.append(neighbor_id)
+            witness_distances[neighbor_id] = weight
+            witness_hops[neighbor_id] = 1
+            target_limit = targets.get(neighbor_id)
+            if (
+                target_limit is not None
+                and not witness_resolved[neighbor_id]
+                and weight <= target_limit * _MAX_RATIO_OF_EQUAL_LENGTHS
+            ):
+                witness_resolved[neighbor_id] = True
+                resolved_count += 1
+                if resolved_count == num_targets:
+                    return witness_distances
+            if _WITNESS_HOP_LIMIT > 1 and settled_limit > 1:
+                heappush(open_leaves, (weight, neighbor_id))
+
+        # Tighten the search radius to the farthest still-unresolved target so
+        # distant already-witnessed neighbors are never expanded.
+        if resolved_count > 0 and open_leaves:
+            unresolved_max = 0.0
+            for tid in target_ids:
+                if not witness_resolved[tid]:
+                    lim = targets[tid]
+                    if lim > unresolved_max:
+                        unresolved_max = lim
+            limit_tol = unresolved_max * _MAX_RATIO_OF_EQUAL_LENGTHS
+
+        settled_count = 1
+        while open_leaves and settled_count < settled_limit:
+            current_distance, current_id = heappop(open_leaves)
+            if current_distance > limit_tol:
+                break
             if current_distance > witness_distances[current_id]:
                 continue
 
-            if (
-                current_id in targets
-                and current_distance <= targets[current_id]
-            ):
-                if not witness_resolved[current_id]:
-                    witness_resolved[current_id] = True
-                    resolved_count += 1
-                    if resolved_count == num_targets:
-                        break
-
             settled_count += 1
-            if settled_count > settled_limit:
-                break
+            if current_id in targets and not witness_resolved[current_id]:
+                witness_resolved[current_id] = True
+                resolved_count += 1
+                if resolved_count == num_targets:
+                    break
+
+            next_hops = witness_hops[current_id] + 1
+            if next_hops > _WITNESS_HOP_LIMIT:
+                continue
 
             for neighbor_id, weight in contracting_graph[current_id].items():
                 if neighbor_id == avoid_node or contracted[neighbor_id]:
                     continue
                 possible_distance = current_distance + weight
                 if (
-                    possible_distance <= max_dist
+                    possible_distance <= limit_tol
                     and possible_distance < witness_distances[neighbor_id]
                 ):
                     if witness_distances[neighbor_id] == _inf:
                         witness_visited.append(neighbor_id)
                     witness_distances[neighbor_id] = possible_distance
-                    heappush(open_leaves, (possible_distance, neighbor_id))
+                    witness_hops[neighbor_id] = next_hops
+                    target_limit = targets.get(neighbor_id)
+                    if (
+                        target_limit is not None
+                        and not witness_resolved[neighbor_id]
+                        and possible_distance
+                        <= target_limit * _MAX_RATIO_OF_EQUAL_LENGTHS
+                    ):
+                        witness_resolved[neighbor_id] = True
+                        resolved_count += 1
+                        if resolved_count == num_targets:
+                            return witness_distances
+                    if next_hops < _WITNESS_HOP_LIMIT:
+                        heappush(open_leaves, (possible_distance, neighbor_id))
 
         return witness_distances
 
@@ -528,38 +563,49 @@ class CHGraphPreprocessing:
         - None
         """
         # None: `default_heuristic` has not counted the shortcuts of the node
-        self._shortcuts_cache_table = [None] * self.nodes_count
+        self._shortcuts_cache_table: list[
+            list[tuple[int, int, int | float, int, int]] | None
+        ] = [None] * self.nodes_count
         self._witness_distances = [float("inf")] * self.nodes_count
+        self._witness_hops = [0] * self.nodes_count
         self._witness_resolved = [False] * self.nodes_count
-        self._witness_visited = []
-        self._contracted_edge_count_of_each_node = [0] * self.nodes_count
+        self._witness_visited: list[int] = []
         self._hierarchy_depth_of_each_node = [0] * self.nodes_count
-
-        if heuristic_fn is None:
-
-            def heuristic_fn(graph, node):
-                return graph.default_heuristic(node)
+        self._eval_added_hops = 0
+        self._out_hops: list[dict[int, int]] = [
+            {} for _ in range(self.nodes_count)
+        ]
+        self._in_hops: list[dict[int, int]] = [
+            {} for _ in range(self.nodes_count)
+        ]
 
         contracting_graph = self.contracting_graph
         contracting_inverse_graph = self.contracting_inverse_graph
         ranks = self.ranks
         contracted = self.contracted
         shortcuts = self.shortcuts
-
-        up_to_date = [False] * self.nodes_count
-        contracted_edge_count_of_each_node = (
-            self._contracted_edge_count_of_each_node
-        )
         hierarchy_depth_of_each_node = self._hierarchy_depth_of_each_node
 
-        open_leaves = []
+        rank = 0
+        use_default_heuristic = heuristic_fn is None
+        if heuristic_fn is None:
+
+            def heuristic_fn(graph, node):
+                return graph.default_heuristic(node)
+
+        up_to_date = [False] * self.nodes_count
+        pushed_level = [0] * self.nodes_count
+
+        open_leaves: list[tuple[float, int]] = []
         for node_id in range(self.nodes_count):
-            initial_val = len(contracting_graph[node_id]) + len(
-                contracting_inverse_graph[node_id]
+            if contracted[node_id]:
+                continue
+            initial_val = 0.05 * (
+                len(contracting_graph[node_id])
+                + len(contracting_inverse_graph[node_id])
             )
             heappush(open_leaves, (initial_val, node_id))
 
-        rank = 0
         while open_leaves:
             heuristic_value, node_id = heappop(open_leaves)
 
@@ -588,9 +634,20 @@ class CHGraphPreprocessing:
                         ) from None
                 up_to_date[node_id] = True
                 evaluated_now = True
-                if open_leaves and current_heuristic > open_leaves[0][0]:
-                    heappush(open_leaves, (current_heuristic, node_id))
-                    continue
+                if open_leaves:
+                    top_val, top_id = open_leaves[0]
+                    top_est = top_val
+                    if use_default_heuristic and not up_to_date[top_id]:
+                        top_est += (
+                            hierarchy_depth_of_each_node[top_id]
+                            - pushed_level[top_id]
+                        )
+                    if current_heuristic > top_est:
+                        pushed_level[node_id] = hierarchy_depth_of_each_node[
+                            node_id
+                        ]
+                        heappush(open_leaves, (current_heuristic, node_id))
+                        continue
 
             # Contract node_id
             ranks[node_id] = rank
@@ -614,6 +671,7 @@ class CHGraphPreprocessing:
                 destination_id,
                 distance,
                 via_node_id,
+                hops,
             ) in found_shortcuts:
                 if distance < contracting_graph[origin_id].get(
                     destination_id, float("inf")
@@ -622,36 +680,36 @@ class CHGraphPreprocessing:
                     contracting_inverse_graph[destination_id][
                         origin_id
                     ] = distance
+                    self._out_hops[origin_id][destination_id] = hops
+                    self._in_hops[destination_id][origin_id] = hops
                     shortcuts[(origin_id, destination_id)] = via_node_id
+                    if not contracted[origin_id]:
+                        up_to_date[origin_id] = False
+                    if not contracted[destination_id]:
+                        up_to_date[destination_id] = False
 
             # The contraction removes node_id from the rows of its neighbors. The
-            # rows of node_id stay, because they become its upward edges. For a
-            # neighbor in the out row of node_id, the opposite row is the in row
-            # of the neighbor. For a neighbor in the in row of node_id, it is the
-            # out row of the neighbor. A neighbor counts node_id in its
-            # contracted edge count only when its opposite row named node_id.
-            # ARCHITECTURE.md defines reduced nodes and boundary nodes. On a
-            # reduced graph, the rows of a reduced node can name a boundary node
-            # whose rows do not name the reduced node. Such a boundary node does
-            # not count the reduced node.
+            # rows of node_id stay, because they become its upward edges.
             minimum_depth_of_neighbor = (
                 hierarchy_depth_of_each_node[node_id] + 1
             )
-            for rows, opposite_rows in (
-                (contracting_graph, contracting_inverse_graph),
-                (contracting_inverse_graph, contracting_graph),
+            for rows, opposite_rows, opposite_hops in (
+                (contracting_graph, contracting_inverse_graph, self._in_hops),
+                (contracting_inverse_graph, contracting_graph, self._out_hops),
             ):
                 for neighbor_id in rows[node_id]:
                     if (
                         opposite_rows[neighbor_id].pop(node_id, None)
                         is not None
                     ):
-                        contracted_edge_count_of_each_node[neighbor_id] += 1
-                        hierarchy_depth_of_each_node[neighbor_id] = max(
-                            hierarchy_depth_of_each_node[neighbor_id],
-                            minimum_depth_of_neighbor,
-                        )
-                    # A neighbor that is not contracted needs a new importance.
+                        opposite_hops[neighbor_id].pop(node_id, None)
+                        if (
+                            minimum_depth_of_neighbor
+                            > hierarchy_depth_of_each_node[neighbor_id]
+                        ):
+                            hierarchy_depth_of_each_node[neighbor_id] = (
+                                minimum_depth_of_neighbor
+                            )
                     if not contracted[neighbor_id]:
                         up_to_date[neighbor_id] = False
 
@@ -711,34 +769,39 @@ class CHGraphAlgorithms:
             destination_id, self.nodes_count, "Destination"
         )
 
-        overlap = set(origin_dict.keys()) & set(destination_dict.keys())
+        forward_distances = {
+            node: dist for node, dist in origin_dict.items() if isfinite(dist)
+        }
+        backward_distances = {
+            node: dist
+            for node, dist in destination_dict.items()
+            if isfinite(dist)
+        }
+
         best_dist = float("inf")
         meeting_node = -1
-        if overlap:
-            for node in overlap:
-                dist = origin_dict[node] + destination_dict[node]
+        for node, dist_f in forward_distances.items():
+            dist_b = backward_distances.get(node)
+            if dist_b is not None:
+                dist = dist_f + dist_b
                 if dist < best_dist:
                     best_dist = dist
                     meeting_node = node
 
-        # Forward search state
-        forward_distances = {node: dist for node, dist in origin_dict.items()}
-        forward_parent = {node: -1 for node in origin_dict}
+        forward_parent = {node: -1 for node in forward_distances}
         forward_open_leaves = [
-            (dist, node) for node, dist in origin_dict.items()
+            (dist, node) for node, dist in forward_distances.items()
         ]
         heapify(forward_open_leaves)
 
-        # Backward search state
-        backward_distances = {
-            node: dist for node, dist in destination_dict.items()
-        }
-        backward_parent = {node: -1 for node in destination_dict}
+        backward_parent = {node: -1 for node in backward_distances}
         backward_open_leaves = [
-            (dist, node) for node, dist in destination_dict.items()
+            (dist, node) for node, dist in backward_distances.items()
         ]
         heapify(backward_open_leaves)
 
+        forward_graph = self.forward_graph
+        backward_graph = self.backward_graph
         inf = float("inf")
         while forward_open_leaves or backward_open_leaves:
             forward_min = (
@@ -756,21 +819,28 @@ class CHGraphAlgorithms:
                 current_distance, current_id = heappop(forward_open_leaves)
                 if current_distance > forward_distances[current_id]:
                     continue
-                for neighbor_id, weight in self.forward_graph[
-                    current_id
-                ].items():
+                # Stall-on-Demand: skip relaxing upward edges if a higher-rank
+                # neighbor already reaches current_id via a downward edge.
+                stalled = False
+                for nb_id, w in backward_graph[current_id].items():
+                    nb_d = forward_distances.get(nb_id)
+                    if (
+                        nb_d is not None
+                        and nb_d + w <= current_distance
+                        and nb_d < current_distance
+                    ):
+                        stalled = True
+                        break
+                if stalled:
+                    continue
+                for neighbor_id, weight in forward_graph[current_id].items():
                     new_dist = current_distance + weight
                     if new_dist < forward_distances.get(neighbor_id, inf):
                         forward_distances[neighbor_id] = new_dist
                         forward_parent[neighbor_id] = current_id
-                        if (
-                            neighbor_id in backward_distances
-                            and new_dist + backward_distances[neighbor_id]
-                            < best_dist
-                        ):
-                            best_dist = (
-                                new_dist + backward_distances[neighbor_id]
-                            )
+                        b_dist = backward_distances.get(neighbor_id)
+                        if b_dist is not None and new_dist + b_dist < best_dist:
+                            best_dist = new_dist + b_dist
                             meeting_node = neighbor_id
                         if new_dist < best_dist:
                             heappush(
@@ -780,21 +850,26 @@ class CHGraphAlgorithms:
                 current_distance, current_id = heappop(backward_open_leaves)
                 if current_distance > backward_distances[current_id]:
                     continue
-                for neighbor_id, weight in self.backward_graph[
-                    current_id
-                ].items():
+                stalled = False
+                for nb_id, w in forward_graph[current_id].items():
+                    nb_d = backward_distances.get(nb_id)
+                    if (
+                        nb_d is not None
+                        and nb_d + w <= current_distance
+                        and nb_d < current_distance
+                    ):
+                        stalled = True
+                        break
+                if stalled:
+                    continue
+                for neighbor_id, weight in backward_graph[current_id].items():
                     new_dist = current_distance + weight
                     if new_dist < backward_distances.get(neighbor_id, inf):
                         backward_distances[neighbor_id] = new_dist
                         backward_parent[neighbor_id] = current_id
-                        if (
-                            neighbor_id in forward_distances
-                            and new_dist + forward_distances[neighbor_id]
-                            < best_dist
-                        ):
-                            best_dist = (
-                                new_dist + forward_distances[neighbor_id]
-                            )
+                        f_dist = forward_distances.get(neighbor_id)
+                        if f_dist is not None and new_dist + f_dist < best_dist:
+                            best_dist = new_dist + f_dist
                             meeting_node = neighbor_id
                         if new_dist < best_dist:
                             heappush(
@@ -820,8 +895,8 @@ class CHGraphAlgorithms:
 
     def _reconstruct_ch_path(
         self,
-        origin_id: int,
-        destination_id: int,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
         meeting_node: int,
         forward_parent: dict[int, int],
         backward_parent: dict[int, int],
@@ -874,9 +949,11 @@ class CHGraphAlgorithms:
         # Unpack shortcuts
         path = []
         for i in range(len(contracted_path) - 1):
-            origin_id = contracted_path[i]
-            destination_id = contracted_path[i + 1]
-            path.extend(self._unpack_shortcut(origin_id, destination_id))
+            path.extend(
+                self._unpack_shortcut(
+                    contracted_path[i], contracted_path[i + 1]
+                )
+            )
         path.append(contracted_path[-1])
         return path
 
@@ -886,7 +963,7 @@ class CHGraphAlgorithms:
         """
         Function:
 
-        - Recursively unpack a shortcut edge into its original constituent nodes
+        - Iteratively unpack a shortcut edge into its original constituent nodes
         - If no shortcut exists between origin_id and destination_id, returns [origin_id] as a base case
 
         Required Arguments:
@@ -902,13 +979,18 @@ class CHGraphAlgorithms:
 
         - A list of node ids representing the unpacked path from origin_id (exclusive of destination_id)
         """
-        if (origin_id, destination_id) in self.shortcuts:
-            via_node_id = self.shortcuts[(origin_id, destination_id)]
-            return self._unpack_shortcut(
-                origin_id, via_node_id
-            ) + self._unpack_shortcut(via_node_id, destination_id)
-        else:
-            return [origin_id]
+        shortcuts = self.shortcuts
+        out: list[int] = []
+        stack = [(origin_id, destination_id)]
+        while stack:
+            a, b = stack.pop()
+            via = shortcuts.get((a, b))
+            if via is not None:
+                stack.append((via, b))
+                stack.append((a, via))
+            else:
+                out.append(a)
+        return out
 
 
 class CHGraph(
@@ -1070,23 +1152,35 @@ class CHGraph(
                         destination_id, original_node_count, "Destination node"
                     )
                     _check_hierarchy_weight(origin_id, destination_id, weight)
-            self.nodes_count = len(self.original_graph)
+            self.nodes_count = original_node_count
             self.ranks = [-1] * self.nodes_count
             self.forward_graph = [{} for _ in range(self.nodes_count)]
             self.backward_graph = [{} for _ in range(self.nodes_count)]
             self.shortcuts = {}  # (origin_id, destination_id): via_node_id
 
-            # Working copy of the graph for contraction
-            self.contracting_graph = [d.copy() for d in self.original_graph]
+            # Working copy of the graph for contraction (skip self-loops and inf weights)
+            self.contracting_graph = [
+                {
+                    dst: w
+                    for dst, w in row.items()
+                    if dst != origin_id and isfinite(w)
+                }
+                for origin_id, row in enumerate(self.original_graph)
+            ]
             if inverse_graph is not None:
                 self.contracting_inverse_graph = [
-                    d.copy() for d in inverse_graph
+                    {
+                        src: w
+                        for src, w in row.items()
+                        if src != dst_id and isfinite(w)
+                    }
+                    for dst_id, row in enumerate(inverse_graph)
                 ]
             else:
                 self.contracting_inverse_graph = [
                     {} for _ in range(self.nodes_count)
                 ]
-                for origin_id, edges in enumerate(self.original_graph):
+                for origin_id, edges in enumerate(self.contracting_graph):
                     for destination_id, weight in edges.items():
                         self.contracting_inverse_graph[destination_id][
                             origin_id

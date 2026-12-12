@@ -64,12 +64,38 @@ struct TNRSettings {
 
 class Graph : public GraphReducer {
 private:
+    enum class HierarchyCoreMode : uint8_t { Full, Level1, Level2 };
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
+    HierarchyCoreMode ch_core_mode_ = HierarchyCoreMode::Full;
+    HierarchyCoreMode tnr_core_mode_ = HierarchyCoreMode::Full;
     std::optional<CHSettings> ch_settings_;
     std::optional<TNRSettings> tnr_settings_;
+    std::pair<const Graph*, HierarchyCoreMode> select_compact_core_owner();
     std::shared_ptr<CHGraph> build_ch_hierarchy();
     std::shared_ptr<TNRGraph> build_tnr_hierarchy();
+    static std::optional<GraphResult> search_same_chain_intra(
+        const Graph& level,
+        const std::vector<std::pair<int, double>>& orig_entries,
+        const std::vector<std::pair<int, double>>& dest_entries,
+        bool length_only
+    );
+    template <typename Hierarchy>
+    GraphResult run_single_level_compact_hierarchy(
+        const Graph& level,
+        const std::vector<std::pair<int, double>>& input_orig,
+        const std::vector<std::pair<int, double>>& input_dest,
+        bool length_only,
+        const Hierarchy& hierarchy
+    );
+    template <typename Hierarchy>
+    GraphResult run_compact_core_hierarchy(
+        const NodeIdVariant& origin_id,
+        const NodeIdVariant& destination_id,
+        bool length_only,
+        const Hierarchy& hierarchy,
+        bool on_second_level
+    );
     // The largest and the median finite weight of the graph that is not reduced, empty until
     // a bucket search computes them
     std::optional<std::pair<double, double>> finite_weights_cache_;
