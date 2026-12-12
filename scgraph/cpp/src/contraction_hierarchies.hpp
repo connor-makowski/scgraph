@@ -325,7 +325,12 @@ protected:
     mutable std::vector<uint16_t> query_bwd_stamp_;
     mutable std::vector<QueryPred> query_fwd_pred_;
     mutable std::vector<QueryPred> query_bwd_pred_;
+    struct UnpackTask {
+        int arc_id;
+        uint8_t is_fwd;
+    };
     mutable std::vector<int> query_up_arcs_;
+    mutable std::vector<UnpackTask> query_unpack_stack_;
     mutable uint16_t query_stamp_ = 0;
     mutable CHMinIDQueue query_fwd_queue_;
     mutable CHMinIDQueue query_bwd_queue_;
@@ -345,6 +350,8 @@ protected:
     void ensure_original_graph_built() const;
 
     static int find_sorted_arc(const std::vector<int>& offsets, const std::vector<int>& targets, int u, int v);
+    void unpack_arc_nodes(int arc_id, bool is_fwd, std::vector<int>& out) const;
+    bool unpack_arc_edges(int arc_id, bool is_fwd, std::vector<int32_t>& out_edges) const;
     void unpack_fwd_arc(int arc_id, std::vector<int>& out) const;
     void unpack_bwd_arc(int arc_id, std::vector<int>& out) const;
     bool unpack_fwd_arc_edges(int arc_id, std::vector<int32_t>& out_edges) const;
