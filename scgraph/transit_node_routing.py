@@ -77,9 +77,13 @@ from scgraph.contraction_hierarchies import (
     CHGraph,
     _MAX_RATIO_OF_EQUAL_LENGTHS,
 )
-from scgraph.graph_utils import check_hierarchy_options
+from scgraph.graph_utils import (
+    check_hierarchy_options,
+    check_node_id,
+    check_node_input,
+    normalize_node_input,
+)
 from scgraph.errors import PathNotFoundError
-from scgraph.graph_utils import check_node_input, normalize_node_input
 
 
 class TNRGraphIO:
@@ -761,13 +765,14 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
         - `graph`: Original graph adjacency list
         - `num_transit_nodes`: Number of top-ranked nodes to use as transit nodes (0 or more)
         - `settled_limit`: Maximum settled nodes per witness search (0 or more)
-        - `heuristic_fn`: A function that takes (graph, node_id) and returns a heuristic value for node ordering. Default: None (uses `default_heuristic`)
+        - `heuristic_fn`: A function that takes (graph, node_id) and returns a heuristic value for node ordering. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`. Default: None (uses `default_heuristic`)
+        - `inverse_graph`: Pre-built transpose of `graph`, mapping each node to its incoming edges. Must be the transpose of `graph`; another graph can give wrong lengths. When None, it is built from `graph`
         - `kwargs`: Used when loading from saved state
 
         Raises:
 
         - `TypeError`: An option has a wrong type
-        - `ValueError`: `num_transit_nodes` or `settled_limit` is below 0, a weight is negative or NaN, or a saved-state array length does not match `nodes_count`
+        - `ValueError`: `num_transit_nodes` or `settled_limit` is below 0, a weight is negative or NaN, a saved-state array length does not match `nodes_count`, or a transit node id is not in the graph
         """
         if "transit_nodes" in kwargs:
             # Loading from saved state
@@ -807,6 +812,8 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
                     "forward_access_nodes and backward_access_nodes must each"
                     " have nodes_count entries."
                 )
+            for node_id in self.transit_nodes:
+                check_node_id(node_id, self.nodes_count, "Transit node")
             self.transit_nodes_bool = [
                 node_id in self.transit_nodes
                 for node_id in range(self.nodes_count)

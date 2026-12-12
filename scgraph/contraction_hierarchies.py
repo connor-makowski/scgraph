@@ -294,7 +294,17 @@ class CHGraphPreprocessing:
         Returns:
 
         - The importance of the node as a float.
+
+        Raises:
+
+        - `RuntimeError`: Called outside the build of the hierarchy.
+        - `ValueError`: `node_id` is not in the graph.
         """
+        if not getattr(self, "_is_building", False):
+            raise RuntimeError(
+                "default_heuristic can only be called while building the hierarchy."
+            )
+        check_node_id(node_id, self.nodes_count, "Node")
         contracting_graph = self.contracting_graph
         contracting_inverse_graph = self.contracting_inverse_graph
 
@@ -558,7 +568,7 @@ class CHGraphPreprocessing:
 
         - `heuristic_fn`
             - Type: callable | None
-            - What: A function that takes (graph, node_id) and returns a heuristic value for node ordering
+            - What: A function that takes (graph, node_id) and returns a heuristic value for node ordering. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
             - Default: None (uses `default_heuristic`)
 
         Returns:
@@ -1031,8 +1041,12 @@ class CHGraph(
             - Note: Required if not loading from a saved state
         - `heuristic_fn`
             - Type: callable | None
-            - What: A function that takes (graph, node_id) and returns a heuristic value for node ordering
+            - What: A function that takes (graph, node_id) and returns a heuristic value for node ordering. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
             - Default: None (uses `default_heuristic`)
+        - `inverse_graph`
+            - Type: list[dict[int, int | float]] | None
+            - What: Pre-built transpose of `graph`, mapping each node to its incoming edges. Must be the transpose of `graph`; another graph can give wrong lengths. When None, it is built from `graph`
+            - Default: None
         - `ranks`
             - Type: list[int] | None
             - What: Pre-calculated contraction ranks for each node
@@ -1074,6 +1088,7 @@ class CHGraph(
         # Set original_graph from either 'graph' or 'original_graph'
         self.original_graph = graph if graph is not None else original_graph
         self.settled_limit = settled_limit
+        self._is_building = False
 
         if all(
             x is not None
@@ -1191,7 +1206,11 @@ class CHGraph(
 
             self.contracted = [False] * self.nodes_count
 
-            self._preprocess(heuristic_fn=heuristic_fn)
+            self._is_building = True
+            try:
+                self._preprocess(heuristic_fn=heuristic_fn)
+            finally:
+                self._is_building = False
 
     @property
     def graph(self) -> list[dict[int, int | float]]:

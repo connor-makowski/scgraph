@@ -355,6 +355,8 @@ protected:
                                          std::vector<int32_t>& out_edges,
                                          std::vector<int>& out_nodes) const;
 
+    bool is_building_ = false;
+
     template <bool TrackPath>
     std::pair<double, int> finish_bidirectional_search(uint16_t st, double best_dist, int meeting_int,
                                                        double min_orig_d, double min_dest_d) const;
@@ -367,7 +369,17 @@ protected:
                                                     const std::vector<std::pair<int, double>>& dest_entries) const;
 
 public:
+    // Tag for two-step construction: bindings initialize `self`, mark the Python
+    // wrapper ready, then call `build_hierarchy()` so `heuristic_fn` receives `self`.
+    struct DeferredBuild {};
+
     double default_heuristic(int node_id) const;
+
+    CHGraph(DeferredBuild,
+            const std::vector<std::unordered_map<int, double>>& graph,
+            int settled_limit = 500,
+            const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
+    void build_hierarchy(std::function<double(CHGraph*, int)> heuristic_fn = nullptr);
 
     // Constructor from unordered_map adjacency lists (public Python / C++ API)
     CHGraph(const std::vector<std::unordered_map<int, double>>& graph,

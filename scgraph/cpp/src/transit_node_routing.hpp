@@ -222,6 +222,13 @@ private:
                                std::vector<int>& out_nodes) const;
 
 public:
+    TNRGraph(DeferredBuild,
+             const std::vector<std::unordered_map<int, double>>& graph,
+             int settled_limit = 500,
+             int num_transit_nodes = 100,
+             const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
+    void build_tnr_hierarchy(int num_transit_nodes, std::function<double(CHGraph*, int)> heuristic_fn = nullptr);
+
     // Constructor for preprocessing from unordered_map adjacency lists
     TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
              int settled_limit = 500,

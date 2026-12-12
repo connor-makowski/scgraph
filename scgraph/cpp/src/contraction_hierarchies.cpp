@@ -109,9 +109,9 @@ inline Item heap4_pop(std::vector<Item>& h) {
 
 }  // namespace
 
-CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
+CHGraph::CHGraph(DeferredBuild,
+                 const std::vector<std::unordered_map<int, double>>& graph,
                  int settled_limit,
-                 std::function<double(CHGraph*, int)> heuristic_fn,
                  const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
     : nodes_count(static_cast<int>(graph.size())),
       settled_limit(settled_limit),
@@ -157,8 +157,18 @@ CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
             }
         }
     }
+}
 
+void CHGraph::build_hierarchy(std::function<double(CHGraph*, int)> heuristic_fn) {
     preprocess(std::move(heuristic_fn));
+}
+
+CHGraph::CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
+                 int settled_limit,
+                 std::function<double(CHGraph*, int)> heuristic_fn,
+                 const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
+    : CHGraph(DeferredBuild{}, graph, settled_limit, inverse_graph) {
+    build_hierarchy(std::move(heuristic_fn));
 }
 
 CHGraph::CHGraph(const CsrGraph& graph,
@@ -324,6 +334,9 @@ void CHGraph::build_soa_from_csr(const CsrGraph& fwd_csr,
 void CHGraph::ensure_external_views_built() const {
     if (external_views_built_) {
         return;
+    }
+    if (nodes_count > 0 && node_to_int_.size() != static_cast<size_t>(nodes_count)) {
+        throw std::runtime_error("The hierarchy is not built yet.");
     }
     std::vector<int32_t> f_off;
     std::vector<int32_t> f_dst;
@@ -586,6 +599,10 @@ int CHGraph::evaluate_shortcuts(int node_id) const {
 }
 
 double CHGraph::default_heuristic(int node_id) const {
+    if (!is_building_ || nodes_count == 0 || active_out_.size() != static_cast<size_t>(nodes_count)) {
+        throw std::runtime_error("default_heuristic can only be called while building the hierarchy.");
+    }
+    check_node_id(node_id, nodes_count, "Node");
     const int shortcuts_needed = evaluate_shortcuts(node_id);
     const int in_edges = static_cast<int>(active_in_[node_id].size());
     const int out_edges = static_cast<int>(active_out_[node_id].size());
@@ -608,6 +625,11 @@ double CHGraph::default_heuristic(int node_id) const {
 }
 
 void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
+    struct BuildingGuard {
+        bool& flag;
+        explicit BuildingGuard(bool& f) : flag(f) { flag = true; }
+        ~BuildingGuard() { flag = false; }
+    } building_guard(is_building_);
     ranks.assign(nodes_count, -1);
     contracted.assign(nodes_count, 0);
     level_.assign(nodes_count, 0);
@@ -894,6 +916,8 @@ void CHGraph::finalize_hierarchy(std::vector<std::vector<UpwardBuildEdge>>& upwa
             bwd_oeid.push_back(tmp_arcs[k].oeid);
         }
     }
+    check_edge_count(fwd_targets_.size());
+    check_edge_count(bwd_targets_.size());
     fwd_offsets_[n] = static_cast<int>(fwd_targets_.size());
     bwd_offsets_[n] = static_cast<int>(bwd_targets_.size());
 
@@ -1470,6 +1494,9 @@ void CHGraph::reconstruct_ch_edges_from_state(int meeting_int,
 }
 
 GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
+    if (nodes_count > 0 && node_to_int_.size() != static_cast<size_t>(nodes_count)) {
+        throw std::runtime_error("The hierarchy is not built yet.");
+    }
     if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id)) {
         const int s = std::get<int>(origin_id);
         const int t = std::get<int>(destination_id);
@@ -1499,6 +1526,9 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
 GraphResult CHGraph::search_entries(const std::vector<std::pair<int, double>>& origin_entries,
                                     const std::vector<std::pair<int, double>>& dest_entries,
                                     bool length_only) const {
+    if (nodes_count > 0 && node_to_int_.size() != static_cast<size_t>(nodes_count)) {
+        throw std::runtime_error("The hierarchy is not built yet.");
+    }
     const auto [best_dist, meeting_int] = length_only
         ? run_bidirectional_search<false>(origin_entries, dest_entries)
         : run_bidirectional_search<true>(origin_entries, dest_entries);
@@ -1519,6 +1549,9 @@ double CHGraph::search_entries_edges(const std::vector<std::pair<int, double>>& 
                                      int& out_last,
                                      std::vector<int32_t>& out_edges,
                                      std::vector<int>& out_nodes) const {
+    if (nodes_count > 0 && node_to_int_.size() != static_cast<size_t>(nodes_count)) {
+        throw std::runtime_error("The hierarchy is not built yet.");
+    }
     const auto [best_dist, meeting_int] = length_only
         ? run_bidirectional_search<false>(origin_entries, dest_entries)
         : run_bidirectional_search<true>(origin_entries, dest_entries);
