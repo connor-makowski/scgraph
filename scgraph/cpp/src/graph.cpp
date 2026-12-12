@@ -1630,13 +1630,6 @@ void Graph::remove_tnr_hierarchy() {
     tnr_hierarchy_level_ = 0;
 }
 
-void Graph::set_tnr_graph(std::shared_ptr<TNRGraph> tnr_graph) {
-    auto old_settings = std::move(tnr_settings_);
-    tnr_settings_.reset();
-    tnr_graph_ = tnr_graph;
-    tnr_hierarchy_level_ = 0;
-}
-
 GraphResult Graph::tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
     input_check(origin_id, destination_id);
     ensure_reduction();

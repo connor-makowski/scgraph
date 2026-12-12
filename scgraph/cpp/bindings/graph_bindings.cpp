@@ -1131,10 +1131,6 @@ NB_MODULE(cpp, m) {
              "The built TNRGraph, or None when not built")
         .def_prop_ro("_has_tnr_settings", &Graph::has_tnr_settings,
              "Whether create_tnr_hierarchy() configured TNR settings on this graph")
-        .def("set_tnr_graph", &Graph::set_tnr_graph, nb::arg("tnr_graph"),
-             "Set the TNRGraph object for the graph. On a reduction that searches its routes to the boundary "
-             "(routes_to_the_boundary of create_reduction()), the first tnr query then builds a second reduction "
-             "with stored routes, which the graph keeps until reset_cache()")
         .def("tnr", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(run_with_heuristic_error_check([&] {
                 return self.tnr(origin_id, destination_id, length_only);
