@@ -302,7 +302,7 @@ def _auto_max_node_count_of_chain(level_id: int, level_count: int) -> int:
     # 3 levels use 64 at level 1 and 128 above.
     #    - This balances the network density across levels
     #    - It is a tradeoff to balance search efficiency for exit and entry.
-    # 4 or more levels (or auto) use 64 
+    # 4 or more levels (or auto) use 64
     #    - It helps prevent dense cliques across levels.
     #    - It helps balance the network density on higher levels.
 
