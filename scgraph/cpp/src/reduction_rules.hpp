@@ -309,3 +309,17 @@ inline const ReductionRule& find_reduction_rule(const std::string& reduction_rul
 inline bool should_add_second_level(int kept_node_count, int32_t max_node_count_of_chain) {
     return kept_node_count > max_node_count_of_chain;
 }
+
+// An automatic level stops when a pass hides fewer than 30 % of nodes because the extra boundary
+// scans outweigh the smaller core.
+inline constexpr int MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30;
+// An automatic level stops at 3 chain limits of kept nodes or fewer because fewer nodes collapse
+// into one or two dense chains.
+inline constexpr int MIN_CHAINS_FOR_AUTO_LEVEL = 3;
+// Cap automatic levels at 16 to bound recursion depth on pathological graphs.
+inline constexpr int MAX_AUTO_LEVEL_COUNT = 16;
+
+inline bool should_add_auto_level(int kept_node_count, int32_t max_node_count_of_chain) {
+    return static_cast<int64_t>(kept_node_count) >
+           static_cast<int64_t>(MIN_CHAINS_FOR_AUTO_LEVEL) * max_node_count_of_chain;
+}

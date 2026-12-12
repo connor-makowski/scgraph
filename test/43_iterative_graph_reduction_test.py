@@ -330,9 +330,8 @@ def _reduce_a_geograph(node_count, **settings):
 # reduction, and reduction_level_statistics shows it. The docstring of
 # Graph.create_reduction gives the rule of "auto". Each graph is a line. With
 # chains of 1 node, each level keeps one node in two. The largest chain has 1
-# node, so a level with "auto" searches its routes from 140 kept nodes up. The
-# id of a case gives its arithmetic. The case of a geograph shows that the
-# geograph tells the kernel that the reduction has two levels.
+# node, so level 1 with "auto" searches its routes from 140 kept nodes up,
+# while higher levels (level 2 and above) store their routes under "auto".
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
     "build_reduction_statistics, node_count, settings, kept_node_counts_and_forms",
@@ -353,10 +352,24 @@ def _reduce_a_geograph(node_count, **settings):
         ),
         pytest.param(
             _reduce_a_graph,
+            100,
+            {"level_count": 2},
+            [(50, "stored"), (25, "stored")],
+            id="small 2-level: stored, then stored",
+        ),
+        pytest.param(
+            _reduce_a_graph,
             1200,
             {"level_count": 2},
-            [(600, "stored"), (300, "searched")],
-            id="first of two levels: stored; 300 kept >= 140 x 1: searched",
+            [(600, "searched"), (300, "stored")],
+            id="600 kept >= 140 x 1: searched at level 1; higher level stored",
+        ),
+        pytest.param(
+            _reduce_a_graph,
+            1200,
+            {"level_count": 3},
+            [(600, "searched"), (300, "stored"), (150, "stored")],
+            id="3-level auto: searched at level 1; higher levels stored",
         ),
         pytest.param(
             _reduce_a_graph,
@@ -370,17 +383,17 @@ def _reduce_a_geograph(node_count, **settings):
             1200,
             {
                 "level_count": 2,
-                "routes_to_the_boundary": ["searched", "stored"],
+                "routes_to_the_boundary": ["stored", "searched"],
             },
-            [(600, "searched"), (300, "stored")],
-            id="searched, then stored",
+            [(600, "stored"), (300, "searched")],
+            id="explicit stored, then searched",
         ),
         pytest.param(
             _reduce_a_geograph,
             1200,
             {"level_count": 2},
-            [(600, "stored"), (300, "searched")],
-            id="geograph, first of two levels: stored; 300 kept >= 140 x 1: searched",
+            [(600, "searched"), (300, "stored")],
+            id="geograph 2-level auto: searched at level 1; higher level stored",
         ),
     ],
 )
@@ -424,3 +437,43 @@ def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
         without_beaten_edges.dijkstra(0, 15)["length"]
         == with_beaten_edges.dijkstra(0, 15)["length"]
     )
+
+
+def _square_grid(side):
+    # A grid of side x side nodes, with an edge of weight 1 between two
+    # neighbors in both directions. A neighbor is in the same row or in the
+    # same column.
+    return [
+        {
+            v: 1
+            for v in (u - side, u - 1, u + 1, u + side)
+            if 0 <= v < side * side
+            and (v // side == u // side or v % side == u % side)
+        }
+        for u in range(side * side)
+    ]
+
+
+# With level_count="auto", create_reduction() adds no level that reduces fewer
+# than 30 % of the nodes of the level below. With chains of 2 nodes, the levels
+# of this grid of 5 x 5 nodes keep 14 nodes, then 8. A third level would keep 6
+# of these 8 nodes: it would reduce 25 % of them.
+def test_automatic_levels_stop_before_a_level_that_reduces_few_nodes(
+    graph_class,
+):
+    g = graph_class(_square_grid(5))
+    g.create_reduction(level_count="auto", max_node_count_of_chain=2)
+
+    assert len(g.reduction_level_statistics) == 2
+
+
+# The hierarchy of a reduced graph holds the kept nodes of the deepest level
+# that keeps 32 nodes or more. With chains of 4 nodes, the levels of this grid
+# of 10 x 10 nodes keep 67 nodes, then 32, then 18 and fewer.
+def test_a_hierarchy_holds_the_kept_nodes_of_the_deepest_level_of_32_nodes(
+    graph_class,
+):
+    g = graph_class(_square_grid(10))
+    g.create_reduction(level_count="auto", max_node_count_of_chain=4)
+
+    assert g.create_contraction_hierarchy().nodes_count == 32

@@ -365,12 +365,11 @@ ROUTES_TO_THE_BOUNDARY_OF_EACH_BUILD = {
 # route.
 NEGATIVE_WEIGHT_GRAPH = [{1: -1, 2: -3}, {2: -3}, {}, {}]
 
-# The graphs with a negative weight that the general test checks, for each build
-# and each search that accepts a negative weight. create_reduction() accepts a
-# negative weight with the C++ extension only (see its docstring).
+# The graphs with a negative weight that the general test checks, for each
+# search that accepts a negative weight.
 GRAPHS_WITH_A_NEGATIVE_WEIGHT = {
-    ("cpp", "bellman_ford"): [NEGATIVE_WEIGHT_GRAPH],
-    ("cpp", "dijkstra_negative"): [NEGATIVE_WEIGHT_GRAPH],
+    "bellman_ford": [NEGATIVE_WEIGHT_GRAPH],
+    "dijkstra_negative": [NEGATIVE_WEIGHT_GRAPH],
 }
 
 # In this graph, five nodes are joined to each other, both ways. `star_triangle`
@@ -468,6 +467,18 @@ SETTINGS_CASES = [
         ("cpp",),
         GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
         {**_TWO_LEVELS, "routes_to_the_boundary": ["searched", "stored"]},
+    ),
+    (
+        "three levels",
+        ("python", "cpp"),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
+        {"level_count": 3, "max_node_count_of_chain": 2},
+    ),
+    (
+        "automatic levels",
+        ("python", "cpp"),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
+        {"level_count": "auto", "max_node_count_of_chain": 2},
     ),
 ]
 
@@ -644,7 +655,7 @@ def _list_reduced_graphs(
     # Dijkstra's algorithm does not accept a negative weight, so the shortest
     # lengths of these graphs come from bellman_ford
     for graph, reduction_rule in itertools.product(
-        GRAPHS_WITH_A_NEGATIVE_WEIGHT.get((build, algorithm), []),
+        GRAPHS_WITH_A_NEGATIVE_WEIGHT.get(algorithm, []),
         _REDUCTION_RULES,
     ):
         g = graph_class(deepcopy(graph))
@@ -736,6 +747,35 @@ def test_reduced_graph_matches_unreduced_graph(
                     assert weight + offsets == pytest.approx(
                         expected["length"]
                     ), case
+
+
+# In this graph of 34 nodes, an edge joins each node to every other node, both
+# ways. Its second level keeps 32 nodes, so the hierarchies are built on the
+# second level. The general test does not hold this graph, because `bmssp` in
+# pure Python takes too long on a graph with so many edges.
+COMPLETE_GRAPH_OF_34_NODES = [
+    {v: 1 + (u + v) % 3 for v in range(34) if v != u} for u in range(34)
+]
+
+
+@pytest.mark.parametrize("algorithm", ["contraction_hierarchy", "tnr"])
+def test_a_hierarchy_on_the_second_level_finds_the_shortest_paths(
+    graph_class, algorithm
+):
+    graph = COMPLETE_GRAPH_OF_34_NODES
+    reference = graph_class(deepcopy(graph))
+    g = graph_class(deepcopy(graph))
+    g.create_reduction(**_TWO_LEVELS)
+    for o in range(34):
+        for d in range(34):
+            result = getattr(g, algorithm)(o, d)
+            path = result["path"]
+            assert (path[0], path[-1]) == (o, d)
+            assert (
+                sum(graph[u][v] for u, v in zip(path, path[1:]))
+                == result["length"]
+                == reference.dijkstra(o, d)["length"]
+            )
 
 
 # With the C++ extension and routes_to_the_boundary="searched",
@@ -860,7 +900,8 @@ def test_tnr_length_only_on_a_reduced_graph_gives_the_shortest_length(
 # reduced origins included: distance matrices reuse these trees. A query inside
 # one chain needs no tree. In both builds, the cached tree is the tree of the
 # reduced graph: the distances of the original graph on the nodes kept, and inf
-# on the reduced nodes.
+# on the reduced nodes. After set_cache() takes these trees back, the queries
+# give the same paths.
 @pytest.mark.parametrize("iterations", _ITERATIONS)
 @_fail_instead_of_looping(seconds=20)
 def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
@@ -871,10 +912,11 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
         g = graph_class(deepcopy(graph))
         g.create_reduction(iterations)
         searched_origins = set()
+        results = {}
         for o in range(len(graph)):
             for d in range(len(graph)):
                 try:
-                    g.cached_shortest_path(o, d)
+                    results[o, d] = g.cached_shortest_path(o, d)
                 except PathNotFoundError:
                     continue  # not connected in the original graph
                 if not g.is_same_chain(o, d):
@@ -887,6 +929,9 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
                 for v, d in enumerate(full)
             ]
             assert cache[o]["distance_matrix"] == pytest.approx(expected), graph
+        g.set_cache(cache)
+        after = {pair: g.cached_shortest_path(*pair) for pair in results}
+        assert after == results, graph
 
 
 # The cached tree of a reduced origin holds the distance 0 for this origin, in

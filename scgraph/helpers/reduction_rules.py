@@ -265,3 +265,20 @@ def should_add_second_level(
         True when `kept_node_count` is greater than `max_node_count_of_chain`.
     """
     return kept_node_count > max_node_count_of_chain
+
+
+# An automatic level stops when a pass hides fewer than 30 % of nodes because
+# the extra boundary scans outweigh the smaller core.
+MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30
+# An automatic level stops at 3 chain limits of kept nodes or fewer because
+# fewer nodes collapse into one or two dense chains.
+MIN_CHAINS_FOR_AUTO_LEVEL = 3
+# Cap automatic levels at 16 to bound recursion depth on pathological graphs.
+MAX_AUTO_LEVEL_COUNT = 16
+
+
+def should_add_auto_level(
+    kept_node_count: int, max_node_count_of_chain: int
+) -> bool:
+    """Return True when `kept_node_count` is large enough for another automatic level."""
+    return kept_node_count > MIN_CHAINS_FOR_AUTO_LEVEL * max_node_count_of_chain

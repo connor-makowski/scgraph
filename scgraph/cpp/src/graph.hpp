@@ -9,6 +9,7 @@
 #include <memory>
 #include "graph_utils.hpp"
 #include "graph_reducer.hpp"
+#include "reduced_query.hpp"
 
 #include "contraction_hierarchies.hpp"
 #include "transit_node_routing.hpp"
@@ -43,7 +44,7 @@ struct HeuristicCallback {
 
 struct CHSettings {
     HeuristicCallback heuristic_fn;
-    int settled_limit = 50;
+    int settled_limit = 500;
 
     bool matches(const CHSettings& other) const {
         return settled_limit == other.settled_limit && heuristic_fn.matches(other.heuristic_fn);
@@ -52,7 +53,7 @@ struct CHSettings {
 
 struct TNRSettings {
     int num_transit_nodes = 100;
-    int settled_limit = 50;
+    int settled_limit = 500;
     HeuristicCallback heuristic_fn;
 
     bool matches(const TNRSettings& other) const {
@@ -64,33 +65,39 @@ struct TNRSettings {
 
 class Graph : public GraphReducer {
 private:
+    struct KeptTreeData {
+        std::vector<int> predecessors;
+        std::vector<int32_t> pred_edges;
+        std::vector<double> distances;
+    };
+
     std::shared_ptr<CHGraph> ch_graph_ = nullptr;
     std::shared_ptr<TNRGraph> tnr_graph_ = nullptr;
+    // 0 = full/unreduced graph, 1 = level 1 kept graph, 2 = level 2 kept graph, ...
+    int ch_hierarchy_level_ = 0;
+    int tnr_hierarchy_level_ = 0;
     std::optional<CHSettings> ch_settings_;
     std::optional<TNRSettings> tnr_settings_;
+    std::unordered_map<int, KeptTreeData> kept_cache_;
+    // Composed kept_id -> root original node_id mapping for higher levels (built lazily once).
+    mutable std::atomic<bool> kept_to_root_orig_ready_{false};
+    mutable std::vector<int32_t> kept_to_root_orig_;
+
+    std::tuple<const Graph*, int, const std::vector<int32_t>*> select_hierarchy_owner();
     std::shared_ptr<CHGraph> build_ch_hierarchy();
     std::shared_ptr<TNRGraph> build_tnr_hierarchy();
     // The largest and the median finite weight of the graph that is not reduced, empty until
     // a bucket search computes them
-    std::optional<std::pair<double, double>> finite_weights_cache_;
-    std::pair<double, double> get_largest_and_median_finite_weight(const CsrGraph& g);
+    mutable std::optional<std::pair<double, double>> finite_weights_cache_;
+    std::pair<double, double> get_largest_and_median_finite_weight(const CsrGraph& g) const;
 
-    // This method answers a query with the search `query_fn`. On a reduced graph, it gives the
-    // search the kept nodes around a reduced origin or destination, and it expands the path.
-    // query_fn(graph_of_the_level, searched_graph, origin, destination) runs one search.
-    // `graph_of_the_level` is the graph object whose rows the search reads. It is this graph, or
-    // the graph of its second level. `searched_graph` is the graph or the reduced graph of this
-    // object. `bidirectional` is true for a search from the two ends. `uses_caller_graph` is
-    // true for a search that reads data of the caller's graph object, as cached_shortest_path
-    // reads the trees of its cache. Such a search runs on this graph and never descends into
-    // second_level_graph_.
-    template <typename QueryFn>
-    GraphResult run_query_with_reducer(
+    // Unified outer reducer wrapper (implemented via reduced_query.hpp).
+    template <typename SearchFn>
+    GraphResult run_on_reduced_graph(
         const NodeIdVariant& origin_id,
         const NodeIdVariant& destination_id,
-        QueryFn&& query_fn,
-        bool bidirectional = false,
-        bool uses_caller_graph = false
+        const ReducedQueryOptions& options,
+        SearchFn&& search_fn
     );
     // The A* search of a_star and a_star_great_circle. It calls
     // estimate_to_destination(node) only when destination_node_count is at most
@@ -100,11 +107,17 @@ private:
         const NodeIdVariant& origin_id,
         const NodeIdVariant& destination_id,
         size_t destination_node_count,
-        EstimateFn&& estimate_to_destination
+        EstimateFn&& estimate_to_destination,
+        bool length_only = false
     );
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,
                                 const NodeIdVariant& origin_id) const;
+    static KeptTreeData kept_shortest_path_tree(
+        const CsrGraph& g,
+        const std::vector<std::pair<int, double>>& origin_entries,
+        double offset_to_subtract
+    );
 
 public:
     // A graph without nodes: load_csr gives it its edges
@@ -121,32 +134,46 @@ public:
     // Clear selected built caches in memory while keeping saved settings.
     // Clearing `reduction` also clears `hierarchy` and `shortest_path_trees`.
     void reset_cache_targets(bool reset_reduction, bool reset_hierarchy, bool reset_shortest_path_trees);
+    std::unordered_map<int, TreeData> materialize_cache() const;
+    void set_cache(std::unordered_map<int, TreeData> new_cache) {
+        kept_cache_.clear();
+        GraphUtils::set_cache(std::move(new_cache));
+    }
+    const std::vector<int32_t>& get_kept_to_root_orig(const int32_t* parent_to_orig) const;
 
     // Tree algorithms
     TreeData get_shortest_path_tree(const NodeIdVariant& origin_id);
     GraphResult get_tree_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, const TreeData& tree_data, bool length_only = false);
 
     // Shortest path algorithms
-    GraphResult dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
-    GraphResult bidirectional_dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
+    GraphResult dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
+    GraphResult bidirectional_dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                       bool length_only = false);
     GraphResult dijkstra_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                  std::optional<double> max_edge_weight = std::nullopt,
-                                 std::optional<double> bucket_width = std::nullopt);
+                                 std::optional<double> bucket_width = std::nullopt,
+                                 bool length_only = false);
     GraphResult bidirectional_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                       std::optional<double> max_edge_weight = std::nullopt,
-                                      std::optional<double> bucket_width = std::nullopt);
+                                      std::optional<double> bucket_width = std::nullopt,
+                                      bool length_only = false);
     GraphResult dijkstra_negative(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                  std::optional<int> cycle_check_iterations = std::nullopt);
+                                  std::optional<int> cycle_check_iterations = std::nullopt,
+                                  bool length_only = false);
     GraphResult a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                      std::function<double(int, int)> heuristic_fn = nullptr);
+                      std::function<double(int, int)> heuristic_fn = nullptr,
+                      bool length_only = false);
     // A* with the great-circle distance as its heuristic, for
     // GeoGraph.haversine. The compiler inlines the formula, so the search does
     // not call a std::function for each node. The template run_a_star is
     // defined in graph.cpp, which holds its thread-local buffers.
     GraphResult a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                    const double* latitudes, const double* longitudes, double radius);
-    GraphResult bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
-    GraphResult bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
+                                    const double* latitudes, const double* longitudes, double radius,
+                                    bool length_only = false);
+    GraphResult bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                             bool length_only = false);
+    GraphResult bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                      bool length_only = false);
 
     // Cached shortest path
     GraphResult cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
@@ -156,7 +183,7 @@ public:
 
     // Contraction Hierarchies
     std::shared_ptr<CHGraph> create_contraction_hierarchy(HeuristicCallback heuristic_fn = {},
-                                                          int settled_limit = 50,
+                                                          int settled_limit = 500,
                                                           bool lazy = false);
     void remove_contraction_hierarchy();
     std::shared_ptr<CHGraph> get_ch_graph() const { return ch_graph_; }
@@ -167,7 +194,7 @@ public:
     // Transit Node Routing
     std::shared_ptr<TNRGraph> create_tnr_hierarchy(int num_transit_nodes = 100,
                                                    HeuristicCallback heuristic_fn = {},
-                                                   int settled_limit = 50,
+                                                   int settled_limit = 500,
                                                    bool lazy = false);
     void remove_tnr_hierarchy();
     std::shared_ptr<TNRGraph> get_tnr_graph() const { return tnr_graph_; }

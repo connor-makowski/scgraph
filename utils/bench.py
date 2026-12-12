@@ -52,6 +52,8 @@ Subsets (--only) and the changes that need them:
     query      get_shortest_path per algorithm, CH and TNR included, and
                get_pareto_paths on us_freeway, in each state (graph.py, geograph.py
                queries, cpp/src/graph*, cpp/src/pareto_paths.hpp)
+    distance   get_shortest_path per algorithm with totals_only=True, in each
+               state (length_only in graph.py and cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
     misc       distance matrix, cached shortest path, a metric and a query by it,
                Visvalingam
@@ -70,15 +72,17 @@ The prepare and query sections compare the hierarchies with the other algorithms
 the same network, the same state and the same pairs of points. CH Prep and TNR Prep
 are the times of create_contraction_hierarchy and of create_tnr_hierarchy with their
 default settings, after the reduction of the row. The columns CH and TNR of the
-query section then search these hierarchies. marnet and us_freeway get these
-columns. On world_highways_and_marnet, CH Prep takes minutes, and TNR Prep needs
-more than 2 GiB. So the hierarchies of a large road network are measured on Western
-Europe, the part of this network inside WESTERN_EUROPE_BOX. The part keeps the nodes
+query section then search these hierarchies. oak_ridge_maritime, north_america_rail,
+marnet and us_freeway get these columns for every state. world_highways_and_marnet
+gets them for Star-Mesh, Automatic Levels (Full), with the C++ build. On
+world_highways_and_marnet with one level, CH Prep takes minutes, and TNR Prep needs
+more than 2 GiB. So the hierarchies of one level on a large road network are measured on
+Western Europe, the part of this network inside WESTERN_EUROPE_BOX. The part keeps the nodes
 of the box and the edges between them, then its largest connected part: about
 110,000 nodes. Its first state is Star-Mesh (Full), or Pass-Through (Full) in a
 version without the star-mesh rule. Its second state is Star-Mesh, 2 Levels (Full),
-without the hierarchy columns: a second build would take as long as the first, and
-a hierarchy searches the first level, so its times are those of the first state. The part is measured with the C++ build, when
+without the hierarchy columns, as in the versions before automatic levels. Its third
+state is Star-Mesh, Automatic Levels (Full), with the hierarchy columns. The part is measured with the C++ build, when
 world_highways_and_marnet is among the networks. It has no route between
 continents, and its times do not predict the times of the whole network.
 
@@ -129,6 +133,7 @@ compare runs of the same --only and --networks. Reduction states are explicit:
     Star-Triangle (Full)    the star-triangle reduction rule
     Star-Mesh (Full)        the star-mesh reduction rule
     Star-Mesh, 2 Levels (Full)  the star-mesh reduction rule, with level_count=2
+    Star-Mesh, Automatic Levels (Full)  the star-mesh reduction rule, with level_count="auto"
 
 "Full" means passes of the reduction rule until a pass hides no node (iterations=-1).
 A state of n passes would be named "Pass-Through (n Pass)". A geograph builds its
@@ -147,6 +152,7 @@ the version.
 import argparse
 import gc
 import glob
+import inspect
 import json
 import math
 import os
@@ -162,7 +168,7 @@ from importlib import metadata
 from pathlib import Path
 
 BENCHMARK_MD_PATH = Path(__file__).resolve().parent.parent / "benchmark.md"
-SECTIONS = "load prepare query grid misc snap synthetic".split()
+SECTIONS = "load prepare query distance grid misc snap synthetic".split()
 # The run with no --only skips the synthetic section, so that it stays at about
 # 40 seconds with C++
 DEFAULT_SECTIONS = [section for section in SECTIONS if section != "synthetic"]
@@ -232,8 +238,13 @@ HIERARCHIES = [
     ("contraction_hierarchy", "CH", "create_contraction_hierarchy"),
     ("tnr", "TNR", "create_tnr_hierarchy"),
 ]
-# The built-in networks whose rows have the hierarchy columns
-HIERARCHY_NETWORKS = ["marnet", "us_freeway"]
+# The built-in networks whose rows have the hierarchy columns for every state
+HIERARCHY_NETWORKS = [
+    "oak_ridge_maritime",
+    "north_america_rail",
+    "marnet",
+    "us_freeway",
+]
 # A state of a network: its name, then the iterations, the reduction rule and the
 # count of levels of its reduction
 REDUCTION_STATES = [
@@ -242,16 +253,19 @@ REDUCTION_STATES = [
     ("Star-Triangle (Full)", -1, "star_triangle", 1),
     ("Star-Mesh (Full)", -1, "star_mesh", 1),
     ("Star-Mesh, 2 Levels (Full)", -1, "star_mesh", 2),
+    ("Star-Mesh, Automatic Levels (Full)", -1, "star_mesh", "auto"),
 ]
 
 # The state that a comparison reads in its first version, for a state that this
 # version does not have. Release 3.6.0 has the pass-through rule only, so a row of
 # another reduction rule is compared with its `Pass-Through (Full)` row. A row with
-# two levels is compared with the row of its reduction rule with one level.
+# two levels is compared with the row of its reduction rule with one level, and a
+# row with automatic levels with the row of two levels.
 REFERENCE_STATE_OF_MISSING_STATE = {
     "Star-Triangle (Full)": "Pass-Through (Full)",
     "Star-Mesh (Full)": "Pass-Through (Full)",
     "Star-Mesh, 2 Levels (Full)": "Star-Mesh (Full)",
+    "Star-Mesh, Automatic Levels (Full)": "Star-Mesh, 2 Levels (Full)",
 }
 # The frozen scenario of the Pareto paths (see the docstring): the network, the
 # metric "hours" (also created by the misc section), the width in degrees of the
@@ -366,7 +380,12 @@ def summarize(out):
             for path in (out[0], out[-1])
         ]
         return [len(out), *totals]
-    return round_length(out.get("length") if isinstance(out, dict) else None)
+    if isinstance(out, dict):
+        length = out.get("length")
+        if length is None and "metric_totals" in out:
+            length = out["metric_totals"].get("length")
+        return round_length(length)
+    return None
 
 
 def round_length(length):
@@ -398,8 +417,9 @@ def time_reduce(graph_object, iterations, reduction_rule, level_count):
                 reduction_rule=reduction_rule,
                 level_count=level_count,
             )[0]
-        except (AttributeError, TypeError):
-            # The version has no create_reduction(), or no parameter `level_count`
+        except (AttributeError, TypeError, ValueError):
+            # The version has no create_reduction(), no parameter `level_count`,
+            # or does not accept this value of `level_count` (such as "auto")
             return None
     reduction_method = get_reduction_method(graph_object)
     try:
@@ -519,24 +539,38 @@ def bench_reduction_state(
                 geo.graph_object, method_name
             )
             results.cell("prepare", row, f"{label} Prep", timed(create)[0])
-    if not pairs or "query" not in results.sections:
+    if not pairs or not ({"query", "distance"} & set(results.sections)):
         return True
-    results.cell("query", row, "Kept nodes", kept_nodes, unit="count")
     algorithms = ALGORITHMS + [
         hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies
     ]
-    for algorithm, label in algorithms:
-        # About 1 s per query on the world network: it would double the run
-        if algorithm == "bmssp" and net == "world_highways_and_marnet":
-            continue
-        mean_time(
-            results,
-            "query",
-            row,
-            label,
-            query_calls(geo, pairs, algorithm),
-            f"{net}|{name}|{algorithm}",
-        )
+    if "query" in results.sections:
+        results.cell("query", row, "Kept nodes", kept_nodes, unit="count")
+        for algorithm, label in algorithms:
+            # About 1 s per query on the world network: it would double the run
+            if algorithm == "bmssp" and net == "world_highways_and_marnet":
+                continue
+            mean_time(
+                results,
+                "query",
+                row,
+                label,
+                query_calls(geo, pairs, algorithm),
+                f"{net}|{name}|{algorithm}",
+            )
+    if "distance" in results.sections:
+        results.cell("distance", row, "Kept nodes", kept_nodes, unit="count")
+        for algorithm, label in algorithms:
+            if algorithm == "bmssp" and net == "world_highways_and_marnet":
+                continue
+            mean_time(
+                results,
+                "distance",
+                row,
+                label,
+                query_calls(geo, pairs, algorithm, totals_only=True),
+                f"{net}|{name}|{algorithm}|distance",
+            )
     return True
 
 
@@ -625,6 +659,7 @@ def bench_western_europe(results):
     if not bench("Star-Mesh (Full)", True):
         bench("Pass-Through (Full)", True)
     bench("Star-Mesh, 2 Levels (Full)", False)
+    bench("Star-Mesh, Automatic Levels (Full)", True)
 
 
 def load_reduced_geograph(net):
@@ -656,10 +691,16 @@ def reduced_counts(graph_object):
     return nodes, edges
 
 
-def query_calls(geo, pairs, algorithm):
+def query_calls(geo, pairs, algorithm, totals_only=False):
     kwargs = {"algorithm_fn": algorithm}
     if algorithm == "a_star":
         kwargs["algorithm_kwargs"] = {"heuristic_fn": geo.haversine}
+    if totals_only:
+        params = inspect.signature(geo.get_shortest_path).parameters
+        if "totals_only" in params:
+            kwargs["totals_only"] = True
+        else:
+            kwargs["length_only"] = True
     return [
         lambda u=u, v=v: geo.get_shortest_path(point(u), point(v), **kwargs)
         for u, v in pairs
@@ -722,16 +763,21 @@ def bench_networks(results, networks):
         results.cell("load", [net], "Peak", peak, unit="MiB")
 
         if "prepare" in sections or (
-            "query" in sections and net in QUERY_PAIRS
+            {"query", "distance"} & set(sections) and net in QUERY_PAIRS
         ):
+            from scgraph.utils import has_cpp
+
             for state in REDUCTION_STATES:
+                should_build_hierarchies = net in HIERARCHY_NETWORKS or (
+                    state[3] == "auto" and has_cpp()
+                )
                 bench_reduction_state(
                     results,
                     net,
                     geo,
                     state,
                     QUERY_PAIRS.get(net),
-                    net in HIERARCHY_NETWORKS,
+                    should_build_hierarchies,
                 )
         del geo
         gc.collect()
@@ -1104,7 +1150,8 @@ def build_ladder(leg_count):
 # The operations of the synthetic section. A reduction has the name of its
 # state in REDUCTION_STATES.
 ONE_LEVEL, TWO_LEVELS = "Star-Mesh (Full)", "Star-Mesh, 2 Levels (Full)"
-REDUCTIONS = [ONE_LEVEL, TWO_LEVELS]
+AUTOMATIC_LEVELS = "Star-Mesh, Automatic Levels (Full)"
+REDUCTIONS = [ONE_LEVEL, TWO_LEVELS, AUTOMATIC_LEVELS]
 CH_PREP = "CH Prep"
 SEARCH_COUNT = 200
 SEARCHES = f"{SEARCH_COUNT} Dijkstra Searches, {ONE_LEVEL}"
@@ -1274,6 +1321,10 @@ TABLES = {
     "load": ("Built-in GeoGraph Loading", ["Network"]),
     "prepare": ("Graph Preparation", ["Network", "State"]),
     "query": ("Shortest Path Queries on GeoGraphs", ["Graph", "State"]),
+    "distance": (
+        "Distance-Only Queries on GeoGraphs (totals_only=True)",
+        ["Graph", "State"],
+    ),
     "grid": ("GridGraph Pathfinding & Obstacles", ["Configuration"]),
     "misc": (
         "Specialized Features & Operations",
@@ -1343,6 +1394,27 @@ def markdown_tables(cells, geokdtree_version):
             lines += [f"## {number}. {title}", ""]
             lines += snap_table(rows, geokdtree_version) + [""]
             continue
+        if section == "prepare":
+            order = [
+                "Kept nodes",
+                "Kept edges",
+                "Node reduction %",
+                "Reduce",
+                "Added",
+                "Peak",
+                "CH Prep",
+                "TNR Prep",
+            ]
+            columns = dict(
+                sorted(
+                    columns.items(),
+                    key=lambda item: (
+                        order.index(item[0])
+                        if item[0] in order
+                        else len(order)
+                    ),
+                )
+            )
         headers = row_headers + [
             (
                 f"{col} (ms)"
@@ -1380,8 +1452,8 @@ def run(sections, networks, json_path, commit):
     print("=" * 80)
     results = Results(sections)
     t0 = time.perf_counter()
-    if {"load", "prepare", "query"} & set(sections):
-        print("\nNetworks (load, prepare, query)...")
+    if {"load", "prepare", "query", "distance"} & set(sections):
+        print("\nNetworks (load, prepare, query, distance)...")
         bench_networks(results, networks)
     if "grid" in sections:
         print("\nGridGraph...")
@@ -1394,8 +1466,8 @@ def run(sections, networks, json_path, commit):
     has_western_europe = (
         "world_highways_and_marnet" in networks and env["backend"] == "C++"
     )
-    if has_western_europe and {"prepare", "query"} & set(sections):
-        print("\nWestern Europe (prepare, query)...")
+    if has_western_europe and {"prepare", "query", "distance"} & set(sections):
+        print("\nWestern Europe (prepare, query, distance)...")
         bench_western_europe(results)
     if "misc" in sections:
         print("\nSpecialized features...")
@@ -1845,7 +1917,7 @@ def main():
     )
     parser.add_argument(
         "--networks",
-        help="comma-separated networks for load, prepare and query (misc uses"
+        help="comma-separated networks for load, prepare, query and distance (misc uses"
         " marnet and us_freeway; the rows of Western Europe need"
         " world_highways_and_marnet): " + ",".join(NETWORKS),
     )

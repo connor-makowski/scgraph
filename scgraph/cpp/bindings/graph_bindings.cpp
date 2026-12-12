@@ -158,7 +158,7 @@ static PyType_Slot graph_slots[] = {
 // Helper function to convert GraphResult to dict
 static nb::dict graph_result_to_dict(const GraphResult& r) {
     nb::dict d;
-    d["path"] = r.path;
+    d["path"] = r.path.empty() ? nb::object(nb::list()) : nb::cast(r.path);
     d["length"] = r.length;
     return d;
 }
@@ -515,9 +515,12 @@ static ReductionSettings read_reduction_settings(nb::handle iterations, nb::hand
     ReductionSettings result{*read_int32_count(settings.attr("iterations")),
                              nb::cast<std::string>(settings.attr("reduction_rule")),
                              nb::cast<int>(settings.attr("level_count")),
-                             read_int32_count(settings.attr("max_node_count_of_chain")),
+                             {},
                              {},
                              {}};
+    for (nb::handle value : settings.attr("max_node_count_of_chain_of_each_level")) {
+        result.max_node_count_of_chain_of_each_level.push_back(read_int32_count(value));
+    }
     for (nb::handle value : settings.attr("routes_to_the_boundary_of_each_level")) {
         result.routes_to_the_boundary_of_each_level.push_back(
             convert_routes_to_the_boundary(nb::cast<std::string>(value)));
@@ -589,21 +592,21 @@ NB_MODULE(cpp, m) {
 
     m.def("build_graph_reduction", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                       std::vector<DoubleArray> weights_of_metrics, Uint8Array node_is_reduced,
-                                      const std::string& routes_to_the_boundary, bool is_first_of_two_levels) {
+                                      const std::string& routes_to_the_boundary, bool is_higher_level) {
         GraphEdgeArrays edges{as_span(node_first_edge_ids), as_span(edge_destination_node_ids), {}};
         for (const auto& weights : weights_of_metrics) edges.weights_of_metrics.push_back(as_span(weights));
         const RoutesToTheBoundary routes = convert_routes_to_the_boundary(routes_to_the_boundary);
         // The kernel reads the arrays only: other Python threads may run
         nb::gil_scoped_release release;
-        return build_graph_reduction(edges, as_span(node_is_reduced), routes, is_first_of_two_levels);
+        return build_graph_reduction(edges, as_span(node_is_reduced), routes, is_higher_level);
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
        nb::arg("node_is_reduced"), nb::arg("routes_to_the_boundary") = "stored",
-       nb::arg("is_first_of_two_levels") = false,
+       nb::arg("is_higher_level") = false,
        "The reduction of a graph for one metric or more, from its edges by origin, the weights of each metric by edge "
        "id and one mark per node; explained in scgraph/cpp/src/graph_reduction.hpp, same search results as "
        "scgraph.helpers.graph_reduction.build_graph_reduction. routes_to_the_boundary is the setting of the level: "
-       "'stored', 'searched' or 'auto'. is_first_of_two_levels is true for the first level of a reduction with "
-       "two levels. Without routes to the boundary, the rows of the reduced nodes stay empty. The pure-Python "
+       "'stored', 'searched' or 'auto'. is_higher_level is true for level 2 and above of a multi-level reduction. "
+       "Without routes to the boundary, the rows of the reduced nodes stay empty. The pure-Python "
        "kernel takes the same arguments, and builds the routes to the boundary of every reduced node");
 
     nb::exception<PathNotFoundException>(m, "PathNotFoundError", PyExc_RuntimeError);
@@ -738,11 +741,11 @@ NB_MODULE(cpp, m) {
             self.create_reduction(settings, nb::cast<bool>(lazy));
         }, nb::arg("iterations").none() = -1, nb::kw_only(), nb::arg("reduction_rule").none() = "star_mesh",
              nb::arg("level_count").none() = 1,
-             nb::arg("max_node_count_of_chain").none() = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+             nb::arg("max_node_count_of_chain").none() = "auto",
              nb::arg("routes_to_the_boundary").none() = "auto",
              nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none() = "auto", nb::arg("lazy").none() = false,
              nb::sig("def create_reduction(self, iterations: int = -1, *, reduction_rule: str = 'star_mesh', "
-                     "level_count: int = 1, max_node_count_of_chain: int | None = 256, "
+                     "level_count: int | str = 1, max_node_count_of_chain: int | None | str | list[int | None | str] | tuple[int | None | str, ...] = 'auto', "
                      "routes_to_the_boundary: str | list[str] | tuple[str, ...] = 'auto', "
                      "max_edge_count_of_node_to_remove_beaten_edges: int | None | str | list | tuple = 'auto', "
                      "lazy: bool = False) -> None"),
@@ -768,31 +771,34 @@ NB_MODULE(cpp, m) {
              "reduction. GeoGraph calls this method")
         .def("_build_reduction_from_marks", [](Graph& self, Uint8Array node_is_reduced,
                                                const std::string& routes_to_the_boundary,
-                                               bool is_first_of_two_levels,
+                                               bool is_higher_level,
                                                nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
             if (node_is_reduced.shape(0) != static_cast<size_t>(self.size())) {
                 throw std::invalid_argument("expected one mark per node");
             }
             return self.build_reduction_from_marks(
-                as_span(node_is_reduced), convert_routes_to_the_boundary(routes_to_the_boundary), is_first_of_two_levels,
+                as_span(node_is_reduced), convert_routes_to_the_boundary(routes_to_the_boundary), is_higher_level,
                 read_int32_count(max_edge_count_of_node_to_remove_beaten_edges));
-        }, nb::arg("node_is_reduced"), nb::arg("routes_to_the_boundary"), nb::arg("is_first_of_two_levels"),
+        }, nb::arg("node_is_reduced"), nb::arg("routes_to_the_boundary"), nb::arg("is_higher_level"),
            nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none(),
              "The reduction of the weights of the graph, as its one metric, from the marks of a reduction rule (one "
              "byte for each node, 1 for a reduced node). The kernel build_graph_reduction chooses with "
-             "routes_to_the_boundary and is_first_of_two_levels whether the reduction has routes to the boundary. "
+             "routes_to_the_boundary and is_higher_level whether the reduction has routes to the boundary. "
              "The graph does not read the reduction. GeoGraph calls this method")
         .def("_add_second_level", [](Graph& self, nb::handle iterations, nb::handle max_node_count_of_chain,
                                    const std::string& routes_to_the_boundary,
-                                   nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
+                                   nb::handle max_edge_count_of_node_to_remove_beaten_edges,
+                                   int min_reduction_percent) {
             self.add_second_level(*read_int32_count(iterations), *read_int32_count(max_node_count_of_chain),
                                 convert_routes_to_the_boundary(routes_to_the_boundary),
-                                read_int32_count(max_edge_count_of_node_to_remove_beaten_edges));
+                                read_int32_count(max_edge_count_of_node_to_remove_beaten_edges),
+                                min_reduction_percent);
         }, nb::arg("iterations"), nb::arg("max_node_count_of_chain"), nb::arg("routes_to_the_boundary"),
            nb::arg("max_edge_count_of_node_to_remove_beaten_edges").none(),
-             "Add the second level of a reduction with level_count=2. The method does nothing when one chain can "
-             "contain every kept node of the graph. routes_to_the_boundary is the setting of the second level. "
-             "GeoGraph calls this method after _reduce_with")
+           nb::arg("min_reduction_percent") = 0,
+             "Add the next level of a multi-level reduction. Does nothing when one chain can "
+             "contain every kept node of the graph, no node is marked, or the marked fraction is "
+             "below min_reduction_percent. GeoGraph calls this method after _reduce_with")
         .def("_add_second_level_from_marks", [](Graph& self, Uint8Array node_is_reduced,
                                               const std::string& routes_to_the_boundary,
                                               nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
@@ -823,8 +829,16 @@ NB_MODULE(cpp, m) {
         }, "Gives one row for each level that the reduction of this graph has built. The docstring of "
            "scgraph.graph.Graph.reduction_level_statistics describes the rows")
         .def_prop_ro("_second_level_graph", &Graph::get_second_level_graph,
-             "The graph of the second level, or None. It holds the kept nodes of this graph, with the edges of the "
+             "The graph of the second level, or None. It holds the kept nodes of this graph (0..K-1), with the edges of the "
              "reduced graph between them, and it reads its own reduction")
+        .def_prop_ro("_kept_node_ids", [](const Graph& self) {
+            self.ensure_kept_graph();
+            return self.get_kept_node_ids();
+        }, "The original node id of each kept node (0..K-1)")
+        .def_prop_ro("_node_to_kept_id", [](const Graph& self) {
+            self.ensure_kept_graph();
+            return self.get_node_to_kept_id();
+        }, "The kept node id (0..K-1) of each original node, or -1 if reduced")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
              "reduction that create_reduction() builds. The graph keeps the reduction alive. GeoGraph calls this method")
@@ -867,7 +881,7 @@ NB_MODULE(cpp, m) {
             for (int i = 0; i < self.size(); ++i) {
                 cache_list.append(nb::int_(0));
             }
-            for (const auto& [origin, tree_data] : self.get_cache()) {
+            for (const auto& [origin, tree_data] : self.materialize_cache()) {
                 if (!is_empty_tree_data(tree_data)) {
                     cache_list[origin] = tree_data_to_dict(tree_data);
                 }
@@ -937,56 +951,68 @@ NB_MODULE(cpp, m) {
         // Shortest path algorithms - all return dicts
         .def("dijkstra", [](Graph& self,
                             const NodeIdVariant& origin_id,
-                            const NodeIdVariant& destination_id) -> nb::dict {
-            return graph_result_to_dict(self.dijkstra(origin_id, destination_id));
-        }, nb::arg("origin_id"), nb::arg("destination_id"),
+                            const NodeIdVariant& destination_id,
+                            bool length_only) -> nb::dict {
+            return graph_result_to_dict(self.dijkstra(origin_id, destination_id, length_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
            "Find shortest path using Dijkstra's algorithm")
 
         .def("bidirectional_dijkstra", [](Graph& self,
                                           const NodeIdVariant& origin_id,
-                                          const NodeIdVariant& destination_id) -> nb::dict {
-            return graph_result_to_dict(self.bidirectional_dijkstra(origin_id, destination_id));
-        }, nb::arg("origin_id"), nb::arg("destination_id"),
+                                          const NodeIdVariant& destination_id,
+                                          bool length_only) -> nb::dict {
+            return graph_result_to_dict(self.bidirectional_dijkstra(origin_id, destination_id, length_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
            "Find shortest path using bidirectional Dijkstra's algorithm")
 
         .def("dijkstra_buckets", [](Graph& self,
                                     const NodeIdVariant& origin_id,
                                     const NodeIdVariant& destination_id,
                                     std::optional<double> max_edge_weight,
-                                    std::optional<double> bucket_width) -> nb::dict {
-            return graph_result_to_dict(self.dijkstra_buckets(origin_id, destination_id, max_edge_weight, bucket_width));
+                                    std::optional<double> bucket_width,
+                                    bool length_only) -> nb::dict {
+            return graph_result_to_dict(
+                self.dijkstra_buckets(origin_id, destination_id, max_edge_weight, bucket_width, length_only)
+            );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("max_edge_weight") = nb::none(), nb::kw_only(), nb::arg("bucket_width") = nb::none(),
+           nb::arg("length_only") = false,
            "Find shortest path using Dijkstra with buckets")
 
         .def("bidirectional_buckets", [](Graph& self,
                                          const NodeIdVariant& origin_id,
                                          const NodeIdVariant& destination_id,
                                          std::optional<double> max_edge_weight,
-                                         std::optional<double> bucket_width) -> nb::dict {
-            return graph_result_to_dict(self.bidirectional_buckets(origin_id, destination_id, max_edge_weight, bucket_width));
+                                         std::optional<double> bucket_width,
+                                         bool length_only) -> nb::dict {
+            return graph_result_to_dict(
+                self.bidirectional_buckets(origin_id, destination_id, max_edge_weight, bucket_width, length_only)
+            );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("max_edge_weight") = nb::none(), nb::kw_only(), nb::arg("bucket_width") = nb::none(),
+           nb::arg("length_only") = false,
            "Find shortest path using bidirectional Dijkstra with buckets")
 
         .def("dijkstra_negative", [](Graph& self,
                                      const NodeIdVariant& origin_id,
                                      const NodeIdVariant& destination_id,
-                                     std::optional<int> cycle_check_iterations) -> nb::dict {
+                                     std::optional<int> cycle_check_iterations,
+                                     bool length_only) -> nb::dict {
             return graph_result_to_dict(
-                self.dijkstra_negative(origin_id, destination_id, cycle_check_iterations)
+                self.dijkstra_negative(origin_id, destination_id, cycle_check_iterations, length_only)
             );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("cycle_check_iterations") = nb::none(),
+           nb::arg("cycle_check_iterations") = nb::none(), nb::arg("length_only") = false,
            "Find shortest path using Dijkstra with negative cycle detection")
 
         .def("a_star", [](Graph& self,
                           const NodeIdVariant& origin_id,
                           const NodeIdVariant& destination_id,
-                          std::function<double(int, int)> heuristic_fn) -> nb::dict {
-            return graph_result_to_dict(self.a_star(origin_id, destination_id, heuristic_fn));
+                          std::function<double(int, int)> heuristic_fn,
+                          bool length_only) -> nb::dict {
+            return graph_result_to_dict(self.a_star(origin_id, destination_id, heuristic_fn, length_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("heuristic_fn") = nullptr,
+           nb::arg("heuristic_fn") = nullptr, nb::arg("length_only") = false,
            "Find shortest path using A* algorithm with optional heuristic")
 
         .def("_a_star_great_circle", [](Graph& self,
@@ -994,15 +1020,18 @@ NB_MODULE(cpp, m) {
                                        const NodeIdVariant& destination_id,
                                        DoubleArray latitudes,
                                        DoubleArray longitudes,
-                                       double radius) -> nb::dict {
+                                       double radius,
+                                       bool length_only) -> nb::dict {
             if (latitudes.shape(0) < (size_t)self.size() || longitudes.shape(0) < (size_t)self.size()) {
                 throw std::invalid_argument("latitudes and longitudes must have an entry for every graph node");
             }
             return graph_result_to_dict(
-                self.a_star_great_circle(origin_id, destination_id, latitudes.data(), longitudes.data(), radius)
+                self.a_star_great_circle(
+                    origin_id, destination_id, latitudes.data(), longitudes.data(), radius, length_only
+                )
             );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("latitudes"), nb::arg("longitudes"), nb::arg("radius"),
+           nb::arg("latitudes"), nb::arg("longitudes"), nb::arg("radius"), nb::arg("length_only") = false,
            "A* with the great-circle distance as heuristic, computed natively from node latitudes and longitudes in radians")
 
         .def_static("_from_edge_arrays", &csr_graph,
@@ -1011,9 +1040,10 @@ NB_MODULE(cpp, m) {
 
         .def("bellman_ford", [](Graph& self,
                                 const NodeIdVariant& origin_id,
-                                const NodeIdVariant& destination_id) -> nb::dict {
-            return graph_result_to_dict(self.bellman_ford(origin_id, destination_id));
-        }, nb::arg("origin_id"), nb::arg("destination_id"),
+                                const NodeIdVariant& destination_id,
+                                bool length_only) -> nb::dict {
+            return graph_result_to_dict(self.bellman_ford(origin_id, destination_id, length_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
            "Find shortest path using Bellman-Ford algorithm")
 
         // The C++ search does not use `use_constant_degree_graph`. The binding takes
@@ -1022,10 +1052,11 @@ NB_MODULE(cpp, m) {
         .def("bmssp", [](Graph& self,
                          const NodeIdVariant& origin_id,
                          const NodeIdVariant& destination_id,
-                         bool /*use_constant_degree_graph*/) -> nb::dict {
-            return graph_result_to_dict(self.bmssp(origin_id, destination_id));
+                         bool /*use_constant_degree_graph*/,
+                         bool length_only) -> nb::dict {
+            return graph_result_to_dict(self.bmssp(origin_id, destination_id, length_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("use_constant_degree_graph") = true,
+           nb::arg("use_constant_degree_graph") = true, nb::arg("length_only") = false,
            "Find shortest path using BMSSP algorithm (falls back to Dijkstra in C++ backend)")
 
         // Cached shortest path
@@ -1056,10 +1087,10 @@ NB_MODULE(cpp, m) {
                 return self.create_contraction_hierarchy(std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
             });
         }, nb::kw_only(), nb::arg("heuristic_fn").none() = nb::none(),
-           nb::arg("ch_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 50,
+           nb::arg("ch_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 500,
            nb::arg("lazy").none() = false,
            nb::sig("def create_contraction_hierarchy(self, *, heuristic_fn: collections.abc.Callable | None = None, "
-                   "ch_graph_kwargs: dict | None = None, settled_limit: int = 50, lazy: bool = False) -> CHGraph | None"),
+                   "ch_graph_kwargs: dict | None = None, settled_limit: int = 500, lazy: bool = False) -> CHGraph | None"),
            "Configure and optionally build a Contraction Hierarchies (CH) graph")
         .def("remove_contraction_hierarchy", &Graph::remove_contraction_hierarchy,
              "Drop the CH hierarchy of this graph and forget its settings")
@@ -1088,10 +1119,10 @@ NB_MODULE(cpp, m) {
                 return self.create_tnr_hierarchy(*transit, std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
             });
         }, nb::kw_only(), nb::arg("num_transit_nodes").none() = 100,
-           nb::arg("tnr_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 50,
+           nb::arg("tnr_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 500,
            nb::arg("heuristic_fn").none() = nb::none(), nb::arg("lazy").none() = false,
            nb::sig("def create_tnr_hierarchy(self, *, num_transit_nodes: int = 100, "
-                   "tnr_graph_kwargs: dict | None = None, settled_limit: int = 50, "
+                   "tnr_graph_kwargs: dict | None = None, settled_limit: int = 500, "
                    "heuristic_fn: collections.abc.Callable | None = None, lazy: bool = False) -> TNRGraph | None"),
            "Configure and optionally build a Transit Node Routing (TNR) graph")
         .def("remove_tnr_hierarchy", &Graph::remove_tnr_hierarchy,
@@ -1124,10 +1155,10 @@ NB_MODULE(cpp, m) {
                 new (self) CHGraph(graph, limit, std::move(heuristic_callback), inverse_graph);
             });
         },
-             nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 50,
+             nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 500,
              nb::arg("heuristic_fn").none() = nb::none(), nb::arg("inverse_graph") = nb::none(),
              nb::sig("def __init__(self, graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], *, "
-                     "settled_limit: int = 50, heuristic_fn: collections.abc.Callable | None = None, "
+                     "settled_limit: int = 500, heuristic_fn: collections.abc.Callable | None = None, "
                      "inverse_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]] | None = None) -> None"),
              "Initialize and preprocess a read-only CHGraph")
         .def("__init__", [](CHGraph* self,
@@ -1144,14 +1175,14 @@ NB_MODULE(cpp, m) {
         },
              nb::arg("nodes_count"), nb::arg("ranks"), nb::arg("forward_graph"),
              nb::arg("backward_graph"), nb::arg("shortcuts"), nb::arg("original_graph"),
-             nb::arg("settled_limit").none() = 50,
+             nb::arg("settled_limit").none() = 500,
              // The two graphs are read as Python objects, so nanobind would show them as object
              nb::sig("def __init__(self, nodes_count: int, ranks: collections.abc.Sequence[int], "
                      "forward_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
                      "backward_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
                      "shortcuts: collections.abc.Mapping[tuple[int, int], int], "
                      "original_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]] | None, "
-                     "settled_limit: int = 50) -> None"),
+                     "settled_limit: int = 500) -> None"),
              "Initialize a read-only CHGraph from pre-calculated data")
         .def("search", [](CHGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.search(origin_id, destination_id, length_only));
@@ -1256,11 +1287,11 @@ NB_MODULE(cpp, m) {
                         new (self) TNRGraph(graph, limit, *transit, std::move(heuristic_callback), inverse_graph);
                     });
                 },
-                     nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 50,
+                     nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 500,
                      nb::arg("num_transit_nodes").none() = 100, nb::arg("heuristic_fn").none() = nb::none(),
                      nb::arg("inverse_graph") = nb::none(),
                      nb::sig("def __init__(self, graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], *, "
-                             "settled_limit: int = 50, num_transit_nodes: int = 100, "
+                             "settled_limit: int = 500, num_transit_nodes: int = 100, "
                              "heuristic_fn: collections.abc.Callable | None = None, "
                              "inverse_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]] | None = None) -> None"),
                      "Initialize and preprocess a read-only TNRGraph")
@@ -1285,7 +1316,7 @@ NB_MODULE(cpp, m) {
               nb::arg("backward_graph"), nb::arg("shortcuts"), nb::arg("original_graph"),
               nb::arg("transit_nodes"), nb::arg("distance_table"),
               nb::arg("forward_access_nodes"), nb::arg("backward_access_nodes"),
-              nb::arg("settled_limit").none() = 50,
+              nb::arg("settled_limit").none() = 500,
               // The two graphs are read as Python objects, so nanobind would show them as object
               nb::sig("def __init__(self, nodes_count: int, ranks: collections.abc.Sequence[int], "
                       "forward_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
@@ -1296,7 +1327,7 @@ NB_MODULE(cpp, m) {
                       "distance_table: collections.abc.Mapping[tuple[int, int], float], "
                       "forward_access_nodes: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
                       "backward_access_nodes: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
-                      "settled_limit: int = 50) -> None"),
+                      "settled_limit: int = 500) -> None"),
               "Initialize a read-only TNRGraph from pre-calculated data")
             .def("search", [](TNRGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.search(origin_id, destination_id, length_only));
