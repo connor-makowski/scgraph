@@ -176,6 +176,9 @@ private:
     mutable std::vector<uint32_t> query_cone_stamp_;
     mutable uint32_t node_query_stamp_ = 0;
     uint32_t next_node_query_stamp() const;
+    mutable std::vector<int> query_transit_fwd_arcs_;
+    mutable std::vector<int> query_transit_bwd_arcs_;
+    mutable std::vector<int> query_access_leg_arcs_;
 
     void init_tnr(int num_transit_nodes);
     void build_transit_tables();
@@ -192,6 +195,14 @@ private:
                                 double target_dist,
                                 bool forward,
                                 std::vector<int>& out_arcs) const;
+    bool collect_transit_arcs(int origin_node,
+                              int tf_local,
+                              double df,
+                              int tb_local,
+                              double db,
+                              int dest_node,
+                              std::vector<int>& out_fwd_arcs,
+                              std::vector<int>& out_bwd_arcs) const;
     std::optional<std::vector<int>> reconstruct_transit_path(int origin_node,
                                                              int tf_local,
                                                              double df,
