@@ -125,6 +125,7 @@ from math import isfinite
 from collections.abc import Callable
 from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import (
+    DEFAULT_SETTLED_LIMIT,
     check_hierarchy_options,
     check_node_id,
     check_node_input,
@@ -1022,7 +1023,7 @@ class CHGraph(
         shortcuts: dict[str | tuple[int, int], int] | None = None,
         nodes_count: int | None = None,
         original_graph: list[dict[int, int | float]] | None = None,
-        settled_limit: int = 500,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         inverse_graph: list[dict[int, int | float]] | None = None,
     ):
         """

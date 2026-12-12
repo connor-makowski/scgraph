@@ -78,6 +78,7 @@ from scgraph.contraction_hierarchies import (
     _MAX_RATIO_OF_EQUAL_LENGTHS,
 )
 from scgraph.graph_utils import (
+    DEFAULT_SETTLED_LIMIT,
     check_hierarchy_options,
     check_node_id,
     check_node_input,
@@ -750,7 +751,7 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
         graph: list[dict[int, int | float]] | None = None,
         *,
         num_transit_nodes: int = 100,
-        settled_limit: int = 500,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         inverse_graph: list[dict[int, int | float]] | None = None,
         **kwargs,

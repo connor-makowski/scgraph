@@ -133,8 +133,10 @@ from scgraph.errors import (
 )
 from scgraph.graph_utils import (
     CHSettings,
+    DEFAULT_SETTLED_LIMIT,
     GRAPH_PREPARE_TARGETS,
     GRAPH_RESET_CACHE_TARGETS,
+    MIN_HIGHER_LEVEL_KEPT_NODES,
     TNRSettings,
     _active_kept_search,
     _last_search_in_thread,
@@ -1690,10 +1692,7 @@ class GraphAlgorithms:
             nxt._ensure_kept_graph()
             cur_level += 1
             nxt_kept = nxt._kept_node_ids
-            # Keep the next level only if it has a sufficient number of kept nodes.
-            # Could be adjusted based on the size of the graph.
-            # For now setting to 32 as an initial choice to prevent over condensation of the hierarchy.
-            if len(nxt_kept) < 32:
+            if len(nxt_kept) < MIN_HIGHER_LEVEL_KEPT_NODES:
                 break
             cur_to_orig = [cur_to_orig[k] for k in nxt_kept]
             best_owner = nxt
@@ -1782,7 +1781,7 @@ class GraphAlgorithms:
         *,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         ch_graph_kwargs: dict | None = None,
-        settled_limit: int = 500,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         lazy: bool = False,
     ) -> CHGraph | None:
         """
@@ -1862,7 +1861,7 @@ class GraphAlgorithms:
         *,
         num_transit_nodes: int = 100,
         tnr_graph_kwargs: dict | None = None,
-        settled_limit: int = 500,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         lazy: bool = False,
     ) -> TNRGraph | None:

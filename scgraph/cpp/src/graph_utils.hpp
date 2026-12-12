@@ -20,6 +20,11 @@ struct NegativeCycleException : public std::runtime_error {
 
 using NodeIdVariant = std::variant<int, std::unordered_map<int, double>, std::set<int>>;
 
+// Default value of the parameter `settled_limit` for CH and TNR hierarchies.
+// The six `nb::sig` signature strings in `scgraph/cpp/bindings/graph_bindings.cpp`
+// repeat this literal default for Python stub generation.
+inline constexpr int DEFAULT_SETTLED_LIMIT = 500;
+
 struct GraphResult {
     std::vector<int> path;
     double length;

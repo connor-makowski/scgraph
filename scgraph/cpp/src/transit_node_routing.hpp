@@ -224,14 +224,14 @@ private:
 public:
     TNRGraph(DeferredBuild,
              const std::vector<std::unordered_map<int, double>>& graph,
-             int settled_limit = 500,
+             int settled_limit = DEFAULT_SETTLED_LIMIT,
              int num_transit_nodes = 100,
              const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
     void build_tnr_hierarchy(int num_transit_nodes, std::function<double(CHGraph*, int)> heuristic_fn = nullptr);
 
     // Constructor for preprocessing from unordered_map adjacency lists
     TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
-             int settled_limit = 500,
+             int settled_limit = DEFAULT_SETTLED_LIMIT,
              int num_transit_nodes = 100,
              std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
              const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
@@ -254,7 +254,7 @@ public:
              const std::unordered_map<std::pair<int, int>, double, pair_hash>& distance_table,
              const std::vector<std::unordered_map<int, double>>& forward_access_nodes,
              const std::vector<std::unordered_map<int, double>>& backward_access_nodes,
-             int settled_limit = 500);
+             int settled_limit = DEFAULT_SETTLED_LIMIT);
 
     // Search
     GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;

@@ -152,12 +152,21 @@ class ReductionSettings:
         return self.max_node_count_of_chain_of_each_level[0]
 
 
+# Default value of the parameter `settled_limit` for CH and TNR hierarchies
+# (same as `DEFAULT_SETTLED_LIMIT` in `scgraph/cpp/src/graph_utils.hpp`).
+DEFAULT_SETTLED_LIMIT = 500
+# Build a hierarchy on a higher level only when it keeps at least this many
+# nodes. This first choice prevents the hierarchy from condensing too much, and
+# a later version can scale it with the graph size.
+MIN_HIGHER_LEVEL_KEPT_NODES = 32
+
+
 @dataclass(frozen=True)
 class CHSettings:
     """Saved arguments of `create_contraction_hierarchy`, kept across edits and `reset_cache()`."""
 
     heuristic_fn: Callable | None = None
-    settled_limit: int = 500
+    settled_limit: int = DEFAULT_SETTLED_LIMIT
 
 
 @dataclass(frozen=True)
@@ -165,7 +174,7 @@ class TNRSettings:
     """Saved arguments of `create_tnr_hierarchy`, kept across edits and `reset_cache()`."""
 
     num_transit_nodes: int = 100
-    settled_limit: int = 500
+    settled_limit: int = DEFAULT_SETTLED_LIMIT
     heuristic_fn: Callable | None = None
 
 
@@ -190,7 +199,7 @@ def _read_hierarchy_count(value: object, name: str) -> int:
 
 
 def check_hierarchy_options(
-    settled_limit: object = 500,
+    settled_limit: object = DEFAULT_SETTLED_LIMIT,
     heuristic_fn: object = None,
     lazy: object = False,
     num_transit_nodes: object = _UNSET,

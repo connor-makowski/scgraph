@@ -1448,9 +1448,8 @@ std::tuple<const Graph*, int, const std::vector<int32_t>*> Graph::select_hierarc
         return {nullptr, 0, nullptr};
     }
     validate_non_negative_weights();
-    // Keep the next level only if it has a sufficient number of kept nodes.
-    // Could be adjusted based on the size of the graph.
-    // For now setting to 32 as an initial choice to prevent over condensation of the hierarchy.
+    // Same threshold as MIN_HIGHER_LEVEL_KEPT_NODES in scgraph/graph_utils.py,
+    // which states its reason.
     constexpr size_t MIN_HIGHER_LEVEL_KEPT_NODES = 32;
     ensure_kept_graph();
     if (get_kept_node_ids().empty()) {

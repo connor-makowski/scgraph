@@ -267,13 +267,10 @@ def should_add_second_level(
     return kept_node_count > max_node_count_of_chain
 
 
-# An automatic level stops when a pass hides fewer than 30 % of nodes because
-# the extra boundary scans outweigh the smaller core.
+# Same limits as in `scgraph/cpp/src/reduction_rules.hpp`, which states their
+# reasons.
 MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30
-# An automatic level stops at 3 chain limits of kept nodes or fewer because
-# fewer nodes collapse into one or two dense chains.
 MIN_CHAINS_FOR_AUTO_LEVEL = 3
-# Cap automatic levels at 16 to bound recursion depth on pathological graphs.
 MAX_AUTO_LEVEL_COUNT = 16
 
 
