@@ -5,6 +5,8 @@
 #include <string>
 #include <optional>
 #include <memory>
+#include <atomic>
+#include <mutex>
 #include <functional>
 #include <span>
 #include "searches_in_chain.hpp"
@@ -20,7 +22,8 @@ struct ReductionSettings {
     int iterations = -1;
     std::string reduction_rule = "star_mesh";
     int level_count = 1;
-    std::optional<int32_t> max_node_count_of_chain = DEFAULT_MAX_NODE_COUNT_OF_CHAIN;
+    // max_node_count_of_chain_of_each_level holds the chain limit of each level, in order.
+    std::vector<std::optional<int32_t>> max_node_count_of_chain_of_each_level = {DEFAULT_MAX_NODE_COUNT_OF_CHAIN};
     // routes_to_the_boundary_of_each_level holds the setting routes_to_the_boundary of each
     // level, in the order of the levels. It has level_count values.
     std::vector<RoutesToTheBoundary> routes_to_the_boundary_of_each_level = {RoutesToTheBoundary::AUTO};
@@ -91,17 +94,24 @@ protected:
     // find_hidden_nodes puts node 2 before them. So the hidden nodes of the edge are 2, then 3.
     mutable std::shared_ptr<GraphReduction> reduction_with_routes_to_the_boundary_;
 
-    // Compact kept-core CSR (only the K kept nodes of this level, numbered 0..K-1) for fast
-    // CH/TNR preprocessing and inline path expansion without rebuilding routes to the boundary.
-    mutable bool compact_core_built_ = false;
+    // Dense kept-node CSR (only the K kept nodes of this level, numbered 0..K-1) used by all
+    // reduced-graph searches, hierarchies, and level-2 construction.
+    mutable std::mutex kept_cache_mutex_;
+    mutable std::atomic<bool> kept_graph_built_{false};
     mutable std::vector<int32_t> kept_node_ids_;
-    mutable std::vector<int32_t> node_to_core_id_;
-    mutable CsrGraph compact_reduced_graph_;
-    mutable std::vector<int32_t> compact_core_orig_edge_ids_;
-    // Lazy per-core-edge hidden-node cache used when !reduction_->has_routes_to_the_boundary().
-    mutable std::vector<int32_t> core_hidden_start_;
-    mutable std::vector<int32_t> core_hidden_len_;
-    mutable std::vector<int> core_hidden_pool_;
+    mutable std::vector<int32_t> node_to_kept_id_;
+    mutable CsrGraph kept_graph_;
+    mutable std::vector<int32_t> kept_edge_reduction_edge_ids_;
+    mutable bool kept_inverse_graph_built_ = false;
+    mutable CsrGraph kept_inverse_graph_;
+    mutable std::atomic<bool> kept_finite_weights_ready_{false};
+    mutable std::pair<double, double> kept_finite_weights_cache_{0.0, 0.0};
+    // Lazy per-kept-edge hidden-node cache used when !reduction_->has_routes_to_the_boundary().
+    mutable std::vector<int32_t> kept_hidden_start_;
+    mutable std::vector<int32_t> kept_hidden_len_;
+    mutable std::vector<int> kept_hidden_pool_;
+    // Cached N-length second-level marks expanded from second_level_graph_ (which has K_1 nodes).
+    mutable std::vector<uint8_t> second_level_marks_expanded_;
 
     // change_count_ grows at each call of drop_reduction(). Every edit, reset_cache(),
     // reduce_with(), create_reduction() with new settings and remove_reduction() call
@@ -128,7 +138,9 @@ protected:
     // error leaves this graph not reduced, as an error of the first level does.
     void add_second_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
                                   RoutesToTheBoundary routes_to_the_boundary,
-                                  std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
+                                  std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges,
+                                  bool skip_if_empty_marks = false,
+                                  int min_reduction_percent = 0);
 
     // Builds the reduction saved in reduction_settings_. On error, forgets reduction_settings_
     // and leaves the graph unreduced.
@@ -153,7 +165,8 @@ public:
     // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the second level. An error
     // leaves the graph not reduced.
     void add_second_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary,
-                        std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
+                        std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges,
+                        int min_reduction_percent = 0);
     // This method adds a second level from marks, and runs no test. `node_is_reduced` holds the
     // marks of the second level of another graph. That graph has the same kept nodes as this
     // graph, and the same edges between them. `node_is_reduced` has one byte for each node, 1
@@ -220,18 +233,24 @@ public:
     // is_same_chain helper
     bool is_same_chain(const NodeIdVariant& origin_id, const std::optional<NodeIdVariant>& destination_id = std::nullopt) const;
 
-    // CH / TNR reduction helpers
-    void ensure_compact_core(std::span<const uint8_t> excluded_mask = {}) const;
-    void append_searched_core_hidden(int core_eid, int32_t orig_e, std::vector<int>& out) const;
-    static void append_searched_core_hidden_cb(const void* reducer, int core_eid, int32_t orig_e, std::vector<int>& out);
-    void validate_non_negative_weights() const;
+    // Kept-node CSR helpers used by every reduced-graph search and hierarchy.
+    void ensure_kept_graph() const;
+    void ensure_kept_inverse_graph() const;
+    const CsrGraph& get_reduced_graph_csr() const { return reduced_graph; }
+    const CsrGraph& get_reduced_inverse_graph_csr() const { return reduced_inverse_graph; }
+    const CsrGraph& get_kept_graph() const { return kept_graph_; }
+    const CsrGraph& get_kept_inverse_graph() const { return kept_inverse_graph_; }
     const std::vector<int32_t>& get_kept_node_ids() const { return kept_node_ids_; }
-    const std::vector<int32_t>& get_node_to_core_id() const { return node_to_core_id_; }
-    const std::vector<int32_t>& get_compact_core_orig_edge_ids() const { return compact_core_orig_edge_ids_; }
-    void append_expanded_kept_path(const std::vector<int>& kept_path, std::vector<int>& out) const;
+    const std::vector<int32_t>& get_node_to_kept_id() const { return node_to_kept_id_; }
+    const std::vector<int32_t>& get_kept_edge_reduction_edge_ids() const { return kept_edge_reduction_edge_ids_; }
+    void append_kept_edge_hidden(int32_t kept_edge_id, std::vector<int>& out) const;
+    void append_expanded_kept_edges(int first_kept, const std::vector<int32_t>& kept_edge_ids, std::vector<int>& out) const;
+    void append_expanded_kept_nodes(const std::vector<int>& kept_nodes, std::vector<int>& out) const;
+    void validate_non_negative_weights() const;
     std::function<double(CHGraph*, int)> wrap_heuristic(std::function<double(CHGraph*, int)> heuristic_fn = nullptr) const;
-    std::shared_ptr<CHGraph> create_compact_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
-    std::shared_ptr<TNRGraph> create_compact_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
+    std::shared_ptr<CHGraph> create_kept_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
+    std::shared_ptr<TNRGraph> create_kept_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
+                                                    int settled_limit = 50) const;
     std::shared_ptr<CHGraph> create_ch_graph(std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
     std::shared_ptr<TNRGraph> create_tnr_graph(int num_transit_nodes = 100, std::function<double(CHGraph*, int)> heuristic_fn = nullptr, int settled_limit = 50) const;
 
@@ -247,14 +266,14 @@ public:
     // for each node, 1 for a reduced node. The reduction has one metric: the weights of the
     // graph. The kernel build_graph_reduction (graph_reduction.hpp) reads the edges and the
     // inverse edges that the graph holds, and frees the inverse edges when it has read them.
-    // `routes_to_the_boundary` and `is_first_of_two_levels` are the arguments of
+    // `routes_to_the_boundary` and `is_higher_level` are the arguments of
     // build_graph_reduction, which chooses with them whether the reduction has routes to the
     // boundary. `max_edge_count_of_node_to_remove_beaten_edges` is the limit of the removal of
     // the beaten edges (graph_reduction.hpp, BEATEN EDGES). The graph does not read the
     // reduction. GeoGraph calls this method.
     std::shared_ptr<GraphReduction> build_reduction_from_marks(
         std::span<const uint8_t> node_is_reduced, RoutesToTheBoundary routes_to_the_boundary,
-        bool is_first_of_two_levels, std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
+        bool is_higher_level, std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges);
 
     // Configures a reduction and builds it now unless `lazy` is true. Saved settings survive
     // edits and reset_cache() until remove_reduction() is called. The binding checks the settings

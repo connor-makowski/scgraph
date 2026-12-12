@@ -859,64 +859,30 @@ std::optional<std::vector<int>> TNRGraph::reconstruct_transit_path(int origin_no
                                                                    double df,
                                                                    int tb_local,
                                                                    double db,
-                                                                   int dest_node,
-                                                                   const CoreExpansionContext* ctx) const {
+                                                                   int dest_node) const {
     const size_t idx = static_cast<size_t>(tf_local) * num_transit + tb_local;
     const int meeting_local = transit_meeting_local_[idx];
-    if (meeting_local == -1) {
-        return std::nullopt;
-    }
-    if (transit_ch_dist_[idx] > distance_table_flat[idx] * kMaxRatioOfEqualLengths ||
+    if (meeting_local == -1 || transit_ch_dist_[idx] > distance_table_flat[idx] * kMaxRatioOfEqualLengths ||
         distance_table_flat[idx] > transit_ch_dist_[idx] * kMaxRatioOfEqualLengths) {
         return std::nullopt;
     }
 
-    const int tf = transit_nodes_vec_[tf_local];
-    const int tb = transit_nodes_vec_[tb_local];
-
     std::vector<int> leg_fwd_arcs;
-    if (!reconstruct_access_leg(origin_node, tf, df, true, leg_fwd_arcs)) {
+    if (!reconstruct_access_leg(origin_node, transit_nodes_vec_[tf_local], df, true, leg_fwd_arcs)) {
         return std::nullopt;
     }
     std::vector<int> leg_bwd_arcs;
-    if (!reconstruct_access_leg(dest_node, tb, db, false, leg_bwd_arcs)) {
+    if (!reconstruct_access_leg(dest_node, transit_nodes_vec_[tb_local], db, false, leg_bwd_arcs)) {
         return std::nullopt;
     }
 
     std::vector<int> path;
-    const size_t base_hops = leg_fwd_arcs.size() + leg_bwd_arcs.size() + 8;
-    if (ctx != nullptr) {
-        path.reserve(std::max<size_t>(128, base_hops * 8));
-        if (ctx->append_origin_leg != nullptr) {
-            ctx->append_origin_leg(ctx->origin_leg_ctx, origin_node, path);
-        }
-        path.push_back(ctx->core_to_orig[origin_node]);
-    } else {
-        path.reserve(std::max<size_t>(64, base_hops * 4));
-        path.push_back(origin_node);
-    }
+    path.reserve(std::max<size_t>(64, (leg_fwd_arcs.size() + leg_bwd_arcs.size() + 8) * 4));
+    path.push_back(origin_node);
 
-    auto emit_fwd = [&](int arc) {
-        if (ctx != nullptr) {
-            unpack_fwd_arc_expanded(arc, *ctx, path);
-        } else {
-            unpack_fwd_arc(arc, path);
-        }
-    };
-    auto emit_bwd = [&](int arc) {
-        if (ctx != nullptr) {
-            unpack_bwd_arc_expanded(arc, *ctx, path);
-        } else {
-            unpack_bwd_arc(arc, path);
-        }
-    };
-
-    // 1. Origin -> tf (forward upward arcs)
     for (const int arc : leg_fwd_arcs) {
-        emit_fwd(arc);
+        unpack_fwd_arc(arc, path);
     }
-
-    // 2. tf -> meeting -> tb inside transit subgraph (precomputed arc ids)
     if (tf_local != tb_local) {
         std::vector<int> mid_fwd_arcs;
         const size_t f_base = static_cast<size_t>(tf_local) * num_transit;
@@ -924,20 +890,91 @@ std::optional<std::vector<int>> TNRGraph::reconstruct_transit_path(int origin_no
             mid_fwd_arcs.push_back(up_fwd_arc_[f_base + cur]);
         }
         for (int i = static_cast<int>(mid_fwd_arcs.size()) - 1; i >= 0; --i) {
-            emit_fwd(mid_fwd_arcs[i]);
+            unpack_fwd_arc(mid_fwd_arcs[i], path);
         }
-
         const size_t b_base = static_cast<size_t>(tb_local) * num_transit;
         for (int cur = meeting_local; cur != tb_local && cur != -1; cur = up_bwd_parent_[b_base + cur]) {
-            emit_bwd(up_bwd_arc_[b_base + cur]);
+            unpack_bwd_arc(up_bwd_arc_[b_base + cur], path);
         }
     }
-
-    // 3. tb -> dest (backward upward arcs, already ordered tb -> ... -> dest)
     for (const int arc : leg_bwd_arcs) {
-        emit_bwd(arc);
+        unpack_bwd_arc(arc, path);
     }
     return path;
+}
+
+bool TNRGraph::reconstruct_transit_edges(int origin_node,
+                                         int tf_local,
+                                         double df,
+                                         int tb_local,
+                                         double db,
+                                         int dest_node,
+                                         std::vector<int32_t>& out_edges,
+                                         std::vector<int>& out_nodes) const {
+    const size_t idx = static_cast<size_t>(tf_local) * num_transit + tb_local;
+    const int meeting_local = transit_meeting_local_[idx];
+    if (meeting_local == -1 || transit_ch_dist_[idx] > distance_table_flat[idx] * kMaxRatioOfEqualLengths ||
+        distance_table_flat[idx] > transit_ch_dist_[idx] * kMaxRatioOfEqualLengths) {
+        return false;
+    }
+
+    std::vector<int> leg_fwd_arcs;
+    if (!reconstruct_access_leg(origin_node, transit_nodes_vec_[tf_local], df, true, leg_fwd_arcs)) {
+        return false;
+    }
+    std::vector<int> leg_bwd_arcs;
+    if (!reconstruct_access_leg(dest_node, transit_nodes_vec_[tb_local], db, false, leg_bwd_arcs)) {
+        return false;
+    }
+
+    out_edges.clear();
+    out_nodes.clear();
+    bool ok = true;
+    for (const int arc : leg_fwd_arcs) {
+        if (!unpack_fwd_arc_edges(arc, out_edges)) {
+            ok = false;
+            break;
+        }
+    }
+    if (ok && tf_local != tb_local) {
+        std::vector<int> mid_fwd_arcs;
+        const size_t f_base = static_cast<size_t>(tf_local) * num_transit;
+        for (int cur = meeting_local; cur != tf_local && cur != -1; cur = up_fwd_parent_[f_base + cur]) {
+            mid_fwd_arcs.push_back(up_fwd_arc_[f_base + cur]);
+        }
+        for (int i = static_cast<int>(mid_fwd_arcs.size()) - 1; i >= 0; --i) {
+            if (!unpack_fwd_arc_edges(mid_fwd_arcs[i], out_edges)) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) {
+            const size_t b_base = static_cast<size_t>(tb_local) * num_transit;
+            for (int cur = meeting_local; cur != tb_local && cur != -1; cur = up_bwd_parent_[b_base + cur]) {
+                if (!unpack_bwd_arc_edges(up_bwd_arc_[b_base + cur], out_edges)) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+    }
+    if (ok) {
+        for (const int arc : leg_bwd_arcs) {
+            if (!unpack_bwd_arc_edges(arc, out_edges)) {
+                ok = false;
+                break;
+            }
+        }
+    }
+    if (!ok) {
+        out_edges.clear();
+        auto path = reconstruct_transit_path(origin_node, tf_local, df, tb_local, db, dest_node);
+        if (!path.has_value()) {
+            return false;
+        }
+        out_nodes = std::move(*path);
+    }
+    return true;
 }
 
 uint32_t TNRGraph::next_access_stamp() const {
@@ -1040,19 +1077,18 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
     return search_entries(origin_entries, dest_entries, length_only);
 }
 
-template <bool CoreExpanded>
-GraphResult TNRGraph::search_entries_impl(const std::vector<std::pair<int, double>>& origin_entries,
-                                          const std::vector<std::pair<int, double>>& dest_entries,
-                                          bool length_only,
-                                          const CoreExpansionContext* ctx,
-                                          int* out_first_core,
-                                          int* out_last_core) const {
-    if constexpr (!CoreExpanded) {
-        if (origin_entries.size() == 1 && dest_entries.size() == 1 &&
-            origin_entries[0].second == 0.0 && dest_entries[0].second == 0.0) {
-            return search(NodeIdVariant(origin_entries[0].first), NodeIdVariant(dest_entries[0].first), length_only);
-        }
-    }
+double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& origin_entries,
+                                     const std::vector<std::pair<int, double>>& dest_entries,
+                                     bool length_only,
+                                     bool want_edges,
+                                     int& out_first,
+                                     int& out_last,
+                                     std::vector<int32_t>& out_edges,
+                                     std::vector<int>& out_nodes) const {
+    out_edges.clear();
+    out_nodes.clear();
+    out_first = -1;
+    out_last = -1;
 
     const uint32_t acc_stamp = next_access_stamp();
     AccessBest* f_best = query_f_best_.data();
@@ -1183,78 +1219,83 @@ GraphResult TNRGraph::search_entries_impl(const std::vector<std::pair<int, doubl
     }
 
     if (local_overlap) {
-        if constexpr (CoreExpanded) {
-            const auto [local_dist, meeting_int] = local_search_meeting(origin_entries, dest_entries, best_dist, false);
-            if (meeting_int != -1) {
-                return {reconstruct_core_expanded_path(meeting_int, *ctx, *out_first_core, *out_last_core), local_dist};
+        const auto [local_dist, meeting_int] = local_search_meeting(origin_entries, dest_entries, best_dist, length_only);
+        if (meeting_int != -1) {
+            if (!length_only) {
+                if (want_edges) {
+                    reconstruct_ch_edges_from_state(meeting_int, out_first, out_last, out_edges, out_nodes);
+                } else {
+                    out_nodes = reconstruct_ch_path_from_state(meeting_int);
+                }
             }
-        } else {
-            auto local_res = local_search(origin_entries, dest_entries, best_dist, length_only);
-            if (local_res.has_value()) {
-                return std::move(local_res.value());
-            }
+            return local_dist;
         }
     }
 
     if (!std::isfinite(best_dist)) {
         throw PathNotFoundException("No path found between origin and destination");
     }
-    if constexpr (!CoreExpanded) {
-        if (length_only) {
-            return {{}, best_dist};
-        }
+    if (length_only) {
+        return best_dist;
     }
     if (direct_node != -1) {
-        if constexpr (CoreExpanded) {
-            *out_first_core = direct_node;
-            *out_last_core = direct_node;
-            std::vector<int> path;
-            if (ctx->append_origin_leg != nullptr) {
-                ctx->append_origin_leg(ctx->origin_leg_ctx, direct_node, path);
-            }
-            path.push_back(ctx->core_to_orig[direct_node]);
-            return {std::move(path), best_dist};
-        } else {
-            return {{direct_node}, best_dist};
+        out_first = direct_node;
+        out_last = direct_node;
+        if (!want_edges) {
+            out_nodes.push_back(direct_node);
         }
+        return best_dist;
     }
     if (best_tf != -1 && best_tb != -1) {
         const int orig_node = f_best[best_tf].endpoint;
         const int dest_node = b_best[best_tb].endpoint;
-        auto path = reconstruct_transit_path(
-            orig_node, best_tf, f_best[best_tf].leg_dist,
-            best_tb, b_best[best_tb].leg_dist, dest_node, ctx);
-        if (path.has_value()) {
-            if constexpr (CoreExpanded) {
-                *out_first_core = orig_node;
-                *out_last_core = dest_node;
+        if (want_edges) {
+            if (reconstruct_transit_edges(
+                    orig_node, best_tf, f_best[best_tf].leg_dist,
+                    best_tb, b_best[best_tb].leg_dist, dest_node, out_edges, out_nodes)) {
+                out_first = orig_node;
+                out_last = dest_node;
+                return best_dist;
             }
-            return {std::move(path.value()), best_dist};
+        } else {
+            auto path = reconstruct_transit_path(
+                orig_node, best_tf, f_best[best_tf].leg_dist,
+                best_tb, b_best[best_tb].leg_dist, dest_node);
+            if (path.has_value()) {
+                out_nodes = std::move(*path);
+                return best_dist;
+            }
         }
     }
-    if constexpr (CoreExpanded) {
-        return CHGraph::search_entries_core_expanded(
-            origin_entries, dest_entries, false, *ctx, *out_first_core, *out_last_core);
+    if (want_edges) {
+        return CHGraph::search_entries_edges(origin_entries, dest_entries, false, out_first, out_last, out_edges, out_nodes);
     }
-    return CHGraph::search_entries(origin_entries, dest_entries, false);
+    GraphResult res = CHGraph::search_entries(origin_entries, dest_entries, false);
+    out_nodes = std::move(res.path);
+    return res.length;
 }
 
 GraphResult TNRGraph::search_entries(const std::vector<std::pair<int, double>>& origin_entries,
                                      const std::vector<std::pair<int, double>>& dest_entries,
                                      bool length_only) const {
-    return search_entries_impl<false>(origin_entries, dest_entries, length_only, nullptr, nullptr, nullptr);
+    if (origin_entries.size() == 1 && dest_entries.size() == 1 &&
+        origin_entries[0].second == 0.0 && dest_entries[0].second == 0.0) {
+        return search(NodeIdVariant(origin_entries[0].first), NodeIdVariant(dest_entries[0].first), length_only);
+    }
+    int first = -1;
+    int last = -1;
+    std::vector<int32_t> edges;
+    std::vector<int> nodes;
+    const double dist = search_entries_core(origin_entries, dest_entries, length_only, false, first, last, edges, nodes);
+    return {std::move(nodes), dist};
 }
 
-GraphResult TNRGraph::search_entries_core_expanded(const std::vector<std::pair<int, double>>& origin_entries,
-                                                   const std::vector<std::pair<int, double>>& dest_entries,
-                                                   bool length_only,
-                                                   const CoreExpansionContext& ctx,
-                                                   int& out_first_core,
-                                                   int& out_last_core) const {
-    if (length_only) {
-        out_first_core = -1;
-        out_last_core = -1;
-        return search_entries(origin_entries, dest_entries, true);
-    }
-    return search_entries_impl<true>(origin_entries, dest_entries, false, &ctx, &out_first_core, &out_last_core);
+double TNRGraph::search_entries_edges(const std::vector<std::pair<int, double>>& origin_entries,
+                                      const std::vector<std::pair<int, double>>& dest_entries,
+                                      bool length_only,
+                                      int& out_first,
+                                      int& out_last,
+                                      std::vector<int32_t>& out_edges,
+                                      std::vector<int>& out_nodes) const {
+    return search_entries_core(origin_entries, dest_entries, length_only, true, out_first, out_last, out_edges, out_nodes);
 }

@@ -469,6 +469,18 @@ SETTINGS_CASES = [
         GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
         {**_TWO_LEVELS, "routes_to_the_boundary": ["searched", "stored"]},
     ),
+    (
+        "three levels",
+        ("python", "cpp"),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
+        {"level_count": 3, "max_node_count_of_chain": 2},
+    ),
+    (
+        "automatic levels",
+        ("python", "cpp"),
+        GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:],
+        {"level_count": "auto", "max_node_count_of_chain": 2},
+    ),
 ]
 
 
@@ -889,7 +901,8 @@ def test_tnr_length_only_on_a_reduced_graph_gives_the_shortest_length(
 # reduced origins included: distance matrices reuse these trees. A query inside
 # one chain needs no tree. In both builds, the cached tree is the tree of the
 # reduced graph: the distances of the original graph on the nodes kept, and inf
-# on the reduced nodes.
+# on the reduced nodes. After set_cache() takes these trees back, the queries
+# give the same paths.
 @pytest.mark.parametrize("iterations", _ITERATIONS)
 @_fail_instead_of_looping(seconds=20)
 def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
@@ -900,10 +913,11 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
         g = graph_class(deepcopy(graph))
         g.create_reduction(iterations)
         searched_origins = set()
+        results = {}
         for o in range(len(graph)):
             for d in range(len(graph)):
                 try:
-                    g.cached_shortest_path(o, d)
+                    results[o, d] = g.cached_shortest_path(o, d)
                 except PathNotFoundError:
                     continue  # not connected in the original graph
                 if not g.is_same_chain(o, d):
@@ -916,6 +930,9 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
                 for v, d in enumerate(full)
             ]
             assert cache[o]["distance_matrix"] == pytest.approx(expected), graph
+        g.set_cache(cache)
+        after = {pair: g.cached_shortest_path(*pair) for pair in results}
+        assert after == results, graph
 
 
 # The cached tree of a reduced origin holds the distance 0 for this origin, in

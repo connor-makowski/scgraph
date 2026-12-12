@@ -113,8 +113,8 @@ HOW A RUN GOES
 - The destination is reduced. It is replaced by the boundary nodes of its row of
   `reduced_inverse_graph`, with their distances as exit distances.
 - Both ends are kept. The search runs on the reduced graph as it is.
-`contraction_hierarchy` and `tnr` do not go through `run_with_reduced`. Each method
-routes a pair of one chain with `dijkstra_on_graph`, or searches its own hierarchy.
+`contraction_hierarchy` and `tnr` route a pair of one chain with `dijkstra_on_graph`.
+They send the other pairs through `run_with_reduced`, which searches their hierarchy.
 `expand_path` then puts the hidden nodes back between each pair of nodes of the path.
 When the destination is reduced, the nodes from the last boundary node to the
 destination are added.
@@ -159,42 +159,46 @@ add the fewest edges are reduced first, and only the chain limit ends the marks.
 `scgraph/cpp/src/reduction_rules.hpp` explains these bounds.
 
 How the data is stored. The graph of the second level is a `Graph`, kept in
-`_second_level_graph`. It keeps the node ids of the original graph. It has a row for each
-node, and the row of a reduced node of the first level is empty. Keeping the same node
-ids lets searches, A* heuristics and path expansion work across levels without
-renumbering nodes. This graph reads its own reduction, as any graph does after
-`create_reduction()`. The attributes of release 3.6, such as `reduced_graph` and `is_reduced`,
-describe the first level.
+`_second_level_graph`. It holds only the K kept nodes of the first level, with the ids 0
+to K-1. Its node k is the node `_kept_node_ids[k]` of the first level, and
+`_node_to_kept_id` gives the id at the second level of a kept node. This graph reads its
+own reduction, as any graph does after `create_reduction()`. The attributes of release
+3.6, such as `reduced_graph` and `is_reduced`, describe the first level. The pure-Python
+build also copies the edges between the kept nodes of each level into `_kept_graph`, a
+list of K rows, and its built-in searches read this copy. A bidirectional search adds a
+third copy, the inverse of `_kept_graph`.
 
 A graph gets a second level when it has more kept nodes than one chain can contain. With
 the default limit, it has more than 256 kept nodes. When one chain can contain all the
 kept nodes, the second level reduces them all. Every query then has its two ends in one
 chain of the second level, and no search reads the reduced graph of the second level.
 Without a chain limit, one chain can always contain them all. So two levels need a chain
-limit, and `level_count=2` with `max_node_count_of_chain=None` raises a ValueError. The
-graph of the second level gets no second level. The setting `routes_to_the_boundary` gives
-one value for each level. The docstring of `create_reduction()` gives the rule of
-`"auto"` for the first level of two levels.
+limit, and `level_count=2` with `max_node_count_of_chain=None` raises a ValueError. With
+`level_count=3` or more, the graph of the second level gets its own second level by the
+same rule, and so on. The docstring of `create_reduction()` gives the rule of each
+`"auto"` value, and of `level_count="auto"`.
 
 Example: a grid has 4 rows of 4 nodes, with the ids 0 to 3 in the first row and 12 to 15
 in the last. An edge of weight 1 joins each node to each of its neighbors, both ways.
 `create_reduction(level_count=2, max_node_count_of_chain=2)` keeps 8 nodes at the
 first level: 2, 4, 5, 7, 9, 10, 13 and 15. One chain of 2 nodes cannot contain them, so
-the grid gets a second level. In the graph of the second level, the row of node 4 is
-`{2: 3, 5: 1, 9: 2, 13: 3}`, and the row of node 0 is empty. At the second level, node 2
+the grid gets a second level. Its graph numbers these 8 nodes from 0 to 7, in this order.
+This example gives the ids of the grid: the row of node 4 is `{2: 3, 5: 1, 9: 2, 13: 3}`,
+and node 0 has no row. At the second level, node 2
 has 4 missing edges for 8 edges of its own, so it is marked first (chain 0). Node 4
 joins chain 0, which reaches the chain limit of 2 nodes. Node 15 starts chain 1. Every
 other kept node (5, 7, 9, 10 and 13) touches chain 0, so the chain limit keeps all five.
 
 How a run goes. `run_with_reduced` replaces a reduced origin and a reduced destination
-by the kept nodes of their rows, with their distances. It then calls itself on the graph
-of the second level, with the same algorithm. This call handles the same four cases on the
-reduction of the second level, and its search reads the reduced graph of the second level.
-Each level then expands the path with its own hidden nodes. The algorithm gets the graph
-of the second level as its argument `self`. `cached_shortest_path` reads the trees that
-the graph of the caller keeps. So it sets `uses_caller_graph=True`, and it searches the
-reduced graph of the first level. A hierarchy is built on the second level when 32
-nodes or more are kept at both levels. Otherwise, it is built on the first level.
+by the kept nodes of their rows, with their distances. It gives these nodes their ids at
+the second level, and calls itself on the graph of the second level, with the same
+algorithm. This call handles the same four cases on the reduction of the second level,
+and it goes down to the next level in the same way. Each level then gives the path the
+ids of the level below, and expands it with its own hidden nodes. The algorithm gets the
+graph of the deepest level as its argument `self`. `cached_shortest_path` reads the
+trees that the graph of the caller keeps. So it sets `uses_caller_graph=True`, and it
+searches the reduced graph of the first level. `contraction_hierarchy` and `tnr` stop
+at the level of their hierarchy: the deepest level that keeps 32 nodes or more.
 
 Example: `dijkstra(0, 15)` on the grid. Node 0 is reduced at the first level, so the
 origin becomes its row `{2: 2, 4: 1, 5: 2}`. Node 15 is kept at the first level and
@@ -216,6 +220,7 @@ the shortest length from node 0 to node 15 in the grid.
 
 import gc
 import inspect
+import operator
 import warnings
 from collections.abc import Callable
 from functools import wraps
@@ -231,6 +236,8 @@ from scgraph.graph_utils import (
     check_node_input,
     normalize_node_input,
     read_reduction_settings,
+    _active_kept_search,
+    _level_name,
     _last_search_in_thread,
 )
 from scgraph.helpers.graph_reduction import (
@@ -245,6 +252,8 @@ from scgraph.helpers.node_counts_of_chains import (
 )
 from scgraph.helpers.node_marking import mark_reduced_nodes
 from scgraph.helpers.reduction_rules import (
+    MAX_AUTO_LEVEL_COUNT,
+    MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL,
     SECOND_LEVEL_TESTS,
     REDUCTION_RULES,
     should_add_second_level,
@@ -264,6 +273,7 @@ def algorithm(
     bidirectional: bool = False,
     name: str | None = None,
     uses_caller_graph: bool = False,
+    _use_kept_graph: bool = False,
 ) -> Callable:
     """
     Function:
@@ -277,11 +287,14 @@ def algorithm(
       A `name` that is a built-in attribute of `Graph`, such as `dijkstra`, raises a ValueError.
       A name registered again gets the new function, so a notebook cell can run twice.
     - Reads the origin and the destination from the parameters `origin_id` and `destination_id`, or from the first two positions. Other names skip the handling of the reduced graph.
-    - After `create_reduction(level_count=2)`, a decorated algorithm can get another `Graph` as `self`: the graph of the second level.
+    - After `create_reduction()` with two levels or more, a decorated algorithm can get another `Graph` as `self`: the graph of a higher level.
+      This graph numbers its nodes from 0 to K-1, where K is the count of the nodes that the level below keeps.
+      The decorator gives the origin and the destination in these ids, and returns the path in the node ids of the graph of the user.
     - An algorithm that reads data of the graph on which the user called it, such as cached trees, sets `uses_caller_graph=True`.
       It then always gets this graph as `self`, and searches the first level.
+    - An algorithm that reads node ids from another argument sets `uses_caller_graph=True`. An example is a list of distances to the destination, indexed by node id.
     - An algorithm that needs extra state takes it as keyword arguments, or keeps it on a subclass of `Graph` and sets `uses_caller_graph=True`.
-      The C++ `Graph` accepts no new attribute on an instance, and the graph of the second level is a plain `Graph`.
+      The C++ `Graph` accepts no new attribute on an instance, and the graph of a higher level is a plain `Graph`.
     """
 
     def decorator(fn):
@@ -300,6 +313,7 @@ def algorithm(
                 *args,
                 is_bidirectional=bidirectional,
                 uses_caller_graph=uses_caller_graph,
+                use_kept_graph=_use_kept_graph,
                 **kwargs,
             )
 
@@ -379,6 +393,33 @@ def _replace_reduced_nodes(
     return kept_node_distances, replaced_node_ids
 
 
+def _map_node_input(
+    node_input: int | set[int] | dict[int, int | float],
+    node_to_kept_id: list[int],
+) -> int | set[int] | dict[int, int | float]:
+    # Remap an origin or destination from 0..N-1 to dense kept node ids 0..K-1.
+    if isinstance(node_input, set):
+        return {node_to_kept_id[operator.index(u)] for u in node_input}
+    if isinstance(node_input, dict):
+        return {
+            node_to_kept_id[operator.index(u)]: d for u, d in node_input.items()
+        }
+    return node_to_kept_id[operator.index(node_input)]
+
+
+def _replace_call_arg(
+    args: list,
+    kwargs: dict,
+    name: str,
+    position: int,
+    value: object,
+) -> None:
+    if name in kwargs or len(args) <= position:
+        kwargs[name] = value
+    else:
+        args[position] = value
+
+
 def _without_gc(fn):
     # create_reduction() allocates one dict per node and per direction. The cyclic
     # garbage collector runs because of these allocations, finds nothing to collect,
@@ -415,17 +456,23 @@ def build_reduction_level_statistics(graph: "GraphReducer") -> list[dict]:
     if reduction is None:
         return []
     rows = [
-        _describe_level("first level", reduction, reduction.kept_node_count)
+        _describe_level(_level_name(0), reduction, reduction.kept_node_count)
     ]
-    second_level_kept_node_count = graph._second_level_kept_node_count
-    if second_level_kept_node_count is not None:
+    current = graph
+    level_index = 1
+    while True:
+        next_level = getattr(current, "_second_level_graph", None)
+        if next_level is None or next_level._reduction is None:
+            break
         rows.append(
             _describe_level(
-                "second level",
-                graph._second_level_graph._reduction,
-                second_level_kept_node_count,
+                _level_name(level_index),
+                next_level._reduction,
+                next_level._reduction.kept_node_count,
             )
         )
+        current = next_level
+        level_index += 1
     return rows
 
 
@@ -465,8 +512,8 @@ class GraphReducer:
         Returns:
 
         - A new list of rows. Each row is a dict with these keys:
-            - `name`: `"first level"` or `"second level"`
-            - `kept_node_count`: the count of the nodes that the level keeps. For the second level, it is the count of the nodes that both levels keep.
+            - `name`: `"first level"`, `"second level"`, `"third level"`, then `"4th level"` and so on
+            - `kept_node_count`: the count of the nodes that the level keeps. For a higher level, it is the count of the nodes that this level and every level below it keep.
             - `stored_edge_count`: the count of edges that the level stores, in `reduced_graph` and in `reduced_inverse_graph` together
             - `routes_to_the_boundary`: `"stored"` when the level stores its routes to the boundary, `"searched"` when a search finds them. It shows the value that `"auto"` chose.
         """
@@ -495,44 +542,70 @@ class GraphReducer:
         self.is_reduced = None
         self.reduced_node_chain_ids = None
         self._second_level_graph = None
-        self._compact_core_built = False
-        self._kept_node_ids = []
-        self._node_to_core_id = []
-        self._compact_reduced_graph = []
+        self._kept_graph: list[dict[int, int | float]] | None = None
+        self._kept_inverse_graph: list[dict[int, int | float]] | None = None
+        self._kept_node_ids_list: list[int] | None = None
+        self._node_to_kept_id_list: list[int] | None = None
+        self._composed_parent_to_orig: list[int] | None = None
+        self._composed_to_orig: list[int] | None = None
 
-    def _ensure_compact_core(
-        self, excluded_mask: bytes | list[bool] | None = None
-    ) -> None:
-        """Build the compact kept-core graph (0..K-1) for CH/TNR on a reduced graph."""
-        if (
-            getattr(self, "_compact_core_built", False)
-            or self._reduction is None
-        ):
+    def _ensure_kept_graph(self) -> None:
+        """Build the dense 0..K-1 kept-node graph lazily from the reduction."""
+        if self._kept_graph is not None or self._reduction is None:
             return
         is_reduced = self._reduction.node_is_reduced
         n = len(is_reduced)
-        kept_node_ids: list[int] = []
-        node_to_core_id = [-1] * n
-        for u in range(n):
-            if not is_reduced[u] and (
-                excluded_mask is None or not excluded_mask[u]
-            ):
-                node_to_core_id[u] = len(kept_node_ids)
-                kept_node_ids.append(u)
+        kept_node_ids = [u for u in range(n) if not is_reduced[u]]
+        node_to_kept_id = [-1] * n
+        for kept_id, orig_id in enumerate(kept_node_ids):
+            node_to_kept_id[orig_id] = kept_id
         reduced_graph = self.reduced_graph
         assert reduced_graph is not None
-        compact_graph: list[dict[int, int | float]] = []
-        for u in kept_node_ids:
-            row: dict[int, int | float] = {}
-            for v, w in reduced_graph[u].items():
-                cv = node_to_core_id[v]
-                if cv >= 0:
-                    row[cv] = w
-            compact_graph.append(row)
-        self._kept_node_ids = kept_node_ids
-        self._node_to_core_id = node_to_core_id
-        self._compact_reduced_graph = compact_graph
-        self._compact_core_built = True
+        kept_graph: list[dict[int, int | float]] = [
+            {
+                node_to_kept_id[v]: w
+                for v, w in reduced_graph[u].items()
+                if node_to_kept_id[v] >= 0
+            }
+            for u in kept_node_ids
+        ]
+        self._kept_node_ids_list = kept_node_ids
+        self._node_to_kept_id_list = node_to_kept_id
+        self._kept_graph = kept_graph
+        self._kept_inverse_graph = None
+
+    def _ensure_kept_inverse_graph(self) -> None:
+        """Build the reverse of `_kept_graph` lazily on first bidirectional use."""
+        if self._kept_inverse_graph is not None:
+            return
+        self._ensure_kept_graph()
+        assert self._kept_graph is not None
+        kept_inverse_graph: list[dict[int, int | float]] = [
+            {} for _ in range(len(self._kept_graph))
+        ]
+        for u, row in enumerate(self._kept_graph):
+            for v, w in row.items():
+                kept_inverse_graph[v][u] = w
+        self._kept_inverse_graph = kept_inverse_graph
+
+    @property
+    def _kept_node_ids(self) -> list[int]:
+        self._ensure_kept_graph()
+        return self._kept_node_ids_list or []
+
+    @property
+    def _node_to_kept_id(self) -> list[int]:
+        self._ensure_kept_graph()
+        return self._node_to_kept_id_list or []
+
+    def _get_or_build_to_orig(self, parent_to_orig: list[int]) -> list[int]:
+        if self._composed_parent_to_orig is not parent_to_orig:
+            self._composed_parent_to_orig = parent_to_orig
+            self._composed_to_orig = [
+                parent_to_orig[u] for u in self._kept_node_ids
+            ]
+        assert self._composed_to_orig is not None
+        return self._composed_to_orig
 
     def _find_hidden_nodes(
         self, node_id: int, kept_node_id: int, inverse: bool
@@ -664,29 +737,43 @@ class GraphReducer:
         limits = (
             settings.max_edge_count_of_node_to_remove_beaten_edges_of_each_level
         )
+        chain_limits = settings.max_node_count_of_chain_of_each_level
         try:
             node_is_reduced = self._mark_reduced_nodes(
                 settings.iterations,
                 settings.reduction_rule,
-                settings.max_node_count_of_chain,
+                chain_limits[0],
             )
-            has_two_levels = settings.level_count == 2
             self._reduce_with(
                 self._build_reduction_from_marks(
                     node_is_reduced,
                     settings.routes_to_the_boundary_of_each_level[0],
-                    has_two_levels,
+                    False,
                     limits[0],
                 ),
                 0,
             )
-            if has_two_levels:
-                self._add_second_level(
+            # `settings.level_count` is -1 for `level_count="auto"`.
+            auto_levels = settings.level_count == -1
+            max_levels = (
+                MAX_AUTO_LEVEL_COUNT if auto_levels else settings.level_count
+            )
+            min_pct = MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL if auto_levels else 0
+            current = self
+            for level_idx in range(1, max_levels):
+                slot = 1 if auto_levels else level_idx
+                chain_limit = chain_limits[slot]
+                assert chain_limit is not None
+                current._add_second_level(
                     settings.iterations,
-                    settings.max_node_count_of_chain,
-                    settings.routes_to_the_boundary_of_each_level[1],
-                    limits[1],
+                    chain_limit,
+                    settings.routes_to_the_boundary_of_each_level[slot],
+                    limits[slot],
+                    min_reduction_percent=min_pct,
                 )
+                if current._second_level_graph is None:
+                    break
+                current = current._second_level_graph
         except Exception:
             self._reduction_settings = None
             self.reset_cache()
@@ -697,8 +784,14 @@ class GraphReducer:
         iterations: int = -1,
         *,
         reduction_rule: str = "star_mesh",
-        level_count: int = 1,
-        max_node_count_of_chain: int | None = DEFAULT_MAX_NODE_COUNT_OF_CHAIN,
+        level_count: int | str = 1,
+        max_node_count_of_chain: (
+            int
+            | None
+            | str
+            | list[int | None | str]
+            | tuple[int | None | str, ...]
+        ) = "auto",
         routes_to_the_boundary: str | list[str] | tuple[str, ...] = "auto",
         max_edge_count_of_node_to_remove_beaten_edges: (
             int | None | str | list | tuple
@@ -711,7 +804,7 @@ class GraphReducer:
         - Configure a reduction of this graph, and build it unless `lazy` is True.
         - The reduction rule marks the reduced nodes. A search visits the kept nodes, which are the other nodes.
         - A chain is a group of reduced nodes joined by edges. A contracted edge stands for the shortest route between two kept nodes through a chain.
-        - A level is one reduction. The second level reduces the graph of the kept nodes of the first level.
+        - A level is one reduction. Each level after the first reduces the graph of the kept nodes of the level below.
         - The graph keeps the settings across edits and `reset_cache()`, and builds the reduction again at the next search or `prepare()`. `remove_reduction()` removes the settings.
         - `reduced_graph`, `reduced_inverse_graph`, their connections, `reduced_node_chain_ids` and `is_reduced` describe the first level. `reduction_level_statistics` describes each level.
         - Every setting gives the same route lengths. With another value of a setting, a search can return another route of the same length.
@@ -735,18 +828,22 @@ class GraphReducer:
               - `"pass_through"`: A route can only pass through the node. It marks the pass-through nodes of release 3.6, in another order.
             - Default: "star_mesh"
         - `level_count`:
-            - Type: int
-            - What: The count of levels: 1 or 2.
-              - Choose 2 for many searches between two edits. A search then visits fewer nodes, and the build takes more time and memory.
-              - A graph gets its second level only when its first level keeps more nodes than `max_node_count_of_chain`.
-              - `cached_shortest_path`, `contraction_hierarchy` and `tnr` search the first level.
+            - Type: int | str
+            - What: The count of levels: an int from 1 to 16, or `"auto"`.
+              - Choose 2 or more, or `"auto"`, for many searches between edits. Each level reduces the kept nodes of the level below, so a search visits fewer nodes.
+              - The build adds a level only when the level below keeps more nodes than the chain limit of the new level, and when the new level marks a node. So a graph can get fewer levels than `level_count`.
+              - `"auto"` adds levels by the same rule, up to 16 levels. It also stops before a level that reduces fewer than 30 % of the nodes that the level below keeps.
+              - With `"auto"`, the count of levels is not known before the build. So a list of values for each level raises a `ValueError`.
+              - `contraction_hierarchy` and `tnr` build their hierarchy on the kept nodes of the deepest level that keeps 32 nodes or more. When no higher level keeps 32 nodes, they use the first level.
             - Default: 1
         - `max_node_count_of_chain`:
-            - Type: int | None
-            - What: The largest node count of a chain: an int of 1 or more, or None for no limit.
-              - A larger limit reduces more nodes, so a search visits fewer nodes, and the build takes more time.
-              - Two levels need a limit.
-            - Default: 256
+            - Type: int | None | str | list[int | None | str] | tuple[int | None | str, ...]
+            - What: The largest node count of a chain: an int of 1 or more, None for no limit, `"auto"`, or a list with one value for each level.
+              - A larger limit reduces more nodes per level, so a search visits fewer nodes, and the build takes more time.
+              - `"auto"` gives 256 at each level for 1 or 2 levels, and `[64, 128, 128]` for 3 levels.
+                It gives 64 at each level for 4 levels or more, and for `level_count="auto"`.
+              - Only the first level accepts None. An item `"auto"` of a list takes the value of `"auto"` at its level.
+            - Default: "auto"
         - `routes_to_the_boundary`:
             - Type: str | list[str] | tuple[str, ...]
             - What: The form of the routes to the boundary of a level. A route to the boundary joins a reduced node to a kept node next to its chain.
@@ -755,13 +852,12 @@ class GraphReducer:
               - Choose `"stored"` also for `distance_matrix` and for many calls of `cached_shortest_path` from the same origins. Such a query reads a tree and runs no search of the graph. With `"searched"`, the searches inside the chains take most of its time.
               - `"searched"`: A search finds the routes inside the chain. The level uses less memory and builds faster, and each search takes more time.
               - `"auto"`: scgraph chooses, by the rule of `"auto"` below.
-              - With two levels, `["searched", "stored"]` uses less memory than `"auto"`, and a search stays fast. `"searched"` uses the least memory.
-              - The rule of `"auto"`. The first level of two levels stores its routes, because a search then visits the few kept nodes of the second level.
-              - A geograph with metrics other than `length` is an exception. `get_pareto_paths` searches the kept nodes of its first level, so this level follows the rule of another level. `["stored", "auto"]` stores the routes of its first level, for a faster search by one metric.
-              - Another level stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain. The rule counts only the kept nodes that have an edge.
-              - Example: a level keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so the level stores its routes.
+              - The rule of `"auto"`. Level 1 stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain, and searches them otherwise. The count includes only the kept nodes with an edge.
+                A query at level 1 searches the routes of one origin and one destination. So on a large graph, `"searched"` saves memory and build time for a small cost of each query.
+              - A higher level always stores its routes with `"auto"`. A query at a higher level starts from every boundary node of its origin at the level below. Each of these nodes would need a search of its routes.
+              - Example: level 1 keeps 2,000 nodes, and its largest chain has 200 nodes. 2,000 is below 140 x 200 = 28,000, so level 1 stores its routes.
               - With `"auto"`, a level with a negative weight stores its routes. With the C++ extension, `"searched"` raises a `ValueError` on such a level.
-              - On a level without stored routes, a hierarchy or a read of `reduced_graph_connections` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
+              - On a level without stored routes, a read of `reduced_graph_connections` builds a second reduction with stored routes. The graph keeps it until `reset_cache()`.
               - The pure-Python build stores the routes of every level, so `"searched"` gives a `UserWarning`.
             - Default: "auto"
         - `max_edge_count_of_node_to_remove_beaten_edges`:
@@ -772,9 +868,9 @@ class GraphReducer:
               - The step tries the routes through a kept node only when this node has this count of edges out or fewer. The count of routes through one node grows with the square of its edge count, so the limit keeps the build short.
               - `0`: The step does not run. `None`: The step tries every kept node.
               - Give one value for every level, or a list with one value for each level, such as `[0, None]`.
-              - `"auto"`: 0 at the first level, and 256 at the second level. At the first level, the step makes the build longer and no search faster.
+              - `"auto"`: 0 at the first level, and 256 at each higher level. At the first level, the step makes the build longer and no search faster.
               - Choose a larger value, or `None`, when the searches matter more than the build.
-              - Read `reduction_level_statistics` first. When `stored_edge_count / (2 * kept_node_count)` of the second level is above the limit, most kept nodes have more edges than the limit, and the level keeps its beaten edges.
+              - Read `reduction_level_statistics` first. When `stored_edge_count / (2 * kept_node_count)` of a higher level is above the limit, most kept nodes have more edges than the limit, and the level keeps its beaten edges.
               - The step needs one metric and weights that are not negative.
               - With several metrics or a negative weight, the step does not run, whatever the value. `reduction_level_statistics` then shows the same `stored_edge_count` for every value.
             - Default: "auto"
@@ -839,29 +935,16 @@ class GraphReducer:
         max_node_count_of_chain: int,
         routes_to_the_boundary: str,
         max_edge_count_of_node_to_remove_beaten_edges: int | None,
+        min_reduction_percent: int = 0,
     ) -> None:
         """
-        Add the second level of a reduction with `level_count=2`. Do nothing
-        when one chain can contain every kept node of the graph. The section
-        THE SECOND LEVEL of this module gives the reason. `create_reduction()`
-        and `GeoGraph` call this method.
+        Add the next level of a multi-level reduction. Do nothing when one chain
+        can contain every kept node of the graph, when no node is marked, or
+        when the marked fraction is below `min_reduction_percent`.
+        `create_reduction()` and `GeoGraph` call this method.
 
         An error leaves the graph not reduced, as an error of the first level
         does.
-
-        Args:
-            iterations: The largest count of passes of each stage and of each
-                later test.
-            max_node_count_of_chain: The largest node count of a chain of the
-                second level.
-            routes_to_the_boundary: The setting of the second level. Only the C++
-                build reads it.
-            max_edge_count_of_node_to_remove_beaten_edges: The limit of the
-                removal of the beaten edges of the second level, an int or None.
-
-        Raises:
-            NegativeCycleError: A search of the reduction of the second level
-                found a cycle of negative length.
         """
         if self._reduction is None or not should_add_second_level(
             self._reduction.kept_node_count, max_node_count_of_chain
@@ -877,6 +960,8 @@ class GraphReducer:
             ),
             routes_to_the_boundary,
             max_edge_count_of_node_to_remove_beaten_edges,
+            skip_if_empty_marks=True,
+            min_reduction_percent=min_reduction_percent,
         )
 
     def _add_second_level_from_marks(
@@ -904,14 +989,23 @@ class GraphReducer:
             NegativeCycleError: A search of the reduction of the second level
                 found a cycle of negative length.
         """
-        if len(node_is_reduced) != len(self._graph):
-            raise ValueError("expected one mark per node")
         if self._reduction is None:
+            if len(node_is_reduced) != len(self._graph):
+                raise ValueError("expected one mark per node")
             return
+        self._ensure_kept_graph()
+        kept_node_ids = self._kept_node_ids
+        if len(node_is_reduced) == len(self._graph):
+            compact_marks = bytes(node_is_reduced[u] for u in kept_node_ids)
+        elif len(node_is_reduced) == len(kept_node_ids):
+            compact_marks = bytes(node_is_reduced)
+        else:
+            raise ValueError("expected one mark per node")
         self._add_second_level_marked_by(
-            lambda second_level_graph: node_is_reduced,
+            lambda second_level_graph: compact_marks,
             routes_to_the_boundary,
             max_edge_count_of_node_to_remove_beaten_edges,
+            skip_if_empty_marks=False,
         )
 
     def _get_second_level_marks(self) -> bytes | None:
@@ -919,9 +1013,18 @@ class GraphReducer:
         for a node that the second level reduces), or None when this graph has no
         second level."""
         second_level_graph = self._second_level_graph
-        if second_level_graph is None or second_level_graph._reduction is None:
+        if (
+            self._reduction is None
+            or second_level_graph is None
+            or second_level_graph._reduction is None
+        ):
             return None
-        return bytes(second_level_graph._reduction.node_is_reduced)
+        self._ensure_kept_graph()
+        l2_marks = second_level_graph._reduction.node_is_reduced
+        expanded = bytearray(len(self._graph))
+        for kept_id, orig_id in enumerate(self._kept_node_ids):
+            expanded[orig_id] = l2_marks[kept_id]
+        return bytes(expanded)
 
     @property
     def _second_level_kept_node_count(self) -> int | None:
@@ -934,12 +1037,7 @@ class GraphReducer:
             or second_level_graph._reduction is None
         ):
             return None
-        # The graph of the second level has a row for every node of this graph.
-        # No test marks a node without an edge, so its reduction counts the
-        # reduced nodes of the first level as kept nodes.
-        return second_level_graph._reduction.kept_node_count - (
-            self._reduction.node_count - self._reduction.kept_node_count
-        )
+        return second_level_graph._reduction.kept_node_count
 
     @_without_gc
     def _add_second_level_marked_by(
@@ -947,33 +1045,35 @@ class GraphReducer:
         mark_nodes: Callable,
         routes_to_the_boundary: str,
         max_edge_count_of_node_to_remove_beaten_edges: int | None,
+        skip_if_empty_marks: bool = False,
+        min_reduction_percent: int = 0,
     ) -> None:
-        # Build the graph of the second level, and keep it in `_second_level_graph`.
-        # `mark_nodes(second_level_graph)` returns the marks of the second level, and
-        # the graph of the second level reads the reduction of these marks.
-        # `scgraph.graph` imports this module, so this module imports
+        # Build the dense K-node graph of the next level, and keep it in
+        # `_second_level_graph`. `mark_nodes(second_level_graph)` returns the
+        # marks of the level, and the child graph reads the reduction of these
+        # marks. `scgraph.graph` imports this module, so this module imports
         # `scgraph.graph` only when the method runs.
         import scgraph.graph
 
         try:
-            # The graph of the second level shares the outgoing edges of each
-            # kept node with `reduced_graph`, and one empty dict for every
-            # reduced node of the first level. Nothing edits this graph, so
-            # nothing is copied.
-            no_outgoing_edges = {}
-            second_level_graph = scgraph.graph.Graph(
-                [
-                    no_outgoing_edges if node_is_reduced else edges_of_node
-                    for node_is_reduced, edges_of_node in zip(
-                        self.is_reduced, self.reduced_graph
-                    )
-                ]
-            )
+            self._ensure_kept_graph()
+            assert self._kept_graph is not None
+            second_level_graph = scgraph.graph.Graph(self._kept_graph)
+            marks = mark_nodes(second_level_graph)
+            if skip_if_empty_marks or min_reduction_percent > 0:
+                marked_count = sum(1 for m in marks if m)
+                if marked_count == 0:
+                    return
+                if (
+                    min_reduction_percent > 0
+                    and marked_count * 100 < len(marks) * min_reduction_percent
+                ):
+                    return
             second_level_graph._reduce_with(
                 second_level_graph._build_reduction_from_marks(
-                    mark_nodes(second_level_graph),
+                    marks,
                     routes_to_the_boundary,
-                    False,
+                    True,
                     max_edge_count_of_node_to_remove_beaten_edges,
                 ),
                 0,
@@ -988,7 +1088,7 @@ class GraphReducer:
         self,
         node_is_reduced: bytes | list[bool],
         routes_to_the_boundary: str,
-        is_first_of_two_levels: bool,
+        is_higher_level: bool,
         max_edge_count_of_node_to_remove_beaten_edges: int | None,
     ) -> GraphReduction:
         """
@@ -999,7 +1099,7 @@ class GraphReducer:
         The graph does not read the reduction. `GeoGraph` calls this method.
 
         The C++ kernel chooses with `routes_to_the_boundary` and
-        `is_first_of_two_levels` whether the reduction has routes to the
+        `is_higher_level` whether the reduction has routes to the
         boundary. The pure-Python kernel builds the routes to the boundary of
         every reduced node, because its searches read them.
 
@@ -1078,6 +1178,9 @@ class GraphReducer:
         *args,
         is_bidirectional: bool = False,
         uses_caller_graph: bool = False,
+        use_kept_graph: bool = False,
+        max_descent_levels: int = -1,
+        _parent_to_orig: list[int] | None = None,
         **kwargs,
     ) -> object:
         """
@@ -1086,7 +1189,7 @@ class GraphReducer:
         - Run a graph routing function on the reduced graph.
         - Same-chain queries route directly on the unreduced graph.
         - A reduced destination is replaced by the boundary nodes of its row of `reduced_inverse_graph`.
-        - For a bidirectional algorithm, a reduced origin is also replaced by the boundary nodes of its row of `reduced_graph`.
+        - For a bidirectional algorithm or dense kept-graph execution, a reduced origin is also replaced by the boundary nodes of its row of `reduced_graph`.
         - With a second level, reduced origins are also replaced, and the search runs on the reduced graph of the second level, unless `uses_caller_graph` is True.
 
         Required Arguments:
@@ -1121,8 +1224,10 @@ class GraphReducer:
             check_node_input(destination_id, len(is_reduced), "Destination")
 
         # 1. Same-chain check: solve on unreduced graph with dijkstra
-        if destination_id is not None and self.is_same_chain(
-            origin_id, destination_id
+        if (
+            origin_id is not None
+            and destination_id is not None
+            and self.is_same_chain(origin_id, destination_id)
         ):
             length_only = kwargs.get("length_only", False)
             if len(args) > 2:  # length_only may also be passed by position
@@ -1137,96 +1242,140 @@ class GraphReducer:
                 self, origin_id, destination_id, length_only
             )
 
-        dest_dict = (
-            None
-            if destination_id is None
-            else normalize_node_input(destination_id)
-        )
-
-        # Bidirectional searches must start and end on non-reduced nodes: only
-        # there is reduced_inverse_graph exactly the reverse of reduced_graph.
-        # Their reduced origins are replaced by the boundary nodes they reach
-        # (rows of reduced_graph); reduced destinations are replaced by their
-        # boundary entry nodes for every search (step 3). One-sided searches
-        # keep a reduced origin: they only read reduced_graph. A search on the
-        # second level also replaces a reduced origin, because the graph of the
-        # second level has no row for a reduced node of this level.
+        effective_max_descent = 0 if uses_caller_graph else max_descent_levels
         second_level_graph = (
             None
-            if uses_caller_graph
+            if effective_max_descent == 0 or origin_id is None
             else getattr(self, "_second_level_graph", None)
         )
-        origin_dict = (
-            None if origin_id is None else normalize_node_input(origin_id)
-        )
-        origin_map = {}
-        if (
-            (is_bidirectional or second_level_graph is not None)
-            and origin_dict is not None
-            and any(is_reduced[oid] for oid in origin_dict)
-        ):
-            effective_origin_dict, origin_map = _replace_reduced_nodes(
-                origin_dict, is_reduced, self.reduced_graph
-            )
-            args = list(args)
-            if "origin_id" in kwargs or not args:
-                kwargs = dict(kwargs)
-                kwargs["origin_id"] = effective_origin_dict
-            else:
-                args[0] = effective_origin_dict
+        needs_kept_endpoints = second_level_graph is not None or use_kept_graph
+        call_args = list(args)
+        call_kwargs = dict(kwargs)
 
-        def search(*search_args, **search_kwargs):
-            # A search visits kept nodes only, so with a second level it runs on
-            # the reduced graph of the second level. Its path holds the node ids
-            # of this graph.
-            if second_level_graph is None:
-                return func(self, *search_args, **search_kwargs)
-            return GraphReducer.run_with_reduced(
+        # Bidirectional searches, kept-graph searches, and second-level searches
+        # must start and end on kept nodes: replace any reduced origin by the
+        # boundary kept nodes of its row of `reduced_graph`.
+        origin_map: dict[int, int] = {}
+        effective_origin = origin_id
+        if origin_id is not None:
+            origin_dict = normalize_node_input(origin_id)
+            if (is_bidirectional or needs_kept_endpoints) and any(
+                is_reduced[oid] for oid in origin_dict
+            ):
+                effective_origin, origin_map = _replace_reduced_nodes(
+                    origin_dict, is_reduced, self.reduced_graph
+                )
+                _replace_call_arg(
+                    call_args, call_kwargs, "origin_id", 0, effective_origin
+                )
+
+        # Replace any reduced destination by the boundary kept nodes of its row
+        # of `reduced_inverse_graph`.
+        destination_map: dict[int, int] = {}
+        effective_dest = destination_id
+        if destination_id is not None:
+            dest_dict = normalize_node_input(destination_id)
+            if any(is_reduced[did] for did in dest_dict):
+                effective_dest, destination_map = _replace_reduced_nodes(
+                    dest_dict, is_reduced, self.reduced_inverse_graph
+                )
+                _replace_call_arg(
+                    call_args, call_kwargs, "destination_id", 1, effective_dest
+                )
+
+        if second_level_graph is not None:
+            kept_node_ids = self._kept_node_ids
+            node_to_kept_id = self._node_to_kept_id
+            _replace_call_arg(
+                call_args,
+                call_kwargs,
+                "origin_id",
+                0,
+                _map_node_input(effective_origin, node_to_kept_id),
+            )
+            if effective_dest is not None:
+                _replace_call_arg(
+                    call_args,
+                    call_kwargs,
+                    "destination_id",
+                    1,
+                    _map_node_input(effective_dest, node_to_kept_id),
+                )
+            # Only the built-in searches of the pure-Python build set
+            # `use_kept_graph`. The C++ `Graph` has no `_get_or_build_to_orig`.
+            child_to_orig = (
+                None
+                if not use_kept_graph
+                else (
+                    kept_node_ids
+                    if _parent_to_orig is None
+                    else self._get_or_build_to_orig(_parent_to_orig)
+                )
+            )
+            next_descent = (
+                effective_max_descent - 1 if effective_max_descent > 0 else -1
+            )
+            res = GraphReducer.run_with_reduced(
                 second_level_graph,
                 func,
-                *search_args,
+                *call_args,
                 is_bidirectional=is_bidirectional,
-                **search_kwargs,
+                use_kept_graph=use_kept_graph,
+                max_descent_levels=next_descent,
+                _parent_to_orig=child_to_orig,
+                **call_kwargs,
             )
-
-        def restore_origin(path):
-            if (
-                path
-                and path[0] in origin_map
-                and origin_map[path[0]] != path[0]
-            ):
-                return [origin_map[path[0]]] + path
-            return path
-
-        # 2. Unreduced destinations (or None)
-        if dest_dict is None or all(
-            not is_reduced[did] for did in dest_dict.keys()
-        ):
-            res = search(*args, **kwargs)
-            if isinstance(res, dict) and "path" in res:
-                res["path"] = self.expand_path(restore_origin(res["path"]))
-            return res
-
-        # 3. Reduced destination(s), replaced by their boundary entry nodes
-        effective_dest_dict, destination_map = _replace_reduced_nodes(
-            dest_dict, is_reduced, self.reduced_inverse_graph
-        )
-
-        call_kwargs = dict(kwargs)
-        call_args = list(args)
-        if "destination_id" in call_kwargs:
-            call_kwargs["destination_id"] = effective_dest_dict
-        elif len(call_args) > 1:
-            call_args[1] = effective_dest_dict
+            if isinstance(res, dict) and res.get("path"):
+                res["path"] = [kept_node_ids[k] for k in res["path"]]
+        elif use_kept_graph and origin_id is not None:
+            kept_node_ids = self._kept_node_ids
+            node_to_kept_id = self._node_to_kept_id
+            _replace_call_arg(
+                call_args,
+                call_kwargs,
+                "origin_id",
+                0,
+                _map_node_input(effective_origin, node_to_kept_id),
+            )
+            if effective_dest is not None:
+                _replace_call_arg(
+                    call_args,
+                    call_kwargs,
+                    "destination_id",
+                    1,
+                    _map_node_input(effective_dest, node_to_kept_id),
+                )
+            to_orig = (
+                kept_node_ids
+                if _parent_to_orig is None
+                else self._get_or_build_to_orig(_parent_to_orig)
+            )
+            prev_graph = getattr(_active_kept_search, "graph", None)
+            prev_to_orig = getattr(_active_kept_search, "to_orig", None)
+            _active_kept_search.graph = self
+            _active_kept_search.to_orig = to_orig
+            try:
+                res = func(self, *call_args, **call_kwargs)
+            finally:
+                _active_kept_search.graph = prev_graph
+                _active_kept_search.to_orig = prev_to_orig
+            if isinstance(res, dict) and res.get("path"):
+                res["path"] = [kept_node_ids[k] for k in res["path"]]
         else:
-            call_kwargs["destination_id"] = effective_dest_dict
+            res = func(self, *call_args, **call_kwargs)
 
-        res = search(*call_args, **call_kwargs)
-        if not isinstance(res, dict):
+        if not isinstance(res, dict) or not res.get("path"):
             return res
 
-        if "path" in res and res["path"]:
-            expanded_path = self.expand_path(restore_origin(res["path"]))
+        path = res["path"]
+        if (
+            origin_map
+            and path[0] in origin_map
+            and origin_map[path[0]] != path[0]
+        ):
+            path = [origin_map[path[0]]] + path
+        expanded_path = self.expand_path(path)
+        if destination_map:
             reached_boundary = expanded_path[-1]
             destination = destination_map.get(
                 reached_boundary, reached_boundary
@@ -1237,8 +1386,7 @@ class GraphReducer:
                 expanded_path += self.expand_path(
                     [reached_boundary, destination]
                 )[1:]
-            res["path"] = expanded_path
-
+        res["path"] = expanded_path
         return res
 
     def _dijkstra_on_same_chain(

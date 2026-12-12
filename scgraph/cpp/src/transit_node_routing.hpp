@@ -109,15 +109,23 @@ private:
                                                              double df,
                                                              int tb_local,
                                                              double db,
-                                                             int dest_node,
-                                                             const CoreExpansionContext* ctx = nullptr) const;
-    template <bool CoreExpanded>
-    GraphResult search_entries_impl(const std::vector<std::pair<int, double>>& origin_entries,
-                                    const std::vector<std::pair<int, double>>& dest_entries,
-                                    bool length_only,
-                                    const CoreExpansionContext* ctx,
-                                    int* out_first_core,
-                                    int* out_last_core) const;
+                                                             int dest_node) const;
+    bool reconstruct_transit_edges(int origin_node,
+                                   int tf_local,
+                                   double df,
+                                   int tb_local,
+                                   double db,
+                                   int dest_node,
+                                   std::vector<int32_t>& out_edges,
+                                   std::vector<int>& out_nodes) const;
+    double search_entries_core(const std::vector<std::pair<int, double>>& origin_entries,
+                               const std::vector<std::pair<int, double>>& dest_entries,
+                               bool length_only,
+                               bool want_edges,
+                               int& out_first,
+                               int& out_last,
+                               std::vector<int32_t>& out_edges,
+                               std::vector<int>& out_nodes) const;
 
 public:
     // Constructor for preprocessing from unordered_map adjacency lists
@@ -152,12 +160,13 @@ public:
     GraphResult search_entries(const std::vector<std::pair<int, double>>& origin_entries,
                                const std::vector<std::pair<int, double>>& dest_entries,
                                bool length_only = false) const;
-    GraphResult search_entries_core_expanded(const std::vector<std::pair<int, double>>& origin_entries,
-                                             const std::vector<std::pair<int, double>>& dest_entries,
-                                             bool length_only,
-                                             const CoreExpansionContext& ctx,
-                                             int& out_first_core,
-                                             int& out_last_core) const;
+    double search_entries_edges(const std::vector<std::pair<int, double>>& origin_entries,
+                                const std::vector<std::pair<int, double>>& dest_entries,
+                                bool length_only,
+                                int& out_first,
+                                int& out_last,
+                                std::vector<int32_t>& out_edges,
+                                std::vector<int>& out_nodes) const;
     GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const {
         return search(origin_id, destination_id, length_only);
     }

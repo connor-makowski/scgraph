@@ -430,13 +430,13 @@ inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SE
 //   Example: a level keeps 2,000 nodes and its largest chain has 200 nodes. 140 x 200 = 28,000.
 //   2,000 is below 28,000, so the function returns true.
 //
-// THE FIRST LEVEL OF TWO LEVELS
-//   With two levels and one metric, a search reads the kept nodes of the second level. These
-//   nodes are few, so a search in a chain of the first level is a large part of a query. So
-//   with AUTO, build_graph_reduction stores the routes of the first level of two levels when
-//   the reduction has one metric. With several metrics, get_pareto_paths searches the kept nodes
-//   of the first level. So the first level of a reduction with several metrics follows the rule
-//   of one level.
+// HIGHER LEVELS
+//   With level_count >= 2, level 1 has no boundary fan-out (only the query's origin and
+//   destination enter), so it follows the size rule above: stored on small/medium graphs,
+//   searched on huge graphs. Higher levels (level 2 and above) receive multi-terminal boundary
+//   fan-out from the level below, where searching multiplies local Dijkstras across levels while
+//   storing is compact. So with AUTO, build_graph_reduction always stores routes to the boundary
+//   on higher levels (`is_higher_level = true`).
 bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_count_of_the_largest_chain);
 
 // Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a
@@ -445,12 +445,12 @@ bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_c
 // weight with several metrics. Throws
 // NegativeCycleException (graph_utils.hpp) when a search finds a cycle of negative length. The
 // nodes of such a cycle are all reduced, or all reduced but one. The overload below describes
-// `routes_to_the_boundary`, `is_first_of_two_levels`,
+// `routes_to_the_boundary`, `is_higher_level`,
 // `max_edge_count_of_node_to_remove_beaten_edges`, and the error for SEARCHED with a negative
 // weight.
 std::shared_ptr<GraphReduction> build_graph_reduction(
     const GraphEdgeArrays& edges, std::span<const uint8_t> node_is_reduced,
-    RoutesToTheBoundary routes_to_the_boundary = RoutesToTheBoundary::STORED, bool is_first_of_two_levels = false,
+    RoutesToTheBoundary routes_to_the_boundary = RoutesToTheBoundary::STORED, bool is_higher_level = false,
     std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges = 0);
 
 // This overload of build_graph_reduction is for a caller that already holds the inverse edges.
@@ -458,13 +458,13 @@ std::shared_ptr<GraphReduction> build_graph_reduction(
 // edge ids. The arrays are not checked. `free_inverse_edges` is a function of the caller that
 // frees the inverse edges. The kernel calls it when it has read the inverse edges for the last
 // time. So the caller can free them before the kernel allocates the second reduced graph.
-// `routes_to_the_boundary` is the setting of the level. `is_first_of_two_levels` is true for the
-// first level of a reduction with two levels. The kernel omits the routes to the boundary only
+// `routes_to_the_boundary` is the setting of the level. `is_higher_level` is true for level 2 and
+// above of a multi-level reduction. The kernel omits the routes to the boundary only
 // when no weight is negative and the marks make one chain or more. It then omits them in two
 // cases:
 //   - with SEARCHED;
-//   - with AUTO, when should_store_routes_to_the_boundary returns false and the level is not the
-//     first level of two levels with one metric.
+//   - with AUTO, when should_store_routes_to_the_boundary returns false and `is_higher_level` is
+//     false.
 // The rows of the reduced nodes then stay empty, and has_routes_to_the_boundary() returns false.
 // Throws std::invalid_argument for SEARCHED with one metric and a negative weight.
 // `max_edge_count_of_node_to_remove_beaten_edges` is the limit of the removal of the beaten
@@ -473,5 +473,5 @@ std::shared_ptr<GraphReduction> build_graph_reduction(
 std::shared_ptr<GraphReduction> build_graph_reduction(
     const GraphEdgeArrays& edges, const GraphEdgeArrays& inverse_edges, std::span<const uint8_t> node_is_reduced,
     const std::function<void()>& free_inverse_edges,
-    RoutesToTheBoundary routes_to_the_boundary = RoutesToTheBoundary::STORED, bool is_first_of_two_levels = false,
+    RoutesToTheBoundary routes_to_the_boundary = RoutesToTheBoundary::STORED, bool is_higher_level = false,
     std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges = 0);

@@ -19,6 +19,8 @@ from helpers import CppGraph, needs_the_cpp_extension
 _GRAPH = [{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}]
 _NODES = [[0, 0], [0, 1], [0, 2]]
 _LIMIT = "max_edge_count_of_node_to_remove_beaten_edges"
+# The message of every refused value of level_count, before the value.
+_LEVEL_COUNT_MESSAGE = "level_count must be 'auto' or an int from 1 to 16, not "
 
 
 # An integer that is not an `int`, as a numpy integer is. The tests do not import numpy.
@@ -202,7 +204,10 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
-        lambda geograph: geograph.create_reduction(level_count=3),
+        lambda geograph: geograph.create_reduction(level_count=0),
+        lambda geograph: geograph.create_reduction(
+            level_count=2, max_node_count_of_chain=[256, 32, 16]
+        ),
         lambda geograph: geograph.create_reduction(
             routes_to_the_boundary="sometimes"
         ),
@@ -230,8 +235,8 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         lambda geograph: geograph.create_reduction(
             max_node_count_of_chain=True
         ),
-        lambda geograph: geograph.create_reduction(level_count="2"),
         lambda geograph: geograph.create_reduction(routes_to_the_boundary=5),
+        lambda geograph: geograph.create_reduction(level_count="2"),
         # A loader checks its arguments before it reads its file, which does
         # not exist here
         lambda geograph: geograph.load_from_scgraph(
@@ -422,11 +427,6 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
             {"iterations": True},
             "iterations must be an int, not True. A bool is not a count.",
         ),
-        ({"level_count": "2"}, "level_count must be an int, not '2'"),
-        (
-            {"level_count": True},
-            "level_count must be an int, not True. A bool is not a count.",
-        ),
         (
             {"routes_to_the_boundary": None},
             "routes_to_the_boundary must be a str, or a list or a tuple of"
@@ -438,16 +438,22 @@ def test_a_graph_refuses_node_first_edge_ids_that_decrease(graph_class):
             " str, not ['stored', 5]",
         ),
         ({"lazy": "yes"}, "lazy must be a bool, not 'yes'"),
+        ({"level_count": "2"}, _LEVEL_COUNT_MESSAGE + "'2'"),
+        ({"level_count": True}, _LEVEL_COUNT_MESSAGE + "True"),
         ({_LIMIT: True}, f"{_LIMIT} must be an int, None or 'auto', not True"),
         ({_LIMIT: 1.5}, f"{_LIMIT} must be an int, None or 'auto', not 1.5"),
         ({_LIMIT: "all"}, "must be an int, None or 'auto', not 'all'"),
         (
             {"max_node_count_of_chain": True},
-            "max_node_count_of_chain must be an int or None, not True",
+            "max_node_count_of_chain must be an int, None or 'auto', not True",
         ),
         (
             {"max_node_count_of_chain": 1.5},
-            "max_node_count_of_chain must be an int or None, not 1.5",
+            "max_node_count_of_chain must be an int, None or 'auto', not 1.5",
+        ),
+        (
+            {"max_node_count_of_chain": "big"},
+            "max_node_count_of_chain must be an int, None or 'auto', not 'big'",
         ),
     ],
 )
@@ -492,15 +498,47 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
     "settings, message",
     [
         ({"reduction_rule": "contraction"}, "not 'contraction'"),
-        ({"level_count": 0}, "level_count must be 1 or 2, not 0"),
-        ({"level_count": 3}, "level_count must be 1 or 2, not 3"),
+        ({"level_count": 0}, _LEVEL_COUNT_MESSAGE + "0"),
+        ({"level_count": -1}, _LEVEL_COUNT_MESSAGE + "-1"),
+        ({"level_count": 17}, _LEVEL_COUNT_MESSAGE + "17"),
+        (
+            {"level_count": "auto", "max_node_count_of_chain": None},
+            "max_node_count_of_chain must be an int when level_count is not 1",
+        ),
+        (
+            {"level_count": "auto", "max_node_count_of_chain": [64, 64]},
+            "max_node_count_of_chain cannot be a list or tuple with level_count='auto'",
+        ),
+        (
+            {
+                "level_count": "auto",
+                "routes_to_the_boundary": ["searched", "stored"],
+            },
+            "routes_to_the_boundary cannot be a list or tuple with level_count='auto'",
+        ),
+        (
+            {"level_count": "auto", _LIMIT: [0, 256]},
+            f"{_LIMIT} cannot be a list or tuple with level_count='auto'",
+        ),
         (
             {"max_node_count_of_chain": 0},
             "max_node_count_of_chain must be 1 or more, not 0",
         ),
         (
             {"level_count": 2, "max_node_count_of_chain": None},
-            "max_node_count_of_chain must be an int with level_count=2",
+            "max_node_count_of_chain must be an int when level_count is not 1",
+        ),
+        (
+            {"level_count": 3, "max_node_count_of_chain": [256, 32]},
+            "max_node_count_of_chain has 2 values, and level_count is 3",
+        ),
+        (
+            {"level_count": 3, "max_node_count_of_chain": [None, 32, None]},
+            "max_node_count_of_chain for the third level must be an int, not None",
+        ),
+        (
+            {"level_count": 3, "max_node_count_of_chain": [256, 0, 16]},
+            "max_node_count_of_chain for the second level must be 1 or more, not 0",
         ),
         (
             {"routes_to_the_boundary": "sometimes"},
@@ -515,11 +553,15 @@ def test_reduce_refuses_iterations_below_minus_one(graph_class):
                 "level_count": 2,
                 "routes_to_the_boundary": ["stored", "sometimes"],
             },
-            "for each level, not 'sometimes' for the second level",
+            "routes_to_the_boundary for the second level must be 'auto', 'stored'"
+            " or 'searched', not 'sometimes'",
         ),
         ({_LIMIT: -1}, f"{_LIMIT} must be 0 or more, not -1"),
         ({_LIMIT: [0, None]}, "has 2 values, and level_count is 1"),
-        ({"level_count": 2, _LIMIT: [0, -1]}, "second level, not -1"),
+        (
+            {"level_count": 2, _LIMIT: [0, -1]},
+            "for the second level must be 0 or more, not -1",
+        ),
     ],
 )
 def test_create_reduction_refuses_a_value_that_a_setting_does_not_accept(

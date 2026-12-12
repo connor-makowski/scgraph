@@ -80,6 +80,26 @@ def test_custom_algorithm_decorator(graph_class, algorithm):
     assert algorithm(g, 1, 5) == across  # from one chain to another, through 3
 
 
+# A grid of 5 rows of 5 nodes, with an edge of weight 1 between two neighbors
+# in both directions. With chains of 2 nodes, the grid gets three levels. A
+# route between two opposite corners has 8 edges.
+@pytest.mark.parametrize("algorithm", [_custom, _custom_bidirectional])
+def test_custom_algorithm_runs_on_three_levels(graph_class, algorithm):
+    # A neighbor is in the same row or in the same column.
+    grid = [
+        {
+            v: 1
+            for v in (u - 5, u - 1, u + 1, u + 5)
+            if 0 <= v < 25 and (v // 5 == u // 5 or v % 5 == u % 5)
+        }
+        for u in range(25)
+    ]
+    g = graph_class(grid)
+    g.create_reduction(level_count=3, max_node_count_of_chain=2)
+
+    assert algorithm(g, 0, 24)["length"] == 8
+
+
 # A user algorithm may take no origin: scgraph passes its arguments on, also
 # after create_reduction().
 @PyGraph.algorithm
