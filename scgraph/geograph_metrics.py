@@ -1157,7 +1157,11 @@ class GeoGraphMetrics:
         """
         if metric is None:
             metric = self.default_metric
-        if metric == "length" and not self._metrics:
+        if (
+            metric == "length"
+            and not self._metrics
+            and not self._reduction_metrics
+        ):
             graph = self.graph_object
             graph_reduction = graph._reduction
             if graph_reduction is self._reduction and (

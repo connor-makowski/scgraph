@@ -1379,11 +1379,7 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     }
 
     if (!is_single_origin) {
-        auto res = dijkstra(origin_id, destination_id);
-        if (length_only) {
-            res.path.clear();
-        }
-        return res;
+        return dijkstra(origin_id, destination_id, length_only);
     }
 
     if (!reduction_) {
