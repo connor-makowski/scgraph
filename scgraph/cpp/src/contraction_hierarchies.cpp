@@ -503,9 +503,6 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
         }
 
         const int next_hops = witness_hops_[current_id] + 1;
-        if (next_hops > kWitnessHopLimit) {
-            continue;
-        }
         for (const auto& edge : active_out_[current_id]) {
             const int neighbor_id = edge.target;
             if (neighbor_id == avoid_node) {
@@ -655,9 +652,6 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     using PQItem = std::pair<double, int>;
     std::priority_queue<PQItem, std::vector<PQItem>, std::greater<PQItem>> open_leaves;
     for (int node_id = 0; node_id < nodes_count; ++node_id) {
-        if (contracted[node_id]) {
-            continue;
-        }
         const double initial_val =
             static_cast<double>(active_out_[node_id].size() + active_in_[node_id].size()) * 0.05;
         open_leaves.push({initial_val, node_id});

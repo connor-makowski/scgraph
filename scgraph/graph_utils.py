@@ -116,10 +116,6 @@ def list_graph_algorithms(graph_object: object) -> list[str]:
 # step grows as the edge count.
 AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL = 0
 AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL = 256
-AUTO_MAX_EDGE_COUNT_OF_NODE_TO_REMOVE_BEATEN_EDGES = (
-    AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL,
-    AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL,
-)
 
 
 @dataclass(frozen=True)

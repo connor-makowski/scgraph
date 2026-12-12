@@ -1001,18 +1001,13 @@ class GraphReducer:
             NegativeCycleError: A search of the reduction of the second level
                 found a cycle of negative length.
         """
+        if len(node_is_reduced) != len(self._graph):
+            raise ValueError("expected one mark per node")
         if self._reduction is None:
-            if len(node_is_reduced) != len(self._graph):
-                raise ValueError("expected one mark per node")
             return
         self._ensure_kept_graph()
         kept_node_ids = self._kept_node_ids
-        if len(node_is_reduced) == len(self._graph):
-            compact_marks = bytes(node_is_reduced[u] for u in kept_node_ids)
-        elif len(node_is_reduced) == len(kept_node_ids):
-            compact_marks = bytes(node_is_reduced)
-        else:
-            raise ValueError("expected one mark per node")
+        compact_marks = bytes(node_is_reduced[u] for u in kept_node_ids)
         self._add_second_level_marked_by(
             lambda second_level_graph: compact_marks,
             routes_to_the_boundary,
@@ -1303,7 +1298,7 @@ class GraphReducer:
                     call_args, call_kwargs, "destination_id", 1, effective_dest
                 )
 
-        if second_level_graph is not None:
+        if needs_kept_endpoints and origin_id is not None:
             kept_node_ids = self._kept_node_ids
             node_to_kept_id = self._node_to_kept_id
             _replace_call_arg(
@@ -1323,7 +1318,7 @@ class GraphReducer:
                 )
             # Only the built-in searches of the pure-Python build set
             # `_use_kept_graph`. The C++ `Graph` has no `_get_or_build_to_orig`.
-            child_to_orig = (
+            to_orig = (
                 None
                 if not _use_kept_graph
                 else (
@@ -1332,53 +1327,32 @@ class GraphReducer:
                     else self._get_or_build_to_orig(_parent_to_orig)
                 )
             )
-            next_descent = (
-                effective_max_descent - 1 if effective_max_descent > 0 else -1
-            )
-            res = GraphReducer.run_with_reduced(
-                second_level_graph,
-                func,
-                *call_args,
-                is_bidirectional=is_bidirectional,
-                _use_kept_graph=_use_kept_graph,
-                _max_descent_levels=next_descent,
-                _parent_to_orig=child_to_orig,
-                **call_kwargs,
-            )
-            if isinstance(res, dict) and res.get("path"):
-                res["path"] = [kept_node_ids[k] for k in res["path"]]
-        elif _use_kept_graph and origin_id is not None:
-            kept_node_ids = self._kept_node_ids
-            node_to_kept_id = self._node_to_kept_id
-            _replace_call_arg(
-                call_args,
-                call_kwargs,
-                "origin_id",
-                0,
-                _map_node_input(effective_origin, node_to_kept_id),
-            )
-            if effective_dest is not None:
-                _replace_call_arg(
-                    call_args,
-                    call_kwargs,
-                    "destination_id",
-                    1,
-                    _map_node_input(effective_dest, node_to_kept_id),
+            if second_level_graph is not None:
+                next_descent = (
+                    effective_max_descent - 1
+                    if effective_max_descent > 0
+                    else -1
                 )
-            to_orig = (
-                kept_node_ids
-                if _parent_to_orig is None
-                else self._get_or_build_to_orig(_parent_to_orig)
-            )
-            prev_graph = getattr(_active_kept_search, "graph", None)
-            prev_to_orig = getattr(_active_kept_search, "to_orig", None)
-            _active_kept_search.graph = self
-            _active_kept_search.to_orig = to_orig
-            try:
-                res = func(self, *call_args, **call_kwargs)
-            finally:
-                _active_kept_search.graph = prev_graph
-                _active_kept_search.to_orig = prev_to_orig
+                res = GraphReducer.run_with_reduced(
+                    second_level_graph,
+                    func,
+                    *call_args,
+                    is_bidirectional=is_bidirectional,
+                    _use_kept_graph=_use_kept_graph,
+                    _max_descent_levels=next_descent,
+                    _parent_to_orig=to_orig,
+                    **call_kwargs,
+                )
+            else:
+                prev_graph = getattr(_active_kept_search, "graph", None)
+                prev_to_orig = getattr(_active_kept_search, "to_orig", None)
+                _active_kept_search.graph = self
+                _active_kept_search.to_orig = to_orig
+                try:
+                    res = func(self, *call_args, **call_kwargs)
+                finally:
+                    _active_kept_search.graph = prev_graph
+                    _active_kept_search.to_orig = prev_to_orig
             if isinstance(res, dict) and res.get("path"):
                 res["path"] = [kept_node_ids[k] for k in res["path"]]
         else:

@@ -194,9 +194,6 @@ public:
     // (get_or_build_reduction_with_routes_to_the_boundary). So an edge of the path gets the
     // hidden nodes of the route that the hierarchy used.
     std::vector<int> expand_path(const std::vector<int>& path, const GraphReduction& reduction) const;
-    // The hidden nodes of an edge of reduced_graph (of reduced_inverse_graph if `inverse`), in
-    // the order of the route. The reduction must store routes to the boundary.
-    std::vector<int> hidden_nodes_of_edge(int32_t edge_id, bool inverse) const;
     // This method returns the hidden nodes of the edge from `node_id` to the kept node
     // `kept_node_id`. It returns no node when the reduction has no such edge. When `inverse` is
     // true, the edge is an edge of reduced_inverse_graph, and it stands for a route from the kept
@@ -226,9 +223,6 @@ public:
     // node comes from find_routes_to_the_boundary. So the graph builds no second reduction. The
     // graph must have a reduction.
     std::vector<std::pair<int, double>> get_reduced_row(int node_id, bool inverse) const;
-    // The two reduced graphs as dictionaries, with the smallest weight for each kept node
-    std::vector<std::unordered_map<int, double>> get_reduced_graph() const;
-    std::vector<std::unordered_map<int, double>> get_reduced_inverse_graph() const;
 
     // is_same_chain helper
     bool is_same_chain(const NodeIdVariant& origin_id, const std::optional<NodeIdVariant>& destination_id = std::nullopt) const;
@@ -242,7 +236,6 @@ public:
     const CsrGraph& get_kept_inverse_graph() const { return kept_inverse_graph_; }
     const std::vector<int32_t>& get_kept_node_ids() const { return kept_node_ids_; }
     const std::vector<int32_t>& get_node_to_kept_id() const { return node_to_kept_id_; }
-    const std::vector<int32_t>& get_kept_edge_reduction_edge_ids() const { return kept_edge_reduction_edge_ids_; }
     void append_kept_edge_hidden(int32_t kept_edge_id, std::vector<int>& out) const;
     void append_expanded_kept_edges(int first_kept, const std::vector<int32_t>& kept_edge_ids, std::vector<int>& out) const;
     void append_expanded_kept_nodes(const std::vector<int>& kept_nodes, std::vector<int>& out) const;

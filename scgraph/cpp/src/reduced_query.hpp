@@ -19,7 +19,7 @@
 //
 // WHAT IT ANSWERS
 //   Each end of a query is a list of "entries": a node id with a start distance, or an exit
-//   distance for the destination. An int end is one entry at distance 0 (fill_entries_into).
+//   distance for the destination. An int end is one entry at distance 0 (get_node_entries).
 //   The result is the length of the shortest route from an origin entry to a destination
 //   entry, with these distances, and the node ids of this route. The length is the length on
 //   the graph without reduction. Of two routes with the same length, the path can be either.

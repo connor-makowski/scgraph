@@ -83,7 +83,7 @@ private:
     mutable std::atomic<bool> kept_to_root_orig_ready_{false};
     mutable std::vector<int32_t> kept_to_root_orig_;
 
-    std::tuple<const Graph*, int, const std::vector<int32_t>*> select_hierarchy_owner();
+    std::pair<const Graph*, int> select_hierarchy_owner();
     std::shared_ptr<CHGraph> build_ch_hierarchy();
     std::shared_ptr<TNRGraph> build_tnr_hierarchy();
     // The largest and the median finite weight of the graph that is not reduced, empty until

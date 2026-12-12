@@ -1669,21 +1669,19 @@ class GraphAlgorithms:
 
     def _select_hierarchy_owner(
         self,
-    ) -> tuple["Graph | None", int, list[int] | None]:
-        """Return `(owner, level, to_orig)` for kept-graph CH/TNR builds."""
+    ) -> tuple["Graph | None", int]:
+        """Return `(owner, level)` for kept-graph CH/TNR builds."""
         if self._reduction is None:
-            return None, 0, None
+            return None, 0
         self._validate_non_negative_weights_for_hierarchy()
         self._ensure_kept_graph()
         if not self._kept_node_ids:
-            return None, 0, None
+            return None, 0
         best_owner: "Graph" = self
         best_level = 1
-        best_to_orig = self._kept_node_ids
 
         cur: "Graph" = self
         cur_level = 1
-        cur_to_orig = self._kept_node_ids
         while (
             cur._second_level_graph is not None
             and cur._second_level_graph._reduction is not None
@@ -1694,12 +1692,10 @@ class GraphAlgorithms:
             nxt_kept = nxt._kept_node_ids
             if len(nxt_kept) < MIN_HIGHER_LEVEL_KEPT_NODES:
                 break
-            cur_to_orig = [cur_to_orig[k] for k in nxt_kept]
             best_owner = nxt
             best_level = cur_level
-            best_to_orig = cur_to_orig
             cur = nxt
-        return best_owner, best_level, best_to_orig
+        return best_owner, best_level
 
     def _build_ch_hierarchy(self) -> CHGraph:
         """Build the CH hierarchy from `_ch_settings`, after ensuring any
@@ -1707,8 +1703,8 @@ class GraphAlgorithms:
         self._ensure_reduction()
         settings = self._ch_settings
         try:
-            owner, level, to_orig = self._select_hierarchy_owner()
-            if owner is not None and to_orig is not None:
+            owner, level = self._select_hierarchy_owner()
+            if owner is not None:
                 self._ch_graph = CHGraph(
                     graph=owner._kept_graph,
                     settled_limit=settings.settled_limit,
@@ -1737,10 +1733,11 @@ class GraphAlgorithms:
         self._ensure_reduction()
         settings = self._tnr_settings
         try:
-            owner, level, to_orig = self._select_hierarchy_owner()
-            if owner is not None and to_orig is not None:
+            owner, level = self._select_hierarchy_owner()
+            if owner is not None:
                 n_transit = min(
-                    settings.num_transit_nodes, max(1, len(to_orig))
+                    settings.num_transit_nodes,
+                    max(1, len(owner._kept_node_ids)),
                 )
                 self._tnr_graph = TNRGraph(
                     graph=owner._kept_graph,

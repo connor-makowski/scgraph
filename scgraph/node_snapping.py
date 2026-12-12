@@ -588,18 +588,6 @@ def get_node_distances(
     Raises:
         ValueError: `node_addition_type` is not one of the five names.
     """
-
-    def get_distances(nodes: dict[int, Sequence[float]]) -> dict[int, float]:
-        return {
-            node_id: haversine(
-                point,
-                node,
-                circuity=circuity,
-                units=geograph.geograph_units,
-            )
-            for node_id, node in nodes.items()
-        }
-
     if node_addition_type in ("kdclosest", "closest"):
         closest_id = snap_index.closest_idx(point=point)
         return {
@@ -643,7 +631,15 @@ def get_node_distances(
         )
         closest_id = snap_index.closest_idx(point=point)
         nodes = {closest_id: geograph.nodes[closest_id]}
-    return get_distances(nodes)
+    return {
+        node_id: haversine(
+            point,
+            node,
+            circuity=circuity,
+            units=geograph.geograph_units,
+        )
+        for node_id, node in nodes.items()
+    }
 
 
 def get_connected_node_distances(

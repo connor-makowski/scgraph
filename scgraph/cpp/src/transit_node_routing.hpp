@@ -116,7 +116,6 @@ private:
 
     std::set<int> transit_nodes;
     std::vector<int> transit_nodes_vec_;
-    std::vector<int> transit_node_to_local_idx;
     std::vector<int> int_transit_to_local_;
     std::vector<double> distance_table_flat;
     int num_transit = 0;
@@ -189,10 +188,6 @@ private:
                                                 const std::vector<std::pair<int, double>>& dest_entries,
                                                 double upper_bound,
                                                 bool length_only) const;
-    std::optional<GraphResult> local_search(const std::vector<std::pair<int, double>>& origin_entries,
-                                            const std::vector<std::pair<int, double>>& dest_entries,
-                                            double upper_bound,
-                                            bool length_only) const;
     bool reconstruct_access_leg(int start_node,
                                 int target_transit,
                                 double target_dist,

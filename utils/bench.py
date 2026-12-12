@@ -544,32 +544,24 @@ def bench_reduction_state(
     algorithms = ALGORITHMS + [
         hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies
     ]
-    if "query" in results.sections:
-        results.cell("query", row, "Kept nodes", kept_nodes, unit="count")
+    for section, totals_only, suffix in (
+        ("query", False, ""),
+        ("distance", True, "|distance"),
+    ):
+        if section not in results.sections:
+            continue
+        results.cell(section, row, "Kept nodes", kept_nodes, unit="count")
         for algorithm, label in algorithms:
             # About 1 s per query on the world network: it would double the run
             if algorithm == "bmssp" and net == "world_highways_and_marnet":
                 continue
             mean_time(
                 results,
-                "query",
+                section,
                 row,
                 label,
-                query_calls(geo, pairs, algorithm),
-                f"{net}|{name}|{algorithm}",
-            )
-    if "distance" in results.sections:
-        results.cell("distance", row, "Kept nodes", kept_nodes, unit="count")
-        for algorithm, label in algorithms:
-            if algorithm == "bmssp" and net == "world_highways_and_marnet":
-                continue
-            mean_time(
-                results,
-                "distance",
-                row,
-                label,
-                query_calls(geo, pairs, algorithm, totals_only=True),
-                f"{net}|{name}|{algorithm}|distance",
+                query_calls(geo, pairs, algorithm, totals_only=totals_only),
+                f"{net}|{name}|{algorithm}{suffix}",
             )
     return True
 

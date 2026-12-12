@@ -894,13 +894,9 @@ class GeoGraphRouting:
             else:
                 had_ch_settings = graph_object._has_ch_settings
                 had_tnr_settings = graph_object._has_tnr_settings
-                pass_length_only = (
-                    (totals_only or length_only)
-                    and (
-                        algorithm_kwargs is None
-                        or "length_only" not in algorithm_kwargs
-                    )
-                    and supports_length_only(algorithm_fn, search_function)
+                pass_length_only = (totals_only or length_only) and (
+                    algorithm_kwargs is None
+                    or "length_only" not in algorithm_kwargs
                 )
                 try:
                     output = self._find_route(
