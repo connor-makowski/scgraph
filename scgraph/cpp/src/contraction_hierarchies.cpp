@@ -1168,9 +1168,10 @@ std::pair<double, int> CHGraph::run_single_pair_search(int ext_s, int ext_t) con
     return finish_bidirectional_search<TrackPath>(st, kInf, -1, 0.0, 0.0);
 }
 
-template <bool TrackPath>
+template <bool TrackPath, bool StopAtTransit>
 std::pair<double, int> CHGraph::finish_bidirectional_search(uint16_t st, double best_dist, int meeting_int,
-                                                            double min_orig_d, double min_dest_d) const {
+                                                            double min_orig_d, double min_dest_d,
+                                                            const int* stop_at_transit) const {
     auto& fq = query_fwd_queue_;
     auto& bq = query_bwd_queue_;
     double* fd = query_fwd_dist_.data();
@@ -1210,39 +1211,45 @@ std::pair<double, int> CHGraph::finish_bidirectional_search(uint16_t st, double 
                     meeting_int = u;
                 }
             }
-            bool stalled = false;
-            for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
-                const int x = bh[a];
-                if (fst[x] == st && fd[x] + bw[a] <= cd && fd[x] < cd) {
-                    stalled = true;
-                    break;
-                }
+            bool should_expand = true;
+            if constexpr (StopAtTransit) {
+                should_expand = (stop_at_transit[u] == -1);
             }
-            if (!stalled) {
-                for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
-                    const double nd = cd + fw[a];
-                    if (nd + min_dest_d >= best_dist) {
-                        continue;
+            if (should_expand) {
+                bool stalled = false;
+                for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
+                    const int x = bh[a];
+                    if (fst[x] == st && fd[x] + bw[a] <= cd && fd[x] < cd) {
+                        stalled = true;
+                        break;
                     }
-                    const int v = fh[a];
-                    if (fst[v] == st) {
-                        if (nd < fd[v]) {
-                            fd[v] = nd;
-                            if (fq.contains(v)) {
-                                fq.decrease_key(v, nd);
-                            } else {
-                                fq.push(v, nd);
+                }
+                if (!stalled) {
+                    for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
+                        const double nd = cd + fw[a];
+                        if (nd + min_dest_d >= best_dist) {
+                            continue;
+                        }
+                        const int v = fh[a];
+                        if (fst[v] == st) {
+                            if (nd < fd[v]) {
+                                fd[v] = nd;
+                                if (fq.contains(v)) {
+                                    fq.decrease_key(v, nd);
+                                } else {
+                                    fq.push(v, nd);
+                                }
+                                if constexpr (TrackPath) {
+                                    fp[v] = {u, a};
+                                }
                             }
+                        } else {
+                            fst[v] = st;
+                            fd[v] = nd;
+                            fq.push(v, nd);
                             if constexpr (TrackPath) {
                                 fp[v] = {u, a};
                             }
-                        }
-                    } else {
-                        fst[v] = st;
-                        fd[v] = nd;
-                        fq.push(v, nd);
-                        if constexpr (TrackPath) {
-                            fp[v] = {u, a};
                         }
                     }
                 }
@@ -1257,39 +1264,45 @@ std::pair<double, int> CHGraph::finish_bidirectional_search(uint16_t st, double 
                     meeting_int = u;
                 }
             }
-            bool stalled = false;
-            for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
-                const int x = fh[a];
-                if (bst[x] == st && bd[x] + fw[a] <= cd && bd[x] < cd) {
-                    stalled = true;
-                    break;
-                }
+            bool should_expand = true;
+            if constexpr (StopAtTransit) {
+                should_expand = (stop_at_transit[u] == -1);
             }
-            if (!stalled) {
-                for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
-                    const double nd = cd + bw[a];
-                    if (nd + min_orig_d >= best_dist) {
-                        continue;
+            if (should_expand) {
+                bool stalled = false;
+                for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
+                    const int x = fh[a];
+                    if (bst[x] == st && bd[x] + fw[a] <= cd && bd[x] < cd) {
+                        stalled = true;
+                        break;
                     }
-                    const int v = bh[a];
-                    if (bst[v] == st) {
-                        if (nd < bd[v]) {
-                            bd[v] = nd;
-                            if (bq.contains(v)) {
-                                bq.decrease_key(v, nd);
-                            } else {
-                                bq.push(v, nd);
+                }
+                if (!stalled) {
+                    for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
+                        const double nd = cd + bw[a];
+                        if (nd + min_orig_d >= best_dist) {
+                            continue;
+                        }
+                        const int v = bh[a];
+                        if (bst[v] == st) {
+                            if (nd < bd[v]) {
+                                bd[v] = nd;
+                                if (bq.contains(v)) {
+                                    bq.decrease_key(v, nd);
+                                } else {
+                                    bq.push(v, nd);
+                                }
+                                if constexpr (TrackPath) {
+                                    bp[v] = {u, a};
+                                }
                             }
+                        } else {
+                            bst[v] = st;
+                            bd[v] = nd;
+                            bq.push(v, nd);
                             if constexpr (TrackPath) {
                                 bp[v] = {u, a};
                             }
-                        }
-                    } else {
-                        bst[v] = st;
-                        bd[v] = nd;
-                        bq.push(v, nd);
-                        if constexpr (TrackPath) {
-                            bp[v] = {u, a};
                         }
                     }
                 }
@@ -1300,6 +1313,11 @@ std::pair<double, int> CHGraph::finish_bidirectional_search(uint16_t st, double 
 
     return {best_dist, meeting_int};
 }
+
+template std::pair<double, int> CHGraph::finish_bidirectional_search<false, true>(
+    uint16_t, double, int, double, double, const int*) const;
+template std::pair<double, int> CHGraph::finish_bidirectional_search<true, true>(
+    uint16_t, double, int, double, double, const int*) const;
 
 template <bool TrackPath>
 std::pair<double, int> CHGraph::run_bidirectional_search(

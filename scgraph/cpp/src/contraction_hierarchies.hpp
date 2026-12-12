@@ -365,9 +365,10 @@ protected:
 
     bool is_building_ = false;
 
-    template <bool TrackPath>
+    template <bool TrackPath, bool StopAtTransit = false>
     std::pair<double, int> finish_bidirectional_search(uint16_t st, double best_dist, int meeting_int,
-                                                       double min_orig_d, double min_dest_d) const;
+                                                       double min_orig_d, double min_dest_d,
+                                                       const int* stop_at_transit = nullptr) const;
 
     template <bool TrackPath>
     std::pair<double, int> run_single_pair_search(int ext_s, int ext_t) const;
