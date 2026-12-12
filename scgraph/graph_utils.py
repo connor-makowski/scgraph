@@ -16,7 +16,9 @@ the arguments of a loader that the reduction reads, and
 `check_load_elevation_metrics` checks its `load_elevation_metrics` argument.
 `read_target_names` checks the `targets` argument of `prepare()` and
 `reset_cache()`. `list_graph_algorithms` lists the public search algorithms of
-a `Graph`.
+a `Graph`. `BUILTIN_LENGTH_ONLY_ALGORITHMS` lists the built-in searches that
+accept `length_only`, and `supports_length_only` checks whether an algorithm
+accepts it.
 """
 
 import inspect
@@ -105,8 +107,8 @@ def list_graph_algorithms(graph_object: object) -> list[str]:
 
 # AUTO_MAX_EDGE_COUNT_AT_FIRST_LEVEL and AUTO_MAX_EDGE_COUNT_AT_SECOND_LEVEL
 # give the value "auto" of `max_edge_count_of_node_to_remove_beaten_edges` at
-# each level. A beaten edge joins two kept nodes, and a route of two edges
-# through a third kept node is shorter than the edge
+# the first level and at every higher level. A beaten edge joins two kept nodes,
+# and a route of two edges through a third kept node is shorter than the edge
 # (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES). At the first level, the
 # removal of the beaten edges makes the build longer and no search faster. No
 # kept node of the second level of the released networks marnet,
@@ -304,14 +306,11 @@ def _get_auto_max_edge_count_of_node_to_remove_beaten_edges(
 
 
 def _get_auto_max_node_count_of_chain(level_id: int, level_count: int) -> int:
-    # 1 or 2 levels use 256 per level
-    #    - This quickly condenses the network
-    # 3 levels use 64 at level 1 and 128 above.
-    #    - This balances the network density across levels
-    #    - It is a tradeoff to balance search efficiency for exit and entry.
-    # 4 or more levels (or auto) use 64
-    #    - It helps prevent dense cliques across levels.
-    #    - It helps balance the network density on higher levels.
+    # One or two levels use 256 per level to condense the network quickly.
+    # Three levels use 64 at the first level and 128 above to balance network
+    # density across levels and search work at entry and exit.
+    # Four or more levels, or automatic levels, use 64 to limit dense cliques
+    # and keep density balanced on higher levels.
 
     if level_count == -1 or level_count >= 4:
         return 64

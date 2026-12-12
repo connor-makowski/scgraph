@@ -102,7 +102,7 @@ without get_pareto_paths, or whose create_metric has no edge_weight_fn, gets no 
 The synthetic section builds each graph in this script, with fixed random seeds.
 The docstring of each builder names the number that the graph makes large. Each
 operation runs once on a new graph. A reduction row counts the kept nodes of the
-first level. The checks are the sum of the lengths of the searches and the count
+last level. The checks are the sum of the lengths of the searches and the count
 of Pareto paths. To add a graph, write its builder and add a row to
 SYNTHETIC_GRAPHS.
 
@@ -494,11 +494,11 @@ def print_peak_of_state(net, state_name):
 def bench_reduction_state(
     results, net, geo, state, pairs, should_build_hierarchies
 ):
-    """Write the rows of one state of a geograph in the prepare and query sections.
-    The geograph builds the reduction of the state, then its hierarchies if
+    """Write the rows of one state of a geograph in the prepare, query and distance
+    sections. The geograph builds the reduction of the state, then its hierarchies if
     `should_build_hierarchies`. The queries run between `pairs`, and a network without
-    pairs gets no query row. Return False when the version does not have the
-    state."""
+    pairs gets no query or distance row. Return False when the version does not have
+    the state."""
     name, iterations, reduction_rule, level_count = state
     row = [net, name]
     node_count = len(geo.nodes)
@@ -632,8 +632,9 @@ def bench_grid_hierarchies(results):
 
 
 def bench_western_europe(results):
-    """Sections prepare and query of WESTERN_EUROPE: one state with one level and
-    the hierarchies, then the state with two levels."""
+    """Sections prepare, query and distance of WESTERN_EUROPE: one level with
+    hierarchies, two levels without hierarchies, and automatic levels with
+    hierarchies."""
     geo = build_western_europe()
     states = {state[0]: state for state in REDUCTION_STATES}
 
@@ -670,7 +671,7 @@ def load_reduced_geograph(net):
 def reduced_counts(graph_object):
     """
     Return the counts of the nodes and of the edges that a search runs on.
-    With two levels, these are the kept nodes of the last level. No public
+    With multiple levels, these are the kept nodes of the last level. No public
     attribute gives the edges between them, so the count of edges is None.
     """
     levels = getattr(graph_object, "reduction_level_statistics", [])
@@ -700,7 +701,7 @@ def query_calls(geo, pairs, algorithm, totals_only=False):
 
 
 def bench_networks(results, networks):
-    """Sections load, prepare and query, one network at a time (one copy in memory)."""
+    """Sections load, prepare, query and distance, one network at a time (one copy in memory)."""
     from scgraph import GeoGraph
 
     sections = results.sections

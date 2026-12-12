@@ -22,8 +22,10 @@
 // HOW A BUILD GOES
 //   1. Order. A priority queue holds the nodes that are not contracted, by importance. A node
 //      starts at 0.05 times its count of arcs. The node at the head gets a new importance
-//      from heuristic_fn or default_heuristic. If the new value is above the next value in
-//      the queue, the node returns to the queue. Else the node gets the next rank.
+//      from heuristic_fn or default_heuristic. With default_heuristic, if the next node in the
+//      queue is stale, the build adds its level increase since it was queued as a quick estimate.
+//      If the new value is above that estimate, the node returns to the queue. Else the node gets
+//      the next rank.
 //      default_heuristic gives -1 / (1 + level) to a node that needs no shortcut. Else it
 //      gives level + shortcuts / (1 + arcs) + hops of the shortcuts / (1 + hops of the arcs),
 //      for the arcs into and from the node.

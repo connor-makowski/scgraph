@@ -8,6 +8,7 @@
 namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
+// Nodes processed per thread-pool task when building access nodes and cones.
 constexpr int kAccessBlockSize = 16;
 // Each stored TNR cone caps at 256 entries (4 KiB) to bound memory while covering normal local
 // cones without a local CH search.
@@ -19,6 +20,8 @@ void check_num_transit_nodes(int num_transit_nodes) {
     }
 }
 
+// Mix `node_id` with SplitMix64 and set one bit in the 128-bit locality mask
+// (128 bits is a value chosen from quick trials to keep false positives low in 16 bytes).
 inline void set_mask_bit(uint64_t& lo, uint64_t& hi, int node_id) {
     uint64_t h = static_cast<uint64_t>(node_id) + 0x9e3779b97f4a7c15ULL;
     h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -997,7 +1000,7 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
                             fwd_access_offsets_.size() != static_cast<size_t>(nodes_count) + 1)) {
         throw std::runtime_error("The hierarchy is not built yet.");
     }
-    // Zero-allocation fast path for plain single-node queries.
+    // Fast path for plain single-node queries (no heap allocation for a length-only query that the transit table answers).
     if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id)) {
         const int s = std::get<int>(origin_id);
         const int t = std::get<int>(destination_id);
@@ -1039,9 +1042,9 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
             }
         }
 
-        // Exact Arz-Luxen-Sanders search-space locality filter with distance-bearing cones:
-        // fast 128-bit mask check followed by exact cone-distance intersection. When neither
-        // cone overflowed, distance-only local queries resolve directly without local CH.
+        // Locality filter using the 128-bit masks and distance-sorted cones: check the mask
+        // first, then intersect the two cones. When neither cone overflowed, distance-only
+        // local queries resolve directly without a local CH search.
         bool need_local_search = false;
         if (((fwd_space_mask_[s].lo & bwd_space_mask_[t].lo) |
              (fwd_space_mask_[s].hi & bwd_space_mask_[t].hi)) != 0) {

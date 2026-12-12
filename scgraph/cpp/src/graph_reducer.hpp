@@ -21,11 +21,14 @@ class Graph;
 struct ReductionSettings {
     int iterations = -1;
     std::string reduction_rule = "star_mesh";
+    // Level count of the reduction, from 1 to MAX_LEVEL_COUNT, or -1 for level_count="auto".
     int level_count = 1;
     // max_node_count_of_chain_of_each_level holds the chain limit of each level, in order.
+    // With level_count == -1 ("auto"), it holds the limits for the first level and for higher levels.
     std::vector<std::optional<int32_t>> max_node_count_of_chain_of_each_level = {DEFAULT_MAX_NODE_COUNT_OF_CHAIN};
     // routes_to_the_boundary_of_each_level holds the setting routes_to_the_boundary of each
-    // level, in the order of the levels. It has level_count values.
+    // level, in order. It has level_count values, or two values (first level and higher levels)
+    // when level_count is -1 ("auto").
     std::vector<RoutesToTheBoundary> routes_to_the_boundary_of_each_level = {RoutesToTheBoundary::AUTO};
     // max_edge_count_of_node_to_remove_beaten_edges_of_each_level holds the limit of the removal
     // of the beaten edges of each level (graph_reduction.hpp, BEATEN EDGES).
@@ -77,16 +80,11 @@ protected:
     // - find_routes_to_the_boundary gives the routes to the boundary of a reduced origin or
     //   destination;
     // - find_hidden_nodes gives the hidden nodes of an edge, with find_hidden_nodes_between.
-    // Two readers use the routes to the boundary of all the reduced nodes. They are the
-    // connections of the reduced graphs (reduced_graph_connections), and the hierarchies. These
-    // readers call get_or_build_reduction_with_routes_to_the_boundary. At its first call, the
-    // kernel makes a reduction with routes to the boundary from the same marks, for every
-    // reduced node. The graph keeps this reduction in
-    // reduction_with_routes_to_the_boundary_ until reset_cache(). The graph then contains two
-    // reductions. It uses more memory than a graph with one reduction with routes to the
-    // boundary. On a reduction without routes to the boundary, a hierarchy is built on the
-    // reduction with routes to the boundary. The path of a hierarchy query then takes its hidden
-    // nodes from this reduction too (expand_path).
+    // `reduced_graph_connections` reads the routes to the boundary of every reduced node, and
+    // calls get_or_build_reduction_with_routes_to_the_boundary. At its first call, the kernel
+    // makes a reduction with routes to the boundary from the same marks. The graph keeps this
+    // reduction in reduction_with_routes_to_the_boundary_ until reset_cache(). Hierarchies
+    // (CHGraph and TNRGraph) build on kept_graph_ instead, unless the graph has no kept node.
     // Example: a graph has the edges 0->2 of weight 1, 2->3 of weight 2 and 3->1 of weight 4.
     // Nodes 2 and 3 are reduced, and the reduction has no routes to the boundary. The reduction
     // holds the edge 0->1 of weight 7, whose nearest hidden node is 2. The search from node 2
@@ -120,22 +118,23 @@ protected:
     // the last item that it read until change_count_ changes.
     int64_t change_count_ = 0;
 
-    // A reduction can have two levels (scgraph/graph_reducer.py, THE SECOND LEVEL).
-    // second_level_graph_ is the graph of the second level, or null for a reduction of one level.
-    // - Its nodes keep the node ids of this graph, so searches, A* heuristics and path
-    //   expansion work across levels without renumbering nodes. Its edges are the edges of
-    //   reduced_graph between kept nodes. The row of a reduced node of this graph is empty.
-    // - It reads its own reduction. A search then runs on its reduced graph, and this graph
-    //   gives the search its kept nodes around a reduced origin or destination.
-    // Example: this graph has 6 nodes, and nodes 4 and 5 are reduced. second_level_graph_ has 6
-    // rows. Rows 4 and 5 are empty. Its own reduction can reduce the nodes 0 to 3 only.
+    // A reduction can have 1 to MAX_LEVEL_COUNT levels (scgraph/graph_reducer.py).
+    // second_level_graph_ holds the next level of the reduction, or null on the last level.
+    // - Its nodes are the K kept nodes of this level, numbered 0..K-1, and its edges are
+    //   kept_graph_. Higher levels chain recursively through their own second_level_graph_.
+    // - It reads its own reduction. A search maps kept node ids across levels and expands the
+    //   path back on return.
+    // Example: this graph has 6 nodes, and nodes 4 and 5 are reduced. second_level_graph_ has 4
+    // rows, for kept nodes 0 to 3.
     std::shared_ptr<Graph> second_level_graph_;
 
-    // This method builds the graph of the second level and keeps it in second_level_graph_.
-    // mark_nodes(second_level_graph) returns the marks of the second level, and the graph of the
-    // second level reads the reduction of these marks. `routes_to_the_boundary` and
-    // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the second level. An
-    // error leaves this graph not reduced, as an error of the first level does.
+    // This method builds the next level of the reduction and keeps it in second_level_graph_.
+    // mark_nodes(next_level_graph) returns the marks of the next level, and that graph reads the
+    // reduction of these marks. `routes_to_the_boundary` and
+    // `max_edge_count_of_node_to_remove_beaten_edges` are its settings. When `skip_if_empty_marks`
+    // is true, the method stops without adding a level if no node is marked. When
+    // `min_reduction_percent` is above 0, it also stops if the marked share is below that percent.
+    // An error leaves this graph not reduced, as an error of the first level does.
     void add_second_level_marked_by(const std::function<std::vector<uint8_t>(Graph&)>& mark_nodes,
                                   RoutesToTheBoundary routes_to_the_boundary,
                                   std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges,
@@ -159,11 +158,11 @@ public:
     void reduce_with(std::shared_ptr<GraphReduction> reduction, int metric_id);
     const std::shared_ptr<GraphReduction>& get_reduction() const { return reduction_; }
 
-    // This method adds the second level of a reduction with level_count = 2. It does nothing when
-    // one chain can contain every kept node of the graph. should_add_second_level in
-    // reduction_rules.hpp gives the reason. `routes_to_the_boundary` and
-    // `max_edge_count_of_node_to_remove_beaten_edges` are the settings of the second level. An error
-    // leaves the graph not reduced.
+    // This method adds a higher level to a multi-level reduction. It does nothing when one chain
+    // can contain every kept node of this level (should_add_second_level in reduction_rules.hpp),
+    // or when `min_reduction_percent` is above 0 and fewer nodes are marked.
+    // `routes_to_the_boundary` and `max_edge_count_of_node_to_remove_beaten_edges` are the
+    // settings of the new level. An error leaves the graph not reduced.
     void add_second_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary,
                         std::optional<int32_t> max_edge_count_of_node_to_remove_beaten_edges,
                         int min_reduction_percent = 0);

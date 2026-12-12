@@ -72,7 +72,8 @@
 //   6. Level search: when remaining_descent is not 0 and the next level has a reduction,
 //      run_reduced_entries runs on the next level, with the entries of the two maps as its ends.
 //      Otherwise search_fn searches the kept graph, between the entries of the two maps.
-//   7. The smaller length of steps 3 and 6 is the answer. Step 3 wins a tie.
+//   7. The smaller length of steps 3 and 6 is the answer. For one origin and one destination,
+//      step 3 wins a tie; for multi-entry queries, step 3 requires a strictly shorter route.
 //   8. Path expansion: the path starts with the route from the end to the first kept node, from
 //      its slot. Each kept id becomes its node id, with the hidden nodes of each kept edge
 //      between two of them. The route from the last kept node to the end follows.
@@ -81,7 +82,7 @@
 //   that cannot give a route shorter than the length of step 6. It also runs when a map is
 //   empty, or when step 6 finds no route.
 //   Step 6 goes down one level at each call, and search_fn runs once, on the kept graph of the
-//   last level. On the way back, each level runs step 8 on the path of the level below.
+//   last level. On the way back, each level runs step 8 on the path returned by the next level.
 //   ReducedQueryOptions::max_descent_levels stops the descent: -1 goes down to the last level, and
 //   k goes down k levels at most. cached_shortest_path gives 0. A hierarchy on level n gives n - 1.
 //   Example on one level: from node 1 to node 5, step 3 finds no chain with both ends. Step 4
@@ -128,7 +129,7 @@ struct SearchOutput {
 
 // Reusable per-thread scratch space for boundary projection and same-chain search.
 struct ReducedQueryScratch {
-    // Per-recursion-depth reusable boundary maps (depth 0 = L1, depth 1 = L2, depth 2+ = nested A*).
+    // Per-recursion-depth reusable boundary maps (one slot per active reduction level or nested A* call).
     // std::deque guarantees reference stability across resize() during recursive descent.
     std::deque<std::pair<StampedBoundaryMap, StampedBoundaryMap>> boundary_stack;
     size_t depth = 0;
@@ -492,7 +493,7 @@ GraphResult run_reduced_entries(
         return {options.length_only ? std::vector<int>{} : std::move(out.node_path), out.length};
     }
 
-    // Negative-weight engines cannot prune via Dijkstra intra-chain or lower bounds.
+    // Algorithms that accept negative weights cannot prune with same-chain Dijkstra or lower bounds.
     if (options.allow_negative_weights &&
         entries_share_chain(level.get_reduced_node_chain_ids_internal(), input_orig, input_dest)) {
         SearchOutput out = search_fn(level, level.edges(), parent_to_orig, !options.length_only, input_orig, input_dest);
@@ -510,7 +511,7 @@ GraphResult run_reduced_entries(
             level, input_orig, input_dest, options.length_only, scratch, inf, &intra_scans);
     }
 
-    // Acquire per-depth reusable boundary maps (handles L1 -> L2 recursion and nested A* cleanly).
+    // Acquire per-depth reusable boundary maps (handles multi-level recursion and nested A* cleanly).
     const size_t depth = scratch.depth;
     DepthGuard depth_guard{scratch.depth};
     if (scratch.boundary_stack.size() <= depth) {
@@ -593,8 +594,8 @@ GraphResult run_reduced_entries(
         throw;
     }
 
-    // For multi-entry levels (L2..LN), defer intra-chain search until core_dist is known
-    // so chains whose entry/exit distances already exceed core_dist are skipped in O(1).
+    // For multi-entry queries, defer the same-chain search until core_dist is known so chains
+    // whose entry and exit distances already reach core_dist are skipped in O(1).
     if (!options.allow_negative_weights && !single_pair) {
         intra_res = search_same_chain_intra(
             level, input_orig, input_dest, options.length_only, scratch, core_dist, &intra_scans);

@@ -175,8 +175,9 @@ struct BoundarySlot {
     uint32_t stamp = 0;
 };
 
-// Reusable O(1) table mapping dense kept node ids 0..K-1 to their best projected
-// distance and provenance (original endpoint + reduction edge or searched hidden nodes).
+// Reusable O(1) table for kept nodes 0..K-1. Each active slot holds the best
+// distance to that kept node and how the route reached it (the caller endpoint
+// plus either a reduction edge id or searched hidden nodes).
 struct StampedBoundaryMap {
     std::vector<BoundarySlot> slots;
     std::vector<std::pair<int, double>> entries;

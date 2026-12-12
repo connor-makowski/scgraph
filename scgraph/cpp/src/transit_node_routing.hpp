@@ -126,9 +126,8 @@ private:
     std::vector<int> bwd_access_offsets_;
     std::vector<std::pair<int, double>> bwd_access_entries_;
 
-    // 128-bit search-space locality bitmasks + distance-bearing search-space cones
-    // (Arz-Luxen-Sanders exact locality filter: bitmask rejects fast, distance-sorted
-    // cones eliminate false positives and resolve distance-only local queries directly).
+    // 128-bit locality masks and distance-sorted cones. The mask rejects distant pairs fast,
+    // and the cones resolve distance-only local queries without a local CH search.
     std::vector<SpaceMask> fwd_space_mask_;
     std::vector<SpaceMask> bwd_space_mask_;
     std::vector<int> fwd_cone_offsets_;

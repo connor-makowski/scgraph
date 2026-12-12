@@ -85,15 +85,17 @@ How a run goes.
    released before the kernel ran: the two reductions are never in memory together. The
    geograph forgets its reduction rule, and the error gets a note that says so. The next query
    runs on the graph that is not reduced.
-8. A reduction of two levels (`level_count=2`) adds a second level to `graph_object`
-   (`scgraph/graph_reducer.py`, THE SECOND LEVEL). A build that runs the reduction rule runs
-   the tests of the second level too. These tests read the edges and not the weights, so they
-   run once. A build with the marks of `_reduction`, or with the marks of
-   `graph_object.create_reduction()`, reads the marks of the second level of `graph_object`.
-   It gives `graph_object` the same second level again. The graph of each metric takes these
-   marks too, and builds its own second level with its weights. Each level follows the
-   setting `routes_to_the_boundary` of the geograph. A level that the settings do not
-   describe stores its routes to the boundary.
+8. A reduction with multiple levels (`level_count` from 2 to 16, or `level_count="auto"`)
+   adds higher levels to `graph_object` (`scgraph/graph_reducer.py`, HIGHER LEVELS). A
+   build that runs the reduction rule runs the tests of the second level too. These tests
+   read the edges and not the weights, so they run once. A build with the marks of
+   `_reduction`, or with the marks of `graph_object.create_reduction()`, reads the
+   second-level marks of `graph_object`. It gives `graph_object` the same second level
+   again. Each other metric reuses those second-level marks to build its own second level
+   with its weights. Levels above the second build per metric, because beaten-edge
+   removal at the second level depends on the weights. Each level follows the setting
+   `routes_to_the_boundary` of the geograph. A level that the settings do not describe
+   stores its routes to the boundary.
 
 Example. `load_geograph("europe")` calls `create_reduction(lazy=True)`, which records -1,
 "star_mesh" and 256.
@@ -307,7 +309,7 @@ class GeoGraphReduction:
 
         - Gives one row for each level that the reduction of this geograph has built, in the order of the levels.
         - The rows describe the levels that `graph_object` reads, with the weights of `length`. The first level serves every metric.
-        - The graph of each other metric builds its own second level, with the same kept nodes.
+        - The graph of each other metric builds its own second level with the same kept nodes, and builds any higher levels from its own weights.
         - The list is empty when no reduction is built, also after `create_reduction(lazy=True)`. A read builds nothing.
         - `Graph.reduction_level_statistics` describes the rows.
 
@@ -577,10 +579,11 @@ class GeoGraphReduction:
     def _reduce_graph_of_metric(
         self, graph: "Graph", reduction: "GraphReduction", metric_id: int
     ) -> None:
-        # Make the graph of a metric read a reduction with the weights of this
-        # metric. When `graph_object` has higher levels, reuse L2 marks (L1
-        # shares one GraphReduction across metrics) and build L3+ independently
-        # per metric since L2 beaten-edge removal can vary by weight.
+        # Make the graph of a metric read a reduction with its weights. When
+        # `graph_object` has higher levels, reuse the second-level marks (the
+        # first level shares one GraphReduction across metrics) and build the
+        # third and higher levels per metric, because beaten-edge removal at
+        # the second level depends on the weights.
         graph._reduce_with(reduction, metric_id)
         second_level_marks = self.graph_object._get_second_level_marks()
         if second_level_marks is not None:

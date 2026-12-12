@@ -83,10 +83,11 @@ each level, and the docstring of `create_reduction()` gives the rule of `"auto"`
 on a level without these routes finds them with a search in the chain. Its results have
 the same lengths. `reduced_graph` and `reduced_inverse_graph` always give the routes. On
 a level without them, the C++ extension finds the routes of a reduced node at the read of
-its row. A hierarchy or a first read of `reduced_graph_connections` or
-`reduced_inverse_graph_connections` builds a reduction with stored routes. The graph
-keeps it until `reset_cache()`, so it then uses more memory. The pure-Python version
-always stores the routes. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction
+its row. A hierarchy builds on the kept graph of the level chosen by the rule in the
+docstring of `create_reduction()`, so it does not need stored routes. A first read of
+`reduced_graph_connections` or `reduced_inverse_graph_connections` builds a reduction
+with stored routes. The graph keeps it until `reset_cache()`, so it then uses more
+memory. The pure-Python version always stores the routes. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction
 without them.
 
 HOW A RUN GOES
@@ -107,12 +108,13 @@ HOW A RUN GOES
   runs `dijkstra_on_graph` on the original graph, whatever the algorithm asked. The C++
   build runs the asked algorithm on the original graph. It runs Dijkstra for a
   hierarchy (`contraction_hierarchy`, `tnr`) and for a cached tree.
-- The origin is reduced. A search in one direction starts at it and reads its row of
-  `reduced_graph`. A bidirectional search starts instead from the boundary nodes in this
-  row, with their distances as start distances.
+- The origin is reduced. A custom one-directional search starts at it and reads its row
+  of `reduced_graph`. A bidirectional search or a built-in search on the kept graph
+  starts instead from the boundary nodes in this row, with their distances as start
+  distances.
 - The destination is reduced. It is replaced by the boundary nodes of its row of
   `reduced_inverse_graph`, with their distances as exit distances.
-- Both ends are kept. The search runs on the reduced graph as it is.
+- Both ends are kept. The search runs on the reduced graph or on the kept graph.
 `contraction_hierarchy` and `tnr` route a pair of one chain with `dijkstra_on_graph`.
 They send the other pairs through `run_with_reduced`, which searches their hierarchy.
 `expand_path` then puts the hidden nodes back between each pair of nodes of the path.
@@ -140,23 +142,24 @@ A search by one metric can read a reduction of several metrics. The reason is th
 other piece dominates the shortest piece of a metric. So the kernel keeps this piece, or
 a piece with the same weight in this metric.
 
-THE SECOND LEVEL
+HIGHER LEVELS (THE SECOND LEVEL AND ABOVE)
 
 What it answers. On a large network, a reduction rule keeps the nodes of the dense
-areas, and a search still visits many nodes. With `level_count=2`, `create_reduction()`
-first reduces the graph with its reduction rule. This reduction is the first level. The
-graph of the second level holds the kept nodes of the first level, with the edges of
-`reduced_graph` between them. `create_reduction()` then reduces this graph: most of
-these kept nodes go into chains of `max_node_count_of_chain` nodes or fewer. A search
-then visits only the nodes that both levels keep. The tests of the second level do not
-depend on the reduction rule of the first level.
+areas, and a search still visits many nodes. With `level_count` from 2 to 16, or
+`level_count="auto"`, `create_reduction()` first reduces the graph with its reduction
+rule. This reduction is the first level. Each higher level builds a graph from the kept
+nodes of the level below it, with the reduced edges between them. `create_reduction()`
+then reduces this graph: most of these kept nodes go into chains of
+`max_node_count_of_chain` nodes or fewer. A search descends through the levels and visits
+only the nodes that the highest reached level keeps. The tests of every higher level do
+not depend on the reduction rule of the first level.
 
-The tests of the second level accept more new edges than the star-mesh test. A node passes
+The tests of a higher level accept more new edges than the star-mesh test. A node passes
 `has_no_more_extra_edges_than` when its missing edges are not more than its own edges
 plus a bound. The passes run this test with the bound 1, then 2, then 4, up to 1,024.
 They then run `has_neighbor`, which every node with a neighbor passes. So the nodes that
 add the fewest edges are reduced first, and only the chain limit ends the marks.
-`scgraph/cpp/src/reduction_rules.hpp` explains these bounds.
+`scgraph/cpp/src/reduction_rules.hpp` explains these bounds and when automatic levels stop.
 
 How the data is stored. The graph of the second level is a `Graph`, kept in
 `_second_level_graph`. It holds only the K kept nodes of the first level, with the ids 0
@@ -1198,7 +1201,7 @@ class GraphReducer:
         - Same-chain queries route directly on the unreduced graph.
         - A reduced destination is replaced by the boundary nodes of its row of `reduced_inverse_graph`.
         - For a bidirectional algorithm or dense kept-graph execution, a reduced origin is also replaced by the boundary nodes of its row of `reduced_graph`.
-        - With a second level, reduced origins are also replaced, and the search runs on the reduced graph of the second level, unless `uses_caller_graph` is True.
+        - With higher levels, reduced origins are also replaced, and the search descends to the highest level reached, unless `uses_caller_graph` is True.
 
         Required Arguments:
 

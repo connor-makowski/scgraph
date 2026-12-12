@@ -328,7 +328,7 @@ class GraphTrees:
 
         - `length_only`
             - Type: bool
-            - What: If True, only returns the length of the path
+            - What: If True, the search builds no path. The result holds the length and an empty path.
             - Default: False
 
         Returns:
@@ -1207,6 +1207,8 @@ class GraphAlgorithms:
             estimate_to_destination: A lower bound of the distance from a node
                 to the destination, exit distance included. None calls no
                 heuristic.
+            length_only: If True, the search builds no path. The result holds
+                the length and an empty path.
 
         Returns:
             The path and its length, as `a_star` returns them.
@@ -1354,7 +1356,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - Default: False
         """
         if len(latitudes) < len(self.graph) or len(longitudes) < len(
             self.graph
@@ -1573,7 +1578,7 @@ class GraphAlgorithms:
 
         - `length_only`
             - Type: bool
-            - What: If True, only returns the length of the path
+            - What: If True, the search builds no path. The result holds the length and an empty path.
             - Default: False
 
         Returns:
@@ -1967,7 +1972,7 @@ class GraphAlgorithms:
 
         - `length_only`
             - Type: bool
-            - What: If True, only returns the length of the path
+            - What: If True, the search builds no path. The result holds the length and an empty path.
             - Default: False
         """
         self._input_check(origin_id=origin_id, destination_id=destination_id)
@@ -2020,7 +2025,7 @@ class GraphAlgorithms:
 
         Optional:
 
-        - length_only: If True, only returns the length of the path
+        - length_only: If True, the search builds no path. The result holds the length and an empty path.
 
         Returns:
 
