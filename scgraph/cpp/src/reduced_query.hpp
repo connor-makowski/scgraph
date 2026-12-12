@@ -461,14 +461,14 @@ GraphResult run_reduced_entries(
 ) {
     const auto& reduction = level.get_reduction();
     if (!reduction) {
-        SearchOutput out = search_fn(level, level.edges(), parent_to_orig, false, input_orig, input_dest);
+        SearchOutput out = search_fn(level, level.edges(), parent_to_orig, !options.length_only, input_orig, input_dest);
         return {options.length_only ? std::vector<int>{} : std::move(out.node_path), out.length};
     }
 
     // Negative-weight engines cannot prune via Dijkstra intra-chain or lower bounds.
     if (options.allow_negative_weights &&
         entries_share_chain(level.get_reduced_node_chain_ids_internal(), input_orig, input_dest)) {
-        SearchOutput out = search_fn(level, level.edges(), parent_to_orig, false, input_orig, input_dest);
+        SearchOutput out = search_fn(level, level.edges(), parent_to_orig, !options.length_only, input_orig, input_dest);
         return {options.length_only ? std::vector<int>{} : std::move(out.node_path), out.length};
     }
 

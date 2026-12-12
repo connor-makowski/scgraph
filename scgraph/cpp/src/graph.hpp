@@ -107,7 +107,8 @@ private:
         const NodeIdVariant& origin_id,
         const NodeIdVariant& destination_id,
         size_t destination_node_count,
-        EstimateFn&& estimate_to_destination
+        EstimateFn&& estimate_to_destination,
+        bool length_only = false
     );
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,
@@ -145,26 +146,34 @@ public:
     GraphResult get_tree_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, const TreeData& tree_data, bool length_only = false);
 
     // Shortest path algorithms
-    GraphResult dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
-    GraphResult bidirectional_dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
+    GraphResult dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
+    GraphResult bidirectional_dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                       bool length_only = false);
     GraphResult dijkstra_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                  std::optional<double> max_edge_weight = std::nullopt,
-                                 std::optional<double> bucket_width = std::nullopt);
+                                 std::optional<double> bucket_width = std::nullopt,
+                                 bool length_only = false);
     GraphResult bidirectional_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                       std::optional<double> max_edge_weight = std::nullopt,
-                                      std::optional<double> bucket_width = std::nullopt);
+                                      std::optional<double> bucket_width = std::nullopt,
+                                      bool length_only = false);
     GraphResult dijkstra_negative(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                  std::optional<int> cycle_check_iterations = std::nullopt);
+                                  std::optional<int> cycle_check_iterations = std::nullopt,
+                                  bool length_only = false);
     GraphResult a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                      std::function<double(int, int)> heuristic_fn = nullptr);
+                      std::function<double(int, int)> heuristic_fn = nullptr,
+                      bool length_only = false);
     // A* with the great-circle distance as its heuristic, for
     // GeoGraph.haversine. The compiler inlines the formula, so the search does
     // not call a std::function for each node. The template run_a_star is
     // defined in graph.cpp, which holds its thread-local buffers.
     GraphResult a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                    const double* latitudes, const double* longitudes, double radius);
-    GraphResult bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
-    GraphResult bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id);
+                                    const double* latitudes, const double* longitudes, double radius,
+                                    bool length_only = false);
+    GraphResult bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                             bool length_only = false);
+    GraphResult bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                      bool length_only = false);
 
     // Cached shortest path
     GraphResult cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);

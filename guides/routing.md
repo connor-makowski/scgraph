@@ -30,7 +30,7 @@ The result is a dictionary. It always has three keys:
 - `coordinate_path`: the points of the route, as `[latitude, longitude]` pairs. `output_coordinate_path` chooses another form.
 - `metric_totals`: the **total** of each metric, `length` among them. A **metric** gives each edge a weight under a name, such as its hours. Its total is the sum of these weights along the route.
 
-`totals_only=True` returns only `{"metric_totals": {metric: total}}`. It replaces the deprecated `length_only`.
+`totals_only=True` returns only `{"metric_totals": {metric: total}}`. It replaces the deprecated `length_only` of `get_shortest_path`. The searches of `Graph` have a `length_only` of their own, which gives the length without the metric totals ([Choosing an Algorithm](#choosing-an-algorithm)).
 
 A query can add these keys:
 
@@ -103,6 +103,8 @@ Each algorithm minimises one metric. `get_pareto_paths` finds every best trade-o
 | Another function, with the keyword arguments `origin_id`, `destination_id` and `graph` | The edges of the graph as `graph`: `graph[u]` is a dict {v: weight}. This graph is not reduced |
 
 `algorithm_kwargs` passes keyword arguments to the algorithm. [Your Own Graphs and Grids](https://github.com/connor-makowski/scgraph/blob/main/guides/custom_graphs.md#custom-graph) shows how to write an algorithm of `@Graph.algorithm`.
+
+With `length_only=True`, each search of `Graph` builds no path, and returns the length with an empty `path`. Use it when you need the length alone, as in `world_sea.graph_object.dijkstra(origin_id=0, destination_id=5, length_only=True)`. `graph_object` is the `Graph` of a geograph.
 
 In every algorithm, a weight of infinity (`float("inf")`) closes its edge: no path takes this edge. When every path between two nodes needs a closed edge, the query raises `PathNotFoundError`.
 

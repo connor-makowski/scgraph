@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Literal
 from scgraph import Graph
-from scgraph.graph_utils import list_graph_algorithms
+from scgraph.graph_utils import list_graph_algorithms, supports_length_only
 from math import ceil
 import json
 import operator
@@ -484,6 +484,7 @@ class GridGraph:
         output_path: bool = False,
         algorithm_fn: str | Callable = "dijkstra_buckets",
         algorithm_kwargs: dict | None = None,
+        length_only: bool = False,
         **kwargs,
     ) -> dict:
         """
@@ -570,9 +571,19 @@ class GridGraph:
             - Type: dict
             - What: Additional keyword arguments to pass to the algorithm function
             - Default: {}
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length only, as `{"length": length}`. The length is the same as with False.
+            - Note: A ValueError is raised if `output_path` is also True.
+            - Default: False
         - `**kwargs`
             - Additional keyword arguments. These are included for forwards and backwards compatibility reasons, but are not currently used.
         """
+        if length_only and output_path:
+            raise ValueError(
+                "length_only=True returns no path: it cannot be used with "
+                "output_path=True"
+            )
         if isinstance(origin_node, (tuple, list)):
             origin_node = {"x": origin_node[0], "y": origin_node[1]}
         if isinstance(destination_node, (tuple, list)):
@@ -583,6 +594,7 @@ class GridGraph:
         algorithm_kwargs = (
             dict(algorithm_kwargs) if algorithm_kwargs is not None else dict()
         )
+        raw_algorithm_fn = algorithm_fn
         if getattr(algorithm_fn, "_is_graph_algorithm", False):
             # A function of `@Graph.algorithm` takes the graph as `self`.
             algorithm_fn = partial(algorithm_fn, self.graph_object)
@@ -602,6 +614,13 @@ class GridGraph:
                 "algorithm_fn must be a string or callable, "
                 f"not {type(algorithm_fn).__name__} ({algorithm_fn!r})."
             )
+
+        if (
+            length_only
+            and "length_only" not in algorithm_kwargs
+            and supports_length_only(raw_algorithm_fn, algorithm_fn)
+        ):
+            algorithm_kwargs["length_only"] = True
 
         origin_id, origin_distance = self._get_closest_node_with_connections(
             **origin_node
@@ -623,6 +642,12 @@ class GridGraph:
             destination_id=destination_id,
             **algorithm_kwargs,
         )
+        if length_only:
+            return {
+                "length": output["length"]
+                + origin_distance
+                + destination_distance
+            }
         output["coordinate_path"] = self._get_coordinate_path(
             output["path"], output_coordinate_path
         )
