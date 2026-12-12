@@ -302,7 +302,7 @@ def _auto_max_node_count_of_chain(level_id: int, level_count: int) -> int:
     # 3 levels use 64 at level 1 and 128 above.
     #    - This balances the network density across levels
     #    - It is a tradeoff to balance search efficiency for exit and entry.
-    # 4 or more levels (or auto) use 64 
+    # 4 or more levels (or auto) use 64
     #    - It helps prevent dense cliques across levels.
     #    - It helps balance the network density on higher levels.
 
@@ -840,14 +840,18 @@ class GraphUtils:
 
         - The origin and the destination, each as a dict of node ids and distances
         """
-        node_count = (
-            len(self._kept_graph)
-            if getattr(_active_kept_search, "graph", None) is self
-            else len(self.graph)
-        )
+        if getattr(_active_kept_search, "graph", None) is self:
+            # `run_with_reduced` checked the origin and the destination of the
+            # caller. It replaced each reduced node by kept nodes, at the
+            # distance of a route through reduced nodes. With a negative weight,
+            # this distance can be negative, as in the C++ build.
+            return (
+                normalize_node_input(origin_id),
+                normalize_node_input(destination_id),
+            )
         return (
-            check_node_input(origin_id, node_count, "Origin"),
-            check_node_input(destination_id, node_count, "Destination"),
+            check_node_input(origin_id, len(self.graph), "Origin"),
+            check_node_input(destination_id, len(self.graph), "Destination"),
         )
 
     def get_path_weight(self, path: list[int]) -> int | float:
