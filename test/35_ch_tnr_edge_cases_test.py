@@ -3,7 +3,7 @@ import json
 import pytest
 from scgraph import PathNotFoundError
 
-from helpers import CppGraph, needs_the_cpp_extension
+from helpers import CppGraph, CppTNRGraph, needs_the_cpp_extension
 
 # Adversarial contraction graph:
 # 1 -> 2 -> 3 (weight 1.5 + 1.5 = 3.0)
@@ -501,13 +501,12 @@ def test_ch_heuristic_can_keep_and_read_its_argument_after_build(ch_class):
         {1: 5.0, 2: 1.0},
     ]
     kept = []
-    ch = ch_class(
-        graph_data,
-        heuristic_fn=lambda hierarchy, node_id: (
-            kept.append(hierarchy),
-            float(node_id),
-        )[1],
-    )
+
+    def keep_then_rank(hierarchy, node_id):
+        kept.append(hierarchy)
+        return float(node_id)
+
+    ch = ch_class(graph_data, heuristic_fn=keep_then_rank)
     assert kept[0] is ch
     assert kept[0].ranks == ch.ranks
     assert kept[0].search(0, 3)["length"] == pytest.approx(3.0)
@@ -521,13 +520,13 @@ def test_tnr_heuristic_can_keep_and_read_its_argument_after_build(tnr_class):
         {1: 5.0, 2: 1.0},
     ]
     kept = []
+
+    def keep_then_rank(hierarchy, node_id):
+        kept.append(hierarchy)
+        return float(node_id)
+
     tnr = tnr_class(
-        graph_data,
-        num_transit_nodes=2,
-        heuristic_fn=lambda hierarchy, node_id: (
-            kept.append(hierarchy),
-            float(node_id),
-        )[1],
+        graph_data, num_transit_nodes=2, heuristic_fn=keep_then_rank
     )
     assert kept[0] is tnr
     assert kept[0].ranks == tnr.ranks
@@ -551,4 +550,24 @@ def test_cpp_ch_heuristic_reading_unbuilt_hierarchy_raises_runtime_error(
     with pytest.raises(RuntimeError, match="not built"):
         g.create_contraction_hierarchy(
             heuristic_fn=lambda ch, node_id: (read_hierarchy(ch), 0.0)[1]
+        )
+
+
+@needs_the_cpp_extension
+@pytest.mark.parametrize(
+    "attribute",
+    ["forward_access_nodes", "backward_access_nodes", "distance_table"],
+)
+def test_cpp_tnr_heuristic_reading_unbuilt_access_nodes_raises_runtime_error(
+    attribute,
+):
+    def read_then_rank(tnr, node_id):
+        getattr(tnr, attribute)
+        return 0.0
+
+    with pytest.raises(RuntimeError, match="not built"):
+        CppTNRGraph(
+            [{1: 1.0}, {0: 1.0}],
+            num_transit_nodes=1,
+            heuristic_fn=read_then_rank,
         )

@@ -516,6 +516,12 @@ void TNRGraph::ensure_tnr_maps_built() const {
     if (tnr_maps_built_) {
         return;
     }
+    // A heuristic_fn can read these maps during the build, before the access
+    // arrays exist. The search raises the same error in that state.
+    if (nodes_count > 0 && (node_to_int_.size() != static_cast<size_t>(nodes_count) ||
+                            fwd_access_offsets_.size() != static_cast<size_t>(nodes_count) + 1)) {
+        throw std::runtime_error("The hierarchy is not built yet.");
+    }
     distance_table.clear();
     for (int i = 0; i < num_transit; ++i) {
         for (int j = 0; j < num_transit; ++j) {

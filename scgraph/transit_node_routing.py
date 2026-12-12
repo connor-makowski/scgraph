@@ -765,8 +765,8 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
         - `graph`: Original graph adjacency list
         - `num_transit_nodes`: Number of top-ranked nodes to use as transit nodes (0 or more)
         - `settled_limit`: Maximum settled nodes per witness search (0 or more)
-        - `heuristic_fn`: A function that takes (graph, node_id) and returns a heuristic value for node ordering. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`. Default: None (uses `default_heuristic`)
-        - `inverse_graph`: Pre-built transpose of `graph`, mapping each node to its incoming edges. Must be the transpose of `graph`; another graph can give wrong lengths. When None, it is built from `graph`
+        - `heuristic_fn`: A function that takes (graph, node_id) and returns a heuristic value for node ordering. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, `forward_access_nodes`, `backward_access_nodes` or `distance_table`, or call `search()`. Default: None (uses `default_heuristic`)
+        - `inverse_graph`: The transpose of `graph`: for each node, its incoming edges with their weights. Another graph gives wrong lengths. When None, the build computes it from `graph`
         - `kwargs`: Used when loading from saved state
 
         Raises:

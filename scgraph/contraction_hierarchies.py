@@ -1045,7 +1045,7 @@ class CHGraph(
             - Default: None (uses `default_heuristic`)
         - `inverse_graph`
             - Type: list[dict[int, int | float]] | None
-            - What: Pre-built transpose of `graph`, mapping each node to its incoming edges. Must be the transpose of `graph`; another graph can give wrong lengths. When None, it is built from `graph`
+            - What: The transpose of `graph`: for each node, its incoming edges with their weights. Another graph gives wrong lengths. When None, the build computes it from `graph`
             - Default: None
         - `ranks`
             - Type: list[int] | None

@@ -1922,8 +1922,10 @@ def test_a_saved_and_loaded_geograph_keeps_its_metrics(
 
 
 def test_removing_last_custom_metric_rebuilds_single_metric_reduction():
-    # Two competing pass-through routes between nodes 0 and 3 create extra
-    # stored edges under two metrics that collapse under length alone.
+    # Nodes 1 and 2 are pass-through nodes on two routes from node 0 to node 3.
+    # With the metrics length and cost, the reduction stores both routes,
+    # because each route is the shortest under one metric. With length alone,
+    # it stores one route.
     graph = [
         {1: 1.0, 2: 5.0, 4: 20.0},
         {0: 1.0, 3: 1.0},
