@@ -267,10 +267,22 @@ def test_bmssp_takes_the_option_of_the_constant_degree_graph(graph_class):
     graph = graph_class(_GRAPH_DATA)
 
     found = graph.bmssp(
-        origin_id=0, destination_id=5, use_constant_degree_graph=False
+        origin_id=0, destination_id=5, use_constant_degree_graph=True
     )
 
     assert found["length"] == 10
+
+
+def test_bmssp_after_an_edit_finds_the_new_shorter_path(graph_class):
+    # The path 0 -> 1 -> 2 has the length 2. The first call keeps a solver of
+    # the graph. Then a new edge from node 0 to node 2, of weight 1, is shorter.
+    line_of_three_nodes = graph_class([{1: 1.0}, {2: 1.0}, {}])
+    line_of_three_nodes.bmssp(0, 2)
+    line_of_three_nodes.add_edge(0, 2, 1.0)
+
+    found = line_of_three_nodes.bmssp(0, 2)
+
+    assert_result(found, {"path": [0, 2], "length": 1})
 
 
 @needs_the_cpp_extension

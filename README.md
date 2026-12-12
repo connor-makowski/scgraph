@@ -27,6 +27,8 @@ Check the build with `scgraph.utils.has_cpp()`. When the extension is missing, s
 
 To install the pure-Python code only, set `SCGRAPH_NO_BUILD=1` in the environment, then run `pip install --no-binary scgraph scgraph`.
 
+The algorithm `bmssp` uses the library [bmsspy](https://github.com/connor-makowski/bmsspy), which pip does not install by default. To install it with scgraph, run `pip install "scgraph[bmssp]"`.
+
 ## A First Route
 
 Get the shortest route by sea between Shanghai and Savannah, GA:
@@ -227,5 +229,3 @@ The developer guide, [`DEVELOPMENT.md` on `dev`](https://github.com/connor-makow
 Originally inspired by [searoute](https://github.com/genthalili/searoute-py), including the use of one of their [datasets](https://github.com/genthalili/searoute-py/blob/main/searoute/data/marnet_densified_v2_old.geojson) that has been modified to work with this package.
 
 The released networks are built from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors), Eurostat SeaRoute, Natural Earth, the World Port Index, OurAirports, Wikidata, flight data of OpenSky, the US Bureau of Transportation Statistics and Eurostat, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), whose [attribution page](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) gives the credit lines of their sources. [scgraph/pipelines/data/README.md](https://github.com/connor-makowski/scgraph/blob/main/scgraph/pipelines/data/README.md) gives the license of each table.
-
-The C++ extension includes [bmssp](https://github.com/lcs147/bmssp) by Lucas Castro and Thailsson Clementino (MIT License), with parts under the Boost Software License. The two license texts are beside the file, in `scgraph/cpp/src/`.

@@ -229,7 +229,6 @@ ALGORITHMS = [
     ("a_star", "A* Haversine"),
     ("dijkstra_buckets", "Buckets"),
     ("bidirectional_buckets", "BiBuckets"),
-    ("bmssp", "BMSSP"),
 ]
 # A hierarchy: the name of its algorithm, its column, and the method that builds
 # it. Each is built with its default settings, as a user who sets nothing gets it
@@ -541,9 +540,13 @@ def bench_reduction_state(
             results.cell("prepare", row, f"{label} Prep", timed(create)[0])
     if not pairs or not ({"query", "distance"} & set(results.sections)):
         return True
-    algorithms = ALGORITHMS + [
-        hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies
-    ]
+    # BMSSP runs last: after its queries, the next queries of another algorithm
+    # take more time for a while, and each row measures its algorithm alone.
+    algorithms = (
+        ALGORITHMS
+        + [hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies]
+        + [("bmssp", "BMSSP")]
+    )
     for section, totals_only, suffix in (
         ("query", False, ""),
         ("distance", True, "|distance"),

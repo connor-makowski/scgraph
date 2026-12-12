@@ -24,7 +24,7 @@ This guide is for people and for coding agents who change scgraph. *Getting Star
 ```
 scgraph/
   __init__.py          # Public exports: Graph, CHGraph, TNRGraph, GeoGraph, GridGraph, PathNotFoundError, NegativeCycleError
-  graph.py, graph_reducer.py, graph_utils.py, contraction_hierarchies.py, transit_node_routing.py, grid.py  # Core graph classes (see Key Classes)
+  graph.py, graph_reducer.py, graph_utils.py, bmssp_search.py, contraction_hierarchies.py, transit_node_routing.py, grid.py  # Core graph classes (see Key Classes)
   geograph.py, geograph_*.py, node_snapping.py, edge_classes.py, metrics.py  # GeoGraph, its mixins, snapping, classes and metrics
   network_file.py, network_release.py, network_assembly.py, turn_restrictions.py, built_in_geographs.py  # .scgraph I/O, pinned release, network assembly, built-in 3.6 networks
   utils.py             # Public: the distance functions (haversine, cheap_ruler, distance_converter) and has_cpp
@@ -121,7 +121,7 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 - **Numbers**: Coordinates stored as integers (1e-7 degree) are converted from 32 bits to 64 bits before any difference or product; distances are computed in `float64`.
 - **C++ fallback**: Every algorithm implemented in C++ must have a pure Python equivalent; C++ is opt-in at build time. Where the two functions have the same name, arguments and results, the module that calls the kernel chooses between the C++ and the Python function once, at the top of the module: `try: from scgraph.cpp import compute_x`, then `except ImportError: from scgraph.helpers.x import compute_x`, so the caller has no branch on the build. A module that cannot use this form says why in a comment at the line of its import.
 - **Messages**: Use `logging.getLogger(__name__)` for information, `warnings.warn` for what the caller can avoid, and exceptions for errors. Only a command-line entry point prints. A step of a load or of a query logs its counts and its duration with `step_logs.log_step`, at DEBUG. A build of the reduction logs at INFO, because every loader reduces by default (`guides/routing.md`, *Logging*).
-- **No new runtime dependencies**: Runtime code must only import stdlib + `geokdtree`, `bmsspy`, `requests`; an optional reader may need an optional extra (`osm`: osmium, a library that reads OpenStreetMap files), imported only when it is called
+- **No new runtime dependencies**: Runtime code must only import stdlib + `geokdtree`, `requests`. An optional feature may need an optional extra, imported only when it is called: `osm` (osmium, a library that reads OpenStreetMap files) for a reader, `bmssp` (bmsspy) for `Graph.bmssp`
 - **Public API**: The public names are the names of the table *Public API* of the README and of the `__all__` of each module. A name outside them can change without a deprecation. A PR that adds a public name adds it to `__all__` and to the README.
 - **No unnecessary abstractions**: Don't create shared helpers unless the same logic appears 3+ times. Remove code that nothing calls. A rule (a check, a default value, a constant or a conversion) is written once, in one module, and the other modules call it; `utils/check_import_layers.py` fails the lint session on an import that goes up a layer.
 - **Don't mutate caller-provided arguments**: Make a copy of small inputs (option dicts, lists of blocks, etc.) before modifying them; large graph data may be kept without copying for performance, so say so in the docstring

@@ -5,7 +5,6 @@
 #include <limits>
 #include "graph.hpp"
 #include "bucket_ring.hpp"
-#include "bmssp.hpp"
 #include "search_buffers.hpp"
 #include "reduced_query.hpp"
 
@@ -1239,112 +1238,6 @@ GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVari
     opts.allow_negative_weights = true;
     opts.length_only = length_only;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_bf);
-}
-
-GraphResult Graph::bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {
-    input_check(origin_id, destination_id);
-
-    auto run_bmssp = [](const Graph&, const CsrGraph& g, const int32_t*, bool need_path,
-                        const std::vector<std::pair<int, double>>& origin_entries,
-                        const std::vector<std::pair<int, double>>& dest_entries) -> SearchOutput {
-        const size_t n = g.size();
-        // spp_expected::bmssp requires at least 2 nodes; handle trivial 0/1-node cores directly.
-        if (n < 2) {
-            double best_o = std::numeric_limits<double>::infinity();
-            for (const auto& [oid, odist] : origin_entries) {
-                if (oid == 0 && odist < best_o) best_o = odist;
-            }
-            double best_d = std::numeric_limits<double>::infinity();
-            for (const auto& [did, ddist] : dest_entries) {
-                if (did == 0 && ddist < best_d) best_d = ddist;
-            }
-            const double tot = best_o + best_d;
-            if (!std::isfinite(tot)) {
-                throw PathNotFoundException("The origin and destination nodes are not connected.");
-            }
-            SearchOutput out;
-            out.length = tot;
-            out.node_path = {0};
-            return out;
-        }
-        const bool multi_source =
-            (origin_entries.size() > 1 || (!origin_entries.empty() && origin_entries.front().second != 0.0));
-
-        std::vector<double> distances;
-        std::vector<int> preds;
-
-        if (!multi_source && origin_entries.size() == 1) {
-            spp_expected::bmssp<double> solver(g.to_rows());
-            solver.prepare_graph(false);
-
-            const int src = origin_entries.front().first;
-            auto [dist, pred] = solver.execute(src);
-            distances = std::move(dist);
-            preds = std::move(pred);
-        } else {
-            std::vector<std::vector<std::pair<int, double>>> augmented = g.to_rows();
-            std::vector<std::pair<int, double>> super_edges;
-            super_edges.reserve(origin_entries.size());
-            for (const auto& [oid, odist] : origin_entries) {
-                super_edges.emplace_back(oid, odist);
-            }
-            augmented.push_back(std::move(super_edges));
-
-            spp_expected::bmssp<double> aug_solver(augmented);
-            aug_solver.prepare_graph(false);
-
-            const int super_src = static_cast<int>(augmented.size()) - 1;
-            auto [dist, pred] = aug_solver.execute(super_src);
-
-            dist.resize(n);
-            pred.resize(n);
-            for (size_t i = 0; i < n; ++i) {
-                if (pred[i] == super_src) {
-                    pred[i] = -1;
-                }
-            }
-            distances = std::move(dist);
-            preds = std::move(pred);
-        }
-
-        const double solver_inf = std::numeric_limits<double>::max() / 10.0;
-        double best_dist = std::numeric_limits<double>::infinity();
-        int best_target = -1;
-
-        for (const auto& [did, ddist] : dest_entries) {
-            if (distances[did] < solver_inf) {
-                const double tot = distances[did] + ddist;
-                if (tot < best_dist) {
-                    best_dist = tot;
-                    best_target = did;
-                }
-            }
-        }
-
-        if (best_target == -1 || !std::isfinite(best_dist)) {
-            throw PathNotFoundException("The origin and destination nodes are not connected.");
-        }
-
-        SearchOutput out;
-        out.length = best_dist;
-        if (need_path) {
-            std::vector<int> path;
-            int cur = best_target;
-            while (true) {
-                path.push_back(cur);
-                const int p = preds[cur];
-                if (p == cur || p == -1) break;
-                cur = p;
-            }
-            std::reverse(path.begin(), path.end());
-            out.node_path = std::move(path);
-        }
-        return out;
-    };
-
-    ReducedQueryOptions opts;
-    opts.length_only = length_only;
-    return run_on_reduced_graph(origin_id, destination_id, opts, run_bmssp);
 }
 
 GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) {

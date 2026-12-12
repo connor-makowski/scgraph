@@ -177,8 +177,6 @@ public:
                                     bool length_only = false);
     GraphResult bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                              bool length_only = false);
-    GraphResult bmssp(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                      bool length_only = false);
 
     // Cached shortest path
     GraphResult cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);

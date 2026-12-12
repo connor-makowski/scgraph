@@ -1175,14 +1175,17 @@ name = "scgraph"
 version = "4.0.0.dev0"
 source = { editable = "." }
 dependencies = [
-    { name = "bmsspy" },
     { name = "geokdtree" },
     { name = "requests" },
 ]
 
 [package.optional-dependencies]
+bmssp = [
+    { name = "bmsspy" },
+]
 dev = [
     { name = "black" },
+    { name = "bmsspy" },
     { name = "build" },
     { name = "nox" },
     { name = "nox-uv" },
@@ -1201,7 +1204,8 @@ osm = [
 [package.metadata]
 requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=25.1.0" },
-    { name = "bmsspy", specifier = ">=2.4.0,<3.0.0" },
+    { name = "bmsspy", marker = "extra == 'bmssp'", specifier = ">=2.4.0,<3.0.0" },
+    { name = "bmsspy", marker = "extra == 'dev'", specifier = ">=2.4.0,<3.0.0" },
     { name = "build", marker = "extra == 'dev'", specifier = ">=1.2.2" },
     { name = "geokdtree", specifier = ">=1.3.0" },
     { name = "nox", marker = "extra == 'dev'", specifier = ">=2026.4.10" },
@@ -1216,7 +1220,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17" },
     { name = "twine", marker = "extra == 'dev'", specifier = ">=6.1.0" },
 ]
-provides-extras = ["osm", "dev"]
+provides-extras = ["osm", "bmssp", "dev"]
 
 [[package]]
 name = "secretstorage"

@@ -500,7 +500,7 @@ class GridGraph:
             - `path`: A list of graph ids in the order they are visited
             - `coordinate_path`: A list of dicts (x, y) in the order they are visited
             - `length`: The length of the path
-        - Of two paths with the same length, `bmssp`, `contraction_hierarchy` and `tnr` can return another one with the C++ extension than in pure Python
+        - Of two paths with the same length, `contraction_hierarchy` and `tnr` can return another one with the C++ extension than in pure Python
 
          Required Arguments:
 
@@ -550,6 +550,7 @@ class GridGraph:
                     - Bellman-Ford algorithm; supports negative weights but slower than dijkstra
                 - 'bmssp' -> GraphAlgorithms.bmssp
                     - BMSSP algorithm (Bounded Multi-Source Shortest Path)
+                    - Note: Requires the extra bmssp: `pip install "scgraph[bmssp]"`
                 - 'cached_shortest_path' -> GraphAlgorithms.cached_shortest_path
                     - Computes and caches the full shortest path tree from the origin on the first call;
                       subsequent calls from the same origin node are near-instant

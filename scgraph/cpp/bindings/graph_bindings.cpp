@@ -239,6 +239,14 @@ static nb::dict row_to_dict(const Edges& edges) {
     return row;
 }
 
+// This function returns a copy of `ids` as a memoryview of int32 items. Python reads it as a list of
+// ints. The copy is one block of memory: a list would build one Python object for each id, and a
+// search on a reduced graph reads these ids at each query.
+static nb::object copy_to_memoryview(const std::vector<int32_t>& ids) {
+    const nb::bytes copy(reinterpret_cast<const char*>(ids.data()), ids.size() * sizeof(int32_t));
+    return nb::steal(PyMemoryView_FromObject(copy.ptr())).attr("cast")("i");
+}
+
 static nb::list rows_to_list(const CsrGraph& g) {
     nb::list rows;
     for (int u = 0; u < g.size(); ++u) rows.append(row_to_dict(g[u]));
@@ -625,8 +633,9 @@ NB_MODULE(cpp, m) {
     nb::exception<PathNotFoundException>(m, "PathNotFoundError", PyExc_RuntimeError);
     nb::exception<NegativeCycleException>(m, "NegativeCycleError", PyExc_RuntimeError);
 
-    // Graph class
-    nb::class_<Graph>(m, "Graph", nb::type_slots(graph_slots))
+    // Graph class. A weak reference to a Graph is the key of its bmssp solver in
+    // scgraph/bmssp_search.py, because a Graph accepts no new attribute.
+    nb::class_<Graph>(m, "Graph", nb::type_slots(graph_slots), nb::is_weak_referenceable())
         // Constructor
         .def("__init__", [](Graph* self, nb::handle graph, bool validate) {
             // The graph reads these arrays in place and keeps them alive
@@ -846,12 +855,17 @@ NB_MODULE(cpp, m) {
              "reduced graph between them, and it reads its own reduction")
         .def_prop_ro("_kept_node_ids", [](const Graph& self) {
             self.ensure_kept_graph();
-            return self.get_kept_node_ids();
-        }, "The original node id of each kept node (0..K-1)")
+            return copy_to_memoryview(self.get_kept_node_ids());
+        }, "The original node id of each kept node (0..K-1), as a memoryview of int32 items")
         .def_prop_ro("_node_to_kept_id", [](const Graph& self) {
             self.ensure_kept_graph();
-            return self.get_node_to_kept_id();
-        }, "The kept node id (0..K-1) of each original node, or -1 if reduced")
+            return copy_to_memoryview(self.get_node_to_kept_id());
+        }, "The kept node id (0..K-1) of each original node, or -1 if reduced, as a memoryview of int32 items")
+        .def_prop_ro("_kept_graph", [](const Graph& self) {
+            self.ensure_kept_graph();
+            return rows_to_list(self.get_kept_graph());
+        }, "The edges between the kept nodes, as a list of dicts {kept node id: weight}. Each read builds a new "
+           "list. Graph.bmssp reads it")
         .def("_reduce_with", &Graph::reduce_with, nb::arg("reduction"), nb::arg("metric_id"),
              "Read a reduction (scgraph.cpp.GraphReduction) with the weights of its metric metric_id, in place of a "
              "reduction that create_reduction() builds. The graph keeps the reduction alive. GeoGraph calls this method")
@@ -1058,19 +1072,6 @@ NB_MODULE(cpp, m) {
             return graph_result_to_dict(self.bellman_ford(origin_id, destination_id, length_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
            "Find shortest path using Bellman-Ford algorithm")
-
-        // The C++ search does not use `use_constant_degree_graph`. The binding takes
-        // it so that a call written for the pure-Python build also runs with the
-        // extension.
-        .def("bmssp", [](Graph& self,
-                         const NodeIdVariant& origin_id,
-                         const NodeIdVariant& destination_id,
-                         bool /*use_constant_degree_graph*/,
-                         bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.bmssp(origin_id, destination_id, length_only));
-        }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("use_constant_degree_graph") = true, nb::arg("length_only") = false,
-           "Find shortest path using BMSSP algorithm (falls back to Dijkstra in C++ backend)")
 
         // Cached shortest path
         .def("cached_shortest_path", [](Graph& self,

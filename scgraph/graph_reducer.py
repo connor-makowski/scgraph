@@ -170,7 +170,8 @@ own reduction, as any graph does after `create_reduction()`. The attributes of r
 3.6, such as `reduced_graph` and `is_reduced`, describe the first level. The pure-Python
 build also copies the edges between the kept nodes of each level into `_kept_graph`, a
 list of K rows, and its built-in searches read this copy. A bidirectional search adds a
-third copy, the inverse of `_kept_graph`.
+third copy, the inverse of `_kept_graph`. The C++ `Graph` builds the list `_kept_graph`
+at each read, for `bmssp`, which searches with bmsspy in both builds.
 
 A graph gets a second level when it has more kept nodes than one chain can contain. With
 the default limit, it has more than 256 kept nodes. When one chain can contain all the
@@ -412,6 +413,23 @@ def _map_node_input(
             node_to_kept_id[operator.index(u)]: d for u, d in node_input.items()
         }
     return node_to_kept_id[operator.index(node_input)]
+
+
+def _get_or_build_to_orig_or_none(
+    graph: object, kept_node_ids: list[int], parent_to_orig: list[int] | None
+) -> list[int] | None:
+    # Return the list that gives each kept node of `graph` its node id in the
+    # graph of the user. Only the pure-Python A* reads this list. The C++ `Graph`
+    # has no `_get_or_build_to_orig`, so a level above the first one gets None:
+    # `bmssp` is the one search that runs on its kept graph from Python.
+    if parent_to_orig is None:
+        return kept_node_ids
+    get_or_build_to_orig = getattr(graph, "_get_or_build_to_orig", None)
+    return (
+        None
+        if get_or_build_to_orig is None
+        else get_or_build_to_orig(parent_to_orig)
+    )
 
 
 def _replace_call_arg(
@@ -1320,16 +1338,12 @@ class GraphReducer:
                     1,
                     _map_node_input(effective_dest, node_to_kept_id),
                 )
-            # Only the built-in searches of the pure-Python build set
-            # `_use_kept_graph`. The C++ `Graph` has no `_get_or_build_to_orig`.
             to_orig = (
-                None
-                if not _use_kept_graph
-                else (
-                    kept_node_ids
-                    if _parent_to_orig is None
-                    else self._get_or_build_to_orig(_parent_to_orig)
+                _get_or_build_to_orig_or_none(
+                    self, kept_node_ids, _parent_to_orig
                 )
+                if _use_kept_graph
+                else None
             )
             if second_level_graph is not None:
                 next_descent = (

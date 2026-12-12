@@ -66,6 +66,8 @@ Each graph operation has two implementations that give the same results:
 1. **C++ extension (`scgraph/cpp/`)**: compiled with nanobind, in C++20 with `-O3`. It is the faster one.
 2. **Pure Python**: used when the C++ extension is not compiled.
 
+`bmssp` is the one exception. Both builds run the same module, `scgraph/bmssp_search.py`, with the library bmsspy. bmsspy chooses its own solver: compiled when it has its extension, in pure Python otherwise.
+
 ### Pipeline Subsystem (`scgraph.pipelines`)
 
 The package `scgraph.pipelines` builds networks from their online sources. A pipeline is one module of this package. It lists the sources of one network and has a `build` function. The docstring of `scgraph.pipelines` gives the contract of a pipeline, and lists the steps of a build with their modules.
@@ -147,11 +149,10 @@ Weights:         [ 4.5, 7.2,   2.1,   7.2 ]      (length: m = total edges)
 ```
 
 * **Reading the edges of a node**: The edges of node `u` are at the positions `node_first_edge_ids_[u]` to `node_first_edge_ids_[u + 1] - 1` of `edge_destination_node_ids_` and `weights_`.
-* **Order of the edges**: Both builds keep the edges of a node in the order of its dictionary, and a search visits them in this order. `graph`, `search_graph` and `get` return them in this order. `GridGraph` writes the edges of a cell in the reverse order of `conn_data`. Of two paths with the same length, the builds can still return different ones in four cases:
+* **Order of the edges**: Both builds keep the edges of a node in the order of its dictionary, and a search visits them in this order. `graph`, `search_graph` and `get` return them in this order. `GridGraph` writes the edges of a cell in the reverse order of `conn_data`. Of two paths with the same length, the builds can still return different ones in three cases:
   * a search after `create_reduction()`, from or to a reduced node;
   * an origin or a destination given as a dict of several nodes;
-  * `contraction_hierarchy` and `tnr`;
-  * `bmssp`.
+  * `contraction_hierarchy` and `tnr`.
 * **Mapped files (`mmap`)**: When scgraph opens a `.scgraph` network file, `CsrGraph` reads the arrays in the mapped file. It makes no copy.
 * **Edits**:
   * A CSR array is not edited in place. `add_node`, `add_edge` and `remove_edge` record their changes in a hash map (`RowEdits`).
@@ -515,7 +516,8 @@ flowchart TD
 * in the C++ build, the second reduction with stored routes. A level without stored routes builds it at the first read of `reduced_graph_connections` or `reduced_inverse_graph_connections`;
 * in the C++ build, the hidden nodes of the kept edges that the searches found on a level without stored routes;
 * the hierarchies (`CHGraph` and `TNRGraph`);
-* the graph that `bmssp` builds, the largest edge weight and the bucket width.
+* the solver of bmsspy that `bmssp` builds. It holds its own copy of the searched graph (the kept graph of the deepest level on a reduced graph). The pure-Python `reset_cache()` drops it. The C++ `reset_cache()` does not: the C++ build keeps it until the next call of `bmssp` after a change of the graph, or until the graph is deleted;
+* the largest edge weight and the bucket width.
 
 `reset_cache()` drops the kept graph, the higher levels and the second reduction with the reduction. An edit and `reset_cache()` drop `inverse_graph`, and the next read builds it again. The argument `targets` lists the caches to clear, with values from `{"reduction", "hierarchy", "shortest_path_trees"}`. A clear of `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`. A configured structure is a reduction or a hierarchy whose settings the graph saved. `graph.prepare(targets=None)` builds at once each configured structure that is not built. Its argument `targets` takes values from `{"reduction", "hierarchy"}`. Preparing `"hierarchy"` prepares `"reduction"` first.
 
