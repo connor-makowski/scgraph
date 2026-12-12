@@ -407,21 +407,28 @@ def test_routes_to_the_boundary_chooses_the_form_of_each_level(
     ] == kept_node_counts_and_forms
 
 
-# The example of the section THE SECOND LEVEL of `scgraph/graph_reducer.py` uses
+def _square_grid(side):
+    # A grid of side x side nodes, with an edge of weight 1 between two
+    # neighbors in both directions. A neighbor is in the same row or in the
+    # same column.
+    return [
+        {
+            v: 1
+            for v in (u - side, u - 1, u + 1, u + side)
+            if 0 <= v < side * side
+            and (v // side == u // side or v % side == u % side)
+        }
+        for u in range(side * side)
+    ]
+
+
+# The example of the section HIGHER LEVELS of `scgraph/graph_reducer.py` uses
 # this grid. The grid has 4 rows of 4 nodes. An edge of weight 1 joins two
 # neighbors in both directions. The second level of the grid keeps 5 nodes. Some
 # edges between these 5 nodes are beaten. For each of these edges, a route of
 # two edges through a third kept node is shorter.
 def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
-    # A neighbor is in the same row or in the same column.
-    grid = [
-        {
-            v: 1
-            for v in (u - 4, u - 1, u + 1, u + 4)
-            if 0 <= v < 16 and (v // 4 == u // 4 or v % 4 == u % 4)
-        }
-        for u in range(16)
-    ]
+    grid = _square_grid(4)
     settings = {"level_count": 2, "max_node_count_of_chain": 2}
     limit = "max_edge_count_of_node_to_remove_beaten_edges"
     with_beaten_edges = graph_class(grid)
@@ -437,21 +444,6 @@ def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
         without_beaten_edges.dijkstra(0, 15)["length"]
         == with_beaten_edges.dijkstra(0, 15)["length"]
     )
-
-
-def _square_grid(side):
-    # A grid of side x side nodes, with an edge of weight 1 between two
-    # neighbors in both directions. A neighbor is in the same row or in the
-    # same column.
-    return [
-        {
-            v: 1
-            for v in (u - side, u - 1, u + 1, u + side)
-            if 0 <= v < side * side
-            and (v // side == u // side or v % side == u % side)
-        }
-        for u in range(side * side)
-    ]
 
 
 # With level_count="auto", create_reduction() adds no level that reduces fewer
@@ -477,3 +469,15 @@ def test_a_hierarchy_holds_the_kept_nodes_of_the_deepest_level_of_32_nodes(
     g.create_reduction(level_count="auto", max_node_count_of_chain=4)
 
     assert g.create_contraction_hierarchy().nodes_count == 32
+
+
+# Passing a list of chain limits sets the limit of each level independently.
+# On this 6 x 6 grid, [4, 2] keeps [18, 11] nodes while [4, 4] keeps [18, 9].
+def test_max_node_count_of_chain_accepts_one_limit_per_level(graph_class):
+    grid = _square_grid(6)
+    g = graph_class(grid)
+    g.create_reduction(level_count=2, max_node_count_of_chain=[4, 2])
+
+    assert [
+        level["kept_node_count"] for level in g.reduction_level_statistics
+    ] == [18, 11]

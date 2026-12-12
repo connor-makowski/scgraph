@@ -36,6 +36,9 @@ _ALL_NON_NEGATIVE_ALGORITHMS = [
     ("contraction_hierarchy", {}),
     ("tnr", {}),
 ]
+_ALL_NON_NEGATIVE_ALGORITHM_NAMES = [
+    name for name, _ in _ALL_NON_NEGATIVE_ALGORITHMS
+]
 # The tests give "tnr" 4 transit nodes. With a transit node at every node,
 # the TNR table alone would give each length.
 
@@ -120,15 +123,10 @@ def test_multi_terminal_length_only_matches_full_search(
     assert short == {"path": [], "length": pytest.approx(full["length"])}
 
 
-@pytest.mark.parametrize(
-    "algorithm, kwargs",
-    _ALL_NON_NEGATIVE_ALGORITHMS,
-    ids=[name for name, _ in _ALL_NON_NEGATIVE_ALGORITHMS],
-)
-def test_same_chain_length_only_matches_full_search(
-    graph_class, algorithm, kwargs
-):
-    # Nodes 1, 2, 3 form a reduced pass-through chain between kept nodes 0 and 4.
+@pytest.mark.parametrize("algorithm", _ALL_NON_NEGATIVE_ALGORITHM_NAMES)
+def test_same_chain_length_only_matches_full_search(graph_class, algorithm):
+    # Under star_mesh with max_node_count_of_chain=4, nodes 0, 1, 2, and 3
+    # form one reduced chain and node 4 stays kept.
     rows = [
         {1: 2.0},
         {0: 2.0, 2: 3.0},
@@ -140,25 +138,21 @@ def test_same_chain_length_only_matches_full_search(
     graph.create_reduction(max_node_count_of_chain=4)
     method = getattr(graph, algorithm)
 
-    full = method(1, 3, **kwargs)
-    short = method(1, 3, length_only=True, **kwargs)
+    full = method(1, 3)
+    short = method(1, 3, length_only=True)
 
     assert short == {"path": [], "length": pytest.approx(full["length"])}
 
 
-@pytest.mark.parametrize(
-    "algorithm, kwargs",
-    _ALL_NON_NEGATIVE_ALGORITHMS,
-    ids=[name for name, _ in _ALL_NON_NEGATIVE_ALGORITHMS],
-)
+@pytest.mark.parametrize("algorithm", _ALL_NON_NEGATIVE_ALGORITHM_NAMES)
 def test_disconnected_graph_length_only_raises_path_not_found(
-    graph_class, algorithm, kwargs
+    graph_class, algorithm
 ):
     graph = graph_class([{1: 1.0}, {0: 1.0}, {3: 1.0}, {2: 1.0}])
     method = getattr(graph, algorithm)
 
     with pytest.raises(PathNotFoundError):
-        method(0, 3, length_only=True, **kwargs)
+        method(0, 3, length_only=True)
 
 
 @pytest.mark.parametrize("algorithm", ["dijkstra_negative", "bellman_ford"])
@@ -190,12 +184,20 @@ def test_a_star_without_heuristic_length_only(graph_class):
     assert short == {"path": [], "length": pytest.approx(full["length"])}
 
 
+@pytest.fixture(scope="module")
+def _reduced_marnet(marnet):
+    geo = GeoGraph(
+        graph=deepcopy(marnet.graph), nodes=[list(p) for p in marnet.nodes]
+    )
+    geo.create_reduction(level_count="auto")
+    return geo
+
+
 @pytest.mark.parametrize(
     "algorithm",
     [
         "dijkstra",
         "bidirectional_dijkstra",
-        "a_star",
         "dijkstra_buckets",
         "bidirectional_buckets",
         "bmssp",
@@ -204,27 +206,42 @@ def test_a_star_without_heuristic_length_only(graph_class):
         "tnr",
     ],
 )
-def test_geograph_totals_only_matches_full_query(marnet, algorithm):
-    geo = GeoGraph(
-        graph=deepcopy(marnet.graph), nodes=[list(p) for p in marnet.nodes]
-    )
-    geo.create_reduction(level_count="auto")
+def test_geograph_totals_only_matches_full_query(_reduced_marnet, algorithm):
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
-    algo_kwargs = (
-        {"heuristic_fn": geo.haversine} if algorithm == "a_star" else {}
+
+    full = _reduced_marnet.get_shortest_path(
+        origin,
+        destination,
+        algorithm_fn=algorithm,
+    )
+    totals = _reduced_marnet.get_shortest_path(
+        origin,
+        destination,
+        algorithm_fn=algorithm,
+        totals_only=True,
     )
 
-    full = geo.get_shortest_path(
+    assert totals == {
+        "metric_totals": {"length": pytest.approx(full["length"])}
+    }
+
+
+def test_geograph_totals_only_a_star_matches_full_query(_reduced_marnet):
+    origin = {"latitude": 31.23, "longitude": 121.47}
+    destination = {"latitude": 32.08, "longitude": -81.09}
+    algo_kwargs = {"heuristic_fn": _reduced_marnet.haversine}
+
+    full = _reduced_marnet.get_shortest_path(
         origin,
         destination,
-        algorithm_fn=algorithm,
+        algorithm_fn="a_star",
         algorithm_kwargs=algo_kwargs,
     )
-    totals = geo.get_shortest_path(
+    totals = _reduced_marnet.get_shortest_path(
         origin,
         destination,
-        algorithm_fn=algorithm,
+        algorithm_fn="a_star",
         algorithm_kwargs=algo_kwargs,
         totals_only=True,
     )
@@ -315,6 +332,43 @@ def test_custom_graph_algorithm_without_length_only_still_works_with_totals_only
         algorithm_fn=custom_dijkstra,
         totals_only=True,
     )
+
+    assert totals == {
+        "metric_totals": {"length": pytest.approx(full["length"])}
+    }
+
+
+def test_geograph_totals_only_converts_output_units_to_miles(_reduced_marnet):
+    origin = {"latitude": 31.23, "longitude": 121.47}
+    destination = {"latitude": 32.08, "longitude": -81.09}
+
+    full = _reduced_marnet.get_shortest_path(
+        origin,
+        destination,
+        output_units="mi",
+    )
+    totals = _reduced_marnet.get_shortest_path(
+        origin,
+        destination,
+        output_units="mi",
+        totals_only=True,
+    )
+
+    assert totals == {
+        "metric_totals": {"length": pytest.approx(full["length"])}
+    }
+
+
+def test_geograph_totals_only_direct_route_matches_full_query():
+    geo = GeoGraph(
+        graph=[{1: 1500.0}, {0: 1500.0}],
+        nodes=[[0.0, 0.0], [10.0, 10.0]],
+    )
+    origin = {"latitude": 5.0, "longitude": 5.0}
+    destination = {"latitude": 5.01, "longitude": 5.01}
+
+    full = geo.get_shortest_path(origin, destination)
+    totals = geo.get_shortest_path(origin, destination, totals_only=True)
 
     assert totals == {
         "metric_totals": {"length": pytest.approx(full["length"])}

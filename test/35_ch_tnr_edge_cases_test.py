@@ -442,7 +442,17 @@ def test_a_hierarchy_finds_no_route_from_infinite_start_distances(
 # Edge weights near 1e-12 give the shortest length, as weights near 1 do. The
 # graph is the graph of test/23 with each weight times 1e-12. The shortest route
 # from node 0 to node 5, [0, 2, 1, 3, 5], has the length 10e-12.
-def test_hierarchies_give_the_shortest_length_with_tiny_weights(graph_class):
+@pytest.mark.parametrize(
+    "create_method, create_kwargs, search_method",
+    [
+        ("create_contraction_hierarchy", {}, "contraction_hierarchy"),
+        ("create_tnr_hierarchy", {"num_transit_nodes": 2}, "tnr"),
+    ],
+    ids=["contraction_hierarchy", "tnr"],
+)
+def test_hierarchies_give_the_shortest_length_with_tiny_weights(
+    graph_class, create_method, create_kwargs, search_method
+):
     graph_of_test_23 = [
         {1: 5, 2: 1},
         {0: 5, 2: 2, 3: 1},
@@ -454,12 +464,10 @@ def test_hierarchies_give_the_shortest_length_with_tiny_weights(graph_class):
     g = graph_class(
         [{v: w * 1e-12 for v, w in row.items()} for row in graph_of_test_23]
     )
-    g.create_contraction_hierarchy()
-    g.create_tnr_hierarchy(num_transit_nodes=2)
-    assert g.contraction_hierarchy(0, 5)["length"] == pytest.approx(
+    getattr(g, create_method)(**create_kwargs)
+    assert getattr(g, search_method)(0, 5)["length"] == pytest.approx(
         10e-12, rel=1e-6
     )
-    assert g.tnr(0, 5)["length"] == pytest.approx(10e-12, rel=1e-6)
 
 
 @pytest.mark.parametrize("bad_transit_node", [-5, 99])
