@@ -32,7 +32,11 @@ from math import inf, isfinite
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
 from scgraph.errors import PathNotFoundError
-from scgraph.graph_utils import list_graph_algorithms, supports_length_only
+from scgraph.graph_utils import (
+    BUILTIN_LENGTH_ONLY_ALGORITHMS,
+    list_graph_algorithms,
+    supports_length_only,
+)
 from scgraph.node_snapping import get_connected_node_distances
 from scgraph.turn_restrictions import (
     find_route_end_at_junction,
@@ -121,6 +125,15 @@ def _read_query_point(point: object, name: str) -> list[float]:
             f"{name} must contain 'latitude' and 'longitude' keys: "
             f"got {point!r}."
         )
+    lat_type = type(latitude)
+    lon_type = type(longitude)
+    if (
+        (lat_type is float or lat_type is int)
+        and (lon_type is float or lon_type is int)
+        and isfinite(latitude)
+        and isfinite(longitude)
+    ):
+        return [float(latitude), float(longitude)]
     if (
         isinstance(latitude, bool)
         or isinstance(longitude, bool)
@@ -775,30 +788,31 @@ class GeoGraphRouting:
             - Additional keyword arguments. The call ignores them, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
             - When a keyword is close to the name of a parameter, the warning also names this parameter.
         """
-        warn_deprecated_parameter("silent", silent)
-        for name in kwargs:
-            # A keyword close to a parameter name is most likely a typo of it
-            close_names = difflib.get_close_matches(
-                name, inspect.signature(self.get_shortest_path).parameters, n=1
-            )
-            hint = f" Did you mean {close_names[0]!r}?" if close_names else ""
-            warn_deprecated(
-                f"The keyword `{name}`",
-                instead="get_shortest_path ignores it. Release 5.0 will "
-                f"raise a TypeError for it.{hint}",
-            )
-        algorithm_name = (
-            algorithm_fn if isinstance(algorithm_fn, str) else "custom"
-        )
+        if silent is not None:
+            warn_deprecated_parameter("silent", silent)
+        if kwargs:
+            for name in kwargs:
+                # A keyword close to a parameter name is most likely a typo of it
+                close_names = difflib.get_close_matches(
+                    name,
+                    inspect.signature(self.get_shortest_path).parameters,
+                    n=1,
+                )
+                hint = (
+                    f" Did you mean {close_names[0]!r}?" if close_names else ""
+                )
+                warn_deprecated(
+                    f"The keyword `{name}`",
+                    instead="get_shortest_path ignores it. Release 5.0 will "
+                    f"raise a TypeError for it.{hint}",
+                )
         if get_intermediate_nodes is None:
             get_intermediate_nodes = self.default_get_intermediate_nodes
         if off_graph_circuity is None:
             off_graph_circuity = self.default_off_graph_circuity
         if node_addition_circuity is None:
             node_addition_circuity = self.default_node_addition_circuity
-        algorithm_kwargs = (
-            dict(algorithm_kwargs) if algorithm_kwargs is not None else dict()
-        )
+        algorithm_kwargs = dict(algorithm_kwargs) if algorithm_kwargs else None
         if metric is None:
             metric = self.default_metric
         if length_only or totals_only:
@@ -810,45 +824,25 @@ class GeoGraphRouting:
         search_function = self._build_search_function(
             algorithm_fn, algorithm_kwargs, graph_object, metric
         )
-        node_addition_type = self._get_node_addition_type(node_addition_type)
-        destination_node_addition_type = self._get_node_addition_type(
-            destination_node_addition_type
-        )
+        if node_addition_type != "closest":
+            node_addition_type = self._get_node_addition_type(
+                node_addition_type
+            )
+        if destination_node_addition_type != "closest":
+            destination_node_addition_type = self._get_node_addition_type(
+                destination_node_addition_type
+            )
         snap_index = self._snap_indexes.get_index(self, snap_to_node_modes)
         # Parse origin and destination before any snap or bound calculation
         origin = _read_query_point(origin_node, "origin_node")
         destination = _read_query_point(destination_node, "destination_node")
-        # If auto lat lon bounds are needed, then calculate them.
-        if "all" in [node_addition_type, destination_node_addition_type]:
-            if node_addition_lat_lon_bound == "auto":
-                node_addition_lat_lon_bound = min(
-                    get_lat_lon_bound_between_pts(origin_node, destination_node)
-                    * 1.01,
-                    auto_lat_lon_bound_max,
-                )
+        units = self.geograph_units
         # Get the node addition direct distance between origin and destination
         direct_length = haversine(
             origin,
             destination,
             circuity=node_addition_circuity,
-            units=self.geograph_units,
-        )
-        # Snap the origin and destination to their closest nodes in the graph
-        origin_id = get_connected_node_distances(
-            self,
-            origin,
-            node_addition_type,
-            node_addition_circuity,
-            node_addition_lat_lon_bound,
-            snap_index,
-        )
-        destination_id = get_connected_node_distances(
-            self,
-            destination,
-            destination_node_addition_type,
-            node_addition_circuity,
-            node_addition_lat_lon_bound,
-            snap_index,
+            units=units,
         )
         # Calculate the circuity ratio for the node addition
         circuity_ratio = (
@@ -856,65 +850,181 @@ class GeoGraphRouting:
             if node_addition_circuity != 0
             else 1.0
         )
-        # If direct distance is better than any entry or exit distance, bypass graph search
-        is_direct = direct_length <= min(
-            min(origin_id.values()), min(destination_id.values())
+        debug_enabled = logger.isEnabledFor(logging.DEBUG)
+        use_single_node_int = (
+            node_addition_type == "closest"
+            and destination_node_addition_type == "closest"
+            and isinstance(algorithm_fn, str)
+            and algorithm_fn in BUILTIN_LENGTH_ONLY_ALGORITHMS
+            and not has_turn_restrictions(self)
         )
-        # In the search, the weight of an off-graph leg is its km times the
-        # weight of 1 km. The test above compares lengths: a metric whose
-        # off-graph legs have a weight of zero must not make every route direct.
-        direct_length, origin_id, destination_id = self._convert_to_metric(
-            metric, direct_length, origin_id, destination_id
-        )
-        if logger.isEnabledFor(logging.DEBUG):
-            graph_object._reset_node_scans()
-        if is_direct:
-            output = {"path": [], "length": direct_length * circuity_ratio}
-        else:
-            had_ch_settings = graph_object._has_ch_settings
-            had_tnr_settings = graph_object._has_tnr_settings
-            if (
-                (totals_only or length_only)
-                and "length_only" not in algorithm_kwargs
-                and (
-                    circuity_ratio == 1.0
-                    or (len(origin_id) == 1 and len(destination_id) == 1)
+        if use_single_node_int:
+            nodes = self.nodes
+            origin_node_id = snap_index.closest_idx(origin)
+            dest_node_id = snap_index.closest_idx(destination)
+            origin_dist = haversine(
+                origin,
+                nodes[origin_node_id],
+                circuity=node_addition_circuity,
+                units=units,
+            )
+            dest_dist = haversine(
+                destination,
+                nodes[dest_node_id],
+                circuity=node_addition_circuity,
+                units=units,
+            )
+            is_direct = direct_length <= (
+                origin_dist if origin_dist < dest_dist else dest_dist
+            )
+            if metric != "length":
+                off_graph_weight_per_unit = self._read_metric(
+                    metric
+                ).off_graph_weight_per_km / get_units_per_km(units)
+                if off_graph_weight_per_unit != 1.0:
+                    direct_length *= off_graph_weight_per_unit
+                    origin_dist *= off_graph_weight_per_unit
+                    dest_dist *= off_graph_weight_per_unit
+            if debug_enabled:
+                graph_object._reset_node_scans()
+            if is_direct:
+                output = {"path": [], "length": direct_length * circuity_ratio}
+            else:
+                had_ch_settings = graph_object._has_ch_settings
+                had_tnr_settings = graph_object._has_tnr_settings
+                pass_length_only = (
+                    (totals_only or length_only)
+                    and (
+                        algorithm_kwargs is None
+                        or "length_only" not in algorithm_kwargs
+                    )
+                    and supports_length_only(algorithm_fn, search_function)
                 )
-                and supports_length_only(algorithm_fn, search_function)
+                try:
+                    output = self._find_route(
+                        search_function,
+                        algorithm_kwargs,
+                        origin_node_id,
+                        dest_node_id,
+                        metric,
+                        pass_length_only=pass_length_only,
+                    )
+                finally:
+                    self._store_implicit_hierarchy_settings(
+                        metric, graph_object, had_ch_settings, had_tnr_settings
+                    )
+                output["length"] += (origin_dist + dest_dist) * circuity_ratio
+            if debug_enabled:
+                self._log_query_values(
+                    algorithm_fn,
+                    graph_object,
+                    origin,
+                    destination,
+                    {origin_node_id: origin_dist},
+                    {dest_node_id: dest_dist},
+                )
+        else:
+            # If auto lat lon bounds are needed, then calculate them.
+            if (
+                node_addition_type == "all"
+                or destination_node_addition_type == "all"
             ):
-                algorithm_kwargs["length_only"] = True
-            try:
-                output = self._find_route(
-                    search_function,
-                    algorithm_kwargs,
+                if node_addition_lat_lon_bound == "auto":
+                    node_addition_lat_lon_bound = min(
+                        get_lat_lon_bound_between_pts(
+                            origin_node, destination_node
+                        )
+                        * 1.01,
+                        auto_lat_lon_bound_max,
+                    )
+            # Snap the origin and destination to their closest nodes in the graph
+            origin_id = get_connected_node_distances(
+                self,
+                origin,
+                node_addition_type,
+                node_addition_circuity,
+                node_addition_lat_lon_bound,
+                snap_index,
+            )
+            destination_id = get_connected_node_distances(
+                self,
+                destination,
+                destination_node_addition_type,
+                node_addition_circuity,
+                node_addition_lat_lon_bound,
+                snap_index,
+            )
+            # If direct distance is better than any entry or exit distance, bypass graph search
+            is_direct = direct_length <= min(
+                min(origin_id.values()), min(destination_id.values())
+            )
+            # In the search, the weight of an off-graph leg is its km times the
+            # weight of 1 km. The test above compares lengths: a metric whose
+            # off-graph legs have a weight of zero must not make every route direct.
+            if metric != "length":
+                direct_length, origin_id, destination_id = (
+                    self._convert_to_metric(
+                        metric, direct_length, origin_id, destination_id
+                    )
+                )
+            if debug_enabled:
+                graph_object._reset_node_scans()
+            if is_direct:
+                output = {"path": [], "length": direct_length * circuity_ratio}
+            else:
+                had_ch_settings = graph_object._has_ch_settings
+                had_tnr_settings = graph_object._has_tnr_settings
+                pass_length_only = (
+                    (totals_only or length_only)
+                    and (
+                        algorithm_kwargs is None
+                        or "length_only" not in algorithm_kwargs
+                    )
+                    and (
+                        circuity_ratio == 1.0
+                        or (len(origin_id) == 1 and len(destination_id) == 1)
+                    )
+                    and supports_length_only(algorithm_fn, search_function)
+                )
+                try:
+                    output = self._find_route(
+                        search_function,
+                        algorithm_kwargs,
+                        origin_id,
+                        destination_id,
+                        metric,
+                        pass_length_only=pass_length_only,
+                    )
+                finally:
+                    self._store_implicit_hierarchy_settings(
+                        metric, graph_object, had_ch_settings, had_tnr_settings
+                    )
+                if circuity_ratio != 1.0:
+                    path = output.get("path")
+                    entry_node = path[0] if path else next(iter(origin_id))
+                    exit_node = path[-1] if path else next(iter(destination_id))
+                    output["length"] += (
+                        origin_id[entry_node] + destination_id[exit_node]
+                    ) * (circuity_ratio - 1.0)
+            if debug_enabled:
+                algorithm_name = (
+                    algorithm_fn if isinstance(algorithm_fn, str) else "custom"
+                )
+                self._log_query_values(
+                    algorithm_name,
+                    graph_object,
+                    origin,
+                    destination,
                     origin_id,
                     destination_id,
-                    metric,
                 )
-            finally:
-                self._store_implicit_hierarchy_settings(
-                    metric, graph_object, had_ch_settings, had_tnr_settings
-                )
-            if circuity_ratio != 1.0:
-                path = output.get("path")
-                entry_node = path[0] if path else next(iter(origin_id))
-                exit_node = path[-1] if path else next(iter(destination_id))
-                output["length"] += (
-                    origin_id[entry_node] + destination_id[exit_node]
-                ) * (circuity_ratio - 1.0)
-        if logger.isEnabledFor(logging.DEBUG):
-            self._log_query_values(
-                algorithm_name,
-                graph_object,
-                origin,
-                destination,
-                origin_id,
-                destination_id,
-            )
         # The search returned the total of the metric
-        metric_total = self._read_metric(metric).convert_total(
-            output["length"], output_units
-        )
+        if metric == "length" and output_units == units:
+            metric_total = output["length"]
+        else:
+            metric_total = self._read_metric(metric).convert_total(
+                output["length"], output_units
+            )
         if totals_only:
             return {"metric_totals": {metric: metric_total}}
         if length_only:
@@ -1414,7 +1524,7 @@ class GeoGraphRouting:
     def _build_search_function(
         self,
         algorithm_fn: str | Callable,
-        algorithm_kwargs: dict,
+        algorithm_kwargs: dict | None,
         graph_object: "Graph",
         metric: str,
     ) -> Callable:
@@ -1422,66 +1532,74 @@ class GeoGraphRouting:
         of `metric`, for the argument `algorithm_fn` of `get_shortest_path`. The
         method sets in `algorithm_kwargs` what this function needs: the graph for
         a function of the caller, or the A* bound of the metric."""
-        if getattr(algorithm_fn, "_is_graph_algorithm", False):
-            # A function of `@Graph.algorithm` takes the graph as `self`.
-            return partial(algorithm_fn, graph_object)
-        if callable(algorithm_fn):
-            algorithm_kwargs["graph"] = graph_object.graph
-            return algorithm_fn
         if not isinstance(algorithm_fn, str):
+            if getattr(algorithm_fn, "_is_graph_algorithm", False):
+                # A function of `@Graph.algorithm` takes the graph as `self`.
+                return partial(algorithm_fn, graph_object)
+            if callable(algorithm_fn):
+                if algorithm_kwargs is None:
+                    return partial(algorithm_fn, graph=graph_object.graph)
+                algorithm_kwargs["graph"] = graph_object.graph
+                return algorithm_fn
             raise ValueError(
                 "algorithm_fn must be a string or callable, "
                 f"not {type(algorithm_fn).__name__} ({algorithm_fn!r})."
             )
-        heuristic_fn = algorithm_kwargs.get("heuristic_fn")
-        # The methods `haversine` and `cheap_ruler` of scgraph, for this
-        # geograph: each gives a length between two of its nodes. The function
-        # of the caller is equal to one of them only when the caller passed
-        # this method of this geograph. A subclass that defines its own
-        # `haversine` passes another function, which is used as it is.
-        haversine_of_scgraph = types.MethodType(
-            GeoGraphDistanceCalculations.haversine, self
-        )
-        cheap_ruler_of_scgraph = types.MethodType(
-            GeoGraphDistanceCalculations.cheap_ruler, self
-        )
-        if algorithm_fn == "a_star" and heuristic_fn == haversine_of_scgraph:
-            # The built-in haversine heuristic is computed natively in the C++ build
-            latitudes, longitudes = self._get_node_radians()
-            algorithm_kwargs.pop("heuristic_fn")
-            # The total of a route of the length d is at least d times
-            # `min_weight_per_length_unit`: the radius times it is the bound.
-            radius = earth_radius[self.geograph_units] * self._read_metric(
-                metric
-            ).get_min_weight_per_length_unit(
-                lambda: self._read_edge_arrays()[2]
-            )
-            return partial(
-                graph_object._a_star_great_circle,
-                latitudes=latitudes,
-                longitudes=longitudes,
-                radius=radius,
-            )
-        if not hasattr(graph_object, algorithm_fn):
+        if algorithm_fn == "a_star" and algorithm_kwargs:
+            heuristic_fn = algorithm_kwargs.get("heuristic_fn")
+            if heuristic_fn is not None:
+                is_scgraph_method = (
+                    isinstance(heuristic_fn, types.MethodType)
+                    and heuristic_fn.__self__ is self
+                )
+                if (
+                    is_scgraph_method
+                    and heuristic_fn.__func__
+                    is GeoGraphDistanceCalculations.haversine
+                ):
+                    # The built-in haversine heuristic is computed natively in the C++ build
+                    latitudes, longitudes = self._get_node_radians()
+                    algorithm_kwargs.pop("heuristic_fn")
+                    # The total of a route of the length d is at least d times
+                    # `min_weight_per_length_unit`: the radius times it is the bound.
+                    radius = earth_radius[
+                        self.geograph_units
+                    ] * self._read_metric(
+                        metric
+                    ).get_min_weight_per_length_unit(
+                        lambda: self._read_edge_arrays()[2]
+                    )
+                    return partial(
+                        graph_object._a_star_great_circle,
+                        latitudes=latitudes,
+                        longitudes=longitudes,
+                        radius=radius,
+                    )
+                if (
+                    is_scgraph_method
+                    and heuristic_fn.__func__
+                    is GeoGraphDistanceCalculations.cheap_ruler
+                ):
+                    # `cheap_ruler` gives a length. The bound of the metric is this
+                    # length times `min_weight_per_length_unit`, as for `haversine`.
+                    min_weight_per_length_unit = self._read_metric(
+                        metric
+                    ).get_min_weight_per_length_unit(
+                        lambda: self._read_edge_arrays()[2]
+                    )
+                    # A weight of 1 per length unit, as for `length`, keeps the function
+                    if min_weight_per_length_unit != 1.0:
+                        algorithm_kwargs["heuristic_fn"] = (
+                            lambda origin_id, destination_id: min_weight_per_length_unit
+                            * heuristic_fn(origin_id, destination_id)
+                        )
+        fn = getattr(graph_object, algorithm_fn, None)
+        if fn is None:
             raise ValueError(
                 f"Unknown algorithm_fn {algorithm_fn!r}. Expected a callable "
                 f"or one of {list_graph_algorithms(graph_object)}."
             )
-        if algorithm_fn == "a_star" and heuristic_fn == cheap_ruler_of_scgraph:
-            # `cheap_ruler` gives a length. The bound of the metric is this
-            # length times `min_weight_per_length_unit`, as for `haversine`.
-            min_weight_per_length_unit = self._read_metric(
-                metric
-            ).get_min_weight_per_length_unit(
-                lambda: self._read_edge_arrays()[2]
-            )
-            # A weight of 1 per length unit, as for `length`, keeps the function
-            if min_weight_per_length_unit != 1.0:
-                algorithm_kwargs["heuristic_fn"] = (
-                    lambda origin_id, destination_id: min_weight_per_length_unit
-                    * heuristic_fn(origin_id, destination_id)
-                )
-        return getattr(graph_object, algorithm_fn)
+        return fn
 
     def _convert_to_metric(
         self,
@@ -1545,20 +1663,46 @@ class GeoGraphRouting:
     def _find_route(
         self,
         search_function: Callable,
-        algorithm_kwargs: dict,
-        origin_id: dict[int, float],
-        destination_id: dict[int, float],
+        algorithm_kwargs: dict | None,
+        origin_id: int | dict[int, float],
+        destination_id: int | dict[int, float],
         metric: str,
+        *,
+        pass_length_only: bool = False,
     ) -> dict:
         """Return the result of the search between the nodes of the two query
         points: `{"path": node ids, "length": total of the metric}`. When no route
         joins them, the PathNotFoundError names the metric, or gets a note on a
         disconnected graph."""
         try:
+            if algorithm_kwargs:
+                if pass_length_only:
+                    return search_function(
+                        origin_id=origin_id,
+                        destination_id=destination_id,
+                        length_only=True,
+                        **algorithm_kwargs,
+                    )
+                return search_function(
+                    origin_id=origin_id,
+                    destination_id=destination_id,
+                    **algorithm_kwargs,
+                )
+            if isinstance(origin_id, int):
+                if pass_length_only:
+                    return search_function(
+                        origin_id, destination_id, length_only=True
+                    )
+                return search_function(origin_id, destination_id)
+            if pass_length_only:
+                return search_function(
+                    origin_id=origin_id,
+                    destination_id=destination_id,
+                    length_only=True,
+                )
             return search_function(
                 origin_id=origin_id,
                 destination_id=destination_id,
-                **algorithm_kwargs,
             )
         except PathNotFoundError as error:
             # A search by length raises the error of release 3.6.0, with a note

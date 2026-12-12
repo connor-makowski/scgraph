@@ -256,6 +256,7 @@ from scgraph.helpers.reduction_rules import (
     MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL,
     SECOND_LEVEL_TESTS,
     REDUCTION_RULES,
+    should_add_auto_level,
     should_add_second_level,
 )
 
@@ -764,6 +765,13 @@ class GraphReducer:
                 slot = 1 if auto_levels else level_idx
                 chain_limit = chain_limits[slot]
                 assert chain_limit is not None
+                if auto_levels and (
+                    current._reduction is None
+                    or not should_add_auto_level(
+                        current._reduction.kept_node_count, chain_limit
+                    )
+                ):
+                    break
                 current._add_second_level(
                     settings.iterations,
                     chain_limit,
@@ -832,7 +840,7 @@ class GraphReducer:
             - What: The count of levels: an int from 1 to 16, or `"auto"`.
               - Choose 2 or more, or `"auto"`, for many searches between edits. Each level reduces the kept nodes of the level below, so a search visits fewer nodes.
               - The build adds a level only when the level below keeps more nodes than the chain limit of the new level, and when the new level marks a node. So a graph can get fewer levels than `level_count`.
-              - `"auto"` adds levels by the same rule, up to 16 levels. It also stops before a level that reduces fewer than 30 % of the nodes that the level below keeps.
+              - `"auto"` adds levels by the same rule, up to 16 levels. It also stops before a level that reduces fewer than 30 % of the nodes that the level below keeps. It also stops when the level below keeps 3 times the chain limit of the new level, or fewer nodes: these nodes would form 1 or 2 chains only.
               - With `"auto"`, the count of levels is not known before the build. So a list of values for each level raises a `ValueError`.
               - `contraction_hierarchy` and `tnr` build their hierarchy on the kept nodes of the deepest level that keeps 32 nodes or more. When no higher level keeps 32 nodes, they use the first level.
             - Default: 1

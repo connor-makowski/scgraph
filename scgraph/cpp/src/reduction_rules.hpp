@@ -311,6 +311,13 @@ inline bool should_add_second_level(int kept_node_count, int32_t max_node_count_
 }
 
 // Minimum percentage of nodes a higher level must hide to be attached when level_count == -1,
-// and safety cap on automatic levels.
+// minimum number of chains of kept nodes required before adding another automatic level (so a
+// tiny core does not collapse into 1-2 dense chains), and safety cap on automatic levels.
 inline constexpr int MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30;
+inline constexpr int MIN_CHAINS_FOR_AUTO_LEVEL = 3;
 inline constexpr int MAX_AUTO_LEVEL_COUNT = 16;
+
+inline bool should_add_auto_level(int kept_node_count, int32_t max_node_count_of_chain) {
+    return static_cast<int64_t>(kept_node_count) >
+           static_cast<int64_t>(MIN_CHAINS_FOR_AUTO_LEVEL) * max_node_count_of_chain;
+}

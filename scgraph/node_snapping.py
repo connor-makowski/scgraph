@@ -220,6 +220,9 @@ class LazyEveryNodeSnapIndex:
 QuerySnapIndex = NodeIdSnapIndex | _CombinedSnapIndex | LazyEveryNodeSnapIndex
 
 
+_USE_EVERY_NODE = object()
+
+
 class SnapIndexes:
     """The snapping indexes of a geograph: of every node, and of each node mode.
 
@@ -232,6 +235,9 @@ class SnapIndexes:
         self._index_of_every_node = index_of_every_node
         # {name of a node mode: its index, or None for a node mode without a node}
         self._index_of_each_node_mode = {}
+        # Cached result of `get_index(geograph, None)`, or `_USE_EVERY_NODE` to
+        # avoid keeping a reference to `geograph` via `LazyEveryNodeSnapIndex`.
+        self._default_index = None
 
     def get_index_of_every_node(self, geograph: "GeoGraph"):
         """Return the snapping index of every node, built at the first call."""
@@ -264,10 +270,25 @@ class SnapIndexes:
                 node mode of the list. An empty list is such a list.
         """
         if snap_to_node_modes is None:
+            cached = self._default_index
+            if cached is not None:
+                return (
+                    LazyEveryNodeSnapIndex(geograph)
+                    if cached is _USE_EVERY_NODE
+                    else cached
+                )
             indexes = self._list_indexes(geograph, [ROAD_NODE_MODE])
             if not indexes:
+                self._default_index = _USE_EVERY_NODE
                 return LazyEveryNodeSnapIndex(geograph)
             indexes += self._list_indexes(geograph, [None])
+            result = (
+                indexes[0]
+                if len(indexes) == 1
+                else _CombinedSnapIndex(indexes, geograph.nodes)
+            )
+            self._default_index = result
+            return result
         else:
             # A query cannot name the node mode without a name
             list_node_mode_names(
@@ -464,16 +485,28 @@ def get_node_distances(
             for node_id, node in nodes.items()
         }
 
-    if node_addition_type in ["kdclosest", "closest"]:
+    if node_addition_type in ("kdclosest", "closest"):
         closest_id = snap_index.closest_idx(point=point)
-        return get_distances({closest_id: geograph.nodes[closest_id]})
-    if node_addition_type in ["kdquadrant", "quadrant"]:
-        return get_distances(
-            {
-                node_id: geograph.nodes[node_id]
-                for node_id in get_quadrant_node_ids(snap_index, point)
-            }
-        )
+        return {
+            closest_id: haversine(
+                point,
+                geograph.nodes[closest_id],
+                circuity=circuity,
+                units=geograph.geograph_units,
+            )
+        }
+    if node_addition_type in ("kdquadrant", "quadrant"):
+        nodes = geograph.nodes
+        units = geograph.geograph_units
+        return {
+            node_id: haversine(
+                point,
+                nodes[node_id],
+                circuity=circuity,
+                units=units,
+            )
+            for node_id in get_quadrant_node_ids(snap_index, point)
+        }
     if not (node_addition_type == "all"):
         raise ValueError(
             f"Invalid node addition type provided ({node_addition_type})"

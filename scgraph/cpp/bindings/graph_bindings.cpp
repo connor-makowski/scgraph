@@ -158,7 +158,7 @@ static PyType_Slot graph_slots[] = {
 // Helper function to convert GraphResult to dict
 static nb::dict graph_result_to_dict(const GraphResult& r) {
     nb::dict d;
-    d["path"] = r.path;
+    d["path"] = r.path.empty() ? nb::object(nb::list()) : nb::cast(r.path);
     d["length"] = r.length;
     return d;
 }

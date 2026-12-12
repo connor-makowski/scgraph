@@ -1137,11 +1137,12 @@ std::pair<double, int> CHGraph::run_single_pair_search(int ext_s, int ext_t) con
     }
     bq.push(t, 0.0);
 
-    return finish_bidirectional_search<TrackPath>(st, kInf, -1);
+    return finish_bidirectional_search<TrackPath>(st, kInf, -1, 0.0, 0.0);
 }
 
 template <bool TrackPath>
-std::pair<double, int> CHGraph::finish_bidirectional_search(uint16_t st, double best_dist, int meeting_int) const {
+std::pair<double, int> CHGraph::finish_bidirectional_search(uint16_t st, double best_dist, int meeting_int,
+                                                            double min_orig_d, double min_dest_d) const {
     auto& fq = query_fwd_queue_;
     auto& bq = query_bwd_queue_;
     double* fd = query_fwd_dist_.data();
@@ -1160,8 +1161,8 @@ std::pair<double, int> CHGraph::finish_bidirectional_search(uint16_t st, double 
 
     bool fwd_next = true;
     for (;;) {
-        const bool ff = fq.empty() || fq.peek().key >= best_dist;
-        const bool bf = bq.empty() || bq.peek().key >= best_dist;
+        const bool ff = fq.empty() || fq.peek().key + min_dest_d >= best_dist;
+        const bool bf = bq.empty() || bq.peek().key + min_orig_d >= best_dist;
         if (ff && bf) {
             break;
         }
@@ -1192,7 +1193,7 @@ std::pair<double, int> CHGraph::finish_bidirectional_search(uint16_t st, double 
             if (!stalled) {
                 for (int a = fo[u], end = fo[u + 1]; a < end; ++a) {
                     const double nd = cd + fw[a];
-                    if (nd >= best_dist) {
+                    if (nd + min_dest_d >= best_dist) {
                         continue;
                     }
                     const int v = fh[a];
@@ -1239,7 +1240,7 @@ std::pair<double, int> CHGraph::finish_bidirectional_search(uint16_t st, double 
             if (!stalled) {
                 for (int a = bo[u], end = bo[u + 1]; a < end; ++a) {
                     const double nd = cd + bw[a];
-                    if (nd >= best_dist) {
+                    if (nd + min_orig_d >= best_dist) {
                         continue;
                     }
                     const int v = bh[a];
@@ -1291,22 +1292,61 @@ std::pair<double, int> CHGraph::run_bidirectional_search(
 
     double best_dist = kInf;
     int meeting_int = -1;
+    double min_orig_d = kInf;
+    double min_dest_d = kInf;
+
+    for (const auto& [oid, odist] : origin_entries) {
+        if (!std::isfinite(odist)) {
+            continue;
+        }
+        if (odist < min_orig_d) {
+            min_orig_d = odist;
+        }
+        const int s = node_to_int_[oid];
+        if (fst[s] != st || odist < fd[s]) {
+            fst[s] = st;
+            fd[s] = odist;
+            if constexpr (TrackPath) {
+                fp[s] = {-1, -1};
+            }
+        }
+    }
+
+    for (const auto& [did, ddist] : dest_entries) {
+        if (!std::isfinite(ddist)) {
+            continue;
+        }
+        if (ddist < min_dest_d) {
+            min_dest_d = ddist;
+        }
+        const int t = node_to_int_[did];
+        if (bst[t] != st || ddist < bd[t]) {
+            bst[t] = st;
+            bd[t] = ddist;
+            if constexpr (TrackPath) {
+                bp[t] = {-1, -1};
+            }
+        }
+        if (fst[t] == st) {
+            const double tot = fd[t] + bd[t];
+            if (tot < best_dist) {
+                best_dist = tot;
+                meeting_int = t;
+            }
+        }
+    }
+
+    if (!std::isfinite(min_orig_d) || !std::isfinite(min_dest_d) || min_orig_d + min_dest_d >= best_dist) {
+        return {best_dist, meeting_int};
+    }
 
     for (const auto& [oid, odist] : origin_entries) {
         if (!std::isfinite(odist)) {
             continue;
         }
         const int s = node_to_int_[oid];
-        if (fst[s] != st) {
-            fst[s] = st;
-            fd[s] = odist;
-            if constexpr (TrackPath) {
-                fp[s] = {-1, -1};
-            }
-            fq.push(s, odist);
-        } else if (odist < fd[s]) {
-            fd[s] = odist;
-            fq.decrease_key(s, odist);
+        if (fd[s] + min_dest_d < best_dist && !fq.contains(s)) {
+            fq.push(s, fd[s]);
         }
     }
 
@@ -1315,27 +1355,12 @@ std::pair<double, int> CHGraph::run_bidirectional_search(
             continue;
         }
         const int t = node_to_int_[did];
-        if (bst[t] != st) {
-            bst[t] = st;
-            bd[t] = ddist;
-            if constexpr (TrackPath) {
-                bp[t] = {-1, -1};
-            }
-            bq.push(t, ddist);
-        } else if (ddist < bd[t]) {
-            bd[t] = ddist;
-            bq.decrease_key(t, ddist);
-        }
-        if (fst[t] == st) {
-            const double tot = fd[t] + ddist;
-            if (tot < best_dist) {
-                best_dist = tot;
-                meeting_int = t;
-            }
+        if (bd[t] + min_orig_d < best_dist && !bq.contains(t)) {
+            bq.push(t, bd[t]);
         }
     }
 
-    return finish_bidirectional_search<TrackPath>(st, best_dist, meeting_int);
+    return finish_bidirectional_search<TrackPath>(st, best_dist, meeting_int, min_orig_d, min_dest_d);
 }
 
 void CHGraph::unpack_fwd_arc(int arc_id, std::vector<int>& out) const {
