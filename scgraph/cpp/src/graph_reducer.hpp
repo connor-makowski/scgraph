@@ -121,7 +121,7 @@ protected:
     // A reduction can have 1 to MAX_LEVEL_COUNT levels (scgraph/graph_reducer.py).
     // second_level_graph_ holds the next level of the reduction, or null on the last level.
     // - Its nodes are the K kept nodes of this level, numbered 0..K-1, and its edges are
-    //   kept_graph_. Higher levels chain recursively through their own second_level_graph_.
+    //   kept_graph_. Each higher level holds the next one in its own second_level_graph_.
     // - It reads its own reduction. A search maps kept node ids across levels and expands the
     //   path back on return.
     // Example: this graph has 6 nodes, and nodes 4 and 5 are reduced. second_level_graph_ has 4
@@ -160,7 +160,8 @@ public:
 
     // This method adds a higher level to a multi-level reduction. It does nothing when one chain
     // can contain every kept node of this level (should_add_second_level in reduction_rules.hpp),
-    // or when `min_reduction_percent` is above 0 and fewer nodes are marked.
+    // or when `min_reduction_percent` is above 0 and the marks hide fewer than
+    // `min_reduction_percent` % of the kept nodes.
     // `routes_to_the_boundary` and `max_edge_count_of_node_to_remove_beaten_edges` are the
     // settings of the new level. An error leaves the graph not reduced.
     void add_second_level(int iterations, int32_t max_node_count_of_chain, RoutesToTheBoundary routes_to_the_boundary,

@@ -750,8 +750,8 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     std::vector<WitnessQueueItem>().swap(witness_heap_);
     std::vector<PendingShortcut>().swap(eval_shortcuts_);
 
-    // Skip beaten-arc pruning when settled_limit < 5 (a threshold from quick trials) so
-    // tiny witness limits keep fast builds without spending extra time on triangle checks.
+    // With settled_limit below 5, the build does not remove beaten arcs. Such a small limit asks
+    // for a fast build, and this removal takes time. The value 5 comes from quick trials.
     finalize_hierarchy(upward_fwd, upward_bwd, /*optimize_cache=*/true, /*prune_triangles=*/settled_limit >= 5);
 }
 

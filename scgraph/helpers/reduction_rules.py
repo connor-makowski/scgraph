@@ -5,8 +5,8 @@ one node test or more. The dict `REDUCTION_RULES` gives each reduction rule by
 its name. `scgraph/graph_reducer.py` (HIGHER LEVELS) explains levels above the
 first. `SECOND_LEVEL_TESTS` holds the node tests of every level above the first.
 `should_add_second_level` tells whether a level has enough kept nodes to add a
-higher level, and `level_count="auto"` also requires `should_add_auto_level`. This module is the pure-Python version of
-`scgraph/cpp/src/reduction_rules.hpp`, which explains each test, rule and limit
+higher level, and `level_count="auto"` also requires `should_add_auto_level`.
+This module is the pure-Python version of `scgraph/cpp/src/reduction_rules.hpp`, which explains each test, rule and limit
 with examples. Read it first. This module is internal.
 `scgraph/helpers/node_marking.py` runs the tests.
 """

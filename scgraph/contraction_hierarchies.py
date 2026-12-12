@@ -135,7 +135,7 @@ from scgraph.graph_utils import (
 
 # A witness search stops after 6 edges of the contracting graph because longer
 # bypasses are rare. A higher limit slows contraction, and quick trials showed
-# little gain. Later tests can check other limits for witness searches.
+# little gain.
 _WITNESS_HOP_LIMIT = 6
 # Two sums of the same weights in another order can differ in their last
 # digits. The contraction and the TNR build count a route that is longer by

@@ -29,8 +29,8 @@
 //   values, the queue and the destinations of A*.
 // - RestoreOnExit and DepthGuard set a flag or a depth, and give it back its value when the scope
 //   ends, also after an exception.
-// - get_node_entries (graph_utils.hpp) gives the entries of an origin or of a destination. build_path_from_states
-//   and build_bidir_path_from_states give the path of a search from the states of its nodes.
+// - build_path_from_states and build_bidir_path_from_states give the path of a search from the
+//   states of its nodes.
 
 // The state of a node in a single-sided search. A "stamp" is the number of the search
 // that last wrote a state. A search reads a state only when its stamp matches the

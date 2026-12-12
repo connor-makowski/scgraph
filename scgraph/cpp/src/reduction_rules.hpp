@@ -312,11 +312,11 @@ inline bool should_add_second_level(int kept_node_count, int32_t max_node_count_
     return kept_node_count > max_node_count_of_chain;
 }
 
-// An automatic level stops when a new level hides fewer than 30 % of the kept nodes. Below this
-// share, the extra boundary scans cost more than the smaller kept graph saves.
+// With level_count="auto", the reduction adds no new level that hides fewer than 30 % of the kept
+// nodes. Below this share, the extra boundary scans cost more than the smaller kept graph saves.
 inline constexpr int MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30;
-// An automatic level stops when the kept node count is at most 3 times the chain limit. With so
-// few kept nodes, another level hides them into a handful of dense chains.
+// With level_count="auto", the reduction adds no new level when the kept nodes are at most 3 times
+// the chain limit. With so few kept nodes, a new level would put them all into a few dense chains.
 inline constexpr int MIN_CHAINS_FOR_AUTO_LEVEL = 3;
 // Every reduction has at most 16 levels (both explicit and automatic), which bounds recursion
 // depth on extreme graphs.

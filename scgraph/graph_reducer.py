@@ -84,10 +84,11 @@ on a level without these routes finds them with a search in the chain. Its resul
 the same lengths. `reduced_graph` and `reduced_inverse_graph` always give the routes. On
 a level without them, the C++ extension finds the routes of a reduced node at the read of
 its row. A hierarchy builds on the kept graph of the level chosen by the rule in the
-docstring of `create_reduction()`, so it does not need stored routes. A first read of
-`reduced_graph_connections` or `reduced_inverse_graph_connections` builds a reduction
-with stored routes. The graph keeps it until `reset_cache()`, so it then uses more
-memory. The pure-Python version always stores the routes. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction
+docstring of `create_reduction()`. It needs no stored routes, except on a reduction that
+keeps no node. A first read of `reduced_graph_connections` or
+`reduced_inverse_graph_connections` builds a reduction with stored routes. The graph
+keeps it until `reset_cache()`, so it then uses more memory. The pure-Python version
+always stores the routes. `scgraph/cpp/src/graph_reduction.hpp` explains a reduction
 without them.
 
 HOW A RUN GOES
@@ -1201,7 +1202,7 @@ class GraphReducer:
         - Same-chain queries route directly on the unreduced graph.
         - A reduced destination is replaced by the boundary nodes of its row of `reduced_inverse_graph`.
         - For a bidirectional algorithm or dense kept-graph execution, a reduced origin is also replaced by the boundary nodes of its row of `reduced_graph`.
-        - With higher levels, reduced origins are also replaced, and the search descends to the highest level reached, unless `uses_caller_graph` is True.
+        - With higher levels, reduced origins are also replaced, and the search descends to the last level, unless `uses_caller_graph` is True.
 
         Required Arguments:
 

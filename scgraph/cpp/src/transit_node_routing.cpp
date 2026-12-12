@@ -1000,7 +1000,8 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
                             fwd_access_offsets_.size() != static_cast<size_t>(nodes_count) + 1)) {
         throw std::runtime_error("The hierarchy is not built yet.");
     }
-    // Fast path for plain single-node queries (no heap allocation for a length-only query that the transit table answers).
+    // Fast path for plain single-node queries. A length-only query that the transit table
+    // answers allocates no heap memory.
     if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id)) {
         const int s = std::get<int>(origin_id);
         const int t = std::get<int>(destination_id);

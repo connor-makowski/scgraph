@@ -473,7 +473,7 @@ def test_a_hierarchy_holds_the_kept_nodes_of_the_deepest_level_of_32_nodes(
 
 # Passing a list of chain limits sets the limit of each level independently.
 # On this 6 x 6 grid, [4, 2] keeps [18, 11] nodes while [4, 4] keeps [18, 9].
-def test_max_node_count_of_chain_accepts_one_limit_per_level(graph_class):
+def test_max_node_count_of_chain_gives_each_level_its_own_limit(graph_class):
     grid = _square_grid(6)
     g = graph_class(grid)
     g.create_reduction(level_count=2, max_node_count_of_chain=[4, 2])

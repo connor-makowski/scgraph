@@ -92,8 +92,8 @@ How a run goes.
    `_reduction`, or with the marks of `graph_object.create_reduction()`, reads the
    second-level marks of `graph_object`. It gives `graph_object` the same second level
    again. Each other metric reuses those second-level marks to build its own second level
-   with its weights. Levels above the second build per metric, because beaten-edge
-   removal at the second level depends on the weights. Each level follows the setting
+   with its weights. Each metric builds its own levels above the second, because
+   beaten-edge removal at the second level depends on the weights. Each level follows the setting
    `routes_to_the_boundary` of the geograph. A level that the settings do not describe
    stores its routes to the boundary.
 

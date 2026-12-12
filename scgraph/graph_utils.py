@@ -153,9 +153,9 @@ class ReductionSettings:
 # Default value of the parameter `settled_limit` for CH and TNR hierarchies
 # (same as `DEFAULT_SETTLED_LIMIT` in `scgraph/cpp/src/graph_utils.hpp`).
 DEFAULT_SETTLED_LIMIT = 500
-# Build a hierarchy on a higher level only when it keeps at least this many
-# nodes. This first choice prevents the hierarchy from condensing too much, and
-# a later version can scale it with the graph size.
+# The hierarchy is built on a higher level of the reduction only when that
+# level keeps at least this many nodes. This value keeps a hierarchy from
+# shrinking to a few nodes. It does not depend on the size of the graph.
 MIN_HIGHER_LEVEL_KEPT_NODES = 32
 
 
