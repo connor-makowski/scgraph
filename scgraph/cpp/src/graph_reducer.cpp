@@ -14,21 +14,6 @@
 
 namespace {
 
-// The rows of a reduced graph as dictionaries. Of several edges to one kept node, a
-// dictionary keeps the smallest weight.
-std::vector<std::unordered_map<int, double>> rows_to_dictionaries(const CsrGraph& rows) {
-    std::vector<std::unordered_map<int, double>> result(rows.size());
-    for (int node_id = 0; node_id < rows.size(); ++node_id) {
-        for (const auto& [kept_node_id, weight] : rows[node_id]) {
-            const auto [entry, is_new] = result[node_id].try_emplace(kept_node_id, weight);
-            if (!is_new && weight < entry->second) {
-                entry->second = weight;
-            }
-        }
-    }
-    return result;
-}
-
 // This function returns the edge of the row of `node_id` to the kept node `kept_node_id` with
 // the smallest weight, the first one of two equal weights, or -1. `reduced_graph` is one of the
 // two reduced graphs of a reduction, and `weights` are its weights in one metric.
@@ -450,7 +435,7 @@ void GraphReducer::build_configured_reduction() {
                         settings.max_edge_count_of_node_to_remove_beaten_edges_of_each_level[0]),
                     0);
         const bool auto_levels = (settings.level_count == -1);
-        const int max_levels = auto_levels ? MAX_AUTO_LEVEL_COUNT : settings.level_count;
+        const int max_levels = auto_levels ? MAX_LEVEL_COUNT : settings.level_count;
         const int min_pct = auto_levels ? MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL : 0;
         Graph* current = static_cast<Graph*>(this);
         for (int level_idx = 1; level_idx < max_levels; ++level_idx) {
@@ -543,15 +528,6 @@ std::vector<int> GraphReducer::expand_path(const std::vector<int>& path, const G
     return new_path;
 }
 
-std::vector<int> GraphReducer::hidden_nodes_of_edge(int32_t edge_id, bool inverse) const {
-    std::vector<int> path;
-    append_hidden_nodes(inverse ? reduction_->reduced_inverse_graph : reduction_->reduced_graph, edge_id, path);
-    if (inverse) {
-        std::reverse(path.begin(), path.end());
-    }
-    return path;
-}
-
 std::vector<int> GraphReducer::find_hidden_nodes(int node_id, int kept_node_id, bool inverse,
                                                  const GraphReduction& reduction) const {
     const ReducedGraphArrays& reduced_graph_arrays = inverse ? reduction.reduced_inverse_graph : reduction.reduced_graph;
@@ -614,14 +590,6 @@ std::vector<std::pair<int, double>> GraphReducer::get_reduced_row(int node_id, b
         }
     }
     return row;
-}
-
-std::vector<std::unordered_map<int, double>> GraphReducer::get_reduced_graph() const {
-    return rows_to_dictionaries(get_or_build_reduced_graph_with_routes_to_the_boundary(false));
-}
-
-std::vector<std::unordered_map<int, double>> GraphReducer::get_reduced_inverse_graph() const {
-    return rows_to_dictionaries(get_or_build_reduced_graph_with_routes_to_the_boundary(true));
 }
 
 bool GraphReducer::is_same_chain(const NodeIdVariant& origin_id, const std::optional<NodeIdVariant>& destination_id) const {

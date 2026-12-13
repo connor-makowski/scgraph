@@ -1087,7 +1087,7 @@ NB_MODULE(cpp, m) {
                 return self.create_contraction_hierarchy(std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
             });
         }, nb::kw_only(), nb::arg("heuristic_fn").none() = nb::none(),
-           nb::arg("ch_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 500,
+           nb::arg("ch_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = DEFAULT_SETTLED_LIMIT,
            nb::arg("lazy").none() = false,
            nb::sig("def create_contraction_hierarchy(self, *, heuristic_fn: collections.abc.Callable | None = None, "
                    "ch_graph_kwargs: dict | None = None, settled_limit: int = 500, lazy: bool = False) -> CHGraph | None"),
@@ -1119,7 +1119,7 @@ NB_MODULE(cpp, m) {
                 return self.create_tnr_hierarchy(*transit, std::move(heuristic_callback), limit, nb::cast<bool>(lazy));
             });
         }, nb::kw_only(), nb::arg("num_transit_nodes").none() = 100,
-           nb::arg("tnr_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = 500,
+           nb::arg("tnr_graph_kwargs").none() = nb::none(), nb::arg("settled_limit").none() = DEFAULT_SETTLED_LIMIT,
            nb::arg("heuristic_fn").none() = nb::none(), nb::arg("lazy").none() = false,
            nb::sig("def create_tnr_hierarchy(self, *, num_transit_nodes: int = 100, "
                    "tnr_graph_kwargs: dict | None = None, settled_limit: int = 500, "
@@ -1153,7 +1153,7 @@ NB_MODULE(cpp, m) {
                 self->build_hierarchy(std::move(heuristic_callback));
             });
         },
-             nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 500,
+             nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = DEFAULT_SETTLED_LIMIT,
              nb::arg("heuristic_fn").none() = nb::none(), nb::arg("inverse_graph") = nb::none(),
              nb::sig("def __init__(self, graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], *, "
                      "settled_limit: int = 500, heuristic_fn: collections.abc.Callable | None = None, "
@@ -1173,7 +1173,7 @@ NB_MODULE(cpp, m) {
         },
              nb::arg("nodes_count"), nb::arg("ranks"), nb::arg("forward_graph"),
              nb::arg("backward_graph"), nb::arg("shortcuts"), nb::arg("original_graph"),
-             nb::arg("settled_limit").none() = 500,
+             nb::arg("settled_limit").none() = DEFAULT_SETTLED_LIMIT,
              // The two graphs are read as Python objects, so nanobind would show them as object
              nb::sig("def __init__(self, nodes_count: int, ranks: collections.abc.Sequence[int], "
                      "forward_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
@@ -1292,7 +1292,7 @@ NB_MODULE(cpp, m) {
                         self->build_tnr_hierarchy(*transit, std::move(heuristic_callback));
                     });
                 },
-                     nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 500,
+                     nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = DEFAULT_SETTLED_LIMIT,
                      nb::arg("num_transit_nodes").none() = 100, nb::arg("heuristic_fn").none() = nb::none(),
                      nb::arg("inverse_graph") = nb::none(),
                      nb::sig("def __init__(self, graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], *, "
@@ -1321,7 +1321,7 @@ NB_MODULE(cpp, m) {
               nb::arg("backward_graph"), nb::arg("shortcuts"), nb::arg("original_graph"),
               nb::arg("transit_nodes"), nb::arg("distance_table"),
               nb::arg("forward_access_nodes"), nb::arg("backward_access_nodes"),
-              nb::arg("settled_limit").none() = 500,
+              nb::arg("settled_limit").none() = DEFAULT_SETTLED_LIMIT,
               // The two graphs are read as Python objects, so nanobind would show them as object
               nb::sig("def __init__(self, nodes_count: int, ranks: collections.abc.Sequence[int], "
                       "forward_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]], "

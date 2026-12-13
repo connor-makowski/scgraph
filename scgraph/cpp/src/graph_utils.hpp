@@ -20,6 +20,11 @@ struct NegativeCycleException : public std::runtime_error {
 
 using NodeIdVariant = std::variant<int, std::unordered_map<int, double>, std::set<int>>;
 
+// Default value of the parameter `settled_limit` for CH and TNR hierarchies.
+// The six `nb::sig` signature strings in `scgraph/cpp/bindings/graph_bindings.cpp`
+// repeat this literal default for Python stub generation.
+inline constexpr int DEFAULT_SETTLED_LIMIT = 500;
+
 struct GraphResult {
     std::vector<int> path;
     double length;
@@ -39,7 +44,27 @@ struct pair_hash {
 };
 
 // The ids of an origin or a destination, each with its start distance
-std::vector<std::pair<int, double>> get_node_entries(const NodeIdVariant& node_id);
+inline std::vector<std::pair<int, double>> get_node_entries(const NodeIdVariant& node_id) {
+    if (std::holds_alternative<int>(node_id)) {
+        return {{std::get<int>(node_id), 0.0}};
+    }
+    if (std::holds_alternative<std::set<int>>(node_id)) {
+        const auto& origins = std::get<std::set<int>>(node_id);
+        std::vector<std::pair<int, double>> res;
+        res.reserve(origins.size());
+        for (int k : origins) {
+            res.emplace_back(k, 0.0);
+        }
+        return res;
+    }
+    const auto& node_map = std::get<std::unordered_map<int, double>>(node_id);
+    std::vector<std::pair<int, double>> res;
+    res.reserve(node_map.size());
+    for (const auto& [k, v] : node_map) {
+        res.emplace_back(k, v);
+    }
+    return res;
+}
 // Throws std::invalid_argument (ValueError in Python) when node_id is not the id of
 // one of the node_count nodes of a graph. name names the node in the message, such as
 // "Origin node". The pure-Python twin is check_node_id in graph_utils.py.

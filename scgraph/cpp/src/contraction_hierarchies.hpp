@@ -22,8 +22,10 @@
 // HOW A BUILD GOES
 //   1. Order. A priority queue holds the nodes that are not contracted, by importance. A node
 //      starts at 0.05 times its count of arcs. The node at the head gets a new importance
-//      from heuristic_fn or default_heuristic. If the new value is above the next value in
-//      the queue, the node returns to the queue. Else the node gets the next rank.
+//      from heuristic_fn or default_heuristic. With default_heuristic, the build first adds to
+//      the value of the next node the rise of its level since the node entered the queue. This
+//      sum is a quick estimate of its new importance. If the new value of the head node is above
+//      this estimate, the node returns to the queue. Else the node gets the next rank.
 //      default_heuristic gives -1 / (1 + level) to a node that needs no shortcut. Else it
 //      gives level + shortcuts / (1 + arcs) + hops of the shortcuts / (1 + hops of the arcs),
 //      for the arcs into and from the node.
@@ -106,7 +108,6 @@
 #include <functional>
 #include <optional>
 #include <string>
-#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -241,7 +242,7 @@ protected:
 
     int nodes_count = 0;
     std::vector<int> ranks;
-    int settled_limit = 500;
+    int settled_limit = DEFAULT_SETTLED_LIMIT;
 
     // Cache-optimized topological permutation mapping external node id <-> internal CH id.
     // Every upward arc u -> v satisfies node_to_int_[u] < node_to_int_[v].
@@ -377,13 +378,13 @@ public:
 
     CHGraph(DeferredBuild,
             const std::vector<std::unordered_map<int, double>>& graph,
-            int settled_limit = 500,
+            int settled_limit = DEFAULT_SETTLED_LIMIT,
             const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
     void build_hierarchy(std::function<double(CHGraph*, int)> heuristic_fn = nullptr);
 
     // Constructor from unordered_map adjacency lists (public Python / C++ API)
     CHGraph(const std::vector<std::unordered_map<int, double>>& graph,
-            int settled_limit = 500,
+            int settled_limit = DEFAULT_SETTLED_LIMIT,
             std::function<double(CHGraph*, int)> heuristic_fn = nullptr,
             const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph = std::nullopt);
 
@@ -400,7 +401,7 @@ public:
             CsrGraph backward_graph,
             const std::unordered_map<std::pair<int, int>, int, pair_hash>& shortcuts,
             const std::optional<std::vector<std::unordered_map<int, double>>>& original_graph,
-            int settled_limit = 500);
+            int settled_limit = DEFAULT_SETTLED_LIMIT);
 
     // Search
     GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;

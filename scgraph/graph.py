@@ -133,8 +133,10 @@ from scgraph.errors import (
 )
 from scgraph.graph_utils import (
     CHSettings,
+    DEFAULT_SETTLED_LIMIT,
     GRAPH_PREPARE_TARGETS,
     GRAPH_RESET_CACHE_TARGETS,
+    MIN_HIGHER_LEVEL_KEPT_NODES,
     TNRSettings,
     _active_kept_search,
     _last_search_in_thread,
@@ -326,7 +328,7 @@ class GraphTrees:
 
         - `length_only`
             - Type: bool
-            - What: If True, only returns the length of the path
+            - What: If True, the search builds no path. The result holds the length and an empty path.
             - Default: False
 
         Returns:
@@ -1205,6 +1207,8 @@ class GraphAlgorithms:
             estimate_to_destination: A lower bound of the distance from a node
                 to the destination, exit distance included. None calls no
                 heuristic.
+            length_only: If True, the search builds no path. The result holds
+                the length and an empty path.
 
         Returns:
             The path and its length, as `a_star` returns them.
@@ -1352,7 +1356,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - Default: False
         """
         if len(latitudes) < len(self.graph) or len(longitudes) < len(
             self.graph
@@ -1571,7 +1578,7 @@ class GraphAlgorithms:
 
         - `length_only`
             - Type: bool
-            - What: If True, only returns the length of the path
+            - What: If True, the search builds no path. The result holds the length and an empty path.
             - Default: False
 
         Returns:
@@ -1667,21 +1674,19 @@ class GraphAlgorithms:
 
     def _select_hierarchy_owner(
         self,
-    ) -> tuple["Graph | None", int, list[int] | None]:
-        """Return `(owner, level, to_orig)` for kept-graph CH/TNR builds."""
+    ) -> tuple["Graph | None", int]:
+        """Return `(owner, level)` for kept-graph CH/TNR builds."""
         if self._reduction is None:
-            return None, 0, None
+            return None, 0
         self._validate_non_negative_weights_for_hierarchy()
         self._ensure_kept_graph()
         if not self._kept_node_ids:
-            return None, 0, None
+            return None, 0
         best_owner: "Graph" = self
         best_level = 1
-        best_to_orig = self._kept_node_ids
 
         cur: "Graph" = self
         cur_level = 1
-        cur_to_orig = self._kept_node_ids
         while (
             cur._second_level_graph is not None
             and cur._second_level_graph._reduction is not None
@@ -1690,17 +1695,12 @@ class GraphAlgorithms:
             nxt._ensure_kept_graph()
             cur_level += 1
             nxt_kept = nxt._kept_node_ids
-            # Keep the next level only if it has a sufficient number of kept nodes.
-            # Could be adjusted based on the size of the graph.
-            # For now setting to 32 as an initial choice to prevent over condensation of the hierarchy.
-            if len(nxt_kept) < 32:
+            if len(nxt_kept) < MIN_HIGHER_LEVEL_KEPT_NODES:
                 break
-            cur_to_orig = [cur_to_orig[k] for k in nxt_kept]
             best_owner = nxt
             best_level = cur_level
-            best_to_orig = cur_to_orig
             cur = nxt
-        return best_owner, best_level, best_to_orig
+        return best_owner, best_level
 
     def _build_ch_hierarchy(self) -> CHGraph:
         """Build the CH hierarchy from `_ch_settings`, after ensuring any
@@ -1708,8 +1708,8 @@ class GraphAlgorithms:
         self._ensure_reduction()
         settings = self._ch_settings
         try:
-            owner, level, to_orig = self._select_hierarchy_owner()
-            if owner is not None and to_orig is not None:
+            owner, level = self._select_hierarchy_owner()
+            if owner is not None:
                 self._ch_graph = CHGraph(
                     graph=owner._kept_graph,
                     settled_limit=settings.settled_limit,
@@ -1738,10 +1738,11 @@ class GraphAlgorithms:
         self._ensure_reduction()
         settings = self._tnr_settings
         try:
-            owner, level, to_orig = self._select_hierarchy_owner()
-            if owner is not None and to_orig is not None:
+            owner, level = self._select_hierarchy_owner()
+            if owner is not None:
                 n_transit = min(
-                    settings.num_transit_nodes, max(1, len(to_orig))
+                    settings.num_transit_nodes,
+                    max(1, len(owner._kept_node_ids)),
                 )
                 self._tnr_graph = TNRGraph(
                     graph=owner._kept_graph,
@@ -1782,7 +1783,7 @@ class GraphAlgorithms:
         *,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         ch_graph_kwargs: dict | None = None,
-        settled_limit: int = 500,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         lazy: bool = False,
     ) -> CHGraph | None:
         """
@@ -1862,7 +1863,7 @@ class GraphAlgorithms:
         *,
         num_transit_nodes: int = 100,
         tnr_graph_kwargs: dict | None = None,
-        settled_limit: int = 500,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         lazy: bool = False,
     ) -> TNRGraph | None:
@@ -1971,7 +1972,7 @@ class GraphAlgorithms:
 
         - `length_only`
             - Type: bool
-            - What: If True, only returns the length of the path
+            - What: If True, the search builds no path. The result holds the length and an empty path.
             - Default: False
         """
         self._input_check(origin_id=origin_id, destination_id=destination_id)
@@ -1993,8 +1994,8 @@ class GraphAlgorithms:
                 origin_id=origin_id,
                 destination_id=destination_id,
                 is_bidirectional=True,
-                max_descent_levels=self._tnr_hierarchy_level - 1,
-                use_kept_graph=True,
+                _max_descent_levels=self._tnr_hierarchy_level - 1,
+                _use_kept_graph=True,
                 length_only=length_only,
             )
         res = tnr_graph.search(
@@ -2024,7 +2025,7 @@ class GraphAlgorithms:
 
         Optional:
 
-        - length_only: If True, only returns the length of the path
+        - length_only: If True, the search builds no path. The result holds the length and an empty path.
 
         Returns:
 
@@ -2049,8 +2050,8 @@ class GraphAlgorithms:
                 origin_id=origin_id,
                 destination_id=destination_id,
                 is_bidirectional=True,
-                max_descent_levels=self._ch_hierarchy_level - 1,
-                use_kept_graph=True,
+                _max_descent_levels=self._ch_hierarchy_level - 1,
+                _use_kept_graph=True,
                 length_only=length_only,
             )
         res = ch_graph.search(

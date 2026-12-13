@@ -3,12 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <queue>
 #include <stdexcept>
 
 namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
+// Nodes processed per thread-pool task when building access nodes and cones.
 constexpr int kAccessBlockSize = 16;
 // Each stored TNR cone caps at 256 entries (4 KiB) to bound memory while covering normal local
 // cones without a local CH search.
@@ -20,6 +20,8 @@ void check_num_transit_nodes(int num_transit_nodes) {
     }
 }
 
+// Mix `node_id` with SplitMix64 and set one bit in the 128-bit locality mask
+// (128 bits is a value chosen from quick trials to keep false positives low in 16 bytes).
 inline void set_mask_bit(uint64_t& lo, uint64_t& hi, int node_id) {
     uint64_t h = static_cast<uint64_t>(node_id) + 0x9e3779b97f4a7c15ULL;
     h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -131,12 +133,10 @@ TNRGraph::TNRGraph(int nodes_count,
 
     transit_nodes_vec_.assign(this->transit_nodes.begin(), this->transit_nodes.end());
     num_transit = static_cast<int>(transit_nodes_vec_.size());
-    transit_node_to_local_idx.assign(this->nodes_count, -1);
     int_transit_to_local_.assign(this->nodes_count, -1);
     for (int i = 0; i < num_transit; ++i) {
         const int tn = transit_nodes_vec_[i];
         check_node_id(tn, this->nodes_count, "Transit node");
-        transit_node_to_local_idx[tn] = i;
         int_transit_to_local_[node_to_int_[tn]] = i;
     }
 
@@ -144,8 +144,12 @@ TNRGraph::TNRGraph(int nodes_count,
     // Preserve loaded distance_table values as authoritative.
     distance_table_flat.assign(static_cast<size_t>(num_transit) * static_cast<size_t>(num_transit), kInf);
     for (const auto& [pair, dist] : this->distance_table) {
-        const int u = (pair.first >= 0 && pair.first < this->nodes_count) ? transit_node_to_local_idx[pair.first] : -1;
-        const int v = (pair.second >= 0 && pair.second < this->nodes_count) ? transit_node_to_local_idx[pair.second] : -1;
+        const int u = (pair.first >= 0 && pair.first < this->nodes_count)
+                          ? int_transit_to_local_[node_to_int_[pair.first]]
+                          : -1;
+        const int v = (pair.second >= 0 && pair.second < this->nodes_count)
+                          ? int_transit_to_local_[node_to_int_[pair.second]]
+                          : -1;
         if (u != -1 && v != -1) {
             distance_table_flat[static_cast<size_t>(u) * num_transit + v] = dist;
         }
@@ -178,11 +182,9 @@ void TNRGraph::init_tnr(int num_transit_nodes) {
     }
     transit_nodes_vec_.assign(transit_nodes.begin(), transit_nodes.end());
     num_transit = static_cast<int>(transit_nodes_vec_.size());
-    transit_node_to_local_idx.assign(nodes_count, -1);
     int_transit_to_local_.assign(nodes_count, -1);
     for (int i = 0; i < num_transit; ++i) {
         const int tn = transit_nodes_vec_[i];
-        transit_node_to_local_idx[tn] = i;
         int_transit_to_local_[node_to_int_[tn]] = i;
     }
 
@@ -494,16 +496,22 @@ void TNRGraph::build_access_csr_from_maps() {
         fwd_access_offsets_[u] = static_cast<int>(fwd_access_entries_.size());
         if (u < static_cast<int>(forward_access_nodes.size())) {
             for (const auto& [tn, dist] : forward_access_nodes[u]) {
-                if (tn >= 0 && tn < nodes_count && transit_node_to_local_idx[tn] != -1) {
-                    fwd_access_entries_.emplace_back(transit_node_to_local_idx[tn], dist);
+                if (tn >= 0 && tn < nodes_count) {
+                    const int local_id = int_transit_to_local_[node_to_int_[tn]];
+                    if (local_id != -1) {
+                        fwd_access_entries_.emplace_back(local_id, dist);
+                    }
                 }
             }
         }
         bwd_access_offsets_[u] = static_cast<int>(bwd_access_entries_.size());
         if (u < static_cast<int>(backward_access_nodes.size())) {
             for (const auto& [tn, dist] : backward_access_nodes[u]) {
-                if (tn >= 0 && tn < nodes_count && transit_node_to_local_idx[tn] != -1) {
-                    bwd_access_entries_.emplace_back(transit_node_to_local_idx[tn], dist);
+                if (tn >= 0 && tn < nodes_count) {
+                    const int local_id = int_transit_to_local_[node_to_int_[tn]];
+                    if (local_id != -1) {
+                        bwd_access_entries_.emplace_back(local_id, dist);
+                    }
                 }
             }
         }
@@ -757,20 +765,6 @@ std::pair<double, int> TNRGraph::local_search_meeting(const std::vector<std::pai
     return {best_dist, meeting_int};
 }
 
-std::optional<GraphResult> TNRGraph::local_search(const std::vector<std::pair<int, double>>& origin_entries,
-                                                  const std::vector<std::pair<int, double>>& dest_entries,
-                                                  double upper_bound,
-                                                  bool length_only) const {
-    const auto [best_dist, meeting_int] = local_search_meeting(origin_entries, dest_entries, upper_bound, length_only);
-    if (meeting_int == -1) {
-        return std::nullopt;
-    }
-    if (length_only) {
-        return GraphResult{{}, best_dist};
-    }
-    return GraphResult{reconstruct_ch_path_from_state(meeting_int), best_dist};
-}
-
 bool TNRGraph::reconstruct_access_leg(int start_node,
                                       int target_transit,
                                       double target_dist,
@@ -1006,7 +1000,8 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
                             fwd_access_offsets_.size() != static_cast<size_t>(nodes_count) + 1)) {
         throw std::runtime_error("The hierarchy is not built yet.");
     }
-    // Zero-allocation fast path for plain single-node queries.
+    // Fast path for plain single-node queries. A length-only query that the transit table
+    // answers allocates no heap memory.
     if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id)) {
         const int s = std::get<int>(origin_id);
         const int t = std::get<int>(destination_id);
@@ -1048,9 +1043,9 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
             }
         }
 
-        // Exact Arz-Luxen-Sanders search-space locality filter with distance-bearing cones:
-        // fast 128-bit mask check followed by exact cone-distance intersection. When neither
-        // cone overflowed, distance-only local queries resolve directly without local CH.
+        // Locality filter using the 128-bit masks and distance-sorted cones: check the mask
+        // first, then intersect the two cones. When neither cone overflowed, distance-only
+        // local queries resolve directly without a local CH search.
         bool need_local_search = false;
         if (((fwd_space_mask_[s].lo & bwd_space_mask_[t].lo) |
              (fwd_space_mask_[s].hi & bwd_space_mask_[t].hi)) != 0) {
@@ -1090,8 +1085,6 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
                             if (cand < best_dist) {
                                 if (length_only) {
                                     best_dist = cand;
-                                    best_tf = -1;
-                                    best_tb = -1;
                                 } else {
                                     need_local_search = true;
                                     break;
@@ -1106,9 +1099,13 @@ GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant
         if (need_local_search) {
             const std::vector<std::pair<int, double>> orig_vec = {{s, 0.0}};
             const std::vector<std::pair<int, double>> dest_vec = {{t, 0.0}};
-            auto local_res = local_search(orig_vec, dest_vec, best_dist, length_only);
-            if (local_res.has_value()) {
-                return std::move(local_res.value());
+            const auto [local_dist, meeting_int] =
+                local_search_meeting(orig_vec, dest_vec, best_dist, length_only);
+            if (meeting_int != -1) {
+                if (length_only) {
+                    return {{}, local_dist};
+                }
+                return {reconstruct_ch_path_from_state(meeting_int), local_dist};
             }
         }
 
@@ -1366,9 +1363,6 @@ double TNRGraph::search_entries_core(const std::vector<std::pair<int, double>>& 
                         if (cand < best_dist) {
                             if (length_only) {
                                 best_dist = cand;
-                                best_tf = -1;
-                                best_tb = -1;
-                                direct_node = -1;
                             } else {
                                 need_local_search = true;
                                 break;

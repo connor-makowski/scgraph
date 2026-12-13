@@ -9,9 +9,8 @@
 namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
-// A witness search stops after 6 arcs because longer bypasses are less common.
-// Moving this higher slows down contraction and one off empirical test show little value in doing so.
-// Further tests could explore different hop limits for witness searches.
+// A witness search stops after 6 arcs because longer bypasses are rare.
+// Quick trials showed that raising this limit slows contraction with little gain.
 constexpr int kWitnessHopLimit = 6;
 
 // Throws std::invalid_argument (ValueError in Python) for a negative or NaN weight, with a
@@ -495,6 +494,8 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
             continue;
         }
         ++settled_count;
+        // Dijkstra pops nodes in non-decreasing distance order, so settling a target
+        // determines whether a witness reaches it within its shortcut length.
         if (witness_target_stamp_[current_id] == tgen && !witness_resolved_[current_id]) {
             witness_resolved_[current_id] = 1;
             if (++resolved_count >= num_targets) {
@@ -503,9 +504,6 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
         }
 
         const int next_hops = witness_hops_[current_id] + 1;
-        if (next_hops > kWitnessHopLimit) {
-            continue;
-        }
         for (const auto& edge : active_out_[current_id]) {
             const int neighbor_id = edge.target;
             if (neighbor_id == avoid_node) {
@@ -654,10 +652,9 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     std::vector<int> pushed_level(nodes_count, 0);
     using PQItem = std::pair<double, int>;
     std::priority_queue<PQItem, std::vector<PQItem>, std::greater<PQItem>> open_leaves;
+    // Start each node at 0.05 times its arc count (a value chosen from quick trials) so
+    // low-degree nodes are evaluated first.
     for (int node_id = 0; node_id < nodes_count; ++node_id) {
-        if (contracted[node_id]) {
-            continue;
-        }
         const double initial_val =
             static_cast<double>(active_out_[node_id].size() + active_in_[node_id].size()) * 0.05;
         open_leaves.push({initial_val, node_id});
@@ -681,6 +678,8 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
             if (!open_leaves.empty()) {
                 const auto [top_val, top_id] = open_leaves.top();
                 double top_est = top_val;
+                // For a node that needs shortcuts, `default_heuristic` grows with the level.
+                // So the build adds the level increase of a stale next node as a quick estimate.
                 if (!heuristic_fn && !up_to_date[top_id]) {
                     top_est += static_cast<double>(level_[top_id] - pushed_level[top_id]);
                 }
@@ -751,6 +750,8 @@ void CHGraph::preprocess(std::function<double(CHGraph*, int)> heuristic_fn) {
     std::vector<WitnessQueueItem>().swap(witness_heap_);
     std::vector<PendingShortcut>().swap(eval_shortcuts_);
 
+    // With settled_limit below 5, the build does not remove beaten arcs. Such a small limit asks
+    // for a fast build, and this removal takes time. The value 5 comes from quick trials.
     finalize_hierarchy(upward_fwd, upward_bwd, /*optimize_cache=*/true, /*prune_triangles=*/settled_limit >= 5);
 }
 

@@ -45,7 +45,7 @@ HOW A RUN GOES
    table length is the answer. If this length is infinite, no route exists, and the
    search raises `PathNotFoundError`. With `length_only=True`, the search returns the
    length. Otherwise it reconstructs the global path through the winning transit pair
-   (falling back to `CHGraph.search` when needed).
+   (using `CHGraph.search` when needed).
 
 Example: from 0 to 2, the forward access node is node 0, at 0. The backward access node
 is node 1, at 6. The only candidate is 0 + `distance_table[(0, 1)]` + 6 = 0 + 2 + 6 = 8.
@@ -78,6 +78,7 @@ from scgraph.contraction_hierarchies import (
     _MAX_RATIO_OF_EQUAL_LENGTHS,
 )
 from scgraph.graph_utils import (
+    DEFAULT_SETTLED_LIMIT,
     check_hierarchy_options,
     check_node_id,
     check_node_input,
@@ -639,9 +640,33 @@ class TNRGraphAlgorithms:
     ) -> dict:
         """
         Function:
-        - Perform a TNR search with an exact search-space locality filter and pruned local CH fallback
+
+        - Perform a TNR search with an exact search-space locality filter and a pruned local CH search.
+
+        Required Arguments:
+
+        - `origin_id`
+            - Type: int | set[int] | dict[int, int | float]
+            - What: The id(s) of the origin node(s) (with optional starting distances)
+        - `destination_id`
+            - Type: int | set[int] | dict[int, int | float]
+            - What: The id(s) of the destination node(s) (with optional exit distances)
+
+        Optional Arguments:
+
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - Default: False
+
+        Returns:
+
+        - A dictionary with the following keys:
+            - `path`: A list of node ids representing the shortest path (empty if `length_only=True`)
+            - `length`: The total length of the shortest path
 
         Raises:
+
         - `TypeError`: An origin or a destination, a node id or a distance has a wrong type
         - `ValueError`: A node id is not in the graph, a set or a dict is empty, or a distance is negative or NaN
         - `PathNotFoundError`: No path joins the origin to the destination, also with `length_only=True`
@@ -750,7 +775,7 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
         graph: list[dict[int, int | float]] | None = None,
         *,
         num_transit_nodes: int = 100,
-        settled_limit: int = 500,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         inverse_graph: list[dict[int, int | float]] | None = None,
         **kwargs,

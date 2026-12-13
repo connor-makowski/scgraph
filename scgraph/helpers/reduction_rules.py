@@ -2,11 +2,12 @@
 This module defines every reduction rule that `Graph.create_reduction` accepts.
 A node test tells whether a reduction rule marks one node. A reduction rule gives
 one node test or more. The dict `REDUCTION_RULES` gives each reduction rule by
-its name. `scgraph/graph_reducer.py` (THE SECOND LEVEL) explains the second level.
-`SECOND_LEVEL_TESTS` holds the node tests of a second level, and
-`should_add_second_level` tells whether a graph gets a second level. This module is
-the pure-Python version of `scgraph/cpp/src/reduction_rules.hpp`, which explains
-each test and rule with examples. Read it first. This module is internal.
+its name. `scgraph/graph_reducer.py` (HIGHER LEVELS) explains levels above the
+first. `SECOND_LEVEL_TESTS` holds the node tests of every level above the first.
+`should_add_second_level` tells whether a level has enough kept nodes to add a
+higher level, and `level_count="auto"` also requires `should_add_auto_level`.
+This module is the pure-Python version of `scgraph/cpp/src/reduction_rules.hpp`, which explains each test, rule and limit
+with examples. Read it first. This module is internal.
 `scgraph/helpers/node_marking.py` runs the tests.
 """
 
@@ -146,8 +147,8 @@ def has_no_more_extra_edges_than(
     Tell whether a node has no more than `max_extra_edge_count` extra edges.
     A missing edge goes from an in-neighbor of the node to a different
     out-neighbor, where the graph has no such edge. The extra edges of a node are its
-    missing edges minus its own edges. It is a test of the second level
-    (`scgraph/graph_reducer.py`, THE SECOND LEVEL). Unlike the star-mesh
+    missing edges minus its own edges. It is a test of every higher level
+    (`scgraph/graph_reducer.py`, HIGHER LEVELS). Unlike the star-mesh
     test, this test has no limit on the count of neighbors. Example: a node has
     edges both ways with four other nodes, and no edge joins two of them. The
     node has 8 edges and 12 missing edges, so it has 4 extra edges. It passes
@@ -195,7 +196,7 @@ def has_neighbor(
 ) -> bool:
     """
     Tell whether a node has an in-neighbor or an out-neighbor in the reduced
-    graph. It is the last test of the second level.
+    graph. It is the last test of every higher level.
 
     Args:
         node_id: The id of the node.
@@ -221,9 +222,10 @@ REDUCTION_RULES: dict[str, ReductionTest] = {
     "pass_through": is_pass_through_node,
 }
 
-# The tests of the second level, for `level_count=2`, in the order of their runs.
-# They do not depend on the reduction rule of the first level.
-# `scgraph/cpp/src/reduction_rules.hpp` explains the progression of bounds.
+# The tests of every higher level (`level_count` above 1 or `"auto"`), in the
+# order of their runs. They do not depend on the reduction rule of the first
+# level. `scgraph/cpp/src/reduction_rules.hpp` explains the progression of
+# bounds.
 SECOND_LEVEL_TESTS: tuple[ReductionTest, ...] = (
     *(
         partial(
@@ -267,14 +269,11 @@ def should_add_second_level(
     return kept_node_count > max_node_count_of_chain
 
 
-# An automatic level stops when a pass hides fewer than 30 % of nodes because
-# the extra boundary scans outweigh the smaller core.
+# Same limits as in `scgraph/cpp/src/reduction_rules.hpp`, which states their
+# reasons.
 MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30
-# An automatic level stops at 3 chain limits of kept nodes or fewer because
-# fewer nodes collapse into one or two dense chains.
 MIN_CHAINS_FOR_AUTO_LEVEL = 3
-# Cap automatic levels at 16 to bound recursion depth on pathological graphs.
-MAX_AUTO_LEVEL_COUNT = 16
+MAX_LEVEL_COUNT = 16
 
 
 def should_add_auto_level(

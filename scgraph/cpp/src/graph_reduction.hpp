@@ -424,19 +424,17 @@ inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SE
 //   nodes of the level. So the searches in a chain add little time when the level keeps many
 //   nodes for each node of its largest chain.
 //   The argument `kept_node_count` counts the kept nodes with an edge only, because a search
-//   never visits a node with no edge. The graph of a second level keeps the node ids of the first
-//   level. In this graph, a reduced node of the first level has an empty row. So it has no edge,
-//   and it is not counted.
+//   never visits a node with no edge.
 //   Example: a level keeps 2,000 nodes and its largest chain has 200 nodes. 140 x 200 = 28,000.
 //   2,000 is below 28,000, so the function returns true.
 //
 // HIGHER LEVELS
-//   With level_count >= 2, level 1 has no boundary fan-out (only the query's origin and
-//   destination enter), so it follows the size rule above: stored on small/medium graphs,
-//   searched on huge graphs. Higher levels (level 2 and above) receive multi-terminal boundary
-//   fan-out from the level below, where searching multiplies local Dijkstras across levels while
-//   storing is compact. So with AUTO, build_graph_reduction always stores routes to the boundary
-//   on higher levels (`is_higher_level = true`).
+//   At the first level, a query has only its own origin and destination. So the first level uses
+//   the size rule above: stored routes on small graphs, searched routes on large graphs. A higher
+//   level receives every boundary node that the level below reaches. Searching those routes across
+//   levels repeats many chain searches, while storing them takes little memory. So with AUTO,
+//   build_graph_reduction always stores routes to the boundary on higher levels
+//   (`is_higher_level = true`).
 bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_count_of_the_largest_chain);
 
 // Builds the reduction of a graph. `node_is_reduced` has one mark for each node, 1 for a

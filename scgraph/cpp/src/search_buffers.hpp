@@ -29,8 +29,8 @@
 //   values, the queue and the destinations of A*.
 // - RestoreOnExit and DepthGuard set a flag or a depth, and give it back its value when the scope
 //   ends, also after an exception.
-// - fill_entries_into gives the entries of an origin or of a destination. build_path_from_states
-//   and build_bidir_path_from_states give the path of a search from the states of its nodes.
+// - build_path_from_states and build_bidir_path_from_states give the path of a search from the
+//   states of its nodes.
 
 // The state of a node in a single-sided search. A "stamp" is the number of the search
 // that last wrote a state. A search reads a state only when its stamp matches the
@@ -175,8 +175,9 @@ struct BoundarySlot {
     uint32_t stamp = 0;
 };
 
-// Reusable O(1) table mapping dense kept node ids 0..K-1 to their best projected
-// distance and provenance (original endpoint + reduction edge or searched hidden nodes).
+// Reusable O(1) table for kept nodes 0..K-1. Each active slot holds the best
+// distance to that kept node and how the route reached it (the caller endpoint
+// plus either a reduction edge id or searched hidden nodes).
 struct StampedBoundaryMap {
     std::vector<BoundarySlot> slots;
     std::vector<std::pair<int, double>> entries;
@@ -282,25 +283,6 @@ struct DepthGuard {
     DepthGuard(const DepthGuard&) = delete;
     DepthGuard& operator=(const DepthGuard&) = delete;
 };
-
-inline void fill_entries_into(const NodeIdVariant& id, std::vector<std::pair<int, double>>& out) {
-    out.clear();
-    if (std::holds_alternative<int>(id)) {
-        out.emplace_back(std::get<int>(id), 0.0);
-    } else if (std::holds_alternative<std::unordered_map<int, double>>(id)) {
-        const auto& m = std::get<std::unordered_map<int, double>>(id);
-        out.reserve(m.size());
-        for (const auto& [nid, dist] : m) {
-            out.emplace_back(nid, dist);
-        }
-    } else if (std::holds_alternative<std::set<int>>(id)) {
-        const auto& s = std::get<std::set<int>>(id);
-        out.reserve(s.size());
-        for (int nid : s) {
-            out.emplace_back(nid, 0.0);
-        }
-    }
-}
 
 inline std::vector<int> build_path_from_states(const SearchNodeState* states, uint32_t stamp, int node) {
     std::vector<int> path{node};

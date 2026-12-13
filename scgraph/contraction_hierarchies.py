@@ -6,8 +6,9 @@ WHAT IT ANSWERS
 `{"path": [...], "length": ...}`. The origin and the destination have the forms that the
 searches of `Graph` accept. Each one is a node id, a set of node ids, or a dict of start
 or exit distances. The search raises `PathNotFoundError` when no route exists.
-`Graph.contraction_hierarchy` builds a `CHGraph` from `search_graph` at its first query
-and keeps it.
+`Graph.contraction_hierarchy` builds a `CHGraph` at its first query and keeps it. On an
+unreduced graph, it builds from `graph`. On a reduced graph, it builds from the kept
+graph of the level chosen by the rule in the docstring of `Graph.create_reduction`.
 
 Example: four nodes form a ring, with edges both ways: 0-1: 2, 0-3: 3, 1-2: 6, 2-3: 7.
 The shortest route from node 1 to node 3 is `[1, 0, 3]`, of length 5.
@@ -51,8 +52,8 @@ Witness search. For a node v and a route u, v, w, a witness is another route fro
 that is not longer. An edge from u to w that is not longer is a witness. Otherwise a
 hop-limited Dijkstra search from u, which avoids v and the contracted nodes, looks for
 one. It goes no further than the longest route through v that it checks, and at most 6
-hops. It also stops after it has scanned `settled_limit` nodes (default 500). A shortcut
-is added when this search finds no witness.
+edges of the contracting graph. It also stops after it has scanned `settled_limit` nodes
+(default 500). A shortcut is added when this search finds no witness.
 
 Query. `search` runs two Dijkstra searches that only go up in rank. The forward search
 starts at the origin and reads `forward_graph`. The backward search starts at the
@@ -125,15 +126,16 @@ from math import isfinite
 from collections.abc import Callable
 from scgraph.errors import PathNotFoundError
 from scgraph.graph_utils import (
+    DEFAULT_SETTLED_LIMIT,
     check_hierarchy_options,
     check_node_id,
     check_node_input,
     check_number,
 )
 
-# A witness search stops after 6 arcs because longer bypasses are less common.
-# Moving this higher slows down contraction and one off empirical test show little value in doing so.
-# Further tests could explore different hop limits for witness searches.
+# A witness search stops after 6 edges of the contracting graph because longer
+# bypasses are rare. A higher limit slows contraction, and quick trials showed
+# little gain.
 _WITNESS_HOP_LIMIT = 6
 # Two sums of the same weights in another order can differ in their last
 # digits. The contraction and the TNR build count a route that is longer by
@@ -279,7 +281,7 @@ class CHGraphPreprocessing:
         - `removed_arcs` is `1 + in + out`, and `removed_hops` is 1 plus the
           sum of original edges represented by the incident edges.
         - The importance is `-1 / (1 + level)` when `shortcuts` is 0, so
-          zero-shortcut nodes peel away first (shallowest level first).
+          zero-shortcut nodes are contracted first (shallowest level first).
           Otherwise it is `level + shortcuts / removed_arcs + added_hops / removed_hops`.
         - Example: node 1 joins nodes 0, 2 and 3, with edges of weight 1 in
           both directions. Nodes 0, 2 and 3 each need 0 shortcuts at level 0,
@@ -763,7 +765,7 @@ class CHGraphAlgorithms:
 
         - `length_only`
             - Type: bool
-            - What: If True, only returns the length of the path
+            - What: If True, the search builds no path. The result holds the length and an empty path.
             - Default: False
 
         Returns:
@@ -1022,7 +1024,7 @@ class CHGraph(
         shortcuts: dict[str | tuple[int, int], int] | None = None,
         nodes_count: int | None = None,
         original_graph: list[dict[int, int | float]] | None = None,
-        settled_limit: int = 500,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         inverse_graph: list[dict[int, int | float]] | None = None,
     ):
         """

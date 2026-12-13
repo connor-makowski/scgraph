@@ -4,28 +4,6 @@
 #include <cmath>
 #include <string>
 
-std::vector<std::pair<int, double>> get_node_entries(const NodeIdVariant& node_id) {
-    if (std::holds_alternative<int>(node_id)) {
-        return {{std::get<int>(node_id), 0.0}};
-    } else if (std::holds_alternative<std::set<int>>(node_id)) {
-        const auto& origins = std::get<std::set<int>>(node_id);
-        std::vector<std::pair<int, double>> res;
-        res.reserve(origins.size());
-        for (int k : origins) {
-            res.emplace_back(k, 0.0);
-        }
-        return res;
-    } else {
-        const auto& node_map = std::get<std::unordered_map<int, double>>(node_id);
-        std::vector<std::pair<int, double>> res;
-        res.reserve(node_map.size());
-        for (const auto& [k, v] : node_map) {
-            res.emplace_back(k, v);
-        }
-        return res;
-    }
-}
-
 void check_node_id(int node_id, int node_count, const std::string& name) {
     if (node_id < 0 || node_id >= node_count) {
         throw std::invalid_argument(name + " (" + std::to_string(node_id) + ") is not in this graph");

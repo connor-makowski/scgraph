@@ -127,10 +127,6 @@ std::pair<double, double> Graph::get_largest_and_median_finite_weight(const CsrG
         }
         return kept_finite_weights_cache_;
     }
-    if (&g == &this->reduced_graph) {
-        return {reduction_->largest_finite_weights[reduction_metric_id_],
-                reduction_->median_finite_weights[reduction_metric_id_]};
-    }
     if (!finite_weights_cache_.has_value()) {
         finite_weights_cache_ = find_largest_and_median_finite_weight(g.all_weights());
     }
@@ -173,10 +169,8 @@ GraphResult Graph::run_on_reduced_graph(
     ensure_reduction();
     // The entries are local: a search started by an A* heuristic on this
     // thread must not overwrite the entries that the outer search reads.
-    std::vector<std::pair<int, double>> input_orig;
-    std::vector<std::pair<int, double>> input_dest;
-    fill_entries_into(origin_id, input_orig);
-    fill_entries_into(destination_id, input_dest);
+    auto input_orig = get_node_entries(origin_id);
+    auto input_dest = get_node_entries(destination_id);
     return run_reduced_entries(
         *this, input_orig, input_dest, options, options.max_descent_levels, nullptr,
         tl_reduced_scratch, tl_node_scans, std::forward<SearchFn>(search_fn));
@@ -1417,22 +1411,13 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
         out.length = best_dist;
         if (!length_only) {
             out.last_node = best_target;
-            if (want_edges) {
-                int cur = best_target;
-                while (tree.predecessors[cur] != -1) {
-                    out.edge_ids.push_back(tree.pred_edges[cur]);
-                    cur = tree.predecessors[cur];
-                }
-                out.first_node = cur;
-                std::reverse(out.edge_ids.begin(), out.edge_ids.end());
-            } else {
-                int cur = best_target;
-                while (cur != -1) {
-                    out.node_path.push_back(cur);
-                    cur = tree.predecessors[cur];
-                }
-                std::reverse(out.node_path.begin(), out.node_path.end());
+            int cur = best_target;
+            while (tree.predecessors[cur] != -1) {
+                out.edge_ids.push_back(tree.pred_edges[cur]);
+                cur = tree.predecessors[cur];
             }
+            out.first_node = cur;
+            std::reverse(out.edge_ids.begin(), out.edge_ids.end());
         }
         return out;
     };
@@ -1443,48 +1428,42 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     return run_on_reduced_graph(origin_id, destination_id, opts, run_cached);
 }
 
-std::tuple<const Graph*, int, const std::vector<int32_t>*> Graph::select_hierarchy_owner() {
+std::pair<const Graph*, int> Graph::select_hierarchy_owner() {
     if (!reduction_) {
-        return {nullptr, 0, nullptr};
+        return {nullptr, 0};
     }
     validate_non_negative_weights();
-    // Keep the next level only if it has a sufficient number of kept nodes.
-    // Could be adjusted based on the size of the graph.
-    // For now setting to 32 as an initial choice to prevent over condensation of the hierarchy.
+    // Same threshold as MIN_HIGHER_LEVEL_KEPT_NODES in scgraph/graph_utils.py,
+    // which states its reason.
     constexpr size_t MIN_HIGHER_LEVEL_KEPT_NODES = 32;
     ensure_kept_graph();
     if (get_kept_node_ids().empty()) {
-        return {nullptr, 0, nullptr};
+        return {nullptr, 0};
     }
     const Graph* best_owner = this;
     int best_level = 1;
-    const std::vector<int32_t>* best_to_orig = &get_kept_node_ids();
 
     const Graph* cur = this;
     int cur_level = 1;
-    const int32_t* cur_to_orig = get_kept_node_ids().data();
     while (cur->get_second_level_graph() && cur->get_second_level_graph()->get_reduction()) {
         const Graph* next = cur->get_second_level_graph().get();
         next->ensure_kept_graph();
         ++cur_level;
-        const auto& next_to_orig = next->get_kept_to_root_orig(cur_to_orig);
         if (next->get_kept_node_ids().size() < MIN_HIGHER_LEVEL_KEPT_NODES) {
             break;
         }
         best_owner = next;
         best_level = cur_level;
-        best_to_orig = &next_to_orig;
         cur = next;
-        cur_to_orig = next_to_orig.data();
     }
-    return {best_owner, best_level, best_to_orig};
+    return {best_owner, best_level};
 }
 
 std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
     ensure_reduction();
     const CHSettings settings = *ch_settings_;
     try {
-        const auto [owner, level, to_orig] = select_hierarchy_owner();
+        const auto [owner, level] = select_hierarchy_owner();
         ch_hierarchy_level_ = level;
         if (owner != nullptr) {
             ch_graph_ = owner->create_kept_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
@@ -1502,7 +1481,7 @@ std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
     ensure_reduction();
     const TNRSettings settings = *tnr_settings_;
     try {
-        const auto [owner, level, to_orig] = select_hierarchy_owner();
+        const auto [owner, level] = select_hierarchy_owner();
         tnr_hierarchy_level_ = level;
         if (owner != nullptr) {
             tnr_graph_ = owner->create_kept_tnr_graph(
