@@ -123,6 +123,19 @@ static HeuristicCallback read_heuristic_callback(nb::handle heuristic_fn) {
         }
         return equal == 1;
     };
+    // The heuristic gets a raw pointer, so the Python object that it may keep does not own
+    // the hierarchy. When such an object exists, it receives a copy of the shared pointer,
+    // deleted with the object, as the shared_ptr caster of nanobind does for a new object.
+    cb.share_built_hierarchy = [](const std::shared_ptr<CHGraph>& hierarchy) {
+        // Every build runs inside a bound call, which holds the GIL. Taking it again costs
+        // nothing, and keeps this function right if a build ever runs without it.
+        nb::gil_scoped_acquire gil;
+        nb::object received_hierarchy = nb::find(hierarchy.get());
+        if (received_hierarchy.is_valid()) {
+            nb::keep_alive_cb(received_hierarchy, new std::shared_ptr<CHGraph>(hierarchy),
+                              [](void* share) noexcept { delete static_cast<std::shared_ptr<CHGraph>*>(share); });
+        }
+    };
     return cb;
 }
 

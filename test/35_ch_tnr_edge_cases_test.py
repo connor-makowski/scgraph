@@ -541,6 +541,45 @@ def test_tnr_heuristic_can_keep_and_read_its_argument_after_build(tnr_class):
     assert kept[0].search(0, 3)["length"] == pytest.approx(3.0)
 
 
+# A heuristic may keep the hierarchy that it gets, while the graph builds it.
+# The heuristic can still read it after the graph removes its hierarchy. The
+# shortest route from node 0 to node 3 is [0, 1, 2, 3], of length 1 + 1 + 1.
+@pytest.mark.parametrize(
+    "create_method, create_kwargs, remove_method",
+    [
+        ("create_contraction_hierarchy", {}, "remove_contraction_hierarchy"),
+        (
+            "create_tnr_hierarchy",
+            {"num_transit_nodes": 2},
+            "remove_tnr_hierarchy",
+        ),
+    ],
+    ids=["contraction_hierarchy", "tnr"],
+)
+def test_a_heuristic_can_read_its_argument_after_the_graph_removes_it(
+    graph_class, create_method, create_kwargs, remove_method
+):
+    kept = []
+
+    def keep_then_rank(hierarchy, node_id):
+        kept.append(hierarchy)
+        return float(node_id)
+
+    g = graph_class(
+        [
+            {1: 1.0, 2: 4.0},
+            {0: 1.0, 2: 1.0, 3: 5.0},
+            {0: 4.0, 1: 1.0, 3: 1.0},
+            {1: 5.0, 2: 1.0},
+        ]
+    )
+    getattr(g, create_method)(heuristic_fn=keep_then_rank, **create_kwargs)
+    ranks_before_the_removal = kept[0].ranks
+    getattr(g, remove_method)()
+    assert kept[0].ranks == ranks_before_the_removal
+    assert kept[0].search(0, 3)["length"] == pytest.approx(3.0)
+
+
 @needs_the_cpp_extension
 @pytest.mark.parametrize(
     "read_hierarchy",

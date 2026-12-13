@@ -23,10 +23,15 @@ std::optional<size_t> get_last_node_scans();
 // Optional callback for CH and TNR contraction ordering. A binding layer uses `handle`
 // to trace Python callables during cyclic garbage collection. It uses `equals` to
 // compare them with Python equality without including Python headers in graph.hpp.
+// `call` gives the heuristic a raw pointer to the hierarchy that is being built, and the
+// heuristic may keep the Python object of that pointer. The Graph calls
+// `share_built_hierarchy` once the hierarchy is built: that object then owns a share of the
+// hierarchy, and stays valid after the Graph drops the hierarchy.
 struct HeuristicCallback {
     std::function<double(CHGraph*, int)> call = nullptr;
     void* handle = nullptr;
     std::function<bool(void*, void*)> equals = nullptr;
+    std::function<void(const std::shared_ptr<CHGraph>&)> share_built_hierarchy = nullptr;
 
     bool matches(const HeuristicCallback& other) const {
         if (!call && !other.call) {

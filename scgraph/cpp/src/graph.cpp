@@ -1470,6 +1470,9 @@ std::shared_ptr<CHGraph> Graph::build_ch_hierarchy() {
         } else {
             ch_graph_ = create_ch_graph(settings.heuristic_fn.call, settings.settled_limit);
         }
+        if (settings.heuristic_fn.share_built_hierarchy) {
+            settings.heuristic_fn.share_built_hierarchy(ch_graph_);
+        }
     } catch (...) {
         remove_contraction_hierarchy();
         throw;
@@ -1489,6 +1492,9 @@ std::shared_ptr<TNRGraph> Graph::build_tnr_hierarchy() {
         } else {
             tnr_graph_ = create_tnr_graph(
                 settings.num_transit_nodes, settings.heuristic_fn.call, settings.settled_limit);
+        }
+        if (settings.heuristic_fn.share_built_hierarchy) {
+            settings.heuristic_fn.share_built_hierarchy(tnr_graph_);
         }
     } catch (...) {
         remove_tnr_hierarchy();
