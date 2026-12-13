@@ -38,6 +38,7 @@ LAYERS = {
     "network_assembly": 1,
     "graph_utils": 2,
     "graph_reducer": 2,
+    "bmssp_search": 2,
     "graph": 2,
     "contraction_hierarchies": 2,
     "transit_node_routing": 2,

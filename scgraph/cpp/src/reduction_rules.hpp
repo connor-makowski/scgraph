@@ -10,9 +10,11 @@
 #include "node_marking.hpp"
 
 // This file defines every reduction rule of Graph::create_reduction: the node tests that choose
-// which nodes to hide, the list of reduction rules (REDUCTION_RULES), the marking of a second
-// level (mark_nodes_of_the_second_level), argument validation (find_reduction_rule), and the
-// condition for adding a second level (should_add_second_level).
+// which nodes to hide, the list of reduction rules (REDUCTION_RULES), the marking of higher
+// levels (mark_nodes_of_the_second_level), argument validation (find_reduction_rule), the
+// conditions for adding another level (should_add_second_level and should_add_auto_level), and
+// the level limits (MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL, MIN_CHAINS_FOR_AUTO_LEVEL,
+// MAX_LEVEL_COUNT).
 // node_marking.hpp explains how passes run these tests. scgraph/helpers/reduction_rules.py is
 // the pure-Python version.
 
@@ -149,9 +151,9 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
     return true;
 }
 
-// has_no_more_extra_edges_than and has_neighbor are the tests of the second level of a reduction,
-// for level_count = 2. They run on the graph of the kept nodes of the first level, after any
-// reduction rule. scgraph/graph_reducer.py explains the levels of a reduction (THE SECOND LEVEL).
+// has_no_more_extra_edges_than and has_neighbor are the tests of every higher level of a
+// reduction (level 2 and above). They run on the kept graph of the level below, after any
+// reduction rule. scgraph/graph_reducer.py explains the levels of a reduction.
 //
 // WHAT THEY ANSWER
 //   The star-mesh test passes only when the reduced graph gets no more edges. The tests of the
@@ -272,9 +274,9 @@ inline constexpr ReductionRule REDUCTION_RULES[] = {
     {"pass_through", mark_reduced_nodes<is_pass_through_node>},
 };
 
-// mark_nodes_of_the_second_level marks the nodes of the graph of the second level, for
-// level_count = 2: mark_reduced_nodes with the tests of the second level, in the order of their
-// runs. These tests do not depend on the reduction rule of the first level.
+// mark_nodes_of_the_second_level marks the nodes of a higher level (level 2 and above):
+// mark_reduced_nodes with the tests of a higher level, in the order of their runs. These tests
+// do not depend on the reduction rule of the first level.
 inline constexpr MarkNodesFunction mark_nodes_of_the_second_level =
     mark_reduced_nodes<has_no_more_extra_edges_than<1>, has_no_more_extra_edges_than<2>,
                        has_no_more_extra_edges_than<4>, has_no_more_extra_edges_than<8>,
@@ -308,4 +310,21 @@ inline const ReductionRule& find_reduction_rule(const std::string& reduction_rul
 //   (scgraph.graph_utils.read_reduction_settings).
 inline bool should_add_second_level(int kept_node_count, int32_t max_node_count_of_chain) {
     return kept_node_count > max_node_count_of_chain;
+}
+
+// With level_count="auto", the reduction adds no new level that hides fewer than 30 % of the kept
+// nodes. Below this share, the extra boundary scans cost more than the smaller kept graph saves.
+inline constexpr int MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL = 30;
+// With level_count="auto", the reduction adds no new level when the kept nodes are at most 3 times
+// the chain limit. With so few kept nodes, a new level would put them all into a few dense chains.
+inline constexpr int MIN_CHAINS_FOR_AUTO_LEVEL = 3;
+// Every reduction has at most 16 levels (both explicit and automatic), which bounds recursion
+// depth on extreme graphs.
+inline constexpr int MAX_LEVEL_COUNT = 16;
+
+// Returns true when `kept_node_count` is large enough for level_count="auto" to add another
+// level.
+inline bool should_add_auto_level(int kept_node_count, int32_t max_node_count_of_chain) {
+    return static_cast<int64_t>(kept_node_count) >
+           static_cast<int64_t>(MIN_CHAINS_FOR_AUTO_LEVEL) * max_node_count_of_chain;
 }

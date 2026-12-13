@@ -75,8 +75,9 @@
 //   - find_routes_to_the_boundary starts at the reduced node. For a row of reduced_graph, it
 //     follows the edges and gives one route to each kept node that it reaches. For a row of
 //     reduced_inverse_graph, it follows the edges backwards and gives one route from each
-//     inbound node that it reaches, with its hidden nodes. It first collects the edges of the
-//     reduced nodes, so that it reads each edge of the graph once.
+//     inbound node that it reaches, with its hidden nodes (when `need_hidden` is true). The
+//     inverse search first collects and sorts the edges of the chain's reduced nodes; the
+//     forward search reads the CSR rows directly.
 //   - find_hidden_nodes_between runs from one end of a route to the other end, and stops when no
 //     shorter route to the other end is left. It returns the reduced nodes between the two ends.
 //   Example: the search of the build for chain 1 starts at the outbound node 1. It reaches
@@ -159,11 +160,12 @@ void find_contracted_edges_of_the_chain(
 // This function returns the routes to the boundary of the reduced node `node_id`. It gives one
 // shortest route to each kept node that the node reaches through its chain, in ascending id of
 // the kept nodes. If `inverse` is true, it gives the routes to the boundary of
-// reduced_inverse_graph: one shortest route from each inbound node that reaches the node, with
-// its hidden nodes. The routes of reduced_graph hold no hidden node, because no caller reads
-// them.
+// reduced_inverse_graph: one shortest route from each inbound node that reaches the node. When
+// `need_hidden` is true and `inverse` is true, each route also holds its hidden nodes; when
+// `need_hidden` is false (for example on a length-only query), hidden nodes are skipped. The
+// routes of reduced_graph hold no hidden node, because no caller reads them.
 std::vector<RouteToTheBoundary> find_routes_to_the_boundary(
-    const CsrGraph& edges, const GraphReduction& reduction, int node_id, bool inverse);
+    const CsrGraph& edges, const GraphReduction& reduction, int node_id, bool inverse, bool need_hidden = true);
 
 // This function returns the nodes between the two ends of a shortest route from
 // `origin_node_id` to `destination_node_id`. The inner nodes of this route are all reduced nodes

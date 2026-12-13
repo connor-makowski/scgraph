@@ -38,6 +38,12 @@ except ImportError:
 from scgraph.geograph import GeoGraph
 from scgraph.grid import GridGraph
 
+# Both builds run `bmssp` with the library bmsspy: the C++ extension has no
+# search of its own for it. The pure-Python `Graph` already has this method.
+from scgraph.bmssp_search import bmssp as _bmssp
+
+Graph.bmssp = _bmssp
+
 # The public names of the package (README, *Public API*)
 __all__ = [
     "CHGraph",

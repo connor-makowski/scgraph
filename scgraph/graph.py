@@ -133,9 +133,12 @@ from scgraph.errors import (
 )
 from scgraph.graph_utils import (
     CHSettings,
+    DEFAULT_SETTLED_LIMIT,
     GRAPH_PREPARE_TARGETS,
     GRAPH_RESET_CACHE_TARGETS,
+    MIN_HIGHER_LEVEL_KEPT_NODES,
     TNRSettings,
+    _active_kept_search,
     _last_search_in_thread,
     GraphUtils,
     GraphModifiers,
@@ -143,9 +146,9 @@ from scgraph.graph_utils import (
     normalize_node_input,
     read_target_names,
 )
-from scgraph.contraction_hierarchies import CHGraph
+from scgraph.contraction_hierarchies import CHGraph, _check_hierarchy_weight
 from scgraph.transit_node_routing import TNRGraph
-from bmsspy import Bmssp
+from scgraph import bmssp_search
 from scgraph.graph_reducer import GraphReducer, algorithm
 from scgraph.helpers.graph_reduction import (
     find_largest_and_median_finite_weight,
@@ -325,7 +328,7 @@ class GraphTrees:
 
         - `length_only`
             - Type: bool
-            - What: If True, only returns the length of the path
+            - What: If True, the search builds no path. The result holds the length and an empty path.
             - Default: False
 
         Returns:
@@ -395,21 +398,25 @@ class GraphAlgorithms:
         best_dest_node: int,
         best_dist: float,
         predecessor: list[int],
+        length_only: bool = False,
     ) -> dict:
         """The path and the length that a search gives. Raises
         `PathNotFoundError` when no destination was reached."""
         if best_dest_node == -1 or best_dist == float("inf"):
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
+        if length_only:
+            return {"path": [], "length": best_dist}
         return {
             "path": self._reconstruct_path(best_dest_node, predecessor),
             "length": best_dist,
         }
 
-    @algorithm
+    @algorithm(_use_kept_graph=True)
     def dijkstra(
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -431,7 +438,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -485,13 +495,16 @@ class GraphAlgorithms:
                             )
 
         _last_search_in_thread.node_scans = node_scans
-        return self._get_search_result(best_dest_node, best_dist, predecessor)
+        return self._get_search_result(
+            best_dest_node, best_dist, predecessor, length_only
+        )
 
-    @algorithm(bidirectional=True)
+    @algorithm(bidirectional=True, _use_kept_graph=True)
     def bidirectional_dijkstra(
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -513,7 +526,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -594,6 +610,8 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
+        if length_only:
+            return {"path": [], "length": best_dist}
 
         forward_path = self._reconstruct_path(meeting_node, forward_pred)
         # The backward predecessors lead from the meeting node to the destination
@@ -632,7 +650,7 @@ class GraphAlgorithms:
 
     # Pure-Python bucket searches (Dial's algorithm). See
     # `scgraph/cpp/src/bucket_ring.hpp` for the full explanation.
-    @algorithm
+    @algorithm(_use_kept_graph=True)
     def dijkstra_buckets(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -640,6 +658,7 @@ class GraphAlgorithms:
         max_edge_weight: float | None = None,
         *,
         bucket_width: float | None = None,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -670,6 +689,10 @@ class GraphAlgorithms:
             - Type: int | float | None
             - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,536 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -782,9 +805,11 @@ class GraphAlgorithms:
                             nodes_in_buckets += 1
 
         _last_search_in_thread.node_scans = node_scans
-        return self._get_search_result(best_dest_node, best_dist, predecessor)
+        return self._get_search_result(
+            best_dest_node, best_dist, predecessor, length_only
+        )
 
-    @algorithm(bidirectional=True)
+    @algorithm(bidirectional=True, _use_kept_graph=True)
     def bidirectional_buckets(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -792,6 +817,7 @@ class GraphAlgorithms:
         max_edge_weight: float | None = None,
         *,
         bucket_width: float | None = None,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -822,6 +848,10 @@ class GraphAlgorithms:
             - Type: int | float | None
             - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,536 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -990,6 +1020,8 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
+        if length_only:
+            return {"path": [], "length": best_dist}
 
         forward_path = self._reconstruct_path(meeting_node, forward_pred)
         # The backward predecessors lead from the meeting node to the destination
@@ -1002,12 +1034,13 @@ class GraphAlgorithms:
             "length": best_dist,
         }
 
-    @algorithm
+    @algorithm(_use_kept_graph=True, _accepts_negative_weights=True)
     def dijkstra_negative(
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         cycle_check_iterations: int | None = None,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1038,6 +1071,10 @@ class GraphAlgorithms:
             - Type: int | None
             - What: The number of iterations to loop over before checking for negative cycles
             - Default: None (Then set to the number of nodes in the graph)
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -1079,13 +1116,16 @@ class GraphAlgorithms:
         best_dest_node, best_dist = self._find_best_destination(
             distance_matrix, dest_dict
         )
-        return self._get_search_result(best_dest_node, best_dist, predecessor)
+        return self._get_search_result(
+            best_dest_node, best_dist, predecessor, length_only
+        )
 
     def a_star(
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         heuristic_fn: Callable[[int, int], int | float] | None = None,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1115,12 +1155,16 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         if heuristic_fn is None:
             return self.dijkstra(
                 origin_id=origin_id,
                 destination_id=destination_id,
+                length_only=length_only,
             )
         _, dest_dict = self._input_check(origin_id, destination_id)
         # The estimate reads the destination nodes of this call. On a reduced
@@ -1141,14 +1185,16 @@ class GraphAlgorithms:
                 if len(dest_dict) <= _MAX_DESTINATION_NODES_WITH_HEURISTIC
                 else None
             ),
+            length_only=length_only,
         )
 
-    @algorithm
+    @algorithm(_use_kept_graph=True)
     def _run_a_star(
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         estimate_to_destination: Callable[[int], int | float] | None,
+        length_only: bool = False,
     ) -> dict:
         """Run the A* search of `a_star` on the search graph.
 
@@ -1161,6 +1207,8 @@ class GraphAlgorithms:
             estimate_to_destination: A lower bound of the distance from a node
                 to the destination, exit distance included. None calls no
                 heuristic.
+            length_only: If True, the search builds no path. The result holds
+                the length and an empty path.
 
         Returns:
             The path and its length, as `a_star` returns them.
@@ -1186,11 +1234,34 @@ class GraphAlgorithms:
         # Every route ends with an exit distance, so this distance is a lower
         # bound on every graph. The module explanation gives the example.
         smallest_exit_distance = min(dest_dict.values())
+        to_orig = (
+            getattr(_active_kept_search, "to_orig", None)
+            if getattr(_active_kept_search, "graph", None) is self
+            else None
+        )
 
-        def _h(node):
-            if estimate_to_destination is None:
+        if estimate_to_destination is None:
+
+            def _h(_node):
                 return smallest_exit_distance
-            return max(smallest_exit_distance, estimate_to_destination(node))
+
+        elif to_orig is None:
+
+            def _h(node):
+                return max(
+                    smallest_exit_distance, estimate_to_destination(node)
+                )
+
+        else:
+
+            def _h(node):
+                prev_graph = _active_kept_search.graph
+                _active_kept_search.graph = None
+                try:
+                    estimate = estimate_to_destination(to_orig[node])
+                finally:
+                    _active_kept_search.graph = prev_graph
+                return max(smallest_exit_distance, estimate)
 
         # The heuristic of a node, computed when the search first reaches it
         node_heuristics = [0.0] * len(graph)
@@ -1240,7 +1311,9 @@ class GraphAlgorithms:
                             (connected_key, possible_distance, connected_id),
                         )
         _last_search_in_thread.node_scans = node_scans
-        return self._get_search_result(best_dest_node, best_dist, predecessor)
+        return self._get_search_result(
+            best_dest_node, best_dist, predecessor, length_only
+        )
 
     # Mark search entry points that handle reduction directly instead of
     # using `@algorithm`, so `list_graph_algorithms` finds every algorithm.
@@ -1253,6 +1326,7 @@ class GraphAlgorithms:
         latitudes: array | memoryview,
         longitudes: array | memoryview,
         radius: float,
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1282,7 +1356,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - Default: False
         """
         if len(latitudes) < len(self.graph) or len(longitudes) < len(
             self.graph
@@ -1317,13 +1394,15 @@ class GraphAlgorithms:
             origin_id=origin_id,
             destination_id=destination_id,
             heuristic_fn=heuristic_fn,
+            length_only=length_only,
         )
 
-    @algorithm
+    @algorithm(_use_kept_graph=True, _accepts_negative_weights=True)
     def bellman_ford(
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
+        length_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1344,7 +1423,10 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - None
+        - `length_only`
+            - Type: bool
+            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - Default: False
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -1381,79 +1463,12 @@ class GraphAlgorithms:
         best_dest_node, best_dist = self._find_best_destination(
             distance_matrix, dest_dict
         )
-        return self._get_search_result(best_dest_node, best_dist, predecessor)
+        return self._get_search_result(
+            best_dest_node, best_dist, predecessor, length_only
+        )
 
-    @algorithm
-    def bmssp(
-        self,
-        origin_id: int | set[int] | dict[int, int | float],
-        destination_id: int | set[int] | dict[int, int | float],
-        use_constant_degree_graph: bool = True,
-    ) -> dict:
-        """
-        Function:
-
-        - Identify the shortest path between two nodes in a sparse network graph using the BMSSPy package
-
-        - This is now a wrapper for the BMSSPy package
-            - https://github.com/connor-makowski/bmsspy
-            - For backwards compatibility, this function wraps around the dijkstra function if BMSSPy is not installed
-
-        - Return a dictionary of various path information including:
-            - `id_path`: A list of node ids in the order they are visited
-            - `path`: A list of node dictionaries (lat + long) in the order they are visited
-
-        Required Arguments:
-
-        - `origin_id`
-            - Type: int | set[int]
-            - What: The id(s) of the origin node(s) from the graph dictionary to start the shortest path from
-        - `destination_id`
-            - Type: int
-            - What: The id of the destination node from the graph dictionary to end the shortest path at
-        - `use_constant_degree_graph`
-            - Type: bool
-            - What: Whether to convert the graph to a constant degree 2 graph prior to running the BMSSPy algorithm
-            - Note: The C++ build ignores this parameter
-            - Default: True
-
-        Optional Arguments:
-
-        - None
-        """
-        if isinstance(origin_id, (set, dict)) or isinstance(
-            destination_id, (set, dict)
-        ):
-            return self.dijkstra(
-                origin_id=origin_id, destination_id=destination_id
-            )
-        if self._bmssp_graph is None:
-            self._bmssp_graph = Bmssp(
-                # BMSSPy cannot round an infinite weight: it gets the rows without
-                # the edges that such a weight closes.
-                graph=[
-                    {
-                        connected_id: weight
-                        for connected_id, weight in edges.items()
-                        if isfinite(weight)
-                    }
-                    for edges in self.search_graph
-                ],
-                use_constant_degree_graph=use_constant_degree_graph,
-            )
-        try:
-            output = self._bmssp_graph.solve(
-                origin_id=origin_id, destination_id=destination_id
-            )
-        # BMSSPy raises a bare Exception when no path joins the two nodes.
-        except Exception as error:  # noqa: BLE001
-            if "not connected" not in str(error):
-                raise
-            raise PathNotFoundError(NOT_CONNECTED_MESSAGE) from error
-        return {
-            "path": output["path"],
-            "length": output["length"],
-        }
+    # Both builds take this method: `scgraph/bmssp_search.py` explains it.
+    bmssp = bmssp_search.bmssp
 
     @algorithm(uses_caller_graph=True)
     def cached_shortest_path(
@@ -1484,7 +1499,7 @@ class GraphAlgorithms:
 
         - `length_only`
             - Type: bool
-            - What: If True, only returns the length of the path
+            - What: If True, the search builds no path. The result holds the length and an empty path.
             - Default: False
 
         Returns:
@@ -1510,6 +1525,52 @@ class GraphAlgorithms:
             is_single_origin = False
 
         if is_single_origin:
+            if self._reduction is not None:
+                self._ensure_kept_graph()
+                kept_tree = self._kept_cache.get(orig_node)
+                if kept_tree is None:
+                    node_to_kept = self._node_to_kept_id
+                    if self.is_reduced[orig_node]:
+                        seeds = {
+                            node_to_kept[v]: float(w)
+                            for v, w in self.reduced_graph[orig_node].items()
+                            if node_to_kept[v] >= 0
+                        }
+                    else:
+                        seeds = {node_to_kept[orig_node]: 0.0}
+                    kept_tree = self._get_shortest_path_tree(
+                        self._kept_graph, seeds
+                    )
+                    self._kept_cache[orig_node] = kept_tree
+                origin_dict = normalize_node_input(origin_id)
+                start_dist = origin_dict[orig_node]
+                dest_dict = normalize_node_input(destination_id)
+                node_to_kept = self._node_to_kept_id
+                kept_dists = kept_tree["distance_matrix"]
+                best_dist = float("inf")
+                best_kept_dest = -1
+                for did, ddist in dest_dict.items():
+                    kd = node_to_kept[did]
+                    if kd >= 0 and kept_dists[kd] < float("inf"):
+                        tot = start_dist + kept_dists[kd] + ddist
+                        if tot < best_dist:
+                            best_dist = tot
+                            best_kept_dest = kd
+                if best_kept_dest == -1 or best_dist == float("inf"):
+                    raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
+                if length_only:
+                    return {"path": [], "length": best_dist}
+                kept_preds = kept_tree["predecessors"]
+                kept_ids = self._kept_node_ids
+                path = [kept_ids[best_kept_dest]]
+                curr = best_kept_dest
+                while kept_preds[curr] != -1:
+                    curr = kept_preds[curr]
+                    path.append(kept_ids[curr])
+                if self.is_reduced[orig_node] and path[-1] != orig_node:
+                    path.append(orig_node)
+                path.reverse()
+                return {"path": path, "length": best_dist}
             if self._cache[orig_node] == 0:
                 self._cache[orig_node] = self._get_shortest_path_tree(
                     self.search_graph, orig_node
@@ -1521,13 +1582,46 @@ class GraphAlgorithms:
                 length_only=length_only,
             )
 
-        res = self.dijkstra(
+        return self.dijkstra(
             origin_id=origin_id,
             destination_id=destination_id,
+            length_only=length_only,
         )
-        if length_only:
-            res["path"] = []
-        return res
+
+    def _validate_non_negative_weights_for_hierarchy(self) -> None:
+        for origin_id, row in enumerate(self.graph):
+            for destination_id, weight in row.items():
+                _check_hierarchy_weight(origin_id, destination_id, weight)
+
+    def _select_hierarchy_owner(
+        self,
+    ) -> tuple["Graph | None", int]:
+        """Return `(owner, level)` for kept-graph CH/TNR builds."""
+        if self._reduction is None:
+            return None, 0
+        self._validate_non_negative_weights_for_hierarchy()
+        self._ensure_kept_graph()
+        if not self._kept_node_ids:
+            return None, 0
+        best_owner: "Graph" = self
+        best_level = 1
+
+        cur: "Graph" = self
+        cur_level = 1
+        while (
+            cur._second_level_graph is not None
+            and cur._second_level_graph._reduction is not None
+        ):
+            nxt = cur._second_level_graph
+            nxt._ensure_kept_graph()
+            cur_level += 1
+            nxt_kept = nxt._kept_node_ids
+            if len(nxt_kept) < MIN_HIGHER_LEVEL_KEPT_NODES:
+                break
+            best_owner = nxt
+            best_level = cur_level
+            cur = nxt
+        return best_owner, best_level
 
     def _build_ch_hierarchy(self) -> CHGraph:
         """Build the CH hierarchy from `_ch_settings`, after ensuring any
@@ -1535,6 +1629,17 @@ class GraphAlgorithms:
         self._ensure_reduction()
         settings = self._ch_settings
         try:
+            owner, level = self._select_hierarchy_owner()
+            if owner is not None:
+                self._ch_graph = CHGraph(
+                    graph=owner._kept_graph,
+                    settled_limit=settings.settled_limit,
+                    # The heuristic gets the id of a node in the hierarchy.
+                    heuristic_fn=settings.heuristic_fn,
+                )
+                self._ch_hierarchy_level = level
+                return self._ch_graph
+            self._ch_hierarchy_level = 0
             self._ch_graph = CHGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1544,6 +1649,7 @@ class GraphAlgorithms:
         except Exception:
             self._ch_settings = None
             self._ch_graph = None
+            self._ch_hierarchy_level = 0
             raise
         return self._ch_graph
 
@@ -1553,6 +1659,22 @@ class GraphAlgorithms:
         self._ensure_reduction()
         settings = self._tnr_settings
         try:
+            owner, level = self._select_hierarchy_owner()
+            if owner is not None:
+                n_transit = min(
+                    settings.num_transit_nodes,
+                    max(1, len(owner._kept_node_ids)),
+                )
+                self._tnr_graph = TNRGraph(
+                    graph=owner._kept_graph,
+                    settled_limit=settings.settled_limit,
+                    num_transit_nodes=n_transit,
+                    # The heuristic gets the id of a node in the hierarchy.
+                    heuristic_fn=settings.heuristic_fn,
+                )
+                self._tnr_hierarchy_level = level
+                return self._tnr_graph
+            self._tnr_hierarchy_level = 0
             self._tnr_graph = TNRGraph(
                 graph=self.search_graph,
                 inverse_graph=self.search_inverse_graph,
@@ -1565,6 +1687,7 @@ class GraphAlgorithms:
         except Exception:
             self._tnr_settings = None
             self._tnr_graph = None
+            self._tnr_hierarchy_level = 0
             raise
         return self._tnr_graph
 
@@ -1581,7 +1704,7 @@ class GraphAlgorithms:
         *,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         ch_graph_kwargs: dict | None = None,
-        settled_limit: int = 50,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         lazy: bool = False,
     ) -> CHGraph | None:
         """
@@ -1591,12 +1714,13 @@ class GraphAlgorithms:
         - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `contraction_hierarchy()` search or `prepare()` builds the hierarchy again with the same settings.
         - Call `remove_contraction_hierarchy()` to drop the hierarchy and forget its settings.
         - Calling this method again with the same settings keeps an existing hierarchy.
+        - On a reduced graph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `contraction_hierarchy()` of the graph, which takes the node ids of the graph.
 
         Optional Arguments:
 
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
             - Default: None
         - `ch_graph_kwargs`:
             - Type: dict | None
@@ -1605,7 +1729,7 @@ class GraphAlgorithms:
         - `settled_limit`:
             - Type: int
             - What: Maximum settled nodes per witness search (0 or more)
-            - Default: 50
+            - Default: 500
         - `lazy`:
             - Type: bool
             - What: If True, record the settings without building and return None. If False, build now and return the `CHGraph`
@@ -1638,6 +1762,7 @@ class GraphAlgorithms:
         if self._ch_settings != new_settings:
             self._ch_settings = new_settings
             self._ch_graph = None
+            self._ch_hierarchy_level = 0
         if lazy:
             return None
         if self._ch_graph is None:
@@ -1652,13 +1777,14 @@ class GraphAlgorithms:
         """
         self._ch_settings = None
         self._ch_graph = None
+        self._ch_hierarchy_level = 0
 
     def create_tnr_hierarchy(
         self,
         *,
         num_transit_nodes: int = 100,
         tnr_graph_kwargs: dict | None = None,
-        settled_limit: int = 50,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         heuristic_fn: Callable[[CHGraph, int], int | float] | None = None,
         lazy: bool = False,
     ) -> TNRGraph | None:
@@ -1669,6 +1795,7 @@ class GraphAlgorithms:
         - The graph keeps these settings across edits and `reset_cache()`. After an edit, the next `tnr()` search or `prepare()` builds the hierarchy again with the same settings.
         - Call `remove_tnr_hierarchy()` to drop the hierarchy and forget its settings.
         - Calling this method again with the same settings keeps an existing hierarchy.
+        - On a reduced graph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `tnr()` of the graph, which takes the node ids of the graph.
 
         Optional Arguments:
 
@@ -1683,10 +1810,10 @@ class GraphAlgorithms:
         - `settled_limit`:
             - Type: int
             - What: Maximum settled nodes per witness search (0 or more)
-            - Default: 50
+            - Default: 500
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
             - Default: None
         - `lazy`:
             - Type: bool
@@ -1724,6 +1851,7 @@ class GraphAlgorithms:
         if self._tnr_settings != new_settings:
             self._tnr_settings = new_settings
             self._tnr_graph = None
+            self._tnr_hierarchy_level = 0
         if lazy:
             return None
         if self._tnr_graph is None:
@@ -1738,6 +1866,7 @@ class GraphAlgorithms:
         """
         self._tnr_settings = None
         self._tnr_graph = None
+        self._tnr_hierarchy_level = 0
 
     def tnr(
         self,
@@ -1764,7 +1893,7 @@ class GraphAlgorithms:
 
         - `length_only`
             - Type: bool
-            - What: If True, only returns the length of the path
+            - What: If True, the search builds no path. The result holds the length and an empty path.
             - Default: False
         """
         self._input_check(origin_id=origin_id, destination_id=destination_id)
@@ -1777,7 +1906,20 @@ class GraphAlgorithms:
             if self._tnr_settings is None:
                 self._tnr_settings = TNRSettings()
             self._build_tnr_hierarchy()
-        res = self._tnr_graph.search(
+        tnr_graph = self._tnr_graph
+        if self._tnr_hierarchy_level > 0:
+            return self.run_with_reduced(
+                lambda _g, origin_id, destination_id, length_only=False: tnr_graph.search(
+                    origin_id, destination_id, length_only=length_only
+                ),
+                origin_id=origin_id,
+                destination_id=destination_id,
+                is_bidirectional=True,
+                _max_descent_levels=self._tnr_hierarchy_level - 1,
+                _use_kept_graph=True,
+                length_only=length_only,
+            )
+        res = tnr_graph.search(
             origin_id, destination_id, length_only=length_only
         )
         res["path"] = self.expand_path(res["path"])
@@ -1804,7 +1946,7 @@ class GraphAlgorithms:
 
         Optional:
 
-        - length_only: If True, only returns the length of the path
+        - length_only: If True, the search builds no path. The result holds the length and an empty path.
 
         Returns:
 
@@ -1820,7 +1962,20 @@ class GraphAlgorithms:
             if self._ch_settings is None:
                 self._ch_settings = CHSettings()
             self._build_ch_hierarchy()
-        res = self._ch_graph.search(
+        ch_graph = self._ch_graph
+        if self._ch_hierarchy_level > 0:
+            return self.run_with_reduced(
+                lambda _g, origin_id, destination_id, length_only=False: ch_graph.search(
+                    origin_id, destination_id, length_only=length_only
+                ),
+                origin_id=origin_id,
+                destination_id=destination_id,
+                is_bidirectional=True,
+                _max_descent_levels=self._ch_hierarchy_level - 1,
+                _use_kept_graph=True,
+                length_only=length_only,
+            )
+        res = ch_graph.search(
             origin_id, destination_id, length_only=length_only
         )
         res["path"] = self.expand_path(res["path"])
@@ -2025,7 +2180,7 @@ class Graph(
         Function:
 
         - Clear built caches in memory while keeping configured settings.
-        - With `targets=None`, frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, the largest edge weight and the bucket width, and the BMSSP graph.
+        - With `targets=None`, frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, the largest edge weight and the bucket width. In the pure-Python build, it also frees the solver that `bmssp` keeps. The C++ build keeps this solver until the next `bmssp` call.
         - With a target subset, clears only the selected caches and any caches that depend on them. Clearing `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`.
         - Keeps settings from `create_reduction()`, `create_contraction_hierarchy()`, and `create_tnr_hierarchy()`, so the next search or `prepare()` rebuilds them lazily.
 
@@ -2055,9 +2210,53 @@ class Graph(
             self._inverse_graph = None
         if "reduction" in selected:
             self._drop_reduction()
-            self._bmssp_graph = None
+            bmssp_search.drop_solver_of(self)
             self._finite_weights = None
         if "hierarchy" in selected or "reduction" in selected:
             self._ch_graph = self._tnr_graph = None
+            self._ch_hierarchy_level = 0
+            self._tnr_hierarchy_level = 0
         if "shortest_path_trees" in selected or "reduction" in selected:
+            self._kept_cache: dict[int, dict] = {}
             super().reset_cache()
+
+    def get_cache(self) -> list[dict | None]:
+        """Return the cached shortest path trees. On a reduced graph, the call
+        expands each tree of the kept nodes to a tree with one entry for each
+        node of the graph, without changing the cache."""
+        result = list(super().get_cache())
+        if self._kept_cache and self._reduction is not None:
+            self._ensure_kept_graph()
+            n = len(self._graph)
+            kept_ids = self._kept_node_ids
+            is_reduced = self.is_reduced
+            assert is_reduced is not None
+            for orig_node, kept_tree in self._kept_cache.items():
+                full_dist = [float("inf")] * n
+                full_pred = [-1] * n
+                full_dist[orig_node] = 0.0
+                orig_is_reduced = is_reduced[orig_node]
+                kept_dists = kept_tree["distance_matrix"]
+                kept_preds = kept_tree["predecessors"]
+                for k, orig in enumerate(kept_ids):
+                    d = kept_dists[k]
+                    full_dist[orig] = d
+                    if d < float("inf"):
+                        kp = kept_preds[k]
+                        if kp >= 0:
+                            full_pred[orig] = kept_ids[kp]
+                        elif orig_is_reduced:
+                            full_pred[orig] = orig_node
+                result[orig_node] = {
+                    "origin_id": orig_node,
+                    "predecessors": full_pred,
+                    "distance_matrix": full_dist,
+                }
+        return result
+
+    def set_cache(self, new_cache: list[dict | int]) -> None:
+        """Set the cached shortest path trees, as `GraphUtils.set_cache` does,
+        and forget the trees that `cached_shortest_path` built on the kept
+        nodes of a reduced graph."""
+        self._kept_cache.clear()
+        super().set_cache(new_cache)

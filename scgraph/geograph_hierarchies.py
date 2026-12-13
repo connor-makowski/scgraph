@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from scgraph.graph_utils import (
     CHSettings,
+    DEFAULT_SETTLED_LIMIT,
     TNRSettings,
     check_hierarchy_options,
 )
@@ -32,7 +33,7 @@ class GeoGraphHierarchies:
         *,
         metric: str | None = None,
         heuristic_fn: Callable[["CHGraph", int], int | float] | None = None,
-        settled_limit: int = 50,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         lazy: bool = False,
     ) -> "CHGraph | None":
         """
@@ -41,6 +42,7 @@ class GeoGraphHierarchies:
         - Configure and optionally build a Contraction Hierarchies (CH) hierarchy for one metric.
         - The geograph keeps these settings across edits, `reset_cache()`, and reduction rebuilds.
         - Call `remove_contraction_hierarchy(metric=...)` to drop the hierarchy and forget its settings.
+        - On a reduced geograph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `get_shortest_path(..., algorithm_fn="contraction_hierarchy")`, which takes points.
 
         Optional Arguments:
 
@@ -50,12 +52,12 @@ class GeoGraphHierarchies:
             - Default: None
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced geograph, `node_id` is the id of the node in the returned hierarchy. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
             - Default: None
         - `settled_limit`:
             - Type: int
             - What: Maximum settled nodes per witness search (0 or more)
-            - Default: 50
+            - Default: 500
         - `lazy`:
             - Type: bool
             - What: If True, record the settings without building and return None. If False, build now and return the `CHGraph`
@@ -138,7 +140,7 @@ class GeoGraphHierarchies:
         *,
         metric: str | None = None,
         num_transit_nodes: int = 100,
-        settled_limit: int = 50,
+        settled_limit: int = DEFAULT_SETTLED_LIMIT,
         heuristic_fn: Callable[["CHGraph", int], int | float] | None = None,
         lazy: bool = False,
     ) -> "TNRGraph | None":
@@ -148,6 +150,7 @@ class GeoGraphHierarchies:
         - Configure and optionally build a Transit Node Routing (TNR) hierarchy for one metric.
         - The geograph keeps these settings across edits, `reset_cache()`, and reduction rebuilds.
         - Call `remove_tnr_hierarchy(metric=...)` to drop the hierarchy and forget its settings.
+        - On a reduced geograph, the returned hierarchy holds the kept nodes only, numbered from 0. Query it through `get_shortest_path(..., algorithm_fn="tnr")`, which takes points.
 
         Optional Arguments:
 

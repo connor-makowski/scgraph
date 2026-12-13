@@ -12,3 +12,4 @@ ignore
 .pytest_cache
 dist/
 bench-results/
+.vscode

@@ -15,7 +15,8 @@ versions run the utils/bench.py of the current checkout, so their rows are the s
 
 What it does, printing each step:
   1. builds one environment per version and backend in bench-results/envs/, from the
-     version's own uv.lock (non-editable install), and checks its backend; a finished
+     version's own uv.lock (non-editable install, with the extra `bmssp` when the
+     version has it), and checks its backend; a finished
      environment is reused by every later comparison;
   2. runs the benchmark once per environment, untimed (downloads, conversions, warm
      files), then --runs rounds alternating which version goes first, one process per
@@ -58,6 +59,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -192,9 +194,16 @@ def build(version, backend):
             raise Stop(
                 f"{version.ref} has no uv.lock: only 3.6.0 and later can be compared"
             )
+        # A version whose bmsspy is optional names it in the extra `bmssp`. The
+        # rows of `bmssp` need it.
+        with open(src / "pyproject.toml", "rb") as file:
+            project = tomllib.load(file)["project"]
+        extras = project.get("optional-dependencies", {})
+        bmssp_extra_arguments = ["--extra", "bmssp"] if "bmssp" in extras else []
         with open(log, "w") as out:
             done = subprocess.run(
                 ["uv", "sync", "--locked", "--no-dev", "--no-editable"]
+                + bmssp_extra_arguments
                 + ["--python", PYTHON],
                 cwd=src,
                 env=build_env,
@@ -460,7 +469,7 @@ def main():
     parser.add_argument(
         "--networks",
         metavar="NAMES",
-        help="networks for load, prepare and query, comma-separated (default: all"
+        help="networks for load, prepare, query and distance, comma-separated (default: all"
         " five; see bench.py --help)",
     )
     parser.add_argument(

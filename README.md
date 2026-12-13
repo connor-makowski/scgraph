@@ -27,6 +27,8 @@ Check the build with `scgraph.utils.has_cpp()`. When the extension is missing, s
 
 To install the pure-Python code only, set `SCGRAPH_NO_BUILD=1` in the environment, then run `pip install --no-binary scgraph scgraph`.
 
+The algorithm `bmssp` uses the library [bmsspy](https://github.com/connor-makowski/bmsspy), which pip does not install by default. To install it with scgraph, run `pip install "scgraph[bmssp]"`.
+
 ## A First Route
 
 Get the shortest route by sea between Shanghai and Savannah, GA:
@@ -174,7 +176,7 @@ These notebooks open in Google Colab:
 - [The Streets of Each Traveler](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_for_each_traveler.ipynb): build the streets of a car, of a truck, of a bike and of a walker with the rules of each traveler, compare the same trip on each network, join named lists, load railway lines, see what the traveler changes on a one-way street and for a truck too high for a tunnel.
 - [Delivery Rounds that Save Fuel on the Slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb): build the streets of Mexico City with the elevation gain and loss of each edge, plan one delivery round with the fewest km and with the fewest litres of a truck that gets lighter at each stop, see where the fuel goes.
 - [Export a Network to GeoJSON](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/export_to_geojson.ipynb): save the railways of a network with their classes and a metric, draw the file on a map, save a warehouse grid in x and y.
-- [Hilbert Order and Snapping Indexes](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/hilbert_and_spatial_indexing.ipynb): order nodes along a Hilbert curve (a line that visits every cell of a square grid), compare `OrderedSnapIndex` (the snapping index of scgraph) with `GeoKDTree` (the k-d tree of the library `geokdtree`).
+- [Hilbert Order and Snapping Indexes](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/hilbert_and_spatial_indexing.ipynb): order nodes along a Hilbert curve (a line that visits every cell of a square grid), index points in a scattered order, compare `SnapIndex` (the snapping index of scgraph) with `GeoKDTree` (the k-d tree of the library `geokdtree`).
 
 ## Public API
 
@@ -188,7 +190,7 @@ The public names of scgraph are the names of the table below. They keep working 
 | Distances | `scgraph.utils`: `haversine`, `cheap_ruler`, `distance_converter`, `has_cpp` |
 | Lines and GeoJSON | `scgraph.helpers.geojson`, `scgraph.helpers.visvalingam`, `scgraph.helpers.douglas_peucker` |
 | Building a network | `scgraph.pipelines` (`BUILDABLE_NETWORKS`, `CLASS_TABLE`, `download_file`) and its four pipeline modules, each with its `SOURCE_TABLE`, `pipelines.network_builder` (the command `python -m scgraph.pipelines.network_builder`), `pipelines.derived_networks.derive_network_file`, `pipelines.steps.step1_osm_sources`, `pipelines.steps.step4_validation_cases`, `scgraph.helpers.osm` (`HIGHWAY_VALUES`, the named lists of classes such as `STREETS_FOR_CARS`, `get_way_direction`, `select_main_roads`, `select_main_roads_with_class`) |
-| Snapping and node order | `scgraph.node_snapping`: `OrderedSnapIndex`, `NodeOrderError`; `scgraph.helpers.hilbert.get_hilbert_order` |
+| Snapping and node order | `scgraph.node_snapping.SnapIndex`, `scgraph.helpers.hilbert.get_hilbert_order` |
 
 In these modules, `__all__` lists the public names. Every other module and name is internal: it can change in any release.
 
@@ -228,5 +230,3 @@ The developer guide, [`DEVELOPMENT.md` on `dev`](https://github.com/connor-makow
 Originally inspired by [searoute](https://github.com/genthalili/searoute-py), including the use of one of their [datasets](https://github.com/genthalili/searoute-py/blob/main/searoute/data/marnet_densified_v2_old.geojson) that has been modified to work with this package.
 
 The released networks are built from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors), Eurostat SeaRoute, Natural Earth, the World Port Index, OurAirports, Wikidata, flight data of OpenSky, the US Bureau of Transportation Statistics and Eurostat, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), whose [attribution page](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) gives the credit lines of their sources. [scgraph/pipelines/data/README.md](https://github.com/connor-makowski/scgraph/blob/main/scgraph/pipelines/data/README.md) gives the license of each table.
-
-The C++ extension includes [bmssp](https://github.com/lcs147/bmssp) by Lucas Castro and Thailsson Clementino (MIT License), with parts under the Boost Software License. The two license texts are beside the file, in `scgraph/cpp/src/`.
