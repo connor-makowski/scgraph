@@ -148,7 +148,7 @@ from scgraph.graph_utils import (
 )
 from scgraph.contraction_hierarchies import CHGraph, _check_hierarchy_weight
 from scgraph.transit_node_routing import TNRGraph
-from bmsspy import Bmssp
+from scgraph import bmssp_search
 from scgraph.graph_reducer import GraphReducer, algorithm
 from scgraph.helpers.graph_reduction import (
     find_largest_and_median_finite_weight,
@@ -1467,87 +1467,8 @@ class GraphAlgorithms:
             best_dest_node, best_dist, predecessor, length_only
         )
 
-    @algorithm(_use_kept_graph=True)
-    def bmssp(
-        self,
-        origin_id: int | set[int] | dict[int, int | float],
-        destination_id: int | set[int] | dict[int, int | float],
-        use_constant_degree_graph: bool = True,
-        length_only: bool = False,
-    ) -> dict:
-        """
-        Function:
-
-        - Identify the shortest path between two nodes in a sparse network graph using the BMSSPy package
-
-        - This is now a wrapper for the BMSSPy package
-            - https://github.com/connor-makowski/bmsspy
-            - For backwards compatibility, this function wraps around the dijkstra function if BMSSPy is not installed
-
-        - Return a dictionary of various path information including:
-            - `id_path`: A list of node ids in the order they are visited
-            - `path`: A list of node dictionaries (lat + long) in the order they are visited
-
-        Required Arguments:
-
-        - `origin_id`
-            - Type: int | set[int]
-            - What: The id(s) of the origin node(s) from the graph dictionary to start the shortest path from
-        - `destination_id`
-            - Type: int
-            - What: The id of the destination node from the graph dictionary to end the shortest path at
-        - `use_constant_degree_graph`
-            - Type: bool
-            - What: Whether to convert the graph to a constant degree 2 graph prior to running the BMSSPy algorithm
-            - Note: The C++ build ignores this parameter
-            - Default: True
-
-        Optional Arguments:
-
-        - `length_only`
-            - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty `path`.
-            - Default: False
-        """
-        search_graph = self.search_graph
-        if (
-            isinstance(origin_id, (set, dict))
-            or isinstance(destination_id, (set, dict))
-            or len(search_graph) < 2
-        ):
-            return GraphAlgorithms.dijkstra.__wrapped__(
-                self,
-                origin_id=origin_id,
-                destination_id=destination_id,
-                length_only=length_only,
-            )
-        if self._bmssp_graph is None:
-            self._bmssp_graph = Bmssp(
-                # BMSSPy cannot round an infinite weight: it gets the rows without
-                # the edges that such a weight closes.
-                graph=[
-                    {
-                        connected_id: weight
-                        for connected_id, weight in edges.items()
-                        if isfinite(weight)
-                    }
-                    for edges in search_graph
-                ],
-                use_constant_degree_graph=use_constant_degree_graph,
-            )
-        try:
-            output = self._bmssp_graph.solve(
-                origin_id=origin_id, destination_id=destination_id
-            )
-        # BMSSPy raises a bare Exception when no path joins the two nodes.
-        except Exception as error:  # noqa: BLE001
-            if "not connected" not in str(error):
-                raise
-            raise PathNotFoundError(NOT_CONNECTED_MESSAGE) from error
-        return {
-            "path": [] if length_only else output["path"],
-            "length": output["length"],
-        }
+    # Both builds take this method: `scgraph/bmssp_search.py` explains it.
+    bmssp = bmssp_search.bmssp
 
     @algorithm(uses_caller_graph=True)
     def cached_shortest_path(
@@ -2259,7 +2180,7 @@ class Graph(
         Function:
 
         - Clear built caches in memory while keeping configured settings.
-        - With `targets=None`, frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, the largest edge weight and the bucket width, and the BMSSP graph.
+        - With `targets=None`, frees cached shortest path trees, the inverse graph, the built reduction, built hierarchies, the largest edge weight and the bucket width. In the pure-Python build, it also frees the solver that `bmssp` keeps. The C++ build keeps this solver until the next `bmssp` call.
         - With a target subset, clears only the selected caches and any caches that depend on them. Clearing `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`.
         - Keeps settings from `create_reduction()`, `create_contraction_hierarchy()`, and `create_tnr_hierarchy()`, so the next search or `prepare()` rebuilds them lazily.
 
@@ -2289,7 +2210,7 @@ class Graph(
             self._inverse_graph = None
         if "reduction" in selected:
             self._drop_reduction()
-            self._bmssp_graph = None
+            bmssp_search.drop_solver_of(self)
             self._finite_weights = None
         if "hierarchy" in selected or "reduction" in selected:
             self._ch_graph = self._tnr_graph = None

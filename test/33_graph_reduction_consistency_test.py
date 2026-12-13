@@ -6,7 +6,6 @@ from array import array
 from copy import deepcopy
 import pytest
 from scgraph import NegativeCycleError, PathNotFoundError
-from scgraph.graph import Graph as PyGraph
 from scgraph.helpers.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
@@ -707,13 +706,6 @@ def test_reduced_graph_matches_unreduced_graph(
                     ({o: 0.5, (o + 1) % n: 1.5}, d),
                 ):
                     case = (reduction_rule, graph, origin, destination)
-                    if algorithm == "bmssp" and (
-                        n < 2 or (graph_class is PyGraph and destination == 0)
-                    ):
-                        # Limits of bmsspy, not of reduction: it needs 2 nodes
-                        # or more, and its pure-Python solver returns no path
-                        # to node 0. Remove once bmsspy handles both.
-                        continue
                     try:
                         expected = getattr(reference, reference_algorithm)(
                             origin, destination
@@ -751,8 +743,7 @@ def test_reduced_graph_matches_unreduced_graph(
 
 # In this graph of 34 nodes, an edge joins each node to every other node, both
 # ways. Its second level keeps 32 nodes, so the hierarchies are built on the
-# second level. The general test does not hold this graph, because `bmssp` in
-# pure Python takes too long on a graph with so many edges.
+# second level.
 COMPLETE_GRAPH_OF_34_NODES = [
     {v: 1 + (u + v) % 3 for v in range(34) if v != u} for u in range(34)
 ]

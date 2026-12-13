@@ -64,7 +64,7 @@ public:
         to_weights.insert(to_weights.end(), weights_, weights_ + count_);
     }
 
-    // A copy as pairs: the form of an edited row (RowEdits) and of the rows BMSSP reads
+    // A copy as pairs: the form of an edited row (RowEdits)
     std::vector<std::pair<int, double>> to_vector() const {
         std::vector<std::pair<int, double>> edges;
         edges.reserve(count_);
@@ -139,14 +139,6 @@ public:
         }
         *this = CsrGraph(std::move(node_first_edge_ids), std::move(edge_destination_node_ids),
                          std::move(weights));
-    }
-
-    std::vector<std::vector<std::pair<int, double>>> to_rows() const {
-        std::vector<std::vector<std::pair<int, double>>> rows(size());
-        for (int u = 0; u < size(); ++u) {
-            rows[u] = (*this)[u].to_vector();
-        }
-        return rows;
     }
 
     SCGRAPH_INLINE Row operator[](int u) const {

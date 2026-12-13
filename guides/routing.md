@@ -88,7 +88,7 @@ A **bucket** holds the nodes whose distance from the origin is in one range. A b
 | `'a_star'` | A single query with a good heuristic ([A* Heuristics](#a-heuristics)) | O((n+m) log n) |
 | `'dijkstra_negative'` | A graph with negative weights. Dijkstra with cycle detection | O(n·m) |
 | `'bellman_ford'` | A graph with negative weights. Slower than Dijkstra | O(n·m) |
-| `'bmssp'` | The [BMSSP algorithm](https://arxiv.org/pdf/2504.17033) ([implementation](https://github.com/connor-makowski/bmsspy)) | O(m log^(2/3)(n)) |
+| `'bmssp'` | The [BMSSP algorithm](https://arxiv.org/pdf/2504.17033) of the library [bmsspy](https://github.com/connor-makowski/bmsspy). It needs `pip install "scgraph[bmssp]"` | O(m log^(2/3)(n)) with `use_constant_degree_graph=True` |
 | `'cached_shortest_path'` | Many queries from one origin. It keeps the **shortest path tree** of the origin: the shortest path from the origin to every node | O((n+m) log n) first, O(1) after |
 | `'contraction_hierarchy'` | Many queries between any points of a fixed graph with weights of zero or more, after a preprocessing | O(k log k) per query |
 | `'tnr'` | The same need, for long routes: [Transit Node Routing](https://en.wikipedia.org/wiki/Transit_node_routing) | O(1) per long query |
