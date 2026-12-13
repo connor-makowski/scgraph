@@ -51,7 +51,7 @@ class GeoGraphHierarchies:
             - Default: None
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced geograph, `node_id` is the id of the node in the returned hierarchy
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced geograph, `node_id` is the id of the node in the returned hierarchy. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
             - Default: None
         - `settled_limit`:
             - Type: int

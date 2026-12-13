@@ -1597,7 +1597,7 @@ class GraphAlgorithms:
             is_single_origin = False
 
         if is_single_origin:
-            if self._reduction is not None and self._cache[orig_node] == 0:
+            if self._reduction is not None:
                 self._ensure_kept_graph()
                 kept_tree = self._kept_cache.get(orig_node)
                 if kept_tree is None:
@@ -1798,7 +1798,7 @@ class GraphAlgorithms:
 
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
             - Default: None
         - `ch_graph_kwargs`:
             - Type: dict | None
@@ -1891,7 +1891,7 @@ class GraphAlgorithms:
             - Default: 500
         - `heuristic_fn`:
             - Type: Callable | None
-            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy
+            - What: Contraction heuristic taking `(ch_graph, node_id)` and returning an importance, or None for the default heuristic. On a reduced graph, `node_id` is the id of the node in the returned hierarchy. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, or call `search()`
             - Default: None
         - `lazy`:
             - Type: bool
@@ -2300,8 +2300,9 @@ class Graph(
 
     def get_cache(self) -> list[dict | None]:
         """Return the cached shortest path trees. On a reduced graph, the call
-        first moves each tree of the kept nodes into the cache, as a tree with
-        one entry for each node of the graph."""
+        expands each tree of the kept nodes to a tree with one entry for each
+        node of the graph, without changing the cache."""
+        result = list(super().get_cache())
         if self._kept_cache and self._reduction is not None:
             self._ensure_kept_graph()
             n = len(self._graph)
@@ -2324,13 +2325,12 @@ class Graph(
                             full_pred[orig] = kept_ids[kp]
                         elif orig_is_reduced:
                             full_pred[orig] = orig_node
-                self._cache[orig_node] = {
+                result[orig_node] = {
                     "origin_id": orig_node,
                     "predecessors": full_pred,
                     "distance_matrix": full_dist,
                 }
-            self._kept_cache.clear()
-        return super().get_cache()
+        return result
 
     def set_cache(self, new_cache: list[dict | int]) -> None:
         """Set the cached shortest path trees, as `GraphUtils.set_cache` does,

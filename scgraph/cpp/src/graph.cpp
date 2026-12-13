@@ -1379,11 +1379,7 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     }
 
     if (!is_single_origin) {
-        auto res = dijkstra(origin_id, destination_id);
-        if (length_only) {
-            res.path.clear();
-        }
-        return res;
+        return dijkstra(origin_id, destination_id, length_only);
     }
 
     if (!reduction_) {
@@ -1627,13 +1623,6 @@ void Graph::remove_tnr_hierarchy() {
     auto old_settings = std::move(tnr_settings_);
     tnr_settings_.reset();
     tnr_graph_ = nullptr;
-    tnr_hierarchy_level_ = 0;
-}
-
-void Graph::set_tnr_graph(std::shared_ptr<TNRGraph> tnr_graph) {
-    auto old_settings = std::move(tnr_settings_);
-    tnr_settings_.reset();
-    tnr_graph_ = tnr_graph;
     tnr_hierarchy_level_ = 0;
 }
 

@@ -3,7 +3,7 @@ import json
 import pytest
 from scgraph import PathNotFoundError
 
-from scgraph.graph import Graph as PythonGraph
+from helpers import CppGraph, CppTNRGraph, needs_the_cpp_extension
 
 # Adversarial contraction graph:
 # 1 -> 2 -> 3 (weight 1.5 + 1.5 = 3.0)
@@ -286,20 +286,21 @@ def test_contraction_order(graph_class):
         _assert_ch_matches_dijkstra(graph_class, data, g)
 
 
-# A custom heuristic of the pure-Python class may call `default_heuristic` on
-# another node. The C++ class does not give `default_heuristic` to a custom
-# heuristic. Here the heuristic calls it on the next node id. The graph is the
-# path 5 - 0 - 3 - 4, and the nodes 1 and 2 have no edge.
-def test_contraction_order_with_a_heuristic_that_calls_default_heuristic():
+# A custom heuristic may call `default_heuristic` on another node. Here the
+# heuristic calls it on the next node id. The graph is the path 5 - 0 - 3 - 4,
+# and the nodes 1 and 2 have no edge.
+def test_contraction_order_with_a_heuristic_that_calls_default_heuristic(
+    graph_class,
+):
     data = [{3: 3, 5: 5}, {}, {}, {4: 3, 0: 3}, {3: 3}, {0: 5}]
 
     def heuristic(ch, node_id):
         ch.default_heuristic((node_id + 1) % len(data))
         return node_id
 
-    g = PythonGraph([dict(d) for d in data])
+    g = graph_class([dict(d) for d in data])
     g.create_contraction_hierarchy(heuristic_fn=heuristic)
-    _assert_ch_matches_dijkstra(PythonGraph, data, g)
+    _assert_ch_matches_dijkstra(graph_class, data, g)
 
 
 # The rule `pass_through` keeps the nodes 1, 2 and 6 of this graph. The
@@ -459,3 +460,114 @@ def test_hierarchies_give_the_shortest_length_with_tiny_weights(graph_class):
         10e-12, rel=1e-6
     )
     assert g.tnr(0, 5)["length"] == pytest.approx(10e-12, rel=1e-6)
+
+
+@pytest.mark.parametrize("bad_transit_node", [-5, 99])
+def test_a_tnr_hierarchy_loaded_with_out_of_range_transit_node_is_refused(
+    tnr_class, tmp_path, bad_transit_node
+):
+    path = tmp_path / "hierarchy.tnrjson"
+    path.write_text(
+        json.dumps(
+            {**_SAVED_TNR_HIERARCHY, "transit_nodes": [bad_transit_node]}
+        )
+    )
+    with pytest.raises(ValueError, match="Transit node"):
+        tnr_class.load_from_tnrjson(str(path))
+
+
+def test_ch_default_heuristic_outside_build_raises_runtime_error(ch_class):
+    ch = ch_class([{1: 1.0}, {0: 1.0}])
+    with pytest.raises(RuntimeError, match="building"):
+        ch.default_heuristic(0)
+
+
+@pytest.mark.parametrize("bad_node_id", [-1, 99])
+def test_ch_default_heuristic_rejects_out_of_range_node_id(
+    ch_class, bad_node_id
+):
+    with pytest.raises(ValueError, match="Node"):
+        ch_class(
+            [{1: 1.0}, {0: 1.0}],
+            heuristic_fn=lambda ch, _node_id: ch.default_heuristic(bad_node_id),
+        )
+
+
+def test_ch_heuristic_can_keep_and_read_its_argument_after_build(ch_class):
+    graph_data = [
+        {1: 1.0, 2: 4.0},
+        {0: 1.0, 2: 1.0, 3: 5.0},
+        {0: 4.0, 1: 1.0, 3: 1.0},
+        {1: 5.0, 2: 1.0},
+    ]
+    kept = []
+
+    def keep_then_rank(hierarchy, node_id):
+        kept.append(hierarchy)
+        return float(node_id)
+
+    ch = ch_class(graph_data, heuristic_fn=keep_then_rank)
+    assert kept[0] is ch
+    assert kept[0].ranks == ch.ranks
+    assert kept[0].search(0, 3)["length"] == pytest.approx(3.0)
+
+
+def test_tnr_heuristic_can_keep_and_read_its_argument_after_build(tnr_class):
+    graph_data = [
+        {1: 1.0, 2: 4.0},
+        {0: 1.0, 2: 1.0, 3: 5.0},
+        {0: 4.0, 1: 1.0, 3: 1.0},
+        {1: 5.0, 2: 1.0},
+    ]
+    kept = []
+
+    def keep_then_rank(hierarchy, node_id):
+        kept.append(hierarchy)
+        return float(node_id)
+
+    tnr = tnr_class(
+        graph_data, num_transit_nodes=2, heuristic_fn=keep_then_rank
+    )
+    assert kept[0] is tnr
+    assert kept[0].ranks == tnr.ranks
+    assert kept[0].search(0, 3)["length"] == pytest.approx(3.0)
+
+
+@needs_the_cpp_extension
+@pytest.mark.parametrize(
+    "read_hierarchy",
+    [
+        lambda ch: ch.forward_graph,
+        lambda ch: ch.backward_graph,
+        lambda ch: ch.shortcuts,
+        lambda ch: ch.search(0, 1),
+    ],
+)
+def test_cpp_ch_heuristic_reading_unbuilt_hierarchy_raises_runtime_error(
+    read_hierarchy,
+):
+    g = CppGraph([{1: 1.0}, {0: 1.0}])
+    with pytest.raises(RuntimeError, match="not built"):
+        g.create_contraction_hierarchy(
+            heuristic_fn=lambda ch, node_id: (read_hierarchy(ch), 0.0)[1]
+        )
+
+
+@needs_the_cpp_extension
+@pytest.mark.parametrize(
+    "attribute",
+    ["forward_access_nodes", "backward_access_nodes", "distance_table"],
+)
+def test_cpp_tnr_heuristic_reading_unbuilt_access_nodes_raises_runtime_error(
+    attribute,
+):
+    def read_then_rank(tnr, node_id):
+        getattr(tnr, attribute)
+        return 0.0
+
+    with pytest.raises(RuntimeError, match="not built"):
+        CppTNRGraph(
+            [{1: 1.0}, {0: 1.0}],
+            num_transit_nodes=1,
+            heuristic_fn=read_then_rank,
+        )

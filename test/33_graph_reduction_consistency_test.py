@@ -953,5 +953,25 @@ def test_cached_tree_of_a_reduced_origin_holds_the_distance_of_the_origin(
     assert g.get_cache()[2]["distance_matrix"] == [float("inf"), 1, 0, 1]
 
 
+def test_reduced_cached_shortest_path_ignores_the_trees_that_set_cache_gives(
+    graph_class,
+):
+    g = graph_class([{1: 10.0}, {0: 10.0, 2: 10.0}, {1: 10.0}])
+    g.create_reduction(max_node_count_of_chain=1)
+    saved_cache = [
+        {
+            "origin_id": 0,
+            "predecessors": [-1, 0, 1],
+            "distance_matrix": [0.0, 111.0, 222.0],
+        },
+        0,
+        0,
+    ]
+
+    g.set_cache(saved_cache)
+
+    assert g.cached_shortest_path(0, 2)["length"] == pytest.approx(20.0)
+
+
 if __name__ == "__main__":
     test_reduction_consistency()

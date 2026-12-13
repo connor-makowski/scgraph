@@ -1131,10 +1131,6 @@ NB_MODULE(cpp, m) {
              "The built TNRGraph, or None when not built")
         .def_prop_ro("_has_tnr_settings", &Graph::has_tnr_settings,
              "Whether create_tnr_hierarchy() configured TNR settings on this graph")
-        .def("set_tnr_graph", &Graph::set_tnr_graph, nb::arg("tnr_graph"),
-             "Set the TNRGraph object for the graph. On a reduction that searches its routes to the boundary "
-             "(routes_to_the_boundary of create_reduction()), the first tnr query then builds a second reduction "
-             "with stored routes, which the graph keeps until reset_cache()")
         .def("tnr", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(run_with_heuristic_error_check([&] {
                 return self.tnr(origin_id, destination_id, length_only);
@@ -1152,7 +1148,9 @@ NB_MODULE(cpp, m) {
             auto [limit, _] = read_hierarchy_options(settled_limit, heuristic_fn, nb::bool_(false));
             auto heuristic_callback = read_heuristic_callback(heuristic_fn).call;
             run_with_heuristic_error_check([&] {
-                new (self) CHGraph(graph, limit, std::move(heuristic_callback), inverse_graph);
+                new (self) CHGraph(CHGraph::DeferredBuild{}, graph, limit, inverse_graph);
+                nb::inst_mark_ready(nb::find(self));
+                self->build_hierarchy(std::move(heuristic_callback));
             });
         },
              nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 500,
@@ -1184,6 +1182,11 @@ NB_MODULE(cpp, m) {
                      "original_graph: collections.abc.Sequence[collections.abc.Mapping[int, float]] | None, "
                      "settled_limit: int = 500) -> None"),
              "Initialize a read-only CHGraph from pre-calculated data")
+        .def("default_heuristic", &CHGraph::default_heuristic, nb::arg("node_id"),
+           "Return the default contraction importance of a node while building the hierarchy.\n\n"
+           "Raises:\n"
+           "- RuntimeError: Called outside the build of the hierarchy.\n"
+           "- ValueError: node_id is not in the graph.")
         .def("search", [](CHGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
             return graph_result_to_dict(self.search(origin_id, destination_id, length_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
@@ -1284,7 +1287,9 @@ NB_MODULE(cpp, m) {
                                                                    num_transit_nodes);
                     auto heuristic_callback = read_heuristic_callback(heuristic_fn).call;
                     run_with_heuristic_error_check([&] {
-                        new (self) TNRGraph(graph, limit, *transit, std::move(heuristic_callback), inverse_graph);
+                        new (self) TNRGraph(CHGraph::DeferredBuild{}, graph, limit, *transit, inverse_graph);
+                        nb::inst_mark_ready(nb::find(self));
+                        self->build_tnr_hierarchy(*transit, std::move(heuristic_callback));
                     });
                 },
                      nb::arg("graph"), nb::kw_only(), nb::arg("settled_limit").none() = 500,

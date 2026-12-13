@@ -200,6 +200,5 @@ public:
     std::shared_ptr<TNRGraph> get_tnr_graph() const { return tnr_graph_; }
     bool has_tnr_settings() const { return tnr_settings_.has_value(); }
     void* get_tnr_heuristic_handle() const { return tnr_settings_ ? tnr_settings_->heuristic_fn.handle : nullptr; }
-    void set_tnr_graph(std::shared_ptr<TNRGraph> tnr_graph);
     GraphResult tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
 };

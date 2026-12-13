@@ -68,16 +68,25 @@ void prune_access_list(const std::vector<std::pair<int, double>>& raw_access,
 
 }  // namespace
 
+TNRGraph::TNRGraph(DeferredBuild,
+                   const std::vector<std::unordered_map<int, double>>& graph,
+                   int settled_limit,
+                   int num_transit_nodes,
+                   const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
+    : CHGraph(DeferredBuild{}, (check_num_transit_nodes(num_transit_nodes), graph), settled_limit, inverse_graph) {}
+
+void TNRGraph::build_tnr_hierarchy(int num_transit_nodes, std::function<double(CHGraph*, int)> heuristic_fn) {
+    build_hierarchy(std::move(heuristic_fn));
+    init_tnr(num_transit_nodes);
+}
+
 TNRGraph::TNRGraph(const std::vector<std::unordered_map<int, double>>& graph,
                    int settled_limit,
                    int num_transit_nodes,
                    std::function<double(CHGraph*, int)> heuristic_fn,
                    const std::optional<std::vector<std::unordered_map<int, double>>>& inverse_graph)
-    : CHGraph((check_num_transit_nodes(num_transit_nodes), graph),
-              settled_limit,
-              std::move(heuristic_fn),
-              inverse_graph) {
-    init_tnr(num_transit_nodes);
+    : TNRGraph(DeferredBuild{}, graph, settled_limit, num_transit_nodes, inverse_graph) {
+    build_tnr_hierarchy(num_transit_nodes, std::move(heuristic_fn));
 }
 
 TNRGraph::TNRGraph(const CsrGraph& graph,
@@ -126,10 +135,9 @@ TNRGraph::TNRGraph(int nodes_count,
     int_transit_to_local_.assign(this->nodes_count, -1);
     for (int i = 0; i < num_transit; ++i) {
         const int tn = transit_nodes_vec_[i];
-        if (tn >= 0 && tn < this->nodes_count) {
-            transit_node_to_local_idx[tn] = i;
-            int_transit_to_local_[node_to_int_[tn]] = i;
-        }
+        check_node_id(tn, this->nodes_count, "Transit node");
+        transit_node_to_local_idx[tn] = i;
+        int_transit_to_local_[node_to_int_[tn]] = i;
     }
 
     build_transit_tables();
@@ -459,6 +467,7 @@ void TNRGraph::build_access_nodes_and_masks(bool compute_access_nodes) {
         for (const auto& row : rows) {
             total += row.size();
         }
+        check_edge_count(total);
         flat.clear();
         flat.reserve(total);
         for (size_t u = 0; u < n; ++u) {
@@ -506,6 +515,12 @@ void TNRGraph::build_access_csr_from_maps() {
 void TNRGraph::ensure_tnr_maps_built() const {
     if (tnr_maps_built_) {
         return;
+    }
+    // A heuristic_fn can read these maps during the build, before the access
+    // arrays exist. The search raises the same error in that state.
+    if (nodes_count > 0 && (node_to_int_.size() != static_cast<size_t>(nodes_count) ||
+                            fwd_access_offsets_.size() != static_cast<size_t>(nodes_count) + 1)) {
+        throw std::runtime_error("The hierarchy is not built yet.");
     }
     distance_table.clear();
     for (int i = 0; i < num_transit; ++i) {
@@ -987,6 +1002,10 @@ uint32_t TNRGraph::next_node_query_stamp() const {
 }
 
 GraphResult TNRGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
+    if (nodes_count > 0 && (node_to_int_.size() != static_cast<size_t>(nodes_count) ||
+                            fwd_access_offsets_.size() != static_cast<size_t>(nodes_count) + 1)) {
+        throw std::runtime_error("The hierarchy is not built yet.");
+    }
     // Zero-allocation fast path for plain single-node queries.
     if (std::holds_alternative<int>(origin_id) && std::holds_alternative<int>(destination_id)) {
         const int s = std::get<int>(origin_id);

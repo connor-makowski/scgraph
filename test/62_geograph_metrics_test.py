@@ -1919,3 +1919,39 @@ def test_a_saved_and_loaded_geograph_keeps_its_metrics(
     ) == network_with_minutes.get_shortest_path(
         WEST_POINT, EAST_POINT, metric="minutes"
     )
+
+
+def test_removing_last_custom_metric_rebuilds_single_metric_reduction():
+    # Nodes 1 and 2 are pass-through nodes on two routes from node 0 to node 3.
+    # With the metrics length and cost, the reduction stores both routes,
+    # because each route is the shortest under one metric. With length alone,
+    # it stores one route.
+    graph = [
+        {1: 1.0, 2: 5.0, 4: 20.0},
+        {0: 1.0, 3: 1.0},
+        {0: 5.0, 3: 5.0},
+        {1: 1.0, 2: 5.0, 5: 20.0},
+        {0: 20.0, 5: 20.0},
+        {3: 20.0, 4: 20.0},
+    ]
+    nodes = [[0, 0], [0, 1], [1, 1], [0, 2], [-1, 0], [-1, 2]]
+    geograph = GeoGraph(graph=graph, nodes=nodes)
+    geograph.create_metric(
+        "cost",
+        edge_weight_fn=lambda edge: (
+            10.0 if 1 in (edge["origin_id"], edge["destination_id"]) else 1.0
+        ),
+        off_graph_weight_per_km=1.0,
+    )
+    geograph.create_reduction(reduction_rule="pass_through")
+    two_metric_edges = geograph.reduction_level_statistics[0][
+        "stored_edge_count"
+    ]
+
+    geograph.remove_metric("cost")
+    geograph.get_graph_object("length")
+    one_metric_edges = geograph.reduction_level_statistics[0][
+        "stored_edge_count"
+    ]
+
+    assert one_metric_edges < two_metric_edges
