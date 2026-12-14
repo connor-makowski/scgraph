@@ -53,8 +53,8 @@ print(route["length"])  # the km of the route
 | Routes over roads, railways, sea lanes and flights | `world_multimodal`, or a part of the world such as `europe` | `GeoGraph.load_geograph("europe")` |
 | Routes by sea | `world_sea` | `GeoGraph.load_geograph("world_sea")` |
 | Routes by rail | `world_rail` | `GeoGraph.load_geograph("world_rail")` |
-| Routes by road only | a released network, which the maintainers build and publish in a **network release** (a set of networks under one tag), with `node_modes`. The **node mode** of a node is the kind of place where the node is, such as `road`, `sea` or `port` | `GeoGraph.load_geograph("europe", node_modes=["road"])` |
-| Routes by road and by sea | a released network, with `node_modes` and the ports that join them | `GeoGraph.load_geograph("europe", node_modes=["road", "sea", "port"])` |
+| Routes by road only | a released network, which the maintainers build and publish in a **network release** (a set of networks under one tag), with `node_modes`. The **node mode** of a node is the kind of place where the node is, such as `road`, `sea` or `port` | `GeoGraph.load_geograph("europe").select(node_modes=["road"])` |
+| Routes by road and by sea | a released network, with `node_modes` and the ports that join them | `GeoGraph.load_geograph("europe").select(node_modes=["road", "sea", "port"])` |
 | Routes by time, by cost or by CO2 | a released network, with a **metric**: a weight for each edge other than its length | `geograph.create_metric("hours", weight_per_km=...)`, then `get_shortest_path(..., metric="hours")` |
 | Routes that climb less, or burn less fuel on slopes | any network, with two metrics: the metres that each edge climbs, and the metres that it descends | `GeoGraph.load_geograph("europe", load_elevation_metrics=True)` or `geograph.create_elevation_metrics()`, then `get_shortest_path(..., metric="elevation_gain")` |
 | Every best trade-off between two metrics, such as time and CO2 | a released network, with two metrics or more | `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "co2"])` |
@@ -109,7 +109,7 @@ The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgr
 `distance_matrix` returns the distance between every pair of a list of places.
 
 ```py
-roads = GeoGraph.load_geograph("europe", node_modes=["road"])
+roads = GeoGraph.load_geograph("europe").select(node_modes=["road"])
 rome = {"latitude": 41.9028, "longitude": 12.4964}
 madrid = {"latitude": 40.4168, "longitude": -3.7038}
 cities = [paris, berlin, rome, madrid]

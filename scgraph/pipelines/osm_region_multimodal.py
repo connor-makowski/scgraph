@@ -127,8 +127,8 @@ SOURCES AND LIMITS
   change when a source changes. So a rebuild can give another network.
 - A shortest route in km takes any edge mode. Between two distant places it takes a
   flight, because a flight is a straight line. To compare the edge modes, derive a
-  cost per edge mode (time, CO2) from the km, or load the nodes of some node modes
-  only (`load_from_scgraph(node_modes=...)`).
+  cost per edge mode (time, CO2) from the km, or select the nodes of some node modes
+  only (`GeoGraph.select(node_modes=...)`).
 - A region without a railway, such as `europe/malta`, has no rail node. Its hubs join
   the roads and the sea lanes.
 - `GeoGraph.load_from_osm` gives another graph from the same extract. That loader

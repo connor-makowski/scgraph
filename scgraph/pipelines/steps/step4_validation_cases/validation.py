@@ -396,15 +396,18 @@ def _load_on_node_modes(network, node_modes: tuple) -> GeoGraph:
         m["name"]
         for m in GeoGraph.get_scgraph_info(network).get("node_modes", [])
     }
-    restrict = bool(node_modes) and not file_modes <= set(node_modes)
     # No reduction: each kind of case other than coverage makes a few queries,
     # and the coverage rule calls `reset_cache`, which would force a reduction
     # rebuild if one were configured.
-    return GeoGraph.load_from_scgraph(
-        str(network),
-        reduce_iterations=0,
-        node_modes=sorted(node_modes) if restrict else None,
+    loaded = GeoGraph.load_from_scgraph(str(network), reduce_iterations=0)
+    if not node_modes or file_modes <= set(node_modes):
+        return loaded
+    # Every component stays: a case checks the network as the build wrote it
+    part = loaded.select(
+        node_modes=sorted(node_modes), min_node_count_of_component=0
     )
+    part.remove_reduction()
+    return part
 
 
 def validate_network(

@@ -36,6 +36,10 @@ from scgraph.geometry.coordinates import (
 )
 from scgraph.geometry.hilbert import NODE_ORDER
 from scgraph.network_assembly import assembly
+from scgraph.network_assembly import network_selection
+from scgraph.network_assembly.network_selection import (
+    MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART,
+)
 from scgraph.network_model.node_modes import (
     build_node_mode_ids,
     get_default_node_mode_table,
@@ -616,15 +620,11 @@ class GeoGraph(
             () if node_mode is None else [node_mode],
             "node_mode",
         )
+        if bbox is not None:
+            network_selection.check_bbox(bbox)
         south, west, north, east = (
             (-inf, -inf, inf, inf) if bbox is None else bbox
         )
-        # A NaN in the bbox fails this test too
-        if not (south <= north and west <= east):
-            raise ValueError(
-                f"bbox {bbox} has its south above its north, or its west beyond "
-                "its east: a bbox is (south, west, north, east)"
-            )
         nodes = []
         for node_id, (point, node_mode_id) in enumerate(
             zip(self.nodes, self._read_node_mode_ids())
@@ -643,6 +643,73 @@ class GeoGraph(
                     }
                 )
         return nodes
+
+    def select(
+        self,
+        *,
+        node_modes: list[str] | None = None,
+        classes: Iterable[str] | None = None,
+        bbox: Sequence[float] | None = None,
+        node_modes_cut_by_bbox: list[str] | None = None,
+        min_node_count_of_component: int | None = (
+            MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART
+        ),
+    ) -> "GeoGraph":
+        """
+        Function:
+
+        - Return a new geograph of a part of this geograph: some node modes, some classes, the nodes inside a bounding box, and the strongly connected components of a minimum size
+        - The geograph that the method is called on does not change. Each route of the part is a route of this geograph, with the same length
+        - The part keeps every metric, the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. `scgraph.network_assembly.network_selection` gives the steps
+        - Each node of the part keeps its id in this geograph in `external_node_ids`, unless this geograph has external node ids of its own: the node then keeps them
+        - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops every edge of another class, also the connectors between two node modes. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
+        - Example: `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` keeps the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of Europe
+
+        Optional Arguments:
+
+        - `node_modes`
+            - Type: list[str] | None
+            - What: The names of the node modes to keep (see `node_modes`). After a selection, the attribute `node_modes` of the part lists these node modes only
+            - Default: None (every node mode)
+        - `classes`
+            - Type: Iterable[str] | None
+            - What: The names of the classes of the edges to keep (see `class_table`). An edge of another class, or without a class, is dropped
+            - Default: None (every edge)
+        - `bbox`
+            - Type: Sequence[float] | None
+            - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`. A node of a node mode that the bbox cuts is kept when it is inside the bbox
+            - Default: None (no node is cut)
+        - `node_modes_cut_by_bbox`
+            - Type: list[str] | None
+            - What: The names of the node modes that the bbox cuts. The nodes of the other node modes all stay, so a route can leave the bbox by sea or by air
+            - Default: None (the bbox cuts every node mode)
+        - `min_node_count_of_component`
+            - Type: int | None
+            - What: The smallest number of nodes of a kept strongly connected component, a part where every node can reach every other node. None keeps the largest component only, and 0 keeps every node and every edge, as in the loaders of a source
+            - Default: 10. A bbox leaves small fragments of roads at its border, and 10 nodes drops them. The roads of an island are a separate component, and 10 nodes keeps them
+
+        Returns:
+
+        - A new `GeoGraph` with the default reduction, built at its first query (see `create_reduction`)
+
+        Raises:
+
+        - `TypeError` if `node_modes`, `classes` or `node_modes_cut_by_bbox` is a string (give a list of names)
+        - `ValueError` if a name is not a node mode or a class of this geograph, if the bbox has its south above its north or its west beyond its east, if `node_modes_cut_by_bbox` is given without `bbox`, or if the part holds no node
+        """
+        arrays, metadata = network_selection.select_part(
+            *self._get_network_arrays(),
+            node_modes=node_modes,
+            classes=classes,
+            bbox=bbox,
+            node_modes_cut_by_bbox=node_modes_cut_by_bbox,
+            min_node_count_of_component=min_node_count_of_component,
+        )
+        part = GeoGraph._from_network_arrays(arrays, metadata)
+        # The file holds the part: its credit line covers the part too
+        part.scgraph_file = self.scgraph_file
+        part.create_reduction(lazy=True)
+        return part
 
     @property
     def graph(self) -> Sequence[dict[int, int | float]]:
@@ -896,17 +963,7 @@ def _order_nodes(
     arrays.setdefault("external_node_ids", array("q", range(node_count)))
     if has_several_node_modes:
         arrays["node_mode_ids"] = node_mode_ids
-    # `order_nodes` moves the shapes with their edges: a network without shapes
-    # gives it empty shapes
-    has_shapes = "edge_first_shape_point_ids" in arrays
-    if not has_shapes:
-        arrays["edge_first_shape_point_ids"] = array(
-            "i", bytes(4 * (len(arrays["edge_destination_node_ids"]) + 1))
-        )
-        arrays["shape_points"] = array(memoryview(arrays["node_points"]).format)
     arrays = assembly.order_nodes(arrays, keeps_edge_order=True)
-    if not has_shapes:
-        del arrays["edge_first_shape_point_ids"], arrays["shape_points"]
     node_mode_ids = arrays.pop("node_mode_ids", None) or bytes(node_count)
     external_node_ids = arrays["external_node_ids"]
     if external_node_ids == array("q", range(node_count)):

@@ -291,24 +291,24 @@ def test_a_file_lists_the_nodes_node_mode_by_node_mode_with_their_node_modes_and
     ) == sorted(zip(road.node_mode_ids, road.external_node_ids, road.nodes))
 
 
-def test_a_file_loaded_on_one_node_mode_has_the_nodes_of_that_node_mode_only(
+# The road nodes of this network make components of fewer than 10 nodes, the
+# smallest component that a selection keeps by default. So a selection of this
+# network keeps every component.
+def test_a_part_of_one_node_mode_has_the_nodes_of_that_node_mode_only(
     road_and_sea_file,
 ):
-    # Loaded lazily: the file is read when the nodes are first asked for
-    roads = GeoGraph.load_from_scgraph(
-        road_and_sea_file, lazy=True, node_modes=["road"]
+    roads = GeoGraph.load_from_scgraph(road_and_sea_file).select(
+        node_modes=["road"], min_node_count_of_component=0
     )
 
     assert sorted(roads.nodes) == [[0, 0], [0, 1], [0, 2]]
 
 
-def test_a_file_loaded_on_one_node_mode_routes_on_that_node_mode(
-    road_and_sea_file,
-):
+def test_a_part_of_one_node_mode_routes_on_that_node_mode(road_and_sea_file):
     # The destination is a sea node of the file. On roads only, the route
     # ends at the road node closest to it, (0, 1).
-    roads = GeoGraph.load_from_scgraph(
-        road_and_sea_file, lazy=True, node_modes=["road"]
+    roads = GeoGraph.load_from_scgraph(road_and_sea_file).select(
+        node_modes=["road"], min_node_count_of_component=0
     )
 
     route = roads.get_shortest_path(
@@ -1014,105 +1014,6 @@ def test_writing_a_header_that_does_not_describe_the_arrays_is_refused(
         network_file.write(path, arrays, invalid_header)
 
 
-# `load_from_scgraph(node_modes=...)` loads the nodes of some modes only. It finds
-# them without reading the whole file, so the file must list its nodes mode by
-# mode. It checks the arrays that it reads on the way. The file names one
-# class, so the only row of an edge class is 0. The case of an edge class beyond
-# the list is here, because a mapped read of the whole file does not check the
-# values of an array. `network_file.write` refuses these values, so each case
-# writes a valid file and then replaces the bytes of one array.
-def _replace_array(data, array_name, values):
-    """The bytes of the file with `values` in place of the array `array_name`.
-    `values` has the dtype and the length of the array."""
-    array_offset = _read_header(data)["arrays"][array_name]["offset"]
-    position = _find_start_of_arrays(data) + array_offset
-    end = position + len(values) * values.itemsize
-    return data[:position] + values.tobytes() + data[end:]
-
-
-@pytest.mark.parametrize(
-    "valid_arrays, array_name, invalid_values, message",
-    [
-        pytest.param(
-            {},
-            "node_first_edge_ids",
-            array("i", [0, 2, 1, 2]),
-            "invalid node_first_edge_ids",
-            id="node_first_edge_ids that decrease",
-        ),
-        pytest.param(
-            {},
-            "edge_destination_node_ids",
-            array("i", [-1, 0]),
-            "edge to a missing node",
-            id="an edge to a node that does not exist",
-        ),
-        pytest.param(
-            {},
-            "edge_destination_node_ids",
-            array("i", [1, 3]),
-            "edge to a missing node",
-            id="an edge to a node after the last node",
-        ),
-        pytest.param(
-            {
-                "edge_first_shape_point_ids": array("i", [0, 0, 0]),
-                "shape_points": array("d"),
-            },
-            "edge_first_shape_point_ids",
-            array("i", [0, 1, 0]),
-            "invalid edge_first_shape_point_ids",
-            id="edge_first_shape_point_ids that decrease",
-        ),
-        pytest.param(
-            {
-                # The edge 1 now goes to the port: a load of the road
-                # reads `edge_first_shape_point_ids` for the first edge only.
-                "edge_destination_node_ids": array("i", [1, 2]),
-                "edge_first_shape_point_ids": array("i", [0, 1, 1]),
-                "shape_points": array("d", [0.0, 0.0]),
-            },
-            "edge_first_shape_point_ids",
-            array("i", [0, 2, 1]),
-            "invalid edge_first_shape_point_ids",
-            id="a shape that ends after the last shape point",
-        ),
-        pytest.param(
-            {},
-            "edge_class_ids",
-            array("B", [0, 1]),
-            "invalid edge classes",
-            id="an edge class beyond the list of classes",
-        ),
-    ],
-)
-def test_loading_some_modes_refuses_arrays_that_do_not_fit_together(
-    tmp_path, valid_arrays, array_name, invalid_values, message
-):
-    path = tmp_path / "arrays.scgraph"
-    arrays = {
-        **_two_road_nodes_and_a_port(),
-        "edge_class_ids": array("B", [0, 0]),
-        **valid_arrays,
-    }
-    metadata = ROAD_AND_PORT_HEADER | {"classes": [MOTORWAY]}
-    network_file.write(path, arrays, metadata)
-    path.write_bytes(
-        _replace_array(path.read_bytes(), array_name, invalid_values)
-    )
-
-    with pytest.raises(ValueError, match=message):
-        GeoGraph.load_from_scgraph(str(path), node_modes=["road"])
-
-
-def test_loading_a_node_mode_that_the_file_does_not_have_is_refused(tmp_path):
-    path = str(tmp_path / "arrays.scgraph")
-    network_file.write(path, _two_road_nodes_and_a_port(), ROAD_AND_PORT_HEADER)
-
-    with pytest.raises(ValueError, match=r"unknown node modes \['rail'\]"):
-        GeoGraph.load_from_scgraph(path, node_modes=["rail"])
-
-
 EDGE_CLASSES = [
     {"name": "connector", "edge_mode": "sea"},
     {"name": "motorway", "edge_mode": "road"},
@@ -1182,6 +1083,16 @@ def _write_road_port_and_sea(
     network_file.write(path, arrays, metadata)
 
 
+def test_selecting_a_node_mode_that_the_geograph_does_not_have_is_refused(
+    tmp_path,
+):
+    path = str(tmp_path / "modes.scgraph")
+    _write_road_port_and_sea(path, "d")
+
+    with pytest.raises(ValueError, match=r"unknown node modes \['rail'\]"):
+        GeoGraph.load_from_scgraph(path).select(node_modes=["rail"])
+
+
 # `network_file.read` gives the class of each edge, with the rows of the
 # classes.
 def test_a_file_written_with_edge_classes_is_read_back_with_them(tmp_path):
@@ -1194,19 +1105,90 @@ def test_a_file_written_with_edge_classes_is_read_back_with_them(tmp_path):
     assert metadata["classes"] == EDGE_CLASSES
 
 
-def test_reading_some_modes_keeps_the_class_and_the_weights_of_each_kept_edge(
+def _list_edges_by_external_ids(geograph):
+    # (origin, destination, class, km, toll) of each edge, with the external ids
+    # of the nodes
+    ids = geograph.external_node_ids
+    return [
+        (
+            ids[edge["origin_id"]],
+            ids[edge["destination_id"]],
+            edge["edge_class"],
+            edge["length"],
+            edge["metric_weights"]["toll"],
+        )
+        for edge in geograph.get_edges()
+    ]
+
+
+# The networks of the selections below have fewer than 10 nodes, the smallest
+# component that a selection keeps by default. So each selection gives its
+# `min_node_count_of_component`.
+def test_a_part_of_some_node_modes_keeps_the_class_and_the_weights_of_each_edge(
     tmp_path,
 ):
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, "d")
 
-    arrays, _ = network_file.read(path, node_modes=["road", "sea"])
+    part = GeoGraph.load_from_scgraph(path).select(
+        node_modes=["road", "sea"], min_node_count_of_component=0
+    )
 
-    # The kept edges are 10 -> 11, 11 -> 10, 30 -> 31 and 31 -> 30. They are
-    # 1, 1.5, 4 and 6 km long.
-    assert list(arrays["edge_class_ids"]) == [1, 2, 3, 4]
-    assert list(arrays["metric_length"]) == [1.0, 1.5, 4.0, 6.0]
-    assert list(arrays["metric_toll"]) == [10.0, 15.0, 40.0, 60.0]
+    # The edges between two road nodes or two sea nodes, without the port
+    assert _list_edges_by_external_ids(part) == [
+        (10, 11, "motorway", 1.0, 10.0),
+        (11, 10, "primary", 1.5, 15.0),
+        (30, 31, "lane", 4.0, 40.0),
+        (31, 30, "strait", 6.0, 60.0),
+    ]
+
+
+def test_a_part_of_some_classes_keeps_their_edges_with_their_weights(tmp_path):
+    path = str(tmp_path / "modes.scgraph")
+    _write_road_port_and_sea(path, "d")
+
+    # The two road nodes are the only component of 2 nodes that the motorway
+    # and the primary road leave
+    part = GeoGraph.load_from_scgraph(path).select(
+        classes=["motorway", "primary"], min_node_count_of_component=2
+    )
+
+    assert _list_edges_by_external_ids(part) == [
+        (10, 11, "motorway", 1.0, 10.0),
+        (11, 10, "primary", 1.5, 15.0),
+    ]
+
+
+# A two-way road of 10 nodes and a two-way road of 9 nodes, which no edge joins.
+# Two neighbours on a road are 1 km apart.
+def test_a_part_keeps_a_component_of_10_nodes_and_drops_one_of_9_by_default():
+    nodes = [[0, 0.01 * i] for i in range(10)] + [
+        [1, 0.01 * i] for i in range(9)
+    ]
+    graph = [{} for _ in nodes]
+    for first, count in ((0, 10), (10, 9)):
+        for u in range(first, first + count - 1):
+            graph[u][u + 1] = graph[u + 1][u] = 1.0
+    network = GeoGraph(graph=graph, nodes=nodes)
+
+    part = network.select()
+
+    assert sorted(part.nodes) == sorted(nodes[:10])
+
+
+def test_a_selection_does_not_change_the_geograph_that_it_is_called_on(
+    tmp_path,
+):
+    path = str(tmp_path / "modes.scgraph")
+    _write_road_port_and_sea(path, "d")
+    network = GeoGraph.load_from_scgraph(path)
+
+    network.select(node_modes=["road"], min_node_count_of_component=0)
+
+    assert (network.node_modes, len(network.nodes)) == (
+        ["road", "port", "sea"],
+        5,
+    )
 
 
 def test_a_geograph_loaded_from_a_file_is_saved_with_the_arrays_of_the_file(
@@ -1231,13 +1213,15 @@ def test_a_geograph_loaded_from_a_file_is_saved_with_the_arrays_of_the_file(
     assert saved_metadata["metrics"] == [LENGTH_IN_KM, TOLL]
 
 
-def test_loading_one_node_mode_gives_its_nodes_and_the_edges_between_them(
+def test_a_part_of_one_node_mode_has_its_nodes_and_the_edges_between_them(
     tmp_path,
 ):
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, "d")
 
-    roads = GeoGraph.load_from_scgraph(path, node_modes=["road"])
+    roads = GeoGraph.load_from_scgraph(path).select(
+        node_modes=["road"], min_node_count_of_component=0
+    )
 
     assert list(roads.external_node_ids) == [10, 11]
     assert roads.nodes == [[10, -10], [11, -11]]
@@ -1301,7 +1285,7 @@ def test_a_file_with_elevations_credits_the_tiles(tmp_path):
     assert "elevation" in [source["name"] for source in sources]
 
 
-def test_loading_one_node_mode_keeps_the_elevations_of_its_edges(
+def test_a_part_of_one_node_mode_keeps_the_elevations_of_its_edges(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
@@ -1309,7 +1293,9 @@ def test_loading_one_node_mode_keeps_the_elevations_of_its_edges(
     _write_road_port_and_sea(path, "d", more_arrays=ELEVATIONS_DM)
     every_edge = _elevations_by_external_ids(GeoGraph.load_from_scgraph(path))
 
-    roads = GeoGraph.load_from_scgraph(path, node_modes=["road"])
+    roads = GeoGraph.load_from_scgraph(path).select(
+        node_modes=["road"], min_node_count_of_component=0
+    )
 
     assert _elevations_by_external_ids(roads) == {
         edge: every_edge[edge] for edge in [(10, 11), (11, 10)]
@@ -1332,18 +1318,22 @@ def test_an_edit_drops_the_elevations_of_the_file(tmp_path, monkeypatch):
         geograph.create_elevation_metrics(cache_dir=tmp_path)
 
 
-def test_loading_two_modes_gives_their_nodes_in_the_order_of_the_file(
+def test_a_part_of_two_node_modes_has_their_nodes_in_the_order_of_the_file(
     tmp_path,
 ):
     # The sea is asked for first, and the file lists the road first
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, "d")
 
-    geograph = GeoGraph.load_from_scgraph(path, node_modes=("sea", "road"))
+    geograph = GeoGraph.load_from_scgraph(path).select(
+        node_modes=["sea", "road"], min_node_count_of_component=0
+    )
 
     assert list(geograph.external_node_ids) == [10, 11, 30, 31]
     assert geograph.nodes == [[10, -10], [11, -11], [30, -30], [31, -31]]
-    assert list(geograph.node_mode_ids) == [0, 0, 2, 2]
+    # The node modes of the part, in the order of the file
+    assert geograph.node_modes == ["road", "sea"]
+    assert list(geograph.node_mode_ids) == [0, 0, 1, 1]
     # Without the port, the sea nodes move from the positions 3 and 4 to the
     # positions 2 and 3. The edges 11 -> 20 and 31 -> 20 are left out.
     assert geograph.graph_object.graph == [
@@ -1367,13 +1357,15 @@ def test_loading_two_modes_gives_their_nodes_in_the_order_of_the_file(
 @pytest.mark.parametrize(
     "coordinate_typecode, coordinate_dtype", [("i", "int32"), ("d", "float64")]
 )
-def test_loading_some_modes_keeps_the_dtype_of_the_coordinates(
+def test_a_part_keeps_the_dtype_of_the_coordinates(
     tmp_path, coordinate_typecode, coordinate_dtype
 ):
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, coordinate_typecode)
 
-    roads = GeoGraph.load_from_scgraph(path, node_modes=["road"])
+    roads = GeoGraph.load_from_scgraph(path).select(
+        node_modes=["road"], min_node_count_of_component=0
+    )
 
     assert roads.coordinate_dtype == coordinate_dtype
 
@@ -1389,14 +1381,16 @@ def test_a_stored_coordinate_is_decoded_to_its_degrees_and_encoded_back():
     ]
 
 
-def test_loading_some_node_modes_of_a_file_without_external_node_ids_gives_the_node_ids_of_the_file(
+def test_a_part_of_a_geograph_without_external_node_ids_gives_the_node_ids_of_the_geograph(
     tmp_path,
 ):
     # The id of a node is then its position in the whole file
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, "d", with_external_node_ids=False)
 
-    geograph = GeoGraph.load_from_scgraph(path, node_modes=("sea", "road"))
+    geograph = GeoGraph.load_from_scgraph(path).select(
+        node_modes=["sea", "road"], min_node_count_of_component=0
+    )
 
     assert list(geograph.external_node_ids) == [0, 1, 3, 4]
 

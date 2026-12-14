@@ -4,80 +4,19 @@ WHAT IT ANSWERS
 
 The network `world_multimodal` holds the roads, the railways, the sea lanes and the
 flights of the world. `derive_network_file` takes a network file, the "parent file". It
-writes a smaller network as a new network file, the "derived file". The node mode of a
-node is the kind of place where the node is, such as `road` or `port`. The derived file
-holds some node modes of the parent file, and the nodes of some node modes inside a
-"bbox". A bbox is a rectangle of latitudes and longitudes: `(south, west, north, east)`,
-in degrees. `bbox_node_modes` names the node modes that the bbox cuts. A
-network release publishes `world_multimodal` and the networks derived from it.
-`DERIVED_NETWORKS` names each derived network, with its node modes or its bbox.
-`derive_network_release_files` writes all the derived files of a network release.
+writes a part of its network as a new network file, the "derived file", with
+`scgraph.network_assembly.network_selection.select_part`. The docstring of that module
+gives the steps of a selection, and what the header of a part records. A network
+release publishes `world_multimodal` and the networks derived from it.
+`DERIVED_NETWORKS` names each derived network, with its node modes or its bbox: a
+rectangle `(south, west, north, east)`, in degrees. `derive_network_release_files`
+writes all the derived files of a network release.
 
 Each route of the derived file is a route of the parent file, with the same length.
 
-WHAT IT READS
-
-A pipeline with several node modes built the parent file, for example
-`osm_world_multimodal`. The file holds the node mode of each node and the shape of each
-edge. Its coordinates are int32 values, in units of 1e-7 degree. `derive_network_file`
-maps the parent file, and copies into memory only the nodes and the edges that it keeps.
-
-HOW A RUN GOES
-
-1. Select the nodes. A node is selected when its node mode is one of `node_modes`. A
-   node of a node mode of `bbox_node_modes` must also be inside `bbox`. The bbox does
-   not cut the other node modes: their nodes all stay. A `node_modes` of None keeps
-   every node mode. A `bbox_node_modes` of None lets the bbox cut every node mode. A
-   `bbox` of None cuts nothing.
-2. Cut the graph. An edge stays when its two ends are selected.
-3. Keep each strongly connected component of at least `min_component_nodes` nodes.
-   An edge between two components is dropped. With `min_component_nodes=0`, every
-   node and every edge stays. The chains are not contracted again: a
-   junction that lost a road in step 2 stays as a node.
-4. Write the derived file. Its nodes keep the order of the parent file: by node mode,
-   then along a Hilbert curve. Its node modes table holds the kept node modes only,
-   each with the count of its nodes. If the parent file has `edge_class_ids`, each kept edge keeps its class, and the derived
-   file holds the whole list of classes. The derived file holds the lengths of the
-   edges, and no other metric of the parent file.
-
-Example: a two-way road joins the nodes 1, 2 and 3 along the equator, with 3 km
-between two nodes. A second two-way road goes from node 2 to node 4, which is two
-degrees north. Node 10 is a port, 1 km from node 3 and 11 km from the sea node 20. A
-sea lane of 5550 km joins node 20 to the sea node 21, at 50 degrees east. The call
-gives the bbox (-1, -1, 1, 1), `bbox_node_modes=["road"]` and `min_component_nodes=1`.
-
-- Step 1 selects the nodes 1, 2 and 3: they are road nodes inside the bbox. It selects
-  the nodes 10, 20 and 21: `bbox_node_modes` does not name their node modes, and node
-  21 is outside the bbox. Node 4 is a road node outside the bbox, so it is not selected.
-- Step 2 drops the two edges between the nodes 2 and 4.
-- Step 3 keeps the six nodes. Every edge has an edge back, so they are one component.
-  Node 2 stays between the nodes 1 and 3.
-
-The derived file has 6 nodes and 10 edges. Its route from node 1 to node 21 is
-3 + 3 + 1 + 11 + 5550 = 5568 km long, as in the parent file.
-
-WHY THE RESULT IS RIGHT
-
-The steps only remove nodes and edges. Each edge of the derived file is an edge of the
-parent file, with its length. So each route of the derived file is a route of the
-parent file, with the same length. The parent file can hold a shorter route between
-the same two nodes. Such a route uses a node or an edge that the derived file does not
-hold: for example an edge between two kept components, which step 3 drops.
-
-WHAT THE HEADER OF A DERIVED FILE RECORDS
-
-- `pipeline`: the pipeline of the parent file. The header has no `description`: the
-  description of the parent file names networks that the derived file may not hold;
-- `sources`: the sources of the parent file that serve the derived file. A node mode
-  uses the source of its node ids, which the node modes table names. It also uses the
-  source of its edges, which the key `edge_source` of its row gives. For example,
-  the node mode `airport` uses the source `flights`, because a flight joins two
-  airports. A source is removed when only removed node modes use it. A source that no
-  node mode uses is kept, because the header does not record what uses it. For
-  example, the land mask of the connectors uses Natural Earth;
-- `software`: the software that derived the file;
-- `derivation`: the `parent_content_sha256`, and the `node_modes`, the `bbox`, the
-  `bbox_node_modes` and the `min_component_nodes` of the call.
+`derive_network_file` maps the parent file, and copies into memory only the nodes and
+the edges that it keeps. The `selection` of the header of the derived file also
+records the `parent_content_sha256`.
 
 HOW A DERIVED FILE IS VALIDATED
 
@@ -106,24 +45,19 @@ import argparse
 import importlib
 import logging
 import os
-from array import array
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
-from scgraph import pipelines
-from scgraph.network_assembly import assembly
-from scgraph.network_model import network_file
-from scgraph.geometry.coordinates import encode_coordinate
-from scgraph.network_distribution.cache_directory import get_released_file_name
-from scgraph.network_model.node_modes import (
-    build_node_mode_ids,
-    list_node_mode_names,
+from scgraph.network_assembly import network_selection
+from scgraph.network_assembly.network_selection import (
+    MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART,
 )
+from scgraph.network_model import network_file
+from scgraph.network_distribution.cache_directory import get_released_file_name
 from scgraph.pipelines.steps.step4_validation_cases import (
     RULES,
     load_validation_cases,
     validate_network,
 )
-from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
 
@@ -138,12 +72,12 @@ _LAND_NODE_MODES = ["road", "rail", "rail_terminal"]
 # The networks that a network release derives from the file of `world_multimodal`.
 # An entry gives the arguments of `derive_network_file` for one network. `node_modes`
 # names the node modes to keep. `bbox` is the rectangle that cuts the nodes of
-# `bbox_node_modes`, as (south, west, north, east) in degrees.
+# `node_modes_cut_by_bbox`, as (south, west, north, east) in degrees.
 DERIVED_NETWORKS: dict[str, dict] = {
     "world_sea": {"node_modes": ["sea", "port"]},
     "world_rail": {"node_modes": ["rail", "rail_terminal"]},
     **{
-        name: {"bbox": bbox, "bbox_node_modes": _LAND_NODE_MODES}
+        name: {"bbox": bbox, "node_modes_cut_by_bbox": _LAND_NODE_MODES}
         for name, bbox in {
             "europe": (34, -25, 72, 45),
             "north_america": (7, -170, 84, -50),
@@ -190,206 +124,96 @@ def describe_derived_network(name: str) -> str:
 def derive_network_file(
     parent_file: str | os.PathLike,
     derived_file: str | os.PathLike,
-    node_modes: list[str] | None = None,
-    bbox: Sequence[float] | None = None,
     *,
-    bbox_node_modes: list[str] | None = None,
-    save_intermediate_nodes: bool = True,
-    min_component_nodes: int = 10,
+    node_modes: list[str] | None = None,
+    classes: Iterable[str] | None = None,
+    bbox: Sequence[float] | None = None,
+    node_modes_cut_by_bbox: list[str] | None = None,
+    min_node_count_of_component: int | None = (
+        MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART
+    ),
+    save_shapes: bool = True,
 ) -> str:
-    """Write a smaller network file from a network file: some of its node modes, and
-    the nodes of some node modes inside a bbox. The module docstring gives the steps.
+    """Write a part of the network of a network file as a new network file, without a
+    `GeoGraph`. The arguments of the part are those of `GeoGraph.select`, with the same
+    meaning, and `select_part` of `scgraph.network_assembly.network_selection` gives
+    the steps.
 
     Args:
-        parent_file: The network file to derive from. It holds several node modes, the
-            shapes of its edges, and int32 coordinates.
+        parent_file: The network file to derive from.
         derived_file: The path of the network file to write.
-        node_modes: The names of the node modes to keep. None keeps every node
-            mode.
-        bbox: `(south, west, north, east)`, in degrees. A node of a node mode of
-            `bbox_node_modes` outside the bbox is removed. None removes no node.
-        bbox_node_modes: The names of the node modes that the bbox cuts. A node mode
-            that the list does not name keeps all its nodes. None lets the bbox cut
-            every node mode. Example: `["road", "rail"]` keeps every sea node of a
-            network that has sea lanes, wherever it is.
-        save_intermediate_nodes: False writes the same network without the
-            intermediate nodes of its edges.
-        min_component_nodes: The smallest number of nodes of a kept strongly
-            connected component. The default removes a node that the cut left
-            alone, and keeps the roads of a small island. 0 keeps every node and
-            every edge.
+        node_modes: The names of the node modes to keep. None keeps every node mode.
+        classes: The names of the classes of the edges to keep. None keeps every
+            edge.
+        bbox: `(south, west, north, east)`, in degrees. A node of a node mode that
+            the bbox cuts is kept when it is inside the bbox. None cuts no node.
+        node_modes_cut_by_bbox: The names of the node modes that the bbox cuts. None
+            lets the bbox cut every node mode. Example: `["road", "rail"]` keeps every
+            sea node of a network that has sea lanes, wherever it is.
+        min_node_count_of_component: The smallest number of nodes of a kept strongly
+            connected component. The default removes the small fragments that a bbox
+            cuts at its border, and keeps the roads of a small island. None keeps the
+            largest component only. 0 keeps every node and every edge.
+        save_shapes: Whether the derived file holds the shapes of the edges.
 
     Returns:
         The `content_sha256` of the derived file.
 
     Raises:
-        ValueError: The south of the bbox is above its north, or its west is beyond
-            its east. Or the parent file has one node mode only, no edge shapes, or
-            float64 coordinates. Or `node_modes` or `bbox_node_modes` names a node mode
-            that the parent file does not have. Or the derived file would hold no node.
+        TypeError: `node_modes`, `classes` or `node_modes_cut_by_bbox` is a string.
+        ValueError: The bbox has its south above its north, or its west beyond its
+            east. Or a name of the arguments is not in the parent file, or the
+            derived file would hold no node.
     """
-    # The bbox takes the unit of the node points: 1e-7 degree
-    south, west, north, east = (
-        encode_coordinate(degrees) for degrees in bbox or _WHOLE_GLOBE
-    )
-    if south > north or west > east:
-        raise ValueError(
-            f"bbox {bbox} has its south above its north, or its west beyond "
-            "its east: a bbox is (south, west, north, east)"
-        )
     parent_arrays, parent_metadata = network_file.read(parent_file, mapped=True)
-    if (
-        len(parent_metadata.get("node_modes", ())) < 2
-        or "shape_points" not in parent_arrays
-        or network_file.get_coordinate_dtype(parent_arrays) != "int32"
-    ):
-        raise ValueError(
-            f"{parent_file} has one node mode, no edge shapes or float64 coordinates: "
-            "a parent file needs several node modes, edge shapes and int32 coordinates"
+    try:
+        arrays, metadata = network_selection.select_part(
+            parent_arrays,
+            parent_metadata,
+            node_modes=node_modes,
+            classes=classes,
+            bbox=bbox,
+            node_modes_cut_by_bbox=node_modes_cut_by_bbox,
+            min_node_count_of_component=min_node_count_of_component,
         )
-    node_mode_names = list_node_mode_names(
-        parent_metadata["node_modes"],
-        node_modes or (),
-        f"{parent_file}: node_modes",
-    )
-    list_node_mode_names(  # only to refuse a name that the parent file lacks
-        parent_metadata["node_modes"],
-        bbox_node_modes or (),
-        f"{parent_file}: bbox_node_modes",
-    )
-    # The graphs of the pipelines hold the node mode id of each node
-    parent_arrays["node_mode_ids"] = build_node_mode_ids(
-        parent_metadata["node_modes"]
-    )
-    # The ids of the node modes of the parent file that the derived file keeps
-    kept_node_mode_ids = [
-        node_mode_id
-        for node_mode_id, name in enumerate(node_mode_names)
-        if node_modes is None or name in node_modes
+    except ValueError as error:
+        raise ValueError(f"{parent_file}: {error}") from error
+    metadata["selection"]["parent_content_sha256"] = parent_metadata[
+        "content_sha256"
     ]
-    with log_step(
-        logger,
-        "select the nodes",
-        assembly.count_nodes_and_edges(parent_arrays),
-    ) as counts:
-        # 1. Select the nodes
-        cut_node_mode_ids = {
-            node_mode_id
-            for node_mode_id in kept_node_mode_ids
-            if bbox_node_modes is None
-            or node_mode_names[node_mode_id] in bbox_node_modes
-        }
-        node_points = parent_arrays["node_points"]
-        latitudes, longitudes = node_points[0::2], node_points[1::2]
-        selected = array(
-            "i",
-            (
-                u
-                for u, node_mode_id in enumerate(parent_arrays["node_mode_ids"])
-                if node_mode_id in kept_node_mode_ids
-                and (
-                    node_mode_id not in cut_node_mode_ids
-                    or (
-                        (south <= latitudes[u] <= north)
-                        and (west <= longitudes[u] <= east)
-                    )
-                )
-            ),
-        )
-        # 2. Cut the graph. Node `selected[i]` becomes node `i`.
-        graph = assembly.renumber_nodes(parent_arrays, selected)
-        counts.update(assembly.count_nodes_and_edges(graph, "kept_"))
-    # 3. Keep the strongly connected components, as a build does. A junction
-    # with several nodes keeps them all (`scgraph/network_model/turn_restrictions.py`).
-    graph = assembly.keep_components(graph, min_component_nodes)
-    if len(graph["node_first_edge_ids"]) == 1:
-        raise ValueError(
-            f"{parent_file} has no component of {min_component_nodes} nodes "
-            "or more with these node modes inside the bbox"
-        )
-    # 4. Write the derived file. `selected` and `kept_nodes` are in rising order, so
-    # two kept nodes are in the order that they have in the parent file.
-    # A kept node mode takes its id in the new node modes table
-    node_mode_id_translation = bytes.maketrans(
-        bytes(kept_node_mode_ids), bytes(range(len(kept_node_mode_ids)))
-    )
-    node_mode_ids = graph.pop("node_mode_ids").tobytes()
-    if not save_intermediate_nodes:
-        del graph["edge_first_shape_point_ids"], graph["shape_points"]
-    kept_modes = [
-        {
-            key: value
-            for key, value in parent_metadata["node_modes"][
-                node_mode_id
-            ].items()
-            if key != "node_count"
-        }
-        for node_mode_id in kept_node_mode_ids
-    ]
-
-    def find_used_sources(node_mode_table):
-        return {mode.get("source") for mode in node_mode_table} | {
-            mode.get("edge_source") for mode in node_mode_table
-        }
-
-    removed_sources = find_used_sources(
-        parent_metadata["node_modes"]
-    ) - find_used_sources(kept_modes)
-    metadata = pipelines.build_metadata(
-        **parent_metadata["pipeline"],
-        sources=[
-            source
-            for source in parent_metadata["sources"]
-            if source["name"] not in removed_sources
-        ],
-    )
-    metadata["derivation"] = {
-        "parent_content_sha256": parent_metadata["content_sha256"],
-        "node_modes": node_modes,
-        "bbox": bbox,
-        "bbox_node_modes": bbox_node_modes,
-        "min_component_nodes": min_component_nodes,
-    }
-    return network_file.write(
-        derived_file,
-        graph,
-        network_file.build_header_metadata(
-            metadata,
-            node_mode_table=kept_modes,
-            node_mode_ids=node_mode_ids.translate(node_mode_id_translation),
-            # The derived file holds the lengths, and no other metric
-            metric_table=parent_metadata["metrics"][:1],
-            class_table=parent_metadata.get("classes"),
-        ),
-    )
+    if not save_shapes:
+        for name in network_file.SHAPE_ARRAYS:
+            arrays.pop(name, None)
+    return network_file.write(derived_file, arrays, metadata)
 
 
 def validate_derived_network_file(
     derived_file: str | os.PathLike, parent_file: str | os.PathLike
 ) -> None:
     """Check that a derived file fails no validation case that its parent file
-    passes. The header of the derived file gives the pipeline, the node modes and the
-    bbox. The module docstring gives the rule that selects a case.
+    passes. The `selection` of the header of the derived file gives the node modes and
+    the bbox, and its `pipeline` the cases. The module docstring gives the rule that
+    selects a case.
 
     Args:
         derived_file: A network file that `derive_network_file` wrote.
         parent_file: The network file that `derived_file` was derived from.
 
     Raises:
-        ValueError: The header of `derived_file` has no `derivation`.
+        ValueError: The header of `derived_file` has no `selection`.
         ModuleNotFoundError: This version of scgraph does not have the pipeline
             that built the parent file.
         RuntimeError: The derived file fails a case that the parent file passes.
     """
     info = network_file.get_scgraph_info(derived_file)
-    if "derivation" not in info:
+    if "selection" not in info:
         raise ValueError(
-            f"{derived_file} has no derivation in its header: "
+            f"{derived_file} has no selection in its header: "
             "validate_derived_network_file needs a file that derive_network_file wrote"
         )
-    parent_pipeline, derivation = info["pipeline"], info["derivation"]
-    node_modes = derivation["node_modes"]
-    south, west, north, east = derivation["bbox"] or _WHOLE_GLOBE
+    parent_pipeline, selection = info["pipeline"], info["selection"]
+    node_modes = selection["node_modes"]
+    south, west, north, east = selection["bbox"] or _WHOLE_GLOBE
 
     def is_selected(case):
         # A kind without node modes searches its routes on every node mode
@@ -493,7 +317,7 @@ def derive_network_release_files(
             world_file,
             without_shapes,
             **DERIVED_NETWORKS[name],
-            save_intermediate_nodes=False,
+            save_shapes=False,
         )
         written += [with_shapes, without_shapes]
     if names is None:
@@ -501,9 +325,7 @@ def derive_network_release_files(
             output_dir,
             get_released_file_name("world_multimodal", has_shapes=False),
         )
-        derive_network_file(
-            world_file, world_without_shapes, save_intermediate_nodes=False
-        )
+        derive_network_file(world_file, world_without_shapes, save_shapes=False)
         written.append(world_without_shapes)
     return written
 

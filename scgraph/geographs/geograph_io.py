@@ -28,7 +28,7 @@ from scgraph.sources.osm.way_filter import (
 )
 from scgraph.geometry.coordinates import check_query_point
 from scgraph.network_distribution.cache_directory import check_save_path
-from scgraph.network_model.node_modes import build_node_mode_ids, get_default_node_mode_table
+from scgraph.network_model.node_modes import get_default_node_mode_table
 from scgraph.network_model.turn_restrictions import has_turn_restrictions
 from scgraph.network_model import array_views
 from scgraph.network_model.array_views import get_shape_from_line
@@ -123,7 +123,7 @@ class GeoGraphIO:
         - Save the current geograph object as a geojson file specifed by `filename`
         - This is useful for understanding the underlying geograph and for debugging purposes
         - The file holds the lines of the edges only: a geograph loaded from it follows no turn restriction
-        - To save a part of a network, load only some node modes with `node_modes` (`load_geograph`, `load_from_scgraph`), then save it
+        - To save a part of a network, select it with `select`, then save it
         - The file is written one edge at a time, so a large network does not need the whole file in memory
         - Returns None
 
@@ -898,7 +898,6 @@ class GeoGraphIO:
         reduce_iterations: int = -1,
         lazy: bool = False,
         *,
-        node_modes: list[str] | None = None,
         load_elevation_metrics: bool = False,
     ) -> "GeoGraph":
         """
@@ -934,11 +933,6 @@ class GeoGraphIO:
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
             - Default: False
-        - `node_modes`
-            - Type: list[str] | None
-            - What: The names of the node modes to load (see `node_modes`): only their nodes and the edges between them, in the order of the file; the file's metadata (sources, attribution, as `scgraph_info` gives it) stays the whole file's
-            - Note: The attributes `node_modes` and `node_mode_table` of the loaded geograph describe every node mode of the file, whatever this parameter keeps, because `node_mode_ids` are positions in them
-            - Default: None (every node mode)
         - `load_elevation_metrics`
             - Type: bool
             - What: Whether to create `elevation_gain` and `elevation_loss` from the elevations stored in the file right after loading. Raises a `TypeError` for a non-bool value and a `ValueError` if the file holds no elevations
@@ -946,7 +940,6 @@ class GeoGraphIO:
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
-        check_is_not_string(node_modes, "node_modes")
         check_load_elevation_metrics(load_elevation_metrics)
         check_loader_arguments(reduce_iterations, lazy)
         if lazy:
@@ -955,15 +948,13 @@ class GeoGraphIO:
                     filename=filename,
                     reduce_iterations=reduce_iterations,
                     lazy=False,
-                    node_modes=node_modes,
                     load_elevation_metrics=load_elevation_metrics,
                 )
             )
         filename = os.fspath(filename)
         if not filename.endswith(".scgraph"):
             raise ValueError("Filename must end with .scgraph")
-        # The C++ graph reads the edges in place and checks them. The edges are in the
-        # mapped file, or in the new arrays of a selection of node modes.
+        # The C++ graph reads the edges in place, in the mapped file, and checks them.
         # Not a choice of kernel: the test chooses a layout of the data.
         mapped = Graph.__module__ == "scgraph.cpp"
         with log_step(
@@ -971,13 +962,9 @@ class GeoGraphIO:
             "read the network file",
             {"file": filename, "mapped": mapped},
         ) as values:
-            arrays, metadata = network_file.read(filename, mapped, node_modes)
+            arrays, metadata = network_file.read(filename, mapped)
             values["nodes"] = len(arrays["node_points"]) // 2
             values["edges"] = len(arrays["edge_destination_node_ids"])
-        if node_modes is not None and "node_modes" in metadata:
-            arrays["node_mode_ids"] = build_node_mode_ids(
-                metadata["node_modes"], node_modes
-            )
         try:
             geograph = GeoGraph._from_network_arrays(arrays, metadata)
         except ValueError as error:

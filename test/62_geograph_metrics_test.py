@@ -199,9 +199,11 @@ def network_read_with_minutes(network_path, tmp_path):
 
 @pytest.fixture
 def sea_network(network_path):
-    """The sea lanes and the port of the network, read alone. The file has the
+    """The sea lanes and the port of the network, selected alone. The file has the
     node mode `road`, and this geograph has no road node."""
-    return GeoGraph.load_from_scgraph(network_path, node_modes=["sea", "port"])
+    return GeoGraph.load_from_scgraph(network_path).select(
+        node_modes=["sea", "port"], min_node_count_of_component=0
+    )
 
 
 @pytest.fixture
@@ -1867,10 +1869,10 @@ def test_a_query_point_snaps_to_its_closest_node_when_the_geograph_has_no_road_n
     ]
 
 
-# Each case gives the node modes of a query. No node of the geograph has the
-# node mode `road`. Its file has no node mode `canal`.
+# Each case gives the node modes of a query. The file of the geograph has the
+# node mode `road`, and the geograph does not. The file has no node mode `canal`.
 REFUSED_NODE_MODES = {
-    "a node mode that no node has": ["road"],
+    "a node mode of the file that the geograph does not have": ["road"],
     "a node mode that the file does not have": ["sea", "canal"],
     "no mode": [],
 }

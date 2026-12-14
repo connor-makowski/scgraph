@@ -900,7 +900,10 @@ def keep_junctions_whole(
 
 
 def keep_components(
-    graph: dict[str, array | memoryview], min_component_nodes: int | None
+    graph: dict[str, array | memoryview],
+    min_component_nodes: int | None,
+    *,
+    keeps_edge_order: bool = False,
 ) -> dict[str, array]:
     """Keep the strongly connected components of a graph (stage 2 of the module
     docstring). The function logs its counts at DEBUG.
@@ -911,6 +914,8 @@ def keep_components(
         min_component_nodes: The smallest number of nodes of a kept component. None
             keeps only the largest component. 0 keeps every node and every edge:
             the function returns `graph`.
+        keeps_edge_order: Whether the edges of each node keep their order, as in
+            `order_nodes`. False sorts them by their new destination id.
 
     Returns:
         The graph of the kept nodes, with the edges between two nodes of one
@@ -934,7 +939,9 @@ def keep_components(
                 min_component_nodes,
             ),
         )
-        given, graph = graph, renumber_nodes(graph, kept_nodes, labels)
+        given, graph = graph, renumber_nodes(
+            graph, kept_nodes, labels, keeps_edge_order
+        )
         given.clear()  # freed now, not when the caller lets it go: one copy at a time
         counts.update(count_nodes_and_edges(graph, "kept_"))
     return graph
@@ -1039,12 +1046,16 @@ def _select_nodes(graph, nodes):
     return selected
 
 
-def renumber_nodes(graph, order, labels=None, keeps_edge_order=False):
+def renumber_nodes(
+    graph, order, labels=None, keeps_edge_order=False, is_edge_kept=None
+):
     """Return `graph` with the nodes of `order` only. Node `order[i]` becomes node `i`, and
     the edges of each node are sorted by destination id, or keep their order with
     `keeps_edge_order`. With `labels`, an edge is kept only when
-    its two ends have the same label. A kept edge keeps its shape, its weight in each
-    metric, and its class and its flag of a bridge or a tunnel if `graph` has them.
+    its two ends have the same label. With `is_edge_kept`, one value for each edge,
+    an edge is kept only when its value is true. A kept edge keeps its weight in each
+    metric, and its shape, its class and its flag of a bridge or a tunnel if `graph`
+    has them.
     The points keep their type: int32 units of 1e-7 degree or float64 degrees. The new graph has no edge
     with a reversed shape: such an edge of `graph` gets the shape of its reverse
     edge, read backwards.
@@ -1060,16 +1071,22 @@ def renumber_nodes(graph, order, labels=None, keeps_edge_order=False):
             "metric_length",
         )
     )
-    starts, line = graph["edge_first_shape_point_ids"], graph["shape_points"]
+    has_shapes = "edge_first_shape_point_ids" in graph
+    if has_shapes:
+        starts, line = (
+            graph["edge_first_shape_point_ids"],
+            graph["shape_points"],
+        )
     has_reversed_shape = graph.get("edge_has_reversed_shape")
     out = {
         "node_first_edge_ids": array("i", [0]),
         "edge_destination_node_ids": array("i"),
         "metric_length": array("d"),
     }
-    out["edge_first_shape_point_ids"], out["shape_points"] = array(
-        "i", [0]
-    ), array(memoryview(line).format)
+    if has_shapes:
+        out["edge_first_shape_point_ids"], out["shape_points"] = array(
+            "i", [0]
+        ), array(memoryview(line).format)
     # The weights of each metric other than `length` are float64, as `metric_length`
     values_by_edge = {
         key: graph[key]
@@ -1086,31 +1103,36 @@ def renumber_nodes(graph, order, labels=None, keeps_edge_order=False):
             for a in range(node_first_edge_ids[u], node_first_edge_ids[u + 1])
         ]
         for v, a in edges if keeps_edge_order else sorted(edges):
-            if v >= 0 and (
-                labels is None
-                or labels[u] == labels[edge_destination_node_ids[a]]
+            if (
+                v >= 0
+                and (
+                    labels is None
+                    or labels[u] == labels[edge_destination_node_ids[a]]
+                )
+                and (is_edge_kept is None or is_edge_kept[a])
             ):
                 out["edge_destination_node_ids"].append(v)
                 out["metric_length"].append(weights[a])
-                if has_reversed_shape is not None and has_reversed_shape[a]:
-                    first, last = find_shape_of_reverse_edge(
-                        node_first_edge_ids,
-                        edge_destination_node_ids,
-                        starts,
-                        u,
-                        a,
-                    )
-                    for point_id in range(last - 1, first - 1, -1):
-                        out["shape_points"].extend(
-                            line[2 * point_id : 2 * point_id + 2]
+                if has_shapes:
+                    if has_reversed_shape is not None and has_reversed_shape[a]:
+                        first, last = find_shape_of_reverse_edge(
+                            node_first_edge_ids,
+                            edge_destination_node_ids,
+                            starts,
+                            u,
+                            a,
                         )
-                else:
-                    out["shape_points"].extend(
-                        line[2 * starts[a] : 2 * starts[a + 1]]
+                        for point_id in range(last - 1, first - 1, -1):
+                            out["shape_points"].extend(
+                                line[2 * point_id : 2 * point_id + 2]
+                            )
+                    else:
+                        out["shape_points"].extend(
+                            line[2 * starts[a] : 2 * starts[a + 1]]
+                        )
+                    out["edge_first_shape_point_ids"].append(
+                        len(out["shape_points"]) // 2
                     )
-                out["edge_first_shape_point_ids"].append(
-                    len(out["shape_points"]) // 2
-                )
                 for key, values in values_by_edge.items():
                     out[key].append(values[a])
         out["node_first_edge_ids"].append(len(out["edge_destination_node_ids"]))

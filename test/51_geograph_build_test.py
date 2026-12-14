@@ -1626,20 +1626,6 @@ def test_nodes_are_stored_by_node_mode_and_each_node_mode_names_its_source(
     ]
 
 
-def test_build_geograph_loads_only_the_modes_asked(coast_cache):
-    roads = GeoGraph.build_geograph(
-        "osm_region_multimodal",
-        region="roads",
-        cache_dir=coast_cache,
-        local_files_only=True,
-        node_modes=["road"],
-        lazy=True,  # the modes also reach a network that is loaded at its first use
-    )
-
-    # The 3 road nodes of the coast, and no hub
-    assert _get_node_mode_names(roads) == ["road", "road", "road"]
-
-
 def test_a_road_fragment_apart_from_the_main_road_is_left_out(coast_network):
     # The fragment at (0.005, 0.024) is not among them.
     assert _points_of(coast_network, "road") == [[-0.01, 0], [0, 0], [0.01, 0]]

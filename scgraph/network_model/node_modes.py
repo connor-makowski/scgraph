@@ -72,29 +72,22 @@ def list_node_mode_names(
     return node_mode_names
 
 
-def build_node_mode_ids(
-    node_mode_table: list[dict], kept_node_mode_names: list[str] | None = None
-) -> array:
+def build_node_mode_ids(node_mode_table: list[dict]) -> array:
     """Return the node mode id of each node of a file, from the rows of its header.
 
     Args:
         node_mode_table: The rows of `metadata["node_modes"]` that `network_file.read`
             returns, each with its `node_count`.
-        kept_node_mode_names: The names of the node modes that a read kept, as
-            `network_file.read` takes them. The default, None, gives the ids of
-            every node.
 
     Returns:
         An array of uint8: for each node, in the order of the file, the position of its
         row in `node_mode_table`. Example: the rows `road` (2 nodes), `port` (1 node) and
-        `sea` (2 nodes) give [0, 0, 1, 2, 2], and [0, 0, 2, 2] for the road and the sea.
+        `sea` (2 nodes) give [0, 0, 1, 2, 2].
     """
     return array(
         "B",
         b"".join(
             bytes([node_mode_id]) * row["node_count"]
             for node_mode_id, row in enumerate(node_mode_table)
-            if kept_node_mode_names is None
-            or row["name"] in kept_node_mode_names
         ),
     )

@@ -7,8 +7,8 @@ rail terminals: `osm_region_multimodal` for the OpenStreetMap planet.
   options: `max_km_between_nodes` is 10, and `min_node_count_of_component` is 1,000.
 - A shortest route in km takes any edge mode. Between two distant places it takes a
   flight, because a flight is a straight line. To compare the edge modes, derive a
-  cost per edge mode from the km, or load the nodes of some node modes only
-  (`load_from_scgraph(node_modes=...)`).
+  cost per edge mode from the km, or select the nodes of some node modes only
+  (`GeoGraph.select(node_modes=...)`).
 - The flights inside mainland China, and between China and the rest of Asia, are
   missing: no open source counts them.
 - The network keeps each strongly connected component of at least 1,000 nodes, so an

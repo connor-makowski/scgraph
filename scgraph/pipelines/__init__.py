@@ -103,8 +103,8 @@ A row may also have `edge_source`: the source of the edges of the node mode, whe
 not the source of its node ids. Example: the nodes of the node mode `airport` come from
 the source `airports`, and its edges, the flights, from the source `flights`. Its row is
 `{"name": "airport", "source": "airports", "edge_source": "flights"}`.
-`derive_network_file` reads `edge_source` in the header of the parent file: a derived
-file with no airport does not cite the source `flights`.
+A selection of a part reads `edge_source` (`scgraph.network_assembly.network_selection`):
+a part with no airport does not cite the source `flights`.
 
 THE CLASSES
 
@@ -208,8 +208,7 @@ cache.
 `scgraph.pipelines.derived_networks` derives a network file from another network file, with no
 download. The derived file holds the nodes of some node modes of its parent file, and
 its land networks inside a bbox. Its header has no `description`. It also records
-`derivation`: the `parent_content_sha256`, and the `node_modes`, the `bbox` and the
-`min_component_nodes` of the derivation.
+`selection`: the `parent_content_sha256`, and the arguments of the selection.
 
 Two builds give the same file, byte for byte, when they have the same pipeline, the
 same options, the same sources, the same version of scgraph, the same backend, and

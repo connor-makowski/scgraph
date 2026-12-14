@@ -50,7 +50,7 @@ berlin = {"latitude": 52.52, "longitude": 13.405}
 route = europe.get_shortest_path(origin_node=paris, destination_node=berlin)
 route["length"]  # the km of the shortest route
 
-roads = GeoGraph.load_geograph("europe", node_modes=["road"])
+roads = GeoGraph.load_geograph("europe").select(node_modes=["road"])
 roads.get_shortest_path(origin_node=paris, destination_node=berlin)["length"]  # the km by road
 ```
 
@@ -208,7 +208,7 @@ The docstring of `scgraph.pipelines` states what a pipeline holds. The guide [Ne
 
 ## Deriving a Part of a Released Network
 
-`derive_network_file` writes a smaller network file from a network file, and downloads nothing. It keeps the nodes of the node modes in `bbox_node_modes` that are inside a bbox: a rectangle `(south, west, north, east)` in degrees. The nodes of the other node modes, such as the sea, the ports and the airports of the world, all stay. Without `bbox_node_modes`, the bbox cuts every node mode. With `node_modes`, it keeps some node modes only.
+`derive_network_file` writes a smaller network file from a network file, and downloads nothing. It keeps the nodes of the node modes in `node_modes_cut_by_bbox` that are inside a bbox: a rectangle `(south, west, north, east)` in degrees. The nodes of the other node modes, such as the sea, the ports and the airports of the world, all stay. Without `node_modes_cut_by_bbox`, the bbox cuts every node mode. With `node_modes`, it keeps some node modes only.
 
 ```py
 from scgraph.pipelines.derived_networks import derive_network_file
@@ -218,7 +218,7 @@ derive_network_file(
     europe.scgraph_file,
     "iberia.scgraph",
     bbox=(36, -10, 44, 4),
-    bbox_node_modes=["road", "rail", "rail_terminal"],
+    node_modes_cut_by_bbox=["road", "rail", "rail_terminal"],
 )
 iberia = GeoGraph.load_from_scgraph("iberia.scgraph")
 ```
@@ -422,7 +422,7 @@ A GeoJSON file holds one feature for each edge. Its properties are `origin_idx`,
 A GeoJSON file is much larger than a network file. To save a part of a large network, load only some node modes with `node_modes`, then save it:
 
 ```py
-rail = GeoGraph.load_geograph("oceania", node_modes=["rail", "rail_terminal"])
+rail = GeoGraph.load_geograph("oceania").select(node_modes=["rail", "rail_terminal"])
 rail.save_as_geojson("oceania_rail.geojson")
 ```
 

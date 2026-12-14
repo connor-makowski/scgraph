@@ -255,20 +255,6 @@ def test_the_cache_keeps_the_file_with_shapes_and_the_file_without(
     assert [0.5, 0.5] in _road_route(europe)
 
 
-def test_modes_loads_the_nodes_of_these_modes_only(releases, cache, tmp_path):
-    releases.files[EUROPE_FILE] = _compress_small_network(tmp_path)
-
-    roads = GeoGraph.load_geograph(
-        "europe",
-        str(cache),
-        network_release=OTHER_TAG,
-        node_modes=["road"],
-        lazy=True,
-    )
-
-    assert sorted(roads.nodes) == [[0, 0], [0, 1]]
-
-
 def test_a_network_is_loaded_again_by_the_digest_of_its_file(
     releases, cache, tmp_path
 ):

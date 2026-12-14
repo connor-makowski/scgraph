@@ -39,23 +39,17 @@ import os
 import sys
 from array import array
 from datetime import datetime
-from itertools import chain, starmap
 
 from scgraph.infrastructure import files
 from scgraph.geometry.coordinates import COORDINATE_DTYPES, get_units_per_degree
 from scgraph.sources.elevation_tiles import SOURCE as ELEVATION_SOURCE
 from scgraph.geometry.hilbert import NODE_ORDER
-from scgraph.network_model.node_modes import (
-    build_node_mode_ids,
-    get_default_node_mode_table,
-    list_node_mode_names,
-)
+from scgraph.network_model.node_modes import get_default_node_mode_table
 from scgraph.infrastructure.array_checks import is_sorted
 
 try:
-    from scgraph.cpp import remove_reversed_shapes, select_edges
+    from scgraph.cpp import remove_reversed_shapes
 except ImportError:
-    from scgraph.network_assembly.edge_selection import select_edges
     from scgraph.network_model.reversed_shapes import remove_reversed_shapes
 
 MAGIC = b"SCGRAPH1"
@@ -378,7 +372,6 @@ def write(
 def read(
     filename: str | os.PathLike,
     mapped: bool = False,
-    node_modes: list[str] | None = None,
 ) -> tuple[dict[str, array | memoryview], dict]:
     """Read the arrays and the metadata of a network from a `.scgraph` file.
 
@@ -386,20 +379,15 @@ def read(
         filename: The path of the `.scgraph` file to read.
         mapped: If True, on a little-endian computer, the arrays are views of the
             file mapped into memory, not copies. The default is False.
-        node_modes: The names of the node modes to read. The arrays then hold only the
-            nodes of these node modes and the edges between them, in the order of the
-            file. With `mapped`, an array is a view of the file when its values are
-            consecutive in the file, and a new array otherwise. The default, None, reads
-            every node mode.
+            `scgraph.network_assembly.network_selection` selects a part of the
+            arrays after the read.
 
     Returns:
         `(arrays, metadata)`. `arrays` holds the arrays of the network by name
         (`node_first_edge_ids`, `edge_destination_node_ids`, `metric_length`, ...), with the array `metric_<name>`
         of each other metric. `metadata` holds the metadata of the header, and the
         `content_sha256` of the file. `node_modes.build_node_mode_ids` gives the node
-        mode of each node from the rows of `metadata["node_modes"]`. A read of some node
-        modes returns `external_node_ids` even when the file holds none. The id of
-        a node is then its position in the file.
+        mode of each node from the rows of `metadata["node_modes"]`.
 
     Raises:
         ValueError: The header or the layout of the arrays is not valid. `read`
@@ -409,24 +397,12 @@ def read(
     mapped = mapped and sys.byteorder == "little"
     try:
         with open(filename, "rb") as file:
-            arrays, metadata, is_node_mode_kept = _read(
-                filename, file, mapped, node_modes
-            )
-        # A selection checks the values of the edges itself, where it reads them
-        _check(
-            filename,
-            arrays,
-            metadata,
-            should_check_values=not mapped and is_node_mode_kept is None,
-        )
+            arrays, metadata = _read(filename, file, mapped)
+        _check(filename, arrays, metadata, should_check_values=not mapped)
     except ValueError:
         raise
     except (AttributeError, KeyError, OverflowError, TypeError) as error:
         raise ValueError(f"{filename}: invalid header ({error!r})") from error
-    if is_node_mode_kept is not None:
-        arrays = _select_modes(
-            filename, arrays, metadata, is_node_mode_kept, in_place=mapped
-        )
     return arrays, metadata
 
 
@@ -506,10 +482,8 @@ def check_content(filename: str | os.PathLike) -> str:
     return recorded.hex()
 
 
-def _read(filename, file, mapped, node_modes):
-    """The arrays of the whole file and its metadata. With `node_modes`, the third value
-    holds one boolean for each node mode of the file: True when `node_modes` names it.
-    This value is None when the read keeps every node mode."""
+def _read(filename, file, mapped):
+    """The arrays of the whole file and its metadata."""
     if file.read(8) != MAGIC:
         raise ValueError(f"{filename} is not a scgraph network file")
     digest = file.read(32)
@@ -524,19 +498,8 @@ def _read(filename, file, mapped, node_modes):
             f"{filename} has format version {header.get('format_version')}; "
             f"this version of scgraph reads version {FORMAT_VERSION}"
         )
-    is_node_mode_kept = None
-    if node_modes is not None:
-        node_mode_names = list_node_mode_names(
-            header["metadata"].get("node_modes")
-            or get_default_node_mode_table(),
-            node_modes,
-            f"{filename}: node_modes",
-        )
-        if not all(name in node_modes for name in node_mode_names):
-            is_node_mode_kept = [name in node_modes for name in node_mode_names]
-    # A selection also reads the file in place, and copies only what it keeps
     view = None
-    if mapped or (is_node_mode_kept is not None and sys.byteorder == "little"):
+    if mapped:
         view = memoryview(mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ))
     arrays = {}
     for name, entry in header["arrays"].items():
@@ -572,80 +535,7 @@ def _read(filename, file, mapped, node_modes):
         arrays[name] = _to_little_endian(values)
     metadata = dict(header["metadata"])
     metadata["content_sha256"] = digest.hex()
-    return arrays, metadata, is_node_mode_kept
-
-
-def _select_modes(filename, arrays, metadata, is_node_mode_kept, in_place):
-    """The arrays of the nodes of the kept node modes, and of the edges between them.
-
-    `arrays` holds the whole file, and `_check` has checked the lengths.
-    `is_node_mode_kept` is True for each node mode of the file that the read keeps.
-    `select_edges` computes the arrays whose values change. For the other arrays, it
-    gives runs: the ranges of positions of the file that the selection keeps
-    (`scgraph/cpp/src/edge_selection.hpp` explains them). With `in_place`, an array
-    that keeps one run is a slice of the array of the file, not a copy."""
-    try:
-        (
-            node_first_edge_ids,
-            edge_destination_node_ids,
-            edge_first_shape_point_ids,
-            node_runs,
-            edge_runs,
-            shape_point_runs,
-        ) = select_edges(
-            arrays["node_first_edge_ids"],
-            arrays["edge_destination_node_ids"],
-            build_node_mode_ids(metadata["node_modes"]),
-            is_node_mode_kept,
-            arrays.get("edge_first_shape_point_ids"),
-        )
-    except ValueError as error:
-        raise ValueError(f"{filename}: {error}") from error
-    selected = {
-        "node_first_edge_ids": node_first_edge_ids,
-        "edge_destination_node_ids": edge_destination_node_ids,
-    }
-    if edge_first_shape_point_ids is not None:
-        selected["edge_first_shape_point_ids"] = edge_first_shape_point_ids
-    # Each other array, the runs that it follows, and its values per position
-    for name, runs, width in (
-        *((name, edge_runs, 1) for name in arrays if _is_weights_array(name)),
-        ("edge_class_ids", edge_runs, 1),
-        *((name, edge_runs, 1) for name in EDGE_ELEVATION_ARRAYS),
-        ("node_points", node_runs, 2),
-        ("external_node_ids", node_runs, 1),
-        ("node_elevations_m", node_runs, 1),
-        ("edge_has_reversed_shape", edge_runs, 1),
-        ("shape_points", shape_point_runs, 2),
-    ):
-        if name in arrays:
-            selected[name] = _take_runs(arrays[name], runs, in_place, width)
-    if "external_node_ids" not in arrays:
-        # The id of a node is its position in the file
-        positions = chain.from_iterable(starmap(range, node_runs))
-        selected["external_node_ids"] = array("q", positions)
-    # `_check` does not read the class ids of a mapped file
-    if "edge_class_ids" in arrays and not _has_valid_class_ids(
-        selected["edge_class_ids"], len(metadata["classes"])
-    ):
-        raise ValueError(f"{filename}: invalid edge classes")
-    return selected
-
-
-def _take_runs(values, runs, in_place, width=1):
-    """The values of `values` at the positions of `runs`, in order. A run
-    (first, last) holds the positions first to last - 1, and a position holds
-    `width` values (2 in an array of points). With `in_place`, one run is a slice of
-    `values`. Otherwise, the runs are copied one after the other into a new array.
-    """
-    if in_place and len(runs) == 1:
-        first, last = runs[0]
-        return values[width * first : width * last]
-    values = memoryview(values)
-    taken = array(values.format)
-    for first, last in runs:
-        taken.frombytes(values[width * first : width * last].cast("B"))
-    return taken
+    return arrays, metadata
 
 
 def _check(filename, arrays, metadata, should_check_values=True):

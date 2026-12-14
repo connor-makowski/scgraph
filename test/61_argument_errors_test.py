@@ -203,6 +203,13 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         # The south of this bounding box is above its north
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
+        lambda geograph: geograph.select(
+            bbox=(1, 0, 0, 1), min_node_count_of_component=0
+        ),
+        # The node modes that a bbox cuts, without a bbox
+        lambda geograph: geograph.select(
+            node_modes_cut_by_bbox=[None], min_node_count_of_component=0
+        ),
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
         lambda geograph: geograph.create_reduction(level_count=0),
         lambda geograph: geograph.create_reduction(
@@ -266,17 +273,12 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         lambda geograph: geograph.save_as_geojson(
             "a.geojson", metrics="length"
         ),
-        lambda geograph: GeoGraph.load_geograph("marnet", node_modes="road"),
-        lambda geograph: GeoGraph.load_from_scgraph(
-            "a.scgraph", node_modes="road"
-        ),
+        lambda geograph: geograph.select(node_modes="road"),
+        lambda geograph: geograph.select(classes="motorway"),
         lambda geograph: geograph.get_pareto_paths(
             {"latitude": 0, "longitude": 0},
             {"latitude": 0, "longitude": 2},
             "length",
-        ),
-        lambda geograph: GeoGraph.build_geograph(
-            "eurostat_sea_lanes", node_modes="sea"
         ),
         lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
         # A rule of a travel profile has the type of its field in

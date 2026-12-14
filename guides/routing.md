@@ -146,7 +146,7 @@ to_london = world_sea.get_shortest_path(
 Use `distance_matrix` for the distances between every pair of a list of places. It computes one shortest path tree for each place:
 
 ```py
-north_america = GeoGraph.load_geograph("north_america", node_modes=["road"])
+north_america = GeoGraph.load_geograph("north_america").select(node_modes=["road"])
 
 cities = [
     {"latitude": 34.0522, "longitude": -118.2437},  # Los Angeles
@@ -281,7 +281,7 @@ europe.load()  # loads the network now; without this call, the first query loads
 Use a contraction hierarchy (CH) for very many queries between any points of one large graph. The query of a long route is then much faster than with Dijkstra. For many queries from one origin, a cached tree is still faster.
 
 ```py
-oceania_roads = GeoGraph.load_geograph("oceania", node_modes=["road"])
+oceania_roads = GeoGraph.load_geograph("oceania").select(node_modes=["road"])
 
 # The preprocessing: once for each metric. Options are passed by keyword (metric, settled_limit, heuristic_fn, lazy)
 oceania_roads.create_contraction_hierarchy()
