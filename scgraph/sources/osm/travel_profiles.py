@@ -1,0 +1,499 @@
+"""The travel profiles of a read of OpenStreetMap: which ways one kind of traffic
+may use, in which directions, and which turn restrictions it follows.
+
+WHAT IT ANSWERS
+
+A **travel profile** is the rules of one kind of traffic on the roads. A profile
+sets no speed: a metric does. `TRAVEL_PROFILE_TABLE` has one row for each profile:
+`car`, `truck`, `bike` and `foot`, the profile of a person on foot. A row is a dict
+that starts with `name`. The code reads the fields of a row, and never tests the
+name of a profile.
+
+A way of OpenStreetMap is a line of a road or of a path, with tags. The class of a
+way is its `highway` value, or its `route` value for a ferry.
+`scgraph.sources.osm.way_filter` keeps the ways of some classes, and calls three
+functions of this module:
+
+- `is_closed_to` says whether a way is closed to a profile (rules 1 and 3).
+- `get_way_direction` gives the directions of a way for a profile (rule 2).
+- `get_turn_restriction_kind` says what a relation forbids to a profile (rule 4).
+
+`read_travel_profile` gives the row of a profile, with the rules of the caller in
+place of its own rules.
+
+THE FIELDS OF A ROW
+
+| Field | What it holds |
+|---|---|
+| `name` | The name of the profile |
+| `access_tag_keys` | The keys of the access tags of the profile, from the most specific to the most general. An access tag says who may use a way |
+| `classes_closed_by_default` | The classes that the profile may not take when the way has none of its access tags. OpenStreetMap calls them default access restrictions |
+| `follows_one_way` | Whether the profile follows the tag `oneway` |
+| `follows_turn_restrictions` | Whether the profile follows the tag `restriction` of a turn restriction |
+| `limit_tag_keys` | For each value of a vehicle, the keys of the tags of its limits |
+| `vehicle` | The values of the vehicle, by the names of `limit_tag_keys`. An empty dict applies no limit |
+
+The four profiles have these access tag keys:
+
+| Profile | Access tag keys |
+|---|---|
+| `car` | `motorcar`, `motor_vehicle`, `vehicle`, `access` |
+| `truck` | `hgv`, `motor_vehicle`, `vehicle`, `access` |
+| `bike` | `bicycle`, `vehicle`, `access` |
+| `foot` | `foot`, `access` |
+
+A car, a truck and a bike follow the tags `oneway` and `restriction`. A person on
+foot follows neither, because OpenStreetMap applies them to vehicles only.
+
+RULE 1: A CLOSED WAY
+
+The first access tag key that the way has decides. These values close the way:
+`no`, `private`, `agricultural`, `forestry`, `military` and `use_sidepath`
+(`CLOSING_VALUES`). A value with several parts, such as `agricultural;forestry`,
+closes the way when each part does. Any other value keeps the way open: `yes`,
+`designated`, `destination`, `delivery`, `customers`. A trip may start or end on
+a way for local traffic, and the read cannot tell such a trip from another.
+
+When the way has none of the access tag keys, it is open, unless its class is in
+`classes_closed_by_default`. A car and a truck take no cycleway, footway,
+pedestrian street, path or steps. A bike and a person on foot take no motorway and
+no trunk road, with their links, and no shuttle train. A bike takes no footway,
+pedestrian street or steps. A person on foot takes no cycleway.
+
+Examples:
+
+- `highway=residential, access=private, foot=yes` is closed to a car. It is open
+  to a person on foot, because `foot` comes before `access`.
+- `highway=primary, bicycle=no` is closed to a bike.
+- `highway=primary, hgv=no` is closed to a truck and open to a car.
+- `highway=footway, bicycle=yes` is open to a bike.
+- `highway=trunk, bicycle=yes` is open to a bike.
+
+RULE 2: THE DIRECTIONS
+
+The read takes the first of these steps that gives an answer:
+
+1. A tag `oneway:<key>`, with a key of `access_tag_keys`, applies to every
+   profile. `yes`, `true` and `1` give one way, in the order of the nodes of the
+   way. `-1` and `reverse` give one way, against that order. `no` gives both ways.
+   The first key that the way has with one of these values decides.
+2. A profile with the key `bicycle` goes both ways on a way whose `cycleway` value
+   starts with `opposite`. This value is deprecated, and older data holds it.
+3. A profile without `follows_one_way` goes both ways.
+4. The tag `oneway` gives the direction, with the values of step 1. A motorway and
+   a roundabout are one way without this tag.
+5. The way goes both ways.
+
+Examples: a street with `oneway=yes` is one way for a car and for a bike, and
+two-way for a person on foot. A street with `oneway=yes, oneway:bicycle=no` is
+two-way for a bike. A footway with `oneway:foot=yes` is one way for a person on
+foot.
+
+RULE 3: THE LIMITS OF A VEHICLE
+
+The field `vehicle` gives the values of the vehicle. A way is closed when a tag of
+`limit_tag_keys` holds a lower limit than the value of the vehicle. A way with the
+value of the vehicle stays open. A limit tag holds only for a profile whose row has
+its key. A car reads `maxheight`, `maxweight` and `maxweightrating`. A truck also
+reads `maxwidth`, `maxlength`, `maxaxleload`, `maxweight:hgv` and
+`maxweightrating:hgv`. A bike and a person on foot read no limit.
+
+| Value of the vehicle | Tag value | Unit | Example |
+|---|---|---|---|
+| `height_in_meters`, `width_in_meters`, `length_in_meters` | A number, or a number and `m` | meters | `3.8`, `3.8 m` |
+| `height_in_meters`, `width_in_meters`, `length_in_meters` | Feet and inches | 0.3048 m per foot, 0.0254 m per inch | `13'9"` is 4.19 m |
+| `weight_in_tonnes`, `axle_load_in_tonnes` | A number, or a number and `t` | tonnes | `7.5`, `7.5 t` |
+| `weight_in_tonnes`, `axle_load_in_tonnes` | A number and `st` | short tons, 0.90718474 t each | `2.5 st` is 2.27 t |
+| `weight_in_tonnes`, `axle_load_in_tonnes` | A number and `lbs` | pounds, 0.00045359237 t each | `5000 lbs` is 2.27 t |
+
+Another value, such as `default` or `none`, gives no limit. Example:
+`maxheight=13'9"` closes the way to a vehicle 4.2 m high, and keeps it open to a
+vehicle 4 m high.
+
+RULE 4: THE TURN RESTRICTIONS
+
+A turn restriction is a relation of the file (docstring of
+`scgraph.sources.osm.reader`). Its **kind** says what it forbids, such as
+`no_left_turn`. The read takes the first of these steps that gives an answer:
+
+1. A relation whose tag `except` names a key of `access_tag_keys` does not hold
+   for the profile.
+2. The tag `restriction:<key>`, for the first key of `access_tag_keys` that the
+   relation has, gives the kind. It binds only a profile with that key.
+3. A profile with `follows_turn_restrictions` takes the kind of the tag
+   `restriction`.
+
+Examples: for a truck, `restriction:hgv=no_left_turn` forbids the left turn, and
+a car ignores it. For a bike, a relation with `except=bicycle` forbids nothing. A
+person on foot follows `restriction:foot=no_left_turn`, and ignores
+`restriction=no_left_turn`.
+"""
+
+import difflib
+import re
+import warnings
+from collections.abc import Callable
+from numbers import Real
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
+    import osmium
+
+__all__ = ["TRAVEL_PROFILE_TABLE"]
+
+# The values of an access tag that close a way
+CLOSING_VALUES = frozenset(
+    ("no", "private", "agricultural", "forestry", "military", "use_sidepath")
+)
+# The classes that no motor vehicle takes without an access tag
+_CLASSES_CLOSED_TO_MOTOR_VEHICLES = (
+    "cycleway",
+    "footway",
+    "pedestrian",
+    "path",
+    "steps",
+)
+# The motorways and the trunk roads, which no bike and no person on foot takes
+# without an access tag. A shuttle train carries motor vehicles only.
+_CLASSES_FOR_MOTOR_VEHICLES_ONLY = (
+    "motorway",
+    "motorway_link",
+    "trunk",
+    "trunk_link",
+    "shuttle_train",
+)
+_WEIGHT_LIMIT_TAG_KEYS_OF_A_CAR = ("maxweight", "maxweightrating")
+
+TRAVEL_PROFILE_TABLE = [
+    {
+        "name": "car",
+        "access_tag_keys": ("motorcar", "motor_vehicle", "vehicle", "access"),
+        "classes_closed_by_default": _CLASSES_CLOSED_TO_MOTOR_VEHICLES,
+        "follows_one_way": True,
+        "follows_turn_restrictions": True,
+        "limit_tag_keys": {
+            "height_in_meters": ("maxheight",),
+            "weight_in_tonnes": _WEIGHT_LIMIT_TAG_KEYS_OF_A_CAR,
+        },
+        "vehicle": {},
+    },
+    {
+        "name": "truck",
+        "access_tag_keys": ("hgv", "motor_vehicle", "vehicle", "access"),
+        "classes_closed_by_default": _CLASSES_CLOSED_TO_MOTOR_VEHICLES,
+        "follows_one_way": True,
+        "follows_turn_restrictions": True,
+        "limit_tag_keys": {
+            "height_in_meters": ("maxheight",),
+            "width_in_meters": ("maxwidth",),
+            "length_in_meters": ("maxlength",),
+            "weight_in_tonnes": (
+                *_WEIGHT_LIMIT_TAG_KEYS_OF_A_CAR,
+                "maxweight:hgv",
+                "maxweightrating:hgv",
+            ),
+            "axle_load_in_tonnes": ("maxaxleload",),
+        },
+        "vehicle": {},
+    },
+    {
+        "name": "bike",
+        "access_tag_keys": ("bicycle", "vehicle", "access"),
+        "classes_closed_by_default": (
+            *_CLASSES_FOR_MOTOR_VEHICLES_ONLY,
+            "footway",
+            "pedestrian",
+            "steps",
+        ),
+        "follows_one_way": True,
+        "follows_turn_restrictions": True,
+        "limit_tag_keys": {},
+        "vehicle": {},
+    },
+    {
+        "name": "foot",
+        "access_tag_keys": ("foot", "access"),
+        "classes_closed_by_default": (
+            *_CLASSES_FOR_MOTOR_VEHICLES_ONLY,
+            "cycleway",
+        ),
+        "follows_one_way": False,
+        "follows_turn_restrictions": False,
+        "limit_tag_keys": {},
+        "vehicle": {},
+    },
+]
+
+_ONE_WAY = {"yes": 1, "true": 1, "1": 1, "-1": -1, "reverse": -1}
+_NUMBER_AND_UNIT = re.compile(r"(\d+(?:\.\d+)?) ?([a-z]*)")
+_FEET_AND_INCHES = re.compile(r"(\d+)'(?:(\d+(?:\.\d+)?)\")?")
+_METERS_IN_UNIT = {"": 1, "m": 1}
+_TONNES_IN_UNIT = {"": 1, "t": 1, "st": 0.90718474, "lbs": 0.00045359237}
+
+
+def read_travel_profile(
+    travel_profile: str, travel_profile_rules: dict | None = None
+) -> dict:
+    """Return the row of a travel profile, with the rules of the caller in place of
+    its own rules.
+
+    Example: `read_travel_profile("truck", {"vehicle": {"height_in_meters": 4.2}})`
+    gives the row of `truck` in `TRAVEL_PROFILE_TABLE`, with a vehicle 4.2 m high.
+    The function warns when a value of `vehicle` has no key in `limit_tag_keys`,
+    because the read then applies no limit for it.
+
+    Args:
+        travel_profile: The name of a row of `TRAVEL_PROFILE_TABLE`.
+        travel_profile_rules: The fields that replace the fields of the row, or
+            None. A list stands for a tuple, so the JSON form of a field is
+            accepted.
+
+    Returns:
+        A new row. Its lists of names are tuples.
+
+    Raises:
+        TypeError: The name is not a string, the rules are not a dict, or a field
+            has another type than in `TRAVEL_PROFILE_TABLE`.
+        ValueError: The profile, a field or a value of a vehicle is unknown. The
+            message gives the closest name. A value of `vehicle` is not above 0.
+    """
+    if not isinstance(travel_profile, str):
+        raise TypeError(
+            f"travel_profile must be a name, not {travel_profile!r}"
+        )
+    rows = {row["name"]: row for row in TRAVEL_PROFILE_TABLE}
+    _check_is_known(travel_profile, rows, "travel_profile")
+    if travel_profile_rules is None:
+        travel_profile_rules = {}
+    if not isinstance(travel_profile_rules, dict):
+        raise TypeError(
+            "travel_profile_rules must be a dict of fields of "
+            f"TRAVEL_PROFILE_TABLE, not {travel_profile_rules!r}"
+        )
+    row = rows[travel_profile]
+    for field in travel_profile_rules:
+        _check_is_known(field, set(row) - {"name"}, "travel_profile_rules")
+    row = {**row, **travel_profile_rules}
+    for field in ("access_tag_keys", "classes_closed_by_default"):
+        row[field] = _read_names(row[field], field)
+    for field in ("follows_one_way", "follows_turn_restrictions"):
+        if not isinstance(row[field], bool):
+            raise TypeError(
+                f"{field} must be True or False, not {row[field]!r}"
+            )
+    _check_names_of_vehicle_values(row["limit_tag_keys"], "limit_tag_keys")
+    row["limit_tag_keys"] = {
+        name: _read_names(tag_keys, f"limit_tag_keys[{name!r}]")
+        for name, tag_keys in row["limit_tag_keys"].items()
+    }
+    _check_names_of_vehicle_values(row["vehicle"], "vehicle")
+    row["vehicle"] = {
+        name: _read_vehicle_value(name, value)
+        for name, value in row["vehicle"].items()
+    }
+    names_without_tag_keys = sorted(
+        name for name in row["vehicle"] if not row["limit_tag_keys"].get(name)
+    )
+    if names_without_tag_keys:
+        warnings.warn(
+            f"The travel profile '{travel_profile}' reads no limit tag for "
+            f"{names_without_tag_keys}: these values of vehicle have no effect. "
+            "Give their tag keys in limit_tag_keys",
+            stacklevel=3,
+        )
+    return row
+
+
+def is_closed_to(
+    tags: "osmium.osm.TagList", class_name: str, travel_profile: dict
+) -> bool:
+    """Return True when the way is closed to the travel profile, by rules 1 and 3
+    of the module docstring.
+
+    Args:
+        tags: The tags of the way.
+        class_name: The class of the way: its `highway` value, or its `route`
+            value for a ferry.
+        travel_profile: A row, as `read_travel_profile` returns it.
+    """
+    for key in travel_profile["access_tag_keys"]:
+        access = tags.get(key)
+        if access is not None:
+            # Mappers write `agricultural;forestry` for two kinds of traffic
+            if access in CLOSING_VALUES or all(
+                part.strip() in CLOSING_VALUES for part in access.split(";")
+            ):
+                return True
+            break
+    else:
+        if class_name in travel_profile["classes_closed_by_default"]:
+            return True
+    limit_tag_keys = travel_profile["limit_tag_keys"]
+    return any(
+        _has_limit_below(
+            tags,
+            limit_tag_keys.get(name, ()),
+            _READ_TAG_VALUE_FOR[name],
+            vehicle_value,
+        )
+        for name, vehicle_value in travel_profile["vehicle"].items()
+    )
+
+
+def get_way_direction(tags: "osmium.osm.TagList", travel_profile: dict) -> int:
+    """Return the direction of a way for the travel profile, by rule 2 of the
+    module docstring: 1 (one way, in the order of its nodes), -1 (one way, against
+    that order) or 0 (both ways).
+
+    Args:
+        tags: The tags of the way.
+        travel_profile: A row, as `read_travel_profile` returns it.
+    """
+    access_tag_keys = travel_profile["access_tag_keys"]
+    # 1. A tag `oneway:<key>`
+    for key in access_tag_keys:
+        oneway = tags.get(f"oneway:{key}")
+        if oneway == "no":
+            return 0
+        if oneway in _ONE_WAY:
+            return _ONE_WAY[oneway]
+    # 2. The deprecated `cycleway=opposite`
+    if "bicycle" in access_tag_keys and tags.get("cycleway", "").startswith(
+        "opposite"
+    ):
+        return 0
+    # 3. A profile that does not follow one-way streets
+    if not travel_profile["follows_one_way"]:
+        return 0
+    # 4. The tag `oneway`, or a motorway or a roundabout without this tag
+    oneway = tags.get("oneway")
+    if oneway in _ONE_WAY:
+        return _ONE_WAY[oneway]
+    if oneway is None and (
+        tags.get("highway") == "motorway"
+        or tags.get("junction") in ("roundabout", "circular")
+    ):
+        return 1
+    # 5. Both ways
+    return 0
+
+
+def get_turn_restriction_kind(
+    tags: "osmium.osm.TagList", travel_profile: dict
+) -> str | None:
+    """Return the kind of a turn restriction for the travel profile, such as
+    `no_left_turn`, by rule 4 of the module docstring. Return None when the
+    relation does not hold for the profile.
+
+    Example: for a bike, `restriction=no_left_turn, except=bicycle` gives None.
+
+    Args:
+        tags: The tags of the relation.
+        travel_profile: A row, as `read_travel_profile` returns it.
+    """
+    access_tag_keys = travel_profile["access_tag_keys"]
+    # 1. Mappers write `psv;motorcar` and `psv; motorcar`
+    excepted = {key.strip() for key in tags.get("except", "").split(";")}
+    if excepted.intersection(access_tag_keys):
+        return None
+    # 2. A tag for one kind of traffic
+    for key in access_tag_keys:
+        kind = tags.get(f"restriction:{key}")
+        if kind is not None:
+            return kind
+    # 3. The tag for every vehicle
+    if travel_profile["follows_turn_restrictions"]:
+        return tags.get("restriction")
+    return None
+
+
+def _check_is_known(name: str, known_names: set | dict, argument: str) -> None:
+    """Raise a ValueError, with the closest known name, when `name` is not one of
+    `known_names`."""
+    if name in known_names:
+        return
+    close_names = difflib.get_close_matches(str(name), list(known_names), n=1)
+    raise ValueError(
+        f"{argument} names {name!r}, which is not one of {sorted(known_names)}"
+        + "".join(f" (did you mean '{close}'?)" for close in close_names)
+    )
+
+
+def _read_names(names: object, field: str) -> tuple[str, ...]:
+    """Return a list or a tuple of strings as a tuple. Raise a TypeError for
+    another value."""
+    if not isinstance(names, list | tuple) or not all(
+        isinstance(name, str) for name in names
+    ):
+        raise TypeError(
+            f"{field} must be a list or a tuple of strings, not {names!r}"
+        )
+    return tuple(names)
+
+
+def _check_names_of_vehicle_values(values: object, field: str) -> None:
+    """Check that a field is a dict whose keys are names of the values of a
+    vehicle. Raise a TypeError for another type, and a ValueError for an unknown
+    name."""
+    if not isinstance(values, dict):
+        raise TypeError(f"{field} must be a dict, not {values!r}")
+    for name in values:
+        _check_is_known(name, _READ_TAG_VALUE_FOR, field)
+
+
+def _read_vehicle_value(name: str, value: object) -> float:
+    """Return a value of a vehicle as a float above 0."""
+    if not isinstance(value, Real) or isinstance(value, bool):
+        raise TypeError(f"vehicle[{name!r}] must be a number, not {value!r}")
+    if not value > 0:
+        raise ValueError(f"vehicle[{name!r}] must be above 0, not {value!r}")
+    return float(value)
+
+
+def _has_limit_below(
+    tags: "osmium.osm.TagList",
+    limit_tag_keys: tuple[str, ...],
+    read_tag_value: Callable,
+    vehicle_value: float,
+) -> bool:
+    """Return True when one of the limit tag keys of the way holds a limit below
+    the value of the vehicle."""
+    for key in limit_tag_keys:
+        limit = read_tag_value(tags.get(key))
+        if limit is not None and limit < vehicle_value:
+            return True
+    return False
+
+
+def _read_number(value, factor_of_unit):
+    """Return the number of a value such as `7.5 t`, times the factor of its
+    unit. Return None for a value without a number or with another unit."""
+    match = _NUMBER_AND_UNIT.fullmatch(value or "")
+    if match is None or match[2] not in factor_of_unit:
+        return None
+    return float(match[1]) * factor_of_unit[match[2]]
+
+
+def _read_meters(value):
+    """Return a length in meters, or None (rule 3 of the module docstring)."""
+    feet_and_inches = _FEET_AND_INCHES.fullmatch(value or "")
+    if feet_and_inches:
+        inches = float(feet_and_inches[2] or 0)
+        return int(feet_and_inches[1]) * 0.3048 + inches * 0.0254
+    return _read_number(value, _METERS_IN_UNIT)
+
+
+def _read_tonnes(value):
+    """Return a weight in tonnes, or None (rule 3 of the module docstring)."""
+    return _read_number(value, _TONNES_IN_UNIT)
+
+
+# The function that reads a limit tag for each value of a vehicle. Its keys are the
+# names of the values of a vehicle.
+_READ_TAG_VALUE_FOR = {
+    "height_in_meters": _read_meters,
+    "width_in_meters": _read_meters,
+    "length_in_meters": _read_meters,
+    "weight_in_tonnes": _read_tonnes,
+    "axle_load_in_tonnes": _read_tonnes,
+}

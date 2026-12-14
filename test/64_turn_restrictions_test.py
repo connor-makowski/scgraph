@@ -2,15 +2,16 @@ import heapq
 import random
 
 import pytest
-from helpers import great_circle_km
+from helpers import great_circle_km, select_direction_only
 
 from scgraph import GeoGraph
 from scgraph.network_model import network_file
 from scgraph.sources.osm.reader import (
     list_forbidden_turns,
     read_turn_restrictions,
-    select_main_roads,
 )
+from scgraph.sources.osm.travel_profiles import read_travel_profile
+from scgraph.sources.osm.way_filter import build_way_filter
 from scgraph.network_model.turn_restrictions import add_junction_nodes
 from scgraph.network_assembly import assembly
 from scgraph.sources.osm import reader as osm
@@ -280,17 +281,33 @@ def test_a_turn_restriction_that_excepts_cars_is_not_applied(
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
 
-def test_a_walker_makes_a_turn_that_a_turn_restriction_forbids_to_cars(
+def test_a_person_on_foot_makes_a_turn_that_a_turn_restriction_forbids_to_cars(
     tmp_path,
 ):
-    streets = _load(tmp_path, NO_LEFT_TURN_AT_B, traveler="walker")
-    # The walker turns left at B: the west, middle and north streets
+    streets = _load(tmp_path, NO_LEFT_TURN_AT_B, travel_profile="foot")
+    # The person on foot turns left at B: the west, middle and north streets
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
+
+
+def test_a_person_on_foot_follows_a_turn_restriction_for_persons_on_foot(
+    tmp_path,
+):
+    no_left_turn_on_foot = {
+        "restriction:foot": "no_left_turn",
+        "from": MIDDLE_STREET,
+        "via": [("node", B)],
+        "to": NORTH_STREET,
+    }
+    streets = _load(tmp_path, no_left_turn_on_foot, travel_profile="foot")
+    # The route goes on to EAST, turns back there, and turns right at B
+    assert _km(streets, WEST, NORTH) == pytest.approx(5 * STREET_KM)
 
 
 def test_a_bike_makes_a_turn_whose_restriction_excepts_bicycles(tmp_path):
     streets = _load(
-        tmp_path, NO_LEFT_TURN_AT_B | {"except": "bicycle"}, traveler="bike"
+        tmp_path,
+        NO_LEFT_TURN_AT_B | {"except": "bicycle"},
+        travel_profile="bike",
     )
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
@@ -304,7 +321,7 @@ NO_LEFT_TURN_FOR_TRUCKS = {
 
 
 def test_a_truck_follows_a_turn_restriction_for_trucks(tmp_path):
-    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, traveler="truck")
+    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, travel_profile="truck")
     # The route goes on to EAST, turns back there, and turns right at B
     assert _km(streets, WEST, NORTH) == pytest.approx(5 * STREET_KM)
 
@@ -312,7 +329,7 @@ def test_a_truck_follows_a_turn_restriction_for_trucks(tmp_path):
 def test_a_car_makes_a_turn_that_a_turn_restriction_forbids_to_trucks(
     tmp_path,
 ):
-    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, traveler="car")
+    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, travel_profile="car")
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
 
@@ -342,7 +359,7 @@ def test_a_u_turn_restriction_lets_a_route_go_straight_on_a_one_way_street(
         ways=_WAYS_WITH_LONG_STREET,
         way_tags={LONG_STREET: {"oneway": "yes"}},
         # No route comes back from EAST, so EAST is not in the largest component
-        min_component_nodes=0,
+        min_node_count_of_component=0,
     )
     assert _km(streets, WEST, EAST) == pytest.approx(3 * STREET_KM)
 
@@ -376,8 +393,12 @@ def test_a_turn_restriction_that_names_no_single_turn_is_not_applied(
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
 
-def test_load_turn_restrictions_false_allows_every_turn(tmp_path):
-    streets = _load(tmp_path, NO_LEFT_TURN_AT_B, load_turn_restrictions=False)
+def test_a_profile_that_follows_no_turn_restriction_makes_every_turn(tmp_path):
+    streets = _load(
+        tmp_path,
+        NO_LEFT_TURN_AT_B,
+        travel_profile_rules={"follows_turn_restrictions": False},
+    )
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
 
@@ -444,13 +465,15 @@ def test_a_built_network_keeps_the_junction_of_a_turn_restriction(tmp_path):
             back_street: {"oneway": "yes"},
         },
     )
+    car = read_travel_profile("car")
+    select_roads, _, tag_keys = build_way_filter(["primary"], car)
     pieces = osm.build_way_pieces(
-        streets, {"road": select_main_roads}, ("highway",), 2
+        streets, {"road": select_direction_only(select_roads)}, tag_keys, 2
     )
     graph = assembly.build_graph_from_pieces(pieces["road"])
     graph = assembly.forbid_turns(
         graph,
-        list_forbidden_turns(graph, read_turn_restrictions(streets)),
+        list_forbidden_turns(graph, read_turn_restrictions(streets, car)),
     )
     arrays = assembly.assemble_network(
         graph, max_km_between_nodes=2, min_component_nodes=None

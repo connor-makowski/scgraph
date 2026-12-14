@@ -7,6 +7,18 @@ OpenStreetMap planet. It calls the `build` of this module.
 
 THE OPTIONS
 
+- `travel_profile` and `travel_profile_rules`: the travel profile of the roads, as
+  the arguments of `GeoGraph.load_from_osm`. `car` by default. The profile chooses
+  the open roads and ferries, their directions and the forbidden turns. It has no
+  effect on the railways.
+- `classes`: the classes of the roads and of the ferries, as the argument of
+  `GeoGraph.load_from_osm`. `MAIN_ROADS_AND_FERRIES` by default: the roads between
+  large towns are the scale of the released networks. Each name is a class of
+  `scgraph.pipelines.CLASS_TABLE`.
+- `max_km_between_nodes`: the length in km at which a way is cut, and at which a
+  chain is cut. 2 by default (`scgraph.sources.osm.reader.MAX_KM_BETWEEN_NODES`).
+- `min_node_count_of_component`: the smallest number of nodes of a kept strongly
+  connected component. None by default: the network keeps its largest component.
 - `elevation`: whether the network file keeps the elevation gain and loss of each
   edge. False by default. With true, the build reads the elevation tiles of the
   area, and warns before it downloads more than 100 MB of them.
@@ -18,20 +30,22 @@ WHAT THE NETWORK HOLDS
 
 - A distance is in km along the network. There are no times and no costs: a user
   derives them from the km and the class of each edge.
-- Roads. The network holds the motorway, trunk and primary roads, and their links.
-  One-way roads are followed in their legal direction.
+- Roads. By default, the network holds the motorway, trunk and primary roads, and
+  their links (`classes`). It leaves out a road that is closed to the travel
+  profile, and follows the one-way roads in their legal direction for the profile
+  (`scgraph.sources.osm.travel_profiles`).
 - Turn restrictions. The network follows the turn restrictions of OpenStreetMap for
-  cars, between two of these roads. `scgraph.sources.osm.reader` explains which turn
-  restrictions are read. `scgraph/network_model/turn_restrictions.py` explains how a network
+  the travel profile, between two of these roads. `scgraph.sources.osm.reader`
+  explains which turn restrictions are read. `scgraph/network_model/turn_restrictions.py` explains how a network
   follows them: a junction may have several nodes at the same point, with the same
   id.
 - Vehicle ferries. A vehicle ferry joins two road nodes, both ways. Its edge has the
   length of its route, and of the straight line from each end of the route to its
   road node. The pipeline reads as a ferry each way tagged `route=ferry` or
   `route=shuttle_train` (a train that carries cars and lorries, as in the Channel
-  Tunnel). It leaves out a ferry closed to motor vehicles (`motor_vehicle=no` or
-  `motorcar=no`). Each end of a ferry joins the closest road node, if that node is
-  within 2 km. A ferry with an end farther than 2 km from every road node is left
+  Tunnel). It leaves out a ferry that is closed to the travel profile, such as a
+  ferry with `motor_vehicle=no` for a car. Each end of a ferry joins the closest
+  road node, if that node is within 2 km. A ferry with an end farther than 2 km from every road node is left
   out. A ferry drawn as several ways that meet at sea is left out too, because each
   of its parts has an end at sea.
 - Railways. The network holds the lines tagged `railway=rail`, without sidings,
@@ -83,13 +97,14 @@ NODE MODES AND CLASSES
 
 NODES AND SHAPES
 
-- The network of a region keeps its largest strongly connected component.
+- The network of a region keeps its strongly connected components of at least
+  `min_node_count_of_component` nodes, or its largest one by default.
 - A chain is a run of nodes without a junction. The build contracts a chain into one
   edge. A chain is never contracted across two node modes or two classes.
-- A road or a railway is cut every 2 km, and a contracted edge ends at the first node
-  where it reaches 2 km. Two nodes along a road or a railway are then at most about
-  4 km apart. A sea lane is not cut, but its chains are contracted like those of a
-  road.
+- A road or a railway is cut every `max_km_between_nodes`, and a contracted edge
+  ends at the first node where it reaches this length. Two nodes along a road or a
+  railway are then at most about twice this length apart. A sea lane is not cut,
+  but its chains are contracted like those of a road.
 - The shape of each road, ferry or railway edge is simplified to within 50 m. Its
   length is measured on the full shape.
 - With the option `elevation`, each edge has its elevation gain and loss
@@ -129,13 +144,18 @@ from scgraph.network_model.node_modes import (
     ROAD_NODE_MODE,
     list_node_mode_names,
 )
+from scgraph.network_model.edge_classes import CLASS_IDS
+from scgraph.sources.osm.classes import FERRIES, MAIN_ROADS
 from scgraph.sources.osm.reader import (
     build_way_pieces,
     list_forbidden_turns,
     read_turn_restrictions,
-    select_main_roads_with_class,
+)
+from scgraph.sources.osm.travel_profiles import read_travel_profile
+from scgraph.sources.osm.way_filter import (
+    build_way_filter,
+    resolve_classes,
     select_rail_with_class,
-    select_vehicle_ferries_with_class,
 )
 from scgraph.pipelines import eurostat_sea_lanes
 from scgraph.pipelines.steps import step1_osm_sources
@@ -145,23 +165,59 @@ from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 2
+PIPELINE_VERSION = 3
 
 # The options that a caller may give: keyword parameters of `build`
-OPTIONS = ("elevation",)
+OPTIONS = (
+    "travel_profile",
+    "travel_profile_rules",
+    "classes",
+    "max_km_between_nodes",
+    "min_node_count_of_component",
+    "elevation",
+)
+# The classes of the roads and of the ferries of a build that names none, sorted as
+# `resolve_options` sorts the classes of a caller
+MAIN_ROADS_AND_FERRIES = sorted(MAIN_ROADS + FERRIES)
 
 
 def resolve_options(options: dict) -> dict:
-    """Return the options of a caller, after the check that needs no download.
+    """Return the options of a caller, after the checks that need no download.
+
+    The names of the classes come back sorted, each one once. So the same classes
+    in another order are the same options, and the cache keeps one network for
+    them.
 
     Raises:
-        ValueError: `elevation` is not true or false.
+        TypeError: `classes` is a string, or a rule of the travel profile has the
+            wrong type.
+        ValueError: `elevation` is not true or false. The travel profile or a rule
+            is unknown. A class is not a class of roads or of ferries of
+            `scgraph.pipelines.CLASS_TABLE`.
     """
     if not isinstance(options.get("elevation", False), bool):
         raise ValueError(
             f"elevation is true or false: got {options['elevation']!r}"
         )
-    return options
+    read_travel_profile(
+        options.get("travel_profile", "car"),
+        options.get("travel_profile_rules"),
+    )
+    if options.get("classes") is None:
+        return options
+    class_names, edge_mode = resolve_classes(options["classes"])
+    # The edges of the network take their class ids from `CLASS_TABLE`
+    names_outside_class_table = [
+        name for name in class_names if name not in CLASS_IDS
+    ]
+    if edge_mode != "road" or names_outside_class_table:
+        raise ValueError(
+            f"The classes {class_names} are not all classes of roads or of "
+            "ferries of scgraph.pipelines.CLASS_TABLE: the railways of the "
+            "network are always read, and the class table of the network is "
+            "CLASS_TABLE"
+        )
+    return {**options, "classes": class_names}
 
 
 def _natural_earth(name, layer):
@@ -209,8 +265,11 @@ download = (
 def build(
     files: dict[str, str],
     *,
+    travel_profile: str = "car",
+    travel_profile_rules: dict | None = None,
+    classes: list[str] = MAIN_ROADS_AND_FERRIES,
     max_km_between_nodes: float = step1_osm_sources.MAX_KM_BETWEEN_NODES,
-    min_component_nodes: int | None = None,
+    min_node_count_of_component: int | None = None,
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
     elevation: bool = False,
@@ -221,10 +280,15 @@ def build(
 
     Args:
         files: The path of the downloaded file of each source of `SOURCE_TABLE`.
+        travel_profile, travel_profile_rules: The travel profile of the roads, as
+            `GeoGraph.load_from_osm` takes it.
+        classes: The classes of the roads and of the ferries, as `resolve_options`
+            returns them.
         max_km_between_nodes: The length in km at which a way is cut, and at which a
             chain is cut. Two nodes along a way are at most about twice this far apart.
-        min_component_nodes: The smallest number of nodes of a kept component. None keeps
-            only the largest component, and 0 keeps every node and every edge.
+        min_node_count_of_component: The smallest number of nodes of a kept
+            component. None keeps only the largest component, and 0 keeps every node
+            and every edge.
         work_dir: A folder where the build keeps files between its steps, so that a later
             build resumes from them. None keeps nothing.
         cache_dir: The cache directory, which keeps the elevation tiles.
@@ -242,17 +306,18 @@ def build(
     # 1. The railways and the roads, in one read of the extract. Each network has its
     # own junctions and its own pieces, so that a level crossing does not join them.
     # Each select function gives the class of a way with its direction.
+    profile = read_travel_profile(travel_profile, travel_profile_rules)
+    select_roads, select_ferries, road_tag_keys = build_way_filter(
+        classes, profile
+    )
     pieces = build_way_pieces(
         step1_osm_sources.get_source(files["osm"]),
-        {
-            "rail": select_rail_with_class,
-            "road": select_main_roads_with_class,
-        },
-        ("railway", "highway", "route"),
+        {"rail": select_rail_with_class, "road": select_roads},
+        ("railway", *road_tag_keys),
         max_km_between_nodes,
         folder("ways"),
         optional_modes=("rail",),
-        ferry_selects={"road": select_vehicle_ferries_with_class},
+        ferry_selects={"road": select_ferries} if select_ferries else None,
     )
     roads = assembly.build_graph_from_pieces(pieces["road"])
     layers = {"road": roads}
@@ -264,7 +329,7 @@ def build(
     # comes first in the join at the hubs (6), so its node ids do not change.
     with log_step(logger, "read the turn restrictions", {}) as counts:
         restrictions = read_turn_restrictions(
-            step1_osm_sources.get_source(files["osm"])
+            step1_osm_sources.get_source(files["osm"]), profile
         )
         forbidden_turns = list_forbidden_turns(roads, restrictions)
         counts["turn_restrictions"] = len(restrictions)
@@ -326,7 +391,7 @@ def build(
     arrays = assembly.assemble_network(
         graph,
         max_km_between_nodes=max_km_between_nodes,
-        min_component_nodes=min_component_nodes,
+        min_component_nodes=min_node_count_of_component,
     )
     return arrays, NODE_MODE_TABLE
 

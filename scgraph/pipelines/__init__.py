@@ -235,7 +235,7 @@ def select(tags):
     return 0 if tags.get("highway") == "cycleway" else None
 
 def build(files):
-    return GeoGraph.load_from_osm(files["ways"], select=select)
+    return GeoGraph.load_from_osm(files["ways"], way_filter_fn=select)
 ```
 
 Save it as `cycleways.py`. Then `import cycleways` and
@@ -258,7 +258,7 @@ the ways to keep. The caller gives the options to `build_geograph` as
 - `OPTIONS`, optional: the names of the options that the caller may give. Each name
   is a keyword parameter of `build` with a default, which is the default of the
   option. The default is a JSON value: a list, not a tuple. Example:
-  `OPTIONS = ("classes", "load_turn_restrictions")`.
+  `OPTIONS = ("classes", "elevation")`.
 
 `build_geograph` refuses a name that the pipeline does not declare, before any
 download. A pipeline checks the values in one of two places:

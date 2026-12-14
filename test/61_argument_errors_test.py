@@ -279,6 +279,11 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             "eurostat_sea_lanes", node_modes="sea"
         ),
         lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
+        # A rule of a travel profile has the type of its field in
+        # TRAVEL_PROFILE_TABLE
+        lambda geograph: GeoGraph.load_from_osm(
+            "a.osm.pbf", travel_profile_rules={"follows_one_way": "yes"}
+        ),
         # math.inf is the value for no cut by length
         lambda geograph: GeoGraph.load_from_osm(
             "a.osm.pbf", max_km_between_nodes=None
@@ -474,7 +479,6 @@ def test_create_reduction_refuses_a_setting_of_the_wrong_type(
         GeoGraph.load_geograph,
         GeoGraph.load_from_scgraph,
         GeoGraph.load_from_geojson,
-        GeoGraph.load_from_osm,
     ],
 )
 def test_a_loader_refuses_reduce_iterations_of_the_wrong_type(load):

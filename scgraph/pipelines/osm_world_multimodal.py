@@ -2,6 +2,9 @@
 rail terminals: `osm_region_multimodal` for the OpenStreetMap planet.
 
 - Distances, node modes, classes, hubs and connectors are as in `osm_region_multimodal`.
+- The options are those of `osm_region_multimodal`, without `elevation`: the network
+  always keeps the elevation gain and loss of each edge. The defaults differ for two
+  options: `max_km_between_nodes` is 10, and `min_node_count_of_component` is 1,000.
 - A shortest route in km takes any edge mode. Between two distant places it takes a
   flight, because a flight is a straight line. To compare the edge modes, derive a
   cost per edge mode from the km, or load the nodes of some node modes only
@@ -25,7 +28,7 @@ from scgraph.pipelines import osm_region_multimodal as regional
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.search.graph_backend import has_cpp
 
-PIPELINE_VERSION = 2
+PIPELINE_VERSION = 3
 
 # The sources of the regional pipeline, with the planet in place of the extract
 SOURCE_TABLE = [
@@ -37,23 +40,31 @@ SOURCE_TABLE = [
 MAX_KM_BETWEEN_NODES = 10
 # The network keeps each component of at least 1,000 nodes. The roads of an island
 # then stay in the file, and a small fragment does not.
-MIN_COMPONENT_NODES = 1000
+MIN_NODE_COUNT_OF_COMPONENT = 1000
 
 # For the sources without a download function of their own: it checks osmium first
 download = regional.download
+
+# The options that a caller may give: keyword parameters of `build`
+OPTIONS = tuple(option for option in regional.OPTIONS if option != "elevation")
+resolve_options = regional.resolve_options
 
 
 def build(
     files: dict[str, str],
     *,
+    travel_profile: str = "car",
+    travel_profile_rules: dict | None = None,
+    classes: list[str] = regional.MAIN_ROADS_AND_FERRIES,
+    max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
+    min_node_count_of_component: int | None = MIN_NODE_COUNT_OF_COMPONENT,
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
 ) -> tuple[dict, list[dict]]:
     """Build the multimodal network of the world: `osm_region_multimodal.build`, with
-    the cut length and the component size of this module, and the option
-    `elevation`: the released networks keep the elevation gain and loss of each
-    edge. The disk holds one elevation tile at a time. Raise a RuntimeError without
-    the C++ extension.
+    the defaults of this module, and the option `elevation`: the released networks
+    keep the elevation gain and loss of each edge. The disk holds one elevation tile
+    at a time. Raise a RuntimeError without the C++ extension.
     """
     if not has_cpp():
         raise RuntimeError(
@@ -62,8 +73,11 @@ def build(
         )
     return regional.build(
         files,
-        max_km_between_nodes=MAX_KM_BETWEEN_NODES,
-        min_component_nodes=MIN_COMPONENT_NODES,
+        travel_profile=travel_profile,
+        travel_profile_rules=travel_profile_rules,
+        classes=classes,
+        max_km_between_nodes=max_km_between_nodes,
+        min_node_count_of_component=min_node_count_of_component,
         work_dir=work_dir,
         cache_dir=cache_dir,
         elevation=True,

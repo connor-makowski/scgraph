@@ -78,6 +78,17 @@ def great_circle_km(a, b):
     return 2 * 6371 * math.asin(math.sqrt(h))
 
 
+def select_direction_only(way_filter):
+    """Return a select function that gives the direction that `way_filter` gives
+    to a way, without its class."""
+
+    def select(tags):
+        selected = way_filter(tags)
+        return None if selected is None else selected[0]
+
+    return select
+
+
 def build_main_roads(files, *, work_dir=None):
     """Build the main roads and the vehicle ferries of the OSM file `files["roads"]`,
     as the arrays of a network file and a node modes table.
@@ -88,16 +99,22 @@ def build_main_roads(files, *, work_dir=None):
     Its select functions give no class.
     """
     from scgraph.network_assembly import assembly
+    from scgraph.sources.osm import FERRIES, MAIN_ROADS
     from scgraph.sources.osm import reader as osm
+    from scgraph.sources.osm.travel_profiles import read_travel_profile
+    from scgraph.sources.osm.way_filter import build_way_filter
     from scgraph.pipelines.steps import step1_osm_sources
 
+    select_roads, select_ferries, tag_keys = build_way_filter(
+        MAIN_ROADS + FERRIES, read_travel_profile("car")
+    )
     pieces = osm.build_way_pieces(
         step1_osm_sources.get_source(files["roads"]),
-        {"road": osm.select_main_roads},
-        ("highway", "route"),
+        {"road": select_direction_only(select_roads)},
+        tag_keys,
         step1_osm_sources.MAX_KM_BETWEEN_NODES,
         os.path.join(work_dir, "ways") if work_dir else None,
-        ferry_selects={"road": osm.select_vehicle_ferries},
+        ferry_selects={"road": select_direction_only(select_ferries)},
     )
     graph = assembly.build_graph_from_pieces(pieces["road"])
     arrays = assembly.assemble_network(

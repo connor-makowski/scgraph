@@ -34,7 +34,13 @@ from helpers import (
 from scgraph import GeoGraph, pipelines
 from scgraph.network_assembly import assembly
 from scgraph.network_model import network_file
+from scgraph.sources.osm import FERRIES, MAIN_ROADS
 from scgraph.sources.osm import reader as osm
+from scgraph.sources.osm.travel_profiles import read_travel_profile
+from scgraph.sources.osm.way_filter import (
+    build_way_filter,
+    select_rail_with_class,
+)
 from scgraph.geometry.hilbert import get_hilbert_order
 from scgraph.network_model.node_modes import build_node_mode_ids
 from scgraph.pipelines import eurostat_sea_lanes, osm_region_multimodal
@@ -1221,19 +1227,22 @@ def test_ferries_are_attached_the_same_way_with_a_work_folder(tmp_path):
     assert built_in_files == built_in_memory
 
 
-# The select functions of `osm_region_multimodal` give the class of each way.
-# The fixture of that pipeline has no ferry. So this test runs the two steps
-# of a build that cut the ways of the strait and store them.
+# The way filters of `osm_region_multimodal` give the class of each way. The
+# fixture of that pipeline has no ferry. So this test runs the two steps of a
+# build that cut the ways of the strait and store them.
 def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
     pytest.importorskip("osmium")
     strait_file = tmp_path / "strait.osm"
     strait_file.write_bytes(_FILES["/strait.osm"])
+    select_roads, select_ferries, tag_keys = build_way_filter(
+        MAIN_ROADS + FERRIES, read_travel_profile("car")
+    )
     pieces = osm.build_way_pieces(
         str(strait_file),
-        {"road": osm.select_main_roads_with_class},
-        ("highway", "route"),
+        {"road": select_roads},
+        tag_keys,
         max_km_between_nodes=2,
-        ferry_selects={"road": osm.select_vehicle_ferries_with_class},
+        ferry_selects={"road": select_ferries},
     )
     graph = assembly.build_graph_from_pieces(pieces["road"])
 
@@ -1294,8 +1303,8 @@ def test_the_cache_keeps_one_network_for_each_set_of_options(source, tmp_path):
 @pytest.mark.parametrize(
     "options_written_another_way",
     [
-        # `load_turn_restrictions` is True by default
-        {"classes": ["primary", "trunk"], "load_turn_restrictions": True},
+        # `travel_profile` is "car" by default
+        {"classes": ["primary", "trunk"], "travel_profile": "car"},
         # The same classes in another order, in a tuple
         {"classes": ("trunk", "primary")},
     ],
@@ -1336,19 +1345,17 @@ def test_the_same_options_written_another_way_find_the_same_build(
             "residential",
             id="misspelt class",
         ),
-        # The command line gives this string for
-        # `--option load_turn_restrictions=False`. The string is true for
-        # Python, so the network would follow the turn restrictions.
-        pytest.param(
-            {"load_turn_restrictions": "False"},
-            "true or false",
-            id="turn restrictions not a boolean",
-        ),
+        # The command line gives this string for `--option elevation=yes`. The
+        # string is true for Python, so the network would get elevations.
         pytest.param(
             {"elevation": "yes"}, "true or false", id="elevation not a boolean"
         ),
-        # The message lists the four travelers
-        pytest.param({"traveler": "horse"}, "walker", id="unknown traveler"),
+        # A misspelt travel profile: the message gives the closest name
+        pytest.param(
+            {"travel_profile": "trucks"},
+            "did you mean 'truck'",
+            id="misspelt travel profile",
+        ),
     ],
 )
 def test_a_wrong_option_is_refused_before_any_download(
@@ -1491,17 +1498,24 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
     row = rows["osm_extract_ways"]
 
     assert row["required_options"] == ["url"]
+    # The defaults of `GeoGraph.load_from_osm`, and no elevation
     assert row["option_defaults"] == {
+        "travel_profile": "car",
+        "travel_profile_rules": None,
         "classes": None,
-        "load_turn_restrictions": True,
+        "max_km_between_nodes": 2,
+        "min_node_count_of_component": None,
+        "load_shapes": True,
         "elevation": False,
-        "traveler": "car",
-        "vehicle_height_meters": None,
-        "vehicle_weight_tonnes": None,
     }
-    # `osm_region_multimodal` has one option
+    # `osm_region_multimodal` reads the main roads and the ferries by default
     assert rows["osm_region_multimodal"]["option_defaults"] == {
-        "elevation": False
+        "travel_profile": "car",
+        "travel_profile_rules": None,
+        "classes": sorted(MAIN_ROADS + FERRIES),
+        "max_km_between_nodes": 2,
+        "min_node_count_of_component": None,
+        "elevation": False,
     }
 
 
@@ -1933,7 +1947,7 @@ def test_a_railway_line_takes_its_class_from_highspeed_then_from_usage(
 ):
     tags = {"railway": "rail", **tags}
 
-    assert osm.select_rail_with_class(tags) == (0, class_name)
+    assert select_rail_with_class(tags) == (0, class_name)
 
 
 def test_the_edges_of_a_lane_of_a_passage_have_the_class_of_the_passage(

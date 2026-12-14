@@ -181,8 +181,8 @@ def find_pipeline_options(
       default of the option. The caller may give this option.
 
     Example: `osm_extract_ways` has the source URL `{url}` and
-    `OPTIONS = ("classes", "load_turn_restrictions")`. Its required option is `url`,
-    and the defaults of the two others are None and True, as in its `build`.
+    `OPTIONS = ("classes", "elevation", ...)`. Its required option is `url`, and the
+    defaults of `classes` and `elevation` are None and False, as in its `build`.
 
     Returns:
         `(required, defaults)`: the names of the options that a caller must give, and
@@ -224,7 +224,7 @@ def _resolve_options(
     - It drops each option that has its default value.
 
     Example: for `osm_extract_ways`, `{"url": ..., "classes": ("trunk", "primary"),
-    "load_turn_restrictions": True}` gives `{"url": ..., "classes": ["primary",
+    "elevation": False}` gives `{"url": ..., "classes": ["primary",
     "trunk"]}`. `build` receives `{"classes": ["primary", "trunk"]}`.
 
     Returns:

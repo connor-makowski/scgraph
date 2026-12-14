@@ -26,14 +26,10 @@ ferries in their own argument, `ferry_selects`. It does not cut a ferry by lengt
 attaches it to the nodes of its node mode.
 
 A select function may return the direction with the class of the way (docstring of
-`scgraph.pipelines`, *The classes*). Example: for a one-way trunk road,
-`select_main_roads_with_class` returns `(1, "trunk")`.
-
-The module holds the select functions of the main roads, of the vehicle ferries and
-of the railway lines, for the pipelines. `build_selects_for_classes` builds the select
-functions of `load_from_osm(classes=...)`, from a list of class names and a traveler.
-`scgraph.sources.osm.traveler_rules` gives the rules of each traveler: the ways that are
-closed to the traveler, and the directions of the other ways.
+`scgraph.pipelines`, *The classes*). Example: for a one-way trunk road, the way filter
+of `scgraph.sources.osm.way_filter.build_way_filter` returns `(1, "trunk")`. That
+function builds the select functions of `load_from_osm` and of the pipelines, from
+the names of some classes and a travel profile.
 
 HOW A FILE IS READ
 
@@ -72,19 +68,19 @@ Its tag `restriction` gives its kind. A value that starts with `no_`, such as
 starts with `only_`, such as `only_straight_on`, forbids every other turn from the
 `from` way.
 
-`read_turn_restrictions` reads the turn restrictions of one traveler, a car by
-default. A walker follows none. The tag `except` of a relation lists the vehicles
-that may make the turn, with `;` between them. A tag such as `restriction:hgv` gives
-the kind of the relation for one kind of vehicle. `scgraph.sources.osm.traveler_rules` gives
-the rule of each traveler.
+`read_turn_restrictions` reads the turn restrictions of one travel profile. The tag
+`except` of a relation lists the kinds of traffic that may make the turn, with `;`
+between them. A tag such as `restriction:hgv` gives the kind of the relation for one
+kind of traffic. Rule 4 of `scgraph.sources.osm.travel_profiles` gives the kind of a
+relation for a profile.
 
 `read_turn_restrictions` reads a relation when all of these are true:
 
-1. Its kind for the traveler starts with `no_` or `only_`. So a relation that holds
+1. Its kind for the profile starts with `no_` or `only_`. So a relation that holds
    for some hours only (`restriction:conditional`) is not read.
-2. Its tag `except` does not name a key of the traveler, such as `motorcar` for a
-   car. Example: `except=psv; motorcar` excepts buses and cars, so the relation is
-   not read for a car.
+2. Its tag `except` does not name an access tag key of the profile, such as
+   `motorcar` for a car. Example: `except=psv; motorcar` excepts buses and cars, so
+   the relation is not read for a car.
 3. It has one `from` way, one `to` way, and one `via` node or some `via` ways.
 
 Example: a relation with `restriction=no_left_turn` has the way 10 as `from`, the
@@ -161,31 +157,22 @@ set of met nodes for the two node modes, pass 1 would meet the way twice: each o
 nodes would be a junction, and the way would be cut at every node.
 """
 
-import difflib
 import gc
 import logging
-import warnings
 import math
 import os
 from array import array
-from collections.abc import Callable, Container, Iterable, Iterator, Sequence
+from collections.abc import Callable, Container, Iterator, Sequence
 from typing import NamedTuple
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING
 
 from scgraph.geometry.coordinates import decode_coordinate
-from scgraph.network_model.edge_classes import CLASS_IDS, CLASS_TABLE
+from scgraph.network_model.edge_classes import CLASS_IDS
 from scgraph.geometry.near_nodes import NearNodes
-from scgraph.sources.osm.traveler_rules import (
-    CLASSES_CLOSED_WITHOUT_AN_ACCESS_KEY,
-    TURN_RESTRICTION_KEYS,
-    get_turn_restriction_kind,
-    get_way_direction,
-    is_closed_to,
-)
+from scgraph.sources.osm.travel_profiles import get_turn_restriction_kind
 from scgraph.sources.osm.id_filter import (
     SortedIds,
     read_with_id_filter,
@@ -196,154 +183,16 @@ from scgraph.network_assembly.polylines import (
     cut_polylines,
 )
 from scgraph.infrastructure.step_logs import log_step
-from scgraph.infrastructure.argument_checks import check_is_not_string
-
-if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
-    import osmium
-
-__all__ = [
-    "CYCLEWAYS",
-    "FERRIES",
-    "FOOTWAYS",
-    "HIGHWAY_VALUES",
-    "LOCAL_STREETS",
-    "MAIN_RAILWAY_LINES",
-    "MAIN_ROADS",
-    "MOTORWAYS",
-    "RAILWAY_LINES",
-    "REGIONAL_ROADS",
-    "ROADS_BETWEEN_TOWNS",
-    "STREETS_FOR_BIKES",
-    "STREETS_FOR_CARS",
-    "STREETS_FOR_TRUCKS",
-    "STREETS_FOR_WALKERS",
-    "get_way_direction",
-    "select_main_roads",
-    "select_main_roads_with_class",
-]
 
 # The steps of a build log under one logger name, wherever their module is.
 logger = logging.getLogger("scgraph.pipelines")
 
-
-# THE NAMED LISTS OF CLASSES
-#
-# Each named list below is a tuple of names of classes, for the argument `classes`
-# of `GeoGraph.load_from_osm`. `+` joins two named lists. The load accepts a name
-# that is there twice.
-#
-# A named list names ways. The traveler of the load says which of these ways are
-# open (`scgraph.sources.osm.traveler_rules`). The quoted definitions come from two pages of
-# the OpenStreetMap wiki, `Key:highway` and `Tag:highway=unclassified`
-# (https://wiki.openstreetmap.org/wiki/Key:highway).
-#
-# The first group names the ways by what they are.
-
-# The motorways, with the links that join them to the other roads
-MOTORWAYS = ("motorway", "motorway_link")
-# The roads between large towns, with their links: the roads of the released networks
-MAIN_ROADS = (*MOTORWAYS, "trunk", "trunk_link", "primary", "primary_link")
-# The roads that "often link towns" (secondary) and "smaller towns and villages"
-# (tertiary), with their links
-REGIONAL_ROADS = ("secondary", "secondary_link", "tertiary", "tertiary_link")
-# The streets of a town. An `unclassified` road is one of "the least important
-# through roads". A `residential` road gives "access to housing". On a
-# `living_street`, "pedestrians have legal priority over cars".
-LOCAL_STREETS = ("unclassified", "residential", "living_street")
-# The ways made for bicycles
-CYCLEWAYS = ("cycleway",)
-# The ways made for walkers, and the paths without a stated user
-FOOTWAYS = ("footway", "pedestrian", "path", "steps")
-# The ferries, and the shuttle trains that carry vehicles as in the Channel Tunnel.
-# The traveler of the load says which are open. Their `route` values are their
-# classes. Give them together with classes of roads: a ferry joins two road nodes.
-FERRIES = ("ferry", "shuttle_train")
-# The high-speed lines and the main lines. One load reads roads and ferries, or
-# railway lines.
-MAIN_RAILWAY_LINES = ("rail_highspeed", "rail_main")
-# Every railway line: the branch lines and the other lines too
-RAILWAY_LINES = (*MAIN_RAILWAY_LINES, "rail_branch", "rail_other")
-
-# The second group names the roads and the streets that one kind of traveler uses.
-# None of its named lists holds the ferries.
-
-# For a trip between two towns, without the streets of the towns
-ROADS_BETWEEN_TOWNS = MAIN_ROADS + REGIONAL_ROADS
-# For a car or a van, to every address of a town
-STREETS_FOR_CARS = ROADS_BETWEEN_TOWNS + LOCAL_STREETS
-# For a truck in a town: the through roads, without the streets that give access to
-# housing. An `unclassified` road is "commonly found in industrial, retail, or
-# commercial areas".
-STREETS_FOR_TRUCKS = ROADS_BETWEEN_TOWNS + ("unclassified",)
-# For a bicycle: no motorway and no trunk road. A bike takes a footway or a
-# pedestrian street only where a tag opens it, such as `bicycle=yes`.
-STREETS_FOR_BIKES = (
-    "primary",
-    "primary_link",
-    *REGIONAL_ROADS,
-    *LOCAL_STREETS,
-    *CYCLEWAYS,
-    "path",
-    "footway",
-    "pedestrian",
-)
-# For a walker: no motorway and no trunk road. A walker takes a cycleway only where a
-# tag opens it, such as `foot=yes`.
-STREETS_FOR_WALKERS = (
-    "primary",
-    "primary_link",
-    *REGIONAL_ROADS,
-    *LOCAL_STREETS,
-    *FOOTWAYS,
-    *CYCLEWAYS,
-)
 
 # The length in km at which a way is cut, at the next point. With nodes this close,
 # the origin and the destination of a route join the network near where they are.
 MAX_KM_BETWEEN_NODES = 2
 # The farthest that an end of a ferry may be from the road node that it joins, in km
 FERRY_END_KM = 2
-
-# The classes of a load that names none, for each traveler. For a car and a truck,
-# they are the road classes of the released networks.
-DEFAULT_CLASSES = {
-    "car": MAIN_ROADS + FERRIES,
-    "truck": MAIN_ROADS + FERRIES,
-    "bike": STREETS_FOR_BIKES + FERRIES,
-    "walker": STREETS_FOR_WALKERS + FERRIES,
-}
-# The names of `MAIN_ROADS`, as a set: `select_main_roads` tests each way of a file
-_NAMES_OF_MAIN_ROADS = frozenset(MAIN_ROADS)
-# The `highway` values of a way that the OpenStreetMap wiki gives for a road or a
-# path (https://wiki.openstreetmap.org/wiki/Key:highway). Each one is the name of a
-# class of roads. The values `proposed` and `construction` are roads that are planned
-# or being built. Another name is most often a typing mistake, so a load refuses it.
-HIGHWAY_VALUES = set(MAIN_ROADS) | {
-    "secondary",
-    "secondary_link",
-    "tertiary",
-    "tertiary_link",
-    "unclassified",
-    "residential",
-    "living_street",
-    "service",
-    "pedestrian",
-    "track",
-    "bus_guideway",
-    "escape",
-    "raceway",
-    "road",
-    "busway",
-    "footway",
-    "bridleway",
-    "steps",
-    "corridor",
-    "path",
-    "via_ferrata",
-    "cycleway",
-    "proposed",
-    "construction",
-}
 
 
 def require_osmium() -> ModuleType:
@@ -356,258 +205,6 @@ def require_osmium() -> ModuleType:
             "Reading OSM files needs the optional dependency osmium: pip install scgraph[osm]"
         ) from error
     return osmium
-
-
-def select_main_roads(tags: "osmium.osm.TagList") -> int | None:
-    """Return the direction of a main road (`MAIN_ROADS`), and None for any other way."""
-    return (
-        get_way_direction(tags)
-        if tags.get("highway") in _NAMES_OF_MAIN_ROADS
-        else None
-    )
-
-
-def select_main_roads_with_class(
-    tags: "osmium.osm.TagList",
-) -> tuple[int, str] | None:
-    """Return the direction and the class of a main road, and None for any other way.
-    The class is the `highway` value of the way. Example: a one-way motorway gives
-    `(1, "motorway")`.
-    """
-    direction = select_main_roads(tags)
-    return None if direction is None else (direction, tags["highway"])
-
-
-def select_vehicle_ferries(tags: "osmium.osm.TagList") -> int | None:
-    """Return 0 (both ways) for a vehicle ferry, and None for any other way. A vehicle
-    ferry is a ferry, or a shuttle train that carries cars and lorries (as in the Channel
-    Tunnel), that is not closed to motor vehicles.
-    """
-    if tags.get("route") in FERRIES and "no" not in (
-        tags.get("motor_vehicle"),
-        tags.get("motorcar"),
-    ):
-        return 0
-    return None
-
-
-def select_vehicle_ferries_with_class(
-    tags: "osmium.osm.TagList",
-) -> tuple[int, str] | None:
-    """Return the direction and the class of a vehicle ferry, and None for any other
-    way. The class is the `route` value of the way. Example: a shuttle train gives
-    `(0, "shuttle_train")`.
-    """
-    direction = select_vehicle_ferries(tags)
-    return None if direction is None else (direction, tags["route"])
-
-
-def select_rail(tags: "osmium.osm.TagList") -> int | None:
-    """Return 0 (both ways) for a railway line (`railway=rail`) that is not a siding,
-    a spur or a yard track, and None for any other way.
-    """
-    if tags.get("railway") != "rail":
-        return None
-    # Of the service tracks, only a crossover is kept: it joins the two tracks of a
-    # double line drawn track by track. Without it, one track is an island.
-    if tags.get("service") not in (None, "crossover"):
-        return None
-    # A track carries trains both ways, and the two tracks of a double line have the
-    # same km. A `oneway` tag is not followed: where no crossover lies beyond the end
-    # of a one-way track (a terminus, the edge of an extract), that end would have no
-    # return and would fall out of the strongly connected network.
-    return 0
-
-
-def select_rail_with_class(
-    tags: "osmium.osm.TagList",
-) -> tuple[int, str] | None:
-    """Return the direction and the class of a railway line, and None for any other
-    way. A line with `highspeed=yes` has the class `rail_highspeed`. Another line has
-    the class of its `usage` value: `rail_main` for `main`, `rail_branch` for `branch`,
-    and `rail_other` for any other value or none.
-    """
-    direction = select_rail(tags)
-    if direction is None:
-        return None
-    if tags.get("highspeed") == "yes":
-        return direction, "rail_highspeed"
-    usage = {"main": "rail_main", "branch": "rail_branch"}
-    return direction, usage.get(tags.get("usage"), "rail_other")
-
-
-def resolve_classes(
-    classes: Iterable[str] | None, traveler: str = "car"
-) -> tuple[list[str], str]:
-    """Return the names of the classes of the ways to keep, and their edge mode.
-
-    `classes` is the argument of `GeoGraph.load_from_osm`. The names come back
-    sorted, each one once. So two calls that name the same classes, in any order,
-    keep the same ways with the same class ids.
-
-    Example: `["trunk", "motorway", "trunk"]` gives `(["motorway", "trunk"], "road")`,
-    and `["rail_main"]` gives `(["rail_main"], "rail")`.
-
-    Args:
-        classes: A list of names, or None for the classes of the traveler in
-            `DEFAULT_CLASSES`. A name is a class of `CLASS_TABLE` or a value of
-            `HIGHWAY_VALUES`.
-        traveler: One of `scgraph.sources.osm.traveler_rules.TRAVELERS`, as
-            `check_traveler` checks it.
-
-    Returns:
-        The sorted names, and their edge mode: `rail` for railway lines, and `road`
-        for roads and ferries.
-
-    Raises:
-        TypeError: `classes` is a string: a list of names is expected.
-        ValueError: No name is given, or a name is not a class. The names have more
-            than one edge mode, or the edge mode of the sea lanes or of the flights.
-            Every name is a class of ferries: a ferry joins two road nodes, so a load
-            of ferries alone keeps no way.
-    """
-    check_is_not_string(classes, "classes")
-    class_names = sorted(
-        set(DEFAULT_CLASSES[traveler] if classes is None else classes)
-    )
-    if not class_names:
-        raise ValueError(
-            "classes is empty: name one class at least, or give no classes to "
-            "load the default classes of the traveler"
-        )
-    edge_mode_of_class = {row["name"]: row["edge_mode"] for row in CLASS_TABLE}
-    known_names = HIGHWAY_VALUES | edge_mode_of_class.keys()
-    unknown_names = [
-        f"'{name}'"
-        + "".join(
-            f" (did you mean '{close_name}'?)"
-            for close_name in difflib.get_close_matches(name, known_names, n=1)
-        )
-        for name in class_names
-        if name not in known_names
-    ]
-    if unknown_names:
-        raise ValueError(
-            f"classes names {', '.join(unknown_names)}: not a class of scgraph, "
-            "and not a `highway` value of a road or of a path. "
-            "`scgraph.sources.osm.reader.HIGHWAY_VALUES` holds these values. Give a "
-            "`select` function to keep the ways of another value"
-        )
-    edge_modes = {edge_mode_of_class.get(name, "road") for name in class_names}
-    if len(edge_modes) > 1 or not edge_modes <= {"road", "rail"}:
-        raise ValueError(
-            f"The classes {class_names} have the edge modes {sorted(edge_modes)}. "
-            "One load reads roads and ferries, or railway lines: "
-            "build_geograph('osm_region_multimodal', region=...) builds a network "
-            "with every edge mode"
-        )
-    if set(class_names) <= set(FERRIES):
-        raise ValueError(
-            f"The classes {class_names} are ferries. A ferry joins two "
-            "road nodes: name the classes of the roads with them"
-        )
-    return class_names, edge_modes.pop()
-
-
-def warn_of_closed_classes(class_names: Iterable[str], traveler: str) -> None:
-    """Warn when a caller names classes that are closed to the traveler.
-
-    Such a class is closed without an access key
-    (`CLASSES_CLOSED_WITHOUT_AN_ACCESS_KEY`), and it is not a default class of the
-    traveler. The load keeps its ways only where a tag opens them. So the named
-    list of another traveler gives a network without most of its ways.
-
-    Example: `STREETS_FOR_BIKES` with the traveler `car` warns of `cycleway`,
-    `footway`, `path` and `pedestrian`.
-    """
-    closed = sorted(
-        set(class_names)
-        & CLASSES_CLOSED_WITHOUT_AN_ACCESS_KEY[traveler]
-        - set(DEFAULT_CLASSES[traveler])
-    )
-    if closed:
-        warnings.warn(
-            f"The classes {closed} are closed to a {traveler}: the load keeps "
-            "their ways only where a tag opens them. Name the traveler of these "
-            "classes with the argument traveler",
-            stacklevel=3,
-        )
-
-
-def build_selects_for_classes(
-    class_names: Iterable[str],
-    edge_mode: str,
-    traveler: str = "car",
-    vehicle_height_meters: float | None = None,
-    vehicle_weight_tonnes: float | None = None,
-) -> tuple[Callable, Callable | None, tuple[str, ...]]:
-    """Return the select functions and the tag keys that keep the ways of some classes
-    that are open to a traveler.
-
-    The class of a road is its `highway` value: `residential` or `service` as well
-    as `motorway`. The class of a ferry is its `route` value. The select functions
-    keep a way of these classes unless it is closed to the traveler, and give its
-    direction for the traveler (`scgraph.sources.osm.traveler_rules`). A railway line gets
-    its class from `select_rail_with_class`. The traveler has no effect on railway
-    lines.
-
-    Example: with `["motorway", "residential"]`, the edge mode `road` and a car, the
-    first function returns `(1, "motorway")` for a motorway, `(0, "residential")` for
-    a two-way residential street and None for a primary road. The second value is
-    None, and the tag keys are `("highway",)`. With `"ferry"` among the names, the
-    second function returns `(0, "ferry")` for a ferry, and the tag keys are
-    `("highway", "route")`.
-
-    Args:
-        class_names: The names of the classes to keep, as `resolve_classes` returns
-            them.
-        edge_mode: The edge mode of these classes: `rail` for railway lines, and
-            `road` for roads and ferries.
-        traveler: One of `scgraph.sources.osm.traveler_rules.TRAVELERS`.
-        vehicle_height_meters: The height of the vehicle in meters, or None.
-        vehicle_weight_tonnes: The weight of the vehicle in tonnes, or None.
-
-    Returns:
-        The select function of the ways, the select function of the ferries, and the
-        tag keys of the ways that reach them. The select function of the ferries is
-        None when no name is a class of ferries.
-    """
-    class_names = frozenset(class_names)
-
-    def keep_named_classes(select_with_class):
-        def select(tags):
-            selected = select_with_class(tags)
-            if selected is None or selected[1] not in class_names:
-                return None
-            return selected
-
-        return select
-
-    if edge_mode == "rail":
-        return keep_named_classes(select_rail_with_class), None, ("railway",)
-
-    limits = (vehicle_height_meters, vehicle_weight_tonnes)
-
-    # Each function tests the class first: a way of another class costs one lookup.
-    def select_roads(tags):
-        highway = tags.get("highway")
-        if highway not in class_names or is_closed_to(
-            tags, highway, traveler, *limits
-        ):
-            return None
-        return get_way_direction(tags, traveler), highway
-
-    def select_ferries(tags):
-        route = tags.get("route")
-        if route not in class_names or is_closed_to(
-            tags, route, traveler, *limits
-        ):
-            return None
-        return 0, route
-
-    if class_names.isdisjoint(FERRIES):
-        return select_roads, None, ("highway",)
-    return select_roads, select_ferries, ("highway", "route")
 
 
 @contextmanager
@@ -1070,28 +667,28 @@ class TurnRestriction(NamedTuple):
 
 
 def read_turn_restrictions(
-    source: "str | os.PathLike | object", traveler: str = "car"
+    source: "str | os.PathLike | object", travel_profile: dict
 ) -> list[TurnRestriction]:
-    """Read the turn restrictions of an OpenStreetMap file for a traveler.
+    """Read the turn restrictions of an OpenStreetMap file for a travel profile.
 
     Args:
         source: The path of an OSM file, or a source object, as `locate_ways`
             takes. The function calls `source.stream(osmium.osm.RELATION)` once.
-        traveler: One of `scgraph.sources.osm.traveler_rules.TRAVELERS`. A walker follows
-            no turn restriction, so the function reads no file for a walker.
+        travel_profile: A row, as
+            `scgraph.sources.osm.travel_profiles.read_travel_profile` returns it.
 
     Returns:
         The turn restrictions that the rules of the module docstring keep.
     """
-    if not TURN_RESTRICTION_KEYS[traveler]:
-        return []
     osmium = require_osmium()
     restrictions = []
     with _open_source(source, osmium.osm.RELATION) as file:
         for relation in osmium.FileProcessor(
             file, osmium.osm.RELATION
         ).with_filter(osmium.filter.TagFilter(("type", "restriction"))):
-            kind = get_turn_restriction_kind(relation.tags, traveler) or ""
+            kind = (
+                get_turn_restriction_kind(relation.tags, travel_profile) or ""
+            )
             if not kind.startswith(("no_", "only_")):
                 continue
             # The ids of the members of each role, by the type of the member:

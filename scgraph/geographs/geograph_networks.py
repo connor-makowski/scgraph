@@ -643,7 +643,7 @@ class GeoGraphNetworks:
             - Default: None: no option
             - Example: `GeoGraph.build_geograph("osm_extract_ways", options={"url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf", "classes": ["primary", "secondary"]})`
             - Note: An option with its default value counts as an option that is not given. For `osm_extract_ways`, the same classes in another order are the same options
-            - Note: An option that the network does not have raises a ValueError before any download. `osm_extract_ways` also refuses then an address with another ending, a name that is not a class, and a `load_turn_restrictions` that is not true or false
+            - Note: An option that the network does not have raises a ValueError before any download. `osm_extract_ways` also refuses then an address with another ending, a name that is not a class, and an unknown travel profile
         - `cache_dir`
             - Type: str | None
             - What: Path to the local cache directory
