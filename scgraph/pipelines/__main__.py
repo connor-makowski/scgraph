@@ -1,9 +1,10 @@
 """The command line of the pipelines.
 
-`python -m scgraph.pipelines NAME [--region R ...] [--cache-dir D] [--validate]` builds
-a network without loading it, and prints the path of its file. With `--validate`, the
-network enters the cache only if it passes the validation cases of the pipeline. `--help` lists
-the other options.
+`python -m scgraph.pipelines NAME [--region R] [--option NAME=VALUE] [--cache-dir D]
+[--validate]` builds a network without loading it, and prints the path of its file. The
+command takes `--region` once for each region, and `--option` once for each option. With
+`--validate`, the network enters the cache only if it passes the validation cases of the
+pipeline. `--help` lists the other options.
 """
 
 import argparse

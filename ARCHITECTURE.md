@@ -68,13 +68,35 @@ Each graph operation has two implementations that give the same results:
 
 `bmssp` is the one exception. Both builds run the same module, `scgraph/search/bmssp_search.py`, with the library bmsspy. bmsspy chooses its own solver: compiled when it has its extension, in pure Python otherwise.
 
+### The Folders of the Domains
+
+The modules of `scgraph/` are in folders, one folder for each domain. A domain is one part of the problem, such as the searches on a graph or the readers of outside data. The docstring of the `__init__.py` of each folder gives its responsibility. A module may import the modules of its own folder, of `infrastructure`, and of the folders in the right column:
+
+| Folder | What it holds | May also import |
+|---|---|---|
+| `infrastructure` | Files and downloads, the logs of the steps, the deprecation warnings, the checks of arguments and arrays | Nothing else |
+| `geometry` | The storage of coordinates, the distances, the Hilbert order, the index of near nodes, the simplification of lines | Nothing else |
+| `search` | `Graph`, `CHGraph`, `TNRGraph`, `GridGraph`, the reductions and the Pareto paths. These modules know node ids only, and no point | Nothing else |
+| `network_model` | What a network holds: the node modes, the classes, the shapes, the turn restrictions, the elevations and the network file | `geometry`, `search` |
+| `network_distribution` | The released networks, the networks of release 3.6.0, and the cache directory | `network_model` |
+| `metrics` | The weights of a metric, and the weight of an off-graph leg | `network_model`, `geometry` |
+| `snapping` | The indexes that snap a point to its closest nodes | `network_model`, `geometry` |
+| `network_assembly` | The production of network arrays: from the pieces of a source, from a part of a network, or from several networks | `network_model`, `geometry`, `search` |
+| `sources` | The readers of OpenStreetMap (`sources/osm/`), of GeoJSON, of OSMnx graphs and of elevation tiles | `network_assembly`, `network_model`, `network_distribution`, `geometry` |
+| `pipelines` | The networks that scgraph builds from their online sources | `sources`, `network_assembly`, `network_model`, `network_distribution`, `geometry`, `search` |
+| `geographs` | `GeoGraph` and its mixins. A method of `GeoGraph` calls the other folders for each task | Every folder above |
+
+The entry points `scgraph/__init__.py`, `scgraph/utils.py` and each `__main__.py` may import every folder. A module of a folder never imports an entry point. `utils/check_domain_imports.py` checks this map in the lint session. The map has no exception: a new module goes into the folder of its domain.
+
+A kernel with a C++ version has its pure-Python version in the folder of its domain, such as `scgraph/search/graph_reduction.py` or `scgraph/network_assembly/edge_selection.py`.
+
 ### Pipeline Subsystem (`scgraph.pipelines`)
 
 The package `scgraph.pipelines` builds networks from their online sources. A pipeline is one module of this package. It lists the sources of one network and has a `build` function. The docstring of `scgraph.pipelines` gives the contract of a pipeline, and lists the steps of a build with their modules.
 
 * `network_builder.build_network_file` downloads the sources and calls `build` in a work folder. It writes a `.scgraph` file with the metadata of the build in its header, then moves the file into the cache.
-* `derived_networks.derive_network_file` writes a network file from another network file, the parent file, and downloads nothing. The derived file holds some node modes of the parent file, and the nodes of the node modes that `bbox_node_modes` names inside a bbox. It reads the header of the parent file only, and imports no pipeline.
-* The costly functions of `step2_land_mask` and of `scgraph.network_assembly.assembly` have a C++ version in `scgraph/cpp/src/` (`assembly.hpp`) and in `scgraph/cpp/src/pipelines/` (`land_mask.hpp`). Their pure-Python version gives the same results.
+* `derived_networks.derive_network_file` writes a part of a network file, the parent file, as a new network file. It downloads nothing. It takes the arguments of `GeoGraph.select`, and calls the same function, `network_selection.select_part` (section 2, *Selecting a Part and Joining Networks*).
+* The costly functions of `step2_land_mask` and of `scgraph.network_assembly.assembly` have a C++ version in `scgraph/cpp/src/` (`network_assembly.hpp`) and in `scgraph/cpp/src/pipelines/` (`land_mask.hpp`). Their pure-Python version gives the same results.
 
 A build of roads runs these steps in this order. Each line says, on the right, what the step does for the turn restrictions.
 
@@ -169,6 +191,45 @@ A `GeoGraph` adds these attributes to its `Graph`:
 * **`intermediate_nodes`**: The shape of each edge: `intermediate_nodes[u][v] = [[lat, lon], ...]`. The shape of an edge is the list of points that draw it on a map between its two nodes.
 * **Node order**: A `.scgraph` file numbers its nodes along a 2D Hilbert curve. This curve is one line that visits every cell of a square grid, so that cells close on the line are close on the grid. A network with several node modes groups its nodes by node mode first, in the order of `node_modes`, then orders each group along the curve. Two nodes that are close on the globe then have close ids: a search reads nearby parts of memory, and the snapping index is faster.
 
+### Network Arrays: One Form for Every Load and Save
+
+The **network arrays** of a network are its arrays, in a dict by the names of a network file (section 7). `network_file.ARRAYS` gives the format of each name: the entity that has one value in the array (a node, an edge or a shape point), its dtypes, and whether a file holds it. The assembly, the selection and the join read `ARRAYS`, so a new array needs no change in their code. Three arrays never enter a file:
+
+* `node_mode_ids`: the node mode id of each node. The header gives the count of the nodes of each node mode in its place.
+* `edge_is_bridge_or_tunnel`: 1 for an edge on a bridge or in a tunnel. The elevations read it.
+* `edge_way_ids`: the OpenStreetMap way of each edge. The turn restrictions read it.
+
+Every loader produces network arrays and a header, then calls one constructor, `GeoGraph._from_network_arrays` (`scgraph/geographs/geograph_arrays.py`):
+
+| Way to get a geograph | What produces the network arrays |
+|---|---|
+| `load_from_scgraph`, `load_geograph`, `build_geograph` | `network_file.read` |
+| `load_from_osm`, and the pipeline `osm_extract_ways` | `sources/osm/reader.read_network_arrays`, with the steps of `network_assembly/assembly.py` |
+| `load_from_geojson`, `load_from_osmnx_graph` | The pieces of `sources/geojson.py` or `sources/osmnx.py`, then `assembly.build_graph_from_pieces`, `keep_components` and `order_nodes` |
+| `load_from_graphjson` | The edges of the JSON file |
+| `select` | `network_assembly/network_selection.select_part` |
+| `join` | `network_assembly/network_joining.join_network_arrays` |
+
+`assembly.order_nodes` is the one function that puts nodes in the order of a network file. `_from_network_arrays` trusts the `node_order` of a header, and orders nothing.
+
+`GeoGraph._get_network_arrays` gives the network arrays and the header of a geograph. `save_as_scgraph` writes them with `network_file.write`, and `select` and `join` start from them. While the geograph has no edit, these arrays are the arrays that it holds, such as views of a mapped file, without a copy. After an edit, the method builds the arrays from the graph and orders the nodes again.
+
+### Selecting a Part and Joining Networks
+
+`GeoGraph.select` returns a new geograph of a part of a geograph: some node modes, some classes, the nodes inside a bbox, and the strongly connected components of a minimum size. It calls `network_selection.select_part`. The docstring of [`network_selection.py`](scgraph/network_assembly/network_selection.py) gives the steps with an example. Each step sets one byte for each node (`is_node_kept`) or each edge. The kernel `select_edges` then takes the part in one pass (`scgraph/cpp/src/edge_selection.hpp`, pure-Python version `scgraph/network_assembly/edge_selection.py`). No step loops in Python over the edges of the network. In a mapped file, an array that keeps one range of positions stays a view of the file.
+
+The header of a part records the arguments of the call under the key `selection`. `derive_network_file` adds the `parent_content_sha256` of the parent file there. A part has no `scgraph_file`, because it is not the file of its parent.
+
+`GeoGraph.join` returns one geograph of several geographs: all their nodes and edges, and connectors at the hubs and at the connection points. It calls `network_joining.join_network_arrays`. The docstring of [`network_joining.py`](scgraph/network_assembly/network_joining.py) gives the rules of a connector. The multimodal pipelines find the node of a land connector with the same class, `LandConnectorSearch`.
+
+### Elevations
+
+The elevations of a geograph are data, not metrics. A geograph has them when `has_elevations` is True: after `add_elevations`, or after a load of a file that holds them. They are four arrays of network arrays: `node_elevations_m`, `edge_elevation_gains_dm`, `edge_elevation_losses_dm` and `edge_steepest_grades_permille` (section 7). The dict of an edge (`get_edges`) gives them as `elevation_gain`, `elevation_loss` and `steepest_grade_percent` (`metric.ELEVATION_KEYS`). So a metric reads them in its `edge_weight_fn`.
+
+* [`scgraph/network_model/elevations.py`](scgraph/network_model/elevations.py) holds the rules of the elevations of a network: the sea, the ports, the ferries, the bridges, the tunnels and the connectors. It also holds the form of the values in a file.
+* [`scgraph/sources/elevation_tiles.py`](scgraph/sources/elevation_tiles.py) reads the tiles and applies these rules (`compute_edge_elevations`), in pure Python in both builds.
+* `add_elevations` adds the record of the tiles to the `sources` of the header. An edit removes the elevations and this record.
+
 ### Classes and Metrics
 
 A `GeoGraph` also holds the class of each edge and the metrics of the network. Its code is in these modules:
@@ -189,7 +250,7 @@ A `GeoGraph` also holds the class of each edge and the metrics of the network. I
 Two docstrings explain this code with an example:
 
 * The docstring of [`edge_classes.py`](scgraph/network_model/edge_classes.py) defines the class id and the edge id. It shows how the geograph finds the class of an edge by its two nodes, before and after an edit.
-* The docstring of [`metrics.py`](scgraph/metrics/metric.py) defines a metric and an array by edge id. It shows how `create_metric` computes the weights.
+* The docstring of [`metric.py`](scgraph/metrics/metric.py) defines a metric and an array by edge id. It shows how `create_metric` computes the weights.
 
 * **The edges**: `graph_object._get_edge_arrays()` gives the edges by origin, in three arrays: `node_first_edge_ids`, `edge_destination_node_ids` and the lengths.
 * **Where the classes come from**: A loader gives the classes, or the constructor with its arguments `class_table` and `edge_classes`. `class_table` gives the rows `{"name", "edge_mode"}`. `edge_classes` gives, for each node, a dict from the destination of an edge to the name of its class. `intermediate_nodes` has the same structure.
@@ -197,9 +258,8 @@ Two docstrings explain this code with an example:
 * **The array of the class ids**: A network file and the weights per km of `create_metric` need a `uint8` array by edge id: the class id of each edge. The geograph keeps this array beside the arrays of the edges.
 * **The metrics**: Each metric is one record, with a `float64` array of weights by edge id and the weight per km of the off-graph legs (`off_graph_weight_per_km`). The record of `length` has no array: its weights are those of `graph_object`. The geograph builds this record without a read of the edges, and builds it again when `graph_object` or `geograph_units` changes. The attribute `metrics` lists the names of the metrics, and `metric_table` gives their rows.
 * **An edge without a class**: Its class id is 255, its edge mode is `None`, and it has no weight at a hub. In `create_metric`, it takes the weight per km of the edge mode `None`: a number of `weight_per_km` gives it, and a dict by edge mode gives it with the key `None`.
-* **The elevation metrics**: `create_elevation_metrics` creates the metrics `elevation_gain` and `elevation_loss` from elevation tiles. [`scgraph/sources/elevation_tiles.py`](scgraph/sources/elevation_tiles.py) reads the tiles and explains how it computes the two values, in pure Python in both builds.
 * **The kernels**: The kernels of the weights have a C++ version (`scgraph/cpp/src/metric_weights.hpp`) and a pure-Python version (`scgraph/metrics/metric_weights.py`).
-* **The default metric**: `default_metric` names the metric of a query that names no metric. It is `length`, until a loader or the caller sets it. For example, `load_from_osmnx_graph` sets it to `travel_time` with `weight_key="travel_time"`, and the `length` of this geograph is still in km.
+* **The default metric**: `default_metric` names the metric of a query that names no metric. It is `length`, until the caller sets it. For example, after `load_from_osmnx_graph`, `geograph.default_metric = "travel_time"` makes a query find the fastest route, and the `length` of this geograph is still in km.
   * A query raises a `ValueError` while the geograph does not have its default metric, for example after an edit removes a raw default metric.
 * **One `Graph` for each metric**: For `length`, `get_graph_object(metric)` returns `graph_object`. For another metric, it builds a `Graph` from `node_first_edge_ids`, `edge_destination_node_ids` and the weights of the metric, at the first query by this metric.
   * In the C++ build, the graphs of all the metrics share `node_first_edge_ids` and `edge_destination_node_ids`.
@@ -215,7 +275,8 @@ Two docstrings explain this code with an example:
 | The edges (`node_first_edge_ids`, `edge_destination_node_ids`, lengths) | Are read again from `graph_object` at the next read of an edge or of a metric | At this next read |
 | The array of the class ids | Is dropped with the arrays of the edges | When `create_metric` or `save_as_scgraph` needs it |
 | The metrics created by `create_metric()` | Keep their saved definition (`MetricDefinition`). Their weights and metric `Graph` are dropped in O(1) | Lazily at the next read, query, or `prepare()`, in dependency order. Raises `ValueError` if `edge_weights` names a deleted edge |
-| Raw metrics without a definition (loaded from a `.scgraph` file or OSMnx, or created by `create_elevation_metrics()`), plus `weighted_sum_of` and `edge_weight_fn` metrics depending on them | Removed, with one `UserWarning` that gives their names | Never: the caller creates them again with `create_metric` or `create_elevation_metrics` |
+| Raw metrics without a definition (loaded from a `.scgraph` file or OSMnx), plus `weighted_sum_of` and `edge_weight_fn` metrics depending on them | Removed, with one `UserWarning` that gives their names | Never: the caller creates them again with `create_metric` |
+| The elevations, and each metric whose `edge_weight_fn` read them | Removed, with a `UserWarning` | Never: the caller calls `add_elevations` again, then creates the metrics again |
 
 An edit method of a `GeoGraph` invalidates cached weights and removes raw metrics at the call: `add_coord_node` or `remove_edge` (when the edge existed), for example. An edit made on `graph_object` directly is found later:
 
@@ -407,7 +468,7 @@ The code, the tests and the documents use these words for a reduction, each with
 
 The kernel `build_graph_reduction` is the function that builds a reduction, in C++ and in pure Python. It builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric. Two nodes keep every route that no other route dominates (*Dominates* in the table above). Of several routes with the same weights, the kernel keeps one. `Graph.create_reduction` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed. An edit of a graph drops the built reduction. The graph keeps its `ReductionSettings`, the saved arguments of `create_reduction()` (`scgraph/search/graph_utils.py`). The next search or `prepare()` that needs the reduction builds it again.
 
-Every loader of `GeoGraph` calls `GeoGraph.create_reduction` at the end of its load, unless it gets `reduce_iterations=0`. Every loader calls it with `lazy=True`: it records the reduction rule and the iterations, and builds nothing. The first query or `prepare()` that needs the reduction builds one reduction for every metric of the geograph (section 2, *Classes and Metrics*). So a user who creates metrics after the load pays one build. The reduction rule runs once, because every reduction rule reads the edges and not the weights. The kernel then runs once, with the weights of `length` and of each metric that is not a plain sum. A plain sum is a metric that `create_metric` made with `weighted_sum_of` and without `edge_weights`, while each metric that it names keeps its weights. `graph_object` and the graph of each metric read this reduction with the weights of their metric. The graph of a plain sum reads the same arrays, with one array of weights for each reduced graph: the same sum of the weights of the metrics that it names. Called without `lazy=True`, `create_reduction()` builds the reduction at the call.
+The constructor of `GeoGraph` calls `GeoGraph.create_reduction(lazy=True)`, so every loader records the default reduction. This call records the reduction rule and the iterations, and builds nothing. `remove_reduction()` after the load drops it. The first query or `prepare()` that needs the reduction builds one reduction for every metric of the geograph (section 2, *Classes and Metrics*). So a user who creates metrics after the load pays one build. The reduction rule runs once, because every reduction rule reads the edges and not the weights. The kernel then runs once, with the weights of `length` and of each metric that is not a plain sum. A plain sum is a metric that `create_metric` made with `weighted_sum_of` and without `edge_weights`, while each metric that it names keeps its weights. `graph_object` and the graph of each metric read this reduction with the weights of their metric. The graph of a plain sum reads the same arrays, with one array of weights for each reduced graph: the same sum of the weights of the metrics that it names. Called without `lazy=True`, `create_reduction()` builds the reduction at the call.
 
 With the C++ extension, the star-mesh rule and the build of its reduction run on several threads. `scgraph/cpp/src/tasks_on_threads.hpp` explains how many threads a kernel uses, and why its result does not depend on their count.
 
@@ -545,15 +606,15 @@ flowchart TD
 ### Persistent Filesystem Cache (`SCGRAPH_CACHE_DIR`)
 
 scgraph keeps the networks that it builds or downloads in a cache directory (default on Linux: `~/.cache/scgraph`). The module `scgraph/geographs/geograph_networks.py` loads, builds, lists and clears the networks of scgraph, and downloads the file of a network of a network release into the cache. The module `scgraph/network_distribution/built_in_geographs.py` downloads the seven networks of release 3.6.0 and warns that they are deprecated. `geograph_networks.py` converts each one. The module `scgraph/network_distribution/cache_directory.py` holds the names of the folders below, the read and the write of `cache.json`, and the guard that refuses a save into `networks/`. The cache directory holds:
-* **Built networks**: `networks/<name>/<region>/<content_sha256>.scgraph` next to a `cache.json` that names the file and gives the download time. A build with options has one more folder, `options_<digest of the options>`, and the header of its file holds the options. The folder `networks/` holds a `CACHEDIR.TAG` file, so a backup tool can leave it out. A save also reads this tag: `save_as_scgraph` and `save_as_graphjson` refuse a file under a folder `networks/` that holds it.
+* **Built networks**: `networks/<name>/<region>/<content_sha256>.scgraph` next to a `cache.json` that names the file and gives the download time. A build of several regions has the folder `regions_<digest of the regions>` in place of `<region>`. A build with options has one more folder, `options_<digest of the options>`, and the header of its file holds the options. The folder `networks/` holds a `CACHEDIR.TAG` file, so a backup tool can leave it out. A save also reads this tag: `save_as_scgraph` and `save_as_graphjson` refuse a file under a folder `networks/` that holds it.
 * **Built-in networks**: `<name>.graphjson` is a built-in network of release 3.6.0 that `load_geograph` downloaded. `<name>.scgraph` is its conversion, which the first load writes and later loads read. A damaged conversion is made again from the `.graphjson`.
 * **Network Releases**: `releases/<tag>/<name>.scgraph` is a network file that `load_geograph` downloaded from the network release `<tag>`, and `<name>.no_shapes.scgraph` is the same network without edge shapes. A file gets this name only after its content is checked, so a later load does not check it again. The guide [scgraph/pipelines/README.md](scgraph/pipelines/README.md), Part 4, shows the steps of a load.
 * **Atomic Writes**: A build writes into its work folder: `.work/<name>/<region>` of the cache directory, or the `work_dir` of the caller. A build with options has the same folder `options_<digest of the options>` in `.work/` as in `networks/`. It then moves the finished `.scgraph` file into the cache.
   * The file arrives beside its final place and takes its name in one step. `cache.json` is written the same way, after the file. `cache.json` therefore always names a whole file.
-  * A build that succeeds removes its work folder. A build that fails keeps its work folder, with the downloaded sources. The next build resumes from it, and `refresh=True` empties it first.
-  * The work folder holds `scgraph_work.json`: the pipeline, its `PIPELINE_VERSION`, the region, the options and the version of scgraph. When `scgraph_work.json` gives other values, a build does not reuse the files, which may follow old rules. It empties its own folder first, and it refuses a folder that the caller gave until the caller passes `refresh=True`. The other files of the folder are the downloaded sources (`sources/`) and the files of the steps, such as `ways.done` of the OpenStreetMap pipelines.
-* **Elevation tiles**: `elevation/skadi/<tile>.hgt.gz` is an elevation tile that `create_elevation_metrics` downloaded, such as `N19W100.hgt.gz`. A later call reads it from there. `clear_geograph_cache()` keeps it.
-* **Offline Operation**: With `SCGRAPH_OFFLINE=1` or `local_files_only=True`, scgraph makes no network request. It loads only what the cache holds.
+  * A build that succeeds removes its work folder. A build that fails keeps its work folder, with the downloaded sources. The next build resumes from it, and `rebuild=True` empties it first.
+  * The work folder holds `scgraph_work.json`: the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When `scgraph_work.json` gives other values, a build does not reuse the files, which may follow old rules. It empties its own folder first, and it refuses a folder that the caller gave until the caller passes `rebuild=True`. The other files of the folder are the downloaded sources (`sources/`) and the files of the steps, such as `ways.done` of the OpenStreetMap pipelines.
+* **Elevation tiles**: `elevation/skadi/<tile>.hgt.gz` is an elevation tile that `add_elevations` downloaded, such as `N19W100.hgt.gz`. A later call reads it from there. `clear_geograph_cache()` keeps it.
+* **Offline Operation**: With `SCGRAPH_OFFLINE=1` or `offline=True`, scgraph makes no network request. It loads only what the cache holds.
 * **Cache Management**: `GeoGraph.clear_geograph_cache()` removes the cached networks. It leaves every other file of the directory in place.
 
 ---
@@ -595,7 +656,7 @@ All multi-byte integers are **little-endian**:
 | next | 0 to 63 | Zeros, up to a multiple of 64 bytes |
 | array section | variable | The arrays, each starting at a multiple of 64 bytes |
 
-In the example, the header of 1,714 bytes ends at byte 1,761, so the arrays start at byte 1,792. `write` stores the arrays in the order of *Stored Binary Arrays*; a reader finds an array by its name and `offset`, so this order is not a rule of the format.
+In the example, the header of 1,717 bytes ends at byte 1,764, so the arrays start at byte 1,792. `write` stores the arrays in the order of *Stored Binary Arrays*; a reader finds an array by its name and `offset`, so this order is not a rule of the format.
 
 ### Header JSON Schema
 
@@ -635,7 +696,7 @@ The header of the example, one line for each row:
       {"name": "port", "node_count": 1, "source": "ports"}
     ],
     "node_order": "hilbert",
-    "pipeline": {"name": "example", "region": "normandy", "version": 1},
+    "pipeline": {"name": "example", "regions": ["normandy"], "version": 1},
     "sources": [
       {"credit": "© OpenStreetMap contributors", "license": "ODbL-1.0", "name": "osm"},
       {"credit": "Eurostat, SeaRoute", "license": "EUPL-1.2", "name": "sea"},
@@ -659,11 +720,11 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 | `metadata.node_modes` | `list[dict]` | One row for each node mode: its `name`, the `source` of its node ids, and its `node_count`. A row has `"has_turn_restrictions": true` when the node mode follows turn restrictions: a junction may then have several nodes (`scgraph/network_model/turn_restrictions.py`). A row has `"edge_source"`, a source name, when the edges of the node mode come from another source than its node ids: the row of `airport` has `"edge_source": "flights"`. |
 | `metadata.default_off_graph_circuity`, `metadata.default_node_addition_circuity` | `float` | The two circuity defaults of the `GeoGraph` that `save_as_scgraph` saved. A file without them (a file of a pipeline) loads with the defaults of the constructor, 1 and 4. |
 | `metadata.classes` | `list[dict]` | Only with `edge_class_ids`: one row for each class, its `name` and `edge_mode`. 255 rows at most. |
-| `metadata.pipeline` | `dict` | The pipeline that built the file: `name`, `region`, and `PIPELINE_VERSION` as `version`. |
+| `metadata.pipeline` | `dict` | The pipeline that built the file: `name`, `regions` (a sorted list, or null for a pipeline without regions), `PIPELINE_VERSION` as `version`, and `options` when the build has some. |
 | `metadata.software` | `dict` | The `scgraph` version, `backend` (`cpp` or `python`) and `platform` of the build. |
 | `metadata.sources` | `list[dict]` | The sources: name, URL, digest, size, license, credit, version. |
 | `metadata.description` | `str` | Optional. A text about the network. |
-| `metadata.derivation` | `dict` | Only in a file of `scgraph.pipelines.derived_networks`: `parent_content_sha256`, `node_modes`, `bbox`, `bbox_node_modes`, `min_component_nodes`. Such a file has no `description`. |
+| `metadata.selection` | `dict` | Only in a part of a network (`GeoGraph.select`, `derive_network_file`): the `node_modes`, `classes`, `bbox`, `node_modes_cut_by_bbox` and `min_node_count_of_component` of the selection. A file of `derive_network_file` also records `parent_content_sha256`. A part has no `description`. |
 
 **A row of `metadata.metrics`.** It has the `name` of the metric (small letters, digits and `_`, starting with a letter), and may have a free-text `units` and `description`. The row of `length` has its `units`: `km`, `m`, `mi` or `ft`. Each other row has `off_graph_weight_per_km`, zero or more: the weight of 1 km of an off-graph leg.
 
@@ -691,9 +752,10 @@ The latitude comes first, as in `EPSG:4326`; `save_as_geojson` puts the longitud
 | `metric_length` | `float64` | $M$ | edge | Its length, in the `units` of `length`. |
 | `metric_<name>` *(opt)* | `float64` | $M$ | edge | Its weight in the metric `<name>`, infinity if closed, never below zero or NaN. |
 | `edge_class_ids` *(opt)* | `uint8` | $M$ | edge | Its class id: a row of `metadata.classes`, or 255 for no class. |
-| `edge_elevation_gains_dm` *(opt)* | `uint16` | $M$ | edge | The height that it climbs along its line, in decimetres (`create_elevation_metrics`). |
-| `edge_elevation_losses_dm` *(opt)* | `uint16` | $M$ | edge | The metres that it descends, in decimetres. |
-| `node_elevations_m` *(opt)* | `int16` | $N$ | node | Its elevation in metres above the EGM96 geoid (mean sea level), -32768 on a void, 0 for a node of the node mode `sea`; a port has the elevation of the road or rail node that its connector joins. A file holds the three elevation arrays, or none of them. |
+| `edge_elevation_gains_dm` *(opt)* | `uint16` | $M$ | edge | The height that it climbs along its line, in decimetres (`add_elevations`). |
+| `edge_elevation_losses_dm` *(opt)* | `uint16` | $M$ | edge | The height that it descends along its line, in decimetres. |
+| `edge_steepest_grades_permille` *(opt)* | `uint16` | $M$ | edge | Its steepest grade, in permille, in its direction. A file with the other elevation arrays may lack it. |
+| `node_elevations_m` *(opt)* | `int16` | $N$ | node | Its elevation in metres above the EGM96 geoid (mean sea level), -32768 on a void, 0 for a node of the node mode `sea`; a port has the elevation of the road or rail node that its connector joins. A file holds the elevations of the nodes and the gains and losses of the edges, or none of them. |
 | `node_points` | `int32` or `float64` | $N \times 2$ | node | Its latitude, then its longitude. |
 | `external_node_ids` *(opt)* | `int32` or `int64` | $N$ | node | Its id outside this network, such as a 64-bit OpenStreetMap id. |
 | `edge_first_shape_point_ids` *(opt)* | `int32` | $M + 1$ | edge, and one more | The id of its first shape point: edge $e$ has points `edge_first_shape_point_ids[e]` to `edge_first_shape_point_ids[e+1] - 1`. |
@@ -734,11 +796,9 @@ shape_points (4): [495300000, 4500000, 495200000, 8000000]
 
 `network_file.read` copies the arrays into memory, or maps the file with `mapped=True` on a little-endian computer. In the C++ build, `load_from_scgraph` always maps the file.
 
-**Some node modes.** With `node_modes`, `read` keeps the nodes of these node modes and the edges between them. It builds the node mode of each node from the counts of the header. `select_edges` then visits each edge of the kept nodes once (`scgraph/cpp/src/edge_selection.hpp`).
+**A part of the file.** `read` reads the whole network. `GeoGraph.select` then takes a part (section 2, *Selecting a Part and Joining Networks*). The kernel `select_edges` writes new `node_first_edge_ids`, `edge_destination_node_ids` and `edge_first_shape_point_ids`. The other arrays keep their values: a kept edge keeps its class and its weights. In a mapped file, such an array is a view of the file when its kept values are consecutive in the file, and a new array otherwise.
 
-`select_edges` writes new `node_first_edge_ids`, `edge_destination_node_ids` and `edge_first_shape_point_ids`. The other arrays keep their values: a kept edge keeps its class and weights. In a mapped read, such an array is a view of the file when its kept values are consecutive in the file, and a new array otherwise.
-
-A read of `road` and `port` in the example keeps nodes 0, 1, 2 and 5, which becomes node 3. It keeps six edges, `edge_destination_node_ids` = `[1, 2, 0, 3, 1, 1]`, and drops the four sea edges. `metadata.node_modes` keeps the counts of the whole file, and `metadata.classes` stays whole. `node_modes.build_node_mode_ids` gives the kept nodes the ids `[0, 0, 0, 2]`.
+`select(node_modes=["road", "port"], min_node_count_of_component=0)` on the example keeps nodes 0, 1, 2 and 5, which becomes node 3. It keeps six edges, `edge_destination_node_ids` = `[1, 2, 0, 3, 1, 1]`, and drops the four sea edges. The `node_modes` of the header of the part hold two rows, `road` with 3 nodes and `port` with 1 node. `metadata.classes` stays whole.
 
 #### Validation on Read
 
@@ -746,22 +806,21 @@ A read of `road` and `port` in the example keeps nodes 0, 1, 2 and 5, which beco
 
 1. The file starts with `SCGRAPH1`, and its header is valid JSON inside the file.
 2. `format_version` is `1`; otherwise the message gives the version of the file.
-3. Each name given in `node_modes` is in `metadata.node_modes`.
-4. Each known array, `metric_<name>` included, has a dtype of the table, and lies inside the file from a multiple of 64 bytes.
-5. Every array not marked *(opt)* is there, the three shape arrays or none, each with its length. `node_first_edge_ids` goes from `0` to $M$, `edge_first_shape_point_ids` from `0` to $K$.
-6. The first metric is `length`, with its `units`. Each metric has its array of weights, and each array of weights has its metric. Each other metric has `off_graph_weight_per_km`.
-7. The point arrays have one dtype.
-8. `metadata.node_modes` has 256 rows at most, whose `node_count` values sum to $N$.
-9. `edge_class_ids` and a list `classes` come together. The list has 255 rows at most, each with a `name` and an `edge_mode`.
-10. A read that copies the whole file checks the values: the node_first_edge_ids do not decrease, each destination id is a node, and each class id is a row of `metadata.classes`, or 255.
+3. Each known array, `metric_<name>` included, has a dtype of the table, and lies inside the file from a multiple of 64 bytes.
+4. Every array not marked *(opt)* is there, the three shape arrays or none, the elevations of the nodes and the gains and losses of the edges or none, each with its length. `node_first_edge_ids` goes from `0` to $M$, `edge_first_shape_point_ids` from `0` to $K$.
+5. The first metric is `length`, with its `units`. Each metric has its array of weights, and each array of weights has its metric. Each other metric has `off_graph_weight_per_km`.
+6. The point arrays have one dtype.
+7. `metadata.node_modes` has 256 rows at most, whose `node_count` values sum to $N$.
+8. `edge_class_ids` and a list `classes` come together. The list has 255 rows at most, each with a `name` and an `edge_mode`.
+9. A read that copies the whole file checks the values: the node_first_edge_ids do not decrease, each destination id is a node, and each class id is a row of `metadata.classes`, or 255.
 
-A mapped read does not check the values; the C++ graph checks node_first_edge_ids and edge_destination_node_ids when built. A read of some node modes checks each value that it reads. The read of a shape checks each edge with a reversed shape: it must have no shape point of its own, and its reverse edge must have some. Otherwise the read raises a `ValueError`.
+A mapped read does not check the values; the C++ graph checks node_first_edge_ids and edge_destination_node_ids when built. The read of a shape checks each edge with a reversed shape: it must have no shape point of its own, and its reverse edge must have some. Otherwise the read raises a `ValueError`.
 
-`read` does not check the weights. `load_from_scgraph` calls `metrics.check_weights` for each metric other than `length`. This function refuses a weight below zero or not a number, with the kernel `check_edge_weights` (`metric_weights.hpp`). It reads each weight once, also in a mapped file. `read` does not check the digest (`content_sha256`), which names a cached file. `network_file.check_content` computes it again, to find a file cut or changed after its writing; `load_geograph` calls it after a download.
+`read` does not check the weights. `GeoGraph._from_network_arrays` calls `metric.check_weights` for each metric other than `length`. This function refuses a weight below zero or not a number, with the kernel `check_edge_weights` (`metric_weights.hpp`). It reads each weight once, also in a mapped file. `read` does not check the digest (`content_sha256`), which names a cached file. `network_file.check_content` computes it again, to find a file cut or changed after its writing; `load_geograph` calls it after a download.
 
 ### Node Mode Counts and Edge Class Ids
 
-**The nodes.** The header gives the `node_count` of each node mode, whose nodes are one range of ids (*The node order*). The file thus needs no array for the node mode of a node. A read of some node modes and a load take the ranges from the counts.
+**The nodes.** The header gives the `node_count` of each node mode, whose nodes are one range of ids (*The node order*). The file thus needs no array for the node mode of a node. A selection and a load take the ranges from the counts.
 
 **The edges.** The file stores the edges by origin node, for the search, so it cannot also group them by class. The class of each edge is one byte in `edge_class_ids`.
 
@@ -771,7 +830,7 @@ A mapped read does not check the values; the C++ graph checks node_first_edge_id
 
 A later version can add an optional array or a metadata key and keep `format_version` at `1`. An earlier version still reads such a file:
 
-- `read` ignores an array whose name it does not know. So an earlier reader skips the three elevation arrays, and `format_version` stays `1`.
+- `read` ignores an array whose name it does not know. So an earlier reader skips the elevation arrays, and `format_version` stays `1`.
 - `read` keeps all the keys of `metadata`, known or not. `GeoGraph.get_scgraph_info` returns them all.
 
 `format_version` changes when an earlier version would refuse a file or read it incorrectly. Examples: a new array that the graph needs, or a new meaning for the values of an array.

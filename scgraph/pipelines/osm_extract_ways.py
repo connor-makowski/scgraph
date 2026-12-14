@@ -4,7 +4,7 @@ options.
 
     GeoGraph.build_geograph(
         "osm_extract_ways",
-        options={
+        pipeline_options={
             "url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf",
             "classes": ["primary", "secondary", "residential"],
             "travel_profile": "bike",

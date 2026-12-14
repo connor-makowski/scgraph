@@ -22,17 +22,20 @@ This guide is for people and for coding agents who change scgraph. *Getting Star
 ## Directory Layout (relevant files only)
 
 ```
-scgraph/
+scgraph/               # One folder for each domain; the map of imports is in ARCHITECTURE.md §1
   __init__.py          # Public exports: Graph, CHGraph, TNRGraph, GeoGraph, GridGraph, PathNotFoundError, NegativeCycleError
-  graph.py, graph_reducer.py, graph_utils.py, bmssp_search.py, contraction_hierarchies.py, transit_node_routing.py, grid.py  # Core graph classes (see Key Classes)
-  geograph.py, geograph_*.py, node_snapping.py, edge_classes.py, metrics.py  # GeoGraph, its mixins, snapping, classes and metrics
-  network_file.py, network_release.py, assembly.py, turn_restrictions.py, built_in_geographs.py  # .scgraph I/O, pinned release, network assembly, built-in 3.6 networks
   utils.py             # Public: the distance functions (haversine, cheap_ruler, distance_converter) and has_cpp
-  errors.py, files.py, cache_directory.py, coordinates.py, node_modes.py, deprecations.py, step_logs.py  # Internal modules
+  geographs/           # GeoGraph and its mixins: geograph.py, geograph_arrays.py (the one constructor), geograph_io.py (loaders and savers), geograph_networks.py, geograph_metrics.py, ...
+  search/              # Graph (graph.py, graph_backend.py), graph_reducer.py, reduction_rules.py, contraction_hierarchies.py, transit_node_routing.py, grid.py, pareto_paths.py, bmssp_search.py
+  network_model/       # network_file.py (.scgraph I/O), node_modes.py, edge_classes.py, elevations.py (the rules of the elevations), turn_restrictions.py, array_views.py
+  network_assembly/    # assembly.py (pieces to arrays, node order), network_selection.py (select), network_joining.py (join), edge_selection.py, polylines.py
+  sources/             # osm/ (reader, classes, travel profiles, way filter), geojson.py, osmnx.py, elevation_tiles.py
+  metrics/, snapping/  # metric.py, metric_weights.py; node_snapping.py, snap_index.py
+  network_distribution/  # network_release.py (the pinned release), built_in_geographs.py (3.6 networks), cache_directory.py
+  geometry/, infrastructure/  # Coordinates, distances, Hilbert order, line simplification; files, step logs, deprecations, checks of arguments
   pipelines/           # Buildable networks, hub tables (data/), and build steps (steps/); runner: network_builder.py, command line: __main__.py; guide: README.md
-  helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction, reduction rules and their passes, node counts of chains), plus GeoJSON, polyline, OSM, elevation and simplification helpers
   cpp/
-    src/               # C++20 graph classes and kernels (mirroring Python classes and helpers/); pipelines/ (land_mask)
+    src/               # C++20 graph classes and kernels (mirroring the pure-Python kernels of the domain folders); pipelines/ (land_mask)
     bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp
 test/                  # Numbered pytest files NN_module_feature_test.py; conftest.py (fixtures), helpers.py
 utils/                 # bench.py, compare_versions.py, prettify.py, check_domain_imports.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, docs.py (release only)
@@ -54,18 +57,18 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 
 ## Core Architecture
 
-[ARCHITECTURE.md](ARCHITECTURE.md) explains how scgraph works inside: the data model, the classes, the metrics and the hierarchies (§2), the steps of a geographic query (§3), graph reduction (§4), plugging in an algorithm (§5), caches (§6), the `.scgraph` file (§7). [guides/routing.md](guides/routing.md) gives every algorithm with its use (*Choosing an Algorithm*), and the docstrings give the parameters of the loaders.
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how scgraph works inside: the domain folders (§1), the data model, the network arrays, the selection and the join, the classes, the metrics and the hierarchies (§2), the steps of a geographic query (§3), graph reduction (§4), plugging in an algorithm (§5), caches (§6), the `.scgraph` file (§7). [guides/routing.md](guides/routing.md) gives every algorithm with its use (*Choosing an Algorithm*), and the docstrings give the parameters of the loaders.
 
 ### Key Classes
 
 | Class | File | Role |
 |---|---|---|
-| `Graph` | `graph.py` | A graph of node ids: the algorithms, `create_reduction()`, the decorator `@Graph.algorithm`, the shortest path trees |
-| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`search/node_marking.py` runs the test of the rule from `search/reduction_rules.py`), reads the reduction that the kernel builds (`search/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
-| `GeoGraph`, `LazyGeoGraph` | `geograph.py`, `geograph_*.py`, `node_snapping.py` | A `Graph` (attribute `graph_object`) with a point for each node: snapping, loaders and savers, cache, network builds. It also holds the class of each edge (`edge_classes.py`) and the metrics (`metrics.py`), with one `Graph` for each metric (`get_graph_object`) |
-| `CHGraph`, `TNRGraph` | `contraction_hierarchies.py`, `transit_node_routing.py` | Read-only hierarchies built once for fast queries (ARCHITECTURE.md §2, *Trees and Hierarchies*) |
-| `GridGraph` | `grid.py` | A 2D grid with obstacles, with 4 or 8 directions |
-| `GraphUtils`, `GraphModifiers` | `graph_utils.py` | Input validation and path reconstruction; adding and removing nodes and edges |
+| `Graph` | `search/graph.py`, `search/graph_backend.py` | A graph of node ids: the algorithms, `create_reduction()`, the decorator `@Graph.algorithm`, the shortest path trees |
+| `GraphReducer` | `search/graph_reducer.py` | Hides the nodes that a reduction rule marks (`search/node_marking.py` runs the test of the rule from `search/reduction_rules.py`), reads the reduction that the kernel builds (`search/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
+| `GeoGraph`, `LazyGeoGraph` | `geographs/` | A `Graph` (attribute `graph_object`) with a point for each node: snapping, loaders and savers, `select`, `join`, elevations, network builds. Every loader calls `_from_network_arrays` (ARCHITECTURE.md §2). It holds the class of each edge (`network_model/edge_classes.py`) and the metrics (`metrics/metric.py`), with one `Graph` for each metric |
+| `CHGraph`, `TNRGraph` | `search/contraction_hierarchies.py`, `search/transit_node_routing.py` | Read-only hierarchies built once for fast queries (ARCHITECTURE.md §2, *Trees and Hierarchies*) |
+| `GridGraph` | `search/grid.py` | A 2D grid with obstacles, with 4 or 8 directions |
+| `GraphUtils`, `GraphModifiers` | `search/graph_utils.py` | Input validation and path reconstruction; adding and removing nodes and edges |
 
 Each class has a C++ version in `scgraph/cpp/src/` when the extension is built, except `GeoGraph` and `GridGraph`. The two kernels of `create_metric` have one too (`metric_weights`).
 
@@ -123,7 +126,8 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 - **Messages**: Use `logging.getLogger(__name__)` for information, `warnings.warn` for what the caller can avoid, and exceptions for errors. Only a command-line entry point prints. A step of a load or of a query logs its counts and its duration with `step_logs.log_step`, at DEBUG. A build of the reduction logs at INFO, because every loader reduces by default (`guides/routing.md`, *Logging*).
 - **No new runtime dependencies**: Runtime code must only import stdlib + `geokdtree`, `requests`. An optional feature may need an optional extra, imported only when it is called: `osm` (osmium, a library that reads OpenStreetMap files) for a reader, `bmssp` (bmsspy) for `Graph.bmssp`
 - **Public API**: The public names are the names of the table *Public API* of the README and of the `__all__` of each module. A name outside them can change without a deprecation. A PR that adds a public name adds it to `__all__` and to the README.
-- **No unnecessary abstractions**: Don't create shared helpers unless the same logic appears 3+ times. Remove code that nothing calls. A rule (a check, a default value, a constant or a conversion) is written once, in one module, and the other modules call it; `utils/check_domain_imports.py` fails the lint session on an import that the map of the domain folders does not allow.
+- **No unnecessary abstractions**: Don't create shared helpers unless the same logic appears 3+ times. Remove code that nothing calls. A rule (a check, a default value, a constant or a conversion) is written once, in one module, and the other modules call it.
+- **Domain folders**: A new module goes into the folder of its domain. `utils/check_domain_imports.py` fails the lint session on an import that the map of ARCHITECTURE.md §1 does not allow. The map has no exception.
 - **Don't mutate caller-provided arguments**: Make a copy of small inputs (option dicts, lists of blocks, etc.) before modifying them; large graph data may be kept without copying for performance, so say so in the docstring
 
 ## Contribution Workflow

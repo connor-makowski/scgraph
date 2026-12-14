@@ -56,12 +56,14 @@ print(route["length"])  # the km of the route
 | Routes by road only | a released network, which the maintainers build and publish in a **network release** (a set of networks under one tag), with `node_modes`. The **node mode** of a node is the kind of place where the node is, such as `road`, `sea` or `port` | `GeoGraph.load_geograph("europe").select(node_modes=["road"])` |
 | Routes by road and by sea | a released network, with `node_modes` and the ports that join them | `GeoGraph.load_geograph("europe").select(node_modes=["road", "sea", "port"])` |
 | Routes by time, by cost or by CO2 | a released network, with a **metric**: a weight for each edge other than its length | `geograph.create_metric("hours", weight_per_km=...)`, then `get_shortest_path(..., metric="hours")` |
-| Routes that climb less, or burn less fuel on slopes | any network, with two metrics: the metres that each edge climbs, and the metres that it descends | `GeoGraph.load_geograph("europe", load_elevation_metrics=True)` or `geograph.create_elevation_metrics()`, then `get_shortest_path(..., metric="elevation_gain")` |
+| Routes that climb less, or burn less fuel on slopes | a released network, or any network after `add_elevations()`. Each edge then has its **elevation gain**: the metres that it climbs | `geograph.create_metric("climb", edge_weight_fn=lambda edge: edge["elevation_gain"], off_graph_weight_per_km=0)`, then `get_shortest_path(..., metric="climb")` |
 | Every best trade-off between two metrics, such as time and CO2 | a released network, with two metrics or more | `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "co2"])` |
 | The same result later, on any machine | a released network, with the tag of its network release and the checksum `content_sha256` of its file (see the guide Networks) | `GeoGraph.load_geograph("europe", network_release=..., content_sha256=...)` |
-| Current data for one region | a network built on your machine (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_region_multimodal", region="europe/denmark")` |
-| The streets of a city | a network built once from an OpenStreetMap extract, with a class for each street (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_extract_ways", options={"url": ..., "classes": [...]})` |
+| A part of a large network, such as the Iberian Peninsula | a released network, cut by a bounding box `(south, west, north, east)`. The sea lanes, the ports and the airports stay whole | `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` |
+| Current data for one region or several | a network built on your machine (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"])` |
+| The streets of a city, for a car, a truck, a bike or a person on foot | a network built once from an OpenStreetMap extract, with the **travel profile** of the traffic: the ways that it may take, their directions and the turn restrictions (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_extract_ways", pipeline_options={"url": ..., "travel_profile": "bike"})` |
 | Your own lines | a GeoJSON or an OpenStreetMap file | `GeoGraph.load_from_geojson(file)` or `GeoGraph.load_from_osm(file)` |
+| One network from several networks, such as the streets of two cities and the sea lanes between them | the networks, joined at their ports, airports and rail terminals | `GeoGraph.join([paris, boston, world_sea])` |
 | A result of scgraph 3.6.0, unchanged | a deprecated network of 3.6.0 | `GeoGraph.load_geograph("marnet")`, with a `DeprecationWarning` |
 
 `GeoGraph.list_geographs()` lists every network that `load_geograph` takes, with what it holds and the size of its download. The guide [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md) describes each network, and how to load, build and save one.
@@ -124,7 +126,7 @@ The routing guide gives more detail in [Distance Matrix](https://github.com/conn
 
 ```py
 # Needs `pip install scgraph[osm]`, and downloads the extract of the region
-denmark = GeoGraph.build_geograph("osm_region_multimodal", region="europe/denmark")
+denmark = GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"])
 
 # Your own data: a point for each node, and for each node the km to its neighbors
 nodes = [[51.5074, -0.1278], [48.8566, 2.3522], [40.4168, -3.7038]]  # London, Paris, Madrid
@@ -173,7 +175,7 @@ These notebooks open in Google Colab:
 - [Build the Network of a Region](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/build_a_region.ipynb): build Denmark from the newest OpenStreetMap extract, read its sources, check it.
 - [The Main Roads of a Country](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/roads_of_a_country.ipynb): load the roads of a released network, see their classes, compare the shortest route and the fastest route between two cities of Brazil.
 - [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb): build the streets of Boston and Cambridge once from an OpenStreetMap extract, with their classes and their turn restrictions, compare routes from MIT with and without the turn restrictions, find the fastest route.
-- [The Streets of Each Traveler](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_for_each_traveler.ipynb): build the streets of a car, of a truck, of a bike and of a walker with the rules of each traveler, compare the same trip on each network, join named lists, load railway lines, see what the traveler changes on a one-way street and for a truck too high for a tunnel.
+- [The Streets of Each Traveler](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_for_each_traveler.ipynb): build the streets of a car, of a truck, of a bike and of a person on foot with the travel profile of each, compare the same trip on each network, join named lists, load railway lines, see what the traveler changes on a one-way street and for a truck too high for a tunnel.
 - [Delivery Rounds that Save Fuel on the Slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb): build the streets of Mexico City with the elevation gain and loss of each edge, plan one delivery round with the fewest km and with the fewest litres of a truck that gets lighter at each stop, see where the fuel goes.
 - [Export a Network to GeoJSON](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/export_to_geojson.ipynb): save the railways of a network with their classes and a metric, draw the file on a map, save a warehouse grid in x and y.
 - [Hilbert Order and Snapping Indexes](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/hilbert_and_spatial_indexing.ipynb): order nodes along a Hilbert curve (a line that visits every cell of a square grid), index points in a scattered order, compare `SnapIndex` (the snapping index of scgraph) with `GeoKDTree` (the k-d tree of the library `geokdtree`).
@@ -185,11 +187,13 @@ The public names of scgraph are the names of the table below. They keep working 
 | For | Public names |
 |---|---|
 | Routes on a network | `scgraph.GeoGraph`, its methods and its attribute `reduction_level_statistics`, `scgraph.network_distribution.network_release.TAG` |
-| Metrics, classes, node modes and edge modes of a network | The methods `create_metric`, `create_elevation_metrics`, `get_node_elevations`, `remove_metric`, `get_graph_object`, `get_nodes`, `get_edges` and `get_path_edges` of `scgraph.GeoGraph`, and its attributes `metrics`, `metric_table`, `default_metric`, `classes`, `class_table`, `node_modes` and `node_mode_table` |
+| Parts, joins and elevations of a network | The methods `select`, `join`, `add_elevations` and `get_node_elevations` of `scgraph.GeoGraph`, and its attribute `has_elevations` |
+| Metrics, classes, node modes and edge modes of a network | The methods `create_metric`, `remove_metric`, `get_graph_object`, `get_nodes`, `get_edges` and `get_path_edges` of `scgraph.GeoGraph`, and its attributes `metrics`, `metric_table`, `default_metric`, `classes`, `class_table`, `node_modes` and `node_mode_table` |
 | Your own graph or grid | `scgraph.Graph` and its attribute `reduction_level_statistics`, `scgraph.CHGraph`, `scgraph.TNRGraph`, `scgraph.GridGraph`, `scgraph.PathNotFoundError`, `scgraph.NegativeCycleError` |
 | Distances | `scgraph.utils`: `haversine`, `cheap_ruler`, `distance_converter`, `has_cpp` |
 | Lines and GeoJSON | `scgraph.sources.geojson`, `scgraph.geometry.visvalingam`, `scgraph.geometry.douglas_peucker` |
-| Building a network | `scgraph.pipelines` (`BUILDABLE_NETWORKS`, `CLASS_TABLE`, `download_file`) and its four pipeline modules, each with its `SOURCE_TABLE`, the command `python -m scgraph.pipelines`, `pipelines.derived_networks.derive_network_file`, `pipelines.steps.step1_osm_sources`, `pipelines.steps.step4_validation_cases`, `scgraph.sources.osm.reader` (`HIGHWAY_VALUES`, the named lists of classes such as `STREETS_FOR_CARS`, `get_way_direction`, `select_main_roads`, `select_main_roads_with_class`) |
+| Building a network | `scgraph.pipelines` (`BUILDABLE_NETWORKS`, `CLASS_TABLE`, `download_file`) and its four pipeline modules, each with its `SOURCE_TABLE`, the command `python -m scgraph.pipelines`, `pipelines.derived_networks.derive_network_file`, `pipelines.steps.step1_osm_sources`, `pipelines.steps.step4_validation_cases` |
+| Reading OpenStreetMap | `scgraph.sources.osm`: the named lists of classes, such as `MAIN_ROADS` and `LOCAL_STREETS`, `HIGHWAY_VALUES` and `TRAVEL_PROFILE_TABLE`, for `GeoGraph.load_from_osm` and the OpenStreetMap pipelines |
 | Snapping and node order | `scgraph.snapping.node_snapping.SnapIndex`, `scgraph.geometry.hilbert.get_hilbert_order` |
 
 In these modules, `__all__` lists the public names. Every other module and name is internal: it can change in any release.
