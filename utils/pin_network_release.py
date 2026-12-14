@@ -4,7 +4,7 @@ Usage: python utils/pin_network_release.py TAG
 
 A network release is a set of network files published as the assets of one GitHub
 release. `GeoGraph.load_geograph` loads the files of one network release: the release
-that `scgraph/network_release.py` names. To pin a network release is to write its tag,
+that `scgraph/network_distribution/network_release.py` names. To pin a network release is to write its tag,
 and the `content_sha256` of each of its files, into this module.
 
 A maintainer first publishes a network release (DEVELOPMENT.md, *Network releases*).
@@ -39,6 +39,8 @@ download that is not the published file.
 `utils/pin_network_release.py TAG` writes this module. Do not edit it by hand.
 """
 
+__all__ = ["TAG"]
+
 # The tag of the pinned network release
 TAG = "{tag}"
 # The `content_sha256` of each network file of this release. A key is the name of a
@@ -59,7 +61,7 @@ NETWORKS = {{
 
 
 def format_module(tag: str, networks: list[dict]) -> str:
-    """Return the text of the module `scgraph/network_release.py` for a network
+    """Return the text of the module `scgraph/network_distribution/network_release.py` for a network
     release.
 
     Args:

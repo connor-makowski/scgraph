@@ -227,7 +227,7 @@
 //   2023.
 //
 // THE PURE-PYTHON VERSION
-//   scgraph.helpers.pareto_paths gives the same paths in the same order. Both versions
+//   scgraph.search.pareto_paths gives the same paths in the same order. Both versions
 //   order the queue by the same keys and label ids, visit the edges in the same order, and
 //   add the weights in the same order. This file is compiled without fused multiply-add
 //   (CMakeLists.txt), so both versions compute the same doubles.

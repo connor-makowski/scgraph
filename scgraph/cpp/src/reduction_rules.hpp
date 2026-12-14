@@ -15,7 +15,7 @@
 // conditions for adding another level (should_add_second_level and should_add_auto_level), and
 // the level limits (MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL, MIN_CHAINS_FOR_AUTO_LEVEL,
 // MAX_LEVEL_COUNT).
-// node_marking.hpp explains how passes run these tests. scgraph/helpers/reduction_rules.py is
+// node_marking.hpp explains how passes run these tests. scgraph/search/reduction_rules.py is
 // the pure-Python version.
 
 // is_pass_through_node is the test of the pass-through reduction rule, for
@@ -153,7 +153,7 @@ inline bool has_no_more_missing_edges_than_edges(int32_t node_id,
 
 // has_no_more_extra_edges_than and has_neighbor are the tests of every higher level of a
 // reduction (level 2 and above). They run on the kept graph of the level below, after any
-// reduction rule. scgraph/graph_reducer.py explains the levels of a reduction.
+// reduction rule. scgraph/search/graph_reducer.py explains the levels of a reduction.
 //
 // WHAT THEY ANSWER
 //   The star-mesh test passes only when the reduced graph gets no more edges. The tests of the
@@ -286,7 +286,7 @@ inline constexpr MarkNodesFunction mark_nodes_of_the_second_level =
                        has_no_more_extra_edges_than<1024>, has_neighbor>;
 
 // This function returns the reduction rule that `reduction_rule` names. The Python function
-// scgraph.graph_utils.read_reduction_settings checks the settings before a kernel reads them.
+// scgraph.search.graph_utils.read_reduction_settings checks the settings before a kernel reads them.
 // So an unknown name is a fault of the caller, and the function throws std::invalid_argument.
 inline const ReductionRule& find_reduction_rule(const std::string& reduction_rule) {
     for (const ReductionRule& known_reduction_rule : REDUCTION_RULES) {
@@ -307,7 +307,7 @@ inline const ReductionRule& find_reduction_rule(const std::string& reduction_rul
 //   the reduced graph of the second level. So a graph gets a second level only when it has more
 //   kept nodes than one chain can contain. Without a chain limit, one chain can always contain
 //   them all. So a reduction of two levels needs a chain limit
-//   (scgraph.graph_utils.read_reduction_settings).
+//   (scgraph.search.graph_utils.read_reduction_settings).
 inline bool should_add_second_level(int kept_node_count, int32_t max_node_count_of_chain) {
     return kept_node_count > max_node_count_of_chain;
 }

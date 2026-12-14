@@ -7,15 +7,18 @@ cases and their rules.
 import csv
 import logging
 import math
-import os
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import groupby
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from scgraph.errors import PathNotFoundError
-from scgraph.geograph import GeoGraph
-from scgraph.utils import haversine
+from scgraph.search.errors import PathNotFoundError
+from scgraph.geometry.distances import haversine
+
+if TYPE_CHECKING:
+    from scgraph.geographs.geograph import GeoGraph
 
 logger = logging.getLogger(__name__)
 
@@ -351,29 +354,29 @@ def _read_all_cases() -> dict[str, dict]:
 
 
 def load_validation_cases(
-    validation: dict, region: str | None = None
+    validation: dict, regions: Sequence[str] | None = None
 ) -> list[dict]:
     """Return the cases that the `VALIDATION` of a pipeline lists (the module
     docstring describes the entries). For a regional pipeline, return the cases of
-    `region`, and no case when the region has none. Without `region`, return the
-    cases of every region.
+    each region of `regions`, and no case for a region that has none. Without
+    `regions`, return the cases of every region.
 
     Args:
         validation: The `VALIDATION` dict of a pipeline.
-        region: The region of the build, for a regional pipeline. None for every region.
+        regions: The regions of the build, for a regional pipeline. None for every
+            region.
 
     Raises:
         ValueError: An entry is neither the id of a case nor the name of a kind.
     """
     entries = validation["cases"]
     if isinstance(entries, dict):  # region -> entries
-        entries = (
-            entries.get(region, [])
-            if region
-            else [
-                entry for of_region in entries.values() for entry in of_region
-            ]
-        )
+        entries = [
+            entry
+            for region, entries_of_region in entries.items()
+            if regions is None or region in regions
+            for entry in entries_of_region
+        ]
     all_cases = _read_all_cases()
     cases = []
     for entry in entries:
@@ -390,27 +393,25 @@ def load_validation_cases(
     return cases
 
 
-def _load_on_node_modes(network, node_modes: tuple) -> GeoGraph:
-    """Load the network file `network` with the nodes and edges of `node_modes` only."""
-    file_modes = {
-        m["name"]
-        for m in GeoGraph.get_scgraph_info(network).get("node_modes", [])
-    }
-    restrict = bool(node_modes) and not file_modes <= set(node_modes)
-    # No reduction: each kind of case other than coverage makes a few queries,
-    # and the coverage rule calls `reset_cache`, which would force a reduction
-    # rebuild if one were configured.
-    return GeoGraph.load_from_scgraph(
-        str(network),
-        reduce_iterations=0,
-        node_modes=sorted(node_modes) if restrict else None,
+def _select_node_modes(geograph: "GeoGraph", node_modes: tuple) -> "GeoGraph":
+    """Return the part of `geograph` with the nodes and edges of `node_modes` only.
+    Return `geograph` itself when it holds no other node mode."""
+    names = {name for name in geograph.node_modes if name is not None}
+    if not node_modes or names <= set(node_modes):
+        return geograph
+    # Every component stays: a case checks the network as the build wrote it.
+    # No reduction: each kind of case other than coverage makes a few queries.
+    part = geograph.select(
+        node_modes=sorted(node_modes), min_node_count_of_component=0
     )
+    part.remove_reduction()
+    return part
 
 
 def validate_network(
-    network: str | os.PathLike, cases: list[dict]
+    geograph: "GeoGraph", cases: list[dict]
 ) -> ValidationResult:
-    """Check `network` against `cases`. Each case is checked by the rule of its
+    """Check `geograph` against `cases`. Each case is checked by the rule of its
     kind. A case that fails is logged and recorded in the result. A coverage case
     checks that a city has a road route to the main city of its landmass. When
     the share of failed coverage cases is at most `MAX_SHARE_OF_FAILED_CITIES`,
@@ -422,9 +423,12 @@ def validate_network(
     road node.
 
     Args:
-        network: The path of a network file. The function reads the file again for
-            each set of node modes, one at a time, to limit the memory used, and
-            searches each kind of case on its node modes only.
+        geograph: The geograph of a built network, for example the one that
+            `GeoGraph.load_from_scgraph` opens on its file. The function searches
+            each kind of case on a part of it, one part at a time, that holds the
+            node modes of that kind (`GeoGraph.select`). It clears the cached
+            shortest path trees of the geograph. Other caches of the geograph, such
+            as its snapping index, may grow.
         cases: The cases, as `load_validation_cases` returns them.
 
     Returns:
@@ -442,8 +446,8 @@ def validate_network(
     for node_modes, cases_on_modes in groupby(
         sorted(cases, key=modes_of), key=modes_of
     ):
-        loaded = None  # the previous network is released before the next load
-        loaded = _load_on_node_modes(network, node_modes)
+        part = None  # the previous part is released before the next selection
+        part = _select_node_modes(geograph, node_modes)
         failures = []
         main_city_of_the_kept_tree = None
         for case in cases_on_modes:
@@ -455,9 +459,9 @@ def validate_network(
                 case["kind"] == "coverage"
                 and case["destination"] != main_city_of_the_kept_tree
             ):
-                loaded.graph_object.reset_cache()
+                part.reset_cache(["shortest_path_trees"])
                 main_city_of_the_kept_tree = case["destination"]
-            reason = RULES[case["kind"]][1](loaded, case)
+            reason = RULES[case["kind"]][1](part, case)
             if reason:
                 failures.append(
                     {"id": case["id"], "kind": case["kind"], "error": reason}
@@ -469,6 +473,7 @@ def validate_network(
         )
         if cities_failed <= MAX_SHARE_OF_FAILED_CITIES * cities:
             failures = [f for f in failures if f["kind"] != "coverage"]
+        part.reset_cache(["shortest_path_trees"])
         for failure in failures:
             logger.warning("Case %(id)s (%(kind)s) fails: %(error)s", failure)
         result.failures += failures

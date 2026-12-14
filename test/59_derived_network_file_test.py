@@ -9,8 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from scgraph import GeoGraph, network_file, pipelines
+from scgraph import GeoGraph, pipelines
+from scgraph.network_model import network_file
 from scgraph.pipelines import derived_networks
+from scgraph.pipelines.derived_networks import __main__ as derived_command
 
 # The parent network of these tests. A node is `id: [latitude, longitude]`.
 # A road joins the nodes 1, 2 and 3 along the equator. A second road goes
@@ -59,7 +61,7 @@ def parent_file(tmp_path_factory):
     GeoGraph(
         graph=graph,
         nodes=list(NODES.values()),
-        intermediate_nodes=shapes,
+        shapes=shapes,
         external_node_ids=list(NODES),
         node_mode_ids=[0] * 4
         + [1]
@@ -77,13 +79,17 @@ def parent_file(tmp_path_factory):
 
 
 # The networks of these tests have fewer than 10 nodes, the default smallest
-# component. So each derivation that keeps nodes gives `min_component_nodes=1`.
+# component. So each derivation that keeps nodes gives
+# `min_node_count_of_component=1`.
 @pytest.fixture(scope="module")
 def sea_file(parent_file, tmp_path_factory):
     """The file derived from the parent file with the modes of the sea."""
     path = str(tmp_path_factory.mktemp("sea") / "sea.scgraph")
     derived_networks.derive_network_file(
-        parent_file, path, node_modes=["sea", "port"], min_component_nodes=1
+        parent_file,
+        path,
+        node_modes=["sea", "port"],
+        min_node_count_of_component=1,
     )
     return path
 
@@ -96,8 +102,8 @@ def bbox_file(parent_file, tmp_path_factory):
         parent_file,
         path,
         bbox=BBOX,
-        bbox_node_modes=["road"],
-        min_component_nodes=1,
+        node_modes_cut_by_bbox=["road"],
+        min_node_count_of_component=1,
     )
     return path
 
@@ -161,9 +167,11 @@ def test_a_route_of_a_derived_file_has_its_length_in_the_parent_file(bbox_file):
 
 
 # A network file stores the bend once, for one direction of the road. The
-# derived file and a load of its roads must keep the bend in both directions.
+# derived file and a selection of its roads must keep the bend in both directions.
 def test_the_roads_of_a_derived_file_keep_their_bend_both_ways(bbox_file):
-    roads = GeoGraph.load_from_scgraph(bbox_file, node_modes=["road"])
+    roads = GeoGraph.load_from_scgraph(bbox_file).select(
+        node_modes=["road"], min_node_count_of_component=0
+    )
 
     node_1, node_2 = map(list(roads.external_node_ids).index, (1, 2))
     assert roads.intermediate_nodes[node_1][node_2] == BEND
@@ -205,8 +213,8 @@ def test_a_derived_file_keeps_the_class_of_each_edge_and_the_list_of_classes(
         classed_file,
         bbox_file,
         bbox=BBOX,
-        bbox_node_modes=["road"],
-        min_component_nodes=1,
+        node_modes_cut_by_bbox=["road"],
+        min_node_count_of_component=1,
     )
 
     # The bbox removes node 4 and its two edges, so the other edges move up.
@@ -231,7 +239,10 @@ def test_a_derived_file_keeps_the_elevations_of_its_edges(
     network_file.write(elevated, arrays, metadata)
 
     derived_networks.derive_network_file(
-        elevated, tmp_path / "derived.scgraph", bbox=BBOX, min_component_nodes=1
+        elevated,
+        tmp_path / "derived.scgraph",
+        bbox=BBOX,
+        min_node_count_of_component=1,
     )
 
     arrays, _ = network_file.read(tmp_path / "derived.scgraph")
@@ -265,9 +276,9 @@ def test_a_file_without_shapes_holds_the_network_of_the_file_with_shapes(
         parent_file,
         no_shapes_file,
         bbox=BBOX,
-        bbox_node_modes=["road"],
-        save_intermediate_nodes=False,
-        min_component_nodes=1,
+        node_modes_cut_by_bbox=["road"],
+        save_shapes=False,
+        min_node_count_of_component=1,
     )
 
     assert (
@@ -279,30 +290,31 @@ def test_a_file_without_shapes_holds_the_network_of_the_file_with_shapes(
     ) == _km_from_node_1_to_node_21(bbox_file)
 
 
-def test_the_header_of_a_derived_file_records_its_derivation(
+def test_the_header_of_a_derived_file_records_its_selection(
     parent_file, bbox_file
 ):
-    derivation = GeoGraph.get_scgraph_info(bbox_file)["derivation"]
+    selection = GeoGraph.get_scgraph_info(bbox_file)["selection"]
 
-    assert derivation == {
+    assert selection == {
         "parent_content_sha256": GeoGraph.get_scgraph_info(parent_file)[
             "content_sha256"
         ],
+        "parent_file_name": Path(parent_file).name,
         "node_modes": None,
+        "classes": None,
         "bbox": list(BBOX),
-        "bbox_node_modes": ["road"],
-        "min_component_nodes": 1,
+        "node_modes_cut_by_bbox": ["road"],
+        "min_node_count_of_component": 1,
     }
 
 
 # A one-way fork with a turn restriction, as a build stores it
-# (`scgraph/turn_restrictions.py`). The street from W enters the junction J, and
+# (`scgraph/network_model/turn_restrictions.py`). The street from W enters the junction J, and
 # two streets leave J: to A and to B. The streets from A to B and from B to W
 # let a route come back to W. Each street is 1 km long. The turn from W to B is
 # forbidden, so J has two nodes, with the external id 20. The street from W
 # enters the second one, which has no edge to B. No edge enters the first one.
-# A parent file has several node modes and edge shapes: the network also has
-# one sea node, and no edge has a shape point.
+# The network also has one sea node, and no edge has a shape point.
 def test_a_derived_file_keeps_every_node_of_a_junction(tmp_path):
     w, first_node_of_j, added_node_of_j, a, b = range(5)
     fork = GeoGraph(
@@ -322,7 +334,7 @@ def test_a_derived_file_keeps_every_node_of_a_junction(tmp_path):
             [-0.01, 0.02],
             [-1, 0],
         ],
-        intermediate_nodes=[{} for _ in range(6)],
+        shapes=[{} for _ in range(6)],
         external_node_ids=[10, 20, 20, 30, 40, 50],
         node_mode_ids=[0] * 5 + [1],
         node_mode_table=[
@@ -341,7 +353,10 @@ def test_a_derived_file_keeps_every_node_of_a_junction(tmp_path):
     derived_file = str(tmp_path / "derived.scgraph")
 
     derived_networks.derive_network_file(
-        parent_file, derived_file, node_modes=["road"], min_component_nodes=2
+        parent_file,
+        derived_file,
+        node_modes=["road"],
+        min_node_count_of_component=2,
     )
 
     # A route that starts at J takes the street to B
@@ -354,14 +369,16 @@ def test_a_derived_file_keeps_every_node_of_a_junction(tmp_path):
 
 # A road joins W and E both ways, and a one-way street goes from E to the dead
 # end D. No route comes back from D, so D is a component of its own, and the
-# street joins two components. Each edge is 1 km long. A parent file has
-# several node modes: the network also has one sea node.
-def test_a_derivation_with_min_component_nodes_0_keeps_every_edge(tmp_path):
+# street joins two components. Each edge is 1 km long. The network also has
+# one sea node.
+def test_a_derivation_with_min_node_count_of_component_0_keeps_every_edge(
+    tmp_path,
+):
     w, e, d, sea = range(4)
     parent = GeoGraph(
         graph=[{e: 1.0}, {w: 1.0, d: 1.0}, {}, {}],
         nodes=[[0, 0], [0, 0.01], [0, 0.02], [-1, 0]],
-        intermediate_nodes=[{} for _ in range(4)],
+        shapes=[{} for _ in range(4)],
         node_mode_ids=[0, 0, 0, 1],
         node_mode_table=[
             {"name": "road", "source": "osm"},
@@ -379,7 +396,7 @@ def test_a_derivation_with_min_component_nodes_0_keeps_every_edge(tmp_path):
     derived_file = str(tmp_path / "derived.scgraph")
 
     derived_networks.derive_network_file(
-        parent_file, derived_file, min_component_nodes=0
+        parent_file, derived_file, min_node_count_of_component=0
     )
 
     # The route from W to D takes the road, then the one-way street
@@ -398,10 +415,47 @@ def test_a_derivation_that_keeps_no_node_is_refused(parent_file, tmp_path):
         )
 
 
+@pytest.fixture(scope="module")
+def file_without_a_pipeline(parent_file, tmp_path_factory):
+    """The network of the parent file, saved with its sources and without a
+    pipeline in its header, as a user saves a network of their own."""
+    path = str(tmp_path_factory.mktemp("own") / "own.scgraph")
+    GeoGraph.load_from_scgraph(parent_file).save_as_scgraph(
+        path, metadata={"sources": SOURCES}
+    )
+    return path
+
+
+def test_a_parent_file_without_a_pipeline_is_refused(
+    file_without_a_pipeline, tmp_path
+):
+    # The validation cases of a derived file are those of the pipeline of its
+    # parent file
+    with pytest.raises(ValueError, match="has no pipeline in its header"):
+        derived_networks.derive_network_file(
+            file_without_a_pipeline,
+            str(tmp_path / "derived.scgraph"),
+            min_node_count_of_component=1,
+        )
+
+
+def test_the_cases_of_a_part_without_a_pipeline_are_refused(
+    file_without_a_pipeline, tmp_path
+):
+    # The header of a part records its selection, as a derived file does
+    part_file = str(tmp_path / "part.scgraph")
+    GeoGraph.load_from_scgraph(file_without_a_pipeline).select(
+        node_modes=["sea", "port"], min_node_count_of_component=1
+    ).save_as_scgraph(part_file)
+
+    with pytest.raises(ValueError, match="no pipeline in its header"):
+        derived_networks.list_validation_cases_of_derived_file(part_file)
+
+
 # A derivation reads the header of the parent file only. The pipeline of the
 # parent file may be a module of scgraph or not: scgraph has no pipeline
 # atlantis_multimodal.
-def test_a_parent_file_of_a_pipeline_of_your_own_is_derived_with_bbox_node_modes(
+def test_a_parent_file_of_a_pipeline_of_your_own_is_derived_with_node_modes_cut_by_bbox(
     parent_file, bbox_file, tmp_path
 ):
     other_parent_file = str(tmp_path / "other_parent.scgraph")
@@ -417,20 +471,20 @@ def test_a_parent_file_of_a_pipeline_of_your_own_is_derived_with_bbox_node_modes
         other_parent_file,
         derived_file,
         bbox=BBOX,
-        bbox_node_modes=["road"],
-        min_component_nodes=1,
+        node_modes_cut_by_bbox=["road"],
+        min_node_count_of_component=1,
     )
 
     assert _nodes_by_mode(derived_file) == _nodes_by_mode(bbox_file)
 
 
-def test_a_bbox_without_bbox_node_modes_cuts_every_node_mode(
+def test_a_bbox_without_node_modes_cut_by_bbox_cuts_every_node_mode(
     parent_file, tmp_path
 ):
     derived_file = str(tmp_path / "derived.scgraph")
 
     derived_networks.derive_network_file(
-        parent_file, derived_file, bbox=BBOX, min_component_nodes=1
+        parent_file, derived_file, bbox=BBOX, min_node_count_of_component=1
     )
 
     # The nodes 4, 21 and 31 are outside the bbox: a road node, a sea node and
@@ -446,12 +500,12 @@ def test_a_bbox_without_bbox_node_modes_cuts_every_node_mode(
 def test_a_bbox_node_mode_that_the_parent_file_lacks_is_refused(
     parent_file, tmp_path
 ):
-    with pytest.raises(ValueError, match="bbox_node_modes"):
+    with pytest.raises(ValueError, match="node_modes_cut_by_bbox"):
         derived_networks.derive_network_file(
             parent_file,
             str(tmp_path / "derived.scgraph"),
             bbox=BBOX,
-            bbox_node_modes=["tram"],
+            node_modes_cut_by_bbox=["tram"],
         )
 
 
@@ -489,7 +543,7 @@ def denmark_file(tmp_path_factory):
     GeoGraph(
         graph=[{1: 1.6, 2: 100.0}, {0: 1.6}, {0: 100.0, 3: 87.0}, {2: 87.0}],
         nodes=[AARHUS, ARHUS_PORT, NORTH_OF_DENMARK, COPENHAGEN],
-        intermediate_nodes=[{}, {}, {}, {}],
+        shapes=[{}, {}, {}, {}],
         node_mode_ids=[0, 1, 0, 0],
         node_mode_table=[{"name": "road"}, {"name": "port"}],
         coordinate_dtype="int32",
@@ -508,24 +562,24 @@ def test_a_derived_file_fails_only_for_a_case_that_its_parent_file_passes(
     whole_file = str(tmp_path / "whole.scgraph")
     cut_file = str(tmp_path / "cut.scgraph")
     derived_networks.derive_network_file(
-        denmark_file, whole_file, min_component_nodes=1
+        denmark_file, whole_file, min_node_count_of_component=1
     )
     derived_networks.derive_network_file(
         denmark_file,
         cut_file,
         bbox=DENMARK_BBOX,
-        bbox_node_modes=["road"],
-        min_component_nodes=1,
+        node_modes_cut_by_bbox=["road"],
+        min_node_count_of_component=1,
     )
 
     # The whole network passes one case and fails two, as its parent file.
-    derived_networks.validate_derived_network_file(whole_file, denmark_file)
+    derived_command.validate_derived_network_file(whole_file, denmark_file)
     # The bbox cuts the road between the two towns. The message names this
     # case, and not the case of the port, which the parent file fails too.
     with pytest.raises(
         RuntimeError, match="passes: aarhus_to_copenhagen_intermodal$"
     ):
-        derived_networks.validate_derived_network_file(cut_file, denmark_file)
+        derived_command.validate_derived_network_file(cut_file, denmark_file)
 
 
 # A small world for the files of a network release, with the six modes of
@@ -588,7 +642,7 @@ def _write_small_world(path, pipeline_name):
     GeoGraph(
         graph=graph,
         nodes=nodes,
-        intermediate_nodes=shapes,
+        shapes=shapes,
         node_mode_ids=node_mode_ids,
         node_mode_table=WORLD_NODE_MODE_TABLE,
         coordinate_dtype="int32",
@@ -617,7 +671,7 @@ def test_a_network_release_gets_two_files_for_each_derived_network(
     small_world_file, tmp_path
 ):
     written = derived_networks.derive_network_release_files(
-        small_world_file, tmp_path, run_validation_cases=False
+        small_world_file, tmp_path
     )
 
     assert [Path(path).name for path in written] == [
@@ -637,9 +691,7 @@ def test_the_index_of_a_network_release_describes_every_file(
     files.mkdir()
     previous.mkdir()
     shutil.copy(small_world_file, files)
-    derived_networks.derive_network_release_files(
-        small_world_file, files, run_validation_cases=False
-    )
+    derived_networks.derive_network_release_files(small_world_file, files)
 
     subprocess.run(
         [
@@ -675,7 +727,6 @@ def test_a_derived_network_has_the_modes_or_the_bbox_of_its_name(
         small_world_file,
         tmp_path,
         ["europe", "world_sea"],
-        run_validation_cases=False,
     )
 
     europe, europe_without_shapes, world_sea, _ = map(
@@ -693,7 +744,7 @@ def test_a_derived_network_has_the_modes_or_the_bbox_of_its_name(
     )
     # `world_sea` keeps the port and the sea lane.
     assert world_sea["nodes"] == 11
-    assert world_sea["derivation"]["node_modes"] == ["sea", "port"]
+    assert world_sea["selection"]["node_modes"] == ["sea", "port"]
 
 
 def test_a_name_that_is_not_a_derived_network_is_refused(
@@ -710,7 +761,7 @@ def test_a_name_that_is_not_a_derived_network_is_refused(
 def test_the_derive_command_writes_without_validation_when_asked(
     small_world_file, tmp_path, capsys
 ):
-    derived_networks.main(
+    derived_command.main(
         [
             small_world_file,
             str(tmp_path),

@@ -4,19 +4,20 @@ A hub is a place where goods change from one kind of transport to another: a por
 airport or a rail terminal. Each hub becomes one node. It joins each network that it
 serves by one connector, an edge in each direction:
 
-- road or rail: a straight line to a node of that network, at most CONNECTOR_KM away.
-  The line crosses less than WATER_KM of water (ROADSTEAD_WATER_KM for an open
-  roadstead). Among these nodes, the hub takes the closest one of the largest
-  component, so that it does not join a road cut off from the network. The edge weighs
-  CIRCUITY times the line, since a real road bends.
-- sea: the shortest path over water to a sea node, at most CONNECTOR_KM["sea"] long, on
-  the cells of a `LandMask`. The edge weighs the length of that path, plus the short
-  line from its last cell to the sea node.
+- road or rail: a straight line to a node of that network, by the rule of
+  `scgraph.network_assembly.network_joining` (`LandConnectorSearch`): at most
+  `MAX_KM_OF_LAND_CONNECTOR` away, the closest node of the largest component, and
+  `CIRCUITY` times the line. This step adds a check: the line crosses less than
+  WATER_KM of water (ROADSTEAD_WATER_KM for an open roadstead).
+- sea: the shortest path over water to a sea node, at most MAX_KM_OF_SEA_CONNECTOR
+  long, on the cells of a `LandMask`. The edge weighs the length of that path, plus
+  the short line from its last cell to the sea node.
 
-A port serves road and sea, and rail when its table says so. An airport serves road.
-Its flights count as a second network: two airports with regular flights between them
-are joined by an edge in each direction, with the great-circle length. A rail terminal
-serves road and rail.
+A hub serves the networks of `NODE_MODES_JOINED_BY_HUB` (`network_joining`): road for
+a port and an airport, road and rail for a rail terminal. A port also serves the sea,
+and rail when its table says so. The flights of an airport count as a second network:
+two airports with regular flights between them are joined by an edge in each
+direction, with the great-circle length.
 
 A hub that reaches fewer than two networks stays out: a port without a road would join
 the sea to nothing. Two networks never share a node, so a route goes from one network
@@ -45,23 +46,23 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from scgraph.coordinates import decode_coordinate, encode_coordinates
-from scgraph.edge_classes import CLASS_IDS
-from scgraph.helpers.near_nodes import NearNodes
-from scgraph.network_assembly import find_strongly_connected_components
-from scgraph.utils import haversine
+from scgraph.geometry.coordinates import decode_coordinate, encode_coordinates
+from scgraph.network_assembly.network_joining import (
+    CIRCUITY,
+    NODE_MODES_JOINED_BY_HUB,
+    MAX_KM_OF_LAND_CONNECTOR,
+    LandConnectorSearch,
+)
+from scgraph.geometry.distances import haversine
 
 if TYPE_CHECKING:
     from scgraph.pipelines.steps.step2_land_mask import LandMask
 
-# The longest connector to each network, in km: the straight line to a road or rail node,
-# and the water path to a sea node
-CONNECTOR_KM = {"road": 20, "rail": 10, "sea": 2500}
+# The longest water path of a sea connector, in km
+MAX_KM_OF_SEA_CONNECTOR = 2500
 # The most water that the line of a land connector may cross, in km. An open
 # roadstead has no shelter and its ships anchor off the coast, so its limit is higher.
 WATER_KM, ROADSTEAD_WATER_KM = 3, 10
-# A land connector weighs this many times its straight line, because a real road bends
-CIRCUITY = 1.2
 DATA = Path(__file__).parents[1] / "data"
 
 
@@ -156,7 +157,8 @@ def read_ports(filename: str | os.PathLike) -> list[Hub]:
             "port",
             int(row["id"]),
             _get_point(row),
-            ("road", "sea", "rail") if row["rail"] == "1" else ("road", "sea"),
+            (*NODE_MODES_JOINED_BY_HUB["port"], "sea")
+            + (("rail",) if row["rail"] == "1" else ()),
             row["harbor_type"] == "Open Roadstead",
         )
         for row in _read_rows(filename)
@@ -166,7 +168,12 @@ def read_ports(filename: str | os.PathLike) -> list[Hub]:
 def read_airports(filename: str | os.PathLike) -> list[Hub]:
     """The airports of an airports table; an airport joins the road network."""
     return [
-        Hub("airport", int(row["id"]), _get_point(row), ("road",))
+        Hub(
+            "airport",
+            int(row["id"]),
+            _get_point(row),
+            NODE_MODES_JOINED_BY_HUB["airport"],
+        )
         for row in _read_rows(filename)
     ]
 
@@ -175,7 +182,12 @@ def read_rail_terminals(filename: str | os.PathLike) -> list[Hub]:
     """The terminals of a rail terminals table; a terminal joins the road and rail
     networks."""
     return [
-        Hub("rail_terminal", int(row["id"]), _get_point(row), ("road", "rail"))
+        Hub(
+            "rail_terminal",
+            int(row["id"]),
+            _get_point(row),
+            NODE_MODES_JOINED_BY_HUB["rail_terminal"],
+        )
         for row in _read_rows(filename)
     ]
 
@@ -190,7 +202,7 @@ def read_flights(filename: str | os.PathLike) -> list[tuple[int, int]]:
 
 class _Network:
     """One network, such as the road network, from the network file's arrays
-    (`network_assembly.build_graph_from_pieces`'s layout): its node points in 1e-7 degree, its
+    (`assembly.build_graph_from_pieces`'s layout): its node points in 1e-7 degree, its
     node ids and its edges, each with its class.
     """
 
@@ -229,6 +241,7 @@ def join_networks_at_hubs(
     hubs: Iterable[Hub],
     land_mask: "LandMask",
     node_modes: Sequence[str],
+    class_table: Sequence[dict],
     flights: Iterable[tuple[int, int]] = (),
 ) -> tuple[dict, dict[str, int]]:
     """Join several networks at their hubs.
@@ -250,6 +263,9 @@ def join_networks_at_hubs(
         land_mask: Land and water around the hubs. Its raster is released.
         node_modes: The names of the node modes: every layer and every kind
             of hub.
+        class_table: The class table of the network that the build writes. It has
+            a row for `flight`, and a row `<node mode>_connector` for each layer,
+            such as `road_connector`.
         flights: The two airport ids of each pair with regular flights.
 
     Returns:
@@ -257,15 +273,16 @@ def join_networks_at_hubs(
         joined of each kind. `node_mode_ids` gives the position of the node mode of each
         node in `node_modes`. `external_node_ids` keeps each layer's ids and gives each
         hub its id in its table. `edge_class_ids` gives the id of the class of each edge
-        in `scgraph.pipelines.CLASS_TABLE`, and `edge_is_bridge_or_tunnel` its flag: 0 for a
+        in `class_table`, and `edge_is_bridge_or_tunnel` its flag: 0 for a
         connector or a flight.
     """
     layers = {mode: _Network(network) for mode, network in layers.items()}
     # The class id of a connector, by the network that it reaches, and of a flight
+    class_ids = {row["name"]: i for i, row in enumerate(class_table)}
     connector_class_id = {
-        mode: CLASS_IDS[f"{mode}_connector"] for mode in layers
+        mode: class_ids[f"{mode}_connector"] for mode in layers
     }
-    flight_class_id = CLASS_IDS["flight"]
+    flight_class_id = class_ids["flight"]
     first, n = {}, 0  # the index of each layer's first node
     for mode, layer in layers.items():
         first[mode], n = n, n + len(layer)
@@ -280,7 +297,9 @@ def join_networks_at_hubs(
 
     # 1. The connectors of each hub, and its node if it reaches two networks
     connect = {
-        mode: _build_land_connector(layer, land_mask, CONNECTOR_KM[mode])
+        mode: _build_land_connector(
+            layer, land_mask, MAX_KM_OF_LAND_CONNECTOR[mode]
+        )
         for mode, layer in layers.items()
         if mode != "sea"
     }
@@ -451,25 +470,26 @@ def _build_land_connector(
 ):
     """`connect(hub)` -> (node of `layer`, km, shape) or None, by the rule of the module
     docstring for road and rail."""
-    labels, sizes = find_strongly_connected_components(
-        layer.node_first_edge_ids, layer.edge_destination_node_ids
+    search = LandConnectorSearch(
+        layer.network["node_points"],
+        layer.node_first_edge_ids,
+        layer.edge_destination_node_ids,
     )
-    components = array("i", (sizes[label] for label in labels))
-    near = NearNodes(layer.latitudes, layer.longitudes)
 
     def connect(hub):
         water_km = ROADSTEAD_WATER_KM if hub.open_roadstead else WATER_KM
-        # Largest component first, then closest
-        for _, km, u in sorted(
-            (-components[u], km, u)
-            for km, u in near.find_within(hub.point, max_km)
-        ):
-            if (
-                _measure_water_km(land_mask, hub.point, layer.point(u), km)
-                < water_km
-            ):
-                return u, CIRCUITY * km, []
-        return None
+        found = search.find_node(
+            hub.point,
+            max_km,
+            lambda u, km: _measure_water_km(
+                land_mask, hub.point, layer.point(u), km
+            )
+            < water_km,
+        )
+        if found is None:
+            return None
+        u, km = found
+        return u, CIRCUITY * km, []
 
     return connect
 
@@ -485,7 +505,7 @@ def _build_sea_connector(layer: _Network, land_mask: "LandMask"):
 
     def connect(hub):
         found = land_mask.find_water_path(
-            hub.point, targets, CONNECTOR_KM["sea"]
+            hub.point, targets, MAX_KM_OF_SEA_CONNECTOR
         )
         if not found:
             return None

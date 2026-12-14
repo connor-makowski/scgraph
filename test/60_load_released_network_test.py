@@ -3,7 +3,7 @@
 A network release is a set of network files published under one tag. Each file is
 compressed with gzip. The tests replace the download: the fixture `releases`
 holds the files of fake network releases. Two tests download a real file of the
-pinned network release: the release that `scgraph.network_release` names.
+pinned network release: the release that `scgraph.network_distribution.network_release` names.
 """
 
 import gzip
@@ -15,7 +15,8 @@ import requests
 
 from helpers import list_files
 
-from scgraph import GeoGraph, network_release
+from scgraph import GeoGraph
+from scgraph.network_distribution import network_release
 
 # A tag that is not the pinned network release
 OTHER_TAG = "networks-2000.01.01"
@@ -30,7 +31,7 @@ def _small_network():
     return GeoGraph(
         graph=[{1: 2.0}, {0: 2.0, 2: 3.0}, {1: 3.0}],
         nodes=[[0, 0], [0, 1], [1, 1]],
-        intermediate_nodes=[{1: [[0.5, 0.5]]}, {}, {}],
+        shapes=[{1: [[0.5, 0.5]]}, {}, {}],
         node_mode_ids=[0, 0, 1],
         node_mode_table=[{"name": "road"}, {"name": "sea"}],
     )
@@ -40,7 +41,7 @@ def _compress_small_network(folder, shapes=True):
     """The small network as a file of a network release: a network file, compressed
     with gzip."""
     file = folder / "small.scgraph"
-    _small_network().save_as_scgraph(str(file), save_intermediate_nodes=shapes)
+    _small_network().save_as_scgraph(str(file), save_shapes=shapes)
     return gzip.compress(file.read_bytes())
 
 
@@ -81,7 +82,7 @@ def releases(monkeypatch):
 @pytest.fixture(scope="module")
 def world_sea():
     # A real download of 1.2 MB from the pinned network release.
-    return GeoGraph.load_geograph("world_sea", load_intermediate_nodes=False)
+    return GeoGraph.load_geograph("world_sea", load_shapes=False)
 
 
 def test_first_load_downloads_the_network_file_of_the_network_release(
@@ -90,7 +91,7 @@ def test_first_load_downloads_the_network_file_of_the_network_release(
     releases.files[EUROPE_FILE] = _compress_small_network(tmp_path)
 
     europe = GeoGraph.load_geograph(
-        "europe", str(cache), network_release=OTHER_TAG
+        "europe", cache_dir=str(cache), network_release=OTHER_TAG
     )
 
     assert sorted(europe.nodes) == [[0, 0], [0, 1], [1, 1]]
@@ -100,9 +101,13 @@ def test_later_loads_read_the_cache_without_a_request(
     releases, cache, tmp_path
 ):
     releases.files[EUROPE_FILE] = _compress_small_network(tmp_path)
-    GeoGraph.load_geograph("europe", str(cache), network_release=OTHER_TAG)
+    GeoGraph.load_geograph(
+        "europe", cache_dir=str(cache), network_release=OTHER_TAG
+    )
 
-    GeoGraph.load_geograph("europe", str(cache), network_release=OTHER_TAG)
+    GeoGraph.load_geograph(
+        "europe", cache_dir=str(cache), network_release=OTHER_TAG
+    )
 
     assert releases.requested == [EUROPE_FILE]
 
@@ -111,11 +116,15 @@ def test_a_cached_file_of_one_network_release_does_not_serve_another(
     releases, cache, tmp_path
 ):
     releases.files[EUROPE_FILE] = _compress_small_network(tmp_path)
-    GeoGraph.load_geograph("europe", str(cache), network_release=OTHER_TAG)
+    GeoGraph.load_geograph(
+        "europe", cache_dir=str(cache), network_release=OTHER_TAG
+    )
 
     with pytest.raises(FileNotFoundError):
         GeoGraph.load_geograph(
-            "europe", str(cache), network_release="networks-2000.01.02"
+            "europe",
+            cache_dir=str(cache),
+            network_release="networks-2000.01.02",
         )
 
 
@@ -223,9 +232,9 @@ def test_a_load_without_intermediate_nodes_has_no_edge_shapes(
 
     europe = GeoGraph.load_geograph(
         "europe",
-        str(cache),
+        cache_dir=str(cache),
         network_release=OTHER_TAG,
-        load_intermediate_nodes=False,
+        load_shapes=False,
         lazy=True,
     )
 
@@ -242,30 +251,16 @@ def test_the_cache_keeps_the_file_with_shapes_and_the_file_without(
     releases.files[EUROPE_FILE] = _compress_small_network(tmp_path)
     GeoGraph.load_geograph(
         "europe",
-        str(cache),
+        cache_dir=str(cache),
         network_release=OTHER_TAG,
-        load_intermediate_nodes=False,
+        load_shapes=False,
     )
 
     europe = GeoGraph.load_geograph(
-        "europe", str(cache), network_release=OTHER_TAG
+        "europe", cache_dir=str(cache), network_release=OTHER_TAG
     )
 
     assert [0.5, 0.5] in _road_route(europe)
-
-
-def test_modes_loads_the_nodes_of_these_modes_only(releases, cache, tmp_path):
-    releases.files[EUROPE_FILE] = _compress_small_network(tmp_path)
-
-    roads = GeoGraph.load_geograph(
-        "europe",
-        str(cache),
-        network_release=OTHER_TAG,
-        node_modes=["road"],
-        lazy=True,
-    )
-
-    assert sorted(roads.nodes) == [[0, 0], [0, 1]]
 
 
 def test_a_network_is_loaded_again_by_the_digest_of_its_file(
@@ -273,13 +268,13 @@ def test_a_network_is_loaded_again_by_the_digest_of_its_file(
 ):
     releases.files[EUROPE_FILE] = _compress_small_network(tmp_path)
     europe = GeoGraph.load_geograph(
-        "europe", str(cache), network_release=OTHER_TAG
+        "europe", cache_dir=str(cache), network_release=OTHER_TAG
     )
     info = GeoGraph.get_scgraph_info(europe.scgraph_file)
 
     again = GeoGraph.load_geograph(
         "europe",
-        str(cache),
+        cache_dir=str(cache),
         network_release=OTHER_TAG,
         content_sha256=info["content_sha256"],
     )
@@ -293,7 +288,7 @@ def test_content_sha256_refuses_a_file_with_another_digest(
     releases.files[EUROPE_FILE] = _compress_small_network(tmp_path)
     europe = GeoGraph.load_geograph(
         "europe",
-        str(cache),
+        cache_dir=str(cache),
         network_release=OTHER_TAG,
         content_sha256="0" * 64,
         lazy=True,
@@ -306,13 +301,13 @@ def test_content_sha256_refuses_a_file_with_another_digest(
 def test_the_pinned_network_release_refuses_a_file_that_scgraph_does_not_record(
     releases, cache, tmp_path
 ):
-    # `scgraph.network_release` records the digest of each file of the pinned
+    # `scgraph.network_distribution.network_release` records the digest of each file of the pinned
     # network release. The small network is not one of these files.
     default_file = f"{network_release.TAG}/europe.scgraph.gz"
     releases.files[default_file] = _compress_small_network(tmp_path)
 
     with pytest.raises(ValueError, match="content_sha256"):
-        GeoGraph.load_geograph("europe", str(cache))
+        GeoGraph.load_geograph("europe", cache_dir=str(cache))
 
     assert list_files(cache) == set()
 
@@ -340,12 +335,14 @@ def test_a_damaged_download_is_refused_and_leaves_no_file_in_the_cache(
     releases.files[EUROPE_FILE] = damage(_compress_small_network(tmp_path))
 
     with pytest.raises(ValueError):
-        GeoGraph.load_geograph("europe", str(cache), network_release=OTHER_TAG)
+        GeoGraph.load_geograph(
+            "europe", cache_dir=str(cache), network_release=OTHER_TAG
+        )
 
     assert list_files(cache) == set()
 
 
-def test_local_files_only_refuses_a_network_that_is_not_in_the_cache(
+def test_offline_refuses_a_network_that_is_not_in_the_cache(
     releases, cache, tmp_path
 ):
     releases.files[EUROPE_FILE] = _compress_small_network(tmp_path)
@@ -353,9 +350,9 @@ def test_local_files_only_refuses_a_network_that_is_not_in_the_cache(
     with pytest.raises(FileNotFoundError):
         GeoGraph.load_geograph(
             "europe",
-            str(cache),
+            cache_dir=str(cache),
             network_release=OTHER_TAG,
-            local_files_only=True,
+            offline=True,
         )
 
     assert releases.requested == []
@@ -370,7 +367,9 @@ def test_a_refused_download_raises_the_error_of_its_status(
     releases.files[EUROPE_FILE] = status
 
     with pytest.raises(error):
-        GeoGraph.load_geograph("europe", str(cache), network_release=OTHER_TAG)
+        GeoGraph.load_geograph(
+            "europe", cache_dir=str(cache), network_release=OTHER_TAG
+        )
 
 
 @pytest.mark.parametrize("tag", ["../..", "networks/1", ""])
@@ -378,7 +377,9 @@ def test_a_network_release_that_is_not_a_tag_is_refused_before_any_request(
     releases, cache, tag
 ):
     with pytest.raises(ValueError, match="network_release"):
-        GeoGraph.load_geograph("europe", str(cache), network_release=tag)
+        GeoGraph.load_geograph(
+            "europe", cache_dir=str(cache), network_release=tag
+        )
 
     assert releases.requested == []
 
@@ -388,7 +389,7 @@ def test_the_arguments_of_a_network_release_are_refused_for_a_network_of_3_6_0(
 ):
     with pytest.raises(ValueError, match="network release"):
         GeoGraph.load_geograph(
-            "marnet", str(cache), load_intermediate_nodes=False
+            "marnet", cache_dir=str(cache), load_shapes=False
         )
 
     assert releases.requested == []
@@ -399,11 +400,12 @@ def test_a_network_of_release_3_6_0_names_the_released_network_to_use(marnet):
         GeoGraph.load_geograph("marnet")
 
 
-def test_another_geograph_url_is_deprecated():
-    # A lazy load makes no request before the first use of the network.
+def test_another_geograph_url_is_deprecated(releases, cache):
+    # The fake server refuses the request for the list of the other URL.
     with pytest.warns(DeprecationWarning, match="geograph_url") as seen:
-        GeoGraph.load_geograph(
-            "marnet", geograph_url="https://example.invalid", lazy=True
-        )
+        with pytest.raises(ConnectionError):
+            GeoGraph.list_geographs(
+                cache_dir=str(cache), geograph_url="https://example.invalid"
+            )
 
     assert seen[0].filename == __file__

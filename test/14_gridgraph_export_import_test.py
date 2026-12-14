@@ -27,8 +27,8 @@ def exported_grid(tmp_path_factory):
         algorithm_fn="cached_shortest_path",
     )
     export_path = str(tmp / "test.gridgraph")
-    grid.export_object(filename=export_path)
-    return GridGraph.import_object(filename=export_path)
+    grid.save_as_gridgraph(filename=export_path)
+    return GridGraph.load_from_gridgraph(filename=export_path)
 
 
 def test_import_cached_path_matches(exported_grid):
@@ -72,8 +72,8 @@ def test_import_keeps_cache_and_cached_path_matches_dijkstra(tmp_path):
         algorithm_fn="cached_shortest_path",
     )
     export_path = str(tmp_path / "test.gridgraph")
-    grid.export_object(filename=export_path)
-    imported = GridGraph.import_object(filename=export_path)
+    grid.save_as_gridgraph(filename=export_path)
+    imported = GridGraph.load_from_gridgraph(filename=export_path)
 
     # Verify that the cache was successfully imported
     cache = imported.graph_object.get_cache()
@@ -94,11 +94,11 @@ def test_import_keeps_cache_and_cached_path_matches_dijkstra(tmp_path):
     assert imported_output == dijkstra_output
 
 
-def test_export_object_writes_a_file_name_without_a_folder_in_the_current_folder(
+def test_save_as_gridgraph_writes_a_file_name_without_a_folder_in_the_current_folder(
     tmp_path, monkeypatch
 ):
     monkeypatch.chdir(tmp_path)
-    GridGraph(x_size=3, y_size=3, blocks=[]).export_object("grid")
+    GridGraph(x_size=3, y_size=3, blocks=[]).save_as_gridgraph("grid")
 
     assert (tmp_path / "grid.gridgraph").is_file()
 

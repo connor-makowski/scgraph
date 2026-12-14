@@ -58,6 +58,13 @@ def test_tnr_save_load(tnr_class, tmp_path):
     _test_save_load(tnr_class, tmp_path)
 
 
+def test_a_tnr_file_is_saved_and_loaded_with_a_path_object(tnr_class, tmp_path):
+    tnr = tnr_class(graph=_SMALL_GRAPH, num_transit_nodes=2)
+    tnr.save_as_tnrjson(tmp_path / "test.tnrjson")
+    loaded = tnr_class.load_from_tnrjson(tmp_path / "test.tnrjson")
+    assert loaded.get_shortest_path(0, 5)["length"] == 10
+
+
 def test_a_loaded_tnr_graph_is_read_only(tnr_class, tmp_path):
     path = str(tmp_path / "test.tnrjson")
     tnr_class(graph=_SMALL_GRAPH, num_transit_nodes=2).save_as_tnrjson(path)

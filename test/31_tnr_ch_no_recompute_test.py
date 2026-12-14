@@ -22,6 +22,8 @@ def test_no_recompute(graph_class):
     geo = _make_dummy_geograph(rows=12, cols=12)
     # Wrap in the target graph class (Python or C++)
     geo.graph_object = graph_class(graph=geo.graph)
+    # The new graph object has no reduction, so the geograph has none either
+    geo.remove_reduction()
 
     origin = {"latitude": 0.0, "longitude": 0.0}
     destination = {"latitude": 1.1, "longitude": 1.1}

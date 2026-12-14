@@ -31,7 +31,8 @@ class MockOSMNxGraph:
 def test_a_loader_reduces_its_network_by_default():
     loaded = GeoGraph.load_geograph("marnet")
 
-    reference = GeoGraph.load_geograph("marnet", reduce_iterations=0)
+    reference = GeoGraph.load_geograph("marnet")
+    reference.remove_reduction()
     reference.create_reduction()
     # `get_graph_object` gives the graph of a query, which reads the reduction
     assert (
@@ -115,9 +116,8 @@ def test_a_query_after_a_failed_build_runs_on_the_graph_that_is_not_reduced():
 
 def test_reduce_load_geograph_default_false():
     with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph(
-            "marnet", cache_dir=tmp, reduce_iterations=0
-        )
+        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp)
+        geo.remove_reduction()
         assert getattr(geo.graph_object, "reduced_graph", None) is None
 
 
@@ -142,9 +142,7 @@ def test_geograph_reduce_default_runs_until_convergence():
 
 def test_reduce_load_geograph_true():
     with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph(
-            "marnet", cache_dir=tmp, reduce_iterations=1
-        )
+        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp)
         assert (
             getattr(geo.get_graph_object(), "reduced_graph", None) is not None
         )
@@ -159,7 +157,8 @@ def test_reduce_load_from_graphjson_default_false():
         filepath = f"{tmp}/sample.graphjson"
         sample.save_as_graphjson(filepath)
 
-        geo = GeoGraph.load_from_graphjson(filepath, reduce_iterations=0)
+        geo = GeoGraph.load_from_graphjson(filepath)
+        geo.remove_reduction()
         assert getattr(geo.graph_object, "reduced_graph", None) is None
 
 
@@ -172,7 +171,7 @@ def test_reduce_load_from_graphjson_true():
         filepath = f"{tmp}/sample.graphjson"
         sample.save_as_graphjson(filepath)
 
-        geo = GeoGraph.load_from_graphjson(filepath, reduce_iterations=1)
+        geo = GeoGraph.load_from_graphjson(filepath)
         assert (
             getattr(geo.get_graph_object(), "reduced_graph", None) is not None
         )
@@ -201,7 +200,8 @@ def test_reduce_load_from_geojson_default_false():
         with open(filepath, "w") as f:
             json.dump(geojson_data, f)
 
-        geo = GeoGraph.load_from_geojson(filepath, reduce_iterations=0)
+        geo = GeoGraph.load_from_geojson(filepath)
+        geo.remove_reduction()
         assert getattr(geo.graph_object, "reduced_graph", None) is None
 
 
@@ -228,7 +228,8 @@ def test_reduce_load_from_geojson_true():
         with open(filepath, "w") as f:
             json.dump(geojson_data, f)
 
-        geo = GeoGraph.load_from_geojson(filepath, reduce_iterations=1)
+        geo = GeoGraph.load_from_geojson(filepath)
+        geo.create_reduction(1)
         assert (
             getattr(geo.get_graph_object(), "reduced_graph", None) is not None
         )
@@ -236,21 +237,22 @@ def test_reduce_load_from_geojson_true():
 
 def test_reduce_load_from_osmnx_default_false():
     mock_g = MockOSMNxGraph()
-    geo = GeoGraph.load_from_osmnx_graph(mock_g, reduce_iterations=0)
+    geo = GeoGraph.load_from_osmnx_graph(mock_g)
+    geo.remove_reduction()
     assert getattr(geo.graph_object, "reduced_graph", None) is None
 
 
 def test_reduce_load_from_osmnx_true():
     mock_g = MockOSMNxGraph()
-    geo = GeoGraph.load_from_osmnx_graph(mock_g, reduce_iterations=1)
+    geo = GeoGraph.load_from_osmnx_graph(mock_g)
+    geo.create_reduction(1)
     assert getattr(geo.get_graph_object(), "reduced_graph", None) is not None
 
 
 def test_geograph_reduce_method():
     with tempfile.TemporaryDirectory() as tmp:
-        geo = GeoGraph.load_geograph(
-            "marnet", cache_dir=tmp, reduce_iterations=0
-        )
+        geo = GeoGraph.load_geograph("marnet", cache_dir=tmp)
+        geo.remove_reduction()
         assert getattr(geo.graph_object, "reduced_graph", None) is None
         geo.create_reduction()
         assert (

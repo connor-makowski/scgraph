@@ -48,20 +48,20 @@ because the extract and the code change.
 
 ```
 pip install "scgraph[osm]"
-python -m scgraph.pipelines.network_builder osm_region_multimodal --region europe/denmark --validate
+python -m scgraph.pipelines osm_region_multimodal --region europe/denmark --validate
 ```
 
 The command prints the path of the **network file**: the file `<name>.scgraph` that stores one
 network. The command logs each download. To see each step with its counts, call
 `GeoGraph.build_geograph` from Python with the logging level DEBUG. It calls the **runner**,
-the module `network_builder.py`:
+the module `network_builder.py`. The command line is `__main__.py`:
 
 ```py
 import logging
 from scgraph import GeoGraph
 
 logging.basicConfig(level=logging.DEBUG)
-GeoGraph.build_geograph("osm_region_multimodal", region="europe/denmark", run_validation_cases=True)
+GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"], run_validation_cases=True)
 ```
 
 The runner downloads `https://download.geofabrik.de/{region}-latest.osm.pbf`: `--region europe`
@@ -72,11 +72,32 @@ the sources in a work folder inside the cache directory, and removes it after a 
 succeeds. The environment variable `SCGRAPH_CACHE_DIR`, or the option `--cache-dir`, gives
 another cache directory. The option `--work-dir` gives the work folder and keeps it.
 
+Several regions give one network. The command takes `--region` once for each region, and
+`build_geograph` takes a list: `regions=["europe/denmark", "europe/sweden"]`. The runner
+downloads the extract of each region, and merges the extracts into one file before the read.
+So a road that crosses the border of two regions stays one road.
+
+### Options of the Pipelines
+
+An **option** is a choice of the caller that changes the network. The command takes
+`--option NAME=VALUE` once for each option, with a JSON value. `build_geograph` takes
+`pipeline_options={name: value}`. The cache keeps one network for each set of options.
+
+| Pipeline | Regions | Options |
+|---|---|---|
+| `eurostat_sea_lanes` | None | None |
+| `osm_extract_ways` | None | `url` (required), `travel_profile`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `load_shapes`, `add_elevations` |
+| `osm_region_multimodal` | One or more | `travel_profile`, `travel_profile_rules`, `classes`, `max_km_between_nodes`, `min_node_count_of_component`, `add_elevations` |
+| `osm_world_multimodal` | None | The options of `osm_region_multimodal`, except `add_elevations`: this pipeline always adds the elevations |
+
+The docstring of each pipeline module gives the meaning and the default of each option.
+`GeoGraph.list_buildable_geographs()` gives the same names and defaults.
+
 ### Build Steps
 
 The build below has eight steps. The modules of `scgraph/pipelines/steps` group them in four:
 read the sources (`step1_…`), join the networks (`step2_…`), assemble the network
-(`scgraph/network_assembly.py`, which `load_from_osm` uses too) and validate (`step4_…`). A
+(`scgraph/network_assembly/assembly.py`, which `load_from_osm` uses too) and validate (`step4_…`). A
 module name gives the group of a step, not its number:
 `step2_land_mask` does step 4.
 
@@ -116,7 +137,7 @@ Where to read more: `network_builder.py`, function `build_network_file`.
 
 #### 2. Reading and Cutting the Ways
 
-`scgraph.helpers.osm.build_way_pieces` reads the extract and keeps the ways that the pipeline
+`scgraph.sources.osm.reader.build_way_pieces` reads the extract and keeps the ways that the pipeline
 selects. A **way** is a line of OpenStreetMap: a part of a road, of a railway or of a ferry
 route. A **piece** is the part of a way between two nodes of the network.
 
@@ -145,10 +166,10 @@ The build follows these rules:
 - Each node mode has its own junctions and its own pieces. A road and a railway can share a
   node of OpenStreetMap at a level crossing. The build makes one node for each node mode
   there, so no route goes from a road to a railway at a level crossing.
-- `scgraph.helpers.osm.build_ferry_edges` keeps a vehicle ferry when each end is within 2 km of a
+- `scgraph.sources.osm.reader.build_ferry_edges` keeps a vehicle ferry when each end is within 2 km of a
   road node. The edge of a ferry has the length of its route, and of the straight line from each
   end to its road node. The ferries give 12 edges in this build, one for each direction.
-- `scgraph.network_assembly.build_graph_from_pieces` stores the pieces of each node mode as a
+- `scgraph.network_assembly.assembly.build_graph_from_pieces` stores the pieces of each node mode as a
   graph. Between two nodes, it keeps the shortest edge of each class. Two ferry routes of this
   build join the same two road nodes, so the file has 10 edges of the class `ferry`.
 - A graph holds one edge at most from a node to another. So the function keeps the shortest
@@ -156,8 +177,8 @@ The build follows these rules:
 - For example, a primary road and a shorter motorway join the same two junctions. The function
   splits the primary road. A query by time can then choose between the two roads.
 
-Where to read more: the docstrings at the top of `scgraph/helpers/osm.py` and of
-`scgraph/network_assembly.py`.
+Where to read more: the docstrings at the top of `scgraph/sources/osm/reader.py` and of
+`scgraph/network_assembly/assembly.py`.
 
 #### 3. Reading the Sea Lanes
 
@@ -205,7 +226,7 @@ Where to read more: the docstring at the top of `steps/step2_hub_connectors.py`.
 
 #### 6. Assembling the Graph
 
-`scgraph.network_assembly.assemble_network` keeps the connected part, contracts the chains and
+`scgraph.network_assembly.assembly.assemble_network` keeps the connected part, contracts the chains and
 orders the nodes.
 
 | Step | Nodes | Edges |
@@ -228,7 +249,7 @@ orders the nodes.
   forbids one turn at a junction, such as no left turn. Before this step, the pipeline applies the
   turn restrictions between two kept roads. A junction with a turn
   restriction then has more than one road node, at the same point
-  (`scgraph/turn_restrictions.py` explains why). Such a junction keeps all its nodes or loses
+  (`scgraph/network_model/turn_restrictions.py` explains why). Such a junction keeps all its nodes or loses
   them all, and no chain is contracted through it. The table above comes from the extract of
   2026-11-18, built without the turn restrictions. The numbers of this item come from another
   build, on the extract of 2026-11-16. There, the turn restrictions forbid 1,091 turns and
@@ -236,13 +257,14 @@ orders the nodes.
   junctions with more than one node.
 - **Order the nodes.** The nodes are sorted by node mode, then along a Hilbert curve (a line that visits every cell of a square grid, so that close nodes get close ids). Nodes
   that are near on the map are then near in the file, so a search reads nearby memory.
-- **Add the elevations.** With the option `elevation`, `step3_elevation` gives each edge its
-  elevation gain and loss, in decimetres, from the
-  [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The step runs before
-  the contraction. The contraction then adds up the values of the edges of each chain. The header credits the tiles with the lines of their
+- **Add the elevations.** With the option `add_elevations`, `step3_elevation` gives each node
+  its elevation, and each edge its elevation gain, its elevation loss and its steepest grade,
+  from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The step runs
+  before the contraction, while each edge knows whether it is on a bridge or in a tunnel. The
+  contraction then adds up the gains and the losses of each chain, and keeps its steepest grade. The header credits the tiles with the lines of their
   [attribution page](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
 
-Where to read more: the docstring at the top of `scgraph/network_assembly.py`.
+Where to read more: the docstring at the top of `scgraph/network_assembly/assembly.py`.
 
 #### 7. Writing the Network File
 
@@ -268,7 +290,7 @@ records*, and `ARCHITECTURE.md`, section 7.
 
 #### 8. Validating the Network
 
-With `--validate`, `validate_network` checks the file against the cases of the pipeline. A case
+With `--validate`, the command opens the file, and `validate_network` checks its geograph against the cases of the pipeline. A case
 describes one known fact of the real world. Most cases give two points and a reference value
 for the route between them. This build has three cases, and all three pass.
 
@@ -298,7 +320,7 @@ The file holds 50,320 nodes and 171,999 edges.
 `GeoGraph.build_geograph` calls the runner, then loads the file. It builds nothing when the
 cache holds the file. The guide
 [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#building-networks-from-their-sources)
-gives this call. With the roads alone (`node_modes=["road"]`), the route from the center of
+gives this call. With the roads alone (`select(node_modes=["road"])`), the route from the center of
 Aarhus (56.1629, 10.2039) to the center of Copenhagen (55.6761, 12.5683) is 302.2 km.
 
 Each edge has a class. A two-way road gives two edges, and the table counts the km of both.
@@ -334,12 +356,13 @@ gives each edge mode a speed or a cost, and finds the fastest or the cheapest ro
 
 ## Part 2. Deriving a Network from a Network File
 
-`derive_network_file` of `derived_networks.py` reads one network file, the parent file, and
+`derive_network_file` of the package `derived_networks` reads one network file, the parent file, and
 writes a smaller one, the derived file. It downloads nothing. The docstring of
-`derived_networks.py` gives the rules.
+`derived_networks/__init__.py` gives the rules.
 
-A derivation takes a list of node modes and a bbox: a rectangle `(south, west, north, east)` in
-degrees. The table `DERIVED_NETWORKS` of the same module lists the ten derived networks of a
+A derivation takes the arguments of `GeoGraph.select`, such as a list of node modes and a
+bbox: a rectangle `(south, west, north, east)` in degrees. Both call the same function,
+`scgraph.network_assembly.network_selection.select_part`. The table `DERIVED_NETWORKS` of the same module lists the ten derived networks of a
 network release, each with its node modes or its bbox. Two examples are `world_sea` and
 `oceania`.
 
@@ -375,7 +398,8 @@ extension. The parent file is the `world_multimodal` of the network release
   contract the chains again: a junction that lost a road stays as a node.
 
 The derivation took 2.0 s. The derived file is 17.4 MB, and 9.5 MB without the shapes. Its
-header records the node modes, the bbox and the `content_sha256` of the parent file.
+header records the arguments of the selection and the `content_sha256` of the parent file,
+under the key `selection`.
 
 The **`content_sha256`** of a network file is the SHA-256 digest of its bytes from byte 40 to
 the end. The first 40 bytes hold `SCGRAPH1` (8 bytes) and this digest (32 bytes).
@@ -465,7 +489,7 @@ The times come from the run of the network release `networks-2026.12.01-dev.3`.
 
 `PIPELINE_VERSION` is a number in a pipeline. It has one use: `build_geograph` builds again a
 network of the cache that another `PIPELINE_VERSION` built, or that it cannot read. With
-`local_files_only`, it warns and loads the file. The workflow does not read the number.
+`offline=True`, it warns and loads the file. The workflow does not read the number.
 
 ### Contents of a Network Release
 
@@ -474,7 +498,7 @@ The network release `networks-2026.12.01-dev.3` holds 23 files.
 - 22 network files, compressed with gzip: `world_multimodal` and the ten derived networks, each
   with and without the shapes of its edges.
   - For example `oceania.scgraph.gz` (8.1 MB) and `oceania.no_shapes.scgraph.gz` (4.3 MB).
-  - The shapes are a large part of a file. With `load_intermediate_nodes=False`,
+  - The shapes are a large part of a file. With `load_shapes=False`,
     `load_geograph` loads the file without shapes, for a user who needs only the route lengths.
 - `networks.json`, the index of the network release. It gives for each file its size, its
   `content_sha256`, its number of nodes and of edges, its sources and its credit line. The
@@ -502,7 +526,7 @@ maintainers see.
    records the tag of this network release, and loads its networks. The maintainer runs
    `python utils/pin_network_release.py TAG`, and a PR adds the new module to `dev`.
    - The script writes the tag, the `content_sha256` of each file and the counts of each
-     network into `scgraph/network_release.py`.
+     network into `scgraph/network_distribution/network_release.py`.
    - The script formats the module as `utils/prettify.py` does, so this formatter changes no
      line.
 4. **Update the documents.** The README and the guides of `guides/` hold no number of a
@@ -513,7 +537,7 @@ maintainers see.
 
 Two checks protect a published file. Job 1 stops a run whose tag is already published. And
 scgraph refuses a downloaded file whose `content_sha256` is not the one in
-`scgraph/network_release.py` (Part 4).
+`scgraph/network_distribution/network_release.py` (Part 4).
 
 ### Troubleshooting
 
@@ -537,7 +561,7 @@ loads a released network. The guide
 lists the eleven networks, and gives the arguments of the call, the cache and the errors of a
 load.
 
-With `local_files_only=True`, or with `SCGRAPH_OFFLINE=1`, a load downloads nothing. It raises
+With `offline=True`, or with `SCGRAPH_OFFLINE=1`, a load downloads nothing. It raises
 `FileNotFoundError` when the cache does not hold the network.
 
 This part follows one load of `oceania` without its edge shapes. The **cache** is the folder
@@ -551,13 +575,13 @@ where scgraph keeps network files on the machine of a user.
    the same `content_sha256` hold the same network. This check finds a download that was cut
    or damaged.
 3. **Check the pin.** For the pinned network release, the `content_sha256` must also be the one
-   that `scgraph/network_release.py` records. This check finds a file that was replaced on the
+   that `scgraph/network_distribution/network_release.py` records. This check finds a file that was replaced on the
    server. A file of another network release has the first check only.
 4. **Keep.** The cache keeps the decompressed file as
    `releases/networks-2026.12.01-dev.3/oceania.no_shapes.scgraph`. A later load makes no
    request, and does not check the file again.
-   - The cache is not compressed. With the C++ extension, and without `node_modes`, scgraph
-     maps the file and does not copy it into memory.
+   - The cache is not compressed. With the C++ extension, scgraph maps the file and does not
+     copy it into memory.
 5. **Read.** The load reads 147,799 nodes and 367,548 edges. When the caller passes a
    `content_sha256`, the load fails if the file of the cache has another one.
 
@@ -568,29 +592,34 @@ of the caller (step 5) stays: it is a whole file of the network release.
 The numbers come from one first load and one later load on 2026-12-01, on Linux, with the C++
 extension. The first load took 0.6 s, download included, and the later load 0.01 s. The
 shortest route from Sydney (-33.8688, 151.2093) to Perth (-31.9523, 115.8613) is 3312.5 km,
-with a flight. With `node_modes=["road"]`, the route is 3931.1 km.
+with a flight. With `select(node_modes=["road"])`, the route is 3931.1 km.
 
-Where to read more: the docstring of `fetch_released_file`, in `geograph_networks.py`.
+Where to read more: the docstring of `fetch_released_file`, in `scgraph/network_distribution/released_files.py`.
 
 ## Custom Networks
 
-- **A part of a released network.** `derive_network_file` takes any node modes and any bbox:
-  [the call](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#deriving-a-part-of-a-released-network).
+- **A part of a released network.** `GeoGraph.select` takes any node modes, classes and bbox,
+  and `derive_network_file` writes the same part as a network file. The guide
+  [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#selecting-a-part-of-a-network) gives the call.
 - **Another pipeline.** Copy the pipeline that is closest to your need, and change its sources,
   its select functions or its constants. The docstring of `scgraph.pipelines` gives a short
   pipeline to start from, and the steps to add a network to scgraph.
-- **The ways of one extract.** `GeoGraph.build_geograph("osm_extract_ways", options=...)` builds
+- **The ways of one extract.** `GeoGraph.build_geograph("osm_extract_ways", pipeline_options=...)` builds
   the ways of the classes that you name, from the extract at the address that you give.
 - **The options of your pipeline.** A pipeline module can define `OPTIONS`: the names of the
-  keyword parameters of `build` that a caller gives to `build_geograph` in `options`. The
+  keyword parameters of `build` that a caller gives to `build_geograph` in `pipeline_options`. The
   cache keeps one network for each set of options. A function `resolve_options` checks them
   before any download. The docstring of `scgraph.pipelines` gives the rule.
-- **The classes of your pipeline.** A pipeline module can define `CLASS_TABLE`: a list with
-  one row `{"name": ..., "edge_mode": ...}` for each class, as in `scgraph/edge_classes.py`.
-  The runner reads `CLASS_TABLE` when `build` returns the arrays of the network file.
-- **The node modes of your pipeline.** `build` returns them as a table: one dict for each node mode,
-  with its `name` and its `source`. A pipeline module that keeps this table in a
-  constant names it `NODE_MODE_TABLE`, as `osm_region_multimodal` does.
+- **What `build` returns.** `build` returns `(arrays, node_mode_table, class_table)`. `arrays`
+  holds the arrays of the network file. The docstring of `scgraph.pipelines` gives the
+  contract.
+- **The node modes of your pipeline.** `node_mode_table` has one dict for each node mode, with
+  its `name` and its `source`. A pipeline module that keeps this table in a constant names it
+  `NODE_MODE_TABLE`, as `osm_region_multimodal` does.
+- **The classes of your pipeline.** `class_table` has one row `{"name": ..., "edge_mode": ...}`
+  for each class, or is None for a network without classes.
+  `scgraph.network_model.edge_classes.build_class_table` builds it from the names of the
+  classes, in alphabetical order.
 - **The road nodes.** A query point snaps to a road node by default when your pipeline names
   the node mode of its road nodes `road`.
 

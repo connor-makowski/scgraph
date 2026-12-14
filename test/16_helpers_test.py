@@ -2,12 +2,12 @@ import json
 
 import pytest
 
-from scgraph.helpers.douglas_peucker import (
+from scgraph.geometry.douglas_peucker import (
     douglas_peucker,
     perpendicular_distance,
 )
-from scgraph.helpers.geojson import simplify_geojson
-from scgraph.helpers.visvalingam import visvalingam
+from scgraph.sources.geojson import simplify_geojson
+from scgraph.geometry.visvalingam import visvalingam
 
 
 def test_visvalingam_basic():

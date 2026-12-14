@@ -261,7 +261,7 @@ def test_load_geograph_reads_a_graphjson_with_an_added_node_when_the_cache_is_re
     geograph = GeoGraph(
         graph=[{1: 111.2}, {0: 111.2}],
         nodes=[[0, 0], [0, 1]],
-        intermediate_nodes=[{1: [[0, 0.5]]}, {0: [[0, 0.5]]}],
+        shapes=[{1: [[0, 0.5]]}, {0: [[0, 0.5]]}],
     )
     geograph.add_coord_node({"latitude": 0, "longitude": 2})
     geograph.save_as_graphjson(str(tmp_path / "marnet.graphjson"))
@@ -274,10 +274,9 @@ def test_load_geograph_reads_a_graphjson_with_an_added_node_when_the_cache_is_re
 
 
 # A read-only cache keeps no network file, so the load orders the nodes of the
-# .graphjson in memory. This order keeps no class: the load refuses a file
-# with classes, and does not drop them without a word.
+# .graphjson in memory. This order keeps the classes, as the network file would.
 @_needs_a_read_only_folder
-def test_load_geograph_refuses_a_graphjson_with_classes_when_the_cache_is_read_only(
+def test_load_geograph_keeps_the_classes_of_a_graphjson_when_the_cache_is_read_only(
     tmp_path,
 ):
     (tmp_path / "marnet.graphjson").write_text(
@@ -292,10 +291,10 @@ def test_load_geograph_refuses_a_graphjson_with_classes_when_the_cache_is_read_o
     )
     tmp_path.chmod(0o555)
     try:
-        with pytest.raises(ValueError, match="drops the classes"):
-            GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
+        geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
     finally:
         tmp_path.chmod(0o755)  # The folder can be removed again.
+    assert geo.class_table == [{"name": "primary", "edge_mode": "road"}]
 
 
 @pytest.fixture
@@ -316,23 +315,19 @@ def requested(monkeypatch):
     return urls
 
 
-def test_local_files_only_refuses_a_network_that_is_not_in_the_cache(
+def test_offline_refuses_a_network_that_is_not_in_the_cache(
     tmp_path, requested
 ):
-    with pytest.raises(FileNotFoundError, match="local_files_only"):
-        GeoGraph.load_geograph(
-            "marnet", cache_dir=str(tmp_path), local_files_only=True
-        )
+    with pytest.raises(FileNotFoundError, match="offline"):
+        GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path), offline=True)
     assert requested == []
 
 
 # The cached marnet has two nodes, the downloaded one would have one node.
-def test_local_files_only_loads_a_cached_network_without_a_request(
-    tmp_path, requested
-):
+def test_offline_loads_a_cached_network_without_a_request(tmp_path, requested):
     _save_as_cached_marnet(tmp_path, nodes=[[0, 0], [0, 1]])
     geo = GeoGraph.load_geograph(
-        "marnet", cache_dir=str(tmp_path), local_files_only=True
+        "marnet", cache_dir=str(tmp_path), offline=True
     )
     assert len(geo.nodes) == 2
     assert requested == []
@@ -356,12 +351,12 @@ def test_scgraph_offline_refuses_a_value_that_is_not_0_or_1(
     assert requested == []
 
 
-def test_local_files_only_false_downloads_despite_scgraph_offline(
+def test_offline_false_downloads_despite_scgraph_offline(
     tmp_path, monkeypatch, requested
 ):
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
     geo = GeoGraph.load_geograph(
-        "marnet", cache_dir=str(tmp_path), local_files_only=False
+        "marnet", cache_dir=str(tmp_path), offline=False
     )
     assert len(geo.nodes) == 1
     assert len(requested) == 1
@@ -396,23 +391,14 @@ def test_list_geographs_reads_contents_txt_of_another_url(
     assert requested == ["https://example.org/geographs/contents.txt"]
 
 
-def test_the_name_of_a_released_network_at_another_url_loads_from_that_url(
-    tmp_path, requested
-):
-    # A caller who hosts geographs of scgraph 3.6.0 may have named one "europe".
-    GeoGraph.load_geograph(
-        "europe", str(tmp_path), geograph_url="https://example.org/geographs"
-    )
-
-    assert requested == ["https://example.org/geographs/europe.graphjson"]
-
-
 @pytest.fixture
 def filled_cache(tmp_path):
     """A cache holding a built-in geograph, two files of a network release, built
-    networks (eurostat_sea_lanes, a real network file, and osm_region_multimodal of a region
-    and of a sub-region), a cache.json that names no file, a build's work folder and a
-    user file.
+    networks (eurostat_sea_lanes, a real network file, and osm_region_multimodal of a region,
+    of a sub-region and of two regions), a cache.json that names no file, a build's work
+    folder and a user file. The folder of the two regions `europe/denmark` and
+    `europe/sweden` is named by the first 12 digits of the SHA-256 of
+    `["europe/denmark", "europe/sweden"]`.
     """
     files = {
         "marnet.graphjson": b"x" * 10,
@@ -425,6 +411,9 @@ def filled_cache(tmp_path):
         "networks/osm_region_multimodal/europe/cache.json": "e.scgraph",
         "networks/osm_region_multimodal/europe/france/f.scgraph": b"x" * 40,
         "networks/osm_region_multimodal/europe/france/cache.json": "f.scgraph",
+        "networks/osm_region_multimodal/regions_16308396eada/r.scgraph": b"x"
+        * 20,
+        "networks/osm_region_multimodal/regions_16308396eada/cache.json": "r.scgraph",
         "networks/osm_world_multimodal/cache.json": "gone.scgraph",
         ".work/osm_region_multimodal/europe/sources/rail.osm.pbf": b"x" * 50,
     }
@@ -434,7 +423,7 @@ def filled_cache(tmp_path):
             content = json.dumps({"file": content}).encode()
         (tmp_path / path).write_bytes(content)
     built = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[0, 0], [0, 1]])
-    pipeline = {"name": "eurostat_sea_lanes", "region": None, "version": 3}
+    pipeline = {"name": "eurostat_sea_lanes", "regions": None, "version": 3}
     built.save_as_scgraph(
         str(tmp_path / "networks/eurostat_sea_lanes/m.scgraph"),
         metadata={"pipeline": pipeline, "software": {"scgraph": "9.9"}},
@@ -448,7 +437,7 @@ def test_cache_info_lists_what_scgraph_keeps_on_disk(filled_cache):
         (filled_cache / "networks/eurostat_sea_lanes/m.scgraph").stat().st_size
     )
     assert [
-        (i["kind"], i["name"], i["region"], Path(i["file"]).name, i["bytes"])
+        (i["kind"], i["name"], i["regions"], Path(i["file"]).name, i["bytes"])
         for i in info
     ] == [
         ("built-in", "marnet", None, "marnet.graphjson", 10),
@@ -456,8 +445,10 @@ def test_cache_info_lists_what_scgraph_keeps_on_disk(filled_cache):
         ("released", "europe", None, "europe.no_shapes.scgraph", 3),
         ("released", "europe", None, "europe.scgraph", 7),
         ("built", "eurostat_sea_lanes", None, "m.scgraph", built_bytes),
-        ("built", "osm_region_multimodal", "europe", "e.scgraph", 30),
-        ("built", "osm_region_multimodal", "europe/france", "f.scgraph", 40),
+        ("built", "osm_region_multimodal", ["europe"], "e.scgraph", 30),
+        ("built", "osm_region_multimodal", ["europe/france"], "f.scgraph", 40),
+        # The header gives the regions: this file has none
+        ("built", "osm_region_multimodal", None, "r.scgraph", 20),
         (
             "building",
             "osm_region_multimodal",
@@ -494,7 +485,7 @@ def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
                 "networks/eurostat_sea_lanes/m.scgraph",
                 "networks/eurostat_sea_lanes/cache.json",
             },
-            id="the built network of a name without region",
+            id="the built network of a name without regions",
         ),
         pytest.param(
             {"name": "europe"},
@@ -511,16 +502,29 @@ def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
                 "networks/osm_region_multimodal/europe/cache.json",
                 "networks/osm_region_multimodal/europe/france/f.scgraph",
                 "networks/osm_region_multimodal/europe/france/cache.json",
+                "networks/osm_region_multimodal/regions_16308396eada/r.scgraph",
+                "networks/osm_region_multimodal/regions_16308396eada/cache.json",
             },
-            id="every region of a name without region",
+            id="every region of a name without regions",
         ),
         pytest.param(
-            {"name": "osm_region_multimodal", "region": "europe"},
+            {"name": "osm_region_multimodal", "regions": ["europe"]},
             {
                 "networks/osm_region_multimodal/europe/e.scgraph",
                 "networks/osm_region_multimodal/europe/cache.json",
             },
             id="a region without its sub-regions",
+        ),
+        pytest.param(
+            {
+                "name": "osm_region_multimodal",
+                "regions": ["europe/sweden", "europe/denmark"],
+            },
+            {
+                "networks/osm_region_multimodal/regions_16308396eada/r.scgraph",
+                "networks/osm_region_multimodal/regions_16308396eada/cache.json",
+            },
+            id="two regions in any order",
         ),
     ],
 )
@@ -538,8 +542,8 @@ def test_clear_geograph_cache_removes_only_the_files_of_the_selected_network(
     "selector",
     [
         {"name": "../networks"},
-        {"name": "osm_region_multimodal", "region": "../.."},
-        {"region": "europe"},
+        {"name": "osm_region_multimodal", "regions": ["../.."]},
+        {"regions": ["europe"]},
     ],
 )
 def test_clear_geograph_cache_refuses_a_selector_that_leaves_the_network(

@@ -40,10 +40,10 @@ constexpr int LEAF_LEVEL = -1;
 // More levels than any index has: 10 levels of 8 children over leaves of 32 nodes hold
 // more nodes than an int can number
 constexpr int MAX_LEVELS = 10;
-// How to fix a scattered order, in the error message. Same text in helpers/snap_index.py
+// How to fix a scattered order, in the error message. Same text in snapping/snap_index.py
 constexpr const char* SORT_HINT =
     "Sort them along a Hilbert curve and map the answers back: "
-    "order = scgraph.helpers.hilbert.get_hilbert_order(nodes); "
+    "order = scgraph.geometry.hilbert.get_hilbert_order(nodes); "
     "index = OrderedSnapIndex([nodes[i] for i in order]); "
     "node = order[index.closest_idx(point)]";
 
@@ -215,7 +215,7 @@ OrderedSnapIndex::OrderedSnapIndex(Points points, int node_count, std::shared_pt
     if (node_count < 1) throw std::invalid_argument("a snapping index needs at least one node");
 
     // Area of a box of unit vectors: the product of its two largest extents. Same expression
-    // as in helpers/snap_index.py
+    // as in snapping/snap_index.py
     auto box_area = [](const double* box) {
         double extent[3] = {box[MAX_X] - box[MIN_X], box[MAX_Y] - box[MIN_Y],
                             box[MAX_Z] - box[MIN_Z]};

@@ -7,9 +7,21 @@ imports `osmium` only when it reads a file.
 WHAT IT ANSWERS
 
 `download` and `PLANET["download"]` are the download functions of the OpenStreetMap
-sources. `get_source` gives the source that `scgraph.helpers.osm.build_way_pieces`
-reads. The docstring of `scgraph.helpers.osm` explains the select functions and the
+sources. `get_source` gives the source that `scgraph.sources.osm.reader.build_way_pieces`
+reads. The docstring of `scgraph.sources.osm.reader` explains the select functions and the
 pieces.
+
+SEVERAL REGIONS
+
+A build of several regions reads one file. `download` downloads the extract of each
+region, then merges the extracts into this file (`merge_extracts`). Two neighbouring
+extracts hold the nodes and the ways that cross their border. The merged file holds each
+of them once, so the roads that cross the border stay joined. Example: a road crosses
+the border of two regions at the node 7. Each extract holds the node 7 and the way of
+the road. The merged file holds the node 7 once, so the road joins the two regions.
+
+A region that no route joins to the others may keep no node in the network.
+`find_regions_without_nodes` finds such a region in its extract.
 
 WHERE THE FILE IS
 
@@ -18,23 +30,29 @@ byte ranges and never stores it. The planet is read this way.
 """
 
 from contextlib import contextmanager
+import heapq
 import json
+import operator
 import os
 import subprocess
 import sys
 import time
+from array import array
 from pathlib import Path
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from types import ModuleType
 from typing import TYPE_CHECKING, BinaryIO
 
 import requests
 
-from scgraph import files
-from scgraph.helpers.osm import (
-    MAX_KM_BETWEEN_NODES as MAX_KM_BETWEEN_NODES,
-    require_osmium,
+from scgraph.infrastructure import files
+from scgraph.sources.osm.reader import OPENSTREETMAP_CREDIT, require_osmium
+from scgraph.sources.osm.id_filter import (
+    find_pbf_layout,
+    get_blob_length,
+    read_with_id_filter,
+    sort_ids,
 )
-from scgraph.helpers.osm_id_filter import find_pbf_layout, get_blob_length
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
@@ -43,35 +61,65 @@ __all__ = [
     "GEOFABRIK",
     "PLANET",
     "download",
+    "find_regions_without_nodes",
+    "merge_extracts",
 ]
 
 # The OpenStreetMap extracts of Geofabrik, `{region}` being the path of an extract
 GEOFABRIK = {
     "url": "https://download.geofabrik.de/{region}-latest.osm.pbf",
-    "credit": "© OpenStreetMap contributors",
-    "license": "ODbL-1.0",
-    "license_url": "https://www.openstreetmap.org/copyright",
+    **OPENSTREETMAP_CREDIT,
 }
 
 
-def download(url: str, filename: str | os.PathLike) -> dict[str, str]:
-    """Download an OSM file to `filename`.
+def download(urls: Sequence[str], filename: str | os.PathLike) -> list[dict]:
+    """Download the OSM file at each URL, and write one file that holds them all.
+
+    With one URL, the function writes the downloaded file to `filename`. With several
+    URLs, it writes each downloaded file beside `filename`: these are the "extract
+    files". It then writes to `filename` the merge of these files (`merge_extracts`).
+    It keeps the extract files, because `find_regions_without_nodes` reads them after
+    the build.
 
     Args:
-        url: The URL of the OSM file.
+        urls: The URL of each OSM file, such as the extract of each region of a build.
         filename: The path where the function writes the file.
 
     Returns:
-        `{"version": time}` when the header of the file gives the time that its data is
-        up to (`osmosis_replication_timestamp`, as Geofabrik writes it), and `{}`
-        otherwise.
+        One record for each URL, in the order of `urls`. A record holds the `sha256`
+        and the `bytes` of the downloaded file (`files.identify_file`). It also holds
+        `version`, the time that the data of the file is up to, when the header of the
+        file gives it (`osmosis_replication_timestamp`, as Geofabrik writes it).
+
+    Raises:
+        ValueError: A file is not sorted by kind, then by id (`merge_extracts`).
     """
     # osmium is checked first: without it, a large extract would be downloaded and
     # then not read
     osmium = require_osmium()
-    files.download_file(url, filename)
+    paths = (
+        [filename]
+        if len(urls) == 1
+        else [_get_extract_path(filename, i) for i in range(len(urls))]
+    )
+    records = []
+    for url, path in zip(urls, paths):
+        files.download_file(url, path)
+        records.append(
+            {**files.identify_file(path), **_read_version(osmium, path)}
+        )
+    if len(urls) > 1:
+        merge_extracts(paths, filename)
+    return records
+
+
+def _read_version(osmium: ModuleType, filename: str | os.PathLike) -> dict:
+    """Return `{"version": time}` when the header of an OSM file gives the time that
+    its data is up to, and `{}` otherwise."""
     try:
-        reader = osmium.io.Reader(filename, osmium.osm.osm_entity_bits.NOTHING)
+        reader = osmium.io.Reader(
+            str(filename), osmium.osm.osm_entity_bits.NOTHING
+        )
     except RuntimeError:  # not an OSM file: another source of the same network
         return {}
     try:
@@ -79,6 +127,109 @@ def download(url: str, filename: str | os.PathLike) -> dict[str, str]:
     finally:
         reader.close()
     return {"version": version} if version else {}
+
+
+def _get_extract_path(filename: str | os.PathLike, extract_id: int) -> str:
+    """Return the path of the extract file of the URL at the position `extract_id`
+    in the call to `download`. Example: `sources/osm.osm.pbf` and 1 give
+    `sources/osm_extract_1.osm.pbf`. The path keeps the suffixes of `filename`,
+    because osmium reads the format of a file from its suffixes."""
+    path = Path(filename)
+    stem, dot, suffixes = path.name.partition(".")
+    return str(path.with_name(f"{stem}_extract_{extract_id}{dot}{suffixes}"))
+
+
+def merge_extracts(
+    extract_paths: Sequence[str | os.PathLike], filename: str | os.PathLike
+) -> None:
+    """Write the objects of several OSM files into one OSM file.
+
+    Each file lists its nodes, then its ways, then its relations, each kind by
+    increasing id, as a Geofabrik extract does. The merged file has the same order.
+    The header of a PBF file declares it (`Type_then_ID`), so that a build reads it by
+    groups of ids. An object that two files hold, such as a way across their border, is
+    written once. The function holds one object of each file in memory, whatever the
+    size of the files.
+
+    Args:
+        extract_paths: The OSM files to merge.
+        filename: The path of the merged file. Its suffixes give its format.
+
+    Raises:
+        ValueError: A file is not sorted by kind, then by id.
+    """
+    osmium = require_osmium()
+    # The nodes come first, then the ways, then the relations
+    kind_ranks = {"n": 0, "w": 1, "r": 2}
+
+    def read_in_order(path):
+        last_key = None
+        for item in osmium.FileProcessor(str(path)):
+            key = (kind_ranks[item.type_str()], item.id)
+            if last_key is not None and key <= last_key:
+                raise ValueError(
+                    f"{path} is not sorted by kind, then by id. osmium-tool sorts "
+                    "a file: osmium sort FILE -o SORTED_FILE"
+                )
+            last_key = key
+            yield key, item
+
+    header = osmium.io.Header()
+    header.set("sorting", "Type_then_ID")
+    written_key = None
+    with osmium.SimpleWriter(
+        str(filename), header=header, overwrite=True
+    ) as writer:
+        # pyosmium keeps an object valid until its file gives the next one.
+        # `heapq.merge` takes the next object of a file only after the loop wrote
+        # the object before it.
+        for key, item in heapq.merge(
+            *map(read_in_order, extract_paths), key=operator.itemgetter(0)
+        ):
+            if key != written_key:
+                writer.add(item)
+                written_key = key
+
+
+def find_regions_without_nodes(
+    filename: str | os.PathLike,
+    regions: Sequence[str],
+    node_ids: Sequence[int],
+) -> list[str]:
+    """Return the regions whose extract holds no node of a network.
+
+    Example: no road, ferry or hub joins the two regions of a build, and the build
+    keeps the largest component of its network. The network then holds the nodes of
+    the larger region only, and the function returns the other region.
+
+    Args:
+        filename: The merged file that `download` wrote for the extracts of these
+            regions. The extract files are beside it.
+        regions: The regions, in the order of the URLs that `download` received.
+        node_ids: The OpenStreetMap ids of the nodes of the network.
+
+    Returns:
+        The regions whose extract file holds none of `node_ids`, in the order of
+        `regions`.
+    """
+    osmium = require_osmium()
+    sorted_node_ids, _ = sort_ids(array("q", node_ids))
+
+    def holds_a_node(path):
+        for source, id_filter in read_with_id_filter(
+            osmium, path, osmium.osm.NODE, sorted_node_ids
+        ):
+            for _ in osmium.FileProcessor(source, osmium.osm.NODE).with_filter(
+                id_filter
+            ):
+                return True
+        return False
+
+    return [
+        region
+        for extract_id, region in enumerate(regions)
+        if not holds_a_node(_get_extract_path(filename, extract_id))
+    ]
 
 
 class StreamedPbf:
@@ -162,7 +313,7 @@ class StreamedPbf:
 def get_source(
     filename: str | os.PathLike,
 ) -> "str | os.PathLike | StreamedPbf":
-    """Return the source that `scgraph.helpers.osm.build_way_pieces` reads for the file
+    """Return the source that `scgraph.sources.osm.reader.build_way_pieces` reads for the file
     that a download function wrote: a `StreamedPbf` for a layout file, and `filename`
     for an OSM file.
     """
@@ -194,7 +345,7 @@ def _write_pbf_layout_file(
         ValueError: The header of the file does not declare the order
             `Type_then_ID`. A build reads such a file by groups of blobs, which
             needs the nodes, then the ways, each by increasing id
-            (`scgraph.helpers.osm_id_filter`).
+            (`scgraph.sources.osm.id_filter`).
     """
     osmium = require_osmium()
     session = files.create_retry_session()

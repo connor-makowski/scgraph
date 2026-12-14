@@ -18,12 +18,17 @@ import contextlib
 import struct
 from array import array
 
-from scgraph import network_assembly
-from scgraph.coordinates import encode_coordinate
-from scgraph.edge_classes import CLASS_IDS
-from scgraph.helpers.geojson import format_coord_list
-from scgraph.node_modes import get_default_node_mode_table
-from scgraph.utils import hard_round, haversine
+from scgraph.network_assembly import assembly
+from scgraph.geometry.coordinates import encode_coordinate
+from scgraph.network_model.edge_classes import (
+    CLASS_IDS,
+    CLASS_TABLE,
+    build_class_table,
+)
+from scgraph.sources.geojson import format_coord_list
+from scgraph.network_model.node_modes import get_default_node_mode_table
+from scgraph.geometry.coordinates import hard_round
+from scgraph.geometry.distances import haversine
 
 PIPELINE_VERSION = 1
 
@@ -68,8 +73,8 @@ def _read_lines(files):
     return lines
 
 
-def _read_lane_graph(files):
-    """Return the graph of the lines, with the nodes in the order of their first
+def _read_lane_edges(files, class_ids):
+    """Return the edges of the lines, with the nodes in the order of their first
     point in the lines.
 
     Each point of a line is rounded to COORDINATE_DECIMALS decimals, as
@@ -82,14 +87,15 @@ def _read_lane_graph(files):
     (36.0, 14.5), so they share one node there.
 
     Returns:
-        `(points, weights, class_ids)`. `points` holds the `[latitude, longitude]`
-        of each node, in degrees. `weights[u]` gives the km of the edge from node `u`
-        to each of its neighbours, and `class_ids[u]` gives the class id of this
-        edge. The neighbours of a node are in the order in which the lines reach
-        them, as in `load_from_geojson`.
+        `(points, origins, destinations, weights, edge_class_ids)`. `points` holds the
+        `[latitude, longitude]` of each node, in degrees. The four arrays give the
+        origin id, the destination id, the km and the class id of each edge, in the
+        order of the lines. `assembly.build_csr_from_edges` takes the first three.
     """
     node_ids = {}  # the node id of each rounded point
-    points, weights, class_ids = [], [], []
+    points = []
+    origins, destinations, weights = array("q"), array("q"), array("d")
+    edge_class_ids = array("B")
     for line, passage in _read_lines(files):
         rounded = []
         for lon_lat in line["coordinates"]:
@@ -103,23 +109,35 @@ def _read_lane_graph(files):
             node_id = node_ids.setdefault(tuple(point), len(points))
             if node_id == len(points):
                 points.append(point)
-                weights.append({})
-                class_ids.append({})
             nodes.append(node_id)
-        class_id = CLASS_IDS[passage or "open_sea"]
+        class_id = class_ids[passage or "open_sea"]
         for a, b in zip(nodes, nodes[1:]):
-            # Each direction has its own haversine, as in `load_from_geojson`
-            weights[a][b] = hard_round(3, haversine(points[a], points[b]))
-            weights[b][a] = hard_round(3, haversine(points[b], points[a]))
-            class_ids[a][b] = class_ids[b][a] = class_id
-    return points, weights, class_ids
+            # Each direction has its own haversine
+            for origin, destination in ((a, b), (b, a)):
+                origins.append(origin)
+                destinations.append(destination)
+                weights.append(
+                    hard_round(
+                        3, haversine(points[origin], points[destination])
+                    )
+                )
+                edge_class_ids.append(class_id)
+    return points, origins, destinations, weights, edge_class_ids
 
 
-def build(files: dict[str, str]) -> tuple[dict[str, array], list[dict]]:
+def build(
+    files: dict[str, str],
+) -> tuple[dict[str, array], list[dict], list[dict]]:
     """Build the sea lanes, with the class of each edge.
 
     A lane gives one node for each of its points, and one edge each way between two
-    consecutive points. The two edges have the class of the lane.
+    consecutive points. The two edges have the class of the lane. Every component
+    stays.
+
+    This rule differs from the rule of `GeoGraph.load_from_geojson`, for three reasons.
+    The lanes form one component, so a rule of components would remove nothing. A
+    contraction of the chains would remove few nodes, and their points would stay as
+    shape points. `osm_region_multimodal` joins its ports to the nodes of these lanes.
 
     Example: a lane with the `pass` value `suez` has the points A, B and C. The edges
     A-B, B-A, B-C and C-B have the class `suez`.
@@ -128,13 +146,29 @@ def build(files: dict[str, str]) -> tuple[dict[str, array], list[dict]]:
         files: The path of the downloaded file of the source `sea_lanes`.
 
     Returns:
-        `(arrays, node_mode_table)`: the arrays that `build_sea_lane_arrays` gives, and the
-        table of one node mode without a name.
+        `(arrays, node_mode_table, class_table)`: the arrays that
+        `build_sea_lane_arrays` gives, the table of one node mode without a name, and
+        the class table of the classes of a lane (`build_class_table`): `open_sea`
+        and the passages.
     """
-    return build_sea_lane_arrays(files), get_default_node_mode_table()
+    class_table = build_class_table(
+        row["name"]
+        for row in CLASS_TABLE
+        if row["edge_mode"] == "sea" and row["name"] != "sea_connector"
+    )
+    return (
+        build_sea_lane_arrays(
+            files,
+            {row["name"]: class_id for class_id, row in enumerate(class_table)},
+        ),
+        get_default_node_mode_table(),
+        class_table,
+    )
 
 
-def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
+def build_sea_lane_arrays(
+    files: dict[str, str], class_ids: dict[str, int] = CLASS_IDS
+) -> dict[str, array]:
     """Build the sea lanes as the arrays of a graph, for a pipeline that joins them
     to other networks, or to write the file of the sea lanes.
 
@@ -143,15 +177,27 @@ def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
 
     Args:
         files: The path of the downloaded file of the source `sea_lanes`.
+        class_ids: The id of each class of a lane, by name. By default, the ids of
+            `CLASS_TABLE`. A pipeline that joins the lanes gives the ids of its own
+            class table.
 
     Returns:
-        The graph as a dict of arrays, as `network_assembly.build_graph_from_pieces` returns
+        The graph as a dict of arrays, as `assembly.build_graph_from_pieces` returns
         it, with `edge_class_ids`. The edges have no shape points.
     """
-    points, weights, class_ids = _read_lane_graph(files)
-    node_first_edge_ids, edge_destination_node_ids, metric_length = (
-        network_assembly.build_csr_from_adjacency_list(weights)
+    points, origins, destinations, weights, edge_class_ids = _read_lane_edges(
+        files, class_ids
     )
+    # Each point is the end of an edge. So node u has the external id u, and
+    # points[u] is its point.
+    (
+        external_node_ids,
+        node_first_edge_ids,
+        edge_destination_node_ids,
+        metric_length,
+        kept,
+        _,
+    ) = assembly.build_csr_from_edges(origins, destinations, weights)
     graph = {
         "node_first_edge_ids": node_first_edge_ids,
         "edge_destination_node_ids": edge_destination_node_ids,
@@ -163,17 +209,10 @@ def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
             "i", bytes(4 * (len(edge_destination_node_ids) + 1))
         ),
         "shape_points": array("i"),
-        "external_node_ids": array("q", range(len(points))),
-        "edge_class_ids": array(
-            "B",
-            (
-                class_ids[u][v]
-                for u in range(len(points))
-                for v in sorted(class_ids[u])
-            ),
-        ),
+        "external_node_ids": external_node_ids,
+        "edge_class_ids": array("B", (edge_class_ids[i] for i in kept)),
     }
-    return network_assembly.order_nodes(graph)
+    return assembly.order_nodes(graph)
 
 
 # The kind `sea_distances` measures between ports. This network has no port

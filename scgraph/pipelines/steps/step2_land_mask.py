@@ -57,7 +57,7 @@ from bisect import bisect_left
 from collections.abc import Sequence
 from heapq import heappop, heappush
 
-from scgraph.utils import haversine
+from scgraph.geometry.distances import haversine
 
 # The steps to the 8 neighbours of a cell, as (rows, columns), in the order of the
 # search

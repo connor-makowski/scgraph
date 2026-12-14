@@ -146,7 +146,7 @@ to_london = world_sea.get_shortest_path(
 Use `distance_matrix` for the distances between every pair of a list of places. It computes one shortest path tree for each place:
 
 ```py
-north_america = GeoGraph.load_geograph("north_america", node_modes=["road"])
+north_america = GeoGraph.load_geograph("north_america").select(node_modes=["road"])
 
 cities = [
     {"latitude": 34.0522, "longitude": -118.2437},  # Los Angeles
@@ -281,7 +281,7 @@ europe.load()  # loads the network now; without this call, the first query loads
 Use a contraction hierarchy (CH) for very many queries between any points of one large graph. The query of a long route is then much faster than with Dijkstra. For many queries from one origin, a cached tree is still faster.
 
 ```py
-oceania_roads = GeoGraph.load_geograph("oceania", node_modes=["road"])
+oceania_roads = GeoGraph.load_geograph("oceania").select(node_modes=["road"])
 
 # The preprocessing: once for each metric. Options are passed by keyword (metric, settled_limit, heuristic_fn, lazy)
 oceania_roads.create_contraction_hierarchy()
@@ -404,7 +404,7 @@ logging.basicConfig()  # send log messages to the console
 logging.getLogger("scgraph").setLevel(logging.INFO)
 world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
-# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'metrics': 1, 'nodes': ..., 'levels': [...], 'duration_ms': ...}
+# INFO:scgraph.geographs.geograph_reduction:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'metrics': 1, 'nodes': ..., 'levels': [...], 'duration_ms': ...}
 ```
 
 Show the DEBUG messages to see how much work a load or a query did. Each step then logs one line:
@@ -413,10 +413,10 @@ Show the DEBUG messages to see how much work a load or a query did. Each step th
 logging.getLogger("scgraph").setLevel(logging.DEBUG)
 world_sea = GeoGraph.load_geograph("world_sea")
 world_sea.get_shortest_path({"latitude": 31.23, "longitude": 121.47}, {"latitude": 32.08, "longitude": -81.09})
-# DEBUG:scgraph.geograph:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}
-# DEBUG:scgraph.geograph:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}
-# INFO:scgraph.geograph:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'metrics': 1, ...}
-# DEBUG:scgraph.geograph:find the shortest path: {'algorithm': 'bidirectional_buckets', 'node_scans': ..., ...}
+# DEBUG:scgraph.geographs.geograph_io:read the network file: {'file': '.../world_sea.scgraph', 'mapped': True, 'nodes': ..., ...}
+# DEBUG:scgraph.snapping.node_snapping:build the snapping index: {'nodes': ..., 'sorted_for_the_index': False, 'duration_ms': ...}
+# INFO:scgraph.geographs.geograph_reduction:reduce the graph: {'iterations': -1, 'reduction_rule': 'star_mesh', 'level_count': 1, 'max_node_count_of_chain': 256, 'metrics': 1, ...}
+# DEBUG:scgraph.geographs.geograph_routing:find the shortest path: {'algorithm': 'bidirectional_buckets', 'node_scans': ..., ...}
 ```
 
 - `node_scans` is the size of the search: the number of times that the search read the edges of a node. Dijkstra, bidirectional Dijkstra, A* and the bucket searches report it.

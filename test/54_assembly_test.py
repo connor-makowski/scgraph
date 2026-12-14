@@ -1,20 +1,23 @@
 import math
 import random
 from array import array
-from itertools import groupby
+from itertools import accumulate, groupby
 from types import SimpleNamespace
 
 import pytest
 from helpers import great_circle_km, needs_the_cpp_extension
 
-from scgraph import network_assembly
-from scgraph.helpers.douglas_peucker import simplify_shapes
-from scgraph.helpers.near_nodes import NearNodes
-from scgraph.helpers.polylines import PieceArrays
+from scgraph.network_assembly import assembly
+from scgraph.network_assembly.edge_selection import select_edges
+from scgraph.geometry.douglas_peucker import simplify_shapes
+from scgraph.geometry.near_nodes import NearNodes
+from scgraph.network_assembly.polylines import PieceArrays
 from scgraph.utils import has_cpp
 
 PYTHON = SimpleNamespace(
-    **vars(network_assembly.python), simplify_shapes=simplify_shapes
+    **vars(assembly.python),
+    simplify_shapes=simplify_shapes,
+    select_edges=select_edges,
 )
 BACKENDS = {"python": PYTHON}
 if has_cpp():
@@ -224,26 +227,26 @@ EDGE_DESTINATION_NODE_IDS = array("i", [1, 2, 1, 3, 2, 5, 4])
 
 
 @pytest.mark.parametrize(
-    "options, kept_nodes",
+    "options, is_node_kept",
     [
         pytest.param(
             {},
-            [1, 2, 3],
+            [0, 1, 1, 1, 0, 0],
             id="only the largest component without a minimum size",
         ),
         pytest.param(
-            {"min_component_nodes": 2},
-            [1, 2, 3, 4, 5],
+            {"min_node_count_of_component": 2},
+            [0, 1, 1, 1, 1, 1],
             id="every component of the minimum size",
         ),
     ],
 )
-def test_components_are_kept_by_their_size(options, kept_nodes):
-    nodes, labels = network_assembly.keep_strongly_connected_components(
+def test_components_are_kept_by_their_size(options, is_node_kept):
+    is_kept, labels = assembly.keep_strongly_connected_components(
         NODE_FIRST_EDGE_IDS, EDGE_DESTINATION_NODE_IDS, **options
     )
 
-    assert list(nodes) == kept_nodes
+    assert list(is_kept) == is_node_kept
     # The label of a node is the number of its component, kept or not
     assert list(labels) == [0, 1, 1, 1, 2, 2]
 
@@ -352,10 +355,10 @@ def assembled(tmp_path_factory):
             [PLACES[origin], PLACES[destination]],
             shapes.get(origin, []),
         )
-    arrays = network_assembly.assemble_network(
-        network_assembly.build_graph_from_pieces(pieces),
+    arrays = assembly.assemble_network(
+        assembly.build_graph_from_pieces(pieces),
         max_km_between_nodes=100,
-        min_component_nodes=1,
+        min_node_count_of_component=1,
     )
     return arrays
 
@@ -415,10 +418,10 @@ def test_an_assembled_edge_has_the_class_of_its_pieces(tmp_path):
         ends = [places[origin], places[origin + 1]]
         pieces.append(origin, origin + 1, 1.0, 0, ends, [], class_id)
 
-    arrays = network_assembly.assemble_network(
-        network_assembly.build_graph_from_pieces(pieces),
+    arrays = assembly.assemble_network(
+        assembly.build_graph_from_pieces(pieces),
         max_km_between_nodes=100,
-        min_component_nodes=1,
+        min_node_count_of_component=1,
     )
 
     # Place 2 is contracted. Place 3 stays, and each edge has its class.
@@ -435,31 +438,37 @@ def test_an_assembled_edge_has_the_class_of_its_pieces(tmp_path):
 
 def test_a_contracted_edge_climbs_what_its_members_climb(tmp_path):
     # The primary road 1-2-3 (class id 5) has pieces of 1 km, both ways. The
-    # edge from u to v climbs 10 u + v dm, and descends 100 dm.
+    # edge from u to v climbs 10 u + v dm, descends 100 dm, and has a steepest
+    # grade of 10 u + v permille.
     places = {1: [0, 0], 2: [0, 0.01], 3: [0, 0.02]}
     pieces = PieceArrays(work_dir=tmp_path)
     for origin in (1, 2):
         ends = [places[origin], places[origin + 1]]
         pieces.append(origin, origin + 1, 1.0, 0, ends, [], 5)
-    graph = network_assembly.build_graph_from_pieces(pieces)
+    graph = assembly.build_graph_from_pieces(pieces)
     gains = _by_external_node_ids(graph, lambda edge: edge)
     graph["edge_elevation_gains_dm"] = array("H", [0] * len(gains))
     for (u, v), edge in gains.items():
         graph["edge_elevation_gains_dm"][edge] = 10 * u + v
     graph["edge_elevation_losses_dm"] = array("H", [100] * len(gains))
-
-    arrays = network_assembly.assemble_network(
-        graph, max_km_between_nodes=100, min_component_nodes=1
+    graph["edge_steepest_grades_permille"] = array(
+        "H", graph["edge_elevation_gains_dm"]
     )
 
-    # Place 2 is contracted: each edge adds up the values of its two members
+    arrays = assembly.assemble_network(
+        graph, max_km_between_nodes=100, min_node_count_of_component=1
+    )
+
+    # Place 2 is contracted: each edge adds up the gains and the losses of its
+    # two members, and keeps the steeper of their grades
     assert _by_external_node_ids(
         arrays,
         lambda edge: (
             arrays["edge_elevation_gains_dm"][edge],
             arrays["edge_elevation_losses_dm"][edge],
+            arrays["edge_steepest_grades_permille"][edge],
         ),
-    ) == {(1, 3): (12 + 23, 200), (3, 1): (32 + 21, 200)}
+    ) == {(1, 3): (12 + 23, 200, 23), (3, 1): (32 + 21, 200, 32)}
 
 
 def test_pieces_with_and_without_a_class_are_refused():
@@ -468,7 +477,7 @@ def test_pieces_with_and_without_a_class_are_refused():
     pieces.append(2, 3, 1.0, 0, [[0, 0.01], [0, 0.02]], [])
 
     with pytest.raises(ValueError, match="have a class and the others"):
-        network_assembly.build_graph_from_pieces(pieces)
+        assembly.build_graph_from_pieces(pieces)
 
 
 # A one-way fork. The street from W enters the junction J, and two streets leave
@@ -480,7 +489,7 @@ W, J, A, B = range(4)
 FORK_STREETS = [(W, J), (J, A), (J, B), (A, B), (B, W)]
 FORK_PLACES = {W: [0, 0], J: [0, 0.01], A: [0.01, 0.02], B: [-0.01, 0.02]}
 FORK_CLASS_IDS = [5, 3, 5, 3, 5]
-# `scgraph.turn_restrictions` explains the node that this forbidden turn adds to
+# `scgraph.network_model.turn_restrictions` explains the node that this forbidden turn adds to
 # J. The street from W then enters the added node, and no street enters the
 # node of the junction.
 NO_TURN_FROM_W_TO_B = [W, J, B]
@@ -498,7 +507,7 @@ def _fork_graph():
             [[0.02, 0.001 * i]],
             FORK_CLASS_IDS[i],
         )
-    return network_assembly.build_graph_from_pieces(pieces)
+    return assembly.build_graph_from_pieces(pieces)
 
 
 def _length_class_and_shape(arrays):
@@ -515,7 +524,7 @@ def _length_class_and_shape(arrays):
 def test_an_edge_of_an_added_node_has_the_length_the_class_and_the_shape_of_its_street():
     fork = _fork_graph()
 
-    with_added_node = network_assembly.forbid_turns(fork, [NO_TURN_FROM_W_TO_B])
+    with_added_node = assembly.forbid_turns(fork, [NO_TURN_FROM_W_TO_B])
 
     # The added node has the id of J in the source. So its edge to A, and the
     # edge that enters it from W, are read here as the streets (J, A) and (W, J).
@@ -527,11 +536,11 @@ def test_an_edge_of_an_added_node_has_the_length_the_class_and_the_shape_of_its_
 # A route may start at a junction that no route enters. So a junction with a
 # node in a kept component keeps all its nodes, with their edges.
 def test_a_kept_junction_keeps_its_node_that_no_edge_enters():
-    with_added_node = network_assembly.forbid_turns(
+    with_added_node = assembly.forbid_turns(
         _fork_graph(), [NO_TURN_FROM_W_TO_B]
     )
 
-    kept = network_assembly.keep_components(with_added_node, None)
+    kept = assembly.keep_components(with_added_node, None)
 
     # The street from J to B is an edge of the first node of the junction only.
     assert set(_length_class_and_shape(kept)) == set(FORK_STREETS)
@@ -549,7 +558,7 @@ def _motorway_and_primary_road(points_of_primary_road, junctions=(10, 20)):
     ends = [[0, 0], [0, 0.03]]
     pieces.append(*junctions, 3.0, -1, ends, [], MOTORWAY)
     pieces.append(*junctions, 4.0, 0, ends, points_of_primary_road, PRIMARY)
-    return network_assembly.build_graph_from_pieces(pieces)
+    return assembly.build_graph_from_pieces(pieces)
 
 
 def test_a_longer_road_of_another_class_between_two_junctions_is_split():
@@ -633,7 +642,7 @@ def _csr(one_way=(), two_way=()):
     # origin
     edges = [*one_way, *two_way, *((v, u, km) for u, v, km in two_way)]
     columns = (array(t, c) for t, c in zip("qqd", zip(*edges)))
-    return network_assembly.python.build_csr_from_edges(*columns)[1:4]
+    return assembly.python.build_csr_from_edges(*columns)[1:4]
 
 
 def _two_way(*pairs):
@@ -935,9 +944,43 @@ def test_the_cpp_kernel_contracts_random_chains_as_the_python_kernel():
             assert list(map(list, contracted)) == list(
                 map(
                     list,
-                    network_assembly.python.contract_chains(*arguments),
+                    assembly.python.contract_chains(*arguments),
                 )
             ), f"seed {seed}"
+
+
+# Both builds select the same part of a graph: the same arrays, the same runs
+# and the same edges whose reverse edge is dropped. Each random graph keeps
+# about four nodes in five and nine edges in ten. Its labels are its strongly
+# connected components, each edge has zero to two shape points, and about one
+# edge in three has a reversed shape.
+@needs_the_cpp_extension
+def test_the_cpp_kernel_selects_random_parts_as_the_python_kernel():
+    for seed in range(6):
+        graph, *_ = _random_chains(seed)
+        node_first_edge_ids, edge_destination_node_ids, _ = graph
+        rng = random.Random(seed)
+        arguments = (
+            node_first_edge_ids,
+            edge_destination_node_ids,
+            bytes(rng.random() < 0.8 for _ in node_first_edge_ids[1:]),
+            bytes(rng.random() < 0.9 for _ in edge_destination_node_ids),
+            PYTHON.find_strongly_connected_components(
+                node_first_edge_ids, edge_destination_node_ids
+            )[0],
+            array(
+                "i",
+                accumulate(
+                    (rng.randrange(3) for _ in edge_destination_node_ids),
+                    initial=0,
+                ),
+            ),
+            bytes(rng.random() < 0.3 for _ in edge_destination_node_ids),
+        )
+
+        assert list(map(list, cpp.select_edges(*arguments))) == list(
+            map(list, PYTHON.select_edges(*arguments))
+        ), f"seed {seed}"
 
 
 def _simplify(backend, ends, interior, tolerance_m):

@@ -40,7 +40,7 @@ struct ReductionSettings {
 // GraphReducer manages the reduction of a Graph: marking nodes with a reduction rule
 // (reduction_rules.hpp), reading a GraphReduction (graph_reduction.hpp), maintaining an
 // optional second level, and expanding reduced paths back to original nodes.
-// scgraph/graph_reducer.py explains the full reduction model and the second level, with examples.
+// scgraph/search/graph_reducer.py explains the full reduction model and the second level, with examples.
 class GraphReducer : public GraphUtils {
 protected:
     // Saved settings of create_reduction(), kept across edits and reset_cache().
@@ -114,11 +114,11 @@ protected:
     // change_count_ grows at each call of drop_reduction(). Every edit, reset_cache(),
     // reduce_with(), create_reduction() with new settings and remove_reduction() call
     // drop_reduction(), through reset_cache() or directly. So the edges and the reduction of the
-    // graph can change only when change_count_ grows. A view of scgraph/array_views.py keeps
+    // graph can change only when change_count_ grows. A view of scgraph/network_model/array_views.py keeps
     // the last item that it read until change_count_ changes.
     int64_t change_count_ = 0;
 
-    // A reduction can have 1 to MAX_LEVEL_COUNT levels (scgraph/graph_reducer.py).
+    // A reduction can have 1 to MAX_LEVEL_COUNT levels (scgraph/search/graph_reducer.py).
     // second_level_graph_ holds the next level of the reduction, or null on the last level.
     // - Its nodes are the K kept nodes of this level, numbered 0..K-1, and its edges are
     //   kept_graph_. Each higher level holds the next one in its own second_level_graph_.

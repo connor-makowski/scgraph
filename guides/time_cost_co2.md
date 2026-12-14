@@ -44,9 +44,9 @@ The call above gives the weights in four arguments:
 
 **The result.** `length` is the length of the route, in `output_units`. `metric_totals` holds the total of each metric, each in its own unit.
 
-**The default metric.** A query that names no metric uses the **default metric** of the geograph: `geograph.default_metric`. It is `length`, unless a loader or you set it: `europe.default_metric = "hours"`. [Loading from OSMnx](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#loading-from-osmnx) shows a loader that sets it. `get_shortest_path`, `distance_matrix`, `get_path_weight` and `get_graph_object` apply this rule.
+**The default metric.** A query that names no metric uses the **default metric** of the geograph: `geograph.default_metric`. It is `length` after a load, and you can set it: `europe.default_metric = "hours"`. `get_shortest_path`, `distance_matrix`, `get_path_weight` and `get_graph_object` apply this rule.
 
-Metrics created by `create_metric()` keep their definition across edits and recompute lazily at the next read or `prepare()`. Raw metrics have no definition: they come from a network file, OSMnx, or `create_elevation_metrics()`. An edit removes raw metrics, and any `weighted_sum_of` or `edge_weight_fn` metrics that depend on them, with a `UserWarning`. If an edit removes the default metric, queries without `metric` raise a `ValueError` until you create it again or change `default_metric`.
+Metrics created by `create_metric()` keep their definition across edits and recompute lazily at the next read or `prepare()`. Raw metrics have no definition: they come from a network file or from OSMnx. An edit removes raw metrics, and any `weighted_sum_of` or `edge_weight_fn` metrics that depend on them, with a `UserWarning`. If an edit removes the default metric, queries without `metric` raise a `ValueError` until you create it again or change `default_metric`.
 
 ## The Legs of a Route
 
@@ -108,7 +108,7 @@ europe.create_metric(
 
 A weighted sum can also add two metrics of different units: `weighted_sum_of={"co2": 1, "hours": 10}` counts one hour as 10 kg of CO2. A **closed** edge is an edge that no route by the metric takes ([below](#closing-an-edge-mode-a-class-or-an-edge)). An edge closed in one metric of the sum is closed in the sum. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb) tries several coefficients and draws the routes.
 
-**The function.** The function receives one edge as a dict, with the keys `origin_id`, `destination_id`, `length`, `edge_class`, `edge_mode` and `metric_weights`. `metric_weights` holds the weight of the edge in each metric that exists at the call. The function is called once for each edge, so a function is slower than weights per km.
+**The function.** The function receives one edge as a dict, with the keys `origin_id`, `destination_id`, `length`, `edge_class`, `edge_mode` and `metric_weights`. `metric_weights` holds the weight of the edge in each metric that exists at the call. A geograph with elevations adds the keys of [Routes on Slopes](#routes-on-slopes). The function is called once for each edge, so a function is slower than weights per km.
 
 **The rules of a call.**
 
@@ -123,49 +123,59 @@ The docstring of [`create_metric`](https://connor-makowski.github.io/scgraph/scg
 
 ## Routes on Slopes
 
-A truck burns more fuel uphill. `create_elevation_metrics` gives each edge the metres that it climbs and the metres that it descends, as two metrics. A metric of fuel then reads them in its function:
+A truck burns more fuel uphill. `add_elevations` gives each edge its **elevation gain** and its **elevation loss**: the metres that the edge climbs and the metres that it descends. The function of a metric reads them in the dict of the edge:
 
 ```py
 STREETS = ["primary", "secondary", "tertiary", "residential"]
 city = GeoGraph.build_geograph(
     "osm_extract_ways",
-    options={"url": "https://download.bbbike.org/osm/bbbike/MexicoCity/MexicoCity.osm.pbf", "classes": STREETS},
+    pipeline_options={"url": "https://download.bbbike.org/osm/bbbike/MexicoCity/MexicoCity.osm.pbf", "classes": STREETS},
 )
-city.create_elevation_metrics()  # the metrics "elevation_gain" and "elevation_loss", in metres
+city.add_elevations()  # reads the elevation tiles of the area, and creates no metric
 
 # Litres of diesel of a truck of 6 t: 0.25 L for each km, and 0.009 L for each metre of climb
 def get_litres(edge):
-    return 0.25 * edge["length"] + 0.009 * edge["metric_weights"]["elevation_gain"]
+    return 0.25 * edge["length"] + 0.009 * edge["elevation_gain"]
 
 city.create_metric("litres", edge_weight_fn=get_litres, off_graph_weight_per_km=0.25, units="L")
 
 market = {"latitude": 19.3724, "longitude": -99.0907}  # in the east of the city, on flat ground
 customer = {"latitude": 19.4462, "longitude": -99.2669}  # on the hills of the west
 route = city.get_shortest_path(origin_node=market, destination_node=customer, metric="litres")
-route["metric_totals"]  # {'length': ..., 'elevation_gain': ..., 'elevation_loss': ..., 'litres': ...}
+route["metric_totals"]  # {'length': ..., 'litres': ...}
 ```
 
-| Metric | The weight of an edge |
+After `add_elevations`, the dict of each edge has three more keys. `get_edges` gives them too.
+
+| Key | What it holds |
 |---|---|
 | `elevation_gain` | The metres that the edge climbs along its line. The line of an edge goes from its origin node through its shape points to its destination node. The shape points are the points of the drawing of the road between its two nodes. The call reads the elevation every 30 m along the line |
 | `elevation_loss` | The metres that the edge descends along its line |
+| `steepest_grade_percent` | The steepest grade of the edge in its direction, in percent. A metric closes the edges steeper than a limit: `edge_weight_fn=lambda edge: None if edge["steepest_grade_percent"] > 8 else edge["length"]` |
 
-The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: its weight is 0 in both metrics. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Delivery Rounds that Save Fuel on the Slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb) uses a published fuel model of a truck, with its load, to plan a delivery round.
+The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: `off_graph_weight_per_km` gives its litres. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Delivery Rounds that Save Fuel on the Slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb) uses a published fuel model of a truck, with its load, to plan a delivery round.
 
-**A network that you build once.** Pass `"elevation": True` in `options` to `build_geograph("osm_extract_ways", ...)` or `osm_region_multimodal`. The build reads the tiles once and saves the elevations in the cached network file. `build_geograph` then loads `elevation_gain` and `elevation_loss` automatically without downloading tiles again. Pass `load_elevation_metrics=False` to skip creating those two metrics. The released networks store elevations too: pass `load_elevation_metrics=True` to `load_geograph` or `load_from_scgraph`, or call `create_elevation_metrics()` after the load, to read them from the file without downloading tiles.
+**A network that already has the elevations.** `geograph.has_elevations` tells whether a geograph has them. These geographs have them without a download:
 
-**The elevation of the nodes.** `city.get_node_elevations([node_id])` gives the metres above the mean sea level of a node, such as `[2370]`. With these values, you can close the roads above 2,000 m in winter, or find the depots below the level of a flood. A network file that keeps the elevations of its edges keeps those of its nodes too.
+| Geograph | Why it has the elevations |
+|---|---|
+| A released network, such as `europe` | Its network file holds them |
+| A network of `osm_extract_ways` or `osm_region_multimodal` built with `pipeline_options={"add_elevations": True, ...}` | The build reads the tiles once, and the network file in the cache holds them |
+| A geograph loaded with `load_from_scgraph` from a file that `save_as_scgraph` wrote after `add_elevations` | The save writes them |
+| A part of one of these geographs, from `select` | `select` keeps them |
 
-**The credit.** The elevations come from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. The `description` of each metric in `city.metric_table` holds them.
+**The elevation of the nodes.** `city.get_node_elevations([node_id])` gives the metres above the mean sea level of a node, such as `[2370]`. With these values, you can close the roads above 2,000 m in winter, or find the depots below the level of a flood.
+
+**The credit.** The elevations come from the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The tiles mix several sources, each with its own licence. Give the credit lines of the [attribution page of the tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) where you show a result. `add_elevations` adds the record of the tiles to the `sources` of `city.metadata`. A save writes it, and `GeoGraph.get_scgraph_info(file)["attribution"]` gives the credit line.
 
 **The limits.**
 
 - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: the tiles give the sea floor under a ship, and a flight does not follow the ground.
 - The tiles give the bed of the sea under water, so a value below sea level reads 0 m. A road beside a fjord does not dive to its bed, and the few roads below sea level, such as at the Dead Sea, read 0 m.
 - In very steep terrain, a few edges climb more than their road can. In a gorge of the Himalaya, a node reads 3,028 m on the slope, between two neighbours that read 1,937 m and 2,088 m on the road.
-- An edit of the network removes `elevation_gain` and `elevation_loss` and their stored values with a `UserWarning`, because they have no recomputable definition. Call `create_elevation_metrics` again after edits. It reads the tiles again, and downloads the ones that the cache does not hold.
+- An edit of the network removes the elevations with a `UserWarning`. It also removes each metric whose `edge_weight_fn` read them. Call `add_elevations` again after the edits, then create the metric again. The call reads the tiles again, and downloads the ones that the cache does not hold.
 
-The docstring of [`create_elevation_metrics`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.create_elevation_metrics) gives the other rules: the bridges, the tunnels and the connectors, the downloads and their size, and the calls offline.
+The docstring of [`add_elevations`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.add_elevations) gives the other rules: the bridges, the tunnels and the connectors, the downloads and their size, and the calls offline.
 
 ## Every Best Trade-Off: Pareto Paths
 
@@ -191,7 +201,7 @@ The search keeps several paths at each node, so it takes longer than `get_shorte
 | `dominance_tolerance` | The result leaves out a route when a returned route is within this tolerance of it in every metric. With `0.01`, each Pareto path has a returned route within 1 % of it in every metric | `0`: every Pareto path |
 | `max_search_labels` | A **label** is a path from the origin to one node that the search keeps. The search stops when it has made `max_search_labels` labels. It returns the Pareto paths that it found, and warns. The warning gives the total of the first metric below which the result holds every Pareto path. A search that stops before it finds a path raises a `MemoryError` | 30,000,000 labels |
 
-On `europe`, each road node keeps the paths of many combinations of road, rail, sea and air. So the search makes many labels at each road node. The count of labels grows with the length of the route. When the search reaches `max_search_labels`, it returns the Pareto paths that it found so far, and warns. A loaded network is already reduced, because its loader reduces it ([Graph Reduction](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction)). To make fewer labels, load the network without the roads: `GeoGraph.load_geograph("europe", node_modes=["rail", "sea", "port", "airport", "rail_terminal"])`. In `europe`, an airport joins the rest of the network by road only, so a network without the roads has no flight.
+On `europe`, each road node keeps the paths of many combinations of road, rail, sea and air. So the search makes many labels at each road node. The count of labels grows with the length of the route. When the search reaches `max_search_labels`, it returns the Pareto paths that it found so far, and warns. A loaded network is already reduced, because its loader reduces it ([Graph Reduction](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction)). To make fewer labels, load the network without the roads: `GeoGraph.load_geograph("europe").select(node_modes=["rail", "sea", "port", "airport", "rail_terminal"])`. In `europe`, an airport joins the rest of the network by road only, so a network without the roads has no flight.
 
 Each query point snaps to its closest node. The docstring of [`get_pareto_paths`](https://connor-makowski.github.io/scgraph/scgraph.html#GeoGraph.get_pareto_paths) gives every argument.
 

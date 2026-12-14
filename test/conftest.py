@@ -2,12 +2,12 @@ import os
 
 import pytest
 from scgraph import GeoGraph
-from scgraph.graph import Graph as PythonGraph
-from scgraph.helpers import graph_reduction as python_graph_reduction
-from scgraph.contraction_hierarchies import CHGraph as PythonCHGraph
-from scgraph.transit_node_routing import TNRGraph as PythonTNRGraph
+from scgraph.search.graph import Graph as PythonGraph
+from scgraph.search import graph_reduction as python_graph_reduction
+from scgraph.search.contraction_hierarchies import CHGraph as PythonCHGraph
+from scgraph.search.transit_node_routing import TNRGraph as PythonTNRGraph
 from helpers import CppCHGraph, CppGraph, CppTNRGraph, cpp_graph_reduction
-from scgraph.utils import resolve_cache_dir
+from scgraph.network_distribution.cache_directory import resolve_cache_dir
 
 # The graph classes of each build of scgraph that can be tested here.
 _CLASSES = {

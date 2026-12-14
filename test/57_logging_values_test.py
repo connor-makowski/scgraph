@@ -8,6 +8,8 @@ line = GeoGraph(
     nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 2.0], [0.0, 3.0]],
     graph=[{1: 111.2}, {0: 111.2, 2: 111.2}, {1: 111.2, 3: 111.2}, {2: 111.2}],
 )
+# A search on the reduced line scans fewer nodes than the route has
+line.remove_reduction()
 
 
 def _read_values_of_the_query(caplog):

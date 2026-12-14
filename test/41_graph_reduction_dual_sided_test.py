@@ -2,8 +2,8 @@ import random
 
 import pytest
 
-from scgraph.graph import Graph as PyGraph
-from scgraph.helpers.reduction_rules import REDUCTION_RULES
+from scgraph.search.graph import Graph as PyGraph
+from scgraph.search.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
 

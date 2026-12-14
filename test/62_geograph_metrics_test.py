@@ -6,7 +6,7 @@ import math
 import pytest
 
 from scgraph import GeoGraph, PathNotFoundError
-from scgraph.graph import Graph as PythonGraph
+from scgraph.search.graph import Graph as PythonGraph
 
 from helpers import great_circle_km
 
@@ -199,9 +199,11 @@ def network_read_with_minutes(network_path, tmp_path):
 
 @pytest.fixture
 def sea_network(network_path):
-    """The sea lanes and the port of the network, read alone. The file has the
+    """The sea lanes and the port of the network, selected alone. The file has the
     node mode `road`, and this geograph has no road node."""
-    return GeoGraph.load_from_scgraph(network_path, node_modes=["sea", "port"])
+    return GeoGraph.load_from_scgraph(network_path).select(
+        node_modes=["sea", "port"], min_node_count_of_component=0
+    )
 
 
 @pytest.fixture
@@ -371,23 +373,6 @@ def test_the_edges_of_a_node_added_on_the_graph_object_have_no_class(network):
     assert [classes[10, JUNCTION], classes[JUNCTION, 10]] == [None, None]
 
 
-def test_a_merge_keeps_the_classes_of_both_geographs(network, ferry):
-    # The connection node is the node 10. It joins the closest node of each
-    # geograph: the west station and the first node of the ferry. The two
-    # nodes of the ferry become the nodes 11 and 12.
-    network.merge_with_other_geograph(ferry, connection_nodes=[[0.5, 0.0]])
-
-    assert _get_class_of_each_edge(network) == {
-        **CLASS_OF_EACH_EDGE,
-        (10, WEST_STATION): None,
-        (WEST_STATION, 10): None,
-        (10, 11): None,
-        (11, 10): None,
-        (11, 12): "ferry",
-        (12, 11): "ferry",
-    }
-
-
 # Each case adds an edge both ways: a method, its arguments, and the two nodes
 # of the new edge. The west town and the port had no edge. The two towns had
 # the motorway.
@@ -445,20 +430,6 @@ def test_a_node_added_with_a_class_gives_it_to_its_edges(network):
     ] == ["road_connector", "road_connector"]
 
 
-def test_a_merge_keeps_the_class_of_an_edge_that_was_added_to_the_other_geograph(
-    network, ferry
-):
-    # The new edge of the ferry has no class. It replaces the edge from the
-    # node 1 to the node 0.
-    ferry.add_edge(1, 0, 30.0)
-
-    network.merge_with_other_geograph(ferry, connection_nodes=[[0.5, 0.0]])
-
-    # The two nodes of the ferry become the nodes 11 and 12.
-    classes = _get_class_of_each_edge(network)
-    assert [classes[11, 12], classes[12, 11]] == ["ferry", None]
-
-
 def test_an_edge_added_without_a_class_adds_no_class_to_the_geograph(network):
     network.add_edge(WEST_TOWN, PORT, 85.0, symmetric=True)
 
@@ -488,22 +459,6 @@ def test_a_saved_and_loaded_geograph_gives_no_class_to_an_edge_without_a_class(
         for edge in loaded.get_edges()
         if edge["edge_class"] is None
     ] == [85.0, 85.0]
-
-
-def test_a_merge_that_is_refused_changes_nothing(network_with_minutes):
-    # A geograph holds 255 classes at most. The network has 7 classes. With
-    # the 249 classes of the other geograph, the merged geograph would have
-    # 256 classes.
-    many_classes = {f"class_{class_id}": "road" for class_id in range(249)}
-    other = _build_network(FERRY_NODES, [(0, 1, 30.0, "class_0")], many_classes)
-
-    with pytest.raises(ValueError, match="255 classes"):
-        network_with_minutes.merge_with_other_geograph(
-            other, connection_nodes=[[0.5, 0.0]]
-        )
-
-    # The network keeps its metric.
-    assert network_with_minutes.metrics == ["length", "minutes"]
 
 
 def test_the_constructor_gives_each_edge_the_class_that_edge_classes_names():
@@ -1051,9 +1006,6 @@ EDITS = {
     ),
     "an added node": lambda network, ferry: network.add_coord_node(WEST_POINT),
     "a removed node": lambda network, ferry: network.remove_node(),
-    "a merge": lambda network, ferry: network.merge_with_other_geograph(
-        ferry, connection_nodes=[[0.5, 0.0]]
-    ),
 }
 
 
@@ -1773,7 +1725,7 @@ def test_the_coordinate_paths_of_the_legs_follow_the_one_of_the_route():
     road_with_a_bend = GeoGraph(
         graph=[{1: 60.0}, {2: 60.0}, {}],
         nodes=[[0.0, 0.0], [0.0, 0.5], [0.0, 1.0]],
-        intermediate_nodes=[{1: [[0.1, 0.25]]}, {}, {}],
+        shapes=[{1: [[0.1, 0.25]]}, {}, {}],
     )
 
     route = road_with_a_bend.get_shortest_path(
@@ -1867,10 +1819,10 @@ def test_a_query_point_snaps_to_its_closest_node_when_the_geograph_has_no_road_n
     ]
 
 
-# Each case gives the node modes of a query. No node of the geograph has the
-# node mode `road`. Its file has no node mode `canal`.
+# Each case gives the node modes of a query. The file of the geograph has the
+# node mode `road`, and the geograph does not. The file has no node mode `canal`.
 REFUSED_NODE_MODES = {
-    "a node mode that no node has": ["road"],
+    "a node mode of the file that the geograph does not have": ["road"],
     "a node mode that the file does not have": ["sea", "canal"],
     "no mode": [],
 }

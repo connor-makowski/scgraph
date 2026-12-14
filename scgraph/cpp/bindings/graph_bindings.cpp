@@ -64,6 +64,12 @@ template <> struct type_caster<NodeIdVariant> {
 };
 }  // namespace nanobind::detail
 
+// A file name is a str or an os.PathLike, as in the pure-Python build. os.fspath raises
+// a TypeError for any other type.
+static std::string read_file_name(const nb::object& path) {
+    return nb::cast<std::string>(nb::module_::import_("os").attr("fspath")(path));
+}
+
 // Warn that `name`, a dict of extra arguments, is deprecated and has no effect, if the
 // caller gave it. The pure-Python class gives the same warning.
 static void warn_deprecated_kwargs(const char* name, nb::handle value) {
@@ -79,7 +85,7 @@ static std::pair<int, std::optional<int>> read_hierarchy_options(
     nb::handle heuristic_fn,
     nb::handle lazy,
     std::optional<nb::handle> num_transit_nodes = std::nullopt) {
-    nb::object check = nb::module_::import_("scgraph.graph_utils").attr("check_hierarchy_options");
+    nb::object check = nb::module_::import_("scgraph.search.graph_utils").attr("check_hierarchy_options");
     nb::tuple counts = num_transit_nodes
         ? nb::cast<nb::tuple>(check(settled_limit, heuristic_fn, lazy, *num_transit_nodes))
         : nb::cast<nb::tuple>(check(settled_limit, heuristic_fn, lazy));
@@ -91,7 +97,7 @@ static std::pair<int, std::optional<int>> read_hierarchy_options(
 }
 
 static nb::object read_graph_targets(nb::handle targets, const char* allowed_targets_name) {
-    nb::module_ graph_utils = nb::module_::import_("scgraph.graph_utils");
+    nb::module_ graph_utils = nb::module_::import_("scgraph.search.graph_utils");
     return graph_utils.attr("read_target_names")(targets, graph_utils.attr(allowed_targets_name));
 }
 
@@ -364,7 +370,7 @@ static nb::tuple graph_csr(const Graph& graph, std::optional<std::vector<int32_t
 }
 
 // GraphAttribute gives an id to each attribute of a Graph that returns a view. A view is an object
-// of the class NodeEdges, ReductionMarks or ReducedNodeChainIds of scgraph/array_views.py. The view
+// of the class NodeEdges, ReductionMarks or ReducedNodeChainIds of scgraph/network_model/array_views.py. The view
 // passes this id to the method _read_item at each read of an item.
 enum class GraphAttribute {
     GRAPH, INVERSE_GRAPH, SEARCH_GRAPH, SEARCH_INVERSE_GRAPH, REDUCED_GRAPH, REDUCED_INVERSE_GRAPH,
@@ -380,7 +386,7 @@ static nb::object build_view_of(nb::handle graph, GraphAttribute attribute) {
     } else if (attribute == GraphAttribute::REDUCED_NODE_CHAIN_IDS) {
         class_name = "ReducedNodeChainIds";
     }
-    return nb::module_::import_("scgraph.array_views").attr(class_name)(graph, static_cast<int>(attribute));
+    return nb::module_::import_("scgraph.network_model.array_views").attr(class_name)(graph, static_cast<int>(attribute));
 }
 
 // This function returns the getter of an attribute of the reduction. A getter is the function that
@@ -523,13 +529,13 @@ static RoutesToTheBoundary convert_routes_to_the_boundary(const std::string& val
 }
 
 // This function reads the arguments of create_reduction() with the Python function
-// scgraph.graph_utils.read_reduction_settings. So both builds check the arguments with one code,
+// scgraph.search.graph_utils.read_reduction_settings. So both builds check the arguments with one code,
 // and raise the same errors. The function returns the settings in the form of the kernel.
 static ReductionSettings read_reduction_settings(nb::handle iterations, nb::handle reduction_rule,
                                                  nb::handle level_count, nb::handle max_node_count_of_chain,
                                                  nb::handle routes_to_the_boundary, nb::handle lazy,
                                                  nb::handle max_edge_count_of_node_to_remove_beaten_edges) {
-    const nb::object settings = nb::module_::import_("scgraph.graph_utils")
+    const nb::object settings = nb::module_::import_("scgraph.search.graph_utils")
                                     .attr("read_reduction_settings")(iterations, reduction_rule, level_count,
                                                                      max_node_count_of_chain, routes_to_the_boundary,
                                                                      lazy, max_edge_count_of_node_to_remove_beaten_edges);
@@ -561,7 +567,7 @@ NB_MODULE(cpp, m) {
     bind_pipelines(m);
     bind_geograph(m);
 
-    // The reduction of a graph, with the names of scgraph.helpers.graph_reduction.GraphReduction
+    // The reduction of a graph, with the names of scgraph.search.graph_reduction.GraphReduction
     nb::class_<GraphReduction>(m, "GraphReduction",
         "The reduction of a graph, for one metric or more: explained in scgraph/cpp/src/graph_reduction.hpp. "
         "Each array is a read-only memoryview")
@@ -625,7 +631,7 @@ NB_MODULE(cpp, m) {
        nb::arg("is_higher_level") = false,
        "The reduction of a graph for one metric or more, from its edges by origin, the weights of each metric by edge "
        "id and one mark per node; explained in scgraph/cpp/src/graph_reduction.hpp, same search results as "
-       "scgraph.helpers.graph_reduction.build_graph_reduction. routes_to_the_boundary is the setting of the level: "
+       "scgraph.search.graph_reduction.build_graph_reduction. routes_to_the_boundary is the setting of the level: "
        "'stored', 'searched' or 'auto'. is_higher_level is true for level 2 and above of a multi-level reduction. "
        "Without routes to the boundary, the rows of the reduced nodes stay empty. The pure-Python "
        "kernel takes the same arguments, and builds the routes to the boundary of every reduced node");
@@ -634,7 +640,7 @@ NB_MODULE(cpp, m) {
     nb::exception<NegativeCycleException>(m, "NegativeCycleError", PyExc_RuntimeError);
 
     // Graph class. A weak reference to a Graph is the key of its bmssp solver in
-    // scgraph/bmssp_search.py, because a Graph accepts no new attribute.
+    // scgraph/search/bmssp_search.py, because a Graph accepts no new attribute.
     nb::class_<Graph>(m, "Graph", nb::type_slots(graph_slots), nb::is_weak_referenceable())
         // Constructor
         .def("__init__", [](Graph* self, nb::handle graph, bool validate) {
@@ -724,12 +730,12 @@ NB_MODULE(cpp, m) {
         .def_prop_ro("graph", [](nb::handle self) { return build_view_of(self, GraphAttribute::GRAPH); },
              "The edges of each node, as a read-only sequence of dictionaries {destination id: weight}. A read of "
              "graph[node_id] builds the dictionary of one node from the graph as it is now. The docstring of "
-             "scgraph.array_views.NodeEdges describes the view")
+             "scgraph.network_model.array_views.NodeEdges describes the view")
         .def("_read_item", &read_item, nb::arg("attribute_id"), nb::arg("node_id"),
-             "The item of one node in one attribute of the graph. The views of scgraph.array_views call this method")
+             "The item of one node in one attribute of the graph. The views of scgraph.network_model.array_views call this method")
         .def_prop_ro("_change_count", &Graph::get_change_count,
              "A count that grows at each change of the edges or of the reduction of the graph. "
-             "The views of scgraph.array_views read it")
+             "The views of scgraph.network_model.array_views read it")
         .def_prop_ro("unreduced_graph", [](nb::handle self) {
             if (PyErr_WarnEx(PyExc_DeprecationWarning,
                              "`Graph.unreduced_graph` is deprecated. Read `graph`, which is the same. Release 5.0 removes it.",
@@ -772,7 +778,7 @@ NB_MODULE(cpp, m) {
                      "max_edge_count_of_node_to_remove_beaten_edges: int | None | str | list | tuple = 'auto', "
                      "lazy: bool = False) -> None"),
              "Configure a reduction of this graph, and build it unless lazy is True. The graph keeps the settings "
-             "across edits and reset_cache(). The docstring of scgraph.graph.Graph.create_reduction describes each "
+             "across edits and reset_cache(). The docstring of scgraph.search.graph.Graph.create_reduction describes each "
              "setting, such as max_edge_count_of_node_to_remove_beaten_edges, and gives the rule of 'auto'")
         .def("remove_reduction", &Graph::remove_reduction,
              "Disable the reduction of this graph and clear its reduced data")
@@ -847,9 +853,9 @@ NB_MODULE(cpp, m) {
              "The count of the nodes that both levels keep, or None when the graph has no second level")
         .def_prop_ro("reduction_level_statistics", [](nb::handle self) {
             // The pure-Python function builds the rows, so the two builds give the same rows.
-            return nb::list(nb::module_::import_("scgraph.graph_reducer").attr("build_reduction_level_statistics")(self));
+            return nb::list(nb::module_::import_("scgraph.search.graph_reducer").attr("build_reduction_level_statistics")(self));
         }, "Gives one row for each level that the reduction of this graph has built. The docstring of "
-           "scgraph.graph.Graph.reduction_level_statistics describes the rows")
+           "scgraph.search.graph.Graph.reduction_level_statistics describes the rows")
         .def_prop_ro("_second_level_graph", &Graph::get_second_level_graph,
              "The graph of the second level, or None. It holds the kept nodes of this graph (0..K-1), with the edges of the "
              "reduced graph between them, and it reads its own reduction")
@@ -1222,7 +1228,8 @@ NB_MODULE(cpp, m) {
         })
         .def_prop_ro("original_graph", &CHGraph::get_original_graph)
         .def_prop_ro("graph", &CHGraph::get_original_graph)
-        .def("save_as_chjson", [](const CHGraph& self, const std::string& filename) {
+        .def("save_as_chjson", [](const CHGraph& self, const nb::object& path) {
+            std::string filename = read_file_name(path);
             if (filename.size() < 7 || filename.substr(filename.size() - 7) != ".chjson") {
                 throw std::invalid_argument("Filename must end with .chjson");
             }
@@ -1248,7 +1255,8 @@ NB_MODULE(cpp, m) {
             json.attr("dump")(d, f);
             f.attr("close")();
         }, nb::arg("filename"), "Save the current CHGraph as a JSON file.")
-        .def_static("load_from_chjson", [](const std::string& filename) {
+        .def_static("load_from_chjson", [](const nb::object& path) {
+            std::string filename = read_file_name(path);
             if (filename.size() < 7 || filename.substr(filename.size() - 7) != ".chjson") {
                 throw std::invalid_argument("Filename must end with .chjson");
             }
@@ -1366,7 +1374,8 @@ NB_MODULE(cpp, m) {
             })
             .def_prop_ro("forward_access_nodes", &TNRGraph::get_forward_access_nodes)
             .def_prop_ro("backward_access_nodes", &TNRGraph::get_backward_access_nodes)
-            .def("save_as_tnrjson", [](const TNRGraph& self, const std::string& filename) {
+            .def("save_as_tnrjson", [](const TNRGraph& self, const nb::object& path) {
+                std::string filename = read_file_name(path);
                 if (filename.size() < 8 || filename.substr(filename.size() - 8) != ".tnrjson") {
                     throw std::invalid_argument("Filename must end with .tnrjson");
                 }
@@ -1425,7 +1434,8 @@ NB_MODULE(cpp, m) {
                 json.attr("dump")(d, f);
                 f.attr("close")();
             }, nb::arg("filename"), "Save the current TNRGraph as a JSON file.")
-            .def_static("load_from_tnrjson", [](const std::string& filename) {
+            .def_static("load_from_tnrjson", [](const nb::object& path) {
+                std::string filename = read_file_name(path);
                 if (filename.size() < 8 || filename.substr(filename.size() - 8) != ".tnrjson") {
                     throw std::invalid_argument("Filename must end with .tnrjson");
                 }

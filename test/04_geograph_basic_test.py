@@ -58,9 +58,7 @@ def test_coordinate_path_holds_each_node_and_the_shape_of_each_link():
     # The link 0 -> 1 bends to the north and the link 1 -> 0 bends to the
     # south. The links between nodes 1 and 2 have no shape.
     link_shapes = [{1: [[0.1, 0.5]]}, {0: [[-0.1, 0.5]]}, {}]
-    geograph = GeoGraph(
-        nodes=nodes, graph=links, intermediate_nodes=link_shapes
-    )
+    geograph = GeoGraph(nodes=nodes, graph=links, shapes=link_shapes)
 
     route = geograph.get_shortest_path(
         origin_node={"latitude": 0, "longitude": 0},
@@ -109,7 +107,7 @@ def _geograph_with_link_shapes():
     return GeoGraph(
         nodes=copy.deepcopy(_NODES),
         graph=copy.deepcopy(_GRAPH),
-        intermediate_nodes=copy.deepcopy(_LINK_SHAPES),
+        shapes=copy.deepcopy(_LINK_SHAPES),
     )
 
 

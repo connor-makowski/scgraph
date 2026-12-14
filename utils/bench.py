@@ -59,7 +59,7 @@ Subsets (--only) and the changes that need them:
                Visvalingam
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
                and 1,000 queries of three kinds (cpp/src/snap_index.*,
-               cpp/src/float4.hpp, helpers/snap_index.py, helpers/hilbert.py)
+               cpp/src/float4.hpp, snapping/snap_index.py, geometry/hilbert.py)
     synthetic  graphs that make large a number that the built-in networks keep
                small, such as the neighbors of a node or the Pareto paths: the
                reductions, CH Prep, 200 searches and get_pareto_paths (a cost
@@ -128,7 +128,7 @@ coordinates of the network, and GeoKDTree from plain lists, as in 3.6.0. Rows ru
 sequence in one process, so a row's time and memory depend on the rows before it:
 compare runs of the same --only and --networks. Reduction states are explicit:
 
-    Not Reduced             no reduction (the loads pass reduce_iterations=0)
+    Not Reduced             no reduction (the loads drop the reduction that a load records)
     Pass-Through (Full)     the reduction rule of the pass-through nodes
     Star-Triangle (Full)    the star-triangle reduction rule
     Star-Mesh (Full)        the star-mesh reduction rule
@@ -142,7 +142,7 @@ reduction made on its `graph_object` is built again at the first query, and this
 build drops the hierarchies. A version without the
 parameter `reduction_rule` of reduce() has the first two states only. A version gets no
 row for a reduction rule that it does not have. No row depends on the version's reduction default:
-"Load with Reduction" is the time of load_geograph with reduce_iterations=-1, then of
+"Load with Reduction" is the time of load_geograph with the default reduction, then of
 create_reduction(lazy=False), which builds the reduction that the load asked for. A version
 without create_reduction() calls reduce(lazy=False). A version without the parameter `lazy`
 builds it in the load. Both reduce with the default reduction rule of
@@ -482,9 +482,8 @@ def read_peak_of_state(net, state_name):
 def print_peak_of_state(net, state_name):
     """The work of the process that read_peak_of_state starts: load the network,
     build the state, print the peak RSS of this process."""
-    from scgraph import GeoGraph
 
-    geo = GeoGraph.load_geograph(net, cache_dir=CACHE_DIR, reduce_iterations=0)
+    geo = load_network(net, 0)
     state = next(state for state in REDUCTION_STATES if state[0] == state_name)
     time_geograph_reduction(geo, *state[1:])
     print(memory_read())
@@ -576,9 +575,7 @@ def build_western_europe():
     part, so that a route joins any two of its nodes."""
     from scgraph import GeoGraph
 
-    world = GeoGraph.load_geograph(
-        "world_highways_and_marnet", cache_dir=CACHE_DIR, reduce_iterations=0
-    )
+    world = load_network("world_highways_and_marnet", 0)
     nodes, graph = world.nodes, world.graph
     del world
     south, north, west, east = WESTERN_EUROPE_BOX
@@ -658,11 +655,26 @@ def bench_western_europe(results):
     bench("Star-Mesh, Automatic Levels (Full)", True)
 
 
-def load_reduced_geograph(net):
-    """The geograph of a network, loaded and reduced with the default reduction rule."""
+def load_network(net, reduce_iterations):
+    """The geograph of a built-in network, loaded with `reduce_iterations` of 0 (no
+    reduction) or -1 (the default reduction). A version without `reduce_iterations`
+    records the default reduction in each load: for 0, the function then drops it."""
     from scgraph import GeoGraph
 
-    geo = GeoGraph.load_geograph(net, cache_dir=CACHE_DIR, reduce_iterations=-1)
+    try:
+        return GeoGraph.load_geograph(
+            net, cache_dir=CACHE_DIR, reduce_iterations=reduce_iterations
+        )
+    except TypeError:
+        geo = GeoGraph.load_geograph(net, cache_dir=CACHE_DIR)
+        if reduce_iterations == 0:
+            geo.remove_reduction()
+        return geo
+
+
+def load_reduced_geograph(net):
+    """The geograph of a network, loaded and reduced with the default reduction rule."""
+    geo = load_network(net, -1)
     try:
         get_reduction_method(geo)(lazy=False)
     except TypeError:
@@ -705,18 +717,12 @@ def query_calls(geo, pairs, algorithm, totals_only=False):
 
 def bench_networks(results, networks):
     """Sections load, prepare, query and distance, one network at a time (one copy in memory)."""
-    from scgraph import GeoGraph
 
     sections = results.sections
     for net in networks:
         print(f"  - {net}")
         marked = memory_mark()
-        load_ms, geo = timed(
-            GeoGraph.load_geograph,
-            net,
-            cache_dir=CACHE_DIR,
-            reduce_iterations=0,
-        )
+        load_ms, geo = timed(load_network, net, 0)
         n = len(geo.nodes)
 
         # Time to the first answer: anything built at first use
@@ -790,11 +796,8 @@ def bench_pareto_paths(results):
     reduction state. It runs on its own geograph, after every other row. The first
     metric made in a process takes longer, and metrics in memory add to the memory
     of the rows that follow."""
-    from scgraph import GeoGraph
 
-    geo = GeoGraph.load_geograph(
-        PARETO_NETWORK, cache_dir=CACHE_DIR, reduce_iterations=0
-    )
+    geo = load_network(PARETO_NETWORK, 0)
     nodes = geo.nodes
 
     def is_in_toll_zone(node_id):
@@ -890,12 +893,12 @@ def bench_gridgraphs(results):
 
 
 def bench_misc(results):
-    from scgraph import GeoGraph
-    from scgraph.helpers.visvalingam import visvalingam
+    try:
+        from scgraph.geometry.visvalingam import visvalingam
+    except ImportError:  # a commit before the folders of the domains
+        from scgraph.helpers.visvalingam import visvalingam
 
-    uf_geo = GeoGraph.load_geograph(
-        "us_freeway", cache_dir=CACHE_DIR, reduce_iterations=0
-    )
+    uf_geo = load_network("us_freeway", 0)
     # Builds anything made at first use, so that it is not timed below
     uf_geo.get_shortest_path(*map(point, QUERY_PAIRS["us_freeway"][0]))
 
@@ -987,12 +990,9 @@ def bench_snap(results):
     import ctypes
 
     from geokdtree import GeoKDTree
-    from scgraph import GeoGraph
     from scgraph.utils import haversine
 
-    geo = GeoGraph.load_geograph(
-        SNAP_NETWORK, cache_dir=CACHE_DIR, reduce_iterations=0
-    )
+    geo = load_network(SNAP_NETWORK, 0)
 
     # Plain lists, as 3.6.0 holds its nodes: GeoKDTree gets the same input in every
     # version, so its column changes only with its package

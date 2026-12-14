@@ -112,7 +112,7 @@
 //     change which path the search returns.
 //
 // THE PURE-PYTHON VERSION
-//   `scgraph/graph.py` implements the same rules (`_get_bucket_ring_parameters`,
+//   `scgraph/search/graph.py` implements the same rules (`_get_bucket_ring_parameters`,
 //   `_get_start_bucket_number`, `dijkstra_buckets`, `bidirectional_buckets`). Two details
 //   differ: Python does not round `ring_size` up to a power of two (it uses `b % num_buckets`
 //   with `ceil(max_edge_weight / bucket_width) + 1` buckets), and it allocates fresh lists
@@ -128,7 +128,7 @@ inline constexpr int MAX_BUCKET_RING_SIZE = 65536;
 inline constexpr double MAX_EDGE_WEIGHT_IN_BUCKET_WIDTHS = 65534.0;
 
 // Upper bound on the bucket number of a start or exit distance (see WHY THE RESULT IS RIGHT).
-// Same limit as _MAX_START_BUCKET_NUMBER in scgraph/graph.py.
+// Same limit as _MAX_START_BUCKET_NUMBER in scgraph/search/graph.py.
 inline constexpr double MAX_START_BUCKET_NUMBER = 0x1p61;
 
 struct BucketRingParameters {

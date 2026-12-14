@@ -1,4 +1,4 @@
-// Bindings of the pipelines' kernels (scgraph/network_assembly.py, scgraph/pipelines/steps/), a translation unit of its own:
+// Bindings of the pipelines' kernels (scgraph/network_assembly/assembly.py, scgraph/pipelines/steps/), a translation unit of its own:
 // it is compiled without fused multiply-add (CMakeLists.txt), so that the kernels round as
 // their pure-Python twins
 #include <nanobind/nanobind.h>
@@ -15,8 +15,21 @@
 
 namespace nb = nanobind;
 
+// keep_junctions_whole for the external ids of one type, int32 or int64
+template <typename ExternalId>
+nb::tuple bind_keep_junctions_whole(nb::ndarray<const ExternalId, nb::ndim<1>, nb::c_contig, nb::device::cpu> external_node_ids,
+                                    std::optional<Uint8Array> node_mode_ids, Uint8Array is_node_kept, Int32Array labels) {
+    const int64_t n = (int64_t)external_node_ids.shape(0);
+    if ((node_mode_ids && (int64_t)node_mode_ids->shape(0) != n) || (int64_t)is_node_kept.shape(0) != n
+        || (int64_t)labels.shape(0) != n)
+        throw std::invalid_argument("expected one node mode, one flag and one label per node");
+    auto kept = assembly::keep_junctions_whole(external_node_ids.data(), node_mode_ids ? node_mode_ids->data() : nullptr,
+                                               is_node_kept.data(), labels.data(), n);
+    return nb::make_tuple(owned_view(std::move(kept.is_node_kept)), owned_view(std::move(kept.labels)));
+}
+
 void bind_pipelines(nb::module_& m) {
-    // Assembly kernels (contracts in scgraph/network_assembly.py)
+    // Assembly kernels (contracts in scgraph/network_assembly/assembly.py)
     auto bind_csr = [](Int64Array origins, Int64Array destinations, DoubleArray weights,
                        std::optional<Uint8Array> edge_class_ids) {
         const int64_t m = (int64_t)origins.shape(0);
@@ -39,6 +52,11 @@ void bind_pipelines(nb::module_& m) {
     };
     m.def("find_strongly_connected_components", bind_scc, nb::arg("node_first_edge_ids"),
           nb::arg("edge_destination_node_ids"));
+    // A network file stores its external ids as int32 or int64
+    m.def("keep_junctions_whole", &bind_keep_junctions_whole<int64_t>, nb::arg("external_node_ids"),
+          nb::arg("node_mode_ids"), nb::arg("is_node_kept"), nb::arg("labels"));
+    m.def("keep_junctions_whole", &bind_keep_junctions_whole<int32_t>, nb::arg("external_node_ids"),
+          nb::arg("node_mode_ids"), nb::arg("is_node_kept"), nb::arg("labels"));
     m.def("contract_chains", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                 DoubleArray weights, std::optional<Uint8Array> node_mode_ids,
                                 double max_km_between_nodes, std::optional<Uint8Array> edge_class_ids,
@@ -60,7 +78,7 @@ void bind_pipelines(nb::module_& m) {
        nb::arg("node_mode_ids") = nb::none(),
        nb::arg("max_km_between_nodes") = std::numeric_limits<double>::infinity(), nb::arg("edge_class_ids") = nb::none(),
        nb::arg("kept_node_flags") = nb::none());
-    // The contract of simplify_shapes is in scgraph/helpers/douglas_peucker.py
+    // The contract of simplify_shapes is in scgraph/geometry/douglas_peucker.py
     m.def("simplify_shapes", [](Int32Array shape_points, Int32Array edge_first_shape_point_ids,
                                 Int32Array endpoint_coords, double tolerance_meters) {
         const int64_t shapes = (int64_t)edge_first_shape_point_ids.shape(0) - 1;

@@ -10,8 +10,8 @@ from decimal import Decimal
 import pytest
 
 from scgraph import GeoGraph, GridGraph
-from scgraph.graph import Graph as PyGraph
-from scgraph.helpers.geojson import simplify_geojson
+from scgraph.search.graph import Graph as PyGraph
+from scgraph.sources.geojson import simplify_geojson
 
 from helpers import CppGraph, needs_the_cpp_extension
 
@@ -203,6 +203,13 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         # The south of this bounding box is above its north
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),
         lambda geograph: geograph.get_nodes(bbox=(float("nan"), 0, 1, 1)),
+        lambda geograph: geograph.select(
+            bbox=(1, 0, 0, 1), min_node_count_of_component=0
+        ),
+        # The node modes that a bbox cuts, without a bbox
+        lambda geograph: geograph.select(
+            node_modes_cut_by_bbox=[None], min_node_count_of_component=0
+        ),
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
         lambda geograph: geograph.create_reduction(level_count=0),
         lambda geograph: geograph.create_reduction(
@@ -214,11 +221,6 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         # Two values for a reduction of one level
         lambda geograph: geograph.create_reduction(
             routes_to_the_boundary=["searched", "stored"]
-        ),
-        # A loader checks its arguments before it reads its file, which does
-        # not exist here
-        lambda geograph: geograph.load_from_scgraph(
-            "missing.scgraph", reduce_iterations=-5
         ),
     ],
 )
@@ -266,19 +268,22 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         lambda geograph: geograph.save_as_geojson(
             "a.geojson", metrics="length"
         ),
-        lambda geograph: GeoGraph.load_geograph("marnet", node_modes="road"),
-        lambda geograph: GeoGraph.load_from_scgraph(
-            "a.scgraph", node_modes="road"
-        ),
+        lambda geograph: geograph.select(node_modes="road"),
+        lambda geograph: geograph.select(classes="motorway"),
         lambda geograph: geograph.get_pareto_paths(
             {"latitude": 0, "longitude": 0},
             {"latitude": 0, "longitude": 2},
             "length",
         ),
-        lambda geograph: GeoGraph.build_geograph(
-            "eurostat_sea_lanes", node_modes="sea"
-        ),
         lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
+        lambda geograph: GeoGraph.build_geograph(
+            "osm_region_multimodal", regions="europe/monaco"
+        ),
+        # A rule of a travel profile has the type of its field in
+        # TRAVEL_PROFILE_TABLE
+        lambda geograph: GeoGraph.load_from_osm(
+            "a.osm.pbf", travel_profile_rules={"follows_one_way": "yes"}
+        ),
         # math.inf is the value for no cut by length
         lambda geograph: GeoGraph.load_from_osm(
             "a.osm.pbf", max_km_between_nodes=None
@@ -466,22 +471,83 @@ def test_create_reduction_refuses_a_setting_of_the_wrong_type(
         graph.create_reduction(**settings)
 
 
-# A loader names its argument `reduce_iterations` in the message. It checks
-# the argument before it reads its file, which does not exist here.
+def _two_nodes():
+    return GeoGraph(graph=_GRAPH, nodes=_NODES)
+
+
+# A loader, a pipeline and a call that reads elevation tiles check each flag before
+# they read a file or download one, and a flag that is not true or false raises a
+# TypeError. The files do not exist here.
 @pytest.mark.parametrize(
-    "load",
+    "call",
     [
-        GeoGraph.load_geograph,
-        GeoGraph.load_from_scgraph,
-        GeoGraph.load_from_geojson,
-        GeoGraph.load_from_osm,
+        lambda: GeoGraph.load_geograph("europe", lazy="yes"),
+        lambda: GeoGraph.load_geograph("europe", load_shapes="yes"),
+        lambda: GeoGraph.load_geograph("europe", offline="yes"),
+        lambda: GeoGraph.load_from_scgraph("missing", lazy="yes"),
+        lambda: GeoGraph.load_from_graphjson("missing", lazy="yes"),
+        lambda: GeoGraph.load_from_geojson("missing", load_shapes="yes"),
+        lambda: GeoGraph.load_from_geojson("missing", lazy="yes"),
+        lambda: GeoGraph.load_from_osm("missing", load_shapes="yes"),
+        lambda: GeoGraph.load_from_osm("missing", lazy="yes"),
+        lambda: GeoGraph.load_from_osmnx_graph(None, load_shapes="yes"),
+        lambda: GeoGraph.load_from_osmnx_graph(None, lazy="yes"),
+        lambda: GeoGraph.build_geograph("osm_region_multimodal", lazy="yes"),
+        lambda: GeoGraph.build_geograph("osm_region_multimodal", rebuild=1),
+        lambda: GeoGraph.build_geograph(
+            "osm_region_multimodal", run_validation_cases="yes"
+        ),
+        lambda: GeoGraph.build_geograph("osm_region_multimodal", offline="no"),
+        lambda: GeoGraph.build_geograph(
+            "osm_region_multimodal",
+            regions=["europe/monaco"],
+            pipeline_options={"add_elevations": "yes"},
+        ),
+        lambda: GeoGraph.build_geograph(
+            "osm_extract_ways",
+            pipeline_options={
+                "url": "https://example.org/a.osm.pbf",
+                "load_shapes": "yes",
+            },
+        ),
+        lambda: GeoGraph.build_geograph(
+            "osm_extract_ways",
+            pipeline_options={
+                "url": "https://example.org/a.osm.pbf",
+                "add_elevations": "yes",
+            },
+        ),
+        lambda: _two_nodes().add_elevations(offline="yes"),
+        lambda: _two_nodes().add_elevations(keep_tiles="yes"),
+        lambda: _two_nodes().get_node_elevations(offline="yes"),
+        lambda: _two_nodes().get_node_elevations(keep_tiles="yes"),
     ],
 )
-def test_a_loader_refuses_reduce_iterations_of_the_wrong_type(load):
-    with pytest.raises(
-        TypeError, match="reduce_iterations must be an int, not '1'"
-    ):
-        load("missing", reduce_iterations="1")
+def test_a_flag_that_is_not_a_bool_raises_a_type_error(call):
+    with pytest.raises(TypeError, match="must be a bool, not"):
+        call()
+
+
+@pytest.mark.parametrize(
+    "save",
+    [
+        lambda geograph, path: geograph.save_as_scgraph(
+            path / "a.scgraph", save_shapes="yes"
+        ),
+        lambda geograph, path: geograph.save_as_graphjson(
+            path / "a.graphjson", save_shapes="yes"
+        ),
+        lambda geograph, path: geograph.save_as_geojson(
+            path / "a.geojson", save_shapes="yes"
+        ),
+        lambda geograph, path: geograph.save_as_geojson(
+            path / "a.geojson", compact=1
+        ),
+    ],
+)
+def test_a_writer_refuses_a_flag_that_is_not_a_bool(geograph, tmp_path, save):
+    with pytest.raises(TypeError, match="must be a bool, not"):
+        save(geograph, tmp_path)
 
 
 def test_reduce_refuses_iterations_below_minus_one(graph_class):

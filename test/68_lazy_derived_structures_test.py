@@ -9,7 +9,7 @@ import weakref
 import pytest
 
 from scgraph import GeoGraph, Graph, NegativeCycleError, PathNotFoundError
-from scgraph.graph import Graph as PythonGraph
+from scgraph.search.graph import Graph as PythonGraph
 from helpers import needs_the_cpp_extension, write_elevation_tile
 
 # A 6-node undirected graph for hierarchy and lazy-preparation tests.
@@ -824,7 +824,7 @@ def test_geograph_no_op_edits_keep_caches_and_hierarchies(caplog):
     initial_metric_calls = len(metric_calls)
     initial_ch_calls = len(ch_counter.calls)
 
-    with caplog.at_level(logging.INFO, logger="scgraph.geograph"):
+    with caplog.at_level(logging.INFO, logger="scgraph"):
         assert geograph.remove_edge(0, 3) is None
         # Self-loop is a no-op on Graph.add_edge.
         geograph.add_edge(0, 0, 1.0)
@@ -869,23 +869,23 @@ def test_geograph_edit_removes_raw_metric_and_dependent_sum_and_fn_only(
     )
 
 
-def test_geograph_edit_removes_elevation_metrics_and_dependent_fuel_fn(
+def test_geograph_edit_removes_elevations_and_dependent_fuel_fn(
     tmp_path,
 ):
     write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
     geograph = _build_geograph()
-    geograph.create_elevation_metrics(cache_dir=tmp_path)
+    geograph.add_elevations(cache_dir=tmp_path)
     geograph.create_metric(
         "litres",
         edge_weight_fn=lambda e: (
-            0.25 * e["length"] + 0.009 * e["metric_weights"]["elevation_gain"]
+            0.25 * e["length"] + 0.009 * e["elevation_gain"]
         ),
         off_graph_weight_per_km=0.25,
     )
 
-    with pytest.warns(
-        UserWarning,
-        match="elevation_gain.*elevation_loss.*litres.*create_elevation_metrics",
+    with (
+        pytest.warns(UserWarning, match="removed its elevations"),
+        pytest.warns(UserWarning, match="litres.*create_metric"),
     ):
         geograph.add_edge(0, 3, 15.0, symmetric=True, edge_class="primary")
 
@@ -1001,27 +1001,6 @@ def test_remove_metric_clears_metric_hierarchies():
     geograph.create_metric("cost", weight_per_km=3.0)
     geograph.prepare(["hierarchy"])
     assert counter.calls == []
-
-
-def test_geograph_merge_keeps_created_metrics_and_implicit_length_hierarchy():
-    geograph = _build_geograph()
-    geograph.create_metric("cost", weight_per_km=2.0)
-    geograph.get_shortest_path(
-        _GEO_ORIGIN, _GEO_DESTINATION, algorithm_fn="contraction_hierarchy"
-    )
-    other = GeoGraph(graph=[{1: 5.0}, {0: 5.0}], nodes=[[0.0, 0.5], [0.0, 0.6]])
-
-    geograph.merge_with_other_geograph(other, connection_nodes=[[0.0, 0.45]])
-    geograph.prepare(["hierarchy"])
-
-    # Implicit CH uses the default heuristic, so no public property proves it was built.
-    assert geograph.graph_object._ch_graph is not None
-    route = geograph.get_shortest_path(
-        _GEO_ORIGIN, {"latitude": 0.0, "longitude": 0.6}, metric="cost"
-    )
-    assert route["metric_totals"]["cost"] == pytest.approx(
-        route["length"] * 2.0
-    )
 
 
 @pytest.mark.parametrize("hierarchy", _HIERARCHIES)
@@ -1198,7 +1177,7 @@ def test_geograph_prepare_builds_only_requested_targets(caplog):
         metric="cost", heuristic_fn=ch_counter.score, lazy=True
     )
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph"):
         geograph.prepare(["metrics"])
         assert len(metric_calls) > 0
         assert geograph.graph_object.reduced_graph is None
@@ -1257,7 +1236,7 @@ def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
     write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
     source = _build_geograph()
     source.create_metric("file_metric", weight_per_km=3.0)
-    source.create_elevation_metrics(cache_dir=tmp_path)
+    source.add_elevations(cache_dir=tmp_path)
     file_path = tmp_path / "full.scgraph"
     source.save_as_scgraph(file_path)
     shutil.rmtree(tmp_path / "elevation")
@@ -1282,7 +1261,7 @@ def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
     assert loaded.metrics == ["length", "file_metric", "created_metric"]
     assert loaded.get_node_elevations() == [100] * len(loaded.nodes)
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph"):
         loaded.prepare()
 
     assert len(metric_calls) > calls_before[0]
@@ -1347,7 +1326,7 @@ def test_geograph_reset_cache_empty_targets_keeps_all_caches(caplog):
     assert geograph.graph_object.get_cache()[0] != 0
     assert geograph.get_graph_object("cost").get_cache()[0] != 0
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph"):
         geograph.prepare()
 
     assert (
@@ -1372,7 +1351,7 @@ def test_geograph_reset_cache_snap_index_keeps_other_caches(caplog):
     assert geograph.graph_object.get_cache()[0] != 0
     assert geograph.get_graph_object("cost").get_cache()[0] != 0
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph"):
         geograph.prepare()
 
     assert (
@@ -1401,7 +1380,7 @@ def test_geograph_reset_cache_shortest_path_trees_clears_all_metrics_trees_only(
     )
     assert geograph.graph_object.reduced_graph is not None
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph"):
         geograph.prepare()
 
     assert (
@@ -1428,7 +1407,7 @@ def test_geograph_reset_cache_hierarchy_clears_all_metrics_hierarchies_only(
     assert geograph.graph_object.get_cache()[0] != 0
     assert geograph.get_graph_object("cost").get_cache()[0] != 0
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph"):
         geograph.prepare()
 
     assert len(metric_calls) == counts_before[0]
@@ -1452,7 +1431,7 @@ def test_geograph_reset_cache_reduction_cascades_but_keeps_metrics_and_snap_inde
     assert geograph.graph_object.reduced_graph is None
     assert all(entry == 0 for entry in geograph.graph_object.get_cache())
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph"):
         geograph.prepare()
 
     assert len(metric_calls) == counts_before[0]
@@ -1471,7 +1450,7 @@ def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data
         nodes=[list(point) for point in _PRISM_NODES],
     )
     source.create_metric("file_metric", weight_per_km=3.0)
-    source.create_elevation_metrics(cache_dir=tmp_path)
+    source.add_elevations(cache_dir=tmp_path)
     file_path = tmp_path / "selective_metrics.scgraph"
     source.save_as_scgraph(file_path)
     shutil.rmtree(tmp_path / "elevation")
@@ -1505,7 +1484,7 @@ def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data
     assert all(entry == 0 for entry in loaded.graph_object.get_cache())
     assert loaded.get_node_elevations() == [100] * len(loaded.nodes)
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph"):
         loaded.prepare()
 
     assert len(metric_calls) > calls_before[0]
@@ -1542,6 +1521,8 @@ def test_geograph_reset_cache_refuses_invalid_targets_without_clearing(
 
 def test_geograph_implicit_hierarchy_query_on_metric_is_rebuilt_by_prepare():
     geograph = _build_geograph()
+    # The implicit hierarchy of a reduced geograph is built on its reduced graph
+    geograph.remove_reduction()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
         _GEO_ORIGIN,
@@ -1562,6 +1543,8 @@ def test_geograph_callable_hierarchy_query_on_metric_is_rebuilt_by_prepare():
         return self.contraction_hierarchy(origin_id, destination_id)
 
     geograph = _build_geograph()
+    # The implicit hierarchy of a reduced geograph is built on its reduced graph
+    geograph.remove_reduction()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
         _GEO_ORIGIN,
@@ -1586,10 +1569,9 @@ def test_geograph_query_does_not_overwrite_graph_object_ch_settings():
         _GEO_ORIGIN, _GEO_DESTINATION, algorithm_fn="contraction_hierarchy"
     )
     geograph.graph_object.remove_contraction_hierarchy()
-    other = GeoGraph(graph=[{1: 5.0}, {0: 5.0}], nodes=[[0.0, 0.5], [0.0, 0.6]])
-    geograph.merge_with_other_geograph(other, connection_nodes=[[0.0, 0.45]])
+    geograph.add_coord_node({"latitude": 0.0, "longitude": 0.45})
     geograph.prepare(["hierarchy"])
-    # No public property reports that CH stayed unbuilt after removal and merge.
+    # No public property reports that CH stayed unbuilt after removal and an edit.
     assert geograph.graph_object._ch_graph is None
 
 

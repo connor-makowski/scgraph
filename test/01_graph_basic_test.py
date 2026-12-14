@@ -2,7 +2,7 @@ import math
 
 import pytest
 from scgraph import Graph, PathNotFoundError
-from scgraph.graph import Graph as PythonGraph
+from scgraph.search.graph import Graph as PythonGraph
 from helpers import CppGraph, assert_result, needs_the_cpp_extension
 
 _GRAPH_DATA = [

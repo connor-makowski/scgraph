@@ -2,7 +2,7 @@ import json
 import tempfile
 from pathlib import Path
 from scgraph import GeoGraph
-from scgraph.geograph import LazyGeoGraph
+from scgraph.geographs.geograph import LazyGeoGraph
 from helpers import assert_result
 
 
@@ -175,7 +175,7 @@ def test_lazy_load_multi_path_geojson():
         assert len(geojson["features"]) == 1
 
 
-def test_lazy_load_merge():
+def test_lazy_load_join():
     with tempfile.TemporaryDirectory() as tmp:
         geo1 = GeoGraph(
             nodes=[[10.0, 20.0], [10.0, 21.0]],
@@ -184,10 +184,7 @@ def test_lazy_load_merge():
         geo2 = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
         assert geo2._initialized is False
 
-        geo1.merge_with_other_geograph(
-            other_geograph=geo2,
-            connection_nodes=[[30, 160]],
-        )
+        GeoGraph.join([geo1, geo2], connection_points=[[30, 160]])
         assert geo2._initialized is True
 
 
@@ -224,7 +221,9 @@ class MockOSMNxGraph:
 
 def test_lazy_load_from_osmnx():
     mock_g = MockOSMNxGraph()
-    geo = GeoGraph.load_from_osmnx_graph(mock_g, lazy=True)
+    geo = GeoGraph.load_from_osmnx_graph(
+        mock_g, min_node_count_of_component=0, lazy=True
+    )
     assert isinstance(geo, GeoGraph)
     assert geo._initialized is False
     assert len(geo.nodes) == 2

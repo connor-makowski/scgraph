@@ -53,11 +53,7 @@ wheel.cmake = false
 [tool.scikit-build.sdist]
 exclude = ["*"]
 include = [
-    "scgraph/*.py",
-    "scgraph/helpers/*.py",
-    "scgraph/pipelines/*.py",
-    "scgraph/pipelines/steps/*.py",
-    "scgraph/pipelines/steps/**/*.py",
+    "scgraph/**/*.py",
     "scgraph/pipelines/data/*.csv",
     "scgraph/pipelines/steps/step4_validation_cases/cases/*.csv",
     "scgraph/cpp/*",

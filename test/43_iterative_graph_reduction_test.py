@@ -5,8 +5,8 @@ from copy import deepcopy
 
 import pytest
 from scgraph import GeoGraph
-from scgraph.graph import Graph as PyGraph
-from scgraph.helpers.reduction_rules import REDUCTION_RULES
+from scgraph.search.graph import Graph as PyGraph
+from scgraph.search.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
 
@@ -422,7 +422,7 @@ def _square_grid(side):
     ]
 
 
-# The example of the section HIGHER LEVELS of `scgraph/graph_reducer.py` uses
+# The example of the section HIGHER LEVELS of `scgraph/search/graph_reducer.py` uses
 # this grid. The grid has 4 rows of 4 nodes. An edge of weight 1 joins two
 # neighbors in both directions. The second level of the grid keeps 5 nodes. Some
 # edges between these 5 nodes are beaten. For each of these edges, a route of

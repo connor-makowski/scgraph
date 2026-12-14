@@ -136,8 +136,8 @@ def write_release_draft(
                         "sources",
                     )
                 },
-                # Only a derived file has a derivation: its parent, modes and bbox
-                "derivation": info.get("derivation"),
+                # Only a derived file has a selection: its parent, modes and bbox
+                "selection": info.get("selection"),
                 "description": describe_network(file),
             }
         )

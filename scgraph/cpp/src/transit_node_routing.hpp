@@ -92,7 +92,7 @@
 //   prove that no local route exists. Above the cap, the local CH search replaces step 4.
 //
 // THE PURE-PYTHON VERSION
-//   scgraph/transit_node_routing.py stores each cone as a set of node ids, without
+//   scgraph/search/transit_node_routing.py stores each cone as a set of node ids, without
 //   distances, without a cap and without masks. When a forward cone and a backward cone
 //   share a node, it runs the local search, also with length_only. Both builds give the
 //   same lengths. With length_only and start or exit distances, the C++ cones add the same

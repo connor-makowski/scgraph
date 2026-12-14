@@ -1,4 +1,5 @@
-"""Tests of the metrics `elevation_gain` and `elevation_loss` of a GeoGraph.
+"""Tests of the elevations of a GeoGraph: `add_elevations`, `has_elevations`, the
+elevation changes in the dictionary of an edge, and `get_node_elevations`.
 
 Each test writes small elevation tiles into the cache folder `tmp_path`, so no
 test downloads a tile. A test tile has 11 x 11 grid points, 0.1 degree apart, in
@@ -15,11 +16,14 @@ import requests
 from helpers import write_elevation_tile
 
 from scgraph import GeoGraph
-from scgraph.helpers import elevation_tiles
+from scgraph.sources import elevation_tiles
+from scgraph.utils import haversine
 
 VOID = -32768
 # A valley at 0 m in the columns 4 to 6, and ground at 100 m elsewhere
 VALLEY = [[0 if 4 <= column <= 6 else 100 for column in range(11)]] * 11
+# A ridge of 100 m in the columns 4 to 6, and flat ground at 0 m elsewhere
+RIDGE = [[100 if 4 <= column <= 6 else 0 for column in range(11)]] * 11
 
 
 def _two_way_road(start, end, shape=None, edge_class=None, edge_mode="road"):
@@ -30,50 +34,154 @@ def _two_way_road(start, end, shape=None, edge_class=None, edge_mode="road"):
     return GeoGraph(
         graph=[{1: 100}, {0: 100}],
         nodes=[start, end],
-        intermediate_nodes=(
-            None if shape is None else [{1: shape}, {0: shape[::-1]}]
-        ),
+        shapes=(None if shape is None else [{1: shape}, {0: shape[::-1]}]),
         class_table=edge_class
         and [{"name": edge_class, "edge_mode": edge_mode}],
         edge_classes=edge_class and [{1: edge_class}, {0: edge_class}],
     )
 
 
-def _metric_weights(geograph):
+def _elevation_changes(geograph):
     # {(origin_id, destination_id): (elevation gain, elevation loss)}
     return {
         (edge["origin_id"], edge["destination_id"]): (
-            edge["metric_weights"]["elevation_gain"],
-            edge["metric_weights"]["elevation_loss"],
+            edge["elevation_gain"],
+            edge["elevation_loss"],
         )
         for edge in geograph.get_edges()
     }
 
 
-def test_elevation_gain_and_loss_are_the_climb_and_fall_of_the_line(tmp_path):
-    # The ground rises 10 m for each grid point to the east
-    rising_to_the_east = [[10 * column for column in range(11)]] * 11
-    write_elevation_tile(tmp_path, "N00E000", rising_to_the_east)
-    road = _two_way_road([0.5, 0.2], [0.5, 0.5])
-    road.create_elevation_metrics(cache_dir=tmp_path)
-    # From column 2 (20 m) to column 5 (50 m): a climb of 30 m. The reverse
-    # edge falls the same 30 m.
-    assert _metric_weights(road) == {
-        (0, 1): (pytest.approx(30), pytest.approx(0)),
-        (1, 0): (pytest.approx(0), pytest.approx(30)),
+def test_add_elevations_gives_the_gain_the_loss_and_the_steepest_grade(
+    tmp_path,
+):
+    # The ground rises 100 m for each grid point to the east up to column 5, at
+    # 500 m, then 1,000 m for each grid point
+    gentle_then_steep = [
+        [
+            100 * column if column <= 5 else 1000 * column - 4500
+            for column in range(11)
+        ]
+    ] * 11
+    write_elevation_tile(tmp_path, "N00E000", gentle_then_steep)
+    road = _two_way_road([0.5, 0.2], [0.5, 0.8])
+
+    road.add_elevations(cache_dir=tmp_path)
+
+    # From column 2 (200 m) to column 8 (3,500 m). The steepest grade is 1,000 m
+    # over a grid step, 0.1 degree of longitude, and the file keeps 0.1 %.
+    steep_grade = 100 * 1000 / haversine([0.5, 0.5], [0.5, 0.6], "m")
+    changes = {
+        (edge["origin_id"], edge["destination_id"]): (
+            edge["elevation_gain"],
+            edge["elevation_loss"],
+            edge["steepest_grade_percent"],
+        )
+        for edge in road.get_edges()
+    }
+    assert changes == {
+        (0, 1): (
+            pytest.approx(3300),
+            pytest.approx(0),
+            pytest.approx(steep_grade, abs=0.05),
+        ),
+        # The reverse edge only descends: it climbs no grade
+        (1, 0): (pytest.approx(0), pytest.approx(3300), 0),
     }
 
 
+def test_a_metric_of_the_caller_reads_the_elevations_of_an_edge(tmp_path):
+    write_elevation_tile(tmp_path, "N00E000", RIDGE)
+    # From node 0 to node 1, both west of the ridge: a short road whose shape
+    # crosses the ridge twice, and a longer road on the flat ground by node 2
+    roads = GeoGraph(
+        graph=[{1: 30, 2: 20}, {0: 30, 2: 20}, {0: 20, 1: 20}],
+        nodes=[[0.5, 0.1], [0.5, 0.3], [0.8, 0.2]],
+        shapes=[{1: [[0.5, 0.8]]}, {0: [[0.5, 0.8]]}, {}],
+    )
+    roads.add_elevations(cache_dir=tmp_path)
+
+    roads.create_metric(
+        "climb",
+        edge_weight_fn=lambda edge: edge["elevation_gain"],
+        off_graph_weight_per_km=0,
+        units="m",
+    )
+
+    # The shortest route climbs 200 m over the ridge, and the route that climbs
+    # the least goes by node 2
+    route = roads.get_shortest_path(
+        {"latitude": 0.5, "longitude": 0.1},
+        {"latitude": 0.5, "longitude": 0.3},
+        metric="climb",
+        output_path=True,
+    )
+    assert route["path"] == [0, 2, 1]
+
+
+def test_a_metric_created_before_add_elevations_reads_them_after(tmp_path):
+    write_elevation_tile(tmp_path, "N00E000", RIDGE)
+    # The roads of the test above. The short road from node 0 to node 1 crosses
+    # the ridge, and the longer road by node 2 stays on the flat ground.
+    roads = GeoGraph(
+        graph=[{1: 30, 2: 20}, {0: 30, 2: 20}, {0: 20, 1: 20}],
+        nodes=[[0.5, 0.1], [0.5, 0.3], [0.8, 0.2]],
+        shapes=[{1: [[0.5, 0.8]]}, {0: [[0.5, 0.8]]}, {}],
+    )
+    # Without elevations, the function gives 0 to every edge. The first query
+    # builds the graph of the metric with these weights.
+    roads.create_metric(
+        "climb",
+        edge_weight_fn=lambda edge: edge.get("elevation_gain", 0),
+        off_graph_weight_per_km=0,
+        units="m",
+    )
+    origin = {"latitude": 0.5, "longitude": 0.1}
+    destination = {"latitude": 0.5, "longitude": 0.3}
+    roads.get_shortest_path(origin, destination, metric="climb")
+
+    roads.add_elevations(cache_dir=tmp_path)
+
+    route = roads.get_shortest_path(
+        origin, destination, metric="climb", output_path=True
+    )
+    assert route["path"] == [0, 2, 1]
+
+
+def test_has_elevations_is_true_after_add_elevations(tmp_path):
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    road = _two_way_road([0.5, 0.2], [0.5, 0.5])
+    had_elevations = road.has_elevations
+
+    road.add_elevations(cache_dir=tmp_path)
+
+    assert (had_elevations, road.has_elevations) == (False, True)
+
+
+def test_a_second_add_elevations_warns_and_changes_nothing(
+    tmp_path, monkeypatch
+):
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    road = _two_way_road([0.5, 0.2], [0.5, 0.5])
+    road.add_elevations(cache_dir=tmp_path)
+    first_changes = _elevation_changes(road)
+    # Offline and without the tile, a read of a tile would raise
+    shutil.rmtree(tmp_path / "elevation")
+
+    with pytest.warns(UserWarning, match="already has elevations"):
+        road.add_elevations(cache_dir=tmp_path, offline=True)
+
+    assert _elevation_changes(road) == first_changes
+
+
 def test_elevation_gain_counts_a_hill_between_two_nodes(tmp_path):
-    # A ridge of 100 m in the columns 4 to 6, flat ground at 0 m elsewhere
-    ridge = [[100 if 4 <= column <= 6 else 0 for column in range(11)]] * 11
-    write_elevation_tile(tmp_path, "N00E000", ridge)
+    write_elevation_tile(tmp_path, "N00E000", RIDGE)
     # Both nodes are west of the ridge, at 0 m. The shape point is east of it,
     # so the line crosses the ridge twice.
     road = _two_way_road([0.5, 0.1], [0.5, 0.3], shape=[[0.5, 0.8]])
-    road.create_elevation_metrics(cache_dir=tmp_path)
+    road.add_elevations(cache_dir=tmp_path)
     # Each crossing climbs 100 m and falls 100 m
-    assert _metric_weights(road)[0, 1] == (
+    assert _elevation_changes(road)[0, 1] == (
         pytest.approx(200),
         pytest.approx(200),
     )
@@ -100,9 +208,12 @@ def test_an_edge_across_a_tile_border_gets_the_climb_of_both_tiles(
         tmp_path, east_tile, [[100 + 20 * column for column in range(11)]] * 11
     )
     road = _two_way_road(start, end)
-    road.create_elevation_metrics(cache_dir=tmp_path)
+    road.add_elevations(cache_dir=tmp_path)
     # From 80 m at the start to 100 m at the border, then to 140 m at the end
-    assert _metric_weights(road)[0, 1] == (pytest.approx(60), pytest.approx(0))
+    assert _elevation_changes(road)[0, 1] == (
+        pytest.approx(60),
+        pytest.approx(0),
+    )
 
 
 def test_a_road_to_the_meridian_180_climbs_what_its_reverse_descends(tmp_path):
@@ -112,21 +223,24 @@ def test_a_road_to_the_meridian_180_climbs_what_its_reverse_descends(tmp_path):
         tmp_path, "N00E179", [[10 * column for column in range(11)]] * 11
     )
     road = _two_way_road([0.5, 179.8], [0.5, 180.0])
-    road.create_elevation_metrics(cache_dir=tmp_path)
-    assert _metric_weights(road) == {
+    road.add_elevations(cache_dir=tmp_path)
+    assert _elevation_changes(road) == {
         (0, 1): (pytest.approx(20), pytest.approx(0)),
         (1, 0): (pytest.approx(0), pytest.approx(20)),
     }
 
 
-def test_create_elevation_metrics_offline_without_the_tile_raises(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+def test_add_elevations_offline_without_the_tile_raises(tmp_path):
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
     with pytest.raises(FileNotFoundError, match="N00E000"):
-        road.create_elevation_metrics(cache_dir=tmp_path)
-    assert road.metrics == ["length"]
+        road.add_elevations(cache_dir=tmp_path, offline=True)
+    assert not road.has_elevations
+
+
+def test_get_node_elevations_offline_without_the_tile_raises(tmp_path):
+    road = _two_way_road([0.5, 0.2], [0.5, 0.5])
+    with pytest.raises(FileNotFoundError, match="N00E000"):
+        road.get_node_elevations(cache_dir=tmp_path, offline=True)
 
 
 # The tiles mark a void with -32768, and the tiles of the United States also with
@@ -138,8 +252,8 @@ def test_a_void_grid_point_adds_no_climb(tmp_path, void):
     flat_with_a_void[5][3] = void
     write_elevation_tile(tmp_path, "N00E000", flat_with_a_void)
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
-    road.create_elevation_metrics(cache_dir=tmp_path)
-    assert _metric_weights(road)[0, 1] == (0, 0)
+    road.add_elevations(cache_dir=tmp_path)
+    assert _elevation_changes(road)[0, 1] == (0, 0)
 
 
 def test_a_road_beside_the_water_does_not_dive_to_the_sea_floor(tmp_path):
@@ -147,9 +261,12 @@ def test_a_road_beside_the_water_does_not_dive_to_the_sea_floor(tmp_path):
     fjord = [[-600 if column == 4 else 10 for column in range(11)]] * 11
     write_elevation_tile(tmp_path, "N00E000", fjord)
     road = _two_way_road([0.5, 0.2], [0.5, 0.6])
-    road.create_elevation_metrics(cache_dir=tmp_path)
+    road.add_elevations(cache_dir=tmp_path)
     # The water reads sea level: the road dips from 10 m to 0 m and climbs back
-    assert _metric_weights(road)[0, 1] == (pytest.approx(10), pytest.approx(10))
+    assert _elevation_changes(road)[0, 1] == (
+        pytest.approx(10),
+        pytest.approx(10),
+    )
 
 
 def test_a_sea_node_is_at_0_m_and_a_node_on_a_void_has_no_elevation(tmp_path):
@@ -195,8 +312,8 @@ def test_a_ferry_or_a_sea_lane_climbs_nothing(tmp_path, edge_class, edge_mode):
     route = _two_way_road(
         [0.5, 0.2], [0.5, 0.5], edge_class=edge_class, edge_mode=edge_mode
     )
-    route.create_elevation_metrics(cache_dir=tmp_path)
-    assert _metric_weights(route) == {(0, 1): (0, 0), (1, 0): (0, 0)}
+    route.add_elevations(cache_dir=tmp_path)
+    assert _elevation_changes(route) == {(0, 1): (0, 0), (1, 0): (0, 0)}
 
 
 # A bridge from node 1 to node 2 with a point over the valley, node 5: one
@@ -213,12 +330,7 @@ TWO_WAYS = (
 )
 
 
-@pytest.mark.parametrize(
-    "bridge_ways", [ONE_WAY, TWO_WAYS], ids=["one way", "two ways"]
-)
-def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path, bridge_ways):
-    pytest.importorskip("osmium")
-    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+def _load_bridge_over_the_valley(tmp_path, bridge_ways):
     # A primary road on a bridge, from 0.2 E to 0.8 E, with a point over the
     # valley at 0.5 E. In one way, the load does not cut the bridge there,
     # although the bridge is longer than 2 km. In two ways, the node where they
@@ -247,11 +359,35 @@ def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path, bridge_ways):
         '<tag k="restriction" v="no_left_turn"/></relation>'
         "</osm>"
     )
-    bridge = GeoGraph.load_from_osm(osm_file, classes=["primary"])
-    bridge.create_elevation_metrics(cache_dir=tmp_path)
+    return GeoGraph.load_from_osm(osm_file, classes=["primary"])
+
+
+@pytest.mark.parametrize(
+    "bridge_ways", [ONE_WAY, TWO_WAYS], ids=["one way", "two ways"]
+)
+def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path, bridge_ways):
+    pytest.importorskip("osmium")
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    bridge = _load_bridge_over_the_valley(tmp_path, bridge_ways)
+
+    bridge.add_elevations(cache_dir=tmp_path)
+
     # Every node is at 100 m. The ground under the bridge falls 100 m and
     # climbs 100 m, but no edge of the bridge follows it.
-    assert set(_metric_weights(bridge).values()) == {(0, 0)}
+    assert set(_elevation_changes(bridge).values()) == {(0, 0)}
+
+
+def test_a_part_of_a_geograph_keeps_its_bridges(tmp_path):
+    pytest.importorskip("osmium")
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    part = _load_bridge_over_the_valley(tmp_path, ONE_WAY).select(
+        min_node_count_of_component=0
+    )
+
+    part.add_elevations(cache_dir=tmp_path)
+
+    # As on the whole geograph: no edge of the bridge follows the valley
+    assert set(_elevation_changes(part).values()) == {(0, 0)}
 
 
 def test_a_node_inside_a_tunnel_lies_on_the_line_between_its_ends(tmp_path):
@@ -312,11 +448,18 @@ def test_a_road_and_a_connector_climb_the_difference_of_their_ends(tmp_path):
             {1: "road_connector"},
         ],
     )
-    route.create_elevation_metrics(cache_dir=tmp_path)
-    weights = _metric_weights(route)
+    route.add_elevations(cache_dir=tmp_path)
+    weights = _elevation_changes(route)
     # Together they climb from 20 m to 50 m, whatever the rounding of the node
     # between them
     assert weights[0, 1][0] + weights[1, 2][0] == pytest.approx(30)
+    # The steepest grade of the connector is its gain over its straight line,
+    # and the file keeps 0.1 %
+    connector = route.get_path_edges([1, 2])[0]
+    connector_m = haversine([0.5, 0.444], [0.5, 0.5], "m")
+    assert connector["steepest_grade_percent"] == pytest.approx(
+        100 * connector["elevation_gain"] / connector_m, abs=0.05
+    )
 
 
 def test_a_connector_climbs_only_from_one_end_to_the_other(tmp_path):
@@ -325,14 +468,14 @@ def test_a_connector_climbs_only_from_one_end_to_the_other(tmp_path):
     connector = _two_way_road(
         [0.5, 0.2], [0.5, 0.8], edge_class="road_connector"
     )
-    connector.create_elevation_metrics(cache_dir=tmp_path)
+    connector.add_elevations(cache_dir=tmp_path)
     # Both ends are at 100 m: the connector does not follow the valley
-    assert _metric_weights(connector) == {(0, 1): (0, 0), (1, 0): (0, 0)}
+    assert _elevation_changes(connector) == {(0, 1): (0, 0), (1, 0): (0, 0)}
 
 
 class _TileAnswer:
     # The answer of the server to the request of a tile, with what
-    # `scgraph.files.download_file` reads of it
+    # `scgraph.infrastructure.files.download_file` reads of it
     def __init__(self, data):
         self.data, self.headers = data, {"Content-Length": str(len(data))}
         self.raw = io.BytesIO(data)
@@ -367,10 +510,13 @@ def test_the_first_call_downloads_the_missing_tiles(tmp_path, monkeypatch):
     cache_dir = tmp_path / "cache"
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
 
-    road.create_elevation_metrics(cache_dir=cache_dir)
+    road.add_elevations(cache_dir=cache_dir)
 
     # From column 2 (20 m) to column 5 (50 m), and the tile stays in the cache
-    assert _metric_weights(road)[0, 1] == (pytest.approx(30), pytest.approx(0))
+    assert _elevation_changes(road)[0, 1] == (
+        pytest.approx(30),
+        pytest.approx(0),
+    )
     assert (cache_dir / "elevation" / "skadi" / "N00E000.hgt.gz").is_file()
 
 
@@ -381,9 +527,12 @@ def test_a_call_that_deletes_its_tiles_deletes_the_tiles_it_downloaded(
     cache_dir = tmp_path / "cache"
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
 
-    road.create_elevation_metrics(cache_dir=cache_dir, keep_tiles=False)
+    road.add_elevations(cache_dir=cache_dir, keep_tiles=False)
 
-    assert _metric_weights(road)[0, 1] == (pytest.approx(30), pytest.approx(0))
+    assert _elevation_changes(road)[0, 1] == (
+        pytest.approx(30),
+        pytest.approx(0),
+    )
     assert not (cache_dir / "elevation" / "skadi" / "N00E000.hgt.gz").exists()
 
 
@@ -413,13 +562,11 @@ def test_a_call_that_deletes_its_tiles_holds_few_tiles_on_the_disk(
         ],
     )
 
-    roads.create_elevation_metrics(
-        cache_dir=tmp_path / "cache", keep_tiles=False
-    )
+    roads.add_elevations(cache_dir=tmp_path / "cache", keep_tiles=False)
 
     # Each road climbs 30 m. The disk never held more than the tiles that wait
     # for their read and the tile being read, and it holds none at the end.
-    weights = _metric_weights(roads).values()
+    weights = _elevation_changes(roads).values()
     assert {(round(gain), round(loss)) for gain, loss in weights} == {
         (30, 0),
         (0, 30),
@@ -432,26 +579,24 @@ def test_a_call_that_deletes_its_tiles_keeps_the_tiles_of_the_cache(tmp_path):
     write_elevation_tile(tmp_path, "N00E000", VALLEY)
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
 
-    road.create_elevation_metrics(cache_dir=tmp_path, keep_tiles=False)
+    road.add_elevations(cache_dir=tmp_path, keep_tiles=False)
 
     # The cache held the tile before the call, so the call does not delete it
     assert (tmp_path / "elevation" / "skadi" / "N00E000.hgt.gz").is_file()
 
 
-def _weights_by_points(geograph):
-    # The weights of `_metric_weights`, keyed by the points of the two nodes
+def _changes_by_points(geograph):
+    # {(point of the origin, point of the destination): the elevation gain,
+    # loss and steepest grade of the edge}
     point = [tuple(node) for node in geograph.nodes]
     return {
-        (point[origin_id], point[destination_id]): weights
-        for (origin_id, destination_id), weights in _metric_weights(
-            geograph
-        ).items()
+        (point[edge["origin_id"]], point[edge["destination_id"]]): (
+            edge["elevation_gain"],
+            edge["elevation_loss"],
+            edge["steepest_grade_percent"],
+        )
+        for edge in geograph.get_edges()
     }
-
-
-def _node_elevations_by_points(geograph):
-    # {point of a node: its elevation}
-    return dict(zip(map(tuple, geograph.nodes), geograph.get_node_elevations()))
 
 
 def test_a_saved_geograph_gives_the_same_elevations_from_its_file(
@@ -461,89 +606,66 @@ def test_a_saved_geograph_gives_the_same_elevations_from_its_file(
     # The node at 0.9 E is first in the file, which sorts the nodes on a
     # Hilbert curve. Its elevation must follow it.
     road = _two_way_road([0.5, 0.5], [0.5, 0.9], shape=[[0.5, 0.2]])
-    road.create_elevation_metrics(cache_dir=tmp_path)
+    road.add_elevations(cache_dir=tmp_path)
     road.save_as_scgraph(tmp_path / "road.scgraph")
     # Offline and without the tile, a read of a tile would raise
     shutil.rmtree(tmp_path / "elevation")
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
 
     loaded = GeoGraph.load_from_scgraph(str(tmp_path / "road.scgraph"))
-    metrics_of_the_file = loaded.metrics
-    loaded.create_elevation_metrics()
 
-    # The file holds the values in decimetres, 0.1 m apart, as the geograph
-    # does. It does not hold the two metrics: only the call creates them.
-    assert metrics_of_the_file == ["length"]
-    assert _weights_by_points(loaded) == _weights_by_points(road)
+    # The file holds the values in decimetres and in permille, as the geograph
+    # does. It holds no metric.
+    assert loaded.metrics == ["length"]
+    assert _changes_by_points(loaded) == _changes_by_points(road)
     # The node at 0.5 E is in the valley, at 0 m, and the other at 100 m
-    assert _node_elevations_by_points(loaded) == {
-        (0.5, 0.5): 0,
-        (0.5, 0.9): 100,
-    }
+    elevations = dict(
+        zip(map(tuple, loaded.nodes), loaded.get_node_elevations())
+    )
+    assert elevations == {(0.5, 0.5): 0, (0.5, 0.9): 100}
 
 
-def _save_valley_road_offline(tmp_path, monkeypatch):
+def test_a_saved_geograph_with_elevations_credits_the_tiles(tmp_path):
     write_elevation_tile(tmp_path, "N00E000", VALLEY)
-    road = _two_way_road([0.5, 0.5], [0.5, 0.9], shape=[[0.5, 0.2]])
-    road.create_elevation_metrics(cache_dir=tmp_path)
-    file_path = tmp_path / "road.scgraph"
-    road.save_as_scgraph(file_path)
-    shutil.rmtree(tmp_path / "elevation")
-    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
-    return road, file_path
+    road = _two_way_road([0.5, 0.2], [0.5, 0.5])
+    road.add_elevations(cache_dir=tmp_path)
+    road.save_as_scgraph(tmp_path / "road.scgraph")
+
+    info = GeoGraph.get_scgraph_info(tmp_path / "road.scgraph")
+
+    assert info["has_elevations"]
+    assert "elevation" in [source["name"] for source in info["sources"]]
 
 
-def test_load_from_scgraph_creates_elevation_metrics_when_requested(
-    tmp_path, monkeypatch
-):
-    road, file_path = _save_valley_road_offline(tmp_path, monkeypatch)
-
-    loaded = GeoGraph.load_from_scgraph(
-        str(file_path), load_elevation_metrics=True
-    )
-
-    assert loaded.metrics == ["length", "elevation_gain", "elevation_loss"]
-    assert _weights_by_points(loaded) == _weights_by_points(road)
-
-
-def test_load_from_scgraph_lazy_forwards_load_elevation_metrics(
-    tmp_path, monkeypatch
-):
-    _, file_path = _save_valley_road_offline(tmp_path, monkeypatch)
-
-    loaded = GeoGraph.load_from_scgraph(
-        str(file_path), lazy=True, load_elevation_metrics=True
-    )
-
-    assert loaded.metrics == ["length", "elevation_gain", "elevation_loss"]
-
-
-def test_load_from_scgraph_refuses_load_elevation_metrics_without_elevations(
+def test_an_edit_removes_the_elevations_their_credit_and_the_metrics_that_read_them(
     tmp_path,
 ):
-    road = _two_way_road([0.5, 0.5], [0.5, 0.9])
-    file_path = tmp_path / "road_no_elevation.scgraph"
-    road.save_as_scgraph(file_path)
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    road = _two_way_road([0.5, 0.2], [0.5, 0.5])
+    road.add_elevations(cache_dir=tmp_path)
+    road.create_metric(
+        "climb",
+        edge_weight_fn=lambda edge: edge["elevation_gain"],
+        off_graph_weight_per_km=0,
+    )
+    # A function that reads no elevation computes its weights again
+    road.create_metric(
+        "double_length",
+        edge_weight_fn=lambda edge: 2 * edge["length"],
+        off_graph_weight_per_km=2,
+    )
 
-    with pytest.raises(ValueError, match="no elevations"):
-        GeoGraph.load_from_scgraph(str(file_path), load_elevation_metrics=True)
+    with pytest.warns(UserWarning) as warnings_of_the_edit:
+        road.remove_edge(1, 0)
 
-
-def test_load_geograph_refuses_load_elevation_metrics_for_built_in_network(
-    tmp_path,
-):
-    with pytest.raises(ValueError, match="network release"):
-        GeoGraph.load_geograph(
-            "marnet", cache_dir=tmp_path, load_elevation_metrics=True
-        )
-
-
-def test_loaders_refuse_non_bool_load_elevation_metrics(tmp_path):
-    with pytest.raises(TypeError, match="bool"):
-        GeoGraph.load_from_scgraph(
-            str(tmp_path / "x.scgraph"), load_elevation_metrics="yes"
-        )
-    with pytest.raises(TypeError, match="bool"):
-        GeoGraph.load_geograph("marnet", load_elevation_metrics=1)
-    with pytest.raises(TypeError, match="bool"):
-        GeoGraph.build_geograph("eurostat_sea_lanes", load_elevation_metrics=1)
+    messages = " ".join(
+        str(warning.message) for warning in warnings_of_the_edit
+    )
+    assert "removed its elevations" in messages
+    assert "['climb']" in messages
+    assert not road.has_elevations
+    assert road.metrics == ["length", "double_length"]
+    assert "elevation_gain" not in road.get_edges()[0]
+    assert "elevation" not in [
+        source["name"] for source in road.metadata["sources"]
+    ]

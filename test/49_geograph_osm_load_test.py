@@ -9,14 +9,24 @@ from helpers import build_main_roads, great_circle_km
 
 from scgraph import GeoGraph
 from scgraph.pipelines import osm_world_multimodal
-from scgraph.helpers import osm
+from scgraph.sources.osm import reader as osm
 from scgraph.pipelines.steps import step1_osm_sources
-from scgraph.helpers.hilbert import get_hilbert_order
-from scgraph.helpers.osm import (
-    TurnRestriction,
-    read_turn_restrictions,
-    select_main_roads,
+from scgraph.geometry.hilbert import get_hilbert_order
+from scgraph.sources.osm import (
+    CYCLEWAYS,
+    FERRIES,
+    FOOTWAYS,
+    LOCAL_STREETS,
+    MAIN_RAILWAY_LINES,
+    MAIN_ROADS,
+    MOTORWAYS,
+    RAILWAY_LINES,
+    REGIONAL_ROADS,
+    ROADS_AND_PATHS,
+    ROADS_BETWEEN_TOWNS,
 )
+from scgraph.sources.osm.reader import TurnRestriction, read_turn_restrictions
+from scgraph.sources.osm.travel_profiles import read_travel_profile
 from scgraph.utils import has_cpp
 
 osmium = pytest.importorskip("osmium")
@@ -100,6 +110,11 @@ def _edges(geo):
     }
 
 
+def _select_main_roads(tags):
+    """Keep the main roads, both ways and without a class."""
+    return 0 if tags.get("highway") in MAIN_ROADS else None
+
+
 @pytest.fixture(scope="module")
 def osm_file(tmp_path_factory):
     path = tmp_path_factory.mktemp("osm") / "small.osm"
@@ -111,7 +126,7 @@ def osm_file(tmp_path_factory):
 def whole_network(osm_file):
     """The network of every part of the small file, not only of its largest
     connected part."""
-    return GeoGraph.load_from_osm(osm_file, min_component_nodes=0)
+    return GeoGraph.load_from_osm(osm_file, min_node_count_of_component=0)
 
 
 @pytest.fixture(scope="module")
@@ -125,9 +140,10 @@ def test_load_from_osm_joins_ways_only_at_shared_nodes(edges):
     assert {edge for edge in edges if 5 in edge} == {(5, 6), (6, 5)}
 
 
-def test_load_from_osm_keeps_main_roads_by_default(edges):
-    # The residential way 4 (3-7) is left out; only the one-way primary way 5 reaches 7
-    assert {edge for edge in edges if 7 in edge} == {(4, 7)}
+def test_load_from_osm_keeps_every_road_of_the_travel_profile_by_default(edges):
+    # The residential way 4 (3-7) goes both ways, and the one-way primary way 5
+    # (4-7) reaches node 7
+    assert {edge for edge in edges if 7 in edge} == {(3, 7), (7, 3), (4, 7)}
 
 
 def test_load_from_osm_does_not_join_across_a_missing_node(edges):
@@ -168,7 +184,7 @@ def test_a_way_is_not_cut_by_length_with_an_infinite_max_km_between_nodes(
     # Way 6 runs 10, 11, 12, 13 and meets no other way: one edge in each
     # direction joins its two ends.
     network = GeoGraph.load_from_osm(
-        osm_file, max_km_between_nodes=math.inf, min_component_nodes=0
+        osm_file, max_km_between_nodes=math.inf, min_node_count_of_component=0
     )
 
     edges = _edges(network)
@@ -192,16 +208,18 @@ def test_default_select_follows_one_way_streets_in_their_legal_direction(edges):
     }
 
 
-def test_select_decides_which_ways_are_kept_and_in_which_directions(osm_file):
-    # For a way, `select` returns 0 for both directions, or None to leave
+def test_way_filter_fn_decides_which_ways_are_kept_and_in_which_directions(
+    osm_file,
+):
+    # For a way, `way_filter_fn` returns 0 for both directions, or None to leave
     # the way out.
     def select_primary_roads_as_two_way(tags):
         return 0 if tags.get("highway") == "primary" else None
 
     network = GeoGraph.load_from_osm(
         osm_file,
-        select=select_primary_roads_as_two_way,
-        min_component_nodes=0,
+        way_filter_fn=select_primary_roads_as_two_way,
+        min_node_count_of_component=0,
     )
 
     edges = _edges(network)
@@ -222,18 +240,20 @@ def test_an_edge_has_the_class_that_the_default_select_gives_to_its_way(
         for edge in whole_network.get_edges()
     }
 
-    # The class of a main road is its `highway` value. Way 6 is a trunk road,
-    # cut at node 12. Way 10 is the motorway. Every other edge is a primary
-    # road, but one road: between nodes 70 and 71, the primary road is the
-    # shortest, and the trunk road is kept too. The trunk road gets one more
-    # node at its middle, with the id -1, so that one edge at most joins
-    # two nodes.
+    # The class of a road is its `highway` value. Way 6 is a trunk road, cut
+    # at node 12. Way 10 is the motorway, and way 4 the residential street.
+    # Every other edge is a primary road, but one road: between nodes 70 and
+    # 71, the primary road is the shortest, and the trunk road is kept too.
+    # The trunk road gets one more node at its middle, with the id -1, so that
+    # one edge at most joins two nodes.
     trunk_road = [(10, 12), (12, 10), (12, 13), (13, 12)]
     second_road_between_70_and_71 = [(70, -1), (-1, 70), (-1, 71), (71, -1)]
     assert classes == {
         **dict.fromkeys(classes, "primary"),
         **dict.fromkeys(trunk_road + second_road_between_70_and_71, "trunk"),
         (50, 51): "motorway",
+        (3, 7): "residential",
+        (7, 3): "residential",
     }
 
 
@@ -263,26 +283,71 @@ def test_class_weight_per_km_may_name_a_class_that_the_loaded_roads_do_not_have(
     )
 
 
-def test_a_select_that_gives_no_class_gives_a_network_without_classes(osm_file):
+def test_a_way_filter_fn_that_gives_no_class_gives_a_network_without_classes(
+    osm_file,
+):
     def select_primary_roads(tags):
         return 0 if tags.get("highway") == "primary" else None
 
-    network = GeoGraph.load_from_osm(osm_file, select=select_primary_roads)
+    network = GeoGraph.load_from_osm(
+        osm_file, way_filter_fn=select_primary_roads
+    )
 
     assert network.classes == []
 
 
-def test_a_select_that_gives_a_class_to_some_ways_only_is_refused(osm_file):
+# `way_filter_fn` serves the ways that the classes of scgraph cannot name, so
+# it may give a class of its own. A class that is not a `highway` value, a
+# ferry or a railway line has no edge mode.
+def test_a_way_filter_fn_may_give_a_class_that_scgraph_does_not_know(
+    osm_file,
+):
+    def select_primary_roads_as_canals(tags):
+        return (0, "canal") if tags.get("highway") == "primary" else None
+
+    network = GeoGraph.load_from_osm(
+        osm_file, way_filter_fn=select_primary_roads_as_canals
+    )
+
+    assert network.class_table == [{"name": "canal", "edge_mode": None}]
+
+
+# The read meets the class `street` first, in way 1, then `avenue`, in way 6.
+def test_the_classes_of_a_way_filter_fn_are_in_alphabetical_order(osm_file):
+    def select_primary_as_street_and_trunk_as_avenue(tags):
+        classes = {"primary": "street", "trunk": "avenue"}
+        highway = tags.get("highway")
+        return (0, classes[highway]) if highway in classes else None
+
+    network = GeoGraph.load_from_osm(
+        osm_file,
+        way_filter_fn=select_primary_as_street_and_trunk_as_avenue,
+        min_node_count_of_component=0,
+    )
+
+    assert network.classes == ["avenue", "street"]
+    assert {
+        edge["edge_class"]
+        for edge in network.get_edges()
+        if network.nodes[edge["origin_id"]] == [0.0, 0.0]
+    } == {"street"}
+
+
+def test_a_way_filter_fn_that_gives_a_class_to_some_ways_only_is_refused(
+    osm_file,
+):
     def select_roads_with_a_class_for_trunk_roads(tags):
         return (0, "trunk") if tags.get("highway") == "trunk" else 0
 
     with pytest.raises(ValueError, match="class"):
         GeoGraph.load_from_osm(
-            osm_file, select=select_roads_with_a_class_for_trunk_roads
+            osm_file, way_filter_fn=select_roads_with_a_class_for_trunk_roads
         )
 
 
-def test_tag_keys_name_the_keys_of_the_ways_that_reach_select(osm_file):
+def test_way_filter_tag_keys_name_the_keys_of_the_ways_that_reach_way_filter_fn(
+    osm_file,
+):
     def select_primary_roads_and_ferries(tags):
         is_kept = (
             tags.get("highway") == "primary" or tags.get("route") == "ferry"
@@ -291,13 +356,13 @@ def test_tag_keys_name_the_keys_of_the_ways_that_reach_select(osm_file):
 
     network = GeoGraph.load_from_osm(
         osm_file,
-        select=select_primary_roads_and_ferries,
-        tag_keys=("highway", "route"),
-        min_component_nodes=0,
+        way_filter_fn=select_primary_roads_and_ferries,
+        way_filter_tag_keys=("highway", "route"),
+        min_node_count_of_component=0,
     )
 
     # Way 1 (1-2-3) has the key highway only. The ferry way 11 (60-61) has
-    # the key route only: the default tag_keys would leave it out.
+    # the key route only: the default way_filter_tag_keys would leave it out.
     edges = _edges(network)
     assert (1, 2) in edges
     assert (60, 61) in edges
@@ -307,7 +372,9 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
     osm_file,
 ):
     network = GeoGraph.load_from_osm(
-        osm_file, classes=["motorway", "residential"], min_component_nodes=0
+        osm_file,
+        classes=["motorway", "residential"],
+        min_node_count_of_component=0,
     )
 
     osm_id = list(network.external_node_ids)
@@ -326,6 +393,33 @@ def test_classes_keep_the_roads_of_these_highway_values_with_the_value_as_their_
         (3, 7): "residential",
         (7, 3): "residential",
     }
+
+
+# A lazy load checks the names of `classes` at the call, and reads no file. A load
+# of `FERRIES` alone is refused, so the last case joins it to roads. Some lists
+# serve another travel profile than the default car: the warning of that case has
+# its own test.
+@pytest.mark.filterwarnings("ignore:The classes .* are closed by default")
+@pytest.mark.parametrize(
+    "named_list",
+    [
+        MOTORWAYS,
+        MAIN_ROADS,
+        REGIONAL_ROADS,
+        LOCAL_STREETS,
+        CYCLEWAYS,
+        FOOTWAYS,
+        MAIN_RAILWAY_LINES,
+        RAILWAY_LINES,
+        ROADS_BETWEEN_TOWNS,
+        ROADS_AND_PATHS,
+        MAIN_ROADS + FERRIES,
+    ],
+)
+def test_each_named_list_of_classes_is_accepted_as_classes(
+    osm_file, named_list
+):
+    GeoGraph.load_from_osm(osm_file, classes=named_list, lazy=True)
 
 
 # An iterator can be read once only.
@@ -356,8 +450,8 @@ def test_classes_of_railway_lines_keep_these_lines_in_both_directions(
     } == {(1, 2): ("rail_main", "rail"), (2, 1): ("rail_main", "rail")}
 
 
-# The default load keeps the main roads and the vehicle ferries. So it gives the
-# same network as a call that names the two classes of the file.
+# The default load keeps every road and the ferries. So it gives the same network
+# as a call that names the two classes of the file.
 @pytest.mark.parametrize("classes", [None, ["primary", "ferry"]])
 def test_a_vehicle_ferry_joins_the_two_roads_at_its_ends(tmp_path, classes):
     # A road on each bank, from node 1 to node 2 and from node 3 to node 4, and
@@ -427,15 +521,305 @@ def test_the_edge_of_a_ferry_is_as_long_as_its_drawing_between_two_road_nodes(
     assert ferry_km == {(2, 5): from_2_to_5, (5, 2): from_2_to_5}
 
 
+def _edges_of_streets(tmp_path, street_tags, **load_arguments):
+    """Load a row of streets on the equator, and return the edges as pairs of OSM
+    ids. Street 1 goes from node 1 to node 2, street 2 from node 2 to node 3, and
+    so on. `street_tags` gives the tags of each street."""
+    street_file = tmp_path / "streets.osm"
+    _write_osm(
+        street_file,
+        {node: (0.0, 0.01 * node) for node in range(1, len(street_tags) + 2)},
+        [
+            (street, [street, street + 1], tags)
+            for street, tags in enumerate(street_tags, start=1)
+        ],
+    )
+    network = GeoGraph.load_from_osm(
+        street_file, min_node_count_of_component=0, **load_arguments
+    )
+    osm_id = list(network.external_node_ids)
+    return {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]])
+        for edge in network.get_edges()
+    }
+
+
+def test_a_person_on_foot_goes_both_ways_on_a_one_way_street(tmp_path):
+    one_way_street = {"highway": "primary", "oneway": "yes"}
+    edges = _edges_of_streets(tmp_path, [one_way_street], travel_profile="foot")
+    assert edges == {(1, 2), (2, 1)}
+
+
+def test_a_person_on_foot_follows_a_one_way_footway_for_persons_on_foot(
+    tmp_path,
+):
+    one_way_footway = {"highway": "footway", "oneway:foot": "yes"}
+    edges = _edges_of_streets(
+        tmp_path, [one_way_footway], travel_profile="foot"
+    )
+    assert edges == {(1, 2)}
+
+
+# Two tags open a one-way street to bikes in both directions: `oneway:bicycle=no`,
+# and the deprecated `cycleway=opposite...` that older data still holds.
+@pytest.mark.parametrize(
+    "two_way_tag_for_bikes",
+    [{"oneway:bicycle": "no"}, {"cycleway": "opposite_lane"}],
+)
+def test_a_bike_goes_both_ways_where_a_one_way_street_is_open_to_bikes(
+    tmp_path, two_way_tag_for_bikes
+):
+    one_way_street_open_to_bikes = {
+        "highway": "primary",
+        "oneway": "yes",
+        **two_way_tag_for_bikes,
+    }
+    edges = _edges_of_streets(
+        tmp_path, [one_way_street_open_to_bikes], travel_profile="bike"
+    )
+    assert edges == {(1, 2), (2, 1)}
+
+
+# Each travel profile has an access tag key of its own. Street 2 is open to every
+# profile, so that the load keeps a way.
+@pytest.mark.parametrize(
+    "travel_profile, closing_tag",
+    [
+        ("car", {"motorcar": "no"}),
+        ("truck", {"hgv": "no"}),
+        ("bike", {"bicycle": "no"}),
+        ("foot", {"foot": "no"}),
+    ],
+)
+def test_a_way_closed_to_the_travel_profile_is_left_out(
+    tmp_path, travel_profile, closing_tag
+):
+    closed_street = {"highway": "primary", **closing_tag}
+    open_street = {"highway": "primary"}
+    edges = _edges_of_streets(
+        tmp_path, [closed_street, open_street], travel_profile=travel_profile
+    )
+    assert edges == {(2, 3), (3, 2)}
+
+
+def test_the_most_specific_access_tag_key_decides(tmp_path):
+    # `foot` is more specific than `access`: the street is open to a person on foot
+    private_street_open_to_persons_on_foot = {
+        "highway": "residential",
+        "access": "private",
+        "foot": "yes",
+    }
+    edges = _edges_of_streets(
+        tmp_path,
+        [private_street_open_to_persons_on_foot],
+        travel_profile="foot",
+    )
+    assert edges == {(1, 2), (2, 1)}
+
+
+# `access` names every traffic. So `access=yes` does not open a footway to a
+# car, which takes no footway by default. `motorcar=yes` names cars, and opens it.
+def test_a_general_access_tag_does_not_open_a_class_closed_by_default(tmp_path):
+    footway_open_to_every_traffic = {"highway": "footway", "access": "yes"}
+    footway_open_to_cars = {"highway": "footway", "motorcar": "yes"}
+    edges = _edges_of_streets(
+        tmp_path, [footway_open_to_every_traffic, footway_open_to_cars]
+    )
+    assert edges == {(2, 3), (3, 2)}
+
+
+# The direction of a reversible way changes with the time of day, so a car
+# leaves it out, as in OSRM.
+@pytest.mark.parametrize("oneway", ["reversible", "alternating"])
+def test_a_way_whose_direction_changes_is_left_out(tmp_path, oneway):
+    changing_street = {"highway": "primary", "oneway": oneway}
+    open_street = {"highway": "primary"}
+    edges = _edges_of_streets(tmp_path, [changing_street, open_street])
+    assert edges == {(2, 3), (3, 2)}
+
+
+# A bike takes neither class without an access tag
+@pytest.mark.parametrize("class_name", ["footway", "trunk"])
+def test_a_bike_takes_a_way_closed_by_default_only_where_a_tag_opens_it(
+    tmp_path, class_name
+):
+    way_open_to_bikes = {"highway": class_name, "bicycle": "yes"}
+    way = {"highway": class_name}
+    edges = _edges_of_streets(
+        tmp_path, [way_open_to_bikes, way], travel_profile="bike"
+    )
+    assert edges == {(1, 2), (2, 1)}
+
+
+def test_a_person_on_foot_without_classes_keeps_a_footway(tmp_path):
+    # A car takes no footway without an access tag
+    edges = _edges_of_streets(
+        tmp_path, [{"highway": "footway"}], travel_profile="foot"
+    )
+    assert edges == {(1, 2), (2, 1)}
+
+
+# 3.8 m and 4,0 m are lower than 4.2 m. 13 feet and 9 inches are 13 * 0.3048 +
+# 9 * 0.0254 = 4.19 m. The file writes the inch mark `"` as `&quot;`.
+@pytest.mark.parametrize(
+    "max_height", ["3.8", "3.8 m", "4,0", "13'9&quot;", "13' 9&quot;"]
+)
+def test_a_way_lower_than_the_vehicle_is_left_out(tmp_path, max_height):
+    low_bridge = {"highway": "primary", "maxheight": max_height}
+    open_street = {"highway": "primary"}
+    edges = _edges_of_streets(
+        tmp_path,
+        [low_bridge, open_street],
+        travel_profile_rules={"vehicle": {"height_in_meters": 4.2}},
+    )
+    assert edges == {(2, 3), (3, 2)}
+
+
+# 13 feet and 9 inches are 4.19 m: higher than 4 m. A way as high as the vehicle
+# stays open. `default` is not a height.
+@pytest.mark.parametrize("max_height", ["13'9&quot;", "4", "default"])
+def test_a_way_as_high_as_the_vehicle_or_higher_is_kept(tmp_path, max_height):
+    bridge = {"highway": "primary", "maxheight": max_height}
+    edges = _edges_of_streets(
+        tmp_path,
+        [bridge],
+        travel_profile_rules={"vehicle": {"height_in_meters": 4.0}},
+    )
+    assert edges == {(1, 2), (2, 1)}
+
+
+# Each limit is lower than 19 t: 20 short tons are 20 * 0.90718474 = 18.1 t, and
+# 41,000 pounds are 41000 * 0.00045359237 = 18.6 t. `maxweight:hgv` holds for a
+# truck.
+@pytest.mark.parametrize(
+    "weight_tag",
+    [
+        {"maxweight": "18"},
+        {"maxweight": "18 t"},
+        {"maxweight": "20 st"},
+        {"maxweight": "41000 lbs"},
+        {"maxweight:hgv": "18"},
+    ],
+)
+def test_a_way_too_weak_for_the_truck_is_left_out(tmp_path, weight_tag):
+    weak_bridge = {"highway": "primary", **weight_tag}
+    open_street = {"highway": "primary"}
+    edges = _edges_of_streets(
+        tmp_path,
+        [weak_bridge, open_street],
+        travel_profile="truck",
+        travel_profile_rules={"vehicle": {"weight_in_tonnes": 19}},
+    )
+    assert edges == {(2, 3), (3, 2)}
+
+
+# Each limit is not lower than 19 t: 45,000 pounds are 45000 * 0.00045359237 =
+# 20.4 t, written with a comma that separates the thousands.
+@pytest.mark.parametrize(
+    "weight_tag", [{"maxweight": "19"}, {"maxweight": "45,000 lbs"}]
+)
+def test_a_way_as_strong_as_the_truck_stays_open(tmp_path, weight_tag):
+    strong_bridge = {"highway": "primary", **weight_tag}
+    edges = _edges_of_streets(
+        tmp_path,
+        [strong_bridge],
+        travel_profile="truck",
+        travel_profile_rules={"vehicle": {"weight_in_tonnes": 19}},
+    )
+    assert edges == {(1, 2), (2, 1)}
+
+
+def test_a_way_narrower_than_the_truck_is_left_out(tmp_path):
+    narrow_street = {"highway": "primary", "maxwidth": "2.3"}
+    open_street = {"highway": "primary"}
+    edges = _edges_of_streets(
+        tmp_path,
+        [narrow_street, open_street],
+        travel_profile="truck",
+        travel_profile_rules={"vehicle": {"width_in_meters": 2.5}},
+    )
+    assert edges == {(2, 3), (3, 2)}
+
+
+def test_a_ferry_closed_to_motor_vehicles_carries_a_person_on_foot(tmp_path):
+    # A road on each bank, from node 1 to node 2 and from node 3 to node 4, and
+    # a ferry for persons on foot between nodes 2 and 3
+    crossing_file = tmp_path / "ferry_for_persons_on_foot.osm"
+    _write_osm(
+        crossing_file,
+        {1: (0.0, 0.0), 2: (0.0, 0.01), 3: (0.0, 0.03), 4: (0.0, 0.04)},
+        [
+            (1, [1, 2], {"highway": "primary"}),
+            (
+                2,
+                [2, 3],
+                {"route": "ferry", "motor_vehicle": "no", "foot": "yes"},
+            ),
+            (3, [3, 4], {"highway": "primary"}),
+        ],
+    )
+
+    network = GeoGraph.load_from_osm(crossing_file, travel_profile="foot")
+
+    osm_id = list(network.external_node_ids)
+    assert {
+        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]])
+        for edge in network.get_edges(edge_class="ferry")
+    } == {(2, 3), (3, 2)}
+
+
+# `trucks` is a typing mistake for the profile `truck`, and `follows_oneway`
+# for the field `follows_one_way` of a row of `TRAVEL_PROFILE_TABLE`
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        ({"travel_profile": "trucks"}, "did you mean 'truck'"),
+        (
+            {"travel_profile_rules": {"follows_oneway": False}},
+            "did you mean 'follows_one_way'",
+        ),
+    ],
+    ids=["a misspelt travel profile", "a misspelt field of a rule"],
+)
+def test_an_unknown_travel_profile_or_rule_is_refused_with_the_closest_name(
+    osm_file, arguments, message
+):
+    with pytest.raises(ValueError, match=message):
+        GeoGraph.load_from_osm(osm_file, lazy=True, **arguments)
+
+
+# A car takes a cycleway only where a tag opens it. So the cycleways, loaded
+# without `travel_profile="bike"`, would lose most of their ways without a word.
+def test_classes_closed_to_the_travel_profile_warn(tmp_path):
+    cycleway_open_to_cars = {"highway": "cycleway", "motorcar": "yes"}
+    with pytest.warns(
+        UserWarning, match="cycleway.*closed by default to the travel profile"
+    ):
+        _edges_of_streets(tmp_path, [cycleway_open_to_cars], classes=CYCLEWAYS)
+
+
+def test_a_height_given_for_a_person_on_foot_warns_that_it_has_no_effect(
+    osm_file,
+):
+    with pytest.warns(UserWarning, match="no effect"):
+        GeoGraph.load_from_osm(
+            osm_file,
+            travel_profile="foot",
+            travel_profile_rules={"vehicle": {"height_in_meters": 4}},
+            lazy=True,
+        )
+
+
 # `residental` is a typing mistake for `residential`, and `suez` is a class of the
 # sea lanes of Eurostat: no way of OpenStreetMap has it. A ferry joins two road
 # nodes, so a load of ferries alone keeps no way. The load knows the tag keys of
-# its classes.
+# its classes. With `way_filter_fn`, the caller decides the open ways, so a
+# vehicle has no effect.
 @pytest.mark.parametrize(
     "arguments, message",
     [
         ({"classes": ["primary", "rail_main"]}, "build_geograph"),
-        ({"classes": ["ferry"]}, "vehicle ferries"),
+        ({"classes": ["ferry"]}, "are ferries"),
         ({"classes": ["primary", "residental"]}, "did you mean 'residential'"),
         (
             {"classes": ["primary", "residental"], "lazy": True},
@@ -443,10 +827,20 @@ def test_the_edge_of_a_ferry_is_as_long_as_its_drawing_between_two_road_nodes(
         ),
         ({"classes": []}, "classes is empty"),
         ({"classes": ["suez"]}, "edge modes"),
-        ({"classes": ["primary"], "tag_keys": ("highway",)}, "tag_keys"),
         (
-            {"classes": ["primary"], "select": select_main_roads},
-            "classes or select",
+            {"classes": ["primary"], "way_filter_tag_keys": ("highway",)},
+            "way_filter_tag_keys",
+        ),
+        (
+            {"classes": ["primary"], "way_filter_fn": _select_main_roads},
+            "classes or way_filter_fn",
+        ),
+        (
+            {
+                "way_filter_fn": _select_main_roads,
+                "travel_profile_rules": {"vehicle": {"height_in_meters": 4}},
+            },
+            "vehicle",
         ),
     ],
     ids=[
@@ -456,11 +850,12 @@ def test_the_edge_of_a_ferry_is_as_long_as_its_drawing_between_two_road_nodes(
         "a misspelt class, lazy",
         "no class",
         "a class of the sea lanes",
-        "tag keys without select",
-        "classes and select",
+        "tag keys without a way filter",
+        "classes and a way filter",
+        "a vehicle with a way filter",
     ],
 )
-def test_a_wrong_classes_or_tag_keys_is_refused_at_the_call(
+def test_a_wrong_classes_or_way_filter_is_refused_at_the_call(
     osm_file, arguments, message
 ):
     with pytest.raises(ValueError, match=message):
@@ -468,14 +863,14 @@ def test_a_wrong_classes_or_tag_keys_is_refused_at_the_call(
 
 
 def test_the_load_logs_the_classes_that_have_no_edge(osm_file, caplog):
-    # The roads of the file are primary roads: it has no cycleway
+    # The file has primary roads and no secondary road
     with caplog.at_level(logging.INFO, logger="scgraph"):
-        GeoGraph.load_from_osm(osm_file, classes=["primary", "cycleway"])
+        GeoGraph.load_from_osm(osm_file, classes=["primary", "secondary"])
 
     assert [
         record.levelname
         for record in caplog.records
-        if "cycleway" in record.getMessage()
+        if "secondary" in record.getMessage()
     ] == ["INFO"]
 
 
@@ -527,7 +922,7 @@ def test_a_way_goes_to_the_first_select_that_keeps_it(osm_file):
     # Both selects keep the primary roads, and "ways" comes first.
     selects = {
         "road": {
-            "ways": select_main_roads,
+            "ways": _select_main_roads,
             "ferries": select_primary_roads,
         }
     }
@@ -542,7 +937,7 @@ def test_a_way_that_two_modes_keep_goes_to_each_of_them(osm_file):
         return 0 if tags.get("highway") == "primary" else None
 
     selects = {
-        "road": {"ways": select_main_roads},
+        "road": {"ways": _select_main_roads},
         "primary_road": {"ways": select_primary_roads},
     }
 
@@ -565,7 +960,7 @@ def test_ways_of_two_kinds_meet_at_a_node_that_both_have(osm_file):
     selects = {
         "road": {
             "ferries": select_side_roads,
-            "ways": select_main_roads,
+            "ways": _select_main_roads,
         }
     }
 
@@ -583,7 +978,7 @@ def test_ways_of_two_modes_do_not_meet_at_a_node_that_both_have(osm_file):
 
     selects = {
         "side_road": {"ways": select_side_roads},
-        "road": {"ways": select_main_roads},
+        "road": {"ways": _select_main_roads},
     }
 
     junctions, _ = osm.locate_ways(osm_file, selects, ("highway",))
@@ -606,10 +1001,24 @@ def test_a_select_that_returns_an_unknown_class_name_is_refused(osm_file):
         osm.locate_ways(osm_file, selects, ("highway",))
 
 
+# The data of OpenStreetMap is under the ODbL 1.0, which asks a user of the data
+# to give its credit. A file of a network of OpenStreetMap gives it.
+def test_the_file_of_a_network_of_load_from_osm_gives_the_credit_of_openstreetmap(
+    whole_network, tmp_path
+):
+    path = str(tmp_path / "small.scgraph")
+
+    whole_network.save_as_scgraph(path)
+
+    assert GeoGraph.get_scgraph_info(path)["attribution"] == (
+        "© OpenStreetMap contributors (ODbL-1.0)"
+    )
+
+
 def test_load_from_osm_keeps_the_largest_strongly_connected_part(osm_file):
     # Ways 1 and 2 (nodes 1 to 4, two-way) are the largest part where every node
-    # reaches every other; node 7 is only reached by a one-way street
-    geo = GeoGraph.load_from_osm(osm_file)
+    # reaches every other; of the main roads, only a one-way street reaches node 7
+    geo = GeoGraph.load_from_osm(osm_file, classes=MAIN_ROADS)
     assert {node for edge in _edges(geo) for node in edge} == {1, 2, 3, 4}
     assert dict(zip(geo.external_node_ids, map(tuple, geo.nodes))) == {
         ref: _NODES[ref] for ref in (1, 2, 3, 4)
@@ -790,7 +1199,9 @@ def test_a_pbf_read_by_byte_ranges_gives_its_turn_restrictions(
     layout = str(tmp_path / "layout.json")
     step1_osm_sources.PLANET["download"](planet_url, layout)
 
-    restrictions = read_turn_restrictions(step1_osm_sources.get_source(layout))
+    restrictions = read_turn_restrictions(
+        step1_osm_sources.get_source(layout), read_travel_profile("car")
+    )
 
     assert restrictions == [
         TurnRestriction(

@@ -200,21 +200,28 @@ void bind_geograph(nb::module_& m) {
        "(latitude then longitude of each node, int32 in 1e-7 degree or float64 degrees) and a list of "
        "ids (negative ids count from the end); a route's coordinates for NodePoints.take");
 
-    m.def("select_edges", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, Uint8Array node_mode_ids,
-                            std::vector<bool> is_node_mode_kept, std::optional<Int32Array> edge_first_shape_point_ids) {
+    m.def("select_edges", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, Uint8Array is_node_kept,
+                            std::optional<Uint8Array> is_edge_kept, std::optional<Int32Array> labels,
+                            std::optional<Int32Array> edge_first_shape_point_ids,
+                            std::optional<Uint8Array> edge_has_reversed_shape) {
         EdgeSelection selection = select_edges(
             {node_first_edge_ids.data(), node_first_edge_ids.shape(0)}, {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)},
-            {node_mode_ids.data(), node_mode_ids.shape(0)}, is_node_mode_kept,
-            edge_first_shape_point_ids ? std::span(edge_first_shape_point_ids->data(), edge_first_shape_point_ids->shape(0)) : std::span<const int32_t>());
+            {is_node_kept.data(), is_node_kept.shape(0)},
+            is_edge_kept ? std::span(is_edge_kept->data(), is_edge_kept->shape(0)) : std::span<const uint8_t>(),
+            labels ? std::span(labels->data(), labels->shape(0)) : std::span<const int32_t>(),
+            edge_first_shape_point_ids ? std::span(edge_first_shape_point_ids->data(), edge_first_shape_point_ids->shape(0)) : std::span<const int32_t>(),
+            edge_has_reversed_shape ? std::span(edge_has_reversed_shape->data(), edge_has_reversed_shape->shape(0)) : std::span<const uint8_t>());
         return nb::make_tuple(
             owned_view(std::move(selection.node_first_edge_ids)), owned_view(std::move(selection.edge_destination_node_ids)),
             edge_first_shape_point_ids ? owned_view(std::move(selection.edge_first_shape_point_ids)) : nb::none(),
-            selection.node_runs, selection.edge_runs, selection.shape_point_runs);
-    }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("node_mode_ids"), nb::arg("is_node_mode_kept"),
-       nb::arg("edge_first_shape_point_ids") = nb::none(),
-       "The nodes of the kept node modes of a network file and the edges between them, as (node_first_edge_ids, edge_destination_node_ids, "
-       "edge_first_shape_point_ids, node_runs, edge_runs, shape_point_runs); explained in scgraph/cpp/src/edge_selection.hpp, "
-       "same result as scgraph.helpers.edge_selection.select_edges");
+            selection.node_runs, selection.edge_runs, selection.shape_point_runs,
+            selection.edges_with_dropped_reverse_edge);
+    }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("is_node_kept"),
+       nb::arg("is_edge_kept") = nb::none(), nb::arg("labels") = nb::none(),
+       nb::arg("edge_first_shape_point_ids") = nb::none(), nb::arg("edge_has_reversed_shape") = nb::none(),
+       "The flagged nodes of a network and the edges between them, as (node_first_edge_ids, edge_destination_node_ids, "
+       "edge_first_shape_point_ids, node_runs, edge_runs, shape_point_runs, edges_with_dropped_reverse_edge); explained in scgraph/cpp/src/edge_selection.hpp, "
+       "same result as scgraph.network_assembly.edge_selection.select_edges");
 
     m.def("compute_weights_from_km", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, DoubleArray lengths_km,
                                           Uint8Array edge_class_ids, Uint8Array node_mode_ids,
@@ -229,7 +236,7 @@ void bind_geograph(nb::module_& m) {
        nb::arg("node_mode_ids"), nb::arg("class_weights_per_km"), nb::arg("hub_weights"),
        "The weight of each edge from a weight per km for each class and the weight added to it at "
        "a hub; explained in scgraph/cpp/src/metric_weights.hpp, same result as "
-       "scgraph.helpers.metric_weights.compute_weights_from_km");
+       "scgraph.metrics.metric_weights.compute_weights_from_km");
 
     m.def("check_edge_weights", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids, DoubleArray weights) {
         check_edge_weights({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
@@ -238,7 +245,7 @@ void bind_geograph(nb::module_& m) {
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights"),
        "Raise ValueError when a weight is below zero or not a number; explained in "
        "scgraph/cpp/src/metric_weights.hpp, same result as "
-       "scgraph.helpers.metric_weights.check_edge_weights");
+       "scgraph.metrics.metric_weights.check_edge_weights");
 
     m.def("compute_weighted_sum", [](std::vector<DoubleArray> weights_of_metrics, DoubleArray coefficients) {
         std::vector<std::span<const double>> weights;
@@ -247,7 +254,7 @@ void bind_geograph(nb::module_& m) {
     }, nb::arg("weights_of_metrics"), nb::arg("coefficients"),
        "The weight of each edge as the sum of its weight in each metric times the coefficient of the "
        "metric; explained in scgraph/cpp/src/metric_weights.hpp, same result as "
-       "scgraph.helpers.metric_weights.compute_weighted_sum");
+       "scgraph.metrics.metric_weights.compute_weighted_sum");
 
     m.def("find_pareto_paths", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                   std::vector<DoubleArray> weights_of_metrics, std::vector<int64_t> origin_node_ids,
@@ -265,7 +272,7 @@ void bind_geograph(nb::module_& m) {
        nb::arg("max_search_labels"),
        "Every Pareto path between two sets of nodes, as a list of (node ids, edge ids), and the first key "
        "of the next label when the search stopped at max_search_labels (else infinity); explained in "
-       "scgraph/cpp/src/pareto_paths.hpp, same result as scgraph.helpers.pareto_paths.find_pareto_paths");
+       "scgraph/cpp/src/pareto_paths.hpp, same result as scgraph.search.pareto_paths.find_pareto_paths");
 
     m.def("build_kept_node_graph", [](const GraphReduction& reduction) {
         auto [kept_node_ids, node_first_edge_ids, edge_destination_node_ids, edge_reduction_edge_ids] =
@@ -275,7 +282,7 @@ void bind_geograph(nb::module_& m) {
     }, nb::arg("reduction"),
        "The graph of the kept nodes of a reduction, as a tuple (kept_node_ids, node_first_edge_ids, "
        "edge_destination_node_ids, edge_reduction_edge_ids); explained in scgraph/cpp/src/kept_node_graph.hpp, "
-       "same result as scgraph.helpers.kept_node_graph.build_kept_node_graph");
+       "same result as scgraph.search.kept_node_graph.build_kept_node_graph");
 
     m.def("find_pareto_paths_on_reduction", [](std::tuple<Int32Array, Int32Array, Int32Array, Int32Array> kept_node_graph,
                                                const GraphReduction& reduction, std::vector<DoubleArray> weights_of_metrics,
@@ -308,7 +315,7 @@ void bind_geograph(nb::module_& m) {
        "Every Pareto path between two sets of nodes of a reduced geograph, as node ids of the network, and the first "
        "key of the next label when the search stopped at max_search_labels (else infinity); explained in "
        "scgraph/cpp/src/kept_node_graph.hpp, same result as "
-       "scgraph.helpers.kept_node_graph.find_pareto_paths_on_reduction");
+       "scgraph.search.kept_node_graph.find_pareto_paths_on_reduction");
 
     m.def("find_edge_ids_of_path", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                       std::vector<int64_t> path) {
@@ -317,7 +324,7 @@ void bind_geograph(nb::module_& m) {
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("path"),
        "The id of the edge between each two consecutive nodes of a path, as a list; explained in "
        "scgraph/cpp/src/edge_ids_of_path.hpp, same result as "
-       "scgraph.helpers.edge_ids_of_path.find_edge_ids_of_path");
+       "scgraph.network_model.edge_ids_of_path.find_edge_ids_of_path");
 
     m.def("shape_path", &shape_path<double>, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("edge_first_shape_point_ids"),
           nb::arg("edge_has_reversed_shape"), nb::arg("shape_points"), nb::arg("path"), nb::arg("coordinates"));
@@ -333,7 +340,7 @@ void bind_geograph(nb::module_& m) {
           nb::arg("edge_destination_node_ids"), nb::arg("edge_first_shape_point_ids"), nb::arg("shape_points"),
           "The shapes of a network file without the shape points of the edges with a reversed shape, as (edge_first_shape_point_ids, "
           "edge_has_reversed_shape, shape_points); explained in scgraph/cpp/src/reversed_shapes.hpp, same result as "
-          "scgraph.helpers.reversed_shapes.remove_reversed_shapes");
+          "scgraph.network_model.reversed_shapes.remove_reversed_shapes");
 
     // Raised by OrderedSnapIndex when the nodes are too scattered; a ValueError for callers
     nb::exception<node_order_error>(m, "NodeOrderError", PyExc_ValueError);

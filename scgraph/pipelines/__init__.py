@@ -3,7 +3,8 @@ A pipeline builds one network from its online sources.
 
 A pipeline is a module. `GeoGraph.build_geograph` runs it: the runner
 (`scgraph.pipelines.network_builder`) downloads the sources, calls `build`, writes the network
-file and keeps it in the cache. Each pipeline of this package is also an example to
+file and keeps it in the cache. With `run_validation_cases`, `build_geograph` gives the runner a
+check of the built file. Each pipeline of this package is also an example to
 copy and adapt. The guide `README.md` of this package follows a network from its
 sources to its use: the build step by step, the derivation, the network release and the
 load.
@@ -11,7 +12,7 @@ load.
 WHAT IS STABLE
 
 scgraph keeps these names working from one release to the next: the contract below,
-the four pipeline modules, the command `python -m scgraph.pipelines.network_builder`,
+the four pipeline modules, the command `python -m scgraph.pipelines`,
 `derived_networks.derive_network_file`, and the names in the `__all__` of
 `steps.step1_osm_sources` and of `steps.step4_validation_cases`. The other functions of
 `steps` are internal. A copy of a pipeline of scgraph that calls them follows one
@@ -26,11 +27,12 @@ WHAT A PIPELINE MODULE HOLDS
   the `name` of the source, as the rows of `sources` in the header of a network file do:
     - `name`: the name of the source, such as `ways`. `build` finds the file of the
       source under this name.
-    - `url`: where the source is. The runner replaces `{region}` in it by the `region`
-      argument of `build_geograph`. A pipeline needs a region when one of its URLs
-      holds `{region}`, and takes none otherwise: the runner refuses another call.
-      Another name between braces, such as `{url}`, is an option that the caller
-      must give (see *The options*).
+    - `url`: where the source is. The runner replaces `{region}` in it by each region
+      of the argument `regions` of `build_geograph`, so a URL with `{region}` gives
+      one URL for each region. A pipeline needs regions when one of its URLs holds
+      `{region}`, and takes none otherwise: the runner refuses another call. Another
+      name between braces, such as `{url}`, is an option that the caller must give
+      (see *The options*).
     - `credit`: the credit line that a user cites with results.
     - `license`: an SPDX identifier. Write `LicenseRef-…` when SPDX has no identifier,
       and `NOASSERTION` when the license could not be established.
@@ -39,36 +41,39 @@ WHAT A PIPELINE MODULE HOLDS
     - `download`, optional: a download function for this source only (see below).
 - `PIPELINE_VERSION`: an integer, with one use: the runner builds again a network
   of the cache that another `PIPELINE_VERSION` built, or that it cannot read (with
-  `local_files_only`, it warns and loads the file). Raise it when the same
+  `offline`, it warns and loads the file). Raise it when the same
   sources would give another graph, in the release of scgraph that brings the
   change. Do not raise it for a change that leaves the graph the same. Never lower it
   after a release. A network release does not read it: its tag names it.
 - `build(files)`: the function that builds the network. `files` gives the path of the
   downloaded file of each source, by the name of the source. `build` also takes the
-  options of `OPTIONS`, as keyword arguments (see *The options*). `build` returns one
-  of:
-    - a GeoGraph. The example below does this.
-    - `(arrays, node_mode_table)`. `arrays` holds the arrays of the network file, as
-      `network_file.write` takes them. The nodes are already in the order of the
-      file: by node mode, then along a Hilbert curve (`scgraph.network_assembly.assemble_network`
-      gives this order). `metric_length` holds km. `arrays` also holds `node_mode_ids`, the
-      node mode id of each node, when the network has several node modes; the runner
-      writes the count of the nodes of each node mode in its place. `node_mode_table` lists
-      the node modes (see below). `osm_region_multimodal` and `osm_world_multimodal`
-      do this. `arrays` may hold `edge_class_ids`, the class of each edge (see *The classes*). The runner then
-      writes the rows of `CLASS_TABLE` into the header of the network file.
+  options of `OPTIONS`, as keyword arguments (see *The options*). `build` returns
+  `(arrays, node_mode_table, class_table)`:
+    - `arrays` holds the arrays of the network file, as `network_file.write` takes
+      them. The nodes are already in the order of the file: by node mode, then along
+      a Hilbert curve (`scgraph.network_assembly.assembly.order_nodes` gives this
+      order). `metric_length` holds km. `arrays` also holds `node_mode_ids`, the node
+      mode id of each node, when the network has several node modes. The runner
+      writes the count of the nodes of each node mode in its place.
+    - `node_mode_table` lists the node modes (see *The node modes*).
+    - `class_table` lists the classes that `edge_class_ids` of `arrays` gives (see
+      *The classes*), or is None for a network without classes. The runner writes
+      it into the header of the network file.
   `build` may take a keyword `work_dir`. The runner then passes its work folder. A
   long build keeps files there between its steps, and a later build resumes from
   them. `build` may also take a keyword `cache_dir`. The runner then passes the
-  cache directory, where `osm_extract_ways` keeps the elevation tiles.
+  cache directory, where `osm_extract_ways` keeps the elevation tiles. `build` may
+  also take a keyword `offline`. The runner then passes whether the call is offline,
+  which the elevation step reads. `build` may also take a keyword `regions`. The
+  runner then passes the regions of the call, sorted, or None for a pipeline without
+  regions.
 - `VALIDATION`, optional: `{"cases": [...]}`, the cases that the built network must
   pass. A case describes a known route of the real world. The docstring of
   `steps/step4_validation_cases` describes the kinds of cases, their rules and the entries
-  of this list. A pipeline with regions gives `{"cases": {region: [...]}}`.
+  of this list. A pipeline with regions gives `{"cases": {region: [...]}}`. A build
+  then checks the cases of each of its regions.
 - `download`, optional: a download function for the sources that have none of their
   own. The default is `download_file`.
-- `CLASS_TABLE`, optional: the classes of the pipeline, in place of the classes of this
-  package (see *The classes*).
 - `OPTIONS`, optional: the names of the options that a caller may give (see *The
   options*).
 - `resolve_options(options)`, optional: the function that checks the options of a
@@ -84,14 +89,23 @@ reads. This is the source itself, or a small file that says how to read the sour
 place (the download function of `step1_osm_sources.PLANET` does this for the planet, which is never stored).
 
 The function may return a dict. The runner adds it to the record of the source: the
-entry of the source in the header of the network file. For example, `step1_osm_sources.download`
-returns the `version` of an OpenStreetMap extract, the time that its data is up to.
+entry of the source in the header of the network file.
 
 The runner also puts the `sha256` and the `bytes` of the downloaded file in the
 record. There is one exception. A source can have its own `download` in `SOURCE_TABLE`.
 When that function returns a dict, the dict must identify the source, and the runner
 does not compute `sha256` and `bytes`. The download function of
 `step1_osm_sources.PLANET` gives the `bytes` and the `md5` that the server publishes.
+
+A download function whose first parameter is `urls` takes a list of URLs:
+`download(urls, filename)`. It writes to `filename` one file for all of them, and
+returns one dict for each URL, in the same order. Each dict identifies its file, so
+the runner computes nothing. The header of the network file holds one record for
+each URL. Only such a function serves a build of several regions: the runner refuses
+several regions before any download otherwise. Example: `step1_osm_sources.download`
+downloads the OpenStreetMap extract of each region and merges them into one file. Its
+dict of each extract holds `sha256`, `bytes` and `version`, the time that the data of
+the extract is up to.
 
 THE NODE MODES
 
@@ -105,8 +119,8 @@ A row may also have `edge_source`: the source of the edges of the node mode, whe
 not the source of its node ids. Example: the nodes of the node mode `airport` come from
 the source `airports`, and its edges, the flights, from the source `flights`. Its row is
 `{"name": "airport", "source": "airports", "edge_source": "flights"}`.
-`derive_network_file` reads `edge_source` in the header of the parent file: a derived
-file with no airport does not cite the source `flights`.
+A selection of a part reads `edge_source` (`scgraph.network_assembly.network_selection`):
+a part with no airport does not cite the source `flights`.
 
 THE CLASSES
 
@@ -130,12 +144,15 @@ an edge mode.
 
 A pipeline records classes when its select functions give them. A select function
 returns the direction of a way: 1, -1 or 0. It may return a pair in its place: the
-direction and the name of a class, for example `(1, "motorway")`. A select function
-of a pipeline uses the names of `CLASS_TABLE` only.
+direction and the name of a class, for example `(1, "motorway")`. The read gives each
+class the id of its row in the class table of the pipeline
+(`scgraph.sources.osm.reader.build_way_pieces`, argument `class_ids`).
 
-A pipeline that fills `edge_class_ids` itself may define its own `CLASS_TABLE` list in its
-module, with the same form. A value of `edge_class_ids` is then the id of a class of
-that `CLASS_TABLE`, and the runner writes its classes into the header.
+The class table of a network is the third value of `build`. A value of
+`edge_class_ids` is the id of a row of this table.
+The pipelines that read OpenStreetMap build their class table with
+`scgraph.network_model.edge_classes.build_class_table`. It lists the classes in
+alphabetical order, and gives the edge mode of each class.
 
 A network file holds the class of each edge and one row `{"name", "edge_mode"}` for each
 class (`ARCHITECTURE.md`, section 7), and `network_file.read` returns them. A GeoGraph
@@ -143,8 +160,8 @@ loaded from the file holds them: `GeoGraph.class_table` and `GeoGraph.get_edges`
 
 HOW TO RUN A PIPELINE
 
-    GeoGraph.build_geograph("osm_region_multimodal", region="europe/denmark")
-    python -m scgraph.pipelines.network_builder osm_region_multimodal --region europe/denmark --validate
+    GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"])
+    python -m scgraph.pipelines osm_region_multimodal --region europe/denmark --validate
 
 The first line builds the network, or loads it from the cache. The command builds the
 network without loading it, and prints the path of its file. With `--validate`, the
@@ -156,9 +173,9 @@ A build runs steps, such as "read and cut the ways" or "contract the chains". Ea
 step logs one line at DEBUG, with its counts and its duration (`step_logs.log_step`).
 The functions of steps 2 and 4 are in `scgraph.pipelines.steps`, with the downloads of
 step 1. `GeoGraph.load_from_osm` calls the other functions too, so they are in
-`scgraph.helpers.osm` and in `scgraph.network_assembly`:
+`scgraph.sources.osm.reader` and in `scgraph.network_assembly.assembly`:
 
-1. Read the sources. `scgraph.helpers.osm.build_way_pieces` reads the ways of an
+1. Read the sources. `scgraph.sources.osm.reader.build_way_pieces` reads the ways of an
    OpenStreetMap file that the select functions keep. It takes the select functions of
    each network, such as the road network. One read of the file serves every network.
    Each network gets its own junctions and its own pieces, so a road never joins a
@@ -168,17 +185,17 @@ step 1. `GeoGraph.load_from_osm` calls the other functions too, so they are in
 2. Join the networks. `step2_hub_connectors.join_networks_at_hubs` joins the road, rail
    and sea networks at hubs: ports, airports and rail terminals.
    `step2_land_mask.LandMask` tells land from water for the connectors of a hub.
-3. Assemble the graph. `scgraph.network_assembly.build_graph_from_pieces` stores the
-   pieces as a graph. `scgraph.helpers.osm.read_turn_restrictions` reads the turn
-   restrictions of the file, and `scgraph.turn_restrictions.list_forbidden_turns` gives them as forbidden turns
+3. Assemble the graph. `scgraph.network_assembly.assembly.build_graph_from_pieces` stores the
+   pieces as a graph. `scgraph.sources.osm.reader.read_turn_restrictions` reads the turn
+   restrictions of the file, and `scgraph.sources.osm.reader.list_forbidden_turns` gives them as forbidden turns
    of the road graph. After the join of step 2, `forbid_turns` adds the nodes that make the graph
-   follow them (`scgraph/turn_restrictions.py`). A hub is then joined to a junction
+   follow them (`scgraph/network_model/turn_restrictions.py`). A hub is then joined to a junction
    that still has one node, and each added node gets the connectors of its junction.
    `assemble_network` keeps the strongly connected components, contracts the chains
    of nodes and puts the nodes in the order of the file. No chain is contracted
    across two node modes or two classes, or through a junction with several nodes.
-4. Validate the network. `step4_validation_cases.validate_network` checks the built
-   file against the cases of `VALIDATION`.
+4. Validate the network. `step4_validation_cases.validate_network` checks the geograph
+   of the built file against the cases of `VALIDATION`.
 
 From `build_graph_from_pieces` on, a graph is a dict of the
 arrays of the network file. `GeoGraph.load_from_osm` runs steps 1 and 3 on one node
@@ -191,8 +208,9 @@ WHAT THE NETWORK FILE RECORDS
 The runner writes the metadata of the build into the header of the network file
 (`build_metadata`). `GeoGraph.get_scgraph_info` reads it back:
 
-- `pipeline`: its `name`, its `region` and its `version`, and the `options` of the
-  build when it has some;
+- `pipeline`: its `name`, its `regions` (a sorted list, or None for a pipeline
+  without regions) and its `version`, and the `options` of the build when it has
+  some;
 - `sources`: the record of each source, with `name`, `url`, `credit`, `license`,
   `license_url`, `sha256` and `bytes` (or what the own `download` of the source
   returns), and `version` if the data has one;
@@ -207,8 +225,8 @@ cache.
 `scgraph.pipelines.derived_networks` derives a network file from another network file, with no
 download. The derived file holds the nodes of some node modes of its parent file, and
 its land networks inside a bbox. Its header has no `description`. It also records
-`derivation`: the `parent_content_sha256`, and the `node_modes`, the `bbox` and the
-`min_component_nodes` of the derivation.
+`selection`: the `parent_content_sha256` and the `parent_file_name` of the parent
+file, and the arguments of the selection.
 
 Two builds give the same file, byte for byte, when they have the same pipeline, the
 same options, the same sources, the same version of scgraph, the same backend, and
@@ -224,23 +242,38 @@ A PIPELINE OF YOUR OWN
 This pipeline builds the cycleways of an OpenStreetMap extract, both ways:
 
 ```py
-from scgraph import GeoGraph
+from scgraph.network_assembly import assembly
+from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
+from scgraph.sources.osm.reader import build_way_pieces
 from scgraph.pipelines.steps import step1_osm_sources
 
 PIPELINE_VERSION = 1
 SOURCE_TABLE = [{"name": "ways", **step1_osm_sources.GEOFABRIK}]
 download = step1_osm_sources.download  # checks osmium before downloading the extract
 
-def select(tags):
+def way_filter(tags):
     return 0 if tags.get("highway") == "cycleway" else None
 
 def build(files):
-    return GeoGraph.load_from_osm(files["ways"], select=select)
+    pieces = build_way_pieces(
+        files["ways"], {"ways": way_filter}, ("highway",), MAX_KM_BETWEEN_NODES
+    )
+    graph = assembly.build_graph_from_pieces(pieces["ways"])
+    arrays = assembly.assemble_network(
+        graph,
+        max_km_between_nodes=MAX_KM_BETWEEN_NODES,
+        min_node_count_of_component=None,  # the largest component only
+    )
+    return arrays, [{"name": None}], None
 ```
 
+The build reads the ways, stores them as a graph, keeps the largest strongly
+connected component, contracts the chains and orders the nodes. Its network has one
+node mode and no class.
+
 Save it as `cycleways.py`. Then `import cycleways` and
-`GeoGraph.build_geograph(pipeline=cycleways, region="europe/luxembourg")` build the
-network.
+`GeoGraph.build_geograph(pipeline=cycleways, regions=["europe/luxembourg"])` build
+the network.
 The cache keeps it under the last part of the name of the module, in
 `networks/cycleways/europe/luxembourg/`. To adapt a pipeline of scgraph, copy its
 module under another name: scgraph refuses a module that has the name of one of its
@@ -250,7 +283,7 @@ THE OPTIONS
 
 An option is a choice of the caller that changes the network, such as the classes of
 the ways to keep. The caller gives the options to `build_geograph` as
-`options={name: value}`. A pipeline declares its options in two places:
+`pipeline_options={name: value}`. A pipeline declares its options in two places:
 
 - a name between braces in a source URL, other than `{region}`. The caller must
   give this option, as a string. Example: the source URL `{url}` of
@@ -258,7 +291,7 @@ the ways to keep. The caller gives the options to `build_geograph` as
 - `OPTIONS`, optional: the names of the options that the caller may give. Each name
   is a keyword parameter of `build` with a default, which is the default of the
   option. The default is a JSON value: a list, not a tuple. Example:
-  `OPTIONS = ("classes", "load_turn_restrictions")`.
+  `OPTIONS = ("classes", "add_elevations")`.
 
 `build_geograph` refuses a name that the pipeline does not declare, before any
 download. A pipeline checks the values in one of two places:
@@ -275,7 +308,7 @@ download. A pipeline checks the values in one of two places:
   download.
 
 The cache keeps one network for each set of options, in a folder of its own
-(`scgraph.geograph_cache.get_build_folder`). An option with its default value counts
+(`scgraph.network_distribution.cache_directory.get_build_folder`). An option with its default value counts
 as an option that is not given. The header of the network file records the options.
 `GeoGraph.list_buildable_geographs` gives the options of each network, and
 `GeoGraph.list_geograph_cache` gives the options of each build in the cache.
@@ -287,7 +320,7 @@ of options, unless `resolve_options` gives them one order.
 HOW TO ADD A NETWORK TO SCGRAPH
 
 1. Add the module to this package, with the names above.
-2. Add its name to `BUILDABLE_NETWORKS` of `scgraph/geograph_networks.py` and to the
+2. Add its name to `BUILDABLE_NETWORKS` of this module and to the
    `Literal` of `GeoGraph.build_geograph`, in alphabetical order. A test checks that the
    two lists are the same.
 3. Add its row to the table of *Building Networks from Their Sources*, in
@@ -296,8 +329,8 @@ HOW TO ADD A NETWORK TO SCGRAPH
    A network whose sources are an option of the caller has no cases.
 5. Build and validate the network with the command above.
 
-scgraph does not import this package when it is imported. The functions that need it
-import it when they are called: `build_geograph`,
+scgraph imports only the file `__init__.py` of this package when it is imported. The
+functions that need a module of the package import it when they are called: `build_geograph`,
 `list_buildable_geographs`, `clear_geograph_cache`, and `load_geograph` for a network
 of a network release.
 """
@@ -307,17 +340,24 @@ import inspect
 import platform
 import sysconfig
 
-from scgraph.edge_classes import CLASS_TABLE
-from scgraph.files import download_file
-from scgraph.geograph_networks import BUILDABLE_NETWORKS
-from scgraph.utils import has_cpp
+from scgraph.network_model.edge_classes import CLASS_TABLE
+from scgraph.infrastructure.files import download_file
+from scgraph.search.graph_backend import has_cpp
 
 __all__ = ["BUILDABLE_NETWORKS", "CLASS_TABLE", "download_file"]
+
+# The names of the networks that scgraph builds: one module of this package for each.
+BUILDABLE_NETWORKS = (
+    "eurostat_sea_lanes",
+    "osm_extract_ways",
+    "osm_region_multimodal",
+    "osm_world_multimodal",
+)
 
 
 def build_metadata(
     name: str,
-    region: str | None,
+    regions: list[str] | None,
     version: int,
     sources: list[dict],
     description: str | None = None,
@@ -328,7 +368,8 @@ def build_metadata(
 
     Args:
         name: The name of the pipeline.
-        region: The region of the build, or None for a pipeline without regions.
+        regions: The regions of the build, sorted, or None for a pipeline without
+            regions.
         version: The `PIPELINE_VERSION` of the pipeline.
         sources: The record of each downloaded source.
         description: The docstring of the pipeline.
@@ -350,7 +391,7 @@ def build_metadata(
     return {
         "pipeline": {
             "name": name,
-            "region": region,
+            "regions": regions,
             "version": version,
             **({"options": options} if options else {}),
         },

@@ -1,0 +1,913 @@
+"""The metrics of a `GeoGraph`.
+
+This module is internal. `GeoGraphMetrics` is the mixin of `GeoGraph` that creates, reads and
+removes the metrics, and builds the graph that a search by a metric runs on. It also adds
+the elevations of the network (`add_elevations`), which the function of a metric reads. It reads the
+arrays of the edges with the methods of `GeoGraphEdges`: a mixin calls a method of another
+mixin through `self`. `scgraph/geographs/geograph_reduction.py` explains the reduction that the graph
+of each metric reads.
+"""
+
+from dataclasses import replace
+from scgraph.infrastructure.argument_checks import check_is_bool
+from scgraph.geometry.distances import get_units_per_km
+from scgraph.metrics.metric import (
+    Metric,
+    MetricDefinition,
+    parse_off_graph_weight_per_km,
+    compute_weights_from_weighted_sum,
+    compute_weights_from_function,
+    build_default_description,
+    resolve_weighted_sum_off_graph_weight,
+    resolve_weights_per_km,
+    copy_with_edge_weights,
+    check_weights,
+)
+from scgraph.network_model import network_file
+from scgraph.search.graph_utils import check_node_id
+from scgraph.sources import elevation_tiles
+from scgraph.metrics.metric import ELEVATION_KEYS
+from scgraph.network_model.elevations import (
+    VOID,
+    remove_credit_of_elevation_tiles,
+)
+import os
+import warnings
+import re
+from array import array
+from collections.abc import Callable, Iterable, Mapping
+from scgraph.search.graph_backend import Graph
+
+try:
+    from scgraph.cpp import compute_weights_from_km
+except ImportError:
+    from scgraph.metrics.metric_weights import compute_weights_from_km
+
+
+class GeoGraphMetrics:
+    """The metrics of a `GeoGraph`."""
+
+    def _get_metric_dependencies(self, record: Metric) -> Iterable[str]:
+        # Metric names that `record` depends on when recomputing from its definition.
+        if record.definition is None:
+            return ()
+        if record.definition.weighted_sum_of is not None:
+            return record.definition.weighted_sum_of
+        if record.definition.edge_weight_fn is not None:
+            if record.used_metrics is not None:
+                return record.used_metrics
+            return record.definition.available_metrics or ()
+        return ()
+
+    def _find_non_recomputable_metric_names(self) -> list[str]:
+        # Metrics that cannot be recomputed after a graph edit: raw metrics
+        # without a definition (loaded from a file or OSMnx), the metrics whose
+        # function read the elevations, which the edit drops, plus any
+        # `weighted_sum_of` or `edge_weight_fn` metric that transitively
+        # depends on one of them.
+        return self._list_metric_names_with_dependents(
+            {
+                name
+                for name, record in self._metrics.items()
+                if record.definition is None or record.reads_elevations
+            }
+        )
+
+    def _list_metric_names_with_dependents(self, names: set[str]) -> list[str]:
+        # The metrics of `names`, and each metric that depends on one of them,
+        # directly or through other metrics, in the order of `metrics`
+        names = set(names)
+        changed = True
+        while changed:
+            changed = False
+            for name, record in self._metrics.items():
+                if name in names:
+                    continue
+                if any(
+                    dep in names for dep in self._get_metric_dependencies(record)
+                ):
+                    names.add(name)
+                    changed = True
+        return [name for name in self._metrics if name in names]
+
+    def _invalidate_metrics_on_edit(self) -> None:
+        # Handle a graph edit in O(1):
+        # 1. Drop the reduction and cached edge arrays / elevations, because
+        #    edge ids and topology changed.
+        # 2. Remove raw metrics without a definition (and sums depending on them),
+        #    emitting one UserWarning with their names.
+        # 3. Clear computed weights of recomputable metrics, keeping their
+        #    definitions so the next read or `prepare()` computes them lazily.
+        self._drop_reduction()
+        if self._elevations is not None:
+            warnings.warn(
+                "An edit of the network removed its elevations, because its edges "
+                "changed. Call `add_elevations()` to add them again.",
+                stacklevel=3,
+            )
+            self.metadata = remove_credit_of_elevation_tiles(
+                self.metadata
+            )
+        self._set_edge_arrays(None)
+        if not self._metrics:
+            return
+        removed_names = self._find_non_recomputable_metric_names()
+        for name in removed_names:
+            del self._metrics[name]
+            self._remove_metric_hierarchies(name)
+        for metric_record in self._metrics.values():
+            metric_record.weights = None
+            metric_record.min_weight_per_length_unit = None
+        if removed_names:
+            warnings.warn(
+                "An edit of the network removed its metrics "
+                f"{removed_names}, which have no definition to compute again or "
+                "read the elevations of the edges. Create them again with "
+                "`create_metric`.",
+                stacklevel=3,
+            )
+
+    def _drop_metric_graphs(self) -> None:
+        # Forget the graph of each metric other than `length`, so that no graph
+        # keeps a replaced reduction alive. `get_graph_object` builds it again.
+        for metric_record in self._metrics.values():
+            metric_record.graph_object = None
+
+    def _compute_weights_from_definition(
+        self,
+        name: str,
+        definition: MetricDefinition,
+        computing: frozenset[str] = frozenset(),
+    ) -> tuple[array | memoryview, float, frozenset[str] | None, bool]:
+        # Compute the edge weights, resolved `off_graph_weight_per_km`, (for
+        # `edge_weight_fn`) metric keys read from `edge["metric_weights"]`, and
+        # whether the function read the elevations of an edge.
+        node_first_edge_ids, edge_destination_node_ids, lengths = (
+            self._read_edge_arrays(check_edge_count=True)
+        )
+        used_metrics: frozenset[str] | None = None
+        accessed_edge_keys: set[str] = set()
+        if definition.edge_weight_fn is not None:
+            accessed_metrics: set[str] = set()
+            weights = compute_weights_from_function(
+                definition.edge_weight_fn,
+                self._iter_edge_dicts(
+                    self._iter_edges(),
+                    include_metrics=definition.available_metrics,
+                    computing=computing,
+                ),
+                used_metrics=accessed_metrics,
+                used_edge_keys=accessed_edge_keys,
+            )
+            if len(weights) > 0:
+                used_metrics = frozenset(accessed_metrics)
+            off_graph_weight_per_km = definition.off_graph_weight_per_km
+        elif definition.weighted_sum_of is not None:
+            for summed_name in definition.weighted_sum_of:
+                if summed_name != "length" and summed_name in self._metrics:
+                    self._ensure_metric_weights(
+                        self._metrics[summed_name], computing=computing
+                    )
+            length = replace(self._read_metric("length"), weights=lengths)
+            weights, summed_off_graph_weight_per_km = (
+                compute_weights_from_weighted_sum(
+                    definition.weighted_sum_of,
+                    {"length": length, **self._metrics},
+                )
+            )
+            off_graph_weight_per_km = (
+                summed_off_graph_weight_per_km
+                if definition.off_graph_weight_per_km is None
+                else definition.off_graph_weight_per_km
+            )
+        else:
+            edge_class_ids = self._read_edge_class_ids()
+            if edge_class_ids is None:
+                # No edge has a class: `weight_per_km` is one weight per km for
+                # every edge.
+                edge_class_ids = array(
+                    "B",
+                    bytes([network_file.NO_CLASS_ID])
+                    * len(edge_destination_node_ids),
+                )
+            class_weights_per_km, hub_weights, off_graph_weight_per_km = (
+                resolve_weights_per_km(
+                    definition.weight_per_km,
+                    definition.class_weight_per_km,
+                    definition.weight_at_hub,
+                    definition.off_graph_weight_per_km,
+                    self.class_table,
+                    self.node_mode_table,
+                    edge_class_ids,
+                )
+            )
+            weights = compute_weights_from_km(
+                node_first_edge_ids,
+                edge_destination_node_ids,
+                lengths,
+                edge_class_ids,
+                self._read_node_mode_ids(),
+                class_weights_per_km,
+                hub_weights,
+            )
+        if definition.edge_weights:
+            weights = copy_with_edge_weights(
+                weights,
+                definition.edge_weights,
+                node_first_edge_ids,
+                edge_destination_node_ids,
+            )
+        if definition.edge_weight_fn is not None or definition.edge_weights:
+            # The kernel of weights per km checks its weights. A sum of checked
+            # weights with positive coefficients needs no check.
+            check_weights(
+                name, weights, node_first_edge_ids, edge_destination_node_ids
+            )
+        return (
+            weights,
+            parse_off_graph_weight_per_km(name, off_graph_weight_per_km),
+            used_metrics,
+            not accessed_edge_keys.isdisjoint(ELEVATION_KEYS),
+        )
+
+    def _ensure_metric_weights(
+        self,
+        metric_record: Metric,
+        computing: frozenset[str] = frozenset(),
+    ) -> None:
+        # Ensure `metric_record.weights` is computed from its definition when missing.
+        if (
+            metric_record.weights is not None
+            or metric_record.definition is None
+        ):
+            return
+        next_computing = computing | {metric_record.name}
+        weights, off_graph_weight_per_km, used_metrics, reads_elevations = (
+            self._compute_weights_from_definition(
+                metric_record.name,
+                metric_record.definition,
+                computing=next_computing,
+            )
+        )
+        metric_record.weights = weights
+        metric_record.reads_elevations = reads_elevations
+        metric_record.off_graph_weight_per_km = off_graph_weight_per_km
+        if used_metrics is not None:
+            metric_record.used_metrics = used_metrics
+        metric_record.min_weight_per_length_unit = None
+
+    def _read_metrics(
+        self, *, compute_weights: bool = True
+    ) -> dict[str, Metric]:
+        # Return the metrics other than `length`, by name. First sync any edits
+        # made directly on `graph_object`. When `compute_weights` is True,
+        # compute any lazy or invalidated recomputable metrics.
+        if self._metrics:
+            self._sync_graph_edits()
+            if compute_weights:
+                for metric_record in self._metrics.values():
+                    self._ensure_metric_weights(metric_record)
+        return self._metrics
+
+    def _read_metric(
+        self, metric: str, *, compute_weights: bool = True
+    ) -> Metric:
+        # Return the record of a metric, as `_read_metrics` reads it. The record
+        # of `length` is built without a read of the edges.
+        if metric == "length":
+            record = self._length_metric
+            if (
+                record is None
+                or record.graph_object is not self.graph_object
+                or record.units != self.geograph_units
+            ):
+                # The weight of 1 km of an off-graph leg is 1 km in
+                # `geograph_units`
+                record = self._length_metric = Metric(
+                    "length",
+                    self.geograph_units,
+                    None,
+                    None,
+                    get_units_per_km(self.geograph_units),
+                    min_weight_per_length_unit=1.0,
+                    graph_object=self.graph_object,
+                )
+            return record
+        metrics = self._read_metrics(compute_weights=False)
+        if metric not in metrics:
+            raise ValueError(
+                f"Unknown metric {metric!r}: the metrics of this geograph are "
+                f"{['length', *metrics]}. An edit of the network removes raw "
+                "metrics that have no definition"
+                + (
+                    f". {metric!r} is the `default_metric` of this geograph: "
+                    "create this metric again, or set `default_metric`"
+                    if metric == self.default_metric
+                    else ""
+                )
+            )
+        record = metrics[metric]
+        if compute_weights:
+            self._ensure_metric_weights(record)
+        return record
+
+    def _read_metric_weights(self, metric: str) -> array | memoryview:
+        # The weight of each edge in a metric, by edge id. The record of
+        # `length` has no weights: they are the lengths of the edges.
+        weights = self._read_metric(metric).weights
+        if weights is None:
+            return self._read_edge_arrays()[2]
+        return weights
+
+    @property
+    def metric_table(self) -> list[dict]:
+        """
+        The info of each metric (see `create_metric`): what describes the metric,
+        without the weights of its edges. The first one is `length`, with its units:
+        `geograph_units`. A geograph loaded from a network file also gives the
+        `description` of the lengths of its file. The info of another metric has
+        its `name`, its `units` and `description` if it has them, and
+        `off_graph_weight_per_km`: the weight of 1 km of an off-graph leg. The list is
+        new at each call and read only: `create_metric` makes the metrics.
+        """
+        length = {"name": "length", "units": self.geograph_units}
+        if self._length_description is not None:
+            length["description"] = self._length_description
+        return [length] + [
+            metric_record.get_info()
+            for metric_record in self._read_metrics(
+                compute_weights=False
+            ).values()
+        ]
+
+    @property
+    def metrics(self) -> list[str]:
+        """
+        The name of each metric, in the order of `metric_table`: `length` first, then
+        the metrics that `create_metric` made. A search takes one of these names as
+        its `metric`.
+        """
+        return ["length", *self._read_metrics(compute_weights=False)]
+
+    def create_metric(
+        self,
+        name: str,
+        *,
+        weight_per_km: float | dict | None = None,
+        class_weight_per_km: dict | None = None,
+        weight_at_hub: dict | None = None,
+        weighted_sum_of: dict[str, float] | None = None,
+        edge_weight_fn: Callable | None = None,
+        off_graph_weight_per_km: float | None = None,
+        edge_weights: dict | None = None,
+        units: str | None = None,
+        description: str | None = None,
+        lazy: bool = False,
+    ) -> None:
+        """
+        Function:
+
+        - Create a metric: one weight for each edge, under a name. `get_shortest_path(metric=name)` then finds the route with the smallest total of these weights
+        - Every optional argument is None by default. A call gives exactly one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`. A weight is a number of zero or more. None in place of a weight closes its edges: no route by this metric takes them. An edge mode is the kind of transport of an edge: `road`, `rail`, `sea` or `air`
+        - By default (`lazy=False`), the call computes the weights at once. With `lazy=True`, the call checks argument types, metric names, class and mode keys, and `off_graph_weight_per_km`, and defers edge checks and weight computation until `prepare()` or the next read. A metric of the same name is replaced, and no other metric changes
+        - The geograph keeps the definition of the metric across edits and `reset_cache()`. After an edit, the geograph drops the weights in O(1) and computes them again lazily at `prepare()` or the next read. If an edge named in `edge_weights` was removed, recomputation raises `ValueError`.
+        - A metric made with `weighted_sum_of` or `edge_weight_fn` keeps its previous weights and drops its definition when a metric that it reads is replaced or removed. An edit removes it if it depends on a raw metric without a definition
+        - On a reduced geograph, the next query or `prepare()` builds the reduction again for the new metric, unless it is a weighted sum of metrics (see `create_reduction`)
+        - Example: `geograph.create_metric("hours", weight_per_km={"road": 1 / 60, "rail": 1 / 40}, off_graph_weight_per_km=1 / 30, class_weight_per_km={"motorway": 1 / 90}, weight_at_hub={"rail_terminal": {"rail": 4}}, units="h")`
+
+        Required Arguments:
+
+        - `name`: The name of the metric: small letters, digits and `_`, starting with a letter; not `length`
+
+        Optional Arguments:
+
+        - `weight_per_km`: The weight of 1 km: the weight of an edge is its weight per km times its km. The lengths of the geograph must be in km
+            - A number is the weight per km of every edge
+            - A dict is `{edge mode: weight of 1 km}` (see `class_table`). The dict must have the edge mode of each class that has an edge and that `class_weight_per_km` does not name. None closes an edge mode
+            - The edge mode of an edge without a class is None. With a dict, the key None gives the weight per km of such an edge, and the dict must have it when the geograph has such an edge. `weight_at_hub` adds nothing to it
+        - `class_weight_per_km`: With `weight_per_km`, `{name of a class: weight of 1 km}`: the weight per km of the edges of this class, in place of the weight per km of their edge mode. None closes a class
+        - `weight_at_hub`: With `weight_per_km`, `{node mode of a hub: {edge mode: weight}}`. A hub is a port, an airport or a rail terminal. This is the weight that is added to an edge of this edge mode when it leaves a node of this node mode, and when it enters one. `{"port": {"sea": 12}}` adds 12 to each sea edge that enters a port, and to each sea edge that leaves a port. A hub weight is a number of zero or more: it cannot be None
+        - `weighted_sum_of`: `{name of a metric: coefficient}`: the weight of an edge is the sum of its weight in each metric times the coefficient, a finite number above zero. `length` may be one of the metrics. An edge that is closed in one of these metrics is closed in the sum. The sum keeps its weights when one of these metrics is created again
+        - `edge_weight_fn`: A function that takes the dictionary of an edge (see `get_edges`) and returns its weight. It is called once for each edge, and for the edges only. It needs `off_graph_weight_per_km`
+        - `off_graph_weight_per_km`: The weight of 1 km of an off-graph leg, a finite number of zero or more. An off-graph leg is the straight line between a point of a query and its node
+            - `edge_weight_fn` and a dict of `weight_per_km` need it
+            - When it is None, a number of `weight_per_km` gives this weight, and a sum adds the weights per km of the off-graph legs of its metrics
+        - `edge_weights`: `{(origin_id, destination_id): weight}`: the weight of these edges, in place of the weight computed above
+        - `units`: The units of the weights, as free text
+        - `description`: Where the weights come from, as free text; the text of this call when None
+        - `lazy`: If `True`, defer computing edge weights until `prepare()` or the next read. When replacing an existing metric with `edge_weight_fn` or a self-referencing `weighted_sum_of`, the call computes the weights at once even with `lazy=True`. If `False`, compute them now.
+
+        Raises:
+
+        - `TypeError`: `lazy` is not a bool, or `edge_weight_fn` is not callable
+        - `ValueError`: An argument breaks a rule above. The message names the argument, or the two nodes of the first edge with a weight below zero or not a number
+        """
+        self._sync_graph_edits()
+        check_is_bool(lazy, "lazy")
+        self._check_metric_name(name)
+        self._check_one_weight_definition(
+            weight_per_km, weighted_sum_of, edge_weight_fn
+        )
+        self._check_weight_per_km_arguments(
+            weight_per_km, class_weight_per_km, weight_at_hub
+        )
+        self._check_edge_weight_fn_arguments(
+            edge_weight_fn, off_graph_weight_per_km
+        )
+        for arg_name, arg_value in (
+            ("class_weight_per_km", class_weight_per_km),
+            ("weight_at_hub", weight_at_hub),
+            ("weighted_sum_of", weighted_sum_of),
+            ("edge_weights", edge_weights),
+        ):
+            if arg_value is not None and not isinstance(arg_value, Mapping):
+                raise TypeError(f"{arg_name} must be a dict, not {arg_value!r}")
+        if weight_at_hub is not None:
+            for hub, modes in weight_at_hub.items():
+                if not isinstance(modes, Mapping):
+                    raise TypeError(
+                        f"weight_at_hub[{hub!r}] must be a dict, "
+                        f"not {modes!r}"
+                    )
+        description = description or build_default_description(
+            weight_per_km=weight_per_km,
+            class_weight_per_km=class_weight_per_km,
+            weight_at_hub=weight_at_hub,
+            weighted_sum_of=weighted_sum_of,
+            edge_weight_fn=edge_weight_fn,
+            off_graph_weight_per_km=off_graph_weight_per_km,
+            edge_weights=edge_weights,
+        )
+        replaces_self_in_sum = (
+            weighted_sum_of is not None
+            and name in weighted_sum_of
+            and name in self._metrics
+        )
+        replaces_self_with_fn = (
+            edge_weight_fn is not None and name in self._metrics
+        )
+        available_metrics = (
+            tuple(self._metrics) if edge_weight_fn is not None else None
+        )
+        definition = MetricDefinition(
+            weight_per_km=(
+                dict(weight_per_km)
+                if isinstance(weight_per_km, dict)
+                else weight_per_km
+            ),
+            class_weight_per_km=(
+                dict(class_weight_per_km)
+                if class_weight_per_km is not None
+                else None
+            ),
+            weight_at_hub=(
+                {hub: dict(modes) for hub, modes in weight_at_hub.items()}
+                if weight_at_hub is not None
+                else None
+            ),
+            weighted_sum_of=(
+                dict(weighted_sum_of) if weighted_sum_of is not None else None
+            ),
+            edge_weight_fn=edge_weight_fn,
+            off_graph_weight_per_km=off_graph_weight_per_km,
+            edge_weights=(
+                dict(edge_weights) if edge_weights is not None else None
+            ),
+            available_metrics=available_metrics,
+        )
+        used_metrics: frozenset[str] | None = None
+        # A lazy metric of a function on a geograph with elevations may read
+        # them: an edit removes it until its first computation says otherwise
+        reads_elevations = (
+            edge_weight_fn is not None and self._elevations is not None
+        )
+        if lazy and not replaces_self_in_sum and not replaces_self_with_fn:
+            resolved_off_graph_weight_per_km = (
+                self._validate_lazy_metric_definition(name, definition)
+            )
+            weights = None
+        else:
+            (
+                weights,
+                resolved_off_graph_weight_per_km,
+                used_metrics,
+                reads_elevations,
+            ) = self._compute_weights_from_definition(name, definition)
+        # Replacing a metric with a definition that reads its own prior weights
+        # detaches the new metric, because the prior version no longer exists.
+        if replaces_self_in_sum or (
+            used_metrics is not None and name in used_metrics
+        ):
+            stored_definition = None
+            plain_sum_of = None
+        else:
+            if (
+                definition.available_metrics is not None
+                and name in definition.available_metrics
+            ):
+                definition = replace(
+                    definition,
+                    available_metrics=tuple(
+                        m for m in definition.available_metrics if m != name
+                    ),
+                )
+            stored_definition = definition
+            plain_sum_of = (
+                None
+                if weighted_sum_of is None or edge_weights
+                else dict(weighted_sum_of)
+            )
+        # Before replacing `name`, freeze any metric that depended on the
+        # previous definition of `name` so it keeps its prior weights.
+        self._detach_dependent_metrics(name)
+        # The metric is kept when every check has passed
+        self._metrics[name] = Metric(
+            name,
+            units,
+            description,
+            weights,
+            resolved_off_graph_weight_per_km,
+            plain_sum_of=plain_sum_of,
+            definition=stored_definition,
+            used_metrics=(
+                used_metrics if stored_definition is not None else None
+            ),
+            reads_elevations=reads_elevations,
+        )
+
+    def _validate_lazy_metric_definition(
+        self, name: str, definition: MetricDefinition
+    ) -> float:
+        # Validate definition arguments and resolve `off_graph_weight_per_km`
+        # without reading edge arrays, so `create_metric(..., lazy=True)` fails
+        # fast on invalid settings and keeps `metric_table` accurate.
+        if definition.edge_weights is not None:
+            for edge, weight in definition.edge_weights.items():
+                if not (isinstance(edge, tuple) and len(edge) == 2):
+                    raise ValueError(
+                        "edge_weights keys must be (origin_id, destination_id) "
+                        f"pairs: got {edge!r}"
+                    )
+                if weight is not None:
+                    parsed = float(weight)
+                    if not parsed >= 0:
+                        raise ValueError(
+                            f"edge_weights weight for {edge!r} must be zero "
+                            f"or more: got {weight!r}"
+                        )
+        if definition.weighted_sum_of is not None:
+            summed_off_graph = resolve_weighted_sum_off_graph_weight(
+                definition.weighted_sum_of,
+                {"length": self._read_metric("length"), **self._metrics},
+            )
+            off_graph = (
+                summed_off_graph
+                if definition.off_graph_weight_per_km is None
+                else definition.off_graph_weight_per_km
+            )
+            return parse_off_graph_weight_per_km(name, off_graph)
+        if definition.weight_per_km is not None:
+            _, _, off_graph = resolve_weights_per_km(
+                definition.weight_per_km,
+                definition.class_weight_per_km,
+                definition.weight_at_hub,
+                definition.off_graph_weight_per_km,
+                self.class_table,
+                self.node_mode_table,
+                edge_class_ids=None,
+            )
+            return parse_off_graph_weight_per_km(name, off_graph)
+        return parse_off_graph_weight_per_km(
+            name, definition.off_graph_weight_per_km
+        )
+
+    def _check_metric_name(self, name: str) -> None:
+        """Raise a ValueError when `name` cannot name a metric: small letters,
+        digits and `_`, starting with a letter, and not `length`."""
+        if (
+            not (
+                isinstance(name, str) and re.fullmatch("[a-z][a-z0-9_]*", name)
+            )
+            or name == "length"
+        ):
+            raise ValueError(
+                "The name of a metric has small letters, digits and '_', starts "
+                f"with a letter and is not 'length': got {name!r}"
+            )
+
+    def _check_one_weight_definition(
+        self,
+        weight_per_km: float | dict | None,
+        weighted_sum_of: dict[str, float] | None,
+        edge_weight_fn: Callable | None,
+    ) -> None:
+        """Raise a ValueError unless the caller defines the weights with exactly
+        one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`."""
+        if [weight_per_km, weighted_sum_of, edge_weight_fn].count(None) != 2:
+            raise ValueError(
+                "create_metric takes exactly one of weight_per_km, "
+                "weighted_sum_of and edge_weight_fn"
+            )
+
+    def _check_weight_per_km_arguments(
+        self,
+        weight_per_km: float | dict | None,
+        class_weight_per_km: dict | None,
+        weight_at_hub: dict | None,
+    ) -> None:
+        """Raise a ValueError when `class_weight_per_km` or `weight_at_hub` comes
+        without `weight_per_km`, or when `weight_per_km` comes on a geograph whose
+        lengths are not in km."""
+        if weight_per_km is None:
+            if class_weight_per_km is not None:
+                raise ValueError(
+                    "class_weight_per_km needs weight_per_km: it replaces the "
+                    "weight per km of the edge mode of a class"
+                )
+            if weight_at_hub is not None:
+                raise ValueError(
+                    "weight_at_hub needs weight_per_km: a hub weight is added "
+                    "to the weight that a weight per km gives"
+                )
+        elif self.geograph_units != "km":
+            raise ValueError(
+                "weight_per_km needs lengths in km: the lengths of this "
+                f"geograph are in {self.geograph_units!r}"
+            )
+
+    def _check_edge_weight_fn_arguments(
+        self,
+        edge_weight_fn: Callable | None,
+        off_graph_weight_per_km: float | None,
+    ) -> None:
+        """Raise a TypeError when `edge_weight_fn` is not callable, or a
+        ValueError when it comes without `off_graph_weight_per_km`."""
+        if edge_weight_fn is None:
+            return
+        if not callable(edge_weight_fn):
+            raise TypeError("edge_weight_fn must be callable or None")
+        if off_graph_weight_per_km is None:
+            raise ValueError(
+                "edge_weight_fn needs off_graph_weight_per_km: the weight of 1 km "
+                "of an off-graph leg. The function is called for the edges only"
+            )
+
+    def remove_metric(self, name: str) -> None:
+        """
+        Function:
+
+        - Remove a metric that `create_metric` made, or that a loader read
+        - Example: `geograph.remove_metric("hours")`
+
+        Required Arguments:
+
+        - `name`: The name of a metric of `metrics`, other than `length`; an unknown name raises a ValueError
+        """
+        if name == "length":
+            raise ValueError("The metric 'length' cannot be removed")
+        self._read_metric(name, compute_weights=False)
+        self._detach_dependent_metrics(name)
+        del self._metrics[name]
+        self._remove_metric_hierarchies(name)
+
+    def _detach_dependent_metrics(self, name: str) -> None:
+        # A metric that reads `name` (via `weighted_sum_of` or `edge_weight_fn`)
+        # keeps its prior weights when `name` is replaced or removed. Compute
+        # any lazy dependent first, then drop its `plain_sum_of` and `definition`.
+        for metric_record in self._metrics.values():
+            if metric_record.name == name:
+                continue
+            if name not in self._get_metric_dependencies(metric_record):
+                continue
+            if metric_record.weights is None:
+                self._ensure_metric_weights(metric_record)
+            if name in self._get_metric_dependencies(metric_record):
+                metric_record.plain_sum_of = None
+                metric_record.definition = None
+                metric_record.used_metrics = None
+
+    @property
+    def has_elevations(self) -> bool:
+        """
+        True when the geograph has the elevation of its nodes and the elevation changes of its edges: from a network file that holds them, or from `add_elevations`. An edit of the network removes them.
+        """
+        self._read_edge_arrays()  # an edit drops the elevations of the geograph
+        return self._elevations is not None
+
+    def add_elevations(
+        self,
+        *,
+        cache_dir: str | os.PathLike | None = None,
+        offline: bool | None = None,
+        keep_tiles: bool = True,
+    ) -> None:
+        """
+        Function:
+
+        - Add the elevation of each node, and the elevation gain, the elevation loss and the steepest grade of each edge, from the elevation of the ground. The call creates no metric
+        - `get_node_elevations` gives the elevations of the nodes. In the dictionary of an edge (see `get_edges`), `elevation_gain` and `elevation_loss` give the metres that the edge climbs and descends along its line. `steepest_grade_percent` gives its steepest grade. The `edge_weight_fn` of a metric can read these keys (see `create_metric`)
+        - Example: `city.add_elevations()`, then `city.create_metric("climb", edge_weight_fn=lambda edge: edge["elevation_gain"], off_graph_weight_per_km=0, units="m")`. `city.get_shortest_path(origin_node, destination_node, metric="climb")` then finds the route that climbs the fewest metres
+        - The line of an edge goes from its origin node through its shape points to its destination node. The call reads the elevation every 30 m along this line, so a climb between two nodes counts. Each edge reads its own line in its own direction. So on a two-way street, the gain of one edge is the loss of the other
+        - Take a route without a ferry, a sea lane, a flight or a node on a void. Along it, the gains minus the losses equal the difference of the elevations of its two end nodes. The error is at most 1 m plus 0.1 m for each edge. It comes from two roundings. `get_node_elevations` rounds each elevation to the metre, and the geograph keeps each gain and loss in decimetres
+        - The steepest grade of an edge is the largest rise over run between two consecutive points of its line, in the direction of the edge. The points are 30 m apart or less. The grade is 0 for an edge that never climbs. The dictionary of an edge gives the grade in percent. The geograph keeps it, and the file stores it, in permille
+        - The mean grade of a long edge hides a steep part. To close the edges that are steeper than 8 %, give a metric `edge_weight_fn=lambda edge: None if edge["steepest_grade_percent"] > 8 else edge["length"]`
+        - The geograph keeps the values until an edit. A save writes them. A geograph loaded from such a file has them at once, without a read of the tiles (see `has_elevations`)
+        - A call on a geograph that already has elevations changes nothing, and gives a `UserWarning`. Read `has_elevations` before the call
+        - The elevations come from the AWS Terrain Tiles. A tile is a file in the format `skadi`, with the elevation of the ground on a grid of about 30 m. Each tile covers a square of 1 x 1 degree and has up to 19 MB. The first call downloads the tiles of the area of the geograph into the cache directory. A later call reads them from the cache. `clear_geograph_cache` does not remove them
+        - Before it downloads, the call counts the missing tiles. When they exceed 100 MB (`scgraph.infrastructure.files.LARGE_DOWNLOAD_BYTES`), it logs one warning with their count and their size
+        - During the call, the memory holds one tile at a time (26 MB). It also holds 28 bytes for each edge, 6 bytes for each node, and about 650 bytes for each edge on a bridge or in a tunnel. The call reads each tile once. Its time grows with the total length of the edges. The streets of a large city take a few seconds. After the call, the geograph keeps 6 bytes for each edge and 2 bytes for each node
+        - An edit of the network removes the elevations with a `UserWarning`. It also removes each metric whose `edge_weight_fn` read them (see `add_edge`)
+        - A metric whose `edge_weight_fn` read an elevation key before the call, such as `edge.get("elevation_gain", 0)`, computes its weights again with the elevations. A metric that depends on this metric computes its weights again too
+        - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: its gain, loss and steepest grade are 0, because the tiles give the sea floor under a ship. A geograph without classes reads the tiles for every edge
+        - A vehicle on a bridge or a connector is not on the ground under it. A vehicle in a tunnel is not on the ground above it. So a bridge, a tunnel and a connector take their gain and loss from the elevations of their two end nodes only. Their gain minus their loss is the difference of the elevations of their nodes, within about 1 m of the rounded elevations that `get_node_elevations` gives. Their steepest grade is their gain over the length of their line
+        - A connector is a straight line between a hub and a road or a railway. A pipeline or `GeoGraph.join` builds it, with the class `road_connector` or `rail_connector`
+        - A long bridge or tunnel is often mapped as several ways. The node where two of these ways meet is inside the bridge or the tunnel, and the ground at this node is not where a vehicle drives. An end of a bridge or a tunnel is a node that has an edge on the bridge or in the tunnel and an edge on the ground
+        - A node inside a bridge or a tunnel gets an elevation on the line between its two nearest ends. The elevation is in proportion to the length along the bridge or the tunnel from each end. So the bridge or the tunnel climbs at one grade between its ends
+        - Example: a node in a tunnel is 1.541 km from an end at 3,217 m and 1.554 km from an end at 3,190 m. Its elevation is 3,217 + (1.541 / (1.541 + 1.554)) x (3,190 - 3,217) = 3,203.6 m
+        - A node with one end gets the elevation of this end. A node without an end keeps the elevation of the ground. The call ignores an end that is on a void
+        - The call applies the rules of the bridges and the tunnels to a geograph that knows its bridges and tunnels. A geograph that `load_from_osm` built in this session knows them. The option `add_elevations` of the pipelines applies the same rules. A network file does not store the bridges and the tunnels, and an edit of the network removes them. So on a geograph loaded from a file, a bridge gets the elevations of the ground under it. A tunnel gets the elevations of the ground above it
+        - A grid point without an elevation (a void) is skipped. A grid point below 0 m reads 0 m: under water, the tiles give the bed of the sea, and a road beside the water must not dive to it. So the few roads below sea level, such as at the Dead Sea, read 0 m
+        - In very steep terrain, such as a gorge of the Himalaya, a slope may rise hundreds of metres above a road. A grid point near the road may read this slope. A few edges then climb more than their road can
+        - Credit: the call adds the record of the tiles to the `sources` of `metadata`. A save writes it, and `get_scgraph_info` gives its credit in `attribution`. Give this credit where you show a result. An edit that removes the elevations also removes this record
+
+        Optional Arguments:
+
+        - `cache_dir`: The cache directory that keeps the tiles, in its folder `elevation`. None is the cache directory of scgraph (see `load_geograph`)
+        - `offline`: Whether to read only the tiles of the cache, without a download. None is True when the environment variable `SCGRAPH_OFFLINE` is `1`, and False otherwise
+        - `keep_tiles`: Whether to keep the tiles in the cache. False deletes each tile that the call downloaded, just after its read. The disk then holds one downloaded tile at a time, and a later call downloads it again. The tiles that the cache held before the call stay. Use `keep_tiles=False` for a large area. The roads of Brazil touch up to 821 tiles, up to 15.6 GB
+
+        Raises:
+
+        - `TypeError`: `offline` is not a bool or None, or `keep_tiles` is not a bool
+        - `FileNotFoundError`: The call is offline, and the cache does not hold a tile. The message names the tile
+        - `requests.RequestException`: A download failed. The geograph gets no elevations
+        - `ValueError`: An edge climbs or descends more than 6,553.5 m, the most that the decimetres of the geograph hold, also without a save
+        """
+        if offline is not None:
+            check_is_bool(offline, "offline")
+        check_is_bool(keep_tiles, "keep_tiles")
+        if self.has_elevations:
+            warnings.warn(
+                "The geograph already has elevations: add_elevations() changes "
+                "nothing. Read geograph.has_elevations before the call.",
+                stacklevel=2,
+            )
+            return
+        self._elevations = elevation_tiles.compute_edge_elevations(
+            self._get_arrays_for_elevations(),
+            node_mode_table=self.node_mode_table,
+            class_table=self.class_table,
+            cache_dir=cache_dir,
+            offline=offline,
+            keep_tiles=keep_tiles,
+        )
+        self.metadata = elevation_tiles.add_credit_of_elevation_tiles(
+            self.metadata
+        )
+        # A metric whose function read an elevation key before this call
+        # computed its weights without the elevations. This metric, and each
+        # metric that depends on it, computes its weights again at its next read.
+        names_to_compute_again = self._list_metric_names_with_dependents(
+            {
+                name
+                for name, record in self._metrics.items()
+                if record.reads_elevations
+            }
+        )
+        for name in names_to_compute_again:
+            metric_record = self._metrics[name]
+            if metric_record.definition is not None:
+                metric_record.weights = None
+                metric_record.min_weight_per_length_unit = None
+        if names_to_compute_again:
+            # The reduction and the graph of each metric hold the old weights
+            self._drop_reduction()
+
+    def get_node_elevations(
+        self,
+        node_ids: list[int] | None = None,
+        *,
+        cache_dir: str | os.PathLike | None = None,
+        offline: bool | None = None,
+        keep_tiles: bool = True,
+    ) -> list[int | None]:
+        """
+        Function:
+
+        - Get the elevation of each node, in metres above the EGM96 geoid (the mean sea level), as the elevation tiles give it, rounded to the metre
+        - A node inside a bridge or a tunnel gets an elevation on the line between its ends, as `add_elevations` says. A node on a void of the tiles gets None. A node of the node mode `sea` gets 0: the tiles give the sea floor under a ship. A port gets the elevation of the road node, or else the rail node, that its connector joins, so the connector climbs nothing: the point of a port is rounded in its table, and its ground may be a hill above the quay or the bed of a lake. A port joined to no road or rail node gets 0
+        - A geograph with elevations (see `has_elevations`) reads them. Another geograph reads the tiles of the requested nodes only, and of the two ends of a requested node inside a bridge or a tunnel, with the same reader and rounding, and keeps nothing. Both give the same values
+        - The highest point of an edge that reads the tiles may lie between its two nodes. It is at most the smaller of (the elevation of its origin + its elevation gain) and (the elevation of its destination + its elevation loss). The bound does not hold for a ferry, a sea lane or a flight, which climb nothing
+        - Example: `geograph.get_node_elevations([0, 1])` gives `[2370, 2394]`
+
+        Optional Arguments:
+
+        - `node_ids`: The ids of the nodes, in the order of the result. None gives every node
+        - `cache_dir`, `offline`, `keep_tiles`: As in `add_elevations`. They apply only when the geograph has no elevations and the call reads the tiles
+
+        Raises:
+
+        - `TypeError`, `ValueError`: A node id is not the id of a node of the geograph. The check comes before any tile read
+        - `TypeError`: `offline` is not a bool or None, or `keep_tiles` is not a bool
+        - `FileNotFoundError`: The call is offline, and the cache does not hold a tile
+        - `requests.RequestException`: A download failed
+        """
+        if offline is not None:
+            check_is_bool(offline, "offline")
+        check_is_bool(keep_tiles, "keep_tiles")
+        node_count = len(self.nodes)
+        if node_ids is None:
+            node_ids = range(node_count)
+        node_ids = [check_node_id(i, node_count, "Node") for i in node_ids]
+        if self.has_elevations:
+            node_elevations = self._elevations["node_elevations_m"]
+        else:
+            node_elevations = elevation_tiles.compute_node_elevations(
+                self._get_arrays_for_elevations(),
+                node_ids,
+                node_mode_table=self.node_mode_table,
+                class_table=self.class_table,
+                cache_dir=cache_dir,
+                offline=offline,
+                keep_tiles=keep_tiles,
+            )
+        return [
+            (
+                None
+                if node_elevations[node_id] == VOID
+                else node_elevations[node_id]
+            )
+            for node_id in node_ids
+        ]
+
+    def _get_arrays_for_elevations(self) -> dict[str, array | memoryview]:
+        # The arrays that `elevation_tiles.compute_edge_elevations` reads, by the
+        # node ids and the edge ids of the geograph
+        arrays = self._get_arrays_by_node_id(save_shapes=True)
+        arrays["node_mode_ids"] = self._read_node_mode_ids()
+        return arrays
+
+    def get_graph_object(self, metric: str | None = None) -> Graph:
+        """
+        Function:
+
+        - Get the `Graph` that a search by a metric runs on: the edges of the geograph, with the weights of the metric. A search called on it returns the total of the metric under the key `length`
+        - For `length`, it is `graph_object`. For another metric, the graph is built at the first call and kept until the metric is created again or removed
+        - On a reduced geograph (see `create_reduction`), the graph reads the reduction of the geograph. The first call after `create_reduction(lazy=True)` builds the reduction for the metrics of the geograph. When a metric was created, created again or removed since the build, the call builds the reduction again. A build takes about the time of `create_reduction()` with these metrics.
+        - The graph of a metric is also replaced when the reduction is built again or dropped: at `create_reduction()`, at `remove_reduction()`, at an edit, at `reset_cache()`, at `graph_object.reset_cache()`, and when another metric changes. A graph that the caller kept still reads the replaced reduction and keeps it in memory: call `get_graph_object` again after such a change. A new metric made with `weighted_sum_of` needs no new reduction, unless it has `edge_weights` or a metric that it names was created again or removed
+        - Example: `geograph.get_graph_object("hours").dijkstra(origin_id=0, destination_id=2)`
+
+        Optional Arguments:
+
+        - `metric`: The name of a metric of `metrics`; an unknown name raises a ValueError. None is the `default_metric` of the geograph, which is 'length' unless a loader or the caller set it
+        """
+        if metric is None:
+            metric = self.default_metric
+        if (
+            metric == "length"
+            and not self._metrics
+            and not self._reduction_metrics
+        ):
+            graph = self.graph_object
+            graph_reduction = graph._reduction
+            if graph_reduction is self._reduction and (
+                graph_reduction is not None
+                or (
+                    self._reduction_settings is None
+                    and not graph._has_reduction_settings
+                )
+            ):
+                return graph
+        metric_record = self._read_metric(metric)
+        reduction = self._read_reduction()
+        if metric_record.graph_object is None:
+            node_first_edge_ids, edge_destination_node_ids, _ = (
+                self._read_edge_arrays()
+            )
+            # The graph reads the three arrays in place and keeps them alive
+            graph = Graph._from_edge_arrays(
+                node_first_edge_ids,
+                edge_destination_node_ids,
+                metric_record.weights,
+            )
+            if reduction is not None and metric_record.plain_sum_of is None:
+                self._reduce_graph_of_metric(
+                    graph,
+                    reduction,
+                    self._find_reduction_metric_id(metric_record),
+                )
+            elif reduction is not None:
+                # The graph of a plain sum reads the arrays of the reduction,
+                # with the weights of the sum as its one metric
+                self._reduce_graph_of_metric(
+                    graph,
+                    reduction.with_metric_weights(
+                        *self._get_reduction_weights_of_metric(
+                            reduction, metric_record
+                        )
+                    ),
+                    0,
+                )
+            self._apply_hierarchy_settings(metric, graph)
+            metric_record.graph_object = graph
+        return metric_record.graph_object
