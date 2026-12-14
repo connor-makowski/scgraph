@@ -30,18 +30,27 @@ curve. The header gives the count of the nodes of each node mode, in the rows of
 
 HOW A RUN GOES
 
-1. Keep the node modes. `select_edges` finds the nodes of the kept node modes, and
-   the edges between them. An array that keeps one range of positions of a mapped
-   file stays a view of the file, without a copy.
+Steps 1 to 3 flag the kept nodes and edges, with one byte for each node and each
+edge of the network. Step 4 then takes the part in one pass.
+
+1. Keep the node modes. A node of a kept node mode is flagged.
 2. Cut by the bbox and by the classes. A node of a node mode that the bbox cuts stays
-   when it is inside the bbox. An edge stays when its two ends stay and its class is
-   one of `classes`.
+   flagged when it is inside the bbox. An edge is flagged when its class is one of
+   `classes`.
 3. Keep each strongly connected component of at least `min_node_count_of_component`
-   nodes, as a read of a source does. An edge between two components is dropped.
-   None keeps the largest component only, and 0 keeps every node and every edge. The
-   chains are not contracted again: a junction that lost a road in step 2 stays as a
-   node.
-4. Build the header. The node mode table holds the kept node modes, each with the
+   nodes, as a read of a source does. `select_edges` gives the graph of the flagged
+   nodes and edges, and `keep_strongly_connected_components` finds its components.
+   An edge between two components is dropped. None keeps the largest component
+   only, and 0 keeps every node and every edge. The chains are not contracted again:
+   a junction that lost a road in step 2 stays as a node.
+4. Select the part. `select_edges` keeps the flagged nodes, and each flagged edge
+   between two of them in one component (`scgraph/cpp/src/edge_selection.hpp`). An
+   array that keeps one range of positions of a mapped file stays a view of the file,
+   without a copy. An edge with a reversed shape reads the shape of its reverse edge
+   (`scgraph/cpp/src/reversed_shapes.hpp`). When the classes drop the reverse edge,
+   the kept edge gets its own shape points: the points of the reverse edge, read
+   backwards.
+5. Build the header. The node mode table holds the kept node modes, each with the
    count of its nodes. The class table and the metric table stay whole. Each node
    keeps its id in the network as its external node id.
 
@@ -93,12 +102,15 @@ WHAT THE HEADER OF A PART RECORDS
 import logging
 from array import array
 from collections.abc import Iterable, Sequence
+from itertools import compress, repeat
+from operator import add, and_
 
 from scgraph.geometry.coordinates import encode_coordinate, get_units_per_degree
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly import assembly
 from scgraph.network_model import network_file
+from scgraph.search.components import keep_strongly_connected_components
 from scgraph.network_model.node_modes import (
     build_node_mode_ids,
     get_default_node_mode_table,
@@ -213,55 +225,48 @@ def select_part(
     ]
     part = dict(arrays)
     # The id of a node in the network, which the node keeps in the part. The
-    # components of step 3 also read it, to keep each junction whole.
+    # junctions of step 3 also read it.
     part.setdefault("external_node_ids", array("q", range(node_count)))
+    # The id of the node mode of each node, in the rows of `node_mode_table`
+    part["node_mode_ids"] = build_node_mode_ids(node_mode_table)
     with log_step(
         logger,
         "select the nodes and the edges of the part",
         assembly.count_nodes_and_edges(part),
     ) as counts:
-        # 1. Keep the node modes
-        if not all(is_node_mode_kept):
-            part = _select_node_modes(
-                part, build_node_mode_ids(node_mode_table), is_node_mode_kept
+        # 1. and 2. Flag the node modes, and cut by the bbox and by the classes
+        is_node_kept = _flag_nodes_by_node_mode_and_bbox(
+            part,
+            bbox,
+            is_node_mode_kept,
+            [
+                node_modes_cut_by_bbox is None or name in node_modes_cut_by_bbox
+                for name in node_mode_names
+            ],
+        )
+        # An edge without a class has the id NO_CLASS_ID, which no name gives
+        is_edge_kept = (
+            None
+            if is_class_kept is None
+            else bytes(part["edge_class_ids"]).translate(is_class_kept)
+        )
+        # 3. Keep the strongly connected components
+        labels = None
+        if min_node_count_of_component != 0:
+            is_node_kept, labels = _flag_nodes_of_kept_components(
+                part, is_node_kept, is_edge_kept, min_node_count_of_component
             )
-        # The id of the node mode of each node in the part
-        part["node_mode_ids"] = build_node_mode_ids(kept_node_mode_table)
-        # 2. Cut by the bbox and by the classes
-        if bbox is not None or classes is not None:
-            part = assembly.renumber_nodes(
-                part,
-                _list_nodes_that_the_bbox_keeps(
-                    part,
-                    bbox,
-                    {
-                        node_mode_id
-                        for node_mode_id, row in enumerate(kept_node_mode_table)
-                        if node_modes_cut_by_bbox is None
-                        or row.get("name") in node_modes_cut_by_bbox
-                    },
-                ),
-                keeps_edge_order=True,
-                # An edge without a class has the id NO_CLASS_ID, which no name
-                # gives
-                is_edge_kept=(
-                    None
-                    if is_class_kept is None
-                    else bytes(part["edge_class_ids"]).translate(is_class_kept)
-                ),
-            )
+        # 4. Select the part
+        part = _select_nodes_and_edges(part, is_node_kept, is_edge_kept, labels)
         counts.update(assembly.count_nodes_and_edges(part, "kept_"))
-    # 3. Keep the strongly connected components
-    part = assembly.keep_components(
-        part, min_node_count_of_component, keeps_edge_order=True
-    )
     if len(part["node_first_edge_ids"]) == 1:
         raise ValueError(
             f"The part holds no node: no component of "
             f"{min_node_count_of_component} nodes or more has these node modes "
             "and classes inside the bbox"
         )
-    # 4. Build the header
+    # 5. Build the header
+    node_mode_ids = bytes(part.pop("node_mode_ids"))
     removed_sources = _find_used_sources(node_mode_table) - _find_used_sources(
         kept_node_mode_table
     )
@@ -294,7 +299,14 @@ def select_part(
             {key: value for key, value in row.items() if key != "node_count"}
             for row in kept_node_mode_table
         ],
-        node_mode_ids=part.pop("node_mode_ids"),
+        # The ids of the node modes in the rows of the kept node mode table
+        node_mode_ids=build_node_mode_ids(
+            [
+                {"node_count": node_mode_ids.count(node_mode_id)}
+                for node_mode_id, is_kept in enumerate(is_node_mode_kept)
+                if is_kept
+            ]
+        ),
         metric_table=metadata.get("metrics"),
         class_table=metadata.get("classes"),
     )
@@ -306,29 +318,74 @@ def select_part(
     return part, header
 
 
-def _list_nodes_that_the_bbox_keeps(part, bbox, cut_node_mode_ids):
-    """The ids of the kept nodes of step 2, in rising order: each node of a node mode
-    that the bbox does not cut, and each node inside the bbox. Without a bbox, every
-    node."""
+def _flag_nodes_by_node_mode_and_bbox(
+    part, bbox, is_node_mode_kept, is_node_mode_cut
+):
+    """One byte for each node of steps 1 and 2: 1 for a node of a kept node mode
+    that the bbox keeps, 0 for another node. The bbox keeps each node of a node mode
+    that it does not cut, and each node inside it."""
+    node_mode_ids = bytes(part["node_mode_ids"])
+    # `bytes.translate` gives each node the byte of its node mode, in C
+    is_node_kept = bytearray(
+        node_mode_ids.translate(bytes(is_node_mode_kept).ljust(256, b"\0"))
+    )
+    if bbox is None:
+        return is_node_kept
     node_points = memoryview(part["node_points"])
     latitudes, longitudes = node_points[0::2], node_points[1::2]
-    if bbox is None:
-        return array("i", range(len(latitudes)))
     # The bbox takes the unit of the points: degrees, or int32 units of 1e-7 degree
     if get_units_per_degree(node_points) != 1:
         bbox = [encode_coordinate(degrees) for degrees in bbox]
     south, west, north, east = bbox
-    return array(
-        "i",
-        (
-            node_id
-            for node_id, node_mode_id in enumerate(part["node_mode_ids"])
-            if node_mode_id not in cut_node_mode_ids
-            or (
-                south <= latitudes[node_id] <= north
-                and west <= longitudes[node_id] <= east
-            )
-        ),
+    is_node_cut = node_mode_ids.translate(
+        bytes(is_node_mode_cut).ljust(256, b"\0")
+    )
+    for node_id in compress(
+        range(len(is_node_kept)), map(and_, is_node_kept, is_node_cut)
+    ):
+        if not (
+            south <= latitudes[node_id] <= north
+            and west <= longitudes[node_id] <= east
+        ):
+            is_node_kept[node_id] = 0
+    return is_node_kept
+
+
+def _flag_nodes_of_kept_components(
+    part, is_node_kept, is_edge_kept, min_node_count_of_component
+):
+    """Step 3: `(is_node_kept, labels)`, one value for each node of the network.
+    The components are the components of the graph of the flagged nodes and edges.
+    `labels` gives the number of the component of each kept node."""
+    node_first_edge_ids, edge_destination_node_ids, _, node_runs, *_ = (
+        select_edges(
+            part["node_first_edge_ids"],
+            part["edge_destination_node_ids"],
+            is_node_kept,
+            is_edge_kept,
+        )
+    )
+    is_kept_in_graph, labels_in_graph = keep_strongly_connected_components(
+        node_first_edge_ids,
+        edge_destination_node_ids,
+        min_node_count_of_component,
+    )
+    labels_in_graph = memoryview(labels_in_graph).cast("B").cast("i")
+    # The node runs give the position in the network of each node of the graph
+    is_node_kept = bytearray(len(is_node_kept))
+    labels = array("i", bytes(4 * len(is_node_kept)))
+    graph_node_id = 0
+    for first, last in node_runs:
+        next_graph_node_id = graph_node_id + last - first
+        is_node_kept[first:last] = is_kept_in_graph[
+            graph_node_id:next_graph_node_id
+        ]
+        memoryview(labels)[first:last] = labels_in_graph[
+            graph_node_id:next_graph_node_id
+        ]
+        graph_node_id = next_graph_node_id
+    return assembly.keep_junctions_whole(
+        part["external_node_ids"], part["node_mode_ids"], is_node_kept, labels
     )
 
 
@@ -358,14 +415,13 @@ def _find_used_sources(node_mode_table):
     }
 
 
-def _select_node_modes(arrays, node_mode_ids, is_node_mode_kept):
-    """The arrays of the nodes of the kept node modes, and of the edges between them.
+def _select_nodes_and_edges(arrays, is_node_kept, is_edge_kept, labels):
+    """The arrays of the flagged nodes, and of the kept edges between them.
 
-    `node_mode_ids` gives the node mode id of each node, and `is_node_mode_kept` is
-    True for each node mode that the part keeps. `select_edges` computes the arrays
-    whose values change. For the other arrays, it gives runs: the ranges of positions
-    of the network that the part keeps (`scgraph/cpp/src/edge_selection.hpp` explains
-    them). An array that keeps one run is a slice of the array of the network.
+    `select_edges` computes the arrays whose values change. For the other arrays, it
+    gives runs: the ranges of positions of the network that the part keeps
+    (`scgraph/cpp/src/edge_selection.hpp` explains them). An array that keeps one run
+    is a slice of the array of the network.
     """
     (
         node_first_edge_ids,
@@ -374,12 +430,15 @@ def _select_node_modes(arrays, node_mode_ids, is_node_mode_kept):
         node_runs,
         edge_runs,
         shape_point_runs,
+        edges_with_dropped_reverse_edge,
     ) = select_edges(
         arrays["node_first_edge_ids"],
         arrays["edge_destination_node_ids"],
-        node_mode_ids,
-        is_node_mode_kept,
+        is_node_kept,
+        is_edge_kept,
+        labels,
         arrays.get("edge_first_shape_point_ids"),
+        arrays.get("edge_has_reversed_shape"),
     )
     selected = {
         "node_first_edge_ids": node_first_edge_ids,
@@ -398,13 +457,54 @@ def _select_node_modes(arrays, node_mode_ids, is_node_mode_kept):
         *((name, edge_runs, 1) for name in network_file.EDGE_ELEVATION_ARRAYS),
         ("node_points", node_runs, 2),
         ("external_node_ids", node_runs, 1),
+        ("node_mode_ids", node_runs, 1),
         ("node_elevations_m", node_runs, 1),
         ("edge_has_reversed_shape", edge_runs, 1),
         ("shape_points", shape_point_runs, 2),
     ):
         if name in arrays:
             selected[name] = _take_runs(arrays[name], runs, width)
+    if edges_with_dropped_reverse_edge:
+        _copy_shapes_of_dropped_reverse_edges(
+            selected, arrays, edges_with_dropped_reverse_edge
+        )
     return selected
+
+
+def _copy_shapes_of_dropped_reverse_edges(
+    part, arrays, edges_with_dropped_reverse_edge
+):
+    """Give each kept edge whose reverse edge the part drops its own shape points:
+    the points of the reverse edge, read backwards. The edge then has no reversed
+    shape. The loop visits these edges only, and copies the other values in slices.
+    """
+    starts, points = part["edge_first_shape_point_ids"], memoryview(
+        part["shape_points"]
+    )
+    network_starts = arrays["edge_first_shape_point_ids"]
+    network_points = memoryview(arrays["shape_points"])
+    new_starts, new_points = array("i"), array(points.format)
+    has_reversed_shape = array("B", part["edge_has_reversed_shape"])
+    # The first edge of the part not copied yet, and the points added before it
+    next_edge, added_points = 0, 0
+    for edge, reverse_edge in edges_with_dropped_reverse_edge:
+        new_starts.extend(
+            map(add, starts[next_edge : edge + 1], repeat(added_points))
+        )
+        new_points.frombytes(
+            points[2 * starts[next_edge] : 2 * starts[edge]].cast("B")
+        )
+        first, last = network_starts[reverse_edge : reverse_edge + 2]
+        for point_id in range(last - 1, first - 1, -1):
+            new_points.extend(network_points[2 * point_id : 2 * point_id + 2])
+        added_points += last - first
+        has_reversed_shape[edge] = 0
+        next_edge = edge + 1
+    new_starts.extend(map(add, starts[next_edge:], repeat(added_points)))
+    new_points.frombytes(points[2 * starts[next_edge] :].cast("B"))
+    part["edge_first_shape_point_ids"] = new_starts
+    part["shape_points"] = new_points
+    part["edge_has_reversed_shape"] = has_reversed_shape
 
 
 def _take_runs(values, runs, width=1):

@@ -1159,6 +1159,42 @@ def test_a_part_of_some_classes_keeps_their_edges_with_their_weights(tmp_path):
     ]
 
 
+def _shape_from_11_to_10(geograph):
+    ids = list(geograph.external_node_ids)
+    return geograph.intermediate_nodes[ids.index(11)][ids.index(10)]
+
+
+# Here the primary road from 11 to 10 has the shape of the motorway from 10 to
+# 11, read backwards. So the file stores this shape once, with the motorway. A
+# part of the primary roads drops the motorway. The primary road must keep its
+# shape.
+def test_a_part_of_some_classes_keeps_the_shape_of_an_edge_whose_reverse_edge_it_drops(
+    tmp_path,
+):
+    path = str(tmp_path / "modes.scgraph")
+    _write_road_port_and_sea(
+        path,
+        "d",
+        more_arrays={
+            "edge_first_shape_point_ids": array("i", [0, 2, 4, 6, 8, 8, 9, 10]),
+            "shape_points": array(
+                "d",
+                [10, 11, 11, 10]
+                + [11, 10, 10, 11]
+                + [11, 20, 11, 20]
+                + [20, 30, 20, 30]
+                + [31, 20]
+                + [31, 30],
+            ),
+        },
+    )
+    network = GeoGraph.load_from_scgraph(path)
+
+    part = network.select(classes=["primary"], min_node_count_of_component=0)
+
+    assert _shape_from_11_to_10(part) == _shape_from_11_to_10(network)
+
+
 # A two-way road of 10 nodes and a two-way road of 9 nodes, which no edge joins.
 # Two neighbours on a road are 1 km apart.
 def test_a_part_keeps_a_component_of_10_nodes_and_drops_one_of_9_by_default():
@@ -1174,6 +1210,24 @@ def test_a_part_keeps_a_component_of_10_nodes_and_drops_one_of_9_by_default():
     part = network.select()
 
     assert sorted(part.nodes) == sorted(nodes[:10])
+
+
+# Two two-way roads of 10 nodes, and a one-way edge from the last node of the
+# first road to the first node of the second. Each road is a strongly connected
+# component of 10 nodes and 18 edges. The one-way edge joins the two
+# components, so the part drops it.
+def test_a_part_drops_the_edge_between_two_kept_components():
+    nodes = [[latitude, 0.01 * i] for latitude in (0, 1) for i in range(10)]
+    graph = [{} for _ in nodes]
+    for first in (0, 10):
+        for u in range(first, first + 9):
+            graph[u][u + 1] = graph[u + 1][u] = 1.0
+    graph[9][10] = 1.0
+    network = GeoGraph(graph=graph, nodes=nodes)
+
+    part = network.select()
+
+    assert sum(len(edges) for edges in part.graph) == 36
 
 
 def test_a_selection_does_not_change_the_geograph_that_it_is_called_on(

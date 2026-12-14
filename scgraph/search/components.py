@@ -111,7 +111,7 @@ def keep_strongly_connected_components(
     node_first_edge_ids: array | memoryview,
     edge_destination_node_ids: array | memoryview,
     min_component_nodes: int | None = None,
-) -> tuple[array, array | memoryview]:
+) -> tuple[bytes, array | memoryview]:
     """Choose the nodes to keep, by strongly connected component.
 
     A node outside the kept components is a one-way dead end, a place that no route can
@@ -126,8 +126,9 @@ def keep_strongly_connected_components(
             an island with roads of its own stays in the network.
 
     Returns:
-        `(kept_nodes, labels)`. `kept_nodes` lists the kept nodes in rising order.
-        `labels[u]` is the number of the component of node `u`, kept or not.
+        `(is_node_kept, labels)`. `is_node_kept` holds one byte for each node: 1 for a
+        kept node, 0 for another node. `labels[u]` is the number of the component of
+        node `u`, kept or not.
     """
     labels, sizes = find_strongly_connected_components(
         node_first_edge_ids, edge_destination_node_ids
@@ -137,4 +138,5 @@ def keep_strongly_connected_components(
         wanted = [c == largest for c in range(len(sizes))]
     else:
         wanted = [size >= min_component_nodes for size in sizes]
-    return array("i", (u for u, c in enumerate(labels) if wanted[c])), labels
+    # `map` reads the labels in C, without a loop in Python
+    return bytes(map(wanted.__getitem__, labels)), labels

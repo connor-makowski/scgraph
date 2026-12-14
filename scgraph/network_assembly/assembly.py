@@ -117,7 +117,8 @@ loses node 1. The second chain keeps node 2.
 
 THE C++ VERSION
 
-`build_csr_from_edges`, `find_strongly_connected_components` and `contract_chains` have a C++ version
+`build_csr_from_edges`, `find_strongly_connected_components`, `keep_junctions_whole` and
+`contract_chains` have a C++ version
 (`cpp/src/network_assembly.hpp`), which a network of the planet needs. This module uses
 them when the extension is built, and they take `array` or `memoryview` buffers. The
 pure-Python versions give the same results. The namespace `python` of this module gives
@@ -133,7 +134,7 @@ from array import array
 from bisect import bisect_left
 from collections.abc import Sequence
 from functools import reduce
-from itertools import accumulate
+from itertools import accumulate, compress
 from operator import add
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -860,43 +861,57 @@ def _flag_junctions_with_several_nodes(graph):
     return array("B", flags) if any(flags) else None
 
 
-def keep_junctions_whole(
-    graph: dict[str, array | memoryview],
-    kept_nodes: array | memoryview,
+def keep_junctions_whole_python(
+    external_node_ids: array | memoryview,
+    node_mode_ids: array | memoryview | None,
+    is_node_kept: bytes | array | memoryview,
     labels: array | memoryview,
-) -> tuple[array, array]:
-    """Add to the kept nodes the other nodes of each junction that has a kept node
+) -> tuple[bytearray, array]:
+    """Keep the other nodes of each junction that has a kept node
     (`scgraph.network_model.turn_restrictions`). A route may start at the first node of a
     junction, even when no edge enters this node.
 
     Args:
-        graph: The graph, with `external_node_ids`.
-        kept_nodes: The kept nodes, as `keep_strongly_connected_components`
-            returns them.
+        external_node_ids: The external id of each node.
+        node_mode_ids: The node mode id of each node, or None for a graph of one
+            node mode.
+        is_node_kept: One byte for each node: 1 for a kept node, as
+            `keep_strongly_connected_components` returns it.
         labels: The number of the component of each node, from the same call.
 
     Returns:
-        `(kept_nodes, labels)` with the nodes that the function adds. Such a node
-        gets the label of the first kept node of its junction. So
-        `renumber_nodes` keeps its edges to the kept nodes of this component.
-    """
+        `(is_node_kept, labels)` with the nodes that the function adds. Such a node
+        gets the label of the first kept node of its junction. So `renumber_nodes`
+        and `select_edges` keep its edges to the kept nodes of this component.
 
-    junctions = list_junctions_with_several_nodes(
-        graph["external_node_ids"], graph.get("node_mode_ids")
-    )
-    if not junctions:
-        return kept_nodes, labels
-    labels, is_kept = array("i", labels), bytearray(len(labels))
-    for node_id in kept_nodes:
-        is_kept[node_id] = 1
-    for junction in junctions:
-        kept_node_id = next((u for u in junction if is_kept[u]), None)
+    Raises:
+        ValueError: The arrays do not have one value for each node.
+    """
+    node_count = len(external_node_ids)
+    if (
+        node_mode_ids is not None and len(node_mode_ids) != node_count
+    ) or not len(is_node_kept) == len(labels) == node_count:
+        raise ValueError(
+            "expected one node mode, one flag and one label per node"
+        )
+    is_node_kept, labels = bytearray(is_node_kept), array("i", labels)
+    for junction in list_junctions_with_several_nodes(
+        external_node_ids, node_mode_ids
+    ):
+        kept_node_id = next((u for u in junction if is_node_kept[u]), None)
         if kept_node_id is not None:
             for node_id in junction:
-                if not is_kept[node_id]:
-                    is_kept[node_id] = 1
+                if not is_node_kept[node_id]:
+                    is_node_kept[node_id] = 1
                     labels[node_id] = labels[kept_node_id]
-    return array("i", (u for u, kept in enumerate(is_kept) if kept)), labels
+    return is_node_kept, labels
+
+
+# The pure-Python function is in this module, so the choice follows its definition
+try:
+    from scgraph.cpp import keep_junctions_whole
+except ImportError:
+    keep_junctions_whole = keep_junctions_whole_python
 
 
 def keep_components(
@@ -931,14 +946,16 @@ def keep_components(
         "keep the strongly connected components",
         count_nodes_and_edges(graph),
     ) as counts:
-        kept_nodes, labels = keep_junctions_whole(
-            graph,
+        is_node_kept, labels = keep_junctions_whole(
+            graph["external_node_ids"],
+            graph.get("node_mode_ids"),
             *keep_strongly_connected_components(
                 graph["node_first_edge_ids"],
                 graph["edge_destination_node_ids"],
                 min_component_nodes,
             ),
         )
+        kept_nodes = array("i", compress(range(len(labels)), is_node_kept))
         given, graph = graph, renumber_nodes(
             graph, kept_nodes, labels, keeps_edge_order
         )
@@ -1152,4 +1169,5 @@ python = SimpleNamespace(
     build_csr_from_edges=build_csr_from_edges_python,
     find_strongly_connected_components=find_strongly_connected_components_python,
     contract_chains=contract_chains_python,
+    keep_junctions_whole=keep_junctions_whole_python,
 )

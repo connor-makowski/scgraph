@@ -1,20 +1,23 @@
 import math
 import random
 from array import array
-from itertools import groupby
+from itertools import accumulate, groupby
 from types import SimpleNamespace
 
 import pytest
 from helpers import great_circle_km, needs_the_cpp_extension
 
 from scgraph.network_assembly import assembly
+from scgraph.network_assembly.edge_selection import select_edges
 from scgraph.geometry.douglas_peucker import simplify_shapes
 from scgraph.geometry.near_nodes import NearNodes
 from scgraph.network_assembly.polylines import PieceArrays
 from scgraph.utils import has_cpp
 
 PYTHON = SimpleNamespace(
-    **vars(assembly.python), simplify_shapes=simplify_shapes
+    **vars(assembly.python),
+    simplify_shapes=simplify_shapes,
+    select_edges=select_edges,
 )
 BACKENDS = {"python": PYTHON}
 if has_cpp():
@@ -224,26 +227,26 @@ EDGE_DESTINATION_NODE_IDS = array("i", [1, 2, 1, 3, 2, 5, 4])
 
 
 @pytest.mark.parametrize(
-    "options, kept_nodes",
+    "options, is_node_kept",
     [
         pytest.param(
             {},
-            [1, 2, 3],
+            [0, 1, 1, 1, 0, 0],
             id="only the largest component without a minimum size",
         ),
         pytest.param(
             {"min_component_nodes": 2},
-            [1, 2, 3, 4, 5],
+            [0, 1, 1, 1, 1, 1],
             id="every component of the minimum size",
         ),
     ],
 )
-def test_components_are_kept_by_their_size(options, kept_nodes):
-    nodes, labels = assembly.keep_strongly_connected_components(
+def test_components_are_kept_by_their_size(options, is_node_kept):
+    is_kept, labels = assembly.keep_strongly_connected_components(
         NODE_FIRST_EDGE_IDS, EDGE_DESTINATION_NODE_IDS, **options
     )
 
-    assert list(nodes) == kept_nodes
+    assert list(is_kept) == is_node_kept
     # The label of a node is the number of its component, kept or not
     assert list(labels) == [0, 1, 1, 1, 2, 2]
 
@@ -938,6 +941,40 @@ def test_the_cpp_kernel_contracts_random_chains_as_the_python_kernel():
                     assembly.python.contract_chains(*arguments),
                 )
             ), f"seed {seed}"
+
+
+# Both builds select the same part of a graph: the same arrays, the same runs
+# and the same edges whose reverse edge is dropped. Each random graph keeps
+# about four nodes in five and nine edges in ten. Its labels are its strongly
+# connected components, each edge has zero to two shape points, and about one
+# edge in three has a reversed shape.
+@needs_the_cpp_extension
+def test_the_cpp_kernel_selects_random_parts_as_the_python_kernel():
+    for seed in range(6):
+        graph, *_ = _random_chains(seed)
+        node_first_edge_ids, edge_destination_node_ids, _ = graph
+        rng = random.Random(seed)
+        arguments = (
+            node_first_edge_ids,
+            edge_destination_node_ids,
+            bytes(rng.random() < 0.8 for _ in node_first_edge_ids[1:]),
+            bytes(rng.random() < 0.9 for _ in edge_destination_node_ids),
+            PYTHON.find_strongly_connected_components(
+                node_first_edge_ids, edge_destination_node_ids
+            )[0],
+            array(
+                "i",
+                accumulate(
+                    (rng.randrange(3) for _ in edge_destination_node_ids),
+                    initial=0,
+                ),
+            ),
+            bytes(rng.random() < 0.3 for _ in edge_destination_node_ids),
+        )
+
+        assert list(map(list, cpp.select_edges(*arguments))) == list(
+            map(list, PYTHON.select_edges(*arguments))
+        ), f"seed {seed}"
 
 
 def _simplify(backend, ends, interior, tolerance_m):

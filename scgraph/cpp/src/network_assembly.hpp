@@ -283,6 +283,37 @@ inline Components find_strongly_connected_components(const int32_t* node_first_e
     return result;
 }
 
+struct KeptNodes {
+    std::vector<uint8_t> is_node_kept;
+    std::vector<int32_t> labels;
+};
+
+// The same rule as keep_junctions_whole_python in assembly.py. The nodes of a junction
+// follow each other, with the same external id and the same node mode. The external ids are
+// int32 or int64, as a network file stores them. node_mode_ids may be null: the graph then
+// has one node mode.
+template <typename ExternalId>
+KeptNodes keep_junctions_whole(const ExternalId* external_node_ids, const uint8_t* node_mode_ids,
+                               const uint8_t* is_node_kept, const int32_t* labels, int64_t node_count) {
+    KeptNodes kept{{is_node_kept, is_node_kept + node_count}, {labels, labels + node_count}};
+    int64_t first = 0;  // the first node of the junction of the current node
+    for (int64_t node = 1; node <= node_count; ++node) {
+        if (node < node_count && external_node_ids[node] == external_node_ids[node - 1] &&
+            (!node_mode_ids || node_mode_ids[node] == node_mode_ids[node - 1]))
+            continue;
+        int64_t kept_node = first;
+        while (kept_node < node && !is_node_kept[kept_node]) ++kept_node;
+        for (int64_t u = first; kept_node < node && u < node; ++u) {
+            if (!is_node_kept[u]) {
+                kept.is_node_kept[u] = 1;
+                kept.labels[u] = labels[kept_node];
+            }
+        }
+        first = node;
+    }
+    return kept;
+}
+
 struct Contracted {
     std::vector<int32_t> kept, node_first_edge_ids, edge_destination_node_ids, member_offsets, members;
     std::vector<double> weights;
