@@ -417,6 +417,9 @@ def test_distance_matrix_follows_the_turn_restrictions(tmp_path):
     ]
 
 
+# The graphjson format of release 3.6.0 keeps the turn restrictions, and warns
+# that it drops the classes and the sources of the read.
+@pytest.mark.filterwarnings("ignore:The graphjson format of release 3.6.0")
 @pytest.mark.parametrize("file_format", ["scgraph", "graphjson"])
 def test_a_saved_network_keeps_its_turn_restrictions(tmp_path, file_format):
     file = str(tmp_path / f"streets.{file_format}")
