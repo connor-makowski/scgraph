@@ -275,7 +275,7 @@ milan = {"latitude": 45.46, "longitude": 9.19}
 route = rail.get_shortest_path(origin_node=rotterdam, destination_node=milan, metric="freight_hours")
 ```
 
-**A part as a file.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the `parent_content_sha256`, so the validation cases of the pipeline can check the derived file.
+**A part as a file.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
 
 ```py
 from scgraph.pipelines.derived_networks import derive_network_file

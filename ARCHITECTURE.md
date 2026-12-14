@@ -218,7 +218,7 @@ Every loader produces network arrays and a header, then calls one constructor, `
 
 `GeoGraph.select` returns a new geograph of a part of a geograph: some node modes, some classes, the nodes inside a bbox, and the strongly connected components of a minimum size. It calls `network_selection.select_part`. The docstring of [`network_selection.py`](scgraph/network_assembly/network_selection.py) gives the steps with an example. Each step sets one byte for each node (`is_node_kept`) or each edge. The kernel `select_edges` then takes the part in one pass (`scgraph/cpp/src/edge_selection.hpp`, pure-Python version `scgraph/network_assembly/edge_selection.py`). No step loops in Python over the edges of the network. In a mapped file, an array that keeps one range of positions stays a view of the file.
 
-The header of a part records the arguments of the call under the key `selection`. `derive_network_file` adds the `parent_content_sha256` of the parent file there. A part has no `scgraph_file`, because it is not the file of its parent.
+The header of a part records the arguments of the call under the key `selection`. `derive_network_file` adds the `parent_content_sha256` and the `parent_file_name` of the parent file there. A part has no `scgraph_file`, because it is not the file of its parent.
 
 `GeoGraph.join` returns one geograph of several geographs: all their nodes and edges, and connectors at the hubs and at the connection points. It calls `network_joining.join_network_arrays`. The docstring of [`network_joining.py`](scgraph/network_assembly/network_joining.py) gives the rules of a connector. The multimodal pipelines find the node of a land connector with the same class, `LandConnectorSearch`.
 
@@ -724,7 +724,7 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 | `metadata.software` | `dict` | The `scgraph` version, `backend` (`cpp` or `python`) and `platform` of the build. |
 | `metadata.sources` | `list[dict]` | The sources: name, URL, digest, size, license, credit, version. |
 | `metadata.description` | `str` | Optional. A text about the network. |
-| `metadata.selection` | `dict` | Only in a part of a network (`GeoGraph.select`, `derive_network_file`): the `node_modes`, `classes`, `bbox`, `node_modes_cut_by_bbox` and `min_node_count_of_component` of the selection. A file of `derive_network_file` also records `parent_content_sha256`. A part has no `description`. |
+| `metadata.selection` | `dict` | Only in a part of a network (`GeoGraph.select`, `derive_network_file`): the `node_modes`, `classes`, `bbox`, `node_modes_cut_by_bbox` and `min_node_count_of_component` of the selection. A file of `derive_network_file` also records `parent_content_sha256` and `parent_file_name`, the digest and the name of its parent file. A part has no `description`. |
 
 **A row of `metadata.metrics`.** It has the `name` of the metric (small letters, digits and `_`, starting with a letter), and may have a free-text `units` and `description`. The row of `length` has its `units`: `km`, `m`, `mi` or `ft`. Each other row has `off_graph_weight_per_km`, zero or more: the weight of 1 km of an off-graph leg.
 

@@ -16,7 +16,8 @@ Each route of the derived file is a route of the parent file, with the same leng
 
 `derive_network_file` maps the parent file, and copies into memory only the nodes and
 the edges that it keeps. The `selection` of the header of the derived file also
-records the `parent_content_sha256`.
+records the parent file: its `parent_content_sha256`, the digest that identifies it,
+and its `parent_file_name`, such as `world_multimodal.scgraph`.
 
 HOW A DERIVED FILE IS VALIDATED
 
@@ -185,6 +186,8 @@ def derive_network_file(
     metadata["selection"]["parent_content_sha256"] = parent_metadata[
         "content_sha256"
     ]
+    # The digest identifies the parent file, and its name tells a reader which one it is
+    metadata["selection"]["parent_file_name"] = os.path.basename(parent_file)
     if not save_shapes:
         for name in network_file.SHAPE_ARRAYS:
             arrays.pop(name, None)

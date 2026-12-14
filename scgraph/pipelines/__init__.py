@@ -225,7 +225,8 @@ cache.
 `scgraph.pipelines.derived_networks` derives a network file from another network file, with no
 download. The derived file holds the nodes of some node modes of its parent file, and
 its land networks inside a bbox. Its header has no `description`. It also records
-`selection`: the `parent_content_sha256`, and the arguments of the selection.
+`selection`: the `parent_content_sha256` and the `parent_file_name` of the parent
+file, and the arguments of the selection.
 
 Two builds give the same file, byte for byte, when they have the same pipeline, the
 same options, the same sources, the same version of scgraph, the same backend, and

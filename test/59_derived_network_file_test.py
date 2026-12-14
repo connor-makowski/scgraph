@@ -299,6 +299,7 @@ def test_the_header_of_a_derived_file_records_its_selection(
         "parent_content_sha256": GeoGraph.get_scgraph_info(parent_file)[
             "content_sha256"
         ],
+        "parent_file_name": Path(parent_file).name,
         "node_modes": None,
         "classes": None,
         "bbox": list(BBOX),
