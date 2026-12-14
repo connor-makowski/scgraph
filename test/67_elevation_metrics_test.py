@@ -301,12 +301,7 @@ TWO_WAYS = (
 )
 
 
-@pytest.mark.parametrize(
-    "bridge_ways", [ONE_WAY, TWO_WAYS], ids=["one way", "two ways"]
-)
-def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path, bridge_ways):
-    pytest.importorskip("osmium")
-    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+def _load_bridge_over_the_valley(tmp_path, bridge_ways):
     # A primary road on a bridge, from 0.2 E to 0.8 E, with a point over the
     # valley at 0.5 E. In one way, the load does not cut the bridge there,
     # although the bridge is longer than 2 km. In two ways, the node where they
@@ -335,11 +330,35 @@ def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path, bridge_ways):
         '<tag k="restriction" v="no_left_turn"/></relation>'
         "</osm>"
     )
-    bridge = GeoGraph.load_from_osm(osm_file, classes=["primary"])
+    return GeoGraph.load_from_osm(osm_file, classes=["primary"])
+
+
+@pytest.mark.parametrize(
+    "bridge_ways", [ONE_WAY, TWO_WAYS], ids=["one way", "two ways"]
+)
+def test_a_bridge_climbs_only_from_one_end_to_the_other(tmp_path, bridge_ways):
+    pytest.importorskip("osmium")
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    bridge = _load_bridge_over_the_valley(tmp_path, bridge_ways)
+
     bridge.add_elevations(cache_dir=tmp_path)
+
     # Every node is at 100 m. The ground under the bridge falls 100 m and
     # climbs 100 m, but no edge of the bridge follows it.
     assert set(_elevation_changes(bridge).values()) == {(0, 0)}
+
+
+def test_a_part_of_a_geograph_keeps_its_bridges(tmp_path):
+    pytest.importorskip("osmium")
+    write_elevation_tile(tmp_path, "N00E000", VALLEY)
+    part = _load_bridge_over_the_valley(tmp_path, ONE_WAY).select(
+        min_node_count_of_component=0
+    )
+
+    part.add_elevations(cache_dir=tmp_path)
+
+    # As on the whole geograph: no edge of the bridge follows the valley
+    assert set(_elevation_changes(part).values()) == {(0, 0)}
 
 
 def test_a_node_inside_a_tunnel_lies_on_the_line_between_its_ends(tmp_path):

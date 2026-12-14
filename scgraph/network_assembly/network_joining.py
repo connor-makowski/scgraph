@@ -114,12 +114,9 @@ from scgraph.network_model.elevations import (
 )
 from scgraph.network_model.node_modes import (
     ROAD_NODE_MODE,
-    build_node_mode_ids,
-    get_default_node_mode_table,
+    check_node_mode_count,
 )
-from scgraph.network_model.turn_restrictions import (
-    list_junctions_with_several_nodes,
-)
+from scgraph.network_model.turn_restrictions import find_nodes_of_junction
 from scgraph.search.components import find_strongly_connected_components
 
 # The node modes that a hub of each node mode joins. A port and an airport join the
@@ -138,8 +135,6 @@ MAX_KM_OF_LAND_CONNECTOR = {ROAD_NODE_MODE: 20, "rail": 10}
 CIRCUITY = 1.2
 # Half the circumference of the Earth, in km: every node is within this distance
 _MAX_KM_ON_THE_EARTH = 20038
-# The flags by edge id that a join copies. A network without one of them gives 0.
-_FLAGS_OF_EDGES = ("edge_is_bridge_or_tunnel", "edge_has_reversed_shape")
 
 
 class LandConnectorSearch:
@@ -254,26 +249,25 @@ def join_network_arrays(
     (geograph_units,) = units
     elevation_names = _find_kept_elevation_names(networks)
     _warn_of_dropped_metrics(networks)
-    node_mode_tables = [
-        metadata.get("node_modes")
-        or [
-            {
-                **get_default_node_mode_table()[0],
-                "node_count": len(arrays["node_first_edge_ids"]) - 1,
-            }
-        ]
-        for arrays, metadata in networks
+    # The node mode table and the node mode ids of each network
+    node_mode_tables, node_mode_ids_of_networks = zip(
+        *(
+            network_file.read_node_mode_table_and_ids(
+                metadata, len(arrays["node_first_edge_ids"]) - 1
+            )
+            for arrays, metadata in networks
+        )
+    )
+    node_mode_ids_of_networks = [
+        bytes(ids) for ids in node_mode_ids_of_networks
     ]
     sources, renamed_sources = _join_sources(networks)
+    # The joined node mode id of each node mode id of each network
     node_mode_table, joined_node_mode_ids = _join_node_mode_tables(
         node_mode_tables,
         renamed_sources,
         has_connection_points=bool(connection_points),
     )
-    # The node mode ids of each network, in its own table and in the joined table
-    node_mode_ids_of_networks = [
-        bytes(build_node_mode_ids(table)) for table in node_mode_tables
-    ]
     typecode = (
         "d"
         if any(
@@ -286,7 +280,7 @@ def join_network_arrays(
     joined = {
         "node_points": array(typecode),
         "external_node_ids": _join_external_node_ids(
-            networks, node_mode_tables
+            networks, node_mode_tables, node_mode_ids_of_networks
         ),
         "node_mode_ids": array("B"),
     }
@@ -341,32 +335,28 @@ def join_network_arrays(
             "geographs stay separate networks",
             stacklevel=3,
         )
-    # 4. Copy the arrays of the edges
-    names_of_arrays_by_edge = [
-        "metric_length",
-        *(["edge_class_ids"] if class_table else []),
-        *(
-            name
-            for name in network_file.EDGE_ELEVATION_ARRAYS
-            if name in elevation_names
-        ),
-        *(
-            name
-            for name in _FLAGS_OF_EDGES
-            if any(name in arrays for arrays, _ in networks)
-        ),
-    ]
+    # 4. Copy the arrays of the edges: each array of the edges of a network, with 0
+    # for a network without it. The join drops the weights of the other metrics,
+    # and the elevations that a network lacks.
+    typecodes_of_arrays_by_edge = {}
+    for arrays, _ in networks:
+        for name in network_file.list_arrays_of_entity(arrays, "edge"):
+            typecodes_of_arrays_by_edge.setdefault(
+                name, memoryview(arrays[name]).format
+            )
+    if class_table:  # the connectors may have the only classes
+        typecodes_of_arrays_by_edge.setdefault("edge_class_ids", "B")
     joined.update(
         node_first_edge_ids=array("i", [0]),
         edge_destination_node_ids=array("i"),
-        # The typecode of the array in a network file. A flag is one byte.
         **{
-            name: array(
-                network_file.DTYPES[
-                    network_file.ARRAYS.get(name, ("uint8",))[0]
-                ]
+            name: array(typecode)
+            for name, typecode in typecodes_of_arrays_by_edge.items()
+            if (name == "metric_length" or not name.startswith("metric_"))
+            and (
+                name not in network_file.EDGE_ELEVATION_ARRAYS
+                or name in elevation_names
             )
-            for name in names_of_arrays_by_edge
         },
     )
     if any("edge_first_shape_point_ids" in arrays for arrays, _ in networks):
@@ -415,12 +405,8 @@ def join_network_arrays(
         node_mode_ids=node_mode_ids,
         metric_table=[{"name": "length", "units": geograph_units}],
         class_table=class_table if class_table else None,
-    )
-    # The first network gives the defaults of the off-graph legs
-    header.update(
-        (key, networks[0][1][key])
-        for key in network_file.GEOGRAPH_DEFAULT_KEYS
-        if key in networks[0][1]
+        # The first network gives the defaults of the off-graph legs
+        geograph_defaults=networks[0][1],
     )
     return joined, header
 
@@ -465,12 +451,17 @@ def _join_sources(networks):
     """The source records of every network, in order, and the new name of each
     source of each network. A name that an earlier network has gets a suffix. The
     records of one network that share a name keep one name: a build of several
-    regions has one record `osm` for each extract."""
+    regions has one record `osm` for each extract. A record that an earlier network
+    has, with the same name and values, is cited once: two geographs with
+    elevations cite the elevation tiles once."""
     sources, renamed_sources, names = [], [], set()
     for _, metadata in networks:
         renamed = {}
         for source in metadata.get("sources", []):
             name = source.get("name")
+            if source in sources:
+                renamed.setdefault(name, name)
+                continue
             if name not in renamed:
                 new_name, suffix = name, 2
                 while new_name in names:
@@ -496,14 +487,7 @@ def _join_node_mode_tables(
     for table, renamed in zip(node_mode_tables, renamed_sources):
         for row in table:
             name = row.get("name")
-            joined_row = rows.setdefault(
-                name,
-                {
-                    key: value
-                    for key, value in row.items()
-                    if key != "node_count"
-                },
-            )
+            joined_row = rows.setdefault(name, dict(row))
             if row.get("has_turn_restrictions"):
                 joined_row["has_turn_restrictions"] = True
             for key in ("source", "edge_source"):
@@ -514,10 +498,7 @@ def _join_node_mode_tables(
                         source_names.append(source_name)
     if has_connection_points:
         rows.setdefault(None, {"name": None})
-    if len(rows) > 256:
-        raise ValueError(
-            f"A geograph has at most 256 node modes: the join has {len(rows)}"
-        )
+    check_node_mode_count(len(rows))
     for (name, key), source_names in cited_sources.items():
         if source_names:
             rows[name][key] = (
@@ -531,14 +512,16 @@ def _join_node_mode_tables(
     return list(rows.values()), joined_node_mode_ids
 
 
-def _join_external_node_ids(networks, node_mode_tables):
+def _join_external_node_ids(
+    networks, node_mode_tables, node_mode_ids_of_networks
+):
     """The external id of each node of the join, in the order of the networks
     (module docstring, *External ids*)."""
     joined_ids = array("q")
     # The external ids of the rows of each node mode name in the earlier networks
     ids_of_node_modes = {}
-    for network_id, ((arrays, _), table) in enumerate(
-        zip(networks, node_mode_tables)
+    for network_id, ((arrays, _), table, node_mode_ids) in enumerate(
+        zip(networks, node_mode_tables, node_mode_ids_of_networks)
     ):
         node_count = len(arrays["node_first_edge_ids"]) - 1
         ids = arrays.get("external_node_ids")
@@ -552,9 +535,11 @@ def _join_external_node_ids(networks, node_mode_tables):
         )
         next_new_id = min(0, lowest_id, shift + min(ids, default=0)) - 1
         ids_of_this_network, first = [], 0
-        for row in table:
-            row_ids = ids[first : first + row["node_count"]]
-            first += row["node_count"]
+        for node_mode_id, row in enumerate(table):
+            # The nodes of a network are sorted by node mode
+            node_count_of_node_mode = node_mode_ids.count(node_mode_id)
+            row_ids = ids[first : first + node_count_of_node_mode]
+            first += node_count_of_node_mode
             earlier_ids = ids_of_node_modes.setdefault(row.get("name"), [])
             ids_of_this_network.append((earlier_ids, row_ids))
             # One set of the ids of one row, never of the earlier networks
@@ -607,28 +592,17 @@ def _find_connectors(
     (km of the straight line, class name or None)}}`, by node ids of the join. Of
     two connectors between the same two nodes, the first one stays."""
     connectors = {}
-    searches, junctions = {}, {}  # by network id, built at their first use
+    searches = {}  # by network id, built at their first use
 
-    def find_nodes_of_junction(network_id, node_id):
+    def find_nodes_of_junction_in_join(network_id, node_id):
         # The node ids of the junction of a node, in the join
-        if network_id not in junctions:
-            arrays = networks[network_id][0]
-            junctions[network_id] = {}
-            if any(
-                row.get("has_turn_restrictions")
-                for row in node_mode_tables[network_id]
-            ):
-                junctions[network_id] = {
-                    junction_node_id: junction
-                    for junction in list_junctions_with_several_nodes(
-                        arrays.get("external_node_ids")
-                        or range(len(arrays["node_first_edge_ids"]) - 1),
-                        node_mode_ids_of_networks[network_id],
-                    )
-                    for junction_node_id in junction
-                }
-        junction = junctions[network_id].get(
-            node_id, range(node_id, node_id + 1)
+        arrays = networks[network_id][0]
+        junction = find_nodes_of_junction(
+            node_mode_tables[network_id],
+            node_mode_ids_of_networks[network_id],
+            arrays.get("external_node_ids")
+            or range(len(arrays["node_first_edge_ids"]) - 1),
+            node_id,
         )
         first = first_node_ids[network_id]
         return range(first + junction.start, first + junction.stop)
@@ -699,7 +673,7 @@ def _find_connectors(
                     if found is not None:
                         add_connector(
                             first_node_ids[network_id] + hub_id,
-                            find_nodes_of_junction(other_id, found[0]),
+                            find_nodes_of_junction_in_join(other_id, found[0]),
                             found[1],
                             f"{node_mode}_connector",
                         )
@@ -715,7 +689,7 @@ def _find_connectors(
             ]
             add_connector(
                 point_id,
-                find_nodes_of_junction(network_id, node_id),
+                find_nodes_of_junction_in_join(network_id, node_id),
                 km,
                 (
                     f"{name}_connector"
@@ -780,12 +754,8 @@ def _append_edges_of_network(
     edge_count = len(arrays["edge_destination_node_ids"])
     values_by_edge = {
         name: arrays.get(name) or bytes(edge_count)
-        for name in (
-            "metric_length",
-            *network_file.EDGE_ELEVATION_ARRAYS,
-            *_FLAGS_OF_EDGES,
-        )
-        if name in joined
+        for name in network_file.list_arrays_of_entity(joined, "edge")
+        if name != "edge_class_ids"
     }
     if "edge_class_ids" in joined:
         values_by_edge["edge_class_ids"] = bytes(
@@ -864,7 +834,8 @@ def _append_connectors(joined, origin_id, edges, class_names, units_per_km):
                 if class_name is None
                 else class_names.index(class_name)
             )
-        for name in _FLAGS_OF_EDGES:
+        # A connector is not a bridge, and it has its own shape
+        for name in ("edge_is_bridge_or_tunnel", "edge_has_reversed_shape"):
             if name in joined:
                 joined[name].append(0)
         if "node_elevations_m" in joined:

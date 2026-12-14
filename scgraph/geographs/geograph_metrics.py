@@ -812,8 +812,6 @@ class GeoGraphMetrics:
         # node ids and the edge ids of the geograph
         arrays = self._get_arrays_by_node_id(save_shapes=True)
         arrays["node_mode_ids"] = self._read_node_mode_ids()
-        if self._edge_is_bridge_or_tunnel is not None:
-            arrays["edge_is_bridge_or_tunnel"] = self._edge_is_bridge_or_tunnel
         return arrays
 
     def get_graph_object(self, metric: str | None = None) -> Graph:

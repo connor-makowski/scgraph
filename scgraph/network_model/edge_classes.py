@@ -59,7 +59,7 @@ id. The nodes 0 and 1 changed, so each of their edges is found by its two nodes.
 from array import array
 from collections.abc import Iterable, Sequence
 
-from scgraph.network_model.network_file import NO_CLASS_ID
+from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
 
 # The classes that scgraph knows, each with its edge mode: one row `{"name",
 # "edge_mode"}` for each class (the docstring of `scgraph.pipelines`, *The classes*).
@@ -163,14 +163,6 @@ def find_edge_id(
     return None
 
 
-def _check_class_count(class_count: int) -> None:
-    # A class id is one byte, and NO_CLASS_ID is the id of no class.
-    if class_count > NO_CLASS_ID:
-        raise ValueError(
-            f"A geograph holds {NO_CLASS_ID} classes at most: got {class_count}"
-        )
-
-
 def _list_class_names(class_table: Iterable[dict]) -> list[str | None]:
     return [class_row["name"] for class_row in class_table]
 
@@ -199,7 +191,7 @@ class EdgeClasses:
             ValueError: `class_table` has more than 255 rows.
         """
         self.class_table = [dict(class_row) for class_row in class_table]
-        _check_class_count(len(self.class_table))
+        check_class_count(len(self.class_table))
         if node_first_edge_ids is None:
             # A geograph without classes has no loaded edge.
             node_first_edge_ids, edge_destination_node_ids = array(
@@ -490,7 +482,7 @@ def join_class_tables(
                     f"The class {class_row['name']!r} has two edge modes: "
                     f"{first_row['edge_mode']!r} and {class_row['edge_mode']!r}"
                 )
-    _check_class_count(len(joined))
+    check_class_count(len(joined))
     class_names = list(joined)
     joined_class_ids_of_each_table = [
         bytes(

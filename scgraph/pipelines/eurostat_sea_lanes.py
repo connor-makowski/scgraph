@@ -20,7 +20,11 @@ from array import array
 
 from scgraph.network_assembly import assembly
 from scgraph.geometry.coordinates import encode_coordinate
-from scgraph.network_model.edge_classes import CLASS_IDS, CLASS_TABLE
+from scgraph.network_model.edge_classes import (
+    CLASS_IDS,
+    CLASS_TABLE,
+    build_class_table,
+)
 from scgraph.sources.geojson import format_coord_list
 from scgraph.network_model.node_modes import get_default_node_mode_table
 from scgraph.geometry.coordinates import hard_round
@@ -144,12 +148,21 @@ def build(
     Returns:
         `(arrays, node_mode_table, class_table)`: the arrays that
         `build_sea_lane_arrays` gives, the table of one node mode without a name, and
-        `CLASS_TABLE`, which holds the class of each lane.
+        the class table of the classes of a lane (`build_class_table`): `open_sea`
+        and the passages.
     """
+    class_table = build_class_table(
+        row["name"]
+        for row in CLASS_TABLE
+        if row["edge_mode"] == "sea" and row["name"] != "sea_connector"
+    )
     return (
-        build_sea_lane_arrays(files),
+        build_sea_lane_arrays(
+            files,
+            {row["name"]: class_id for class_id, row in enumerate(class_table)},
+        ),
         get_default_node_mode_table(),
-        CLASS_TABLE,
+        class_table,
     )
 
 

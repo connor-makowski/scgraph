@@ -308,6 +308,13 @@ def test_a_network_file_records_what_built_it_and_from_which_sources(
     assert network_file_info["attribution"] == f"{source['credit']} (EUPL-1.2)"
 
 
+# A build writes the row of `length` as every reader and `save_as_scgraph` do
+def test_a_built_file_describes_its_lengths_as_a_saved_file_does(
+    network_file_info,
+):
+    assert network_file_info["metrics"] == [{"name": "length", "units": "km"}]
+
+
 # The math functions of the C library decide the last bit of a length. Two
 # builds give the same file only with the same C library.
 @pytest.mark.skipif(
@@ -2214,6 +2221,27 @@ def test_the_edges_of_a_lane_of_a_passage_have_the_class_of_the_passage(
         (31, 32): "open_sea",
         (32, 31): "open_sea",
     }
+
+
+def test_eurostat_sea_lanes_lists_the_classes_of_a_lane_in_alphabetical_order(
+    tmp_path, sea_lanes_are_the_local_lines
+):
+    geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
+
+    # The open sea and the passages, without the classes of other networks
+    assert geo.classes == [
+        "babelmandeb",
+        "bering",
+        "corinth",
+        "dover",
+        "gibraltar",
+        "kiel",
+        "magellan",
+        "malacca",
+        "open_sea",
+        "panama",
+        "suez",
+    ]
 
 
 # Eurostat stores a lane that crosses the antimeridian as two lines. One

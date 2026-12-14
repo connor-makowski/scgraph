@@ -764,10 +764,6 @@ class GeoGraphIO:
             )
         if "external_node_ids" in data:
             arrays["external_node_ids"] = array("q", data["external_node_ids"])
-        # A file without node modes has every node in the first node mode
-        arrays["node_mode_ids"] = array(
-            "B", data.get("node_mode_ids") or bytes(len(nodes))
-        )
         if "class_table" in data or "edge_classes" in data:
             # The check of the classes of the constructor of `GeoGraph`
             edge_classes = EdgeClasses.build_from_class_names(
@@ -791,15 +787,19 @@ class GeoGraphIO:
             "metrics": [
                 {"name": "length", "units": data.get("geograph_units", "km")}
             ],
-            "node_modes": data.get("node_mode_table")
-            or get_default_node_mode_table(),
-            **{
-                key: data[key]
-                for key in network_file.GEOGRAPH_DEFAULT_KEYS
-                if key in data
-            },
+            **network_file.get_geograph_defaults(data),
         }
-        return GeoGraph._from_network_arrays(arrays, metadata)
+        geograph = GeoGraph._from_network_arrays(arrays, metadata)
+        # The nodes of the file are not sorted by node mode, so a header could not
+        # give them. The file gives the node mode id of each node. A file without
+        # node modes has every node in the first node mode.
+        geograph.node_mode_table = (
+            data.get("node_mode_table") or get_default_node_mode_table()
+        )
+        geograph.node_mode_ids = array(
+            "B", data.get("node_mode_ids") or bytes(len(nodes))
+        )
+        return geograph
 
     @staticmethod
     def get_scgraph_info(filename: str | os.PathLike) -> dict:

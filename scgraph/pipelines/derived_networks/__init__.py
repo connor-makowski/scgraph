@@ -211,7 +211,7 @@ def list_validation_cases_of_derived_file(
         )
     parent_pipeline, selection = info["pipeline"], info["selection"]
     node_modes = selection["node_modes"]
-    south, west, north, east = selection["bbox"] or _WHOLE_GLOBE
+    bbox = selection["bbox"] or _WHOLE_GLOBE
 
     def is_selected(case):
         # A kind without node modes searches its routes on every node mode
@@ -220,8 +220,8 @@ def list_validation_cases_of_derived_file(
             bool(case_modes) and set(case_modes) <= set(node_modes)
         )
         is_inside_the_bbox = all(
-            (south <= latitude <= north) and (west <= longitude <= east)
-            for latitude, longitude in (case["origin"], case["destination"])
+            network_selection.is_inside_bbox(*point, bbox)
+            for point in (case["origin"], case["destination"])
         )
         return has_the_modes and is_inside_the_bbox
 

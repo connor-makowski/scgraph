@@ -515,11 +515,11 @@ def _write_network(
             **metadata,
             "sources": [*metadata["sources"], elevation_tiles.SOURCE],
         }
-    # A file gives the count of the nodes of each node mode, and not the node mode
-    # id of each node
+    # A file gives the count of the nodes of each node mode, and `write` leaves out
+    # the node mode id of each node
     return network_file.write(
         str(filename),
-        {name: arrays[name] for name in arrays if name != "node_mode_ids"},
+        arrays,
         network_file.build_header_metadata(
             metadata,
             node_mode_table=node_mode_table,

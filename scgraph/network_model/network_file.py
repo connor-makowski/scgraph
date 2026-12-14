@@ -28,8 +28,11 @@ array `metric_<name>` for each metric. Example: a file with the metrics `length`
 `travel_time` holds `metric_length` and `metric_travel_time`.
 
 This module is internal. Its functions are `read`, `write`, `get_scgraph_info`,
-`check_content`, `build_header_metadata` and `list_cited_sources`. `scgraph.network_model.node_modes.build_node_mode_ids`
-gives the node mode id of each node from the rows of the header.
+`check_content`, `build_header_metadata` and `list_cited_sources`.
+`read_node_mode_table_and_ids` gives the node mode id of each node from the rows of
+the header. `ARRAYS` gives the format of each array of a network, and
+`list_arrays_of_entity` lists the arrays of the nodes, of the edges or of the shape
+points.
 """
 
 import hashlib
@@ -39,11 +42,16 @@ import os
 import sys
 from array import array
 from datetime import datetime
+from typing import NamedTuple
 
 from scgraph.infrastructure import files
 from scgraph.geometry.coordinates import COORDINATE_DTYPES, get_units_per_degree
 from scgraph.geometry.hilbert import NODE_ORDER
-from scgraph.network_model.node_modes import get_default_node_mode_table
+from scgraph.network_model.node_modes import (
+    build_node_mode_ids,
+    check_node_mode_count,
+    get_default_node_mode_table,
+)
 from scgraph.infrastructure.array_checks import is_sorted
 
 try:
@@ -64,12 +72,29 @@ DTYPES = {
     "uint8": "B",
     "uint16": "H",
 }
-# array name -> the dtypes it may have. `write` stores the arrays in the order of
-# this table: the graph that a search reads, the class of each edge, the nodes,
-# then the edge shapes, if any.
+
+
+class ArrayFormat(NamedTuple):
+    """The format of one array of a network."""
+
+    # The thing that each value of the array describes: "node", "edge" or
+    # "shape_point". An array of points holds two values for each point.
+    entity: str
+    # The dtypes that the array may have
+    dtypes: tuple[str, ...]
+    # Whether a network file holds the array. A read of a source also builds
+    # arrays that a file does not hold, and `write` leaves them out.
+    is_in_file: bool = True
+
+
+# The format of each array of a network, by name. `write` stores the arrays in the
+# order of this table: the graph that a search reads, the class of each edge, the
+# nodes, then the edge shapes, if any.
+# node_first_edge_ids: the id of the first edge of each node, then the count of the
+# edges. edge_first_shape_point_ids: the same for the shape points of each edge.
 # metric_length: the length of each edge. The array `metric_<name>` of another metric
-# is not listed here: it has the dtype of metric_length (see `_get_dtypes`), and it
-# is stored after metric_length.
+# is not listed here: it has the format of metric_length (see `_get_array_format`),
+# and it is stored after metric_length.
 # edge_class_ids (optional): for each edge, the position of its class in
 # metadata["classes"], or NO_CLASS_ID for an edge without a class.
 # edge_elevation_gains_dm, edge_elevation_losses_dm and node_elevations_m (optional,
@@ -83,21 +108,40 @@ DTYPES = {
 # external_node_ids (optional): the id of each node in its source.
 # edge_has_reversed_shape (with the shapes): 1 for an edge with a reversed shape, which reads
 # the shape of its reverse edge backwards (`scgraph/cpp/src/reversed_shapes.hpp`), and 0 for any other edge.
+# The arrays outside a file: node_mode_ids, the node mode id of each node (a header
+# gives the count of the nodes of each node mode); edge_is_bridge_or_tunnel, 1 for an
+# edge on a bridge or in a tunnel (the elevations read it); edge_way_ids, the
+# OpenStreetMap way of each edge (the turn restrictions read it).
 ARRAYS = {
-    "node_first_edge_ids": ("int32",),
-    "edge_destination_node_ids": ("int32",),
-    "metric_length": ("float64",),
-    "edge_class_ids": ("uint8",),
-    "edge_elevation_gains_dm": ("uint16",),
-    "edge_elevation_losses_dm": ("uint16",),
-    "edge_steepest_grades_permille": ("uint16",),
-    "node_points": COORDINATE_DTYPES,
-    "external_node_ids": ("int32", "int64"),
-    "node_elevations_m": ("int16",),
-    "edge_first_shape_point_ids": ("int32",),
-    "edge_has_reversed_shape": ("uint8",),
-    "shape_points": COORDINATE_DTYPES,
+    "node_first_edge_ids": ArrayFormat("node", ("int32",)),
+    "edge_destination_node_ids": ArrayFormat("edge", ("int32",)),
+    "metric_length": ArrayFormat("edge", ("float64",)),
+    "edge_class_ids": ArrayFormat("edge", ("uint8",)),
+    "edge_elevation_gains_dm": ArrayFormat("edge", ("uint16",)),
+    "edge_elevation_losses_dm": ArrayFormat("edge", ("uint16",)),
+    "edge_steepest_grades_permille": ArrayFormat("edge", ("uint16",)),
+    "node_points": ArrayFormat("node", COORDINATE_DTYPES),
+    "external_node_ids": ArrayFormat("node", ("int32", "int64")),
+    "node_elevations_m": ArrayFormat("node", ("int16",)),
+    "edge_first_shape_point_ids": ArrayFormat("edge", ("int32",)),
+    "edge_has_reversed_shape": ArrayFormat("edge", ("uint8",)),
+    "shape_points": ArrayFormat("shape_point", COORDINATE_DTYPES),
+    "node_mode_ids": ArrayFormat("node", ("uint8",), is_in_file=False),
+    "edge_is_bridge_or_tunnel": ArrayFormat(
+        "edge", ("uint8",), is_in_file=False
+    ),
+    "edge_way_ids": ArrayFormat("edge", ("int64",), is_in_file=False),
 }
+# The arrays whose values are the ids of other entities: the first edge of each
+# node, the destination of each edge, the first shape point of each edge. A
+# selection of nodes and edges computes them again.
+_ARRAYS_OF_IDS_OF_OTHER_ENTITIES = frozenset(
+    {
+        "node_first_edge_ids",
+        "edge_destination_node_ids",
+        "edge_first_shape_point_ids",
+    }
+)
 POINT_ARRAYS = ("node_points", "shape_points")
 EDGE_ELEVATION_ARRAYS = (
     "edge_elevation_gains_dm",
@@ -118,6 +162,43 @@ _ALIGN = 64
 _PREAMBLE = 48  # magic, digest, header length
 
 
+def check_class_count(class_count: int) -> None:
+    """Refuse more classes than a network holds.
+
+    Raises:
+        ValueError: `class_count` is above NO_CLASS_ID. A class id is one byte, and
+            NO_CLASS_ID is the id of no class.
+    """
+    if class_count > NO_CLASS_ID:
+        raise ValueError(
+            f"A network holds {NO_CLASS_ID} classes at most: got {class_count}"
+        )
+
+
+def list_arrays_of_entity(
+    arrays: dict[str, array | memoryview], entity: str
+) -> list[str]:
+    """Return the names of the arrays whose values describe the nodes, the edges or
+    the shape points, in the order of `ARRAYS`.
+
+    The weights of each metric are an array of the edges. The list leaves out
+    `node_first_edge_ids`, `edge_destination_node_ids` and
+    `edge_first_shape_point_ids`. Their values are the ids of other entities, so a
+    selection of nodes and edges computes them again. It copies the values of the
+    listed arrays.
+
+    Args:
+        arrays: The arrays of a network, by name.
+        entity: "node", "edge" or "shape_point".
+    """
+    return [
+        name
+        for name in _sort_names(arrays)
+        if name not in _ARRAYS_OF_IDS_OF_OTHER_ENTITIES
+        and getattr(_get_array_format(name), "entity", None) == entity
+    ]
+
+
 def get_coordinate_dtype(arrays: dict[str, array | memoryview]) -> str:
     """Return the dtype of the coordinates in the arrays that `read` returns: "int32"
     or "float64"."""
@@ -129,8 +210,8 @@ def get_coordinate_dtype(arrays: dict[str, array | memoryview]) -> str:
 
 
 # The defaults of a `GeoGraph` that its header keeps. `save_as_scgraph` writes them
-# and `load_from_scgraph` reads them back. A file without them (a file of a pipeline)
-# gives the defaults of the constructor.
+# and `load_from_scgraph` reads them back (`get_geograph_defaults`). A file without
+# them (a file of a pipeline) gives the defaults of the constructor.
 GEOGRAPH_DEFAULT_KEYS = (
     "default_off_graph_circuity",
     "default_node_addition_circuity",
@@ -185,10 +266,12 @@ def build_header_metadata(
     node_mode_ids: bytes | array | memoryview,
     metric_table: list[dict] | None = None,
     class_table: list[dict] | None = None,
+    geograph_defaults: dict | None = None,
 ) -> dict:
     """Return the metadata that `write` takes, for a network whose nodes are in the
     order of a network file: by node mode, then along a Hilbert curve
-    (`geometry.hilbert`).
+    (`geometry.hilbert`). `read_node_mode_table_and_ids` and
+    `get_geograph_defaults` read this metadata back.
 
     Args:
         build_metadata: What built the network: the pipeline, the sources and the
@@ -203,13 +286,19 @@ def build_header_metadata(
             of the metric, its `units` and its `description`. The info of a metric
             other than `length` also has `off_graph_weight_per_km`: the weight of
             1 km of an off-graph leg, the straight line between a query point and
-            its node. The default, None, is the info of lengths in km.
+            its node. The default, None, is the info of lengths in km, without a
+            description, as every reader and `save_as_scgraph` write it.
         class_table: One row for each class, for a network with `edge_class_ids`. A row
             gives the `name` of the class and the `edge_mode` of its edges.
+        geograph_defaults: A dict that holds the defaults of a geograph, such as the
+            attributes of a geograph or the header of another network. The header
+            keeps the keys of `GEOGRAPH_DEFAULT_KEYS` that the dict has. None keeps
+            no default.
 
     Returns:
         The keys that scgraph sets itself (`crs`, `metrics`, `node_modes`, `classes`,
-        `node_order`), then the keys of `build_metadata`.
+        `node_order`), then the keys of `build_metadata`, then the defaults of the
+        geograph.
 
     Raises:
         ValueError: `build_metadata` sets a key that scgraph writes itself, a node
@@ -235,17 +324,9 @@ def build_header_metadata(
             "node_mode_ids must give each node a row of node_mode_table, and the nodes "
             "must be sorted by node mode"
         )
-    if metric_table is None:
-        metric_table = [
-            {
-                "name": "length",
-                "units": "km",
-                "description": "Length of each edge along its shape.",
-            }
-        ]
     return {
         "crs": CRS,
-        "metrics": metric_table,
+        "metrics": metric_table or [{"name": "length", "units": "km"}],
         **(
             {
                 "node_modes": [
@@ -259,7 +340,49 @@ def build_header_metadata(
         **({"classes": class_table} if class_table is not None else {}),
         "node_order": NODE_ORDER,
         **build_metadata,
+        **get_geograph_defaults(geograph_defaults or {}),
     }
+
+
+def get_geograph_defaults(header_or_attributes: dict) -> dict:
+    """Return the defaults of a geograph that a dict holds: its keys of
+    `GEOGRAPH_DEFAULT_KEYS`, with their values.
+
+    Args:
+        header_or_attributes: A header, the attributes of a geograph, or the content
+            of a graphjson file.
+    """
+    return {
+        key: header_or_attributes[key]
+        for key in GEOGRAPH_DEFAULT_KEYS
+        if key in header_or_attributes
+    }
+
+
+def read_node_mode_table_and_ids(
+    metadata: dict, node_count: int
+) -> tuple[list[dict], array]:
+    """Return the node mode table of a header, and the node mode id of each node.
+
+    The header gives the `node_count` of each node mode, in place of the ids. The
+    returned table has no `node_count`: a count is wrong after an edit. A header
+    without node modes gives the table of one node mode without a name.
+
+    Args:
+        metadata: The header, as `read` or `build_header_metadata` returns it.
+        node_count: The count of the nodes of the network.
+
+    Returns:
+        `(node_mode_table, node_mode_ids)`. `node_mode_ids` is an array of uint8:
+        for each node, the position of its row in `node_mode_table`.
+    """
+    if "node_modes" not in metadata:
+        return get_default_node_mode_table(), array("B", bytes(node_count))
+    node_mode_table = [
+        {key: value for key, value in row.items() if key != "node_count"}
+        for row in metadata["node_modes"]
+    ]
+    return node_mode_table, build_node_mode_ids(metadata["node_modes"])
 
 
 def write(
@@ -273,7 +396,8 @@ def write(
         filename: The path of the `.scgraph` file to write.
         arrays: The arrays of the network, by name (`node_first_edge_ids`, `edge_destination_node_ids`,
             `metric_length`, `node_points`, ...). `ARRAYS` gives the names and the
-            dtypes that a file may hold. The file may also hold one array
+            dtypes of the arrays, and `write` leaves out the arrays that a file does
+            not hold. The file may also hold one array
             `metric_<name>` for each other metric. Without `edge_has_reversed_shape`,
             each edge holds its own shape, and `write` stores the shape of an edge
             with a reversed shape once, in its reverse edge. With it, the shapes are stored as `read`
@@ -288,7 +412,8 @@ def write(
     Raises:
         TypeError: The values of an array do not have a dtype that the array may have.
         ValueError: `read` would refuse the file: the arrays do not fit together,
-            or the metadata does not describe them.
+            or the metadata does not describe them. Or `ARRAYS` has no array of a
+            name of `arrays`.
         PermissionError: On Windows, a process has mapped the file at `filename`, so
             the file cannot be replaced.
     """
@@ -309,11 +434,18 @@ def write(
                 len(arrays.get("edge_destination_node_ids", ()))
             ),
         }
-    arrays = _sort_arrays(arrays)
+    arrays = {
+        name: arrays[name]
+        for name in _sort_names(arrays)
+        if getattr(_get_array_format(name), "is_in_file", True)
+    }
     dtype_of_array = {}
     for name, values in arrays.items():
         size = memoryview(values).itemsize
-        dtypes = _get_dtypes(name)
+        array_format = _get_array_format(name)
+        if array_format is None:
+            raise ValueError(f"A network file holds no array named '{name}'")
+        dtypes = array_format.dtypes
         dtype = next(
             (d for d in dtypes if array(DTYPES[d]).itemsize == size), None
         )
@@ -521,9 +653,10 @@ def _read(filename, file, mapped):
         view = memoryview(mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ))
     arrays = {}
     for name, entry in header["arrays"].items():
-        dtypes = _get_dtypes(name)
-        if dtypes is None:
+        array_format = _get_array_format(name)
+        if array_format is None:
             continue  # added by a later version, not needed to read the graph
+        dtypes = array_format.dtypes
         if _is_weights_array(name) and entry["dtype"] not in dtypes:
             raise ValueError(
                 f"{filename}: the metric '{name.removeprefix('metric_')}' has "
@@ -669,10 +802,6 @@ def _check(filename, arrays, metadata, should_check_values=True):
         "the node_count of the node modes must add up to the count of the nodes",
     )
     require(
-        len(node_mode_table) <= 256,
-        "a network file holds 256 node modes at most",
-    )
-    require(
         "edge_class_ids" not in arrays or len(arrays["edge_class_ids"]) == m,
         "one edge class per edge expected",
     )
@@ -719,11 +848,12 @@ def _check(filename, arrays, metadata, should_check_values=True):
         "classes" not in metadata or "edge_class_ids" in arrays,
         "the header has classes, and the file has no array `edge_class_ids`",
     )
-    require(
-        "edge_class_ids" not in arrays
-        or len(metadata["classes"]) <= NO_CLASS_ID,
-        f"a network file holds {NO_CLASS_ID} classes at most",
-    )
+    try:
+        check_node_mode_count(len(node_mode_table))
+        if "edge_class_ids" in arrays:
+            check_class_count(len(metadata["classes"]))
+    except ValueError as error:
+        raise ValueError(f"{filename}: {error}") from None
 
 
 def _has_valid_class_ids(edge_class_ids, class_count):
@@ -740,9 +870,10 @@ def _is_weights_array(name):
     return name.startswith("metric_")
 
 
-def _sort_arrays(arrays):
-    # The arrays in the order of `ARRAYS`. The weights of the other metrics come
-    # after metric_length, in the order that the caller gave them.
+def _sort_names(arrays):
+    # The names of the arrays in the order of `ARRAYS`. The weights of the other
+    # metrics come after metric_length, in the order that the caller gave them. The
+    # names that `ARRAYS` does not know come last.
     names = list(ARRAYS)
     at = names.index("metric_length") + 1
     names[at:at] = [
@@ -751,12 +882,12 @@ def _sort_arrays(arrays):
         if _is_weights_array(name) and name != "metric_length"
     ]
     names += [name for name in arrays if name not in names]
-    return {name: arrays[name] for name in names if name in arrays}
+    return [name for name in names if name in arrays]
 
 
-def _get_dtypes(name):
-    # The dtypes that the array `name` may have. None for an array that this version
-    # of scgraph does not know. The weights of every metric have the same dtype.
+def _get_array_format(name):
+    # The format of the array `name`. None for an array that this version of
+    # scgraph does not know. The weights of every metric have the same format.
     return ARRAYS.get("metric_length" if _is_weights_array(name) else name)
 
 

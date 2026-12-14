@@ -13,7 +13,7 @@ from collections import Counter
 
 from scgraph.geometry.coordinates import hard_round
 from scgraph.network_assembly.polylines import PieceArrays, cut_polylines
-from scgraph.network_model.network_file import NO_CLASS_ID
+from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
 from scgraph.infrastructure.deprecations import warn_deprecated_parameter
 from scgraph.geometry.douglas_peucker import douglas_peucker
 from scgraph.geometry.visvalingam import visvalingam
@@ -255,11 +255,7 @@ def read_line_pieces(
                     (None if class_name is None else str(class_name), points)
                 )
     class_names = sorted({name for name, _ in lines} - {None})
-    if len(class_names) > NO_CLASS_ID:
-        raise ValueError(
-            f"{class_property} gives {len(class_names)} classes: a network holds "
-            f"{NO_CLASS_ID} at most"
-        )
+    check_class_count(len(class_names))
     class_ids = {name: class_id for class_id, name in enumerate(class_names)}
     vertex_ids = {}  # the id of each rounded (longitude, latitude) point
     for _, points in lines:

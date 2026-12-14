@@ -142,6 +142,7 @@ from types import SimpleNamespace
 from typing import NamedTuple
 
 from scgraph.network_model.array_views import ExternalNodeIds
+from scgraph.network_model import network_file
 from scgraph.network_model.network_file import EDGE_ELEVATION_ARRAYS
 from scgraph.geometry.coordinates import (
     UNITS_PER_DEGREE,
@@ -453,17 +454,6 @@ try:
 except ImportError:
     build_csr_from_edges = build_csr_from_edges_python
     contract_chains = contract_chains_python
-
-
-# The arrays by edge id that `forbid_turns` and `renumber_nodes` keep, with their
-# typecodes
-_VALUES_BY_EDGE = {
-    "edge_class_ids": "B",
-    "edge_is_bridge_or_tunnel": "B",
-    "edge_elevation_gains_dm": "H",
-    "edge_elevation_losses_dm": "H",
-    "edge_steepest_grades_permille": "H",
-}
 
 
 def _list_edges(pieces, skipped=frozenset()):
@@ -806,11 +796,11 @@ def forbid_turns(
 
     Returns:
         The graph with the added nodes. An added node comes right after the node of
-        its junction. It has the point, the external id and the node mode of this
-        node. Each edge of the new graph has the length, the class, the flag of a
-        bridge or a tunnel and the shape of the edge of `graph` between the same
-        two points. Without a forbidden turn,
-        the function returns `graph` itself.
+        its junction. It has the values of this node in each array of the nodes.
+        Each edge of the new graph has the shape of the edge of `graph` between the
+        same two points, and its values in each array of the edges
+        (`network_file.list_arrays_of_entity`). Without a forbidden turn, the
+        function returns `graph` itself.
     """
     if not forbidden_turns:
         return graph
@@ -845,17 +835,14 @@ def forbid_turns(
         new = {
             "node_first_edge_ids": node_first_edge_ids,
             "edge_destination_node_ids": edge_destination_node_ids,
-            "metric_length": array(
-                "d", (graph["metric_length"][e] for e in given_edge_ids)
-            ),
             "edge_first_shape_point_ids": edge_first_shape_point_ids,
             "shape_points": shape_points,
         }
-        for key, typecode in _VALUES_BY_EDGE.items():
-            if key in graph:
-                new[key] = array(
-                    typecode, (graph[key][e] for e in given_edge_ids)
-                )
+        for name in network_file.list_arrays_of_entity(graph, "edge"):
+            values = memoryview(graph[name])
+            new[name] = array(
+                values.format, (values[e] for e in given_edge_ids)
+            )
         new.update(_select_nodes(graph, given_node_ids))
         counts.update(count_nodes_and_edges(new, "new_"))
     return new
@@ -1049,43 +1036,34 @@ def build_chain_shapes(
 
 
 def _select_nodes(graph, nodes):
-    """Copy the arrays of `graph` that describe the nodes, for the nodes listed in
-    `nodes` only. Node `nodes[i]` becomes node `i`.
-
-    The arrays are `node_points`, then `external_node_ids`, `node_elevations_m` and
-    `node_mode_ids` if `graph` has them. `network_file.write` writes the arrays in the order of the returned dict.
-    This order is fixed, so every run writes the same file.
-    """
-    # One view holds the latitudes and another the longitudes, without a copy.
-    # Reading a value from a view is as fast as reading it from an array.
-    node_points = memoryview(graph["node_points"])
-    latitudes, longitudes = node_points[0::2], node_points[1::2]
-    # int32 units of 1e-7 degree, or float64 degrees
-    typecode = node_points.format
-    points = array(typecode, bytes(2 * node_points.itemsize * len(nodes)))
-    points[0::2] = array(typecode, (latitudes[u] for u in nodes))
-    points[1::2] = array(typecode, (longitudes[u] for u in nodes))
-    selected = {"node_points": points}
-    for key, typecode in (
-        ("external_node_ids", "q"),
-        ("node_elevations_m", "h"),
-        ("node_mode_ids", "B"),
-    ):
-        if key in graph:
-            selected[key] = array(typecode, (graph[key][u] for u in nodes))
+    """Copy the arrays of `graph` that describe the nodes
+    (`network_file.list_arrays_of_entity`), for the nodes listed in `nodes` only.
+    Node `nodes[i]` becomes node `i`. Each array keeps its type."""
+    selected = {}
+    for name in network_file.list_arrays_of_entity(graph, "node"):
+        values = memoryview(graph[name])
+        if name == "node_points":
+            # One view holds the latitudes and another the longitudes, without a
+            # copy. Reading a value from a view is as fast as reading it from an
+            # array.
+            latitudes, longitudes = values[0::2], values[1::2]
+            points = array(
+                values.format, bytes(2 * values.itemsize * len(nodes))
+            )
+            points[0::2] = array(values.format, (latitudes[u] for u in nodes))
+            points[1::2] = array(values.format, (longitudes[u] for u in nodes))
+            selected[name] = points
+        else:
+            selected[name] = array(values.format, (values[u] for u in nodes))
     return selected
 
 
-def renumber_nodes(
-    graph, order, labels=None, keeps_edge_order=False, is_edge_kept=None
-):
+def renumber_nodes(graph, order, labels=None, keeps_edge_order=False):
     """Return `graph` with the nodes of `order` only. Node `order[i]` becomes node `i`, and
     the edges of each node are sorted by destination id, or keep their order with
     `keeps_edge_order`. With `labels`, an edge is kept only when
-    its two ends have the same label. With `is_edge_kept`, one value for each edge,
-    an edge is kept only when its value is true. A kept edge keeps its weight in each
-    metric, and its shape, its class and its flag of a bridge or a tunnel if `graph`
-    has them.
+    its two ends have the same label. A kept edge keeps its shape and its values in
+    each array of the edges (`network_file.list_arrays_of_entity`).
     The points keep their type: int32 units of 1e-7 degree or float64 degrees. The new graph has no edge
     with a reversed shape: such an edge of `graph` gets the shape of its reverse
     edge, read backwards.
@@ -1093,13 +1071,9 @@ def renumber_nodes(
     new = array("i", [-1]) * (len(graph["node_first_edge_ids"]) - 1)
     for i, u in enumerate(order):
         new[u] = i
-    node_first_edge_ids, edge_destination_node_ids, weights = (
-        graph[key]
-        for key in (
-            "node_first_edge_ids",
-            "edge_destination_node_ids",
-            "metric_length",
-        )
+    node_first_edge_ids, edge_destination_node_ids = (
+        graph["node_first_edge_ids"],
+        graph["edge_destination_node_ids"],
     )
     has_shapes = "edge_first_shape_point_ids" in graph
     if has_shapes:
@@ -1111,21 +1085,19 @@ def renumber_nodes(
     out = {
         "node_first_edge_ids": array("i", [0]),
         "edge_destination_node_ids": array("i"),
-        "metric_length": array("d"),
     }
     if has_shapes:
         out["edge_first_shape_point_ids"], out["shape_points"] = array(
             "i", [0]
         ), array(memoryview(line).format)
-    # The weights of each metric other than `length` are float64, as `metric_length`
+    # The new graph has no edge with a reversed shape, so it has no flag of them
     values_by_edge = {
-        key: graph[key]
-        for key in graph
-        if key in _VALUES_BY_EDGE
-        or (key.startswith("metric_") and key != "metric_length")
+        name: memoryview(graph[name])
+        for name in network_file.list_arrays_of_entity(graph, "edge")
+        if name != "edge_has_reversed_shape"
     }
     out.update(
-        (key, array(_VALUES_BY_EDGE.get(key, "d"))) for key in values_by_edge
+        (name, array(values.format)) for name, values in values_by_edge.items()
     )
     for u in order:
         edges = [
@@ -1133,16 +1105,11 @@ def renumber_nodes(
             for a in range(node_first_edge_ids[u], node_first_edge_ids[u + 1])
         ]
         for v, a in edges if keeps_edge_order else sorted(edges):
-            if (
-                v >= 0
-                and (
-                    labels is None
-                    or labels[u] == labels[edge_destination_node_ids[a]]
-                )
-                and (is_edge_kept is None or is_edge_kept[a])
+            if v >= 0 and (
+                labels is None
+                or labels[u] == labels[edge_destination_node_ids[a]]
             ):
                 out["edge_destination_node_ids"].append(v)
-                out["metric_length"].append(weights[a])
                 if has_shapes:
                     if has_reversed_shape is not None and has_reversed_shape[a]:
                         first, last = find_shape_of_reverse_edge(

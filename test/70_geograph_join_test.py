@@ -336,13 +336,15 @@ def test_the_joined_geographs_do_not_change():
 
 def test_a_joined_geograph_keeps_the_sources_and_the_records_of_each_geograph():
     # Two reads of OpenStreetMap, each with its source `osm`. The east read is a
-    # build of two regions: it has one record `osm` for each extract.
+    # build of two regions: it has one record `osm` for each extract. Both reads
+    # have the same record of the elevation tiles.
     def road_read(latitude, extracts):
         road = _two_way_line([(latitude, 0), (latitude, 0.1)])
         road.node_mode_table = [{"name": "road", "source": "osm"}]
         road.metadata = {
             "sources": [
-                {"name": "osm", "url": extract} for extract in extracts
+                *({"name": "osm", "url": extract} for extract in extracts),
+                {"name": "tiles", "url": "tiles/"},
             ],
             "pipeline": {"regions": extracts},
         }
@@ -356,9 +358,11 @@ def test_a_joined_geograph_keeps_the_sources_and_the_records_of_each_geograph():
         connection_points=[[0.5, 0]],
     )
 
-    # The records of the east read keep one name, which its row cites
+    # The records of the east read keep one name, which its row cites. The
+    # record of the tiles is cited once.
     assert joined.metadata["sources"] == [
         {"name": "osm", "url": "west.osm.pbf"},
+        {"name": "tiles", "url": "tiles/"},
         {"name": "osm_2", "url": "east.osm.pbf"},
         {"name": "osm_2", "url": "north.osm.pbf"},
     ]
@@ -374,6 +378,7 @@ def test_a_joined_geograph_keeps_the_sources_and_the_records_of_each_geograph():
     roads = joined.select(node_modes=["road"], min_node_count_of_component=0)
     assert [source["name"] for source in roads.metadata["sources"]] == [
         "osm",
+        "tiles",
         "osm_2",
         "osm_2",
     ]

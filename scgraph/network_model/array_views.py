@@ -28,6 +28,7 @@ from operator import eq, index
 from types import MappingProxyType
 
 from scgraph.geometry.coordinates import get_units_per_degree
+from scgraph.network_model.network_file import SHAPE_ARRAYS
 from scgraph.network_model.reversed_shapes import find_shape_of_reverse_edge
 
 # The C++ kernels take typed buffers only, so each call chooses its kernel.
@@ -186,13 +187,7 @@ class EdgeShapes(_ListView, Sequence):
         self._scale = get_units_per_degree(self._points)
         # The shape arrays as the caller gave them, for `get_shape_arrays`
         self._shape_arrays = {
-            name: arrays[name]
-            for name in (
-                "edge_first_shape_point_ids",
-                "edge_has_reversed_shape",
-                "shape_points",
-            )
-            if name in arrays
+            name: arrays[name] for name in SHAPE_ARRAYS if name in arrays
         }
 
     def get_shape_arrays(

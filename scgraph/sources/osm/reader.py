@@ -174,7 +174,7 @@ from types import ModuleType
 from scgraph.geometry.coordinates import decode_coordinate
 from scgraph.network_assembly import assembly
 from scgraph.network_model.edge_classes import CLASS_IDS, build_class_table
-from scgraph.network_model.network_file import NO_CLASS_ID
+from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
 from scgraph.network_model.node_modes import get_default_node_mode_table
 from scgraph.geometry.near_nodes import NearNodes
 from scgraph.sources.osm.travel_profiles import get_turn_restriction_kind
@@ -1023,11 +1023,7 @@ def _give_ids_to_classes(way_filter_fn: Callable, class_ids: dict) -> Callable:
             and isinstance(selected[1], str)
             and selected[1] not in class_ids
         ):
-            if len(class_ids) == NO_CLASS_ID:
-                raise ValueError(
-                    f"way_filter_fn gives more than {NO_CLASS_ID} classes: a "
-                    "network holds no more"
-                )
+            check_class_count(len(class_ids) + 1)
             class_ids[selected[1]] = len(class_ids)
         return selected
 

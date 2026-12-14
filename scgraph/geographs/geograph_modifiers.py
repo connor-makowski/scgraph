@@ -12,6 +12,7 @@ from scgraph.snapping.node_snapping import (
     get_connected_node_distances,
 )
 from scgraph.search.graph_utils import check_node_id
+from scgraph.network_model.node_modes import check_node_mode_count
 
 
 class GeoGraphModifiers:
@@ -345,8 +346,7 @@ class GeoGraphModifiers:
         for node_mode_id, node_mode in enumerate(self.node_mode_table):
             if node_mode.get("name") == name:
                 return node_mode_id
-        if len(self.node_mode_table) == 256:
-            raise ValueError("A geograph has at most 256 node modes")
+        check_node_mode_count(len(self.node_mode_table) + 1)
         self.node_mode_table.append({"name": name})
         return len(self.node_mode_table) - 1
 

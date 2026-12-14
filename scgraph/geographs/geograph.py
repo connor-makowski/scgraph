@@ -42,7 +42,6 @@ from scgraph.network_assembly.network_selection import (
     MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART,
 )
 from scgraph.network_model.node_modes import (
-    build_node_mode_ids,
     get_default_node_mode_table,
     list_node_mode_names,
 )
@@ -355,10 +354,9 @@ class GeoGraph(
         edited.
 
         Args:
-            arrays: The network arrays, by their names in a network file, as
+            arrays: The network arrays, by their names in `network_file.ARRAYS`, as
                 `network_file.read` returns them. Arrays that a read of a source
                 builds (`scgraph.network_assembly.assembly`) may also hold
-                `node_mode_ids`, the node mode id of each node, and
                 `edge_is_bridge_or_tunnel`, 1 for each edge on a bridge or in a
                 tunnel.
             metadata: The header of the network, as `network_file.read` returns it
@@ -382,6 +380,12 @@ class GeoGraph(
         metric_table = metadata.get("metrics") or [
             {"name": "length", "units": "km"}
         ]
+        node_count = len(arrays["node_first_edge_ids"]) - 1
+        # A file gives the count of the nodes of each node mode, and its read
+        # checked that the counts add up to the nodes
+        node_mode_table, node_mode_ids = (
+            network_file.read_node_mode_table_and_ids(metadata, node_count)
+        )
         graph = Graph._from_edge_arrays(*edge_arrays)
         for row in metric_table[1:]:
             check_weights(
@@ -396,28 +400,14 @@ class GeoGraph(
                 else None
             ),
             geograph_units=metric_table[0]["units"],
-            **{
-                key: metadata[key]
-                for key in network_file.GEOGRAPH_DEFAULT_KEYS
-                if key in metadata
-            },
+            **network_file.get_geograph_defaults(metadata),
             external_node_ids=arrays.get("external_node_ids"),
-            # A count of nodes would be wrong after an edit: a save counts them
-            node_mode_table=[
-                {key: value for key, value in row.items() if key != "node_count"}
-                for row in metadata.get("node_modes")
-                or get_default_node_mode_table()
-            ],
+            node_mode_table=node_mode_table,
             coordinate_dtype=network_file.get_coordinate_dtype(arrays),
         )
         # The ids are set after the constructor, which would check each id again in
-        # a loop over the nodes. A file gives the count of the nodes of each node
-        # mode, and its read checked that the counts add up to the nodes.
-        node_mode_ids = arrays.get("node_mode_ids")
-        if node_mode_ids is None and "node_modes" in metadata:
-            node_mode_ids = build_node_mode_ids(metadata["node_modes"])
-        if node_mode_ids is not None:
-            geograph.node_mode_ids = node_mode_ids
+        # a loop over the nodes
+        geograph.node_mode_ids = node_mode_ids
         elevations = {
             name: arrays[name]
             for name in network_file.ELEVATION_ARRAYS
@@ -460,7 +450,6 @@ class GeoGraph(
         *,
         save_shapes: bool = True,
         coordinate_dtype: Literal["auto", "float64", "int32"] = "auto",
-        include_bridge_flags: bool = False,
     ) -> tuple[dict[str, array | memoryview], dict]:
         """Return the network arrays and the header of the geograph, as
         `network_file.write` takes them.
@@ -472,7 +461,8 @@ class GeoGraph(
         file, without a copy. Otherwise, the method builds the arrays from the
         graph, and orders the nodes with `assembly.order_nodes`. The geograph keeps
         its own node ids, and a node keeps its id in the external node ids of the
-        arrays.
+        arrays. The arrays may hold arrays that a network file does not hold, such
+        as `edge_is_bridge_or_tunnel`: `network_file.write` leaves them out.
 
         Args:
             metadata: The build metadata of the header, as `save_as_scgraph` takes
@@ -480,9 +470,6 @@ class GeoGraph(
             save_shapes: Whether the arrays hold the shapes of the edges.
             coordinate_dtype: The type of the points: "float64", "int32", or "auto"
                 for the `coordinate_dtype` of the geograph.
-            include_bridge_flags: Whether the arrays hold `edge_is_bridge_or_tunnel`,
-                1 for each edge on a bridge or in a tunnel, when the geograph has
-                it (`load_from_osm`). A network file does not hold this array.
 
         Raises:
             ValueError: A point is not a finite number, the edges of `graph_object`
@@ -492,8 +479,6 @@ class GeoGraph(
         if coordinate_dtype == "auto":
             coordinate_dtype = self.coordinate_dtype
         arrays = self._get_arrays_by_node_id(save_shapes=save_shapes)
-        if include_bridge_flags and self._edge_is_bridge_or_tunnel is not None:
-            arrays["edge_is_bridge_or_tunnel"] = self._edge_is_bridge_or_tunnel
         metrics = self._read_metrics()
         arrays.update(
             (f"metric_{name}", metric_record.weights)
@@ -539,29 +524,25 @@ class GeoGraph(
             arrays, node_mode_ids = _order_nodes(
                 arrays, node_mode_ids, len(self.node_mode_table) > 1
             )
-        header = {
-            **network_file.build_header_metadata(
-                self.metadata if metadata is None else metadata,
-                node_mode_table=self.node_mode_table,
-                node_mode_ids=node_mode_ids,
-                metric_table=self.metric_table[:1]
-                + [record.get_info() for record in metrics.values()],
-                class_table=(
-                    self.class_table if "edge_class_ids" in arrays else None
-                ),
+        header = network_file.build_header_metadata(
+            self.metadata if metadata is None else metadata,
+            node_mode_table=self.node_mode_table,
+            node_mode_ids=node_mode_ids,
+            metric_table=self.metric_table[:1]
+            + [record.get_info() for record in metrics.values()],
+            class_table=(
+                self.class_table if "edge_class_ids" in arrays else None
             ),
-            **{
-                key: getattr(self, key)
-                for key in network_file.GEOGRAPH_DEFAULT_KEYS
-            },
-        }
+            geograph_defaults=vars(self),
+        )
         return arrays, header
 
     def _get_arrays_by_node_id(
         self, *, save_shapes: bool
     ) -> dict[str, array | memoryview]:
         """Return the arrays of the edges, the points of the nodes, the class of
-        each edge and the shapes, by the node ids and the edge ids of the geograph.
+        each edge, the flag of each edge on a bridge or in a tunnel, and the shapes,
+        by the node ids and the edge ids of the geograph.
 
         The arrays have the names of a network file. The arrays that the geograph
         holds come without a copy. The points of the nodes are those of the file,
@@ -593,6 +574,9 @@ class GeoGraph(
         edge_class_ids = self._read_edge_class_ids()
         if edge_class_ids is not None:
             arrays["edge_class_ids"] = edge_class_ids
+        # An edit of the edges drops the flags (`_set_edge_arrays`)
+        if self._edge_is_bridge_or_tunnel is not None:
+            arrays["edge_is_bridge_or_tunnel"] = self._edge_is_bridge_or_tunnel
         shapes = self.intermediate_nodes if save_shapes else None
         if shapes is not None:
             arrays.update(
@@ -650,19 +634,16 @@ class GeoGraph(
             () if node_mode is None else [node_mode],
             "node_mode",
         )
-        if bbox is not None:
-            network_selection.check_bbox(bbox)
-        south, west, north, east = (
-            (-inf, -inf, inf, inf) if bbox is None else bbox
-        )
+        if bbox is None:
+            bbox = (-inf, -inf, inf, inf)
+        network_selection.check_bbox(bbox)
         nodes = []
         for node_id, (point, node_mode_id) in enumerate(
             zip(self.nodes, self._read_node_mode_ids())
         ):
             if (
                 node_mode in (None, node_mode_names[node_mode_id])
-                and south <= point[0] <= north
-                and west <= point[1] <= east
+                and network_selection.is_inside_bbox(point[0], point[1], bbox)
             ):
                 nodes.append(
                     {
@@ -691,6 +672,7 @@ class GeoGraph(
         - Return a new geograph of a part of this geograph: some node modes, some classes, the nodes inside a bounding box, and the strongly connected components of a minimum size
         - The geograph that the method is called on does not change. Each route of the part is a route of this geograph, with the same length
         - The part keeps every metric, the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. `scgraph.network_assembly.network_selection` gives the steps
+        - The part is not the network file of this geograph: its `scgraph_file` is None
         - Each node of the part keeps its id in this geograph in `external_node_ids`, unless this geograph has external node ids of its own: the node then keeps them
         - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops every edge of another class, also the connectors between two node modes. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
         - Example: `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` keeps the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of Europe
@@ -735,10 +717,7 @@ class GeoGraph(
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
         )
-        part = GeoGraph._from_network_arrays(arrays, metadata)
-        # The file holds the part: its credit line covers the part too
-        part.scgraph_file = self.scgraph_file
-        return part
+        return GeoGraph._from_network_arrays(arrays, metadata)
 
     @staticmethod
     def join(
@@ -795,10 +774,7 @@ class GeoGraph(
         - `ValueError` if `geographs` holds fewer than two geographs, if a name of `hub_node_modes` is not a node mode of hubs, if `connection_points` is given with more than two geographs, if the geographs have different `geograph_units`, if the joined geograph has more than 256 node modes or 255 classes, or if a class name has two edge modes
         """
         arrays, metadata = network_joining.join_network_arrays(
-            [
-                geograph._get_network_arrays(include_bridge_flags=True)
-                for geograph in geographs
-            ],
+            [geograph._get_network_arrays() for geograph in geographs],
             hub_node_modes=hub_node_modes,
             connection_points=connection_points,
         )

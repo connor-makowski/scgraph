@@ -1904,7 +1904,12 @@ class GeoGraphRouting:
                 # A route starts at the first node of a junction, which has an
                 # edge along every street that leaves the junction
                 # (`scgraph/network_model/turn_restrictions.py`)
-                node_idx = find_nodes_of_junction(self, node_idx).start
+                node_idx = find_nodes_of_junction(
+                    self.node_mode_table,
+                    self._read_node_mode_ids(),
+                    self.external_node_ids,
+                    node_idx,
+                ).start
             distance = (
                 haversine(
                     [node["latitude"], node["longitude"]],

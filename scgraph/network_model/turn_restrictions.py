@@ -296,8 +296,19 @@ def has_turn_restrictions(geograph: "GeoGraph") -> bool:
     )
 
 
-def find_nodes_of_junction(geograph: "GeoGraph", node_id: int) -> range:
+def find_nodes_of_junction(
+    node_mode_table: list[dict],
+    node_mode_ids: Sequence[int],
+    external_node_ids: Sequence[int],
+    node_id: int,
+) -> range:
     """Return the ids of the nodes of a junction, from the id of any of them.
+
+    Args:
+        node_mode_table: The node mode table of the network.
+        node_mode_ids: The node mode id of each node.
+        external_node_ids: The external id of each node.
+        node_id: The id of a node of the junction.
 
     Returns:
         The range of the ids: the first node of the junction, then its added
@@ -307,12 +318,8 @@ def find_nodes_of_junction(geograph: "GeoGraph", node_id: int) -> range:
     Example: the nodes 6, 7 and 8 have the external id 42, and the nodes 5 and 9
     have other ids. The ids 6, 7 and 8 each give `range(6, 9)`.
     """
-    node_mode_ids = geograph._read_node_mode_ids()
-    if not geograph.node_mode_table[node_mode_ids[node_id]].get(
-        "has_turn_restrictions"
-    ):
+    if not node_mode_table[node_mode_ids[node_id]].get("has_turn_restrictions"):
         return range(node_id, node_id + 1)
-    external_node_ids = geograph.external_node_ids
     first, last = node_id, node_id
     while first > 0 and _are_one_junction(
         external_node_ids, node_mode_ids, first - 1, first
@@ -341,10 +348,16 @@ def connect_to_nodes_of_junctions(
     """
     if not has_turn_restrictions(geograph):
         return node_distances
+    node_mode_ids = geograph._read_node_mode_ids()
     return {
         node_id: distance
         for connected_node_id, distance in node_distances.items()
-        for node_id in find_nodes_of_junction(geograph, connected_node_id)
+        for node_id in find_nodes_of_junction(
+            geograph.node_mode_table,
+            node_mode_ids,
+            geograph.external_node_ids,
+            connected_node_id,
+        )
     }
 
 
@@ -362,7 +375,12 @@ def find_route_end_at_junction(
         The id of this node, which is one of the nodes of the junction. When no
         route reaches the junction, the first node of the junction.
     """
-    node_ids = find_nodes_of_junction(geograph, node_id)
+    node_ids = find_nodes_of_junction(
+        geograph.node_mode_table,
+        geograph._read_node_mode_ids(),
+        geograph.external_node_ids,
+        node_id,
+    )
     closest_id, closest_length = node_ids[0], float("inf")
     if len(node_ids) == 1:
         return closest_id

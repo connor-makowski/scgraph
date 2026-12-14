@@ -113,7 +113,6 @@ from scgraph.network_model import network_file
 from scgraph.search.components import keep_strongly_connected_components
 from scgraph.network_model.node_modes import (
     build_node_mode_ids,
-    get_default_node_mode_table,
     list_node_mode_names,
 )
 
@@ -149,6 +148,19 @@ def check_bbox(bbox: Sequence[float]) -> None:
             f"bbox {bbox} has its south above its north, or its west beyond "
             "its east: a bbox is (south, west, north, east)"
         )
+
+
+def is_inside_bbox(
+    latitude: float, longitude: float, bbox: Sequence[float]
+) -> bool:
+    """Return whether a point is inside a bbox, or on its border.
+
+    Args:
+        latitude, longitude: The point, in the unit of the bbox.
+        bbox: `(south, west, north, east)`.
+    """
+    south, west, north, east = bbox
+    return south <= latitude <= north and west <= longitude <= east
 
 
 def select_part(
@@ -206,9 +218,9 @@ def select_part(
             "bbox with it"
         )
     node_count = len(arrays["node_first_edge_ids"]) - 1
-    node_mode_table = metadata.get("node_modes") or [
-        {**get_default_node_mode_table()[0], "node_count": node_count}
-    ]
+    node_mode_table, node_mode_ids = network_file.read_node_mode_table_and_ids(
+        metadata, node_count
+    )
     node_mode_names = list_node_mode_names(
         node_mode_table, node_modes or (), "node_modes"
     )
@@ -228,7 +240,7 @@ def select_part(
     # junctions of step 3 also read it.
     part.setdefault("external_node_ids", array("q", range(node_count)))
     # The id of the node mode of each node, in the rows of `node_mode_table`
-    part["node_mode_ids"] = build_node_mode_ids(node_mode_table)
+    part["node_mode_ids"] = node_mode_ids
     with log_step(
         logger,
         "select the nodes and the edges of the part",
@@ -293,12 +305,9 @@ def select_part(
         ),
         "min_node_count_of_component": min_node_count_of_component,
     }
-    header = network_file.build_header_metadata(
+    return part, network_file.build_header_metadata(
         build_metadata,
-        node_mode_table=[
-            {key: value for key, value in row.items() if key != "node_count"}
-            for row in kept_node_mode_table
-        ],
+        node_mode_table=kept_node_mode_table,
         # The ids of the node modes in the rows of the kept node mode table
         node_mode_ids=build_node_mode_ids(
             [
@@ -309,13 +318,8 @@ def select_part(
         ),
         metric_table=metadata.get("metrics"),
         class_table=metadata.get("classes"),
+        geograph_defaults=metadata,
     )
-    header.update(
-        (key, metadata[key])
-        for key in network_file.GEOGRAPH_DEFAULT_KEYS
-        if key in metadata
-    )
-    return part, header
 
 
 def _flag_nodes_by_node_mode_and_bbox(
@@ -336,17 +340,13 @@ def _flag_nodes_by_node_mode_and_bbox(
     # The bbox takes the unit of the points: degrees, or int32 units of 1e-7 degree
     if get_units_per_degree(node_points) != 1:
         bbox = [encode_coordinate(degrees) for degrees in bbox]
-    south, west, north, east = bbox
     is_node_cut = node_mode_ids.translate(
         bytes(is_node_mode_cut).ljust(256, b"\0")
     )
     for node_id in compress(
         range(len(is_node_kept)), map(and_, is_node_kept, is_node_cut)
     ):
-        if not (
-            south <= latitudes[node_id] <= north
-            and west <= longitudes[node_id] <= east
-        ):
+        if not is_inside_bbox(latitudes[node_id], longitudes[node_id], bbox):
             is_node_kept[node_id] = 0
     return is_node_kept
 
@@ -449,24 +449,18 @@ def _select_nodes_and_edges(arrays, is_node_kept, is_edge_kept, labels):
     }
     if edge_first_shape_point_ids is not None:
         selected["edge_first_shape_point_ids"] = edge_first_shape_point_ids
-    # Each other array, the runs that it follows, and its values per position
-    for name, runs, width in (
-        *(
-            (name, edge_runs, 1)
-            for name in arrays
-            if name.startswith("metric_")
-        ),
-        ("edge_class_ids", edge_runs, 1),
-        *((name, edge_runs, 1) for name in network_file.EDGE_ELEVATION_ARRAYS),
-        ("node_points", node_runs, 2),
-        ("external_node_ids", node_runs, 1),
-        ("node_mode_ids", node_runs, 1),
-        ("node_elevations_m", node_runs, 1),
-        ("edge_has_reversed_shape", edge_runs, 1),
-        ("shape_points", shape_point_runs, 2),
+    # Each other array follows the runs of its entity. A point is two values.
+    for entity, runs in (
+        ("node", node_runs),
+        ("edge", edge_runs),
+        ("shape_point", shape_point_runs),
     ):
-        if name in arrays:
-            selected[name] = _take_runs(arrays[name], runs, width)
+        for name in network_file.list_arrays_of_entity(arrays, entity):
+            selected[name] = _take_runs(
+                arrays[name],
+                runs,
+                2 if name in network_file.POINT_ARRAYS else 1,
+            )
     if edges_with_dropped_reverse_edge:
         _copy_shapes_of_dropped_reverse_edges(
             selected, arrays, edges_with_dropped_reverse_edge

@@ -41,6 +41,18 @@ def get_default_node_mode_table() -> list[dict]:
     return [{"name": None}]
 
 
+def check_node_mode_count(node_mode_count: int) -> None:
+    """Refuse more node modes than a network holds.
+
+    Raises:
+        ValueError: `node_mode_count` is above 256. A node mode id is one byte.
+    """
+    if node_mode_count > 256:
+        raise ValueError(
+            f"A network holds at most 256 node modes: got {node_mode_count}"
+        )
+
+
 def list_node_mode_names(
     node_mode_table: list[dict],
     names: Iterable[str | None] = (),
