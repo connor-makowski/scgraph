@@ -27,6 +27,10 @@ from scgraph.network_model import network_file
 from scgraph.search.graph_utils import check_node_id
 from scgraph.sources import elevation_tiles
 from scgraph.metrics.metric import ELEVATION_KEYS
+from scgraph.network_model.elevations import (
+    VOID,
+    remove_credit_of_elevation_tiles,
+)
 import os
 import warnings
 import re
@@ -61,24 +65,30 @@ class GeoGraphMetrics:
         # function read the elevations, which the edit drops, plus any
         # `weighted_sum_of` or `edge_weight_fn` metric that transitively
         # depends on one of them.
-        non_recomputable = {
-            name
-            for name, record in self._metrics.items()
-            if record.definition is None or record.reads_elevations
-        }
+        return self._list_metric_names_with_dependents(
+            {
+                name
+                for name, record in self._metrics.items()
+                if record.definition is None or record.reads_elevations
+            }
+        )
+
+    def _list_metric_names_with_dependents(self, names: set[str]) -> list[str]:
+        # The metrics of `names`, and each metric that depends on one of them,
+        # directly or through other metrics, in the order of `metrics`
+        names = set(names)
         changed = True
         while changed:
             changed = False
             for name, record in self._metrics.items():
-                if name in non_recomputable:
+                if name in names:
                     continue
                 if any(
-                    dep in non_recomputable
-                    for dep in self._get_metric_dependencies(record)
+                    dep in names for dep in self._get_metric_dependencies(record)
                 ):
-                    non_recomputable.add(name)
+                    names.add(name)
                     changed = True
-        return [name for name in self._metrics if name in non_recomputable]
+        return [name for name in self._metrics if name in names]
 
     def _invalidate_metrics_on_edit(self) -> None:
         # Handle a graph edit in O(1):
@@ -94,6 +104,9 @@ class GeoGraphMetrics:
                 "An edit of the network removed its elevations, because its edges "
                 "changed. Call `add_elevations()` to add them again.",
                 stacklevel=3,
+            )
+            self.metadata = remove_credit_of_elevation_tiles(
+                self.metadata
             )
         self._set_edge_arrays(None)
         if not self._metrics:
@@ -702,13 +715,14 @@ class GeoGraphMetrics:
         - Before it downloads, the call counts the missing tiles. When they pass 100 MB (`scgraph.infrastructure.files.LARGE_DOWNLOAD_BYTES`), it logs one warning with their count and their size
         - The call holds one tile at a time in memory (26 MB), 28 bytes for each edge, 6 for each node, and about 650 bytes for each edge on a bridge or in a tunnel. It reads each tile once. Its time grows with the km of the edges: a few seconds for the streets of a large city. The geograph then keeps 6 bytes for each edge and 2 for each node
         - An edit of the network removes the elevations with a `UserWarning`. It also removes each metric whose `edge_weight_fn` read them (see `add_edge`)
+        - A metric whose `edge_weight_fn` read an elevation key before the call, such as `edge.get("elevation_gain", 0)`, computes its weights again with the elevations. So does each metric that depends on it
         - An edge of the edge mode `sea` or `air`, or of the class `ferry`, climbs nothing: its gain, loss and steepest grade are 0, because the tiles give the sea floor under a ship. A geograph without classes reads the tiles for every edge
         - A bridge, a tunnel and a connector take their gain and loss from the elevations of their two end nodes only, because the ground under them means nothing. So their gain minus their loss is the difference of the elevations of their nodes, within about 1 m of the rounded elevations that `get_node_elevations` gives. Their steepest grade is their gain over the length of their line. A connector is a straight line that a pipeline draws between a port or a terminal and a road or a railway (the class `road_connector` or `rail_connector`)
         - A long bridge or tunnel is often mapped as several ways, and the ground at the node where two of them meet means nothing. An end of a bridge or a tunnel is a node with an edge on the bridge or in the tunnel and an edge on the ground. A node inside a bridge or a tunnel gets an elevation on the line between its two nearest ends, in proportion to the length along the bridge or the tunnel from each end. So the bridge or the tunnel climbs at one grade between them. A node with one end gets the elevation of this end, and a node without an end keeps the elevation of the ground. An end on a void is left out
         - The call knows the bridges and the tunnels when `load_from_osm` built the geograph in this session. The option `add_elevations` of the pipelines uses this rule. A network file does not store the bridges and the tunnels, and an edit removes them too. So on a geograph loaded from a file, a bridge gets the elevations of the ground under it, and a tunnel those of the ground above it
         - A grid point without an elevation (a void) is skipped. A grid point below 0 m reads 0 m: under water, the tiles give the bed of the sea, and a road beside the water must not dive to it. So the few roads below sea level, such as at the Dead Sea, read 0 m
         - In very steep terrain, such as a gorge of the Himalaya, a few edges climb more than their road can: a node may read the slope hundreds of metres above its road
-        - Credit: the call adds the record of the tiles to the `sources` of `metadata`. A save writes it, and `get_scgraph_info` gives its credit in `attribution`. Give this credit where you show a result
+        - Credit: the call adds the record of the tiles to the `sources` of `metadata`. A save writes it, and `get_scgraph_info` gives its credit in `attribution`. Give this credit where you show a result. An edit that removes the elevations also removes this record
 
         Optional Arguments:
 
@@ -741,14 +755,27 @@ class GeoGraphMetrics:
             offline=offline,
             keep_tiles=keep_tiles,
         )
-        sources = self.metadata.get("sources", [])
-        if elevation_tiles.SOURCE["name"] not in {
-            source.get("name") for source in sources
-        }:
-            self.metadata = {
-                **self.metadata,
-                "sources": [*sources, elevation_tiles.SOURCE],
+        self.metadata = elevation_tiles.add_credit_of_elevation_tiles(
+            self.metadata
+        )
+        # A metric whose function read an elevation key before this call
+        # computed its weights without the elevations. This metric, and each
+        # metric that depends on it, computes its weights again at its next read.
+        names_to_compute_again = self._list_metric_names_with_dependents(
+            {
+                name
+                for name, record in self._metrics.items()
+                if record.reads_elevations
             }
+        )
+        for name in names_to_compute_again:
+            metric_record = self._metrics[name]
+            if metric_record.definition is not None:
+                metric_record.weights = None
+                metric_record.min_weight_per_length_unit = None
+        if names_to_compute_again:
+            # The reduction and the graph of each metric hold the old weights
+            self._drop_reduction()
 
     def get_node_elevations(
         self,
@@ -801,7 +828,7 @@ class GeoGraphMetrics:
         return [
             (
                 None
-                if node_elevations[node_id] == elevation_tiles.VOID
+                if node_elevations[node_id] == VOID
                 else node_elevations[node_id]
             )
             for node_id in node_ids

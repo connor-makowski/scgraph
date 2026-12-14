@@ -85,6 +85,7 @@ route from one network to another takes a connector.
 """
 
 import functools
+import math
 import warnings
 from array import array
 from collections.abc import Callable, Sequence
@@ -109,6 +110,8 @@ from scgraph.network_model.edge_classes import (
 )
 from scgraph.network_model.elevations import (
     VOID,
+    remove_credit_of_elevation_tiles,
+    compute_elevation_changes_between_ends,
     encode_decimetres,
     encode_permille,
 )
@@ -408,6 +411,8 @@ def join_network_arrays(
         # The first network gives the defaults of the off-graph legs
         geograph_defaults=networks[0][1],
     )
+    if not elevation_names:
+        header = remove_credit_of_elevation_tiles(header)
     return joined, header
 
 
@@ -822,8 +827,9 @@ def _append_edges_of_network(
 def _append_connectors(joined, origin_id, edges, class_names, units_per_km):
     """Append the connectors of one node, sorted by destination id, and end the
     edges of the node there. `edges` gives the km of the straight line and the class
-    name of each connector, by destination id. A connector has no shape point, and
-    its elevation gain and loss come from the elevations of its two ends."""
+    name of each connector, by destination id. A connector has no shape point. Its
+    elevation changes follow the rule of `compute_elevation_changes_between_ends`.
+    """
     for destination_id in sorted(edges):
         km, class_name = edges[destination_id]
         joined["edge_destination_node_ids"].append(destination_id)
@@ -839,19 +845,22 @@ def _append_connectors(joined, origin_id, edges, class_names, units_per_km):
             if name in joined:
                 joined[name].append(0)
         if "node_elevations_m" in joined:
-            start = joined["node_elevations_m"][origin_id]
-            end = joined["node_elevations_m"][destination_id]
-            # An end without an elevation gives zeros
-            gain, loss = (
-                (0, 0)
-                if VOID in (start, end)
-                else (max(0, end - start), max(0, start - end))
+            # A node without an elevation holds VOID
+            origin_m, destination_m = (
+                math.nan if elevation == VOID else elevation
+                for elevation in (
+                    joined["node_elevations_m"][origin_id],
+                    joined["node_elevations_m"][destination_id],
+                )
+            )
+            gain, loss, steepest_grade = compute_elevation_changes_between_ends(
+                origin_m, destination_m, 1000 * km
             )
             joined["edge_elevation_gains_dm"].extend(encode_decimetres([gain]))
             joined["edge_elevation_losses_dm"].extend(encode_decimetres([loss]))
             if "edge_steepest_grades_permille" in joined:
                 joined["edge_steepest_grades_permille"].extend(
-                    encode_permille([100 * gain / (1000 * km) if km else 0])
+                    encode_permille([steepest_grade])
                 )
         if "edge_first_shape_point_ids" in joined:
             joined["edge_first_shape_point_ids"].append(

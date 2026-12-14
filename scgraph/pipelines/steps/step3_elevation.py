@@ -4,9 +4,9 @@ network, before the contraction of its chains, and the elevation of each node.
 `osm_region_multimodal` and `osm_world_multimodal` call `add_elevations` on the graph
 of the network, before `scgraph.network_assembly.assembly.assemble_network`. Before the
 contraction, the flag of a bridge or a tunnel is exact for each edge.
-`scgraph.sources.elevation_tiles.compute_edge_elevations` gives the rules. The
-contraction then adds up the gains and the losses of each chain, as it adds up the
-lengths, and keeps the steepest grade of the chain. A node of the sea lanes gets 0. A
+`scgraph.network_model.elevations` gives the rules. The contraction then adds up the
+gains and the losses of each chain, as it adds up the lengths, and keeps the steepest
+grade of the chain. A node of the sea lanes gets 0. A
 port gets the elevation of the land node that its connector joins. The shapes of these
 pipelines are simplified to within 50 m, so the samples follow the simplified line.
 `osm_extract_ways` calls `add_elevations` on the arrays of its read, which contracts no

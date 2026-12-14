@@ -158,11 +158,18 @@ def derive_network_file(
 
     Raises:
         TypeError: `node_modes`, `classes` or `node_modes_cut_by_bbox` is a string.
-        ValueError: The bbox has its south above its north, or its west beyond its
-            east. Or a name of the arguments is not in the parent file, or the
-            derived file would hold no node.
+        ValueError: The parent file has no `pipeline` in its header, so no
+            validation case applies to the derived file. Or the bbox has its south
+            above its north, or its west beyond its east. Or a name of the
+            arguments is not in the parent file, or the derived file would hold no
+            node.
     """
     parent_arrays, parent_metadata = network_file.read(parent_file, mapped=True)
+    if parent_metadata.get("pipeline") is None:
+        raise ValueError(
+            f"{parent_file} has no pipeline in its header: a pipeline did not "
+            "build it, so no validation case would check the derived file"
+        )
     try:
         arrays, metadata = network_selection.select_part(
             parent_arrays,
@@ -199,14 +206,15 @@ def list_validation_cases_of_derived_file(
         The cases, as `load_validation_cases` returns them.
 
     Raises:
-        ValueError: The header of `derived_file` has no `selection`.
+        ValueError: The header of `derived_file` has no `selection`, or no
+            `pipeline`.
         ModuleNotFoundError: This version of scgraph does not have the pipeline
             that built the parent file.
     """
     info = network_file.get_scgraph_info(derived_file)
-    if "selection" not in info:
+    if "selection" not in info or info.get("pipeline") is None:
         raise ValueError(
-            f"{derived_file} has no selection in its header: "
+            f"{derived_file} has no selection or no pipeline in its header: "
             "it is not a file that derive_network_file wrote"
         )
     parent_pipeline, selection = info["pipeline"], info["selection"]
@@ -226,7 +234,7 @@ def list_validation_cases_of_derived_file(
         return has_the_modes and is_inside_the_bbox
 
     # The cases of a file are those of the pipeline that built its parent file.
-    # `derive_network_file` refuses a parent file of an unknown pipeline.
+    # `derive_network_file` refuses a parent file without a pipeline.
     pipeline = importlib.import_module(
         f"scgraph.pipelines.{parent_pipeline['name']}"
     )

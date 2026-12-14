@@ -119,6 +119,35 @@ def test_a_metric_of_the_caller_reads_the_elevations_of_an_edge(tmp_path):
     assert route["path"] == [0, 2, 1]
 
 
+def test_a_metric_created_before_add_elevations_reads_them_after(tmp_path):
+    write_elevation_tile(tmp_path, "N00E000", RIDGE)
+    # The roads of the test above. The short road from node 0 to node 1 crosses
+    # the ridge, and the longer road by node 2 stays on the flat ground.
+    roads = GeoGraph(
+        graph=[{1: 30, 2: 20}, {0: 30, 2: 20}, {0: 20, 1: 20}],
+        nodes=[[0.5, 0.1], [0.5, 0.3], [0.8, 0.2]],
+        shapes=[{1: [[0.5, 0.8]]}, {0: [[0.5, 0.8]]}, {}],
+    )
+    # Without elevations, the function gives 0 to every edge. The first query
+    # builds the graph of the metric with these weights.
+    roads.create_metric(
+        "climb",
+        edge_weight_fn=lambda edge: edge.get("elevation_gain", 0),
+        off_graph_weight_per_km=0,
+        units="m",
+    )
+    origin = {"latitude": 0.5, "longitude": 0.1}
+    destination = {"latitude": 0.5, "longitude": 0.3}
+    roads.get_shortest_path(origin, destination, metric="climb")
+
+    roads.add_elevations(cache_dir=tmp_path)
+
+    route = roads.get_shortest_path(
+        origin, destination, metric="climb", output_path=True
+    )
+    assert route["path"] == [0, 2, 1]
+
+
 def test_has_elevations_is_true_after_add_elevations(tmp_path):
     write_elevation_tile(tmp_path, "N00E000", VALLEY)
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
@@ -608,7 +637,7 @@ def test_a_saved_geograph_with_elevations_credits_the_tiles(tmp_path):
     assert "elevation" in [source["name"] for source in info["sources"]]
 
 
-def test_an_edit_removes_the_elevations_and_the_metrics_that_read_them(
+def test_an_edit_removes_the_elevations_their_credit_and_the_metrics_that_read_them(
     tmp_path,
 ):
     write_elevation_tile(tmp_path, "N00E000", VALLEY)
@@ -637,3 +666,6 @@ def test_an_edit_removes_the_elevations_and_the_metrics_that_read_them(
     assert not road.has_elevations
     assert road.metrics == ["length", "double_length"]
     assert "elevation_gain" not in road.get_edges()[0]
+    assert "elevation" not in [
+        source["name"] for source in road.metadata["sources"]
+    ]

@@ -250,6 +250,8 @@ def test_a_join_drops_the_elevations_when_a_geograph_has_none(tmp_path):
         joined = GeoGraph.join([roads, _port([0.5, 0.25])])
 
     assert joined.has_elevations is False
+    sources = joined.metadata.get("sources", [])
+    assert "elevation" not in [source["name"] for source in sources]
 
 
 def test_a_connector_climbs_from_the_elevation_of_one_end_to_the_other(

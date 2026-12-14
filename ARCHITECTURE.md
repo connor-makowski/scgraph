@@ -176,6 +176,7 @@ A `GeoGraph` also holds the class of each edge and the metrics of the network. I
 * `scgraph/network_model/edge_classes.py` holds the class of each edge, and finds it by the two nodes of the edge.
 * `scgraph/metrics/metric.py` holds the record of a metric, and computes its weights.
 * `scgraph/geographs/geograph.py` holds the constructor, the properties, the list of the nodes and the validation of nodes.
+* `scgraph/geographs/geograph_arrays.py` holds the conversion between a geograph and the arrays of a network file, which every loader and every save use.
 * `scgraph/geographs/geograph_edges.py` holds the code that reads the edges and their classes.
 * `scgraph/geographs/geograph_hierarchies.py` holds the per-metric CH and TNR hierarchy configuration and preparation.
 * `scgraph/geographs/geograph_metrics.py` holds the code that creates and reads the metrics.

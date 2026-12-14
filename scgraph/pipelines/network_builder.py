@@ -511,10 +511,7 @@ def _write_network(
     arrays, node_mode_table, class_table = network
     if network_file.ELEVATION_ARRAYS[0] in arrays:
         # A network with elevations credits the tiles in its sources
-        metadata = {
-            **metadata,
-            "sources": [*metadata["sources"], elevation_tiles.SOURCE],
-        }
+        metadata = elevation_tiles.add_credit_of_elevation_tiles(metadata)
     # A file gives the count of the nodes of each node mode, and `write` leaves out
     # the node mode id of each node
     return network_file.write(

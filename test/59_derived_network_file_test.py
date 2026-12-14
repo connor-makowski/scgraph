@@ -414,6 +414,43 @@ def test_a_derivation_that_keeps_no_node_is_refused(parent_file, tmp_path):
         )
 
 
+@pytest.fixture(scope="module")
+def file_without_a_pipeline(parent_file, tmp_path_factory):
+    """The network of the parent file, saved with its sources and without a
+    pipeline in its header, as a user saves a network of their own."""
+    path = str(tmp_path_factory.mktemp("own") / "own.scgraph")
+    GeoGraph.load_from_scgraph(parent_file).save_as_scgraph(
+        path, metadata={"sources": SOURCES}
+    )
+    return path
+
+
+def test_a_parent_file_without_a_pipeline_is_refused(
+    file_without_a_pipeline, tmp_path
+):
+    # The validation cases of a derived file are those of the pipeline of its
+    # parent file
+    with pytest.raises(ValueError, match="has no pipeline in its header"):
+        derived_networks.derive_network_file(
+            file_without_a_pipeline,
+            str(tmp_path / "derived.scgraph"),
+            min_node_count_of_component=1,
+        )
+
+
+def test_the_cases_of_a_part_without_a_pipeline_are_refused(
+    file_without_a_pipeline, tmp_path
+):
+    # The header of a part records its selection, as a derived file does
+    part_file = str(tmp_path / "part.scgraph")
+    GeoGraph.load_from_scgraph(file_without_a_pipeline).select(
+        node_modes=["sea", "port"], min_node_count_of_component=1
+    ).save_as_scgraph(part_file)
+
+    with pytest.raises(ValueError, match="no pipeline in its header"):
+        derived_networks.list_validation_cases_of_derived_file(part_file)
+
+
 # A derivation reads the header of the parent file only. The pipeline of the
 # parent file may be a module of scgraph or not: scgraph has no pipeline
 # atlantis_multimodal.

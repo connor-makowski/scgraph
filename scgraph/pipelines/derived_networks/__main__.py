@@ -34,7 +34,8 @@ def validate_derived_network_file(
         parent_file: The network file that `derived_file` was derived from.
 
     Raises:
-        ValueError: The header of `derived_file` has no `selection`.
+        ValueError: The header of `derived_file` has no `selection`, or no
+            `pipeline`.
         ModuleNotFoundError: This version of scgraph does not have the pipeline
             that built the parent file.
         RuntimeError: The derived file fails a case that the parent file passes.
