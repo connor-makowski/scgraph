@@ -12,7 +12,7 @@ WORDS
 - The "line" of an edge is its origin node, its shape points, then its destination node.
   An edge with an empty line gets 0 and 0. `create_elevation_metrics` gives an empty
   line to the edges of the classes of
-  `edge_classes.find_class_ids_without_elevation`, such as a ferry: the tiles hold
+  `find_class_ids_without_elevation`, such as a ferry: the tiles hold
   the sea floor under a ship.
 - The "elevation gain" of an edge is the sum of the rises along its line. Its
   "elevation loss" is the sum of the falls. Both are in metres, and both are zero or
@@ -134,13 +134,14 @@ import threading
 import os
 import sys
 from array import array
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from scgraph.infrastructure import files
 from scgraph.network_distribution.cache_directory import ELEVATION_FOLDER
-from scgraph.utils import haversine, resolve_cache_dir
+from scgraph.geometry.distances import haversine
+from scgraph.network_distribution.cache_directory import resolve_cache_dir
 
 logger = logging.getLogger(__name__)
 
@@ -189,10 +190,35 @@ SOURCE = {
     "license_url": "https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
 }
 TILE_URL = SOURCE["url"] + "{}/{}.hgt.gz"
-# The largest value of a network file, in decimetres: a uint16
-_MAX_DECIMETRES = 65535
-# The largest value of a uint16 array of decimetres, in metres: 6,553.5
-MAX_METRES = _MAX_DECIMETRES / 10
+# The classes whose edges climb nothing, as the edge modes `sea` and `air`: a
+# vehicle ferry floats above the sea floor that the elevation tiles give
+CLASSES_WITHOUT_ELEVATION = frozenset({"ferry"})
+# The classes whose edges take the elevations of their two ends only. A connector is
+# a straight line that a pipeline draws between a hub and a road or a railway.
+CLASSES_READ_AT_TWO_ENDS = frozenset({"road_connector", "rail_connector"})
+
+
+def find_class_ids_without_elevation(class_rows: list[dict]) -> set[int]:
+    """Return the ids of the classes whose edges get 0 gain and 0 loss: a class of
+    the edge mode `sea` or `air`, and each class of `CLASSES_WITHOUT_ELEVATION`.
+
+    Args:
+        class_rows: The classes, as rows `{"name": ..., "edge_mode": ...}`. The id
+            of a class is the position of its row.
+    """
+    return {
+        class_id
+        for class_id, row in enumerate(class_rows)
+        if row["edge_mode"] in ("sea", "air")
+        or row["name"] in CLASSES_WITHOUT_ELEVATION
+    }
+
+
+def find_class_ids_read_at_two_ends(class_rows: list[dict]) -> set[int]:
+    """Return the ids of the classes of `CLASSES_READ_AT_TWO_ENDS`: their edges take
+    the elevations of their two ends only."""
+    names = CLASSES_READ_AT_TWO_ENDS
+    return {i for i, row in enumerate(class_rows) if row["name"] in names}
 
 
 def compute_elevation_changes(
@@ -310,23 +336,6 @@ def compute_elevation_changes(
     return gains, losses, node_elevations
 
 
-def encode_decimetres(metres: Iterable[float]) -> array:
-    """Return the values in decimetres, as the uint16 array of a network file.
-
-    Raises:
-        ValueError: A value is above 6,553.5 m. It is never cut.
-    """
-    decimetres = array("H")
-    for value in metres:
-        if round(10 * value) > _MAX_DECIMETRES:
-            raise ValueError(
-                f"An edge climbs or descends {value:.1f} m: a network file "
-                "stores 6,553.5 m at most"
-            )
-        decimetres.append(round(10 * value))
-    return decimetres
-
-
 def round_elevations(elevations: array) -> array:
     """Return the elevations of the nodes rounded to the metre, as the int16
     array of a network file: NaN, next to a void, becomes `VOID`."""
@@ -334,11 +343,6 @@ def round_elevations(elevations: array) -> array:
         "h",
         (VOID if math.isnan(value) else round(value) for value in elevations),
     )
-
-
-def decode_decimetres(decimetres: array | memoryview) -> array:
-    """Return the values of a uint16 array of decimetres, in metres."""
-    return array("d", (value / 10 for value in decimetres))
 
 
 def _find_tile(point: Sequence[float]) -> tuple[int, int]:

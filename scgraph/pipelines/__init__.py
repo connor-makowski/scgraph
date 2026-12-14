@@ -170,7 +170,7 @@ step 1. `GeoGraph.load_from_osm` calls the other functions too, so they are in
    `step2_land_mask.LandMask` tells land from water for the connectors of a hub.
 3. Assemble the graph. `scgraph.network_assembly.assembly.build_graph_from_pieces` stores the
    pieces as a graph. `scgraph.sources.osm.reader.read_turn_restrictions` reads the turn
-   restrictions of the file, and `scgraph.network_model.turn_restrictions.list_forbidden_turns` gives them as forbidden turns
+   restrictions of the file, and `scgraph.sources.osm.reader.list_forbidden_turns` gives them as forbidden turns
    of the road graph. After the join of step 2, `forbid_turns` adds the nodes that make the graph
    follow them (`scgraph/network_model/turn_restrictions.py`). A hub is then joined to a junction
    that still has one node, and each added node gets the connectors of its junction.
@@ -287,7 +287,7 @@ of options, unless `resolve_options` gives them one order.
 HOW TO ADD A NETWORK TO SCGRAPH
 
 1. Add the module to this package, with the names above.
-2. Add its name to `BUILDABLE_NETWORKS` of `scgraph/geographs/geograph_networks.py` and to the
+2. Add its name to `BUILDABLE_NETWORKS` of this module and to the
    `Literal` of `GeoGraph.build_geograph`, in alphabetical order. A test checks that the
    two lists are the same.
 3. Add its row to the table of *Building Networks from Their Sources*, in
@@ -296,8 +296,8 @@ HOW TO ADD A NETWORK TO SCGRAPH
    A network whose sources are an option of the caller has no cases.
 5. Build and validate the network with the command above.
 
-scgraph does not import this package when it is imported. The functions that need it
-import it when they are called: `build_geograph`,
+scgraph imports only the file `__init__.py` of this package when it is imported. The
+functions that need a module of the package import it when they are called: `build_geograph`,
 `list_buildable_geographs`, `clear_geograph_cache`, and `load_geograph` for a network
 of a network release.
 """
@@ -309,10 +309,17 @@ import sysconfig
 
 from scgraph.network_model.edge_classes import CLASS_TABLE
 from scgraph.infrastructure.files import download_file
-from scgraph.geographs.geograph_networks import BUILDABLE_NETWORKS
-from scgraph.utils import has_cpp
+from scgraph.search.graph_backend import has_cpp
 
 __all__ = ["BUILDABLE_NETWORKS", "CLASS_TABLE", "download_file"]
+
+# The names of the networks that scgraph builds: one module of this package for each.
+BUILDABLE_NETWORKS = (
+    "eurostat_sea_lanes",
+    "osm_extract_ways",
+    "osm_region_multimodal",
+    "osm_world_multimodal",
+)
 
 
 def build_metadata(

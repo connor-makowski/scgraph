@@ -136,7 +136,7 @@ from scgraph.search.reduction_rules import (
 )
 from scgraph.metrics.metric import Metric
 from scgraph.infrastructure.step_logs import log_step
-from scgraph.utils import has_cpp
+from scgraph.search.graph_backend import has_cpp
 
 try:
     from scgraph.cpp import (
@@ -154,7 +154,7 @@ except ImportError:
     from scgraph.metrics.metric_weights import compute_weighted_sum
 
 if TYPE_CHECKING:  # annotations only
-    from scgraph import Graph
+    from scgraph.search.graph_backend import Graph
 
 # The records keep the logger name of the other records of a geograph: the
 # documents show this name, and a user filters on it.

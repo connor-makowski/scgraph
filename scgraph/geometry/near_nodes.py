@@ -12,7 +12,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Iterator, Sequence
 
 from scgraph.geometry.coordinates import get_units_per_degree
-from scgraph.utils import haversine
+from scgraph.geometry.distances import haversine
 
 
 class NearNodes:

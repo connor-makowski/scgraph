@@ -18,8 +18,12 @@ to a road node and 1 to a port node.
 from array import array
 from collections.abc import Iterable
 
-from scgraph.utils import check_is_not_string
+from scgraph.infrastructure.argument_checks import check_is_not_string
 
+# The node mode that a query point snaps to by default. A journey of a person or of
+# goods starts and ends on a road. The pipelines of scgraph use this constant as
+# the name of the node mode of their road nodes.
+ROAD_NODE_MODE = "road"
 # The node modes whose nodes are at 0 m (`GeoGraph.get_node_elevations`): under a
 # ship, the elevation tiles give the sea floor
 NODE_MODES_AT_SEA_LEVEL = frozenset({"sea"})

@@ -39,7 +39,7 @@ from scgraph.network_distribution.cache_directory import (
     get_build_folder,
     write_cache_json,
 )
-from scgraph.utils import resolve_cache_dir
+from scgraph.network_distribution.cache_directory import resolve_cache_dir
 
 logger = logging.getLogger(__name__)
 

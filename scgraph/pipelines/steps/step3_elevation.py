@@ -17,7 +17,7 @@ A file stores a value in decimetres, as an unsigned 16-bit integer: from 0 to
 import os
 from array import array
 
-from scgraph import Graph
+from scgraph.search.graph_backend import Graph
 from scgraph.network_model import array_views
 from scgraph.network_model.edge_classes import CLASS_TABLE
 from scgraph.geographs.geograph import GeoGraph

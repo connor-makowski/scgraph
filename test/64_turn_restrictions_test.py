@@ -7,13 +7,11 @@ from helpers import great_circle_km
 from scgraph import GeoGraph
 from scgraph.network_model import network_file
 from scgraph.sources.osm.reader import (
+    list_forbidden_turns,
     read_turn_restrictions,
     select_main_roads,
 )
-from scgraph.network_model.turn_restrictions import (
-    add_junction_nodes,
-    list_forbidden_turns,
-)
+from scgraph.network_model.turn_restrictions import add_junction_nodes
 from scgraph.network_assembly import assembly
 from scgraph.sources.osm import reader as osm
 

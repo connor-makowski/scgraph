@@ -15,7 +15,7 @@ from pathlib import Path
 
 from scgraph.search.errors import PathNotFoundError
 from scgraph.geographs.geograph import GeoGraph
-from scgraph.utils import haversine
+from scgraph.geometry.distances import haversine
 
 logger = logging.getLogger(__name__)
 

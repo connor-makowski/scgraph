@@ -5,7 +5,7 @@ nodes and edges, by id or by coordinates, and that merges another geograph.
 """
 
 from scgraph.geometry.coordinates import check_query_point
-from scgraph.utils import haversine
+from scgraph.geometry.distances import haversine
 from scgraph.infrastructure.deprecations import warn_deprecated_parameter
 from scgraph.snapping.node_snapping import (
     LazyEveryNodeSnapIndex,
@@ -14,7 +14,7 @@ from scgraph.snapping.node_snapping import (
 from scgraph.network_model import array_views
 from copy import deepcopy
 from typing import TYPE_CHECKING
-from scgraph import Graph
+from scgraph.search.graph_backend import Graph
 from scgraph.search.graph_utils import check_node_id
 
 if TYPE_CHECKING:  # Only for annotations.

@@ -69,7 +69,7 @@ except ImportError:
 
 from scgraph.geometry.hilbert import hilbert_key
 from scgraph.geometry.coordinates import encode_coordinates
-from scgraph.utils import haversine
+from scgraph.geometry.distances import haversine
 
 
 def cut_polylines(

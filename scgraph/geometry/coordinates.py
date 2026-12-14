@@ -11,6 +11,8 @@ floats for one stored value: `value * 1e-7` and `value / 1e7` differ for about 3
 in 10.
 
 Example: the stored value -1222909963 is -122.2909963 degrees.
+
+`hard_round` rounds a coordinate to a count of decimal places, half away from zero.
 """
 
 import math
@@ -117,3 +119,23 @@ def check_query_point(point: object, role: str) -> None:
             raise ValueError(
                 f"The {role} {key} must be between {-limit} and {limit}"
             )
+
+
+def hard_round(decimal_places: int, a: float) -> float:
+    """
+    Function:
+
+    - Round a number to a specified number of decimal places
+
+    Required Arguments:
+
+    - `decimal_places`:
+        - Type: int
+        - What: number of decimal places to round to
+    - `a`:
+        - Type: int | float
+        - What: number to round
+    """
+    return int(a * (10**decimal_places) + (0.5 if a > 0 else -0.5)) / (
+        10**decimal_places
+    )

@@ -22,7 +22,7 @@ from scgraph.search.graph_utils import (
 )
 
 if TYPE_CHECKING:  # Only for annotations.
-    from scgraph import CHGraph, Graph, TNRGraph
+    from scgraph.search.graph_backend import CHGraph, Graph, TNRGraph
 
 
 class GeoGraphHierarchies:

@@ -102,11 +102,14 @@ from typing import TYPE_CHECKING
 from scgraph.network_model import array_views
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.geometry.hilbert import get_hilbert_order
-from scgraph.network_model.node_modes import list_node_mode_names
+from scgraph.network_model.node_modes import (
+    ROAD_NODE_MODE,
+    list_node_mode_names,
+)
 from scgraph.network_model.turn_restrictions import (
     connect_to_nodes_of_junctions,
 )
-from scgraph.utils import haversine
+from scgraph.geometry.distances import haversine
 
 try:
     from scgraph.cpp import NodeOrderError, OrderedSnapIndex
@@ -120,11 +123,6 @@ __all__ = ["SnapIndex"]
 
 # The README gives the records of the snapping indexes under this name.
 logger = logging.getLogger("scgraph.geographs.geograph")
-
-# The node mode that a query point snaps to by default. A journey of a person or of
-# goods starts and ends on a road. The pipelines of scgraph import this constant as
-# the name of the node mode of their road nodes.
-ROAD_NODE_MODE = "road"
 
 
 class NodeIdSnapIndex:

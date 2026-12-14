@@ -22,17 +22,19 @@ The header of the network file holds the options themselves.
 The folder `networks/` also holds a `CACHEDIR.TAG` file, so a backup tool can leave
 it out. A save refuses a file inside this folder (`check_save_path`).
 
+`resolve_cache_dir` gives the cache directory itself.
+
 This module is internal. `ARCHITECTURE.md`, section 6, describes the cache directory.
 """
 
 import hashlib
 import json
 import os
+import platform
 import re
 from pathlib import Path
 
 from scgraph.infrastructure import files
-from scgraph.utils import resolve_cache_dir
 
 NETWORKS_FOLDER = "networks"
 RELEASES_FOLDER = "releases"
@@ -49,6 +51,36 @@ _CACHEDIR_TAG = (
     "# This file is a cache directory tag created by scgraph."
     " For information about cache directory tags, see https://bford.info/cachedir/\n"
 )
+
+
+def resolve_cache_dir(cache_dir: str | os.PathLike | None = None) -> Path:
+    """
+    The cache directory of every function that uses the cache: `cache_dir` if given, else the
+    `SCGRAPH_CACHE_DIR` environment variable if set, else the platform's cache directory
+    (`get_default_cache_path`).
+    """
+    if cache_dir is not None:
+        return Path(cache_dir)
+    from_environment = os.environ.get("SCGRAPH_CACHE_DIR")
+    if from_environment:
+        return Path(from_environment)
+    return get_default_cache_path()
+
+
+def get_default_cache_path() -> Path:
+    system = platform.system()
+    if system == "Windows":
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        base = (
+            Path(local_app_data)
+            if local_app_data
+            else Path.home() / "AppData" / "Local"
+        )
+        return base.joinpath("scgraph")
+    elif system == "Darwin":
+        return Path.home().joinpath("Library", "Caches", "scgraph")
+    else:
+        return Path.home().joinpath(".cache", "scgraph")
 
 
 def get_released_file_name(name: str, has_shapes: bool) -> str:

@@ -5,16 +5,15 @@ release 3.6.0. `GeoGraphRouting` is the mixin of `GeoGraph` that answers `get_sh
 `get_pareto_paths` and `distance_matrix`.
 """
 
-from scgraph.utils import (
-    check_is_not_string,
+from scgraph.geometry.distances import (
     haversine,
     distance_converter,
     cheap_ruler,
-    get_lat_lon_bound_between_pts,
     get_units_per_km,
     earth_radius,
     radians_per_degree,
 )
+from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.deprecations import warn_deprecated, warn_deprecated_parameter
 from scgraph.network_model import array_views
 import difflib
@@ -51,7 +50,7 @@ except ImportError:
     from scgraph.search.kept_node_graph import find_pareto_paths_on_reduction
 
 if TYPE_CHECKING:  # Only for annotations.
-    from scgraph import Graph
+    from scgraph.search.graph_backend import Graph
 
 # The records keep the logger name that they had in `scgraph.geographs.geograph`: the documents
 # show this name, and a user filters on it.
@@ -107,6 +106,34 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
         )
         leg["path"].append(edge["destination_id"])
     return legs
+
+
+def get_lat_lon_bound_between_pts(
+    origin: dict[str, int | float], destination: dict[str, int | float]
+) -> float:
+    """
+    Function:
+
+    - Calculate a rough bounding latitude and longitude difference given two points
+    - This is the haversine distance divided by 111, which is roughly the number of kilometers per degree of latitude and longitude at the equator
+
+    Required Arguments:
+
+    - `origin`:
+        - Type: dict
+        - What: Origin point with "latitude" and "longitude" keys
+    - `destination`:
+        - Type: dict
+        - What: Destination point with "latitude" and "longitude" keys
+    """
+    return (
+        haversine(
+            (origin["latitude"], origin["longitude"]),
+            (destination["latitude"], destination["longitude"]),
+            units="km",
+        )
+        / 111
+    )
 
 
 def _read_query_point(point: object, name: str) -> list[float]:

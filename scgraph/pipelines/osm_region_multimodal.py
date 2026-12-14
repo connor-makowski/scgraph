@@ -125,10 +125,13 @@ import os
 
 from scgraph.network_assembly import assembly
 from scgraph.geometry.coordinates import decode_coordinate
-from scgraph.network_model.node_modes import list_node_mode_names
-from scgraph.snapping.node_snapping import ROAD_NODE_MODE
+from scgraph.network_model.node_modes import (
+    ROAD_NODE_MODE,
+    list_node_mode_names,
+)
 from scgraph.sources.osm.reader import (
     build_way_pieces,
+    list_forbidden_turns,
     read_turn_restrictions,
     select_main_roads_with_class,
     select_rail_with_class,
@@ -139,7 +142,6 @@ from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.pipelines.steps import step2_hub_connectors, step3_elevation
 from scgraph.pipelines.steps.step2_land_mask import LandMask
 from scgraph.infrastructure.step_logs import log_step
-from scgraph.network_model.turn_restrictions import list_forbidden_turns
 
 logger = logging.getLogger(__name__)
 

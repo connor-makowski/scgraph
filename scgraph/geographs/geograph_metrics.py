@@ -9,7 +9,7 @@ of each metric reads.
 
 import functools
 from dataclasses import replace
-from scgraph.utils import get_units_per_km
+from scgraph.geometry.distances import get_units_per_km
 from scgraph.metrics.metric import (
     Metric,
     MetricDefinition,
@@ -23,12 +23,13 @@ from scgraph.metrics.metric import (
     check_weights,
 )
 from scgraph.network_model import network_file
-from scgraph.network_model.edge_classes import (
+from scgraph.network_model import elevations
+from scgraph.search.graph_utils import check_node_id
+from scgraph.sources import elevation_tiles
+from scgraph.sources.elevation_tiles import (
     find_class_ids_read_at_two_ends,
     find_class_ids_without_elevation,
 )
-from scgraph.search.graph_utils import check_node_id
-from scgraph.sources import elevation_tiles
 from scgraph.network_model.node_modes import (
     NODE_MODES_AT_SEA_LEVEL,
     NODE_MODES_THAT_PORTS_READ,
@@ -41,7 +42,7 @@ import re
 from array import array
 from bisect import bisect_right
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from scgraph import Graph
+from scgraph.search.graph_backend import Graph
 
 try:
     from scgraph.cpp import compute_weights_from_km
@@ -862,7 +863,7 @@ class GeoGraphMetrics:
                 f"that scgraph transformed. Source: {source['credit']} "
                 f"License: {source['license']}, {source['license_url']}"
             )
-            weights = elevation_tiles.decode_decimetres(decimetres)
+            weights = elevations.decode_decimetres(decimetres)
             self._detach_dependent_metrics(name)
             self._metrics[name] = Metric(
                 name,
@@ -1115,7 +1116,7 @@ class GeoGraphMetrics:
                 edge_id
                 for edge_id in range(edge_count)
                 if max(gains[edge_id], losses[edge_id])
-                > elevation_tiles.MAX_METRES
+                > elevations.MAX_METRES
             ),
             key=lambda edge_id: -max(gains[edge_id], losses[edge_id]),
         )
@@ -1130,10 +1131,10 @@ class GeoGraphMetrics:
             )
             raise ValueError(
                 f"{len(too_high)} edges climb or descend more than "
-                f"{elevation_tiles.MAX_METRES} m, the most that a network file "
+                f"{elevations.MAX_METRES} m, the most that a network file "
                 f"stores. The largest: {worst}"
             )
-        encode = elevation_tiles.encode_decimetres
+        encode = elevations.encode_decimetres
         self._elevations = (
             encode(gains),
             encode(losses),

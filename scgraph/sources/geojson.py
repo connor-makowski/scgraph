@@ -10,7 +10,8 @@ import json
 import logging
 import os
 
-from scgraph.utils import hard_round, haversine
+from scgraph.geometry.coordinates import hard_round
+from scgraph.geometry.distances import haversine
 from scgraph.infrastructure.deprecations import warn_deprecated_parameter
 from scgraph.geometry.douglas_peucker import douglas_peucker
 from scgraph.geometry.visvalingam import visvalingam

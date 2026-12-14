@@ -70,7 +70,7 @@ from typing import TYPE_CHECKING
 from scgraph.network_model.edge_classes import find_edge_id
 from scgraph.network_model.network_file import NO_CLASS_ID
 from scgraph.network_model.node_modes import list_node_mode_names
-from scgraph.utils import distance_converter
+from scgraph.geometry.distances import distance_converter
 
 try:
     from scgraph.cpp import check_edge_weights, compute_weighted_sum

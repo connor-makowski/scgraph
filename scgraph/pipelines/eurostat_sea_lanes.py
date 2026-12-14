@@ -23,7 +23,8 @@ from scgraph.geometry.coordinates import encode_coordinate
 from scgraph.network_model.edge_classes import CLASS_IDS
 from scgraph.sources.geojson import format_coord_list
 from scgraph.network_model.node_modes import get_default_node_mode_table
-from scgraph.utils import hard_round, haversine
+from scgraph.geometry.coordinates import hard_round
+from scgraph.geometry.distances import haversine
 
 PIPELINE_VERSION = 1
 

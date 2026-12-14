@@ -49,7 +49,7 @@ from scgraph.geometry.coordinates import decode_coordinate, encode_coordinates
 from scgraph.network_model.edge_classes import CLASS_IDS
 from scgraph.geometry.near_nodes import NearNodes
 from scgraph.network_assembly.assembly import find_strongly_connected_components
-from scgraph.utils import haversine
+from scgraph.geometry.distances import haversine
 
 if TYPE_CHECKING:
     from scgraph.pipelines.steps.step2_land_mask import LandMask

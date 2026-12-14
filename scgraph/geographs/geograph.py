@@ -50,10 +50,10 @@ from array import array
 from math import inf
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Iterable, Sequence
-from scgraph import Graph
+from scgraph.search.graph_backend import Graph
 from scgraph.infrastructure.deprecations import warn_deprecated
 from scgraph.search.graph_utils import read_target_names
-from scgraph.utils import check_units
+from scgraph.geometry.distances import check_units
 
 # Valid target names for `GeoGraph.prepare(targets=...)` and
 # `GeoGraph.reset_cache(targets=...)`.

@@ -147,11 +147,11 @@ from scgraph.search.components import (
     find_strongly_connected_components_python,
     keep_strongly_connected_components,
 )
-from scgraph.sources.elevation_tiles import encode_decimetres
+from scgraph.network_model.elevations import encode_decimetres
 from scgraph.geometry.hilbert import hilbert_key
 from scgraph.network_assembly.polylines import PieceArrays
 from scgraph.network_model.reversed_shapes import find_shape_of_reverse_edge
-from scgraph.utils import haversine
+from scgraph.geometry.distances import haversine
 from scgraph.infrastructure.array_checks import is_sorted_from_zero
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_model.turn_restrictions import (

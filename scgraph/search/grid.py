@@ -10,7 +10,7 @@ default). Users reach it through `scgraph.GridGraph`.
 from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Literal
-from scgraph import Graph
+from scgraph.search.graph_backend import Graph
 from scgraph.search.graph_utils import (
     list_graph_algorithms,
     supports_length_only,

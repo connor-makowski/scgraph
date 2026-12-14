@@ -328,12 +328,12 @@ def algorithm(
         wrapper._is_graph_algorithm = True
 
         if name is not None:
-            import scgraph
             import scgraph.search.graph
+            from scgraph.search import graph_backend
 
-            # With the C++ extension, `scgraph.Graph` is the C++ class, and the
+            # With the C++ extension, `graph_backend.Graph` is the C++ class, and the
             # pure-Python class stays in `scgraph.search.graph`: both get the method.
-            graph_classes = {scgraph.search.graph.Graph, scgraph.Graph}
+            graph_classes = {scgraph.search.graph.Graph, graph_backend.Graph}
             if name not in _REGISTERED_ALGORITHM_NAMES and any(
                 hasattr(graph_class, name) for graph_class in graph_classes
             ):

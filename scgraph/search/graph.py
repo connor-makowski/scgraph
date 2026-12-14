@@ -1371,7 +1371,7 @@ class GraphAlgorithms:
                 "latitudes and longitudes must have an entry for every graph node"
             )
 
-        # The formula of `scgraph.utils.haversine`. A square is `x * x` and a
+        # The formula of `scgraph.geometry.distances.haversine`. A square is `x * x` and a
         # root is `sqrt`: both are correctly rounded IEEE operations, so the C++ build
         # computes the same values. `x**2` calls `pow` of the C library, which
         # can differ in the last bit.

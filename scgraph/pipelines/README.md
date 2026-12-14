@@ -570,7 +570,7 @@ extension. The first load took 0.6 s, download included, and the later load 0.01
 shortest route from Sydney (-33.8688, 151.2093) to Perth (-31.9523, 115.8613) is 3312.5 km,
 with a flight. With `node_modes=["road"]`, the route is 3931.1 km.
 
-Where to read more: the docstring of `fetch_released_file`, in `geograph_networks.py`.
+Where to read more: the docstring of `fetch_released_file`, in `scgraph/network_distribution/released_files.py`.
 
 ## Custom Networks
 

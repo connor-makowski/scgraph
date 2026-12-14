@@ -23,7 +23,7 @@ import os
 
 from scgraph.pipelines import osm_region_multimodal as regional
 from scgraph.pipelines.steps import step1_osm_sources
-from scgraph.utils import has_cpp
+from scgraph.search.graph_backend import has_cpp
 
 PIPELINE_VERSION = 2
 

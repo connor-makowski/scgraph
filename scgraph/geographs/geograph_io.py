@@ -5,7 +5,7 @@ GeoJSON, graphjson, `.scgraph` files, OpenStreetMap files and OSMnx graphs.
 `scgraph.geographs.geograph` imports it and re-exports it.
 """
 
-from scgraph.utils import check_is_not_string, get_line_path
+from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.deprecations import warn_deprecated_parameter
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.search.graph_utils import (
@@ -46,7 +46,7 @@ from math import isfinite
 from operator import eq
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Iterable
-from scgraph import Graph
+from scgraph.search.graph_backend import Graph
 import logging
 
 if TYPE_CHECKING:  # Only for annotations.
@@ -60,6 +60,52 @@ logger = logging.getLogger("scgraph.geographs.geograph")
 # A method that builds a geograph names `GeoGraph` or `LazyGeoGraph`, which
 # `scgraph.geographs.geograph` defines. That module imports this one at its top, so each such
 # method imports these names when it runs.
+
+
+def get_line_path(
+    output: list | dict, filename: str | os.PathLike | None = None
+) -> dict:
+    """
+    Function:
+
+    - Convert a `get_shortest_path` output into a GeoJSON LineString dictionary object
+    - Optionally save the output to a file
+
+    Required Arguments:
+
+    - `output`:
+        - Type: list | dict
+        - What: output of `get_shortest_path`
+
+    Optional Arguments:
+
+    - `filename`:
+        - Type: str
+        - What: path to save the output to
+        - Default: None
+        - Note: if `filename` is not None, the output will be saved to the specified path
+    """
+    if isinstance(output["coordinate_path"], list):
+        if output.get("long_first"):
+            coordinates = output["coordinate_path"]
+        else:
+            coordinates = [[i[1], i[0]] for i in output["coordinate_path"]]
+        linestring = {
+            "type": "LineString",
+            "coordinates": coordinates,
+        }
+    elif isinstance(output["coordinate_path"], dict):
+        linestring = {
+            "type": "LineString",
+            "coordinates": [
+                [i["longitude"], i["latitude"]]
+                for i in output["coordinate_path"]
+            ],
+        }
+    if filename:
+        with open(filename, "w") as f:
+            f.write(json.dumps(linestring))
+    return linestring
 
 
 class GeoGraphIO:
@@ -754,8 +800,10 @@ class GeoGraphIO:
             build_selects_for_classes,
             build_way_pieces,
         )
-        from scgraph.sources.osm.reader import read_turn_restrictions
-        from scgraph.network_model.turn_restrictions import list_forbidden_turns
+        from scgraph.sources.osm.reader import (
+            list_forbidden_turns,
+            read_turn_restrictions,
+        )
 
         if select is None:
             geograph_classes = [

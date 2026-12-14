@@ -9,28 +9,20 @@ Each method holds its own code. The module also holds these:
 
 - `RELEASED_GEOGRAPHS`, the names of the released networks. `scgraph.network_distribution.network_release`
   lists them, with what the network release says of each one;
-- `BUILDABLE_NETWORKS`, the names of the networks that scgraph can build. Its public
-  name is `scgraph.pipelines.BUILDABLE_NETWORKS`;
-- `fetch_released_file`, which downloads the file of a released network into the
-  cache directory;
 - `_load_network`, which loads a network of `load_geograph` at once. A lazy geograph
   calls it at its first use.
 
 `scgraph.network_distribution.cache_directory` gives the layout of the cache directory, and the name of a
-file of a released network.
+file of a released network. `scgraph.network_distribution.released_files` downloads that file.
 """
 
-import gzip
 import hashlib
 import importlib
 import logging
 import os
-import re
 import shutil
 import types
-import zlib
 from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import requests
@@ -48,9 +40,12 @@ from scgraph.network_distribution.cache_directory import (
     get_released_file_name,
 )
 from scgraph.network_distribution import built_in_geographs
+from scgraph.network_distribution.released_files import fetch_released_file
+from scgraph.pipelines import BUILDABLE_NETWORKS
 from scgraph.network_distribution import network_release as pinned_network_release
 from scgraph.infrastructure.files import is_offline
-from scgraph.utils import check_is_not_string, resolve_cache_dir
+from scgraph.infrastructure.argument_checks import check_is_not_string
+from scgraph.network_distribution.cache_directory import resolve_cache_dir
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.search.graph_utils import (
     check_load_elevation_metrics,
@@ -69,130 +64,6 @@ _geograph_logger = logging.getLogger("scgraph.geographs.geograph")
 # The names of the released networks: the networks of the network release that
 # `network_release` pins. load_geograph downloads them as network files.
 RELEASED_GEOGRAPHS = tuple(pinned_network_release.NETWORKS)
-# The names of the networks that scgraph builds: one module of `scgraph.pipelines` for
-# each.
-BUILDABLE_NETWORKS = (
-    "eurostat_sea_lanes",
-    "osm_extract_ways",
-    "osm_region_multimodal",
-    "osm_world_multimodal",
-)
-_RELEASE_URL = "https://github.com/connor-makowski/scgraph/releases/download"
-
-
-def fetch_released_file(
-    name: str,
-    tag: str | None,
-    load_intermediate_nodes: bool,
-    content_sha256: str | None,
-    cache_path: Path,
-    local_files_only: bool,
-) -> Path:
-    """Return the path, in the cache, of a network file of a network release. Download
-    the file if the cache does not hold it.
-
-    Example: `name="europe"` and `load_intermediate_nodes=False`, for the network release
-    `networks-2026.11.20`.
-
-    1. The cache keeps the file as
-       `releases/networks-2026.11.20/europe.no_shapes.scgraph`. If the file is there,
-       the function makes no request and goes to step 6.
-    2. The function downloads `europe.no_shapes.scgraph.gz` from the network release
-       into `releases/`. A file of a network release is compressed with gzip.
-    3. It decompresses the download, also into `releases/`.
-    4. It checks the decompressed file. `network_file.check_content` computes the
-       digest of the content, and compares it with the digest in the header of the
-       file. For the pinned network release, the digest must also equal the digest that
-       `network_release` records for this file.
-    5. It renames the checked file to the path of step 1. The rename is atomic.
-    6. If the caller gave `content_sha256`, the digest in the header must equal it.
-
-    A file of the cache is therefore always whole, and a later load does not compute
-    its digest again. A download that fails step 4 leaves no file in the cache. A file
-    that fails step 6 stays in the cache, because it is a whole file of the network
-    release: the caller asked for another content.
-
-    Args:
-        name: The name of a network of `RELEASED_GEOGRAPHS`.
-        tag: The tag of the network release, or None for `network_release.TAG`.
-        load_intermediate_nodes: False for the file without the intermediate nodes
-            of the edges.
-        content_sha256: The digest that the file must have, or None.
-        cache_path: The cache directory.
-        local_files_only: If True, the function never downloads.
-
-    Raises:
-        ValueError: `tag` is not a tag, or a step 4 or 6 fails.
-        FileNotFoundError: The file is not in the cache and `local_files_only` is
-            True, or the network release does not have the file.
-        ConnectionError: The server answers the download with another error status.
-    """
-    tag = pinned_network_release.TAG if tag is None else tag
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
-        raise ValueError(
-            f"Invalid network_release '{tag}': a network release is named by its tag, "
-            f"such as '{pinned_network_release.TAG}'"
-        )
-    file_name = get_released_file_name(name, load_intermediate_nodes)
-    # `network_release` lists the digest of a file under its name without `.scgraph`
-    stem = file_name.removesuffix(".scgraph")
-    file = cache_path.joinpath(RELEASES_FOLDER, tag, file_name)
-    if not file.is_file():
-        if local_files_only:
-            raise FileNotFoundError(
-                f"The network '{stem}' of the network release '{tag}' is not in the "
-                f"cache ({cache_path}) and local_files_only=True (or "
-                "SCGRAPH_OFFLINE=1) forbids downloading it"
-            )
-        url = f"{_RELEASE_URL}/{tag}/{stem}.scgraph.gz"
-        releases = cache_path.joinpath(RELEASES_FOLDER)
-        releases.mkdir(parents=True, exist_ok=True)
-        compressed = None
-        try:
-            with files.write_atomically(
-                file, "download", folder=releases
-            ) as download:
-                compressed = download.with_name(f"{download.name}.gz")
-                with log_step(
-                    logger, "download the released network", {"url": url}
-                ):
-                    files.download_published_file(url, compressed)
-                    logger.info("Decompressing %s.scgraph.gz", stem)
-                    try:
-                        with (
-                            gzip.open(compressed) as source,
-                            open(download, "wb") as target,
-                        ):
-                            shutil.copyfileobj(source, target)
-                    except (EOFError, gzip.BadGzipFile, zlib.error) as error:
-                        raise ValueError(
-                            f"{url}: damaged download ({error})"
-                        ) from error
-                    compressed.unlink()  # frees the disk before the check
-                    logger.info("Checking the content_sha256 of %s", file.name)
-                    found = network_file.check_content(download)
-                if tag == pinned_network_release.TAG:
-                    recorded = pinned_network_release.CONTENT_SHA256[stem]
-                    if found != recorded:
-                        raise ValueError(
-                            f"{url} has the content_sha256 {found}, and scgraph "
-                            f"records {recorded} for this file"
-                        )
-        except PermissionError:
-            # Windows does not replace a file that a process has mapped. Another
-            # process then downloaded the same file first, and the cache has it.
-            if not file.is_file():
-                raise
-        finally:
-            if compressed is not None:
-                compressed.unlink(missing_ok=True)
-    if content_sha256 is not None:
-        found = network_file.get_scgraph_info(file)["content_sha256"]
-        if found != content_sha256:
-            raise ValueError(
-                f"{file} has the content_sha256 {found}, not {content_sha256}"
-            )
-    return file
 
 
 def _load_network(
