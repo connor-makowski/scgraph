@@ -28,6 +28,8 @@ Users reach this module through `scgraph.GeoGraph`. `scgraph/network_distributio
 holds the seven networks of scgraph 3.6.0.
 """
 
+import os
+
 from scgraph.network_model.edge_classes import EdgeClasses
 from scgraph.snapping.node_snapping import SnapIndexes
 from scgraph.geometry.coordinates import (
@@ -415,7 +417,7 @@ class GeoGraph(
 
         - Return a new geograph of a part of this geograph: some node modes, some classes, the nodes inside a bounding box, and the strongly connected components of a minimum size
         - The geograph that the method is called on does not change. Each route of the part is a route of this geograph, with the same length
-        - The part keeps every metric, the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. `scgraph.network_assembly.network_selection` gives the steps
+        - The part keeps every metric, the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. When this geograph was opened from a file, `selection` also gives `parent_file_name`, the name of that file. `scgraph.network_assembly.network_selection` gives the steps
         - The part is not the network file of this geograph: its `scgraph_file` is None
         - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
         - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops every edge of another class, also the connectors between two node modes. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
@@ -464,6 +466,12 @@ class GeoGraph(
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
         )
+        if self.scgraph_file is not None:
+            # The name of the file that the geograph was opened from stays true after
+            # an edit, so a part records this name and not the digest of the file
+            metadata["selection"]["parent_file_name"] = os.path.basename(
+                self.scgraph_file
+            )
         return GeoGraph._from_network_arrays(arrays, metadata)
 
     @staticmethod

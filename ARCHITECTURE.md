@@ -724,7 +724,7 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 | `metadata.software` | `dict` | The `scgraph` version, `backend` (`cpp` or `python`) and `platform` of the build. |
 | `metadata.sources` | `list[dict]` | The sources: name, URL, digest, size, license, credit, version. |
 | `metadata.description` | `str` | Optional. A text about the network. |
-| `metadata.selection` | `dict` | Only in a part of a network (`GeoGraph.select`, `derive_network_file`): the `node_modes`, `classes`, `bbox`, `node_modes_cut_by_bbox` and `min_node_count_of_component` of the selection. A file of `derive_network_file` also records `parent_content_sha256` and `parent_file_name`, the digest and the name of its parent file. A part has no `description`. |
+| `metadata.selection` | `dict` | Only in a part of a network (`GeoGraph.select`, `derive_network_file`): the `node_modes`, `classes`, `bbox`, `node_modes_cut_by_bbox` and `min_node_count_of_component` of the selection. A part records `parent_file_name`, the name of the file that it was cut from: the parent file of `derive_network_file`, or the file that the geograph of `select` was opened from. A file of `derive_network_file` also records `parent_content_sha256`, the digest of its parent file. A part has no `description`. |
 
 **A row of `metadata.metrics`.** It has the `name` of the metric (small letters, digits and `_`, starting with a letter), and may have a free-text `units` and `description`. The row of `length` has its `units`: `km`, `m`, `mi` or `ft`. Each other row has `off_graph_weight_per_km`, zero or more: the weight of 1 km of an off-graph leg.
 

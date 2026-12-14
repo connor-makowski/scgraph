@@ -1124,7 +1124,7 @@ def test_a_part_of_some_node_modes_keeps_the_class_and_the_weights_of_each_edge(
 
 
 # `scgraph_file` gives the content and the credit of the file of a geograph
-def test_a_part_of_a_geograph_loaded_from_a_file_has_no_file(tmp_path):
+def test_a_part_of_a_geograph_loaded_from_a_file_names_that_file(tmp_path):
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, "d")
 
@@ -1132,7 +1132,9 @@ def test_a_part_of_a_geograph_loaded_from_a_file_has_no_file(tmp_path):
         min_node_count_of_component=0
     )
 
+    # The part is not the file, and its header names the file that it comes from
     assert part.scgraph_file is None
+    assert part.metadata["selection"]["parent_file_name"] == "modes.scgraph"
 
 
 def test_a_part_of_some_classes_keeps_their_edges_with_their_weights(tmp_path):
