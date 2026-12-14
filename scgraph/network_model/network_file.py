@@ -28,7 +28,7 @@ array `metric_<name>` for each metric. Example: a file with the metrics `length`
 `travel_time` holds `metric_length` and `metric_travel_time`.
 
 This module is internal. Its functions are `read`, `write`, `get_scgraph_info`,
-`check_content` and `build_header_metadata`. `scgraph.network_model.node_modes.build_node_mode_ids`
+`check_content`, `build_header_metadata` and `list_cited_sources`. `scgraph.network_model.node_modes.build_node_mode_ids`
 gives the node mode id of each node from the rows of the header.
 """
 
@@ -158,6 +158,26 @@ RESERVED_METADATA_KEYS = frozenset(
 )
 
 
+def list_cited_sources(node_mode: dict, key: str) -> list:
+    """Return the names of the sources that a row of a node mode table cites.
+
+    A row cites one source by its name. A row of a join of networks cites a list of
+    names: the sources of the rows that the join made one (`GeoGraph.join`).
+
+    Args:
+        node_mode: The row of the node mode.
+        key: "source", the source of the node ids, or "edge_source", the source of
+            the edges.
+
+    Returns:
+        The names, or an empty list when the row has no such key.
+    """
+    if key not in node_mode:
+        return []
+    cited = node_mode[key]
+    return cited if isinstance(cited, list) else [cited]
+
+
 def build_header_metadata(
     build_metadata: dict,
     *,
@@ -175,7 +195,7 @@ def build_header_metadata(
             software (docstring of `scgraph.pipelines`).
         node_mode_table: The rows of the node modes: one dict for each node mode, with
             its `name` and, if a source gave the node ids of the node mode, the name
-            of that `source`.
+            of that `source`, or a list of names (`list_cited_sources`).
         node_mode_ids: The node mode id of each node: the position of its row in
             `node_mode_table`. The ids must not decrease. The header gives the count of
             the nodes of each node mode, and not these ids.
@@ -203,7 +223,7 @@ def build_header_metadata(
     # A node mode cites the source of its node ids by name
     names = {source.get("name") for source in build_metadata.get("sources", [])}
     for mode in node_mode_table:
-        if "source" in mode and mode["source"] not in names:
+        if not set(list_cited_sources(mode, "source")) <= names:
             raise ValueError(
                 f"Node mode {mode} names no source: pass metadata with a source of "
                 f"that name in its 'sources'"

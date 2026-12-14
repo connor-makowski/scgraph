@@ -36,6 +36,7 @@ from scgraph.geometry.coordinates import (
 )
 from scgraph.geometry.hilbert import NODE_ORDER
 from scgraph.network_assembly import assembly
+from scgraph.network_assembly import network_joining
 from scgraph.network_assembly import network_selection
 from scgraph.network_assembly.network_selection import (
     MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART,
@@ -176,7 +177,7 @@ class GeoGraph(
             - What: The external id of each node. The external id of a node is its id outside this network, in its data source or in a file of release 3.6.0
             - Note: The attribute `external_node_ids` gives this list back
             - Note: Node ids in paths and graph methods stay positions; `[geograph.external_node_ids[p] for p in path]` translates a path
-            - Note: Nodes added later (`add_coord_node`, merges) get negative ids, below all the others; extend `nodes` in place (replacing it leaves `external_node_ids` counting the former list)
+            - Note: Nodes added later (`add_coord_node`) get negative ids, below all the others; extend `nodes` in place (replacing it leaves `external_node_ids` counting the former list)
             - Default: None (each node's id is its position)
         - `node_mode_ids`
             - Type: list of ints | None
@@ -186,7 +187,7 @@ class GeoGraph(
         - `node_mode_table`
             - Type: list of dicts | None
             - What: The node modes, each a dict with its `name` (str or None) and, optionally, the `source` of its node ids (the name of an entry of the network's sources); read back as `node_mode_table`. The attribute `node_modes` is the list of their names
-            - Note: At most 256 node modes; two node modes may have the same name (two sea networks merged)
+            - Note: At most 256 node modes; two node modes may have the same name
             - Note: A node mode with `"has_turn_restrictions": True` follows turn restrictions: some of its junctions have more than one node (`scgraph/network_model/turn_restrictions.py`). The nodes of a junction come one right after the other, with the same external id and the same point. A query point that is connected to one node of a junction is connected to each of them
             - Default: None (one node mode, without a name: `[{"name": None}]`)
         - `coordinate_dtype`
@@ -459,6 +460,7 @@ class GeoGraph(
         *,
         save_shapes: bool = True,
         coordinate_dtype: Literal["auto", "float64", "int32"] = "auto",
+        include_bridge_flags: bool = False,
     ) -> tuple[dict[str, array | memoryview], dict]:
         """Return the network arrays and the header of the geograph, as
         `network_file.write` takes them.
@@ -478,6 +480,9 @@ class GeoGraph(
             save_shapes: Whether the arrays hold the shapes of the edges.
             coordinate_dtype: The type of the points: "float64", "int32", or "auto"
                 for the `coordinate_dtype` of the geograph.
+            include_bridge_flags: Whether the arrays hold `edge_is_bridge_or_tunnel`,
+                1 for each edge on a bridge or in a tunnel, when the geograph has
+                it (`load_from_osm`). A network file does not hold this array.
 
         Raises:
             ValueError: A point is not a finite number, the edges of `graph_object`
@@ -487,6 +492,8 @@ class GeoGraph(
         if coordinate_dtype == "auto":
             coordinate_dtype = self.coordinate_dtype
         arrays = self._get_arrays_by_node_id(save_shapes=save_shapes)
+        if include_bridge_flags and self._edge_is_bridge_or_tunnel is not None:
+            arrays["edge_is_bridge_or_tunnel"] = self._edge_is_bridge_or_tunnel
         metrics = self._read_metrics()
         arrays.update(
             (f"metric_{name}", metric_record.weights)
@@ -733,6 +740,70 @@ class GeoGraph(
         part.scgraph_file = self.scgraph_file
         return part
 
+    @staticmethod
+    def join(
+        geographs: Sequence["GeoGraph"],
+        *,
+        hub_node_modes: Sequence[str] = network_joining.HUB_NODE_MODES,
+        connection_points: Sequence[Sequence[float]] | None = None,
+    ) -> "GeoGraph":
+        """
+        Function:
+
+        - Return a new geograph that joins several geographs: all their nodes and edges, and connectors between them
+        - A hub is a node of the node mode `port`, `airport` or `rail_terminal`. A connector joins a hub to a road or rail node of another geograph, within 20 km of a road node or 10 km of a rail node: the closest node of the largest strongly connected component. Its length is the straight line times 1.2, in each direction. `scgraph.network_assembly.network_joining` gives the rules
+        - A join adds edges at the hubs and at the connection points only. Two geographs of neighbouring regions are not joined at their border: build them together with `build_geograph`
+        - The geographs that the call joins do not change. The call holds them, one copy of their network arrays, and a second copy while it orders the nodes
+        - Limit: a connector is a straight line, which may cross a strait. The multimodal pipelines also check the water that the line of a connector crosses
+        - Example: `GeoGraph.join([paris, boston, GeoGraph.load_geograph("world_multimodal").select(node_modes=["sea", "port", "airport"])])` joins the roads of two regions to the airports of the world within 20 km of them
+
+        | Data | What the joined geograph holds |
+        |---|---|
+        | Nodes | The nodes of every geograph, by node mode, then along the Hilbert curve, as in a network file. The node ids change |
+        | External ids | Kept, except where two geographs give one id to two nodes of a node mode name: one of them then gets a new id below zero (`network_joining`, *External ids*) |
+        | Node modes | The rows of every geograph, joined by name. A row has `has_turn_restrictions` when one of its rows has it, and cites the sources of all of them |
+        | Classes | The rows of every geograph, joined by name, then `road_connector` and `rail_connector` if a connector needs them |
+        | Shapes, elevations | Kept. The edges of a geograph without shapes have no shape points. The elevations are kept when every geograph has them, else dropped with a warning. A connector climbs from the elevation of one end to the other |
+        | Metrics | `length` only. The other metrics are dropped with a warning: create them on the joined geograph |
+        | `metadata` | The sources of every geograph, in order. A repeated name gets a suffix, such as `osm_2`. The other records of each geograph are under `joined_from` |
+        | Coordinates | `coordinate_dtype` is 'int32', or 'float64' when one geograph has it |
+
+        Required Arguments:
+
+        - `geographs`
+            - Type: Sequence[GeoGraph]
+            - What: Two geographs or more, of the same `geograph_units`
+
+        Optional Arguments:
+
+        - `hub_node_modes`
+            - Type: Sequence[str]
+            - What: The node modes of the hubs that get connectors, among `port`, `airport` and `rail_terminal`. A port and an airport join the roads, and a rail terminal joins the roads and the railways. `()` joins at the connection points only
+            - Default: every node mode of hubs
+        - `connection_points`
+            - Type: Sequence[Sequence[float]] | None
+            - What: `[latitude, longitude]` points. Each point becomes a node without a node mode name, joined to the closest node of each geograph. A connector to a road or rail node has the class `road_connector` or `rail_connector`, and no class otherwise. Only with two geographs
+            - Default: None (no point)
+
+        Returns:
+
+        - A new `GeoGraph` with the default reduction, built at its first query (see `create_reduction`). A warning says when the join adds no connector
+
+        Raises:
+
+        - `TypeError` if `hub_node_modes` is a string (give a list of names)
+        - `ValueError` if `geographs` holds fewer than two geographs, if a name of `hub_node_modes` is not a node mode of hubs, if `connection_points` is given with more than two geographs, if the geographs have different `geograph_units`, if the joined geograph has more than 256 node modes or 255 classes, or if a class name has two edge modes
+        """
+        arrays, metadata = network_joining.join_network_arrays(
+            [
+                geograph._get_network_arrays(include_bridge_flags=True)
+                for geograph in geographs
+            ],
+            hub_node_modes=hub_node_modes,
+            connection_points=connection_points,
+        )
+        return GeoGraph._from_network_arrays(arrays, metadata)
+
     @property
     def graph(self) -> Sequence[dict[int, int | float]]:
         """The edges of each node, as `graph_object.graph` gives them, whether or not the graph is reduced.
@@ -758,10 +829,9 @@ class GeoGraph(
         self,
         snap_index: "OrderedSnapIndex | NodeIdSnapIndex | GeoKDTree | None",
     ) -> None:
-        # Set to None by add_coord_node, remove_coord_node and merge_with_other_geograph
-        # (merge keeps the index of the networks before the merge while it connects
-        # them); direct edits of nodes are not detected. The new `SnapIndexes` has no
-        # index of a node mode: they are rebuilt with the index.
+        # Set to None by add_coord_node and remove_coord_node; direct edits of nodes
+        # are not detected. The new `SnapIndexes` has no index of a node mode: they
+        # are rebuilt with the index.
         self._snap_indexes = SnapIndexes(snap_index)
         # Node coordinates in radians for the native A* heuristic, rebuilt with the index
         self._node_radians = None

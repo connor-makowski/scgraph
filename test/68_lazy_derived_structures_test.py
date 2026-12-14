@@ -1003,29 +1003,6 @@ def test_remove_metric_clears_metric_hierarchies():
     assert counter.calls == []
 
 
-def test_geograph_merge_keeps_created_metrics_and_implicit_length_hierarchy():
-    geograph = _build_geograph()
-    # The implicit hierarchy of a reduced geograph is built on its reduced graph
-    geograph.remove_reduction()
-    geograph.create_metric("cost", weight_per_km=2.0)
-    geograph.get_shortest_path(
-        _GEO_ORIGIN, _GEO_DESTINATION, algorithm_fn="contraction_hierarchy"
-    )
-    other = GeoGraph(graph=[{1: 5.0}, {0: 5.0}], nodes=[[0.0, 0.5], [0.0, 0.6]])
-
-    geograph.merge_with_other_geograph(other, connection_nodes=[[0.0, 0.45]])
-    geograph.prepare(["hierarchy"])
-
-    # Implicit CH uses the default heuristic, so no public property proves it was built.
-    assert geograph.graph_object._ch_graph is not None
-    route = geograph.get_shortest_path(
-        _GEO_ORIGIN, {"latitude": 0.0, "longitude": 0.6}, metric="cost"
-    )
-    assert route["metric_totals"]["cost"] == pytest.approx(
-        route["length"] * 2.0
-    )
-
-
 @pytest.mark.parametrize("hierarchy", _HIERARCHIES)
 def test_geograph_per_metric_hierarchy_lazy_build_and_query_reuse(hierarchy):
     counter = _CountingHeuristic()
@@ -1592,10 +1569,9 @@ def test_geograph_query_does_not_overwrite_graph_object_ch_settings():
         _GEO_ORIGIN, _GEO_DESTINATION, algorithm_fn="contraction_hierarchy"
     )
     geograph.graph_object.remove_contraction_hierarchy()
-    other = GeoGraph(graph=[{1: 5.0}, {0: 5.0}], nodes=[[0.0, 0.5], [0.0, 0.6]])
-    geograph.merge_with_other_geograph(other, connection_nodes=[[0.0, 0.45]])
+    geograph.add_coord_node({"latitude": 0.0, "longitude": 0.45})
     geograph.prepare(["hierarchy"])
-    # No public property reports that CH stayed unbuilt after removal and merge.
+    # No public property reports that CH stayed unbuilt after removal and an edit.
     assert geograph.graph_object._ch_graph is None
 
 

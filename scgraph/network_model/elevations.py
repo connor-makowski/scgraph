@@ -19,6 +19,8 @@ _MAX_DECIMETRES = 65535
 MAX_METRES = _MAX_DECIMETRES / 10
 # The largest steepest grade of a network file, in permille: a uint16
 _MAX_PERMILLE = 65535
+# The elevation that a node without an elevation stores: the lowest int16
+VOID = -32768
 
 
 def encode_decimetres(metres: Iterable[float]) -> array:

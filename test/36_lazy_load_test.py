@@ -175,7 +175,7 @@ def test_lazy_load_multi_path_geojson():
         assert len(geojson["features"]) == 1
 
 
-def test_lazy_load_merge():
+def test_lazy_load_join():
     with tempfile.TemporaryDirectory() as tmp:
         geo1 = GeoGraph(
             nodes=[[10.0, 20.0], [10.0, 21.0]],
@@ -184,10 +184,7 @@ def test_lazy_load_merge():
         geo2 = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
         assert geo2._initialized is False
 
-        geo1.merge_with_other_geograph(
-            other_geograph=geo2,
-            connection_nodes=[[30, 160]],
-        )
+        GeoGraph.join([geo1, geo2], connection_points=[[30, 160]])
         assert geo2._initialized is True
 
 

@@ -159,6 +159,7 @@ from scgraph.network_distribution.cache_directory import resolve_cache_dir
 from scgraph.network_model.array_views import EdgeShapes, NodePoints
 from scgraph.network_model.elevations import (
     MAX_METRES,
+    VOID,
     encode_decimetres,
     encode_permille,
 )
@@ -178,8 +179,6 @@ LARGEST_TILE_BYTES = 19e6
 # 8 fill the link of a GitHub runner. With keep_tiles=False, the disk then holds at
 # most 8 tiles that wait for their read: about 150 MB.
 DOWNLOAD_THREADS = 8
-# The value that a node without an elevation stores
-VOID = -32768
 # In metres: above this value, a grid point is a void too. The tiles of the United
 # States mark a void with 32767 (13,551 grid points of `N41W072`), and no point of
 # the Earth is above 9,000 m.

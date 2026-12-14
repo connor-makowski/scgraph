@@ -57,7 +57,7 @@ id. The nodes 0 and 1 changed, so each of their edges is found by its two nodes.
 """
 
 from array import array
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from scgraph.network_model.network_file import NO_CLASS_ID
 
@@ -421,74 +421,45 @@ class EdgeClasses:
         ) = (node_first_edge_ids, edge_destination_node_ids)
         self._loaded_edge_class_ids = edge_class_ids
 
-    def merge(self, other: "EdgeClasses", first_node_id: int) -> None:
-        """Take the classes of the edges of another geograph, for a merge. A class
-        of the other geograph is added to `class_table`, unless a class has its name.
-        The loaded edges of the other geograph follow the loaded edges of this
-        geograph. Its added edges are added to the added edges of this geograph.
 
-        Args:
-            other: The `EdgeClasses` of the other geograph.
-            first_node_id: The id that the node 0 of the other geograph gets in the
-                merged graph. Each next node gets the next id.
+def join_class_tables(
+    class_tables: Sequence[Sequence[dict]],
+) -> tuple[list[dict], list[bytes]]:
+    """Return the class table of a join of networks, and the joined class id of
+    each class id of each table. Rows of the same name are one class.
 
-        Raises:
-            ValueError: The two geographs have more than 255 classes together. This
-                geograph is not changed.
-        """
-        if not other.class_table:
-            return
-        class_names = _list_class_names(self.class_table)
-        class_table = self.class_table + [
-            dict(class_row)
-            for class_row in other.class_table
-            if class_row["name"] not in class_names
-        ]
-        _check_class_count(len(class_table))
-        # The class id in the merged classes of each class id of the other
-        # geograph. The id of no class stays the id of no class.
-        merged_class_names = _list_class_names(class_table)
-        merged_class_ids = bytes(
-            merged_class_names.index(class_row["name"])
-            for class_row in other.class_table
-        ).ljust(NO_CLASS_ID, b"\0") + bytes([NO_CLASS_ID])
-        # The loaded edges of the other geograph start at the node
-        # `first_node_id`. A node of this geograph without loaded edges, such as
-        # an added node, has none in the new arrays.
-        node_first_edge_ids = array(
-            "i", self._loaded_node_first_edge_ids[: first_node_id + 1]
-        )
-        edge_count = node_first_edge_ids[-1]
-        node_first_edge_ids.extend(
-            [edge_count] * (first_node_id + 1 - len(node_first_edge_ids))
-        )
-        node_first_edge_ids.extend(
-            edge_count + other_offset
-            for other_offset in other._loaded_node_first_edge_ids[1:]
-        )
-        edge_destination_node_ids = array(
-            "i", self._loaded_edge_destination_node_ids[:edge_count]
-        )
-        edge_destination_node_ids.extend(
-            first_node_id + destination_id
-            for destination_id in other._loaded_edge_destination_node_ids
-        )
-        edge_class_ids = array("B")
-        edge_class_ids.frombytes(self._loaded_edge_class_ids[:edge_count])
-        edge_class_ids.frombytes(
-            bytes(other._loaded_edge_class_ids).translate(merged_class_ids)
-        )
-        self.class_table = class_table
-        (
-            self._loaded_node_first_edge_ids,
-            self._loaded_edge_destination_node_ids,
-        ) = (
-            node_first_edge_ids,
-            edge_destination_node_ids,
-        )
-        self._loaded_edge_class_ids = edge_class_ids
-        for edge, class_id in other._class_ids_of_added_edges.items():
-            origin_id, destination_id = edge
-            self._class_ids_of_added_edges[
-                (first_node_id + origin_id, first_node_id + destination_id)
-            ] = merged_class_ids[class_id]
+    Example: the tables `[motorway]` and `[ferry, motorway]` give the joined table
+    `[motorway, ferry]`. The class ids of the second table become 1 and 0.
+
+    Args:
+        class_tables: The class table of each network, in the order of the join.
+            A network without classes gives an empty table.
+
+    Returns:
+        `(class_table, joined_class_ids_of_each_table)`. For each table, 256
+        bytes give the joined class id of each class id, for `bytes.translate`.
+        The id of no class, NO_CLASS_ID, stays NO_CLASS_ID.
+
+    Raises:
+        ValueError: One name has two edge modes, or the joined table has more
+            than 255 classes.
+    """
+    joined = {}  # the row of each class name, in the order of the first row
+    for class_table in class_tables:
+        for class_row in class_table:
+            first_row = joined.setdefault(class_row["name"], dict(class_row))
+            if first_row["edge_mode"] != class_row["edge_mode"]:
+                raise ValueError(
+                    f"The class {class_row['name']!r} has two edge modes: "
+                    f"{first_row['edge_mode']!r} and {class_row['edge_mode']!r}"
+                )
+    _check_class_count(len(joined))
+    class_names = list(joined)
+    joined_class_ids_of_each_table = [
+        bytes(
+            class_names.index(class_row["name"]) for class_row in class_table
+        ).ljust(NO_CLASS_ID, b"\0")
+        + bytes([NO_CLASS_ID])
+        for class_table in class_tables
+    ]
+    return list(joined.values()), joined_class_ids_of_each_table

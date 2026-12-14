@@ -410,8 +410,11 @@ def _flag_kept_classes(metadata, classes):
 
 def _find_used_sources(node_mode_table):
     """The names of the sources that the rows of a node mode table name."""
-    return {row.get("source") for row in node_mode_table} | {
-        row.get("edge_source") for row in node_mode_table
+    return {
+        name
+        for row in node_mode_table
+        for key in ("source", "edge_source")
+        for name in network_file.list_cited_sources(row, key)
     }
 
 

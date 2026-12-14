@@ -216,7 +216,7 @@ Two docstrings explain this code with an example:
 | The metrics created by `create_metric()` | Keep their saved definition (`MetricDefinition`). Their weights and metric `Graph` are dropped in O(1) | Lazily at the next read, query, or `prepare()`, in dependency order. Raises `ValueError` if `edge_weights` names a deleted edge |
 | Raw metrics without a definition (loaded from a `.scgraph` file or OSMnx, or created by `create_elevation_metrics()`), plus `weighted_sum_of` and `edge_weight_fn` metrics depending on them | Removed, with one `UserWarning` that gives their names | Never: the caller creates them again with `create_metric` or `create_elevation_metrics` |
 
-An edit method of a `GeoGraph` invalidates cached weights and removes raw metrics at the call: `add_coord_node`, `remove_edge` (when the edge existed) or `merge_with_other_geograph`, for example. An edit made on `graph_object` directly is found later:
+An edit method of a `GeoGraph` invalidates cached weights and removes raw metrics at the call: `add_coord_node` or `remove_edge` (when the edge existed), for example. An edit made on `graph_object` directly is found later:
 
 | Change | How scgraph finds it |
 | :--- | :--- |
@@ -497,7 +497,7 @@ flowchart TD
         CG["graph.reset_cache()"]
         CGEO["geograph.reset_cache()"]
     end
-    N["Node Edits<br/>add_coord_node, remove_node, merge"]
+    N["Node Edits<br/>add_coord_node, remove_node"]
     M --> CG
     CG --> RAM
     CGEO --> CG
@@ -527,7 +527,7 @@ flowchart TD
 
 | Cache | Built | Dropped |
 | :--- | :--- | :--- |
-| The snapping index of every node (`snap_index`), and the coordinates in radians | At the load of a network file, at `prepare(["snap_index"])`, or at the first snap | When the nodes change (`add_coord_node`, `remove_node`, `remove_coord_node`, `merge_with_other_geograph`), or at `reset_cache()` |
+| The snapping index of every node (`snap_index`), and the coordinates in radians | At the load of a network file, at `prepare(["snap_index"])`, or at the first snap | When the nodes change (`add_coord_node`, `remove_node`, `remove_coord_node`), or at `reset_cache()` |
 | One snapping index for each node mode | At the first query that snaps to this node mode | With `snap_index` |
 | The edges (`node_first_edge_ids`, `edge_destination_node_ids`, lengths) | At the first read of an edge or of a metric | At an edit of the geograph, at the first read after an edit of `graph_object`, or at `reset_cache()` |
 | The id of the class of each edge, by edge id | At the load of a network file with classes, or at the first call that needs the array (`create_metric` from weights per km, `save_as_scgraph`) | With the edges |

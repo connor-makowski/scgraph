@@ -918,7 +918,7 @@ class GeoGraphIO:
         - A file that holds elevations gives them at once, without a download: `has_elevations` is True, `get_node_elevations` reads them, and `get_edges` gives the elevation changes of each edge (see `add_elevations`)
         - `metrics` holds the metrics of the file, with their weights. These raw metrics have no definition, so an edit of the network removes them with a `UserWarning` (see `add_edge`). `default_metric` is 'length'
         - `metadata` holds what the file says about how the network was built (`sources`, `pipeline`, ...), which `save_as_scgraph` writes back by default
-        - `scgraph_file` is the path of the file that was read: `GeoGraph.get_scgraph_info(geograph.scgraph_file)` gives its `content_sha256` and the credit line to cite (`attribution`). A later change of the geograph, such as a merge, does not change `scgraph_file`.
+        - `scgraph_file` is the path of the file that was read: `GeoGraph.get_scgraph_info(geograph.scgraph_file)` gives its `content_sha256` and the credit line to cite (`attribution`). A later change of the geograph, such as an edit, does not change `scgraph_file`.
         - The geograph records the default reduction of `create_reduction`, which the first query builds. Call `remove_reduction()` after the load to drop it
         - The snapping index (`snap_index`) is built while loading, so that the first query is as fast as the next ones. On a file with road nodes and other nodes, the first query also builds the index of the road nodes
 

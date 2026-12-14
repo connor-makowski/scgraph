@@ -1,6 +1,6 @@
 # Your Own Graphs and Grids
 
-This guide shows how to route on your own data: a graph without coordinates, a graph with coordinates, edits and merges of networks, and a grid.
+This guide shows how to route on your own data: a graph without coordinates, a graph with coordinates, edits and joins of networks, and a grid.
 
 ## Custom Graph
 
@@ -179,9 +179,9 @@ With this weight, a route by a metric can take an edge that you add without a cl
 
 The [modification notebook](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/geograph_modifications.ipynb) has more examples.
 
-## Merging Two GeoGraphs
+## Joining GeoGraphs
 
-Use `merge_with_other_geograph` to join two networks at the points where a route may change network:
+`GeoGraph.join` returns a new geograph with the nodes and the edges of several geographs, and connectors between them. A connector joins a port, an airport or a rail terminal to a road or a railway of another geograph. Give `connection_points` to join two geographs at points of your own:
 
 ```py
 # New York City and Chicago by road; New York City, Chicago and Denver by rail
@@ -190,15 +190,13 @@ rail_geograph = GeoGraph(
     nodes=[[40.75, -73.99], [41.88, -87.64], [39.75, -105.00]], graph=[{1: 1540}, {0: 1540, 2: 1670}, {1: 1670}]
 )
 
-road_geograph.merge_with_other_geograph(
-    other_geograph=rail_geograph,
-    connection_nodes=[[40.71, -74.01], [41.88, -87.63]],  # New York City, Chicago
-    circuity_to_current_geograph=1.2,
-    circuity_to_other_geograph=1.2,
+road_and_rail = GeoGraph.join(
+    [road_geograph, rail_geograph],
+    connection_points=[[40.71, -74.01], [41.88, -87.63]],  # New York City, Chicago
 )
 ```
 
-The merged geograph keeps the lengths and the classes of both geographs. A merge is an edit: metrics created with `create_metric()` recompute lazily, and raw metrics without a definition are removed from both geographs with a warning.
+Each connection point becomes a node, joined to the closest node of each geograph by a connector of 1.2 times the straight line. The two geographs do not change. The joined geograph keeps the lengths and the classes of both geographs, and drops the other metrics: create them on the joined geograph. The docstring of `GeoGraph.join` gives what the joined geograph holds.
 
 ## GridGraph
 
