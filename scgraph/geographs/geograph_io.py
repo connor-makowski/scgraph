@@ -2,7 +2,6 @@
 
 This module is internal. `GeoGraphIO` is the mixin of `GeoGraph` that reads and writes
 GeoJSON, graphjson, `.scgraph` files, OpenStreetMap files and OSMnx graphs.
-`scgraph.geographs.geograph` imports it and re-exports it.
 """
 
 from scgraph.infrastructure.argument_checks import (

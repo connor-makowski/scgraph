@@ -1,21 +1,20 @@
-"""The public module of the distance functions and of `has_cpp`, kept for release 3.6.0.
+"""The public module of the distance functions and of `has_cpp`, as in release 3.6.0.
 
-Users import `haversine`, `cheap_ruler`, `distance_converter` and `has_cpp` from here. No
-module of scgraph imports this module. It also holds the functions of release 3.6.0 that
-scgraph no longer calls: `print_console`, `adjacency_dict_to_list_tuples`,
-`adjacency_list_tuples_to_dict`, `validate` and `time_test`.
+Users import `haversine`, `cheap_ruler`, `distance_converter` and `has_cpp` from this
+module. It gives every name that `scgraph.utils` gave in release 3.6.0, and no module of
+scgraph imports it.
 
-Each other name of release 3.6.0 has a new home, and this module imports it from there:
+Five functions live in this module: `print_console`, `adjacency_dict_to_list_tuples`,
+`adjacency_list_tuples_to_dict`, `validate` and `time_test`. scgraph does not call them.
+The other names live in the module of their domain, and this module imports them:
 
-- `scgraph.geometry.distances` holds the distance functions, `distance_converter`,
-  `check_units` and `get_units_per_km`.
-- `scgraph.geometry.coordinates` holds `hard_round`.
-- `scgraph.geographs.geograph_io` holds `get_line_path`.
-- `scgraph.geographs.geograph_routing` holds `get_lat_lon_bound_between_pts`.
-- `scgraph.search.graph_backend` holds `has_cpp` and `cpp_check`.
-- `scgraph.network_distribution.cache_directory` holds `resolve_cache_dir` and
-  `get_default_cache_path`.
-- `scgraph.infrastructure.argument_checks` holds `check_is_not_string`.
+- `scgraph.geometry.distances`: `haversine`, `cheap_ruler`, `distance_converter`, and
+  the constants `earth_radius`, `radians_per_degree` and `cheap_e2`.
+- `scgraph.geometry.coordinates`: `hard_round`.
+- `scgraph.geographs.geograph_io`: `get_line_path`.
+- `scgraph.geographs.geograph_routing`: `get_lat_lon_bound_between_pts`.
+- `scgraph.search.graph_backend`: `has_cpp` and `cpp_check`.
+- `scgraph.network_distribution.cache_directory`: `get_default_cache_path`.
 """
 
 import logging
@@ -28,45 +27,33 @@ from scgraph.geometry.coordinates import hard_round
 from scgraph.geometry.distances import (
     cheap_e2,
     cheap_ruler,
-    check_units,
     distance_converter,
     earth_radius,
-    get_units_per_km,
     haversine,
     radians_per_degree,
-    units_per_km,
 )
-from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.deprecations import warn_deprecated
-from scgraph.network_distribution.cache_directory import (
-    get_default_cache_path,
-    resolve_cache_dir,
-)
+from scgraph.network_distribution.cache_directory import get_default_cache_path
 from scgraph.search.graph_backend import cpp_check, has_cpp
 
-# The names that this module imports from their new home are public here.
+# The names of `scgraph.utils` in release 3.6.0
 __all__ = [
     "adjacency_dict_to_list_tuples",
     "adjacency_list_tuples_to_dict",
     "cheap_e2",
     "cheap_ruler",
-    "check_is_not_string",
-    "check_units",
     "cpp_check",
     "distance_converter",
     "earth_radius",
     "get_default_cache_path",
     "get_line_path",
     "get_lat_lon_bound_between_pts",
-    "get_units_per_km",
     "hard_round",
     "has_cpp",
     "haversine",
     "print_console",
     "radians_per_degree",
-    "resolve_cache_dir",
     "time_test",
-    "units_per_km",
     "validate",
 ]
 
