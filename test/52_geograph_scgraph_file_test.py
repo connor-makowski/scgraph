@@ -1209,7 +1209,7 @@ def test_reading_some_modes_keeps_the_class_and_the_weights_of_each_kept_edge(
     assert list(arrays["metric_toll"]) == [10.0, 15.0, 40.0, 60.0]
 
 
-def test_a_geograph_loaded_from_a_file_is_saved_with_its_classes_and_metrics(
+def test_a_geograph_loaded_from_a_file_is_saved_with_the_arrays_of_the_file(
     tmp_path,
 ):
     path, saved_path = (
@@ -1219,13 +1219,16 @@ def test_a_geograph_loaded_from_a_file_is_saved_with_its_classes_and_metrics(
 
     GeoGraph.load_from_scgraph(path).save_as_scgraph(saved_path)
 
-    # The save lists the sea node 31 before the sea node 30. The file ends
-    # with the edges 31 -> 20, 31 -> 30 and 30 -> 31, of 5, 6 and 4 km.
-    arrays, metadata = network_file.read(saved_path)
-    assert list(arrays["edge_class_ids"]) == [1, 2, 0, 0, 0, 4, 3]
-    assert metadata["classes"] == EDGE_CLASSES
-    assert list(arrays["metric_toll"]) == [10, 15, 20, 30, 50, 60, 40]
-    assert metadata["metrics"] == [LENGTH_IN_KM, TOLL]
+    # The header of the file says that its nodes are in the order of a network
+    # file. So the save keeps this order: it writes the arrays of the file, with
+    # the class and the toll of each edge.
+    arrays, _ = network_file.read(path)
+    saved_arrays, saved_metadata = network_file.read(saved_path)
+    assert {name: list(values) for name, values in saved_arrays.items()} == {
+        name: list(values) for name, values in arrays.items()
+    }
+    assert saved_metadata["classes"] == EDGE_CLASSES
+    assert saved_metadata["metrics"] == [LENGTH_IN_KM, TOLL]
 
 
 def test_loading_one_node_mode_gives_its_nodes_and_the_edges_between_them(

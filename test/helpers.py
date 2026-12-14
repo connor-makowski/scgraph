@@ -91,7 +91,7 @@ def select_direction_only(way_filter):
 
 def build_main_roads(files, *, work_dir=None):
     """Build the main roads and the vehicle ferries of the OSM file `files["roads"]`,
-    as the arrays of a network file and a node modes table.
+    as the arrays of a network file, a node mode table and no class table.
 
     The function is the `build` of a small pipeline for the tests. For the roads
     alone, it runs the steps that the pipeline `osm_region_multimodal` runs for each
@@ -99,6 +99,7 @@ def build_main_roads(files, *, work_dir=None):
     Its select functions give no class.
     """
     from scgraph.network_assembly import assembly
+    from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
     from scgraph.sources.osm import FERRIES, MAIN_ROADS
     from scgraph.sources.osm import reader as osm
     from scgraph.sources.osm.travel_profiles import read_travel_profile
@@ -112,14 +113,14 @@ def build_main_roads(files, *, work_dir=None):
         step1_osm_sources.get_source(files["roads"]),
         {"road": select_direction_only(select_roads)},
         tag_keys,
-        step1_osm_sources.MAX_KM_BETWEEN_NODES,
+        MAX_KM_BETWEEN_NODES,
         os.path.join(work_dir, "ways") if work_dir else None,
         ferry_selects={"road": select_direction_only(select_ferries)},
     )
     graph = assembly.build_graph_from_pieces(pieces["road"])
     arrays = assembly.assemble_network(
         graph,
-        max_km_between_nodes=step1_osm_sources.MAX_KM_BETWEEN_NODES,
+        max_km_between_nodes=MAX_KM_BETWEEN_NODES,
         min_component_nodes=None,  # only the largest component
     )
-    return arrays, [{"name": None}]
+    return arrays, [{"name": None}], None

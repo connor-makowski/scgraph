@@ -814,11 +814,10 @@ def test_the_file_of_a_pipeline_with_its_own_classes_table_names_those_classes(
         arrays["edge_class_ids"] = array(
             "B", bytes(len(arrays["edge_destination_node_ids"]))
         )
-        return arrays, [{"name": None}]
+        return arrays, [{"name": None}], [canal]
 
     canal = {"name": "canal", "edge_mode": "inland_water"}
     pipeline = _lines_pipeline(source, build=build_canals)
-    pipeline.CLASS_TABLE = [canal]
 
     file = _build_file(pipeline=pipeline, cache_dir=tmp_path)
 

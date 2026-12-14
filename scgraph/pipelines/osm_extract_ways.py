@@ -56,12 +56,24 @@ SOURCES AND LIMITS
   before any download.
 """
 
-import inspect
-
-from scgraph.geographs.geograph import GeoGraph
-from scgraph.sources.osm.travel_profiles import read_travel_profile
-from scgraph.sources.osm.way_filter import resolve_classes
-from scgraph.pipelines.steps import step1_osm_sources
+from scgraph.network_assembly import assembly
+from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
+from scgraph.network_model.node_modes import get_default_node_mode_table
+from scgraph.sources.osm.reader import (
+    build_way_pieces,
+    list_forbidden_turns,
+    read_turn_restrictions,
+)
+from scgraph.sources.osm.travel_profiles import (
+    DEFAULT_TRAVEL_PROFILE,
+    read_travel_profile,
+)
+from scgraph.sources.osm.way_filter import (
+    build_class_table,
+    build_way_filter,
+    resolve_classes,
+)
+from scgraph.pipelines.steps import step1_osm_sources, step3_elevation
 
 PIPELINE_VERSION = 3
 
@@ -81,14 +93,6 @@ OPTIONS = (
     "load_shapes",
     "elevation",
 )
-# The defaults of the options of `GeoGraph.load_from_osm`, so that the options of the
-# pipeline keep the defaults of the method
-_DEFAULTS_OF_LOAD_FROM_OSM = {
-    name: parameter.default
-    for name, parameter in inspect.signature(
-        GeoGraph.load_from_osm
-    ).parameters.items()
-}
 
 _EXTRACT_SUFFIXES = (".osm.pbf", ".osm", ".osm.bz2")
 
@@ -128,9 +132,7 @@ def resolve_options(options: dict) -> dict:
             f"elevation is true or false: got {options['elevation']!r}"
         )
     read_travel_profile(
-        options.get(
-            "travel_profile", _DEFAULTS_OF_LOAD_FROM_OSM["travel_profile"]
-        ),
+        options.get("travel_profile", DEFAULT_TRAVEL_PROFILE),
         options.get("travel_profile_rules"),
     )
     if options.get("classes") is None:
@@ -142,43 +144,69 @@ def resolve_options(options: dict) -> dict:
 def build(
     files: dict[str, str],
     *,
-    travel_profile: str = _DEFAULTS_OF_LOAD_FROM_OSM["travel_profile"],
-    travel_profile_rules: dict | None = _DEFAULTS_OF_LOAD_FROM_OSM[
-        "travel_profile_rules"
-    ],
-    classes: list[str] | None = _DEFAULTS_OF_LOAD_FROM_OSM["classes"],
-    max_km_between_nodes: float = _DEFAULTS_OF_LOAD_FROM_OSM[
-        "max_km_between_nodes"
-    ],
-    min_node_count_of_component: int | None = _DEFAULTS_OF_LOAD_FROM_OSM[
-        "min_node_count_of_component"
-    ],
-    load_shapes: bool = _DEFAULTS_OF_LOAD_FROM_OSM["load_shapes"],
+    travel_profile: str = DEFAULT_TRAVEL_PROFILE,
+    travel_profile_rules: dict | None = None,
+    classes: list[str] | None = None,
+    max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
+    min_node_count_of_component: int | None = None,
+    load_shapes: bool = True,
     elevation: bool = False,
     cache_dir: str | None = None,
-) -> GeoGraph:
-    """Load the ways of the extract, as `GeoGraph.load_from_osm` does.
+) -> tuple[dict, list[dict], list[dict]]:
+    """Read the ways of the extract, as `GeoGraph.load_from_osm` reads them.
 
     Args:
         files: The path of the downloaded extract, under the name `extract`.
         travel_profile, travel_profile_rules, classes, max_km_between_nodes,
             min_node_count_of_component, load_shapes: The arguments of
-            `GeoGraph.load_from_osm`. `resolve_options` sorts the classes.
+            `GeoGraph.load_from_osm`, with its defaults. `resolve_options` sorts the
+            classes.
         elevation: Whether the file keeps the elevation gain and loss of each edge.
         cache_dir: The cache directory, which keeps the elevation tiles.
 
     Returns:
-        The geograph of these ways.
+        `(arrays, node_mode_table, class_table)`: the arrays of the network file,
+        its node modes and its classes.
     """
-    geograph = GeoGraph.load_from_osm(
+    profile = read_travel_profile(travel_profile, travel_profile_rules)
+    class_names, _ = resolve_classes(classes)
+    select, select_ferries, tag_keys = build_way_filter(class_names, profile)
+    # The steps of `GeoGraph.load_from_osm`: the ways are cut, their shapes are
+    # kept whole, and no chain is contracted
+    pieces = build_way_pieces(
         files["extract"],
-        travel_profile=travel_profile,
-        travel_profile_rules=travel_profile_rules,
-        classes=classes,
-        max_km_between_nodes=max_km_between_nodes,
-        min_node_count_of_component=min_node_count_of_component,
-        load_shapes=load_shapes,
+        {"ways": select},
+        tag_keys,
+        max_km_between_nodes,
+        shape_tolerance_meters=None,
+        ferry_selects={"ways": select_ferries} if select_ferries else None,
+        class_ids={name: class_id for class_id, name in enumerate(class_names)},
+    )["ways"]
+    graph = assembly.build_graph_from_pieces(pieces)
+    forbidden_turns = list_forbidden_turns(
+        graph, read_turn_restrictions(files["extract"], profile)
     )
+    graph = assembly.forbid_turns(graph, forbidden_turns)
+    graph = assembly.keep_components(graph, min_node_count_of_component)
+    arrays = assembly.order_nodes(graph)
+    edge_is_bridge_or_tunnel = arrays.pop("edge_is_bridge_or_tunnel", None)
+    # A junction has several nodes only when the read added nodes for a forbidden
+    # turn
+    node_mode_table = (
+        [{"name": None, "has_turn_restrictions": True}]
+        if forbidden_turns
+        else get_default_node_mode_table()
+    )
+    class_table = build_class_table(class_names)
+    if not load_shapes:
+        del arrays["edge_first_shape_point_ids"], arrays["shape_points"]
     if elevation:
-        geograph.create_elevation_metrics(cache_dir=cache_dir)
-    return geograph
+        step3_elevation.add_elevations(
+            arrays,
+            edge_is_bridge_or_tunnel,
+            node_mode_table,
+            class_table,
+            cache_dir,
+            keep_tiles=True,
+        )
+    return arrays, node_mode_table, class_table

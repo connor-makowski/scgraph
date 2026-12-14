@@ -23,6 +23,7 @@ gives `is_reduced`, and `ReducedNodeChainIds` gives `reduced_node_chain_ids`.
 
 from array import array
 from collections.abc import Iterable, MutableSequence, Sequence
+from math import isfinite
 from operator import eq, index
 from types import MappingProxyType
 
@@ -68,6 +69,48 @@ def get_coordinate_path(
     return result
 
 
+def build_shape_arrays(
+    intermediate_nodes: "Sequence[dict] | EdgeShapes",
+    node_first_edge_ids: array | memoryview,
+    edge_destination_node_ids: array | memoryview,
+) -> dict[str, array]:
+    """Return the shapes of the edges of a graph as the shape arrays of a network file.
+
+    Args:
+        intermediate_nodes: The shapes of a geograph: for each origin id, a mapping
+            {destination id: shape}. A node added after the load has no shape.
+        node_first_edge_ids, edge_destination_node_ids: The edges of the graph.
+
+    Returns:
+        `edge_first_shape_point_ids`, and `shape_points` in float64 degrees. Each edge
+        holds its own shape, in the order of the edges.
+
+    Raises:
+        ValueError: A point of a shape is not a finite number.
+    """
+    starts, points = array("i", [0]), array("d")
+    for origin_id in range(len(node_first_edge_ids) - 1):
+        shapes_of_origin = (
+            intermediate_nodes[origin_id]
+            if origin_id < len(intermediate_nodes)
+            else {}
+        )
+        for edge_id in range(
+            node_first_edge_ids[origin_id], node_first_edge_ids[origin_id + 1]
+        ):
+            destination_id = edge_destination_node_ids[edge_id]
+            for latitude, longitude in shapes_of_origin.get(destination_id, ()):
+                if not (isfinite(latitude) and isfinite(longitude)):
+                    raise ValueError(
+                        f"The shape of edge {origin_id} -> {destination_id} has "
+                        "a point that is not a finite number"
+                    )
+                points.append(latitude)
+                points.append(longitude)
+            starts.append(len(points) // 2)
+    return {"edge_first_shape_point_ids": starts, "shape_points": points}
+
+
 class _ListView:
     """The comparison and the text that the views of this module share with the list that
     each one replaces: equal to a list or a view with the same items."""
@@ -104,6 +147,27 @@ class EdgeShapes(_ListView, Sequence):
             "edge_has_reversed_shape"
         ) or bytes(len(self._edge_destination_node_ids))
         self._scale = get_units_per_degree(self._points)
+        # The shape arrays as the caller gave them, for `get_shape_arrays`
+        self._shape_arrays = {
+            name: arrays[name]
+            for name in (
+                "edge_first_shape_point_ids",
+                "edge_has_reversed_shape",
+                "shape_points",
+            )
+            if name in arrays
+        }
+
+    def get_shape_arrays(
+        self, node_first_edge_ids: array | memoryview
+    ) -> dict[str, array | memoryview] | None:
+        """Return the shape arrays that the shapes read, as a network file holds them,
+        without a copy. Return None when `node_first_edge_ids` is not the array of the
+        edges that the shapes describe: the edges of the geograph changed since.
+        """
+        if node_first_edge_ids is not self._node_first_edge_ids:
+            return None
+        return self._shape_arrays
 
     def __len__(self):
         return len(self._node_first_edge_ids) - 1
@@ -269,14 +333,24 @@ class ExternalNodeIds(_ListView, Sequence):
             return array("q", node_ids)
         return array("q", (ids[i] for i in node_ids))
 
-    def array(self, order: Iterable[int] | None = None) -> array | None:
+    def array(
+        self, order: Iterable[int] | None = None
+    ) -> array | memoryview | None:
         """The ids (in `order`, `order[new] = old`, if given) as an int64 array, int32
-        if every id fits, or None if every node's id is its position."""
+        if every id fits, or None if every node's id is its position. Without `order`,
+        when no node was added or removed since the ids were given, the result is
+        the array of these ids itself: a view of a mapped file is not copied."""
         ids, count = self._ids, len(self)
         if order is not None:
             result = self.take(order)
         elif count <= self._id_count and ids == range(len(ids)):
             return None
+        elif (
+            count == self._id_count == len(ids)
+            and isinstance(ids, (array, memoryview))
+            and memoryview(ids).format in ("i", "q")
+        ):
+            return ids
         else:
             result = array("q", ids[: min(count, self._id_count)])
             result.extend(self[i] for i in range(len(result), count))

@@ -8,15 +8,17 @@ OpenStreetMap planet. It calls the `build` of this module.
 THE OPTIONS
 
 - `travel_profile` and `travel_profile_rules`: the travel profile of the roads, as
-  the arguments of `GeoGraph.load_from_osm`. `car` by default. The profile chooses
+  the arguments of `GeoGraph.load_from_osm`, with the same default. The profile chooses
   the open roads and ferries, their directions and the forbidden turns. It has no
   effect on the railways.
 - `classes`: the classes of the roads and of the ferries, as the argument of
   `GeoGraph.load_from_osm`. `MAIN_ROADS_AND_FERRIES` by default: the roads between
-  large towns are the scale of the released networks. Each name is a class of
-  `scgraph.pipelines.CLASS_TABLE`.
+  large towns are the scale of the released networks. A name is a class of roads or
+  of ferries. The class table of the network holds the rows of
+  `scgraph.pipelines.CLASS_TABLE`, then a row for each name that is not there.
 - `max_km_between_nodes`: the length in km at which a way is cut, and at which a
-  chain is cut. 2 by default (`scgraph.sources.osm.reader.MAX_KM_BETWEEN_NODES`).
+  chain is cut. 2 by default
+  (`scgraph.network_assembly.polylines.MAX_KM_BETWEEN_NODES`).
 - `min_node_count_of_component`: the smallest number of nodes of a kept strongly
   connected component. None by default: the network keeps its largest component.
 - `elevation`: whether the network file keeps the elevation gain and loss of each
@@ -144,15 +146,20 @@ from scgraph.network_model.node_modes import (
     ROAD_NODE_MODE,
     list_node_mode_names,
 )
-from scgraph.network_model.edge_classes import CLASS_IDS
+from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
+from scgraph.network_model.edge_classes import CLASS_IDS, CLASS_TABLE
 from scgraph.sources.osm.classes import FERRIES, MAIN_ROADS
 from scgraph.sources.osm.reader import (
     build_way_pieces,
     list_forbidden_turns,
     read_turn_restrictions,
 )
-from scgraph.sources.osm.travel_profiles import read_travel_profile
+from scgraph.sources.osm.travel_profiles import (
+    DEFAULT_TRAVEL_PROFILE,
+    read_travel_profile,
+)
 from scgraph.sources.osm.way_filter import (
+    build_class_table,
     build_way_filter,
     resolve_classes,
     select_rail_with_class,
@@ -192,30 +199,23 @@ def resolve_options(options: dict) -> dict:
         TypeError: `classes` is a string, or a rule of the travel profile has the
             wrong type.
         ValueError: `elevation` is not true or false. The travel profile or a rule
-            is unknown. A class is not a class of roads or of ferries of
-            `scgraph.pipelines.CLASS_TABLE`.
+            is unknown. A class is not a class of roads or of ferries.
     """
     if not isinstance(options.get("elevation", False), bool):
         raise ValueError(
             f"elevation is true or false: got {options['elevation']!r}"
         )
     read_travel_profile(
-        options.get("travel_profile", "car"),
+        options.get("travel_profile", DEFAULT_TRAVEL_PROFILE),
         options.get("travel_profile_rules"),
     )
     if options.get("classes") is None:
         return options
     class_names, edge_mode = resolve_classes(options["classes"])
-    # The edges of the network take their class ids from `CLASS_TABLE`
-    names_outside_class_table = [
-        name for name in class_names if name not in CLASS_IDS
-    ]
-    if edge_mode != "road" or names_outside_class_table:
+    if edge_mode != "road":
         raise ValueError(
-            f"The classes {class_names} are not all classes of roads or of "
-            "ferries of scgraph.pipelines.CLASS_TABLE: the railways of the "
-            "network are always read, and the class table of the network is "
-            "CLASS_TABLE"
+            f"The classes {class_names} are not classes of roads or of ferries: "
+            "the railways of the network are always read"
         )
     return {**options, "classes": class_names}
 
@@ -265,16 +265,16 @@ download = (
 def build(
     files: dict[str, str],
     *,
-    travel_profile: str = "car",
+    travel_profile: str = DEFAULT_TRAVEL_PROFILE,
     travel_profile_rules: dict | None = None,
     classes: list[str] = MAIN_ROADS_AND_FERRIES,
-    max_km_between_nodes: float = step1_osm_sources.MAX_KM_BETWEEN_NODES,
+    max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
     min_node_count_of_component: int | None = None,
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
     elevation: bool = False,
     keep_tiles: bool = True,
-) -> tuple[dict, list[dict]]:
+) -> tuple[dict, list[dict], list[dict]]:
     """Build the multimodal network of a region. `osm_world_multimodal` calls this
     function with other values of the keywords.
 
@@ -297,7 +297,9 @@ def build(
             its read.
 
     Returns:
-        `(arrays, node_modes)`: the arrays of the network file and the node modes table.
+        `(arrays, node_mode_table, class_table)`: the arrays of the network file, its
+        node modes and its classes. The class table holds the rows of `CLASS_TABLE`,
+        then a row for each name of `classes` that is not there.
     """
 
     def folder(step):
@@ -310,6 +312,10 @@ def build(
     select_roads, select_ferries, road_tag_keys = build_way_filter(
         classes, profile
     )
+    class_table = [
+        *CLASS_TABLE,
+        *build_class_table(name for name in classes if name not in CLASS_IDS),
+    ]
     pieces = build_way_pieces(
         step1_osm_sources.get_source(files["osm"]),
         {"rail": select_rail_with_class, "road": select_roads},
@@ -318,6 +324,7 @@ def build(
         folder("ways"),
         optional_modes=("rail",),
         ferry_selects={"road": select_ferries} if select_ferries else None,
+        class_ids={row["name"]: i for i, row in enumerate(class_table)},
     )
     roads = assembly.build_graph_from_pieces(pieces["road"])
     layers = {"road": roads}
@@ -384,7 +391,12 @@ def build(
     if elevation:
         with log_step(logger, "add the elevations", {}) as counts:
             step3_elevation.add_elevations(
-                graph, flags, NODE_MODE_TABLE, cache_dir, keep_tiles
+                graph,
+                flags,
+                NODE_MODE_TABLE,
+                class_table,
+                cache_dir,
+                keep_tiles,
             )
             counts["edges"] = len(graph["edge_destination_node_ids"])
     # 9. Keep the connected network, contract its chains, number its nodes
@@ -393,7 +405,7 @@ def build(
         max_km_between_nodes=max_km_between_nodes,
         min_component_nodes=min_node_count_of_component,
     )
-    return arrays, NODE_MODE_TABLE
+    return arrays, NODE_MODE_TABLE, class_table
 
 
 VALIDATION = {

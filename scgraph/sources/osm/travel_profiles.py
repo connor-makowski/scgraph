@@ -223,6 +223,9 @@ TRAVEL_PROFILE_TABLE = [
         "vehicle": {},
     },
 ]
+# The travel profile of a read that names none: `load_from_osm` and the pipelines of
+# OpenStreetMap read the roads for a car by default
+DEFAULT_TRAVEL_PROFILE = "car"
 
 _ONE_WAY = {"yes": 1, "true": 1, "1": 1, "-1": -1, "reverse": -1}
 _NUMBER_AND_UNIT = re.compile(r"(\d+(?:\.\d+)?) ?([a-z]*)")

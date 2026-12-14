@@ -296,6 +296,22 @@ def test_a_way_filter_fn_that_gives_no_class_gives_a_network_without_classes(
     assert network.classes == []
 
 
+# `way_filter_fn` serves the ways that the classes of scgraph cannot name, so
+# it may give a class of its own. A class that is not a `highway` value, a
+# ferry or a railway line has no edge mode.
+def test_a_way_filter_fn_may_give_a_class_that_scgraph_does_not_know(
+    osm_file,
+):
+    def select_primary_roads_as_canals(tags):
+        return (0, "canal") if tags.get("highway") == "primary" else None
+
+    network = GeoGraph.load_from_osm(
+        osm_file, way_filter_fn=select_primary_roads_as_canals
+    )
+
+    assert network.class_table == [{"name": "canal", "edge_mode": None}]
+
+
 def test_a_way_filter_fn_that_gives_a_class_to_some_ways_only_is_refused(
     osm_file,
 ):
@@ -922,6 +938,20 @@ def test_a_select_that_returns_an_unknown_class_name_is_refused(osm_file):
 
     with pytest.raises(ValueError, match="canal"):
         osm.locate_ways(osm_file, selects, ("highway",))
+
+
+# The data of OpenStreetMap is under the ODbL 1.0, which asks a user of the data
+# to give its credit. A file of a network of OpenStreetMap gives it.
+def test_the_file_of_a_network_of_load_from_osm_gives_the_credit_of_openstreetmap(
+    whole_network, tmp_path
+):
+    path = str(tmp_path / "small.scgraph")
+
+    whole_network.save_as_scgraph(path)
+
+    assert GeoGraph.get_scgraph_info(path)["attribution"] == (
+        "© OpenStreetMap contributors (ODbL-1.0)"
+    )
 
 
 def test_load_from_osm_keeps_the_largest_strongly_connected_part(osm_file):

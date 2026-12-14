@@ -27,6 +27,7 @@ import os
 from scgraph.pipelines import osm_region_multimodal as regional
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.search.graph_backend import has_cpp
+from scgraph.sources.osm.travel_profiles import DEFAULT_TRAVEL_PROFILE
 
 PIPELINE_VERSION = 3
 
@@ -53,14 +54,14 @@ resolve_options = regional.resolve_options
 def build(
     files: dict[str, str],
     *,
-    travel_profile: str = "car",
+    travel_profile: str = DEFAULT_TRAVEL_PROFILE,
     travel_profile_rules: dict | None = None,
     classes: list[str] = regional.MAIN_ROADS_AND_FERRIES,
     max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
     min_node_count_of_component: int | None = MIN_NODE_COUNT_OF_COMPONENT,
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
-) -> tuple[dict, list[dict]]:
+) -> tuple[dict, list[dict], list[dict]]:
     """Build the multimodal network of the world: `osm_region_multimodal.build`, with
     the defaults of this module, and the option `elevation`: the released networks
     keep the elevation gain and loss of each edge. The disk holds one elevation tile

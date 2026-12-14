@@ -188,9 +188,13 @@ from scgraph.infrastructure.step_logs import log_step
 logger = logging.getLogger("scgraph.pipelines")
 
 
-# The length in km at which a way is cut, at the next point. With nodes this close,
-# the origin and the destination of a route join the network near where they are.
-MAX_KM_BETWEEN_NODES = 2
+# The credit of the data of OpenStreetMap, with its license. The record of each source
+# of OpenStreetMap in the header of a network file holds these three fields.
+OPENSTREETMAP_CREDIT = {
+    "credit": "© OpenStreetMap contributors",
+    "license": "ODbL-1.0",
+    "license_url": "https://www.openstreetmap.org/copyright",
+}
 # The farthest that an end of a ferry may be from the road node that it joins, in km
 FERRY_END_KM = 2
 
@@ -253,7 +257,7 @@ def _select_ways(osmium, source, selects, tag_keys, *filters, class_names=()):
                     ):
                         raise ValueError(
                             f"select returned {selected!r}: 1, -1, 0, a pair "
-                            "(direction, name of scgraph.pipelines.CLASS_TABLE) or None"
+                            "(direction, name of a class of the read) or None"
                         )
                     yield mode, kind, direction, class_name, way
                     break

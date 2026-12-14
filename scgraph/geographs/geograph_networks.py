@@ -81,7 +81,6 @@ def _load_network(
     """Load the network of `GeoGraph.load_geograph` now. The arguments are those of
     that method."""
     from scgraph.geographs.geograph import GeoGraph
-    from scgraph.geographs.geograph_io import renumber_in_hilbert_order
 
     if local_files_only is None:
         local_files_only = is_offline()
@@ -178,7 +177,9 @@ def _load_network(
     except OSError:
         # A cache that can't be written: the .graphjson is read at every load, its
         # nodes ordered as the file would have them
-        geograph = renumber_in_hilbert_order(geograph)
+        geograph = GeoGraph._from_network_arrays(
+            *geograph._get_network_arrays()
+        )
         geograph.create_reduction(reduce_iterations, lazy=True)
         if len(geograph.nodes):  # as load_from_scgraph
             geograph.snap_index  # noqa: B018 (reading it builds the index)

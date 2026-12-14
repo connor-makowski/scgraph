@@ -20,7 +20,7 @@ from array import array
 
 from scgraph.network_assembly import assembly
 from scgraph.geometry.coordinates import encode_coordinate
-from scgraph.network_model.edge_classes import CLASS_IDS
+from scgraph.network_model.edge_classes import CLASS_IDS, CLASS_TABLE
 from scgraph.sources.geojson import format_coord_list
 from scgraph.network_model.node_modes import get_default_node_mode_table
 from scgraph.geometry.coordinates import hard_round
@@ -116,7 +116,9 @@ def _read_lane_graph(files):
     return points, weights, class_ids
 
 
-def build(files: dict[str, str]) -> tuple[dict[str, array], list[dict]]:
+def build(
+    files: dict[str, str],
+) -> tuple[dict[str, array], list[dict], list[dict]]:
     """Build the sea lanes, with the class of each edge.
 
     A lane gives one node for each of its points, and one edge each way between two
@@ -129,10 +131,15 @@ def build(files: dict[str, str]) -> tuple[dict[str, array], list[dict]]:
         files: The path of the downloaded file of the source `sea_lanes`.
 
     Returns:
-        `(arrays, node_mode_table)`: the arrays that `build_sea_lane_arrays` gives, and the
-        table of one node mode without a name.
+        `(arrays, node_mode_table, class_table)`: the arrays that
+        `build_sea_lane_arrays` gives, the table of one node mode without a name, and
+        `CLASS_TABLE`, which holds the class of each lane.
     """
-    return build_sea_lane_arrays(files), get_default_node_mode_table()
+    return (
+        build_sea_lane_arrays(files),
+        get_default_node_mode_table(),
+        CLASS_TABLE,
+    )
 
 
 def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:

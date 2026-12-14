@@ -28,7 +28,6 @@ import requests
 from scgraph import pipelines
 from scgraph.network_model import network_file
 from scgraph.infrastructure.files import download_file, is_offline
-from scgraph.geographs.geograph import GeoGraph
 from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
     NETWORKS_FOLDER,
@@ -401,25 +400,21 @@ def _download_sources(
 
 
 def _write_network(
-    network: GeoGraph | tuple[dict, list[dict]],
+    network: tuple[dict, list[dict], list[dict] | None],
     filename: Path,
     metadata: dict,
-    pipeline: types.ModuleType,
 ) -> str:
-    """Write the network that the `build` of `pipeline` returned to `filename`, with
-    the metadata of the build in its header. Return the digest of the file."""
-    if isinstance(network, GeoGraph):
-        # The file has the nodes of each node mode in Hilbert order, so that nodes
-        # close on the globe get close ids
-        return network.save_as_scgraph(str(filename), metadata=metadata)
-    arrays, node_mode_table = (
-        network  # the arrays of the file, already in that order
-    )
-    class_table = None
-    if "edge_class_ids" in arrays:
-        # A value of `edge_class_ids` is the id of a class of the class table of the
-        # pipeline
-        class_table = getattr(pipeline, "CLASS_TABLE", pipelines.CLASS_TABLE)
+    """Write the network that a `build` returned to `filename`, with the metadata of
+    the build in its header. Return the digest of the file.
+
+    Args:
+        network: `(arrays, node_mode_table, class_table)`, as the docstring of
+            `scgraph.pipelines` gives them. The nodes of `arrays` are already in the
+            order of a network file.
+        filename: The path of the network file.
+        metadata: The metadata of the build (`pipelines.build_metadata`).
+    """
+    arrays, node_mode_table, class_table = network
     # A file gives the count of the nodes of each node mode, and not the node mode
     # id of each node
     return network_file.write(
@@ -431,7 +426,7 @@ def _write_network(
             node_mode_ids=arrays.get(
                 "node_mode_ids", bytes(len(arrays["node_first_edge_ids"]) - 1)
             ),
-            class_table=class_table,
+            class_table=class_table if "edge_class_ids" in arrays else None,
         ),
     )
 
@@ -609,7 +604,7 @@ def build_network_file(
             pipeline.__doc__,
             options,
         )
-        digest = _write_network(network, building, metadata, pipeline)
+        digest = _write_network(network, building, metadata)
         if run_validation_cases:
             _validate_pipeline(pipeline, name, region, building)
         built_file = _move_into_cache(

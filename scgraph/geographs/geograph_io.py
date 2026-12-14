@@ -15,18 +15,20 @@ from scgraph.search.graph_utils import (
 from scgraph.sources.geojson import parse_geojson, simplify_geojson
 from scgraph.network_assembly.polylines import build_graph_from_polylines
 from scgraph.geometry.hilbert import get_hilbert_order
-from scgraph.sources.osm.reader import MAX_KM_BETWEEN_NODES
-from scgraph.sources.osm.travel_profiles import read_travel_profile
+from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
+from scgraph.sources.osm.reader import OPENSTREETMAP_CREDIT
+from scgraph.sources.osm.travel_profiles import (
+    DEFAULT_TRAVEL_PROFILE,
+    read_travel_profile,
+)
 from scgraph.sources.osm.way_filter import (
+    build_class_table,
     build_way_filter,
     resolve_classes,
     warn_of_closed_classes,
 )
-from scgraph.network_model.edge_classes import CLASS_TABLE
-from scgraph.metrics.metric import Metric, check_weights
 from scgraph.geometry.coordinates import (
     check_query_point,
-    encode_coordinates,
     get_coordinate_dtype_for_precision,
 )
 from scgraph.network_distribution.cache_directory import check_save_path
@@ -40,8 +42,8 @@ import warnings
 from numbers import Real
 from array import array
 from collections import Counter
+from itertools import accumulate
 from math import isfinite
-from operator import eq
 from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Iterable
 from scgraph.search.graph_backend import Graph
@@ -297,6 +299,7 @@ class GeoGraphIO:
         - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics with their weights and the GeoGraph defaults are saved; `default_metric` is not saved
         - The two metrics of `create_elevation_metrics` are saved as the elevations of the edges and of the nodes, in decimetres and metres. After a load, `create_elevation_metrics()` makes the two metrics again from the file
         - The nodes are written node mode by node mode, in the order of `node_modes`, and in Hilbert order within each node mode (nodes close on the globe get close ids); the geograph itself is not renumbered, and each node keeps its id in `external_node_ids`
+        - A geograph loaded from a network file or from OpenStreetMap already has this order, until an edit adds a node. While its edges and its nodes are not edited, the save writes the arrays that it holds, without a copy
         - Coordinates that are not finite numbers raise a ValueError
 
         Required Arguments:
@@ -348,129 +351,13 @@ class GeoGraphIO:
                 "geograph.default_metric.",
                 stacklevel=2,
             )
-        # The class id and the weights of each edge, in arrays "by edge id": one
-        # value for each edge, at the id of the edge. A geograph without classes
-        # and without metrics does not read the arrays of its edges here.
-        class_table, edge_value_arrays = None, {}
-        # The two metrics of `create_elevation_metrics` are saved as the decimetres
-        # that they come from
-        saved_metrics = {
-            name: metric_record
-            for name, metric_record in self._read_metrics().items()
-            if not metric_record.is_read_from_decimetres
-        }
-        if self.class_table or saved_metrics or self._elevations:
-            geograph_node_first_edge_ids = self._read_edge_arrays(
-                check_edge_count=True
-            )[0]
-            edge_class_ids = self._read_edge_class_ids()
-            if edge_class_ids is not None:
-                class_table = self.class_table
-                edge_value_arrays["edge_class_ids"] = edge_class_ids
-            for name, metric_record in saved_metrics.items():
-                edge_value_arrays[f"metric_{name}"] = metric_record.weights
-            if self._elevations is not None:
-                edge_value_arrays.update(
-                    zip(network_file.EDGE_ELEVATION_ARRAYS, self._elevations)
-                )
         check_save_path(filename)
-        # Written in Hilbert order within each node mode (nodes close on the globe get
-        # close ids, and the nodes of a node mode stay together); the geograph is not
-        # renumbered
-        nodes, node_mode_ids = self.nodes, self._read_node_mode_ids()
-        try:
-            order = get_hilbert_order(nodes, node_mode_ids)
-        except (OverflowError, ValueError):
-            node = next(
-                (
-                    i
-                    for i, point in enumerate(nodes)
-                    if not all(map(isfinite, point))
-                ),
-                None,
-            )
-            if node is None:
-                raise
-            raise ValueError(
-                f"Node {node} has coordinates that are not finite numbers"
-            ) from None
-        if all(map(eq, order, range(len(order)))):
-            order = None  # already in that order: written as it is
-        old = range(len(nodes)) if order is None else order
-        # In the order searches visit the edges, so that the file gives the same paths
-        node_first_edge_ids, edge_destination_node_ids, weights = (
-            self.graph_object._get_edge_arrays(order)
+        arrays, header = self._get_network_arrays(
+            metadata,
+            save_shapes=save_intermediate_nodes,
+            coordinate_dtype=coordinate_dtype,
         )
-        if order is not None and edge_value_arrays:
-            edge_value_arrays = {
-                name: _reorder_edge_values(
-                    edge_values, geograph_node_first_edge_ids, order
-                )
-                for name, edge_values in edge_value_arrays.items()
-            }
-        arrays = {
-            "node_first_edge_ids": node_first_edge_ids,
-            "edge_destination_node_ids": edge_destination_node_ids,
-            "metric_length": weights,
-            **edge_value_arrays,
-        }
-        node_points = array("d", (value for i in old for value in nodes[i][:2]))
-        # None: each node's id is its position
-        external_node_ids = self.external_node_ids.array(order)
-        if external_node_ids is not None:
-            arrays["external_node_ids"] = external_node_ids
-        if self._elevations is not None:
-            node_elevations = self._elevations[2]
-            arrays["node_elevations_m"] = array(
-                "h", (node_elevations[i] for i in old)
-            )
-        # With one node mode, every node keeps the node mode id 0
-        if len(self.node_mode_table) > 1:
-            node_mode_ids = array("B", (node_mode_ids[i] for i in old))
-        metadata = {
-            **network_file.build_header_metadata(
-                self.metadata if metadata is None else metadata,
-                node_mode_table=self.node_mode_table,
-                node_mode_ids=node_mode_ids,
-                metric_table=self.metric_table[:1]
-                + [record.get_info() for record in saved_metrics.values()],
-                class_table=class_table,
-            ),
-            **{
-                key: getattr(self, key)
-                for key in network_file.GEOGRAPH_DEFAULT_KEYS
-            },
-        }
-        shapes = self.intermediate_nodes if save_intermediate_nodes else None
-        if shapes is not None:
-            starts, points = array("i", [0]), array("d")
-            for new, origin in enumerate(old):
-                # Nodes added after loading (add_coord_node, merges) have no shapes
-                row = shapes[origin] if origin < len(shapes) else {}
-                for edge in range(
-                    node_first_edge_ids[new], node_first_edge_ids[new + 1]
-                ):
-                    destination_id = old[edge_destination_node_ids[edge]]
-                    for latitude, longitude in row.get(destination_id, ()):
-                        if not (isfinite(latitude) and isfinite(longitude)):
-                            raise ValueError(
-                                f"The shape of edge {origin} -> {destination_id} has a point "
-                                "that is not a finite number"
-                            )
-                        points.append(latitude)
-                        points.append(longitude)
-                    starts.append(len(points) // 2)
-            arrays["edge_first_shape_point_ids"] = starts
-        point_arrays = [node_points] + ([points] if shapes is not None else [])
-        if coordinate_dtype == "auto":
-            coordinate_dtype = self.coordinate_dtype
-        arrays.update(
-            zip(
-                network_file.POINT_ARRAYS,
-                encode_coordinates(point_arrays, coordinate_dtype),
-            )
-        )
-        return network_file.write(filename, arrays, metadata=metadata)
+        return network_file.write(filename, arrays, header)
 
     # Load Methods
     @staticmethod
@@ -598,14 +485,14 @@ class GeoGraphIO:
             min_points=min_points,
             # load_intermediate_nodes=load_intermediate_nodes,
         )
-        # In Hilbert order: nodes close on the globe get close ids
-        geograph = renumber_in_hilbert_order(
-            GeoGraph(
-                graph=data["graph"],
-                nodes=data["nodes"],
-                coordinate_dtype=get_coordinate_dtype_for_precision(precision),
+        # In Hilbert order: nodes close on the globe get close ids. The points stay
+        # float64, so that each node keeps its rounded coordinates.
+        geograph = GeoGraph._from_network_arrays(
+            *GeoGraph(graph=data["graph"], nodes=data["nodes"])._get_network_arrays(
+                coordinate_dtype="float64"
             )
         )
+        geograph.coordinate_dtype = get_coordinate_dtype_for_precision(precision)
         geograph.create_reduction(reduce_iterations, lazy=True)
         return geograph
 
@@ -613,7 +500,9 @@ class GeoGraphIO:
     def load_from_osm(
         filename: str | os.PathLike,
         *,
-        travel_profile: Literal["car", "truck", "bike", "foot"] = "car",
+        travel_profile: Literal[
+            "car", "truck", "bike", "foot"
+        ] = DEFAULT_TRAVEL_PROFILE,
         travel_profile_rules: dict | None = None,
         classes: Iterable[str] | None = None,
         way_filter_fn: Callable | None = None,
@@ -630,7 +519,7 @@ class GeoGraphIO:
         - Needs the optional dependency `osmium`: `pip install scgraph[osm]`
         - A **way** of OpenStreetMap is a line of a road, of a railway or of another feature. `classes` says which kinds of ways the network may hold. By default, the read keeps every road and path that the travel profile may take, and the ferries
         - The **travel profile** says which of these ways are open, in which directions, and which turns are forbidden (`travel_profile`). A way closed to the profile is left out. The routes of the network are the routes of the profile
-        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name of `classes`, in alphabetical order (its attribute `classes` gives the names). With a `way_filter_fn` that gives classes, it has the rows of `scgraph.pipelines.CLASS_TABLE`
+        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name of `classes`, in alphabetical order (its attribute `classes` gives the names). With a `way_filter_fn` that gives classes, it has one row for each class that `way_filter_fn` gives, in the order of the first way of each class in the file. `scgraph.sources.osm.way_filter.build_class_table` gives the edge mode of each class
         - A railway line and a ferry go both ways
         - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A ferry is the exception: it joins the road nodes closest to its two ends, when both are within 2 km (`scgraph.sources.osm.reader.FERRY_END_KM`)
         - Each edge has the length of its drawing, in kilometers, so it is never shorter than the straight line between its ends. The edge of a ferry goes from one road node to the other: its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
@@ -642,6 +531,7 @@ class GeoGraphIO:
         - Conditional turn restrictions and a turn restriction on a ferry are not read
         - The read builds its graph with `scgraph.sources.osm.reader` and `scgraph.network_assembly.assembly`, as the OpenStreetMap pipelines do, on one node mode: it reads and cuts the ways, builds the graph, keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes. It neither contracts chains nor simplifies shapes
         - The geograph records the default reduction of `create_reduction`, which the first query builds
+        - The `metadata` of the geograph records the file as its source, with the credit of OpenStreetMap: "© OpenStreetMap contributors", under the ODbL 1.0. A save writes it, and `get_scgraph_info` gives it as the `attribution` of the file
         - Memory: about 24 bytes for each node of the kept ways, and at most 64 MiB to read the file, whatever its size (`scgraph.sources.osm.id_filter`)
 
         Required Arguments:
@@ -659,7 +549,7 @@ class GeoGraphIO:
                 - Classes: a car and a truck take no cycleway, footway or path. A bike and a person on foot take no motorway and no trunk road, and a bike takes no footway. A tag such as `bicycle=yes` opens such a way
                 - Directions: a car, a truck and a bike follow the one-way streets. A tag such as `oneway:bicycle=no` or `oneway:foot=yes` holds for the profile of its key
                 - Turn restrictions: a car, a truck and a bike follow them. A person on foot follows only a tag such as `restriction:foot`
-            - Default: `"car"`
+            - Default: `"car"` (`scgraph.sources.osm.travel_profiles.DEFAULT_TRAVEL_PROFILE`)
             - Note: The travel profile has no effect on railway lines
             - Note: With `way_filter_fn`, the caller decides the open ways and their directions, and the travel profile chooses the turn restrictions only
         - `travel_profile_rules`
@@ -686,7 +576,7 @@ class GeoGraphIO:
             - Note: A name may have no edge in the geograph: no way of the file has this class, or its ways are in a dropped component (`min_node_count_of_component`). The read logs these names at INFO
         - `way_filter_fn`
             - Type: Callable (tags -> int | tuple[int, str] | None), the tags of a way read as `tags.get(key)` or `key in tags`
-            - What: A way filter of the caller, in place of `classes` and of the access rules of the travel profile. It gives, from the tags of a way, its direction: 1 (one way, along its drawing), -1 (one way, against it), 0 (both ways), or None to leave the way out. In place of the direction, it may give a pair: the direction and the class of the way, a name of `scgraph.pipelines.CLASS_TABLE`
+            - What: A way filter of the caller, in place of `classes` and of the access rules of the travel profile. It gives, from the tags of a way, its direction: 1 (one way, along its drawing), -1 (one way, against it), 0 (both ways), or None to leave the way out. In place of the direction, it may give a pair: the direction and the name of the class of the way. Any name is a class, such as `"river"`: a name that is not a `highway` value, a ferry or a railway class has the edge mode None
             - Default: None: the ways of `classes`
             - Note: `way_filter_fn` is for the ways that `classes` cannot name, such as a river. A call gives `classes` or `way_filter_fn`, not both
             - Note: When `way_filter_fn` gives a direction alone for every way, the geograph has no classes. `way_filter_fn` gives a class to every way that it keeps, or to none
@@ -703,7 +593,7 @@ class GeoGraphIO:
         - `max_km_between_nodes`
             - Type: float
             - What: Length in kilometers at which a way is cut into a new edge (at the next point of the way), so that origins and destinations can attach close to where they are. Pass `math.inf` to cut a way only where it meets another kept way or ends. None is refused with a TypeError
-            - Default: 2 (`scgraph.sources.osm.reader.MAX_KM_BETWEEN_NODES`)
+            - Default: 2 (`scgraph.network_assembly.polylines.MAX_KM_BETWEEN_NODES`)
             - Note: This differs from `load_from_geojson`, where None makes every point a node
         - `min_node_count_of_component`
             - Type: int | None
@@ -732,7 +622,8 @@ class GeoGraphIO:
         - `ValueError` if `classes` comes with `way_filter_fn`, or `way_filter_tag_keys` without `way_filter_fn`, or the field `vehicle` is not empty with `way_filter_fn`
         - `ValueError` if `classes` is empty, holds a name that is not a class, names roads and railway lines together, names ferries alone, or names a class of a sea lane or of a flight
         - `ValueError` if no way of the file is kept
-        - `ValueError` if `way_filter_fn` returns a value that is not 1, -1, 0, None, or a pair of a direction and a name of `scgraph.pipelines.CLASS_TABLE`. `True` and `False` are refused too
+        - `ValueError` if `way_filter_fn` returns a value that is not 1, -1, 0, None, or a pair of a direction and the name of a class. `True` and `False` are refused too
+        - `ValueError` if `way_filter_fn` gives more than 255 classes
         - `ValueError` if `way_filter_fn` gives a class to some of the kept ways only
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
@@ -791,9 +682,6 @@ class GeoGraphIO:
         )
 
         if way_filter_fn is None:
-            geograph_classes = [
-                {"name": name, "edge_mode": edge_mode} for name in class_names
-            ]
             select, select_ferries, tag_keys = build_way_filter(
                 class_names, profile
             )
@@ -803,17 +691,15 @@ class GeoGraphIO:
             # The names that the caller gave: the read reports those without an edge
             given_class_ids = class_ids if classes is not None else {}
         else:
-            # A way filter of the caller gives names of `CLASS_TABLE`, as a
-            # pipeline does
-            select = way_filter_fn
-            class_names = select_ferries = class_ids = None
+            class_ids = {}
+            select = _give_ids_to_classes(way_filter_fn, class_ids)
+            class_names = select_ferries = None
             given_class_ids = {}
             tag_keys = (
                 ("highway",)
                 if way_filter_tag_keys is None
                 else way_filter_tag_keys
             )
-            geograph_classes = [dict(row) for row in CLASS_TABLE]
         # The functions that the OpenStreetMap pipelines build their graph with,
         # without the hubs and without the contraction of the chains. The shapes
         # are kept as they are.
@@ -856,33 +742,31 @@ class GeoGraphIO:
                     names_without_an_edge,
                 )
         arrays = assembly.order_nodes(arrays)
-        edge_arrays = (
-            arrays["node_first_edge_ids"],
-            arrays["edge_destination_node_ids"],
-            arrays["metric_length"],
-        )
-        # The arrays are the edges of the new graph, in the same order
-        geograph = GeoGraph._build_from_edge_arrays(
-            edge_arrays,
-            arrays.get("edge_class_ids"),
-            edge_is_bridge_or_tunnel=arrays.get("edge_is_bridge_or_tunnel"),
-            graph=Graph._from_edge_arrays(*edge_arrays),
-            nodes=array_views.NodePoints(arrays["node_points"]),
-            intermediate_nodes=(
-                array_views.EdgeShapes(arrays) if load_shapes else None
-            ),
-            external_node_ids=arrays["external_node_ids"],
-            coordinate_dtype="int32",  # OSM's own: 1e-7 degree
-            class_table=(
-                geograph_classes if "edge_class_ids" in arrays else None
-            ),
+        metadata = network_file.build_header_metadata(
+            {
+                "sources": [
+                    {
+                        "name": os.path.basename(os.fspath(filename)),
+                        **OPENSTREETMAP_CREDIT,
+                    }
+                ]
+            },
             # A junction has several nodes only when the read added nodes for a
             # forbidden turn
             node_mode_table=(
                 [{"name": None, "has_turn_restrictions": True}]
                 if forbidden_turns
+                else get_default_node_mode_table()
+            ),
+            node_mode_ids=bytes(len(arrays["node_first_edge_ids"]) - 1),
+            class_table=(
+                build_class_table(sorted(class_ids, key=class_ids.__getitem__))
+                if "edge_class_ids" in arrays
                 else None
             ),
+        )
+        geograph = GeoGraph._from_network_arrays(
+            arrays, metadata, load_shapes=load_shapes
         )
         geograph.create_reduction(lazy=True)
         return geograph
@@ -1064,83 +948,15 @@ class GeoGraphIO:
             arrays, metadata = network_file.read(filename, mapped, node_modes)
             values["nodes"] = len(arrays["node_points"]) // 2
             values["edges"] = len(arrays["edge_destination_node_ids"])
-        edge_arrays = (
-            arrays["node_first_edge_ids"],
-            arrays["edge_destination_node_ids"],
-            arrays["metric_length"],
-        )
-        try:
-            graph = Graph._from_edge_arrays(*edge_arrays)
-            for row in metadata["metrics"][1:]:
-                check_weights(
-                    row["name"],
-                    arrays[f"metric_{row['name']}"],
-                    *edge_arrays[:2],
-                )
-        except ValueError as error:
-            raise ValueError(f"{filename}: {error}") from error
-        # The arrays of the file are the edges of the new graph, in the same order
-        geograph = GeoGraph._build_from_edge_arrays(
-            edge_arrays,
-            arrays.get("edge_class_ids"),
-            {
-                row["name"]: Metric(
-                    row["name"],
-                    row.get("units"),
-                    row.get("description"),
-                    arrays[f"metric_{row['name']}"],
-                    row["off_graph_weight_per_km"],
-                )
-                for row in metadata["metrics"][1:]
-            },
-            elevations=(
-                tuple(arrays[name] for name in network_file.ELEVATION_ARRAYS)
-                if network_file.ELEVATION_ARRAYS[0] in arrays
-                else None
-            ),
-            graph=graph,
-            nodes=array_views.NodePoints(arrays["node_points"]),
-            intermediate_nodes=(
-                array_views.EdgeShapes(arrays)
-                if "edge_first_shape_point_ids" in arrays
-                else None
-            ),
-            geograph_units=metadata["metrics"][0]["units"],
-            **{
-                key: metadata[key]
-                for key in network_file.GEOGRAPH_DEFAULT_KEYS
-                if key in metadata
-            },
-            external_node_ids=arrays.get("external_node_ids"),
-            # A count of nodes would be wrong after an edit: the save counts them
-            node_mode_table=[
-                {
-                    key: value
-                    for key, value in row.items()
-                    if key != "node_count"
-                }
-                for row in metadata.get("node_modes")
-                or get_default_node_mode_table()
-            ],
-            coordinate_dtype=network_file.get_coordinate_dtype(arrays),
-            class_table=(
-                metadata["classes"] if "edge_class_ids" in arrays else None
-            ),
-        )
-        # The read checked that the node counts of the node modes add up to the
-        # nodes, so these ids are valid. The constructor would check each id again,
-        # in a Python loop over the nodes.
-        if "node_modes" in metadata:
-            geograph.node_mode_ids = build_node_mode_ids(
+        if node_modes is not None and "node_modes" in metadata:
+            arrays["node_mode_ids"] = build_node_mode_ids(
                 metadata["node_modes"], node_modes
             )
-        geograph.metadata = {
-            key: value
-            for key, value in metadata.items()
-            if key not in network_file.RESERVED_METADATA_KEYS
-        }
+        try:
+            geograph = GeoGraph._from_network_arrays(arrays, metadata)
+        except ValueError as error:
+            raise ValueError(f"{filename}: {error}") from error
         geograph.scgraph_file = filename
-        geograph._length_description = metadata["metrics"][0].get("description")
         if load_elevation_metrics:
             if geograph._elevations is None:
                 raise ValueError(
@@ -1309,82 +1125,93 @@ class GeoGraphIO:
                 intermediate_nodes[i].pop(j, None)
 
         nodes = [located[node] for node in node_list]
+        # The edges by origin, in the order of the keys of each row: the arrays
+        # of a network file
+        arrays = {
+            "node_first_edge_ids": array(
+                "i", accumulate(map(len, graph), initial=0)
+            ),
+            "edge_destination_node_ids": array(
+                "i", (destination_id for row in graph for destination_id in row)
+            ),
+            "metric_length": array(
+                "d", (length for row in graph for length in row.values())
+            ),
+            "node_points": array(
+                "d", (value for node in nodes for value in node)
+            ),
+        }
         # OSMnx identifies its nodes by their OSM ids (integers, numpy's included)
         try:
-            kwargs = {"external_node_ids": array("q", node_list)}
+            arrays["external_node_ids"] = array("q", node_list)
         except (TypeError, OverflowError):
-            kwargs = {}
+            pass
         if load_intermediate_nodes:
             # An edge's geometry should run from its first node to its second
             _keep_interior_points(intermediate_nodes, nodes)
-            kwargs["intermediate_nodes"] = intermediate_nodes
-        # The name of the class of each edge that has a `highway` value, by its
-        # two nodes. OSMnx gives a list to an edge that it made from ways of
-        # several values.
-        edge_class_names = [
-            {
-                destination_id: (
-                    highway[0] if isinstance(highway, list) else highway
+            arrays.update(
+                array_views.build_shape_arrays(
+                    intermediate_nodes,
+                    arrays["node_first_edge_ids"],
+                    arrays["edge_destination_node_ids"],
                 )
-                for destination_id, data in attributes_of_origin.items()
-                if (highway := data.get("highway")) is not None
-            }
-            for attributes_of_origin in kept_attributes
+            )
+        # The attributes of each edge, by edge id. A row of `kept_attributes` has
+        # the keys of the same row of `graph`, in the same order.
+        edge_attributes = [
+            data for row in kept_attributes for data in row.values()
         ]
-        class_names = sorted(
-            set().union(*(names.values() for names in edge_class_names))
-        )
+        # The class of an edge is its `highway` value. OSMnx gives a list to an
+        # edge that it made from ways of several values.
+        edge_class_names = [
+            highway[0] if isinstance(highway, list) else highway
+            for highway in (data.get("highway") for data in edge_attributes)
+        ]
+        class_names = sorted(set(edge_class_names) - {None})
+        class_table = None
         if class_names:
-            kwargs["class_table"] = [
+            class_table = [
                 {"name": name, "edge_mode": "road"} for name in class_names
             ]
-            kwargs["edge_classes"] = edge_class_names
-        # The graph is built first: the ids of its edges give the order of the
-        # weights of a metric. The attributes of each edge, by edge id:
-        graph_object = Graph(graph)
-        edge_arrays = graph_object._get_edge_arrays()
-        node_first_edge_ids, edge_destination_node_ids, _ = edge_arrays
-        edge_attributes = [
-            attributes_of_origin[edge_destination_node_ids[edge_id]]
-            for origin_id, attributes_of_origin in enumerate(kept_attributes)
-            for edge_id in range(
-                node_first_edge_ids[origin_id],
-                node_first_edge_ids[origin_id + 1],
-            )
-        ]
-        if all("travel_time" in data for data in edge_attributes):
-            travel_time = Metric(
-                "travel_time",
-                "s",
-                "Attribute travel_time of the OSMnx graph.",
-                array(
-                    "d",
-                    (
-                        round(float(data["travel_time"]), weight_precision)
-                        for data in edge_attributes
-                    ),
-                ),
+            class_ids = {name: i for i, name in enumerate(class_names)}
+            arrays["edge_class_ids"] = array(
+                "B",
                 (
-                    240.0
-                    if off_graph_travel_speed is None
-                    else 3600 / off_graph_travel_speed
+                    class_ids.get(name, network_file.NO_CLASS_ID)
+                    for name in edge_class_names
                 ),
             )
-            check_weights(
-                "travel_time",
-                travel_time.weights,
-                node_first_edge_ids,
-                edge_destination_node_ids,
+        metric_table = [{"name": "length", "units": "km"}]
+        if all("travel_time" in data for data in edge_attributes):
+            arrays["metric_travel_time"] = array(
+                "d",
+                (
+                    round(float(data["travel_time"]), weight_precision)
+                    for data in edge_attributes
+                ),
             )
-            kwargs["metrics"] = {"travel_time": travel_time}
-        geograph = GeoGraph._build_from_edge_arrays(
-            edge_arrays,
-            graph=graph_object,
-            nodes=nodes,
-            coordinate_dtype=get_coordinate_dtype_for_precision(
-                coord_precision
-            ),
-            **kwargs,
+            metric_table.append(
+                {
+                    "name": "travel_time",
+                    "units": "s",
+                    "description": "Attribute travel_time of the OSMnx graph.",
+                    "off_graph_weight_per_km": (
+                        240.0
+                        if off_graph_travel_speed is None
+                        else 3600 / off_graph_travel_speed
+                    ),
+                }
+            )
+        metadata = network_file.build_header_metadata(
+            {},
+            node_mode_table=get_default_node_mode_table(),
+            node_mode_ids=bytes(len(nodes)),
+            metric_table=metric_table,
+            class_table=class_table,
+        )
+        geograph = GeoGraph._from_network_arrays(arrays, metadata)
+        geograph.coordinate_dtype = get_coordinate_dtype_for_precision(
+            coord_precision
         )
         geograph.default_metric = weight_key
         geograph.create_reduction(reduce_iterations, lazy=True)
@@ -1478,28 +1305,35 @@ class GeoGraphIO:
         return output
 
 
-def _reorder_edge_values(
-    edge_values: array | memoryview,
-    node_first_edge_ids: array | memoryview,
-    order: list[int],
-) -> array:
-    """Return the values of the edges in the order of a graph with reordered nodes.
+def _give_ids_to_classes(way_filter_fn: Callable, class_ids: dict) -> Callable:
+    """Return a way filter that gives what `way_filter_fn` gives, and that adds each
+    class that `way_filter_fn` gives to `class_ids`, with the next id.
 
-    Args:
-        edge_values: An array by edge id: one value for each edge, at its id.
-        node_first_edge_ids: The id of the first edge of each node, before the new order.
-        order: The nodes in their new order: `order[new id] = id`. A node keeps the
-            order of its edges, as `Graph._get_edge_arrays(order)` does.
+    A read of `way_filter_fn` builds its class table from these ids, in the order of
+    the first way of each class in the file. Example: a filter that gives `"river"`,
+    then `"canal"`, gives `{"river": 0, "canal": 1}`.
+
+    Raises:
+        ValueError: `way_filter_fn` gives more classes than a network holds.
     """
-    edge_values = memoryview(edge_values)
-    reordered_edge_values = array(edge_values.format)
-    for origin_id in order:
-        first, last = (
-            node_first_edge_ids[origin_id],
-            node_first_edge_ids[origin_id + 1],
-        )
-        reordered_edge_values.frombytes(edge_values[first:last].cast("B"))
-    return reordered_edge_values
+
+    def select(tags):
+        selected = way_filter_fn(tags)
+        if (
+            isinstance(selected, tuple)
+            and len(selected) == 2
+            and isinstance(selected[1], str)
+            and selected[1] not in class_ids
+        ):
+            if len(class_ids) == network_file.NO_CLASS_ID:
+                raise ValueError(
+                    f"way_filter_fn gives more than {network_file.NO_CLASS_ID} "
+                    "classes: a network holds no more"
+                )
+            class_ids[selected[1]] = len(class_ids)
+        return selected
+
+    return select
 
 
 def _keep_interior_points(shapes, nodes):
@@ -1521,64 +1355,3 @@ def _keep_interior_points(shapes, nodes):
             del shape[:first]
             if not shape:
                 del row[destination]
-
-
-def renumber_in_hilbert_order(geograph):
-    """Copy a geograph with its nodes in Hilbert order within each node mode."""
-    # The ids change, the lengths do not (where two routes tie, another may be
-    # returned). Each caller orders a geograph that it just read from a list of
-    # edges, and drops it. So the copy takes no class and no metric, and it shares the `metadata` dict.
-    from scgraph.geographs.geograph import GeoGraph
-
-    if (
-        geograph.class_table
-        or geograph._metrics
-        or geograph.default_metric != "length"
-    ):
-        raise ValueError(
-            "The Hilbert order of the nodes drops the classes and the "
-            "metrics: it takes a geograph without them"
-        )
-    order = get_hilbert_order(geograph.nodes, geograph.node_mode_ids)
-    # Each node keeps its id (its position before ordering, if it had none)
-    external_node_ids = geograph.external_node_ids.take(order)
-    new_id = [0] * len(order)
-    for new, old in enumerate(order):
-        new_id[old] = new
-    # The new graph keeps the renumbered arrays instead of copying them again
-    graph = Graph._from_edge_arrays(
-        *geograph.graph_object._get_edge_arrays(order)
-    )
-    shapes = geograph.intermediate_nodes
-    renumbered = GeoGraph(
-        graph=graph,
-        nodes=[geograph.nodes[old] for old in order],
-        intermediate_nodes=(
-            None
-            if shapes is None
-            else [
-                (
-                    {
-                        new_id[destination_id]: shape
-                        for destination_id, shape in shapes[old].items()
-                    }
-                    if old < len(shapes)
-                    else {}
-                )
-                for old in order
-            ]
-        ),
-        default_off_graph_circuity=geograph.default_off_graph_circuity,
-        default_node_addition_circuity=geograph.default_node_addition_circuity,
-        geograph_units=geograph.geograph_units,
-        external_node_ids=(
-            None
-            if external_node_ids == array("q", range(len(order)))
-            else external_node_ids
-        ),
-        node_mode_ids=[geograph.node_mode_ids[old] for old in order],
-        node_mode_table=geograph.node_mode_table,
-        coordinate_dtype=geograph.coordinate_dtype,
-    )
-    renumbered.metadata = geograph.metadata
-    return renumbered

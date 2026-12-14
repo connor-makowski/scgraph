@@ -274,10 +274,9 @@ def test_load_geograph_reads_a_graphjson_with_an_added_node_when_the_cache_is_re
 
 
 # A read-only cache keeps no network file, so the load orders the nodes of the
-# .graphjson in memory. This order keeps no class: the load refuses a file
-# with classes, and does not drop them without a word.
+# .graphjson in memory. This order keeps the classes, as the network file would.
 @_needs_a_read_only_folder
-def test_load_geograph_refuses_a_graphjson_with_classes_when_the_cache_is_read_only(
+def test_load_geograph_keeps_the_classes_of_a_graphjson_when_the_cache_is_read_only(
     tmp_path,
 ):
     (tmp_path / "marnet.graphjson").write_text(
@@ -292,10 +291,10 @@ def test_load_geograph_refuses_a_graphjson_with_classes_when_the_cache_is_read_o
     )
     tmp_path.chmod(0o555)
     try:
-        with pytest.raises(ValueError, match="drops the classes"):
-            GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
+        geo = GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path))
     finally:
         tmp_path.chmod(0o755)  # The folder can be removed again.
+    assert geo.class_table == [{"name": "primary", "edge_mode": "road"}]
 
 
 @pytest.fixture

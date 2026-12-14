@@ -553,6 +553,8 @@ class GeoGraphModifiers:
         self.external_node_ids = array_views.ExternalNodeIds(
             external_node_ids, self.nodes
         )
+        # The nodes of the other geograph come after the nodes of this one
+        self._has_node_order_of_network_file = False
         # Its node modes follow this graph's, renumbered
         offset = len(self.node_mode_table)
         # The finer precision of the two is kept

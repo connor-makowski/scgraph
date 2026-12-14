@@ -45,18 +45,18 @@ WHAT A PIPELINE MODULE HOLDS
   after a release. A network release does not read it: its tag names it.
 - `build(files)`: the function that builds the network. `files` gives the path of the
   downloaded file of each source, by the name of the source. `build` also takes the
-  options of `OPTIONS`, as keyword arguments (see *The options*). `build` returns one
-  of:
-    - a GeoGraph. The example below does this.
-    - `(arrays, node_mode_table)`. `arrays` holds the arrays of the network file, as
-      `network_file.write` takes them. The nodes are already in the order of the
-      file: by node mode, then along a Hilbert curve (`scgraph.network_assembly.assembly.assemble_network`
-      gives this order). `metric_length` holds km. `arrays` also holds `node_mode_ids`, the
-      node mode id of each node, when the network has several node modes; the runner
-      writes the count of the nodes of each node mode in its place. `node_mode_table` lists
-      the node modes (see below). `osm_region_multimodal` and `osm_world_multimodal`
-      do this. `arrays` may hold `edge_class_ids`, the class of each edge (see *The classes*). The runner then
-      writes the rows of `CLASS_TABLE` into the header of the network file.
+  options of `OPTIONS`, as keyword arguments (see *The options*). `build` returns
+  `(arrays, node_mode_table, class_table)`:
+    - `arrays` holds the arrays of the network file, as `network_file.write` takes
+      them. The nodes are already in the order of the file: by node mode, then along
+      a Hilbert curve (`scgraph.network_assembly.assembly.order_nodes` gives this
+      order). `metric_length` holds km. `arrays` also holds `node_mode_ids`, the node
+      mode id of each node, when the network has several node modes. The runner
+      writes the count of the nodes of each node mode in its place.
+    - `node_mode_table` lists the node modes (see *The node modes*).
+    - `class_table` lists the classes that `edge_class_ids` of `arrays` gives (see
+      *The classes*), or is None for a network without classes. The runner writes
+      it into the header of the network file.
   `build` may take a keyword `work_dir`. The runner then passes its work folder. A
   long build keeps files there between its steps, and a later build resumes from
   them. `build` may also take a keyword `cache_dir`. The runner then passes the
@@ -67,8 +67,6 @@ WHAT A PIPELINE MODULE HOLDS
   of this list. A pipeline with regions gives `{"cases": {region: [...]}}`.
 - `download`, optional: a download function for the sources that have none of their
   own. The default is `download_file`.
-- `CLASS_TABLE`, optional: the classes of the pipeline, in place of the classes of this
-  package (see *The classes*).
 - `OPTIONS`, optional: the names of the options that a caller may give (see *The
   options*).
 - `resolve_options(options)`, optional: the function that checks the options of a
@@ -130,12 +128,15 @@ an edge mode.
 
 A pipeline records classes when its select functions give them. A select function
 returns the direction of a way: 1, -1 or 0. It may return a pair in its place: the
-direction and the name of a class, for example `(1, "motorway")`. A select function
-of a pipeline uses the names of `CLASS_TABLE` only.
+direction and the name of a class, for example `(1, "motorway")`. The read gives each
+class the id of its row in the class table of the pipeline
+(`scgraph.sources.osm.reader.build_way_pieces`, argument `class_ids`).
 
-A pipeline that fills `edge_class_ids` itself may define its own `CLASS_TABLE` list in its
-module, with the same form. A value of `edge_class_ids` is then the id of a class of
-that `CLASS_TABLE`, and the runner writes its classes into the header.
+The class table of a network is the third value of `build`. A value of
+`edge_class_ids` is the id of a row of this table. The multimodal pipelines start
+their table with the rows of `CLASS_TABLE`, and add a row for each class of roads
+that is not there. `scgraph.sources.osm.way_filter.build_class_table` gives the edge
+mode of a class of OpenStreetMap.
 
 A network file holds the class of each edge and one row `{"name", "edge_mode"}` for each
 class (`ARCHITECTURE.md`, section 7), and `network_file.read` returns them. A GeoGraph
@@ -224,7 +225,9 @@ A PIPELINE OF YOUR OWN
 This pipeline builds the cycleways of an OpenStreetMap extract, both ways:
 
 ```py
-from scgraph import GeoGraph
+from scgraph.network_assembly import assembly
+from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
+from scgraph.sources.osm.reader import build_way_pieces
 from scgraph.pipelines.steps import step1_osm_sources
 
 PIPELINE_VERSION = 1
@@ -235,8 +238,21 @@ def select(tags):
     return 0 if tags.get("highway") == "cycleway" else None
 
 def build(files):
-    return GeoGraph.load_from_osm(files["ways"], way_filter_fn=select)
+    pieces = build_way_pieces(
+        files["ways"], {"ways": select}, ("highway",), MAX_KM_BETWEEN_NODES
+    )
+    graph = assembly.build_graph_from_pieces(pieces["ways"])
+    arrays = assembly.assemble_network(
+        graph,
+        max_km_between_nodes=MAX_KM_BETWEEN_NODES,
+        min_component_nodes=None,  # the largest component only
+    )
+    return arrays, [{"name": None}], None
 ```
+
+The build reads the ways, stores them as a graph, keeps the largest strongly
+connected component, contracts the chains and orders the nodes. Its network has one
+node mode and no class.
 
 Save it as `cycleways.py`. Then `import cycleways` and
 `GeoGraph.build_geograph(pipeline=cycleways, region="europe/luxembourg")` build the

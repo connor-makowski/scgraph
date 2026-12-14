@@ -140,7 +140,10 @@ from typing import NamedTuple
 
 from scgraph.network_model.array_views import ExternalNodeIds
 from scgraph.network_model.network_file import EDGE_ELEVATION_ARRAYS
-from scgraph.geometry.coordinates import UNITS_PER_DEGREE
+from scgraph.geometry.coordinates import (
+    UNITS_PER_DEGREE,
+    get_units_per_degree,
+)
 from scgraph.search.components import (
     build_csr_from_adjacency_list,
     find_strongly_connected_components as find_strongly_connected_components,
@@ -917,13 +920,20 @@ def keep_components(
     return graph
 
 
-def order_nodes(graph: dict[str, array | memoryview]) -> dict[str, array]:
+def order_nodes(
+    graph: dict[str, array | memoryview], *, keeps_edge_order: bool = False
+) -> dict[str, array]:
     """Number the nodes of a graph by node mode, then along the Hilbert curve (stage 5
-    of the module docstring). A network file has this order. `hilbert_key` gives
-    the key of a node, here and in `GeoGraph.save_as_scgraph`.
+    of the module docstring). A network file has this order, and this function is
+    the one that gives it: to a build, to a read, and to a save of a geograph.
 
     Args:
-        graph: The graph, with `node_mode_ids` if it has several node modes.
+        graph: The graph, with `node_mode_ids` if it has several node modes. Its
+            points are int32 units of 1e-7 degree or float64 degrees.
+        keeps_edge_order: Whether the edges of each node keep their order. A search
+            visits the edges in this order, so a save of a geograph keeps it: the
+            file then gives the same route where two routes tie. False sorts the
+            edges of each node by their new destination id, as a build does.
 
     Returns:
         The graph with its nodes in the new order.
@@ -932,12 +942,13 @@ def order_nodes(graph: dict[str, array | memoryview]) -> dict[str, array]:
     latitudes, longitudes = node_points[0::2], node_points[1::2]
     node_count = len(latitudes)
     node_mode_ids = graph.get("node_mode_ids") or bytes(node_count)
+    units_per_degree = get_units_per_degree(node_points)
 
     def key(u):  # the key of a network file, then the node id: one int
         return (
             hilbert_key(
-                latitudes[u] / UNITS_PER_DEGREE,
-                longitudes[u] / UNITS_PER_DEGREE,
+                latitudes[u] / units_per_degree,
+                longitudes[u] / units_per_degree,
                 node_mode_ids[u],
             )
             << 32
@@ -947,7 +958,7 @@ def order_nodes(graph: dict[str, array | memoryview]) -> dict[str, array]:
     # One int per node, not a list; the sorted ints are freed before renumber_nodes
     keys = sorted(map(key, range(node_count)))
     order, keys = array("i", (k & 0xFFFFFFFF for k in keys)), None
-    return renumber_nodes(graph, order)
+    return renumber_nodes(graph, order, keeps_edge_order=keeps_edge_order)
 
 
 def build_chain_shapes(
@@ -992,9 +1003,11 @@ def _select_nodes(graph, nodes):
     # Reading a value from a view is as fast as reading it from an array.
     node_points = memoryview(graph["node_points"])
     latitudes, longitudes = node_points[0::2], node_points[1::2]
-    points = array("i", bytes(8 * len(nodes)))
-    points[0::2] = array("i", (latitudes[u] for u in nodes))
-    points[1::2] = array("i", (longitudes[u] for u in nodes))
+    # int32 units of 1e-7 degree, or float64 degrees
+    typecode = node_points.format
+    points = array(typecode, bytes(2 * node_points.itemsize * len(nodes)))
+    points[0::2] = array(typecode, (latitudes[u] for u in nodes))
+    points[1::2] = array(typecode, (longitudes[u] for u in nodes))
     selected = {"node_points": points}
     for key, typecode in (
         ("external_node_ids", "q"),
@@ -1006,11 +1019,13 @@ def _select_nodes(graph, nodes):
     return selected
 
 
-def renumber_nodes(graph, order, labels=None):
+def renumber_nodes(graph, order, labels=None, keeps_edge_order=False):
     """Return `graph` with the nodes of `order` only. Node `order[i]` becomes node `i`, and
-    the edges of each node are sorted by destination id. With `labels`, an edge is kept only when
-    its two ends have the same label. A kept edge keeps its shape, and its class and
-    its flag of a bridge or a tunnel if `graph` has them. The new graph has no edge
+    the edges of each node are sorted by destination id, or keep their order with
+    `keeps_edge_order`. With `labels`, an edge is kept only when
+    its two ends have the same label. A kept edge keeps its shape, its weight in each
+    metric, and its class and its flag of a bridge or a tunnel if `graph` has them.
+    The points keep their type: int32 units of 1e-7 degree or float64 degrees. The new graph has no edge
     with a reversed shape: such an edge of `graph` gets the shape of its reverse
     edge, read backwards.
     """
@@ -1034,16 +1049,23 @@ def renumber_nodes(graph, order, labels=None):
     }
     out["edge_first_shape_point_ids"], out["shape_points"] = array(
         "i", [0]
-    ), array("i")
+    ), array(memoryview(line).format)
+    # The weights of each metric other than `length` are float64, as `metric_length`
     values_by_edge = {
-        key: graph[key] for key in _VALUES_BY_EDGE if key in graph
+        key: graph[key]
+        for key in graph
+        if key in _VALUES_BY_EDGE
+        or (key.startswith("metric_") and key != "metric_length")
     }
-    out.update((key, array(_VALUES_BY_EDGE[key])) for key in values_by_edge)
+    out.update(
+        (key, array(_VALUES_BY_EDGE.get(key, "d"))) for key in values_by_edge
+    )
     for u in order:
-        for v, a in sorted(
+        edges = [
             (new[edge_destination_node_ids[a]], a)
             for a in range(node_first_edge_ids[u], node_first_edge_ids[u + 1])
-        ):
+        ]
+        for v, a in edges if keeps_edge_order else sorted(edges):
             if v >= 0 and (
                 labels is None
                 or labels[u] == labels[edge_destination_node_ids[a]]

@@ -71,6 +71,11 @@ from scgraph.geometry.hilbert import hilbert_key
 from scgraph.geometry.coordinates import encode_coordinates
 from scgraph.geometry.distances import haversine
 
+# The length in km at which a read cuts a way, at the next point, when its caller
+# gives no length. With nodes this close, the origin and the destination of a route
+# join the network near where they are.
+MAX_KM_BETWEEN_NODES = 2
+
 
 def cut_polylines(
     polyline: tuple[int, list[tuple[Hashable, list[float]]]],

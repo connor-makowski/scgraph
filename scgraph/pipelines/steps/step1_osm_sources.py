@@ -30,10 +30,7 @@ from typing import TYPE_CHECKING, BinaryIO
 import requests
 
 from scgraph.infrastructure import files
-from scgraph.sources.osm.reader import (
-    MAX_KM_BETWEEN_NODES as MAX_KM_BETWEEN_NODES,
-    require_osmium,
-)
+from scgraph.sources.osm.reader import OPENSTREETMAP_CREDIT, require_osmium
 from scgraph.sources.osm.id_filter import find_pbf_layout, get_blob_length
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
@@ -48,9 +45,7 @@ __all__ = [
 # The OpenStreetMap extracts of Geofabrik, `{region}` being the path of an extract
 GEOFABRIK = {
     "url": "https://download.geofabrik.de/{region}-latest.osm.pbf",
-    "credit": "© OpenStreetMap contributors",
-    "license": "ODbL-1.0",
-    "license_url": "https://www.openstreetmap.org/copyright",
+    **OPENSTREETMAP_CREDIT,
 }
 
 

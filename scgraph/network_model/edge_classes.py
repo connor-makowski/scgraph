@@ -61,8 +61,11 @@ from collections.abc import Iterable
 
 from scgraph.network_model.network_file import NO_CLASS_ID
 
-# The classes of a network, in the order of their ids: one row `{"name",
-# "edge_mode"}` for each class (the docstring of `scgraph.pipelines`, *The classes*)
+# The classes that scgraph knows, each with its edge mode: one row `{"name",
+# "edge_mode"}` for each class (the docstring of `scgraph.pipelines`, *The classes*).
+# The class table of a multimodal network starts with these rows, in this order. A
+# read of OpenStreetMap builds the class table of its network from the classes that
+# it met (`scgraph.sources.osm.way_filter.build_class_table`).
 CLASS_TABLE = [
     # Roads: the `highway` value of the way, or the `route` value of a vehicle ferry
     {"name": "motorway", "edge_mode": "road"},

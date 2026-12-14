@@ -69,8 +69,6 @@ MAY_IMPORT = {
 EXCEPTIONS: set[tuple[str, str]] = {
     ("network_model.network_file", "network_assembly.edge_selection"),
     ("network_model.network_file", "sources.elevation_tiles"),
-    ("pipelines.network_builder", "geographs.geograph"),
-    ("pipelines.osm_extract_ways", "geographs.geograph"),
     ("pipelines.steps.step3_elevation", "geographs.geograph"),
     ("pipelines.steps.step4_validation_cases.validation", "geographs.geograph"),
 }

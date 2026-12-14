@@ -88,7 +88,7 @@ def resolve_classes(classes: Iterable[str] | None) -> tuple[list[str], str]:
             "`scgraph.sources.osm.HIGHWAY_VALUES` holds these values. Give a "
             "`way_filter_fn` to keep the ways of another value"
         )
-    edge_modes = {edge_mode_of_class.get(name, "road") for name in class_names}
+    edge_modes = {row["edge_mode"] for row in build_class_table(class_names)}
     if len(edge_modes) > 1 or not edge_modes <= {"road", "rail"}:
         raise ValueError(
             f"The classes {class_names} have the edge modes {sorted(edge_modes)}. "
@@ -102,6 +102,29 @@ def resolve_classes(classes: Iterable[str] | None) -> tuple[list[str], str]:
             "road nodes: name the classes of the roads with them"
         )
     return class_names, edge_modes.pop()
+
+
+def build_class_table(class_names: Iterable[str]) -> list[dict]:
+    """Return the class table of a read: one row `{"name", "edge_mode"}` for each
+    name, in the order of the names.
+
+    A class of `CLASS_TABLE` has the edge mode of its row there: a ferry has `road`
+    and a railway line `rail`. Another `highway` value of `HIGHWAY_VALUES` has
+    `road`. Any other name, such as the `"river"` of a `way_filter_fn`, has None.
+
+    Example: `["residential", "rail_main", "river"]` gives the edge modes `road`,
+    `rail` and None.
+    """
+    edge_mode_of_class = {row["name"]: row["edge_mode"] for row in CLASS_TABLE}
+    return [
+        {
+            "name": name,
+            "edge_mode": edge_mode_of_class.get(
+                name, "road" if name in HIGHWAY_VALUES else None
+            ),
+        }
+        for name in class_names
+    ]
 
 
 def warn_of_closed_classes(
