@@ -37,7 +37,7 @@ class GeoGraphModifiers:
         - Add an edge to the geograph. It replaces an edge that the geograph already has between the two nodes
         - This method is an edit of the network, as each method that adds or removes a node or an edge.
         - Metrics created by `create_metric()` keep their definition and recompute lazily at the next read or `prepare()`. If a metric names a removed edge in `edge_weights`, recomputing it raises a `ValueError`.
-        - Raw metrics without a definition (loaded from a network file or OSMnx, or created by `create_elevation_metrics()`), and any `weighted_sum_of` or `edge_weight_fn` metrics that depend on them, are removed on edit with a `UserWarning`.
+        - Raw metrics without a definition (loaded from a network file or OSMnx), the elevations of the network (see `add_elevations`), the `edge_weight_fn` metrics that read them, and any `weighted_sum_of` or `edge_weight_fn` metrics that depend on them, are removed on edit with a `UserWarning`.
         - Built reductions and hierarchies are cleared in O(1) while keeping their configured settings, so they rebuild lazily on the next query or `prepare()`.
         - Example: `geograph.add_edge(0, 7, 85.0, symmetric=True, edge_class="primary")`
 

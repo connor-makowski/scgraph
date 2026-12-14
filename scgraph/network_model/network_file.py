@@ -42,7 +42,6 @@ from datetime import datetime
 
 from scgraph.infrastructure import files
 from scgraph.geometry.coordinates import COORDINATE_DTYPES, get_units_per_degree
-from scgraph.sources.elevation_tiles import SOURCE as ELEVATION_SOURCE
 from scgraph.geometry.hilbert import NODE_ORDER
 from scgraph.network_model.node_modes import get_default_node_mode_table
 from scgraph.infrastructure.array_checks import is_sorted
@@ -75,7 +74,9 @@ DTYPES = {
 # metadata["classes"], or NO_CLASS_ID for an edge without a class.
 # edge_elevation_gains_dm, edge_elevation_losses_dm and node_elevations_m (optional,
 # together): the elevation gain and loss of each edge in decimetres, and the
-# elevation of each node in metres (`create_elevation_metrics`).
+# elevation of each node in metres (`GeoGraph.add_elevations`).
+# edge_steepest_grades_permille (optional, only with the three arrays above): the
+# steepest grade of each edge in its direction, in permille.
 # node_points and shape_points are arrays of points: the latitude of a point, then its
 # longitude. Both arrays have the same dtype: float64 degrees, or int32 units of 1e-7
 # degree (see `scgraph.geometry.coordinates`).
@@ -89,6 +90,7 @@ ARRAYS = {
     "edge_class_ids": ("uint8",),
     "edge_elevation_gains_dm": ("uint16",),
     "edge_elevation_losses_dm": ("uint16",),
+    "edge_steepest_grades_permille": ("uint16",),
     "node_points": COORDINATE_DTYPES,
     "external_node_ids": ("int32", "int64"),
     "node_elevations_m": ("int16",),
@@ -97,7 +99,11 @@ ARRAYS = {
     "shape_points": COORDINATE_DTYPES,
 }
 POINT_ARRAYS = ("node_points", "shape_points")
-EDGE_ELEVATION_ARRAYS = ("edge_elevation_gains_dm", "edge_elevation_losses_dm")
+EDGE_ELEVATION_ARRAYS = (
+    "edge_elevation_gains_dm",
+    "edge_elevation_losses_dm",
+    "edge_steepest_grades_permille",
+)
 ELEVATION_ARRAYS = (*EDGE_ELEVATION_ARRAYS, "node_elevations_m")
 # A file holds the three arrays of the shapes, or none of them
 SHAPE_ARRAYS = (
@@ -253,9 +259,7 @@ def write(
             with a reversed shape once, in its reverse edge. With it, the shapes are stored as `read`
             returns them.
         metadata: The metadata of the network (metrics, node modes, sources, ...), as
-            `build_header_metadata` returns it. It must be serializable as JSON. With
-            the elevation arrays, the `sources` of the header get the record of the
-            elevation tiles, if they do not have it.
+            `build_header_metadata` returns it. It must be serializable as JSON.
 
     Returns:
         The `content_sha256` of the file: the SHA-256 digest of its content, in
@@ -273,13 +277,6 @@ def write(
         "arrays": {},
         "metadata": dict(metadata),
     }
-    if ELEVATION_ARRAYS[0] in arrays:
-        # A file with elevations credits the tiles in its sources
-        sources = header["metadata"].get("sources", [])
-        if ELEVATION_SOURCE["name"] not in {
-            source.get("name") for source in sources
-        }:
-            header["metadata"]["sources"] = [*sources, ELEVATION_SOURCE]
     # Shapes without flags are a file without edges with a reversed shape
     has_full_shapes = (
         "edge_first_shape_point_ids" in arrays
@@ -427,6 +424,7 @@ def get_scgraph_info(filename: str | os.PathLike) -> dict:
         "edges": len(arrays["edge_destination_node_ids"]),
         "coordinate_dtype": get_coordinate_dtype(arrays),
         "has_intermediate_nodes": "shape_points" in arrays,
+        "has_elevations": ELEVATION_ARRAYS[0] in arrays,
         "has_external_node_ids": "external_node_ids" in arrays,
     }
     if "sources" in info:
@@ -658,14 +656,21 @@ def _check(filename, arrays, metadata, should_check_values=True):
         "edge_class_ids" not in arrays or len(arrays["edge_class_ids"]) == m,
         "one edge class per edge expected",
     )
-    elevations = [arrays[name] for name in ELEVATION_ARRAYS if name in arrays]
+    # The steepest grades are optional beside the three other elevation arrays
+    elevation_names = {name for name in ELEVATION_ARRAYS if name in arrays}
     require(
-        len(elevations) in (0, 3)
+        elevation_names
+        in (
+            set(),
+            set(ELEVATION_ARRAYS),
+            set(ELEVATION_ARRAYS) - {"edge_steepest_grades_permille"},
+        )
         and all(
-            len(values) == count for values, count in zip(elevations, (m, m, n))
+            len(arrays[name]) == (n if name == "node_elevations_m" else m)
+            for name in elevation_names
         ),
-        "the three elevation arrays come together: one gain and one loss for each "
-        "edge, and one elevation for each node",
+        "the elevation arrays come together: one gain, one loss and, if the file "
+        "has them, one steepest grade for each edge, and one elevation for each node",
     )
     # Each value of `edge_class_ids` is the position of a row of the list
     # `metadata["classes"]`, or NO_CLASS_ID.

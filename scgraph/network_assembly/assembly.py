@@ -56,7 +56,8 @@ HOW A RUN GOES
    is never contracted across two node modes. In a graph with classes, a pass-through
    node meets one more condition. All the edges that enter it or leave it have the same
    class. So a chain is never contracted across two classes, and a contracted edge has
-   the class of its members, and the sum of their elevation gains and losses. A node of a junction with several nodes is never
+   the class of its members, the sum of their elevation gains and losses, and the
+   steepest of their steepest grades. A node of a junction with several nodes is never
    removed.
 4. `build_chain_shapes` gives each contracted edge the shape points of its members,
    with the removed nodes between them.
@@ -461,6 +462,7 @@ _VALUES_BY_EDGE = {
     "edge_is_bridge_or_tunnel": "B",
     "edge_elevation_gains_dm": "H",
     "edge_elevation_losses_dm": "H",
+    "edge_steepest_grades_permille": "H",
 }
 
 
@@ -767,13 +769,23 @@ def assemble_network(
                 "B", (edge_class_ids[members[i]] for i in member_offsets[:-1])
             )
         # A contracted edge climbs and descends what its members do, because
-        # each node of a chain is a sample of the elevations
-        for name in EDGE_ELEVATION_ARRAYS:
+        # each node of a chain is a sample of the elevations. Its steepest
+        # grade is the steepest grade of a member.
+        for name in ("edge_elevation_gains_dm", "edge_elevation_losses_dm"):
             if name in elevations:
                 graph[name] = encode_decimetres(
                     sum(elevations[name][m] for m in members[first:last]) / 10
                     for first, last in zip(member_offsets, member_offsets[1:])
                 )
+        if "edge_steepest_grades_permille" in elevations:
+            grades = elevations["edge_steepest_grades_permille"]
+            graph["edge_steepest_grades_permille"] = array(
+                "H",
+                (
+                    max(grades[m] for m in members[first:last])
+                    for first, last in zip(member_offsets, member_offsets[1:])
+                ),
+            )
         counts.update(count_nodes_and_edges(graph, "kept_"))
     return order_nodes(graph)
 

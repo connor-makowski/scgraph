@@ -268,9 +268,8 @@ class GeoGraph(
         # (`scgraph/geographs/geograph_hierarchies.py`).
         self._ch_settings_of_metrics = {}
         self._tnr_settings_of_metrics = {}
-        # The elevation gain and loss of each edge in decimetres and the
-        # elevation of each node in metres, three arrays, or None
-        # (`_set_edge_arrays`)
+        # The elevation arrays of the network, by their names in a network file
+        # (`network_file.ELEVATION_ARRAYS`), or None (`add_elevations`)
         self._elevations = None
         # The record of `length`, as `_read_metric("length")` last built it
         self._length_metric = None
@@ -415,16 +414,16 @@ class GeoGraph(
             node_mode_ids = build_node_mode_ids(metadata["node_modes"])
         if node_mode_ids is not None:
             geograph.node_mode_ids = node_mode_ids
-        has_elevations = network_file.ELEVATION_ARRAYS[0] in arrays
+        elevations = {
+            name: arrays[name]
+            for name in network_file.ELEVATION_ARRAYS
+            if name in arrays
+        }
         geograph._set_edge_arrays(
             edge_arrays,
             arrays.get("edge_class_ids"),
             arrays.get("edge_is_bridge_or_tunnel"),
-            (
-                tuple(arrays[name] for name in network_file.ELEVATION_ARRAYS)
-                if has_elevations
-                else None
-            ),
+            elevations or None,
         )
         if "edge_class_ids" in arrays:
             geograph._edge_classes = EdgeClasses(
@@ -484,38 +483,18 @@ class GeoGraph(
         """
         if coordinate_dtype == "auto":
             coordinate_dtype = self.coordinate_dtype
-        node_first_edge_ids, edge_destination_node_ids, lengths = (
-            self._read_edge_arrays(check_edge_count=True)
+        arrays = self._get_arrays_by_node_id(save_shapes=save_shapes)
+        metrics = self._read_metrics()
+        arrays.update(
+            (f"metric_{name}", metric_record.weights)
+            for name, metric_record in metrics.items()
         )
-        # The two metrics of `create_elevation_metrics` are saved as the decimetres
-        # that they come from
-        saved_metrics = {
-            name: metric_record
-            for name, metric_record in self._read_metrics().items()
-            if not metric_record.is_read_from_decimetres
-        }
-        arrays = {
-            "node_first_edge_ids": node_first_edge_ids,
-            "edge_destination_node_ids": edge_destination_node_ids,
-            "metric_length": lengths,
-            **{
-                f"metric_{name}": metric_record.weights
-                for name, metric_record in saved_metrics.items()
-            },
-        }
-        edge_class_ids = self._read_edge_class_ids()
-        if edge_class_ids is not None:
-            arrays["edge_class_ids"] = edge_class_ids
         if self._elevations is not None:
-            arrays.update(zip(network_file.ELEVATION_ARRAYS, self._elevations))
+            arrays.update(self._elevations)
         external_node_ids = self.external_node_ids.array()
         if external_node_ids is not None:
             arrays["external_node_ids"] = external_node_ids
-        node_points = (
-            self.nodes.points()
-            if isinstance(self.nodes, array_views.NodePoints)
-            else array("d", (value for node in self.nodes for value in node[:2]))
-        )
+        node_points = arrays["node_points"]
         # Rounded to int32, a point may move to another cell of the Hilbert curve
         is_in_order = (
             self._has_node_order_of_network_file
@@ -541,18 +520,9 @@ class GeoGraph(
             raise ValueError(
                 f"Node {node_id} has coordinates that are not finite numbers"
             ) from None
-        shapes = self.intermediate_nodes if save_shapes else None
-        if shapes is not None:
-            shape_arrays = (
-                shapes.get_shape_arrays(node_first_edge_ids)
-                if isinstance(shapes, array_views.EdgeShapes)
-                else None
-            ) or array_views.build_shape_arrays(
-                shapes, node_first_edge_ids, edge_destination_node_ids
-            )
-            arrays.update(shape_arrays)
+        if "shape_points" in arrays:
             arrays["shape_points"] = _encode_points(
-                shape_arrays["shape_points"], coordinate_dtype
+                arrays["shape_points"], coordinate_dtype
             )
         node_mode_ids = self._read_node_mode_ids()
         if not is_in_order:
@@ -565,9 +535,9 @@ class GeoGraph(
                 node_mode_table=self.node_mode_table,
                 node_mode_ids=node_mode_ids,
                 metric_table=self.metric_table[:1]
-                + [record.get_info() for record in saved_metrics.values()],
+                + [record.get_info() for record in metrics.values()],
                 class_table=(
-                    self.class_table if edge_class_ids is not None else None
+                    self.class_table if "edge_class_ids" in arrays else None
                 ),
             ),
             **{
@@ -576,6 +546,56 @@ class GeoGraph(
             },
         }
         return arrays, header
+
+    def _get_arrays_by_node_id(
+        self, *, save_shapes: bool
+    ) -> dict[str, array | memoryview]:
+        """Return the arrays of the edges, the points of the nodes, the class of
+        each edge and the shapes, by the node ids and the edge ids of the geograph.
+
+        The arrays have the names of a network file. The arrays that the geograph
+        holds come without a copy. The points of the nodes are those of the file,
+        int32 or float64, or float64 degrees for a geograph built in memory. The
+        shape points are those of the file, or float64 degrees.
+
+        Args:
+            save_shapes: Whether the arrays hold the shapes of the edges.
+
+        Raises:
+            ValueError: The edges of `graph_object` changed without a method of the
+                geograph, or a shape point is not a finite number.
+        """
+        node_first_edge_ids, edge_destination_node_ids, lengths = (
+            self._read_edge_arrays(check_edge_count=True)
+        )
+        arrays = {
+            "node_first_edge_ids": node_first_edge_ids,
+            "edge_destination_node_ids": edge_destination_node_ids,
+            "metric_length": lengths,
+            "node_points": (
+                self.nodes.points()
+                if isinstance(self.nodes, array_views.NodePoints)
+                else array(
+                    "d", (value for node in self.nodes for value in node[:2])
+                )
+            ),
+        }
+        edge_class_ids = self._read_edge_class_ids()
+        if edge_class_ids is not None:
+            arrays["edge_class_ids"] = edge_class_ids
+        shapes = self.intermediate_nodes if save_shapes else None
+        if shapes is not None:
+            arrays.update(
+                (
+                    shapes.get_shape_arrays(node_first_edge_ids)
+                    if isinstance(shapes, array_views.EdgeShapes)
+                    else None
+                )
+                or array_views.build_shape_arrays(
+                    shapes, node_first_edge_ids, edge_destination_node_ids
+                )
+            )
+        return arrays
 
     @property
     def node_modes(self) -> list[str | None]:
@@ -834,7 +854,7 @@ class GeoGraph(
         self._sync_graph_edits()
         if targets is None:
             self.graph_object.reset_cache()
-            # Drop cached edge arrays and class id array while preserving loaded
+            # Drop cached edge arrays and class id array while preserving
             # `_elevations` and `_edge_is_bridge_or_tunnel`.
             self._edge_arrays = None
             self._edge_class_ids = None

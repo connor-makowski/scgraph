@@ -2,8 +2,8 @@
 rail terminals: `osm_region_multimodal` for the OpenStreetMap planet.
 
 - Distances, node modes, classes, hubs and connectors are as in `osm_region_multimodal`.
-- The options are those of `osm_region_multimodal`, without `elevation`: the network
-  always keeps the elevation gain and loss of each edge. The defaults differ for two
+- The options are those of `osm_region_multimodal`, without `add_elevations`: the
+  network always has the elevations of its nodes and of its edges. The defaults differ for two
   options: `max_km_between_nodes` is 10, and `min_node_count_of_component` is 1,000.
 - A shortest route in km takes any edge mode. Between two distant places it takes a
   flight, because a flight is a straight line. To compare the edge modes, derive a
@@ -47,7 +47,9 @@ MIN_NODE_COUNT_OF_COMPONENT = 1000
 download = regional.download
 
 # The options that a caller may give: keyword parameters of `build`
-OPTIONS = tuple(option for option in regional.OPTIONS if option != "elevation")
+OPTIONS = tuple(
+    option for option in regional.OPTIONS if option != "add_elevations"
+)
 resolve_options = regional.resolve_options
 
 
@@ -63,8 +65,8 @@ def build(
     cache_dir: str | os.PathLike | None = None,
 ) -> tuple[dict, list[dict], list[dict]]:
     """Build the multimodal network of the world: `osm_region_multimodal.build`, with
-    the defaults of this module, and the option `elevation`: the released networks
-    keep the elevation gain and loss of each edge. The disk holds one elevation tile
+    the defaults of this module, and the option `add_elevations`: the released
+    networks have the elevations of their nodes and edges. The disk holds one elevation tile
     at a time. Raise a RuntimeError without the C++ extension.
     """
     if not has_cpp():
@@ -81,7 +83,7 @@ def build(
         min_node_count_of_component=min_node_count_of_component,
         work_dir=work_dir,
         cache_dir=cache_dir,
-        elevation=True,
+        add_elevations=True,
         keep_tiles=False,
     )
 

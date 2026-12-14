@@ -9,7 +9,7 @@ of its step in a build.
   networks at hubs, with the land and the water of `step2_land_mask`.
 - Step 3, assemble the network. `scgraph.network_assembly.assembly` keeps the connected
   components, contracts the chains and orders the nodes. `step3_elevation` gives each
-  edge its elevation gain and loss.
+  edge its elevation gain, its elevation loss and its steepest grade.
 - Step 4, validate. `step4_validation_cases` checks a built network against known
   routes.
 

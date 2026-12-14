@@ -27,6 +27,7 @@ import requests
 
 from scgraph import pipelines
 from scgraph.network_model import network_file
+from scgraph.sources import elevation_tiles
 from scgraph.infrastructure.files import download_file, is_offline
 from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
@@ -180,8 +181,9 @@ def find_pipeline_options(
       default of the option. The caller may give this option.
 
     Example: `osm_extract_ways` has the source URL `{url}` and
-    `OPTIONS = ("classes", "elevation", ...)`. Its required option is `url`, and the
-    defaults of `classes` and `elevation` are None and False, as in its `build`.
+    `OPTIONS = ("classes", "add_elevations", ...)`. Its required option is `url`,
+    and the defaults of `classes` and `add_elevations` are None and False, as in its
+    `build`.
 
     Returns:
         `(required, defaults)`: the names of the options that a caller must give, and
@@ -223,7 +225,7 @@ def _resolve_options(
     - It drops each option that has its default value.
 
     Example: for `osm_extract_ways`, `{"url": ..., "classes": ("trunk", "primary"),
-    "elevation": False}` gives `{"url": ..., "classes": ["primary",
+    "add_elevations": False}` gives `{"url": ..., "classes": ["primary",
     "trunk"]}`. `build` receives `{"classes": ["primary", "trunk"]}`.
 
     Returns:
@@ -412,9 +414,17 @@ def _write_network(
             `scgraph.pipelines` gives them. The nodes of `arrays` are already in the
             order of a network file.
         filename: The path of the network file.
-        metadata: The metadata of the build (`pipelines.build_metadata`).
+        metadata: The metadata of the build (`pipelines.build_metadata`). The
+            sources of a network with elevations also get the record of the
+            elevation tiles.
     """
     arrays, node_mode_table, class_table = network
+    if network_file.ELEVATION_ARRAYS[0] in arrays:
+        # A network with elevations credits the tiles in its sources
+        metadata = {
+            **metadata,
+            "sources": [*metadata["sources"], elevation_tiles.SOURCE],
+        }
     # A file gives the count of the nodes of each node mode, and not the node mode
     # id of each node
     return network_file.write(

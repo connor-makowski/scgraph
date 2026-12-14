@@ -40,9 +40,10 @@ A metric created by `create_metric` keeps its `MetricDefinition`: the saved
 arguments of the call. After an edit of the network or `reset_cache()`, the
 geograph drops the computed weights of such a metric and computes them again
 lazily from its definition at the next read or `prepare()`. A metric loaded from a
-network file or from OSMnx, or made by `create_elevation_metrics`, has no
-definition: an edit removes it with a `UserWarning`, along with any `weighted_sum_of`
-or `edge_weight_fn` metric that depends on it. A metric that is created again
+network file or from OSMnx has no definition: an edit removes it with a
+`UserWarning`, along with any `weighted_sum_of` or `edge_weight_fn` metric that
+depends on it. An edit also removes the elevations of the network, and each
+`edge_weight_fn` metric that reads them. A metric that is created again
 changes no other metric: a `weighted_sum_of` or `edge_weight_fn` metric that
 reads it keeps its previous weights and drops its definition.
 
@@ -131,17 +132,17 @@ class Metric:
     # again or removed, because the sum keeps its weights: this field is then
     # None, as for every other metric (`scgraph/geographs/geograph_reduction.py`).
     plain_sum_of: dict[str, float] | None = None
-    # True for the two metrics of `create_elevation_metrics`: a save writes the
-    # decimetres of the geograph that they come from, and not their weights
-    is_read_from_decimetres: bool = False
     # Saved arguments of `create_metric` so the weights can be recomputed lazily
     # after an edit, `reset_cache()`, or `create_metric(..., lazy=True)`. None
-    # for raw metrics loaded from a file, OSMnx, or `create_elevation_metrics`.
+    # for raw metrics loaded from a file or OSMnx.
     definition: MetricDefinition | None = None
     # Metric names actually read from `edge["metric_weights"]` when an
     # `edge_weight_fn` metric was computed. None before its first evaluation on
     # a non-empty graph, or for metrics not defined by `edge_weight_fn`.
     used_metrics: frozenset[str] | None = None
+    # True when the `edge_weight_fn` of the metric read a value of the elevations
+    # of an edge (`ELEVATION_KEYS`) at its last computation
+    reads_elevations: bool = False
 
     def get_info(self) -> dict:
         """Return the info of the metric: what describes it, without its weights."""
@@ -416,8 +417,15 @@ def compute_weights_from_weighted_sum(
     return weights, off_graph_weight_per_km
 
 
-class _TrackedMetricWeights(dict):
-    """Dict of edge metric weights that records which metric keys were read."""
+# The keys of the dictionary of an edge that give its elevations
+# (`GeoGraph.get_edges`)
+ELEVATION_KEYS = frozenset(
+    {"elevation_gain", "elevation_loss", "steepest_grade_percent"}
+)
+
+
+class _ReadKeyRecording(dict):
+    """A dictionary that records each key that the caller reads in a set."""
 
     __slots__ = ("_used_keys",)
 
@@ -463,6 +471,7 @@ def compute_weights_from_function(
     edge_weight_fn: Callable,
     edges: Iterable[dict],
     used_metrics: set[str] | None = None,
+    used_edge_keys: set[str] | None = None,
 ) -> array:
     """Return the weight that a function of the caller gives to each edge, by edge
     id. The function is called once for each edge.
@@ -474,6 +483,8 @@ def compute_weights_from_function(
             `GeoGraph.get_edges`).
         used_metrics: Optional set populated with every metric name accessed on
             `edge["metric_weights"]` during evaluation.
+        used_edge_keys: Optional set that receives every key that the function
+            reads in the dictionary of an edge. It needs `used_metrics`.
     """
     if used_metrics is None:
         return array(
@@ -483,9 +494,11 @@ def compute_weights_from_function(
     weights = array("d")
     for edge in edges:
         if edge["metric_weights"]:
-            edge["metric_weights"] = _TrackedMetricWeights(
+            edge["metric_weights"] = _ReadKeyRecording(
                 edge["metric_weights"], used_metrics
             )
+        if used_edge_keys is not None:
+            edge = _ReadKeyRecording(edge, used_edge_keys)
         weights.append(parse_weight(edge_weight_fn(edge)))
     return weights
 

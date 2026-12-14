@@ -438,7 +438,8 @@ def test_an_assembled_edge_has_the_class_of_its_pieces(tmp_path):
 
 def test_a_contracted_edge_climbs_what_its_members_climb(tmp_path):
     # The primary road 1-2-3 (class id 5) has pieces of 1 km, both ways. The
-    # edge from u to v climbs 10 u + v dm, and descends 100 dm.
+    # edge from u to v climbs 10 u + v dm, descends 100 dm, and has a steepest
+    # grade of 10 u + v permille.
     places = {1: [0, 0], 2: [0, 0.01], 3: [0, 0.02]}
     pieces = PieceArrays(work_dir=tmp_path)
     for origin in (1, 2):
@@ -450,19 +451,24 @@ def test_a_contracted_edge_climbs_what_its_members_climb(tmp_path):
     for (u, v), edge in gains.items():
         graph["edge_elevation_gains_dm"][edge] = 10 * u + v
     graph["edge_elevation_losses_dm"] = array("H", [100] * len(gains))
+    graph["edge_steepest_grades_permille"] = array(
+        "H", graph["edge_elevation_gains_dm"]
+    )
 
     arrays = assembly.assemble_network(
         graph, max_km_between_nodes=100, min_component_nodes=1
     )
 
-    # Place 2 is contracted: each edge adds up the values of its two members
+    # Place 2 is contracted: each edge adds up the gains and the losses of its
+    # two members, and keeps the steeper of their grades
     assert _by_external_node_ids(
         arrays,
         lambda edge: (
             arrays["edge_elevation_gains_dm"][edge],
             arrays["edge_elevation_losses_dm"][edge],
+            arrays["edge_steepest_grades_permille"][edge],
         ),
-    ) == {(1, 3): (12 + 23, 200), (3, 1): (32 + 21, 200)}
+    ) == {(1, 3): (12 + 23, 200, 23), (3, 1): (32 + 21, 200, 32)}
 
 
 def test_pieces_with_and_without_a_class_are_refused():

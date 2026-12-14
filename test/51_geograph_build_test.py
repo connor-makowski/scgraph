@@ -973,7 +973,7 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
             find_source(osm_region_multimodal, name), "url", source + path
         )
 
-    # With the option `elevation`, the build reads the tiles of the strait: the
+    # With the option `add_elevations`, the build reads the tiles of the strait: the
     # tiles around (0, 0), so that no build downloads a tile. Their ground is at
     # 40 m on the meridian 0, and rises 100 m for each tenth of a degree away
     # from it, so that a port and the road node of its connector differ.
@@ -986,7 +986,7 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
     strait = GeoGraph.build_geograph(
         "osm_region_multimodal",
         region="strait",
-        options={"elevation": True},
+        options={"add_elevations": True},
         cache_dir=tmp_path,
     )
 
@@ -1344,11 +1344,6 @@ def test_the_same_options_written_another_way_find_the_same_build(
             "residential",
             id="misspelt class",
         ),
-        # The command line gives this string for `--option elevation=yes`. The
-        # string is true for Python, so the network would get elevations.
-        pytest.param(
-            {"elevation": "yes"}, "true or false", id="elevation not a boolean"
-        ),
         # A misspelt travel profile: the message gives the closest name
         pytest.param(
             {"travel_profile": "trucks"},
@@ -1370,12 +1365,27 @@ def test_a_wrong_option_is_refused_before_any_download(
     assert _Source.served == []
 
 
+def test_an_add_elevations_option_that_is_not_a_bool_is_refused(
+    source, tmp_path
+):
+    # The command line gives this string for `--option add_elevations=yes`. The
+    # string is true for Python, so the network would get elevations.
+    options = {**_strait_options(source, ["trunk"]), "add_elevations": "yes"}
+
+    with pytest.raises(TypeError, match="true or false"):
+        GeoGraph.build_geograph(
+            "osm_extract_ways", options=options, cache_dir=tmp_path
+        )
+
+    assert _Source.served == []
+
+
 def _build_elevation_network_in_cache(source, tmp_path, monkeypatch):
     pytest.importorskip("osmium")
     # The ground rises 10 m for each 0.1 degree to the east
     rising_to_the_east = [[10 * column for column in range(11)]] * 11
     write_elevation_tile(tmp_path, "N00E000", rising_to_the_east)
-    options = {**_strait_options(source, ["primary"]), "elevation": True}
+    options = {**_strait_options(source, ["primary"]), "add_elevations": True}
     GeoGraph.build_geograph(
         "osm_extract_ways", options=options, cache_dir=tmp_path
     )
@@ -1385,39 +1395,19 @@ def _build_elevation_network_in_cache(source, tmp_path, monkeypatch):
     return options
 
 
-def test_a_network_built_with_elevation_keeps_its_elevations(
+def test_a_network_built_with_add_elevations_keeps_its_elevations(
     source, tmp_path, monkeypatch
 ):
     options = _build_elevation_network_in_cache(source, tmp_path, monkeypatch)
     road_1 = GeoGraph.build_geograph(
         "osm_extract_ways", options=options, cache_dir=tmp_path
     )
-    # `options={"elevation": True}` loads `elevation_gain` and `elevation_loss`
-    # automatically without needing a second call to `create_elevation_metrics`.
-    assert road_1.metrics == ["length", "elevation_gain", "elevation_loss"]
     # Road 1 climbs 1 m from node 1, at 0 E, to node 2, at 0.01 E
-    edges = road_1.get_edges()
-    gains = [edge["metric_weights"]["elevation_gain"] for edge in edges]
+    gains = [edge["elevation_gain"] for edge in road_1.get_edges()]
     assert sorted(gains) == [0, pytest.approx(1)]
-
-
-def test_build_geograph_skips_elevation_metrics_when_disabled(
-    source, tmp_path, monkeypatch
-):
-    options = _build_elevation_network_in_cache(source, tmp_path, monkeypatch)
-    road_1 = GeoGraph.build_geograph(
-        "osm_extract_ways", options=options, cache_dir=tmp_path
-    )
-    road_without_metrics = GeoGraph.build_geograph(
-        "osm_extract_ways",
-        options=options,
-        cache_dir=tmp_path,
-        load_elevation_metrics=False,
-    )
-    assert road_without_metrics.metrics == ["length"]
-    assert road_without_metrics.get_node_elevations() == (
-        road_1.get_node_elevations()
-    )
+    # The file credits the elevation tiles
+    sources = GeoGraph.get_scgraph_info(road_1.scgraph_file)["sources"]
+    assert "elevation" in [source["name"] for source in sources]
 
 
 def test_build_geograph_lazy_copies_options_dict(source, tmp_path, monkeypatch):
@@ -1429,8 +1419,8 @@ def test_build_geograph_lazy_copies_options_dict(source, tmp_path, monkeypatch):
         cache_dir=tmp_path,
         lazy=True,
     )
-    mutable_options["elevation"] = False
-    assert lazy_road.metrics == ["length", "elevation_gain", "elevation_loss"]
+    mutable_options["add_elevations"] = False
+    assert lazy_road.has_elevations
 
 
 def test_a_network_is_refused_without_its_required_option(tmp_path):
@@ -1505,7 +1495,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
         "max_km_between_nodes": 2,
         "min_node_count_of_component": None,
         "load_shapes": True,
-        "elevation": False,
+        "add_elevations": False,
     }
     # `osm_region_multimodal` reads the main roads and the ferries by default
     assert rows["osm_region_multimodal"]["option_defaults"] == {
@@ -1514,7 +1504,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
         "classes": sorted(MAIN_ROADS + FERRIES),
         "max_km_between_nodes": 2,
         "min_node_count_of_component": None,
-        "elevation": False,
+        "add_elevations": False,
     }
 
 

@@ -8,10 +8,7 @@ GeoJSON, graphjson, `.scgraph` files, OpenStreetMap files and OSMnx graphs.
 from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.deprecations import warn_deprecated_parameter
 from scgraph.infrastructure.step_logs import log_step
-from scgraph.search.graph_utils import (
-    check_load_elevation_metrics,
-    check_loader_arguments,
-)
+from scgraph.search.graph_utils import check_loader_arguments
 from scgraph.sources.geojson import read_line_pieces
 from scgraph.sources.osmnx import read_edge_pieces
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
@@ -295,7 +292,7 @@ class GeoGraphIO:
         - Save the current geograph as a binary network file, much faster to load than graphjson
         - The format is described in ARCHITECTURE.md, section "Network File Format", and in the header of each file
         - Only the graph, the nodes, their ids and node modes, their intermediate nodes, the classes of the edges, the metrics with their weights and the GeoGraph defaults are saved; `default_metric` is not saved
-        - The two metrics of `create_elevation_metrics` are saved as the elevations of the edges and of the nodes, in decimetres and metres. After a load, `create_elevation_metrics()` makes the two metrics again from the file
+        - The elevations of the nodes and of the edges are saved, if the geograph has them (see `add_elevations`)
         - The nodes are written node mode by node mode, in the order of `node_modes`, and in Hilbert order within each node mode (nodes close on the globe get close ids); the geograph itself is not renumbered, and each node keeps its id in `external_node_ids`
         - A geograph loaded from a network file or from OpenStreetMap already has this order, until an edit adds a node. While its edges and its nodes are not edited, the save writes the arrays that it holds, without a copy
         - Coordinates that are not finite numbers raise a ValueError
@@ -887,7 +884,7 @@ class GeoGraphIO:
         Returns:
 
         - A dict with the keys of the metadata of the file (`metrics`, `sources`, `node_modes` with the `node_count` of each node mode, `classes`, `pipeline`, ...), then `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`, `has_intermediate_nodes` and `has_external_node_ids`
-            - `nodes` and `edges` are counts. `has_intermediate_nodes` and `has_external_node_ids` are True when the file holds these arrays
+            - `nodes` and `edges` are counts. `has_intermediate_nodes`, `has_external_node_ids` and `has_elevations` are True when the file holds these arrays
             - With `sources`, the dict also has `attribution`, the credit line to cite with results ("credit (license); ..."), and `data_up_to`, the newest `version` of a source that is a date, or None if no source has one
         """
         return network_file.get_scgraph_info(filename)
@@ -897,8 +894,6 @@ class GeoGraphIO:
         filename: str | os.PathLike,
         reduce_iterations: int = -1,
         lazy: bool = False,
-        *,
-        load_elevation_metrics: bool = False,
     ) -> "GeoGraph":
         """
         Function:
@@ -910,6 +905,7 @@ class GeoGraphIO:
         - `intermediate_nodes` reads the file's edge shapes when asked for, read-only: `intermediate_nodes[i]` is a new mapping {destination: shape} each time, so editing a shape changes nothing and assigning raises a TypeError
         - `external_node_ids` reads the file's node ids, if it has them (otherwise each node's id is its position); `node_mode_ids` and `node_modes` give the node mode of each node
         - `classes` holds the classes of the file, if it has them, and `get_edges` gives the class of each edge
+        - A file that holds elevations gives them at once, without a download: `has_elevations` is True, `get_node_elevations` reads them, and `get_edges` gives the elevation changes of each edge (see `add_elevations`)
         - `metrics` holds the metrics of the file, with their weights. These raw metrics have no definition, so an edit of the network removes them with a `UserWarning` (see `add_edge`). `default_metric` is 'length'
         - `metadata` holds what the file says about how the network was built (`sources`, `pipeline`, ...), which `save_as_scgraph` writes back by default
         - `scgraph_file` is the path of the file that was read: `GeoGraph.get_scgraph_info(geograph.scgraph_file)` gives its `content_sha256` and the credit line to cite (`attribution`). A later change of the geograph, such as a merge, does not change `scgraph_file`.
@@ -933,14 +929,9 @@ class GeoGraphIO:
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
             - Default: False
-        - `load_elevation_metrics`
-            - Type: bool
-            - What: Whether to create `elevation_gain` and `elevation_loss` from the elevations stored in the file right after loading. Raises a `TypeError` for a non-bool value and a `ValueError` if the file holds no elevations
-            - Default: False
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
-        check_load_elevation_metrics(load_elevation_metrics)
         check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             return LazyGeoGraph(
@@ -948,7 +939,6 @@ class GeoGraphIO:
                     filename=filename,
                     reduce_iterations=reduce_iterations,
                     lazy=False,
-                    load_elevation_metrics=load_elevation_metrics,
                 )
             )
         filename = os.fspath(filename)
@@ -970,13 +960,6 @@ class GeoGraphIO:
         except ValueError as error:
             raise ValueError(f"{filename}: {error}") from error
         geograph.scgraph_file = filename
-        if load_elevation_metrics:
-            if geograph._elevations is None:
-                raise ValueError(
-                    f"{filename}: this network file holds no elevations, so "
-                    "`load_elevation_metrics=True` cannot create the elevation metrics"
-                )
-            geograph.create_elevation_metrics()
         geograph.create_reduction(reduce_iterations, lazy=True)
         # Every route snaps its points (node ids depend on how the file was sorted): the
         # index is built now, not at the first query (an empty network has none)

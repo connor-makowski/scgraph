@@ -46,10 +46,7 @@ from scgraph.network_distribution import network_release as pinned_network_relea
 from scgraph.infrastructure.files import is_offline
 from scgraph.network_distribution.cache_directory import resolve_cache_dir
 from scgraph.infrastructure.step_logs import log_step
-from scgraph.search.graph_utils import (
-    check_load_elevation_metrics,
-    check_loader_arguments,
-)
+from scgraph.search.graph_utils import check_loader_arguments
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph.geographs.geograph import GeoGraph
@@ -74,7 +71,6 @@ def _load_network(
     network_release: str | None,
     content_sha256: str | None,
     load_intermediate_nodes: bool,
-    load_elevation_metrics: bool,
 ) -> "GeoGraph":
     """Load the network of `GeoGraph.load_geograph` now. The arguments are those of
     that method."""
@@ -99,27 +95,19 @@ def _load_network(
             local_files_only=local_files_only,
         )
         return GeoGraph.load_from_scgraph(
-            str(released_file),
-            reduce_iterations=reduce_iterations,
-            load_elevation_metrics=load_elevation_metrics,
+            str(released_file), reduce_iterations=reduce_iterations
         )
-    if (
-        network_release,
-        content_sha256,
-        load_intermediate_nodes,
-        load_elevation_metrics,
-    ) != (
+    if (network_release, content_sha256, load_intermediate_nodes) != (
         None,
         None,
         True,
-        False,
     ):
         raise ValueError(
             f"'{name}' is not loaded from a network release: its name is not in "
             "the network release that this scgraph loads "
             f"({pinned_network_release.TAG}), or `geograph_url` is given. "
-            "`network_release`, `content_sha256`, `load_intermediate_nodes` and "
-            "`load_elevation_metrics` do not apply to it"
+            "`network_release`, `content_sha256` and `load_intermediate_nodes` "
+            "do not apply to it"
         )
     cache_path.mkdir(parents=True, exist_ok=True)
     cached_file = cache_path.joinpath(f"{name}.graphjson")
@@ -196,14 +184,13 @@ class GeoGraphNetworks:
         network_release: str | None = None,
         content_sha256: str | None = None,
         load_intermediate_nodes: bool = True,
-        load_elevation_metrics: bool = False,
     ) -> "GeoGraph":
         """
         Function:
 
         - Load a built-in GeoGraph by name, using a local cache.
         - A network release is a set of networks that the maintainers of scgraph build from open sources and publish together under one tag. A network of a network release is a released network. The name of a released network, such as `europe`, `world_sea` or `world_multimodal`, loads that network. `list_geographs` gives every name, and `guides/networks.md` describes each network (section *Released Networks*).
-        - For such a name, the first call downloads the network file, decompresses it, checks its content, then keeps it in the cache. Later calls read the cache without any network request. The arguments `network_release`, `content_sha256`, `load_intermediate_nodes` and `load_elevation_metrics` apply to these networks only. `select` gives a part of a network, such as its roads: `GeoGraph.load_geograph("europe").select(node_modes=["road"])`.
+        - For such a name, the first call downloads the network file, decompresses it, checks its content, then keeps it in the cache. Later calls read the cache without any network request. The arguments `network_release`, `content_sha256` and `load_intermediate_nodes` apply to these networks only. `select` gives a part of a network, such as its roads: `GeoGraph.load_geograph("europe").select(node_modes=["road"])`.
         - The points below apply to the seven networks of scgraph 3.6.0 (`marnet`, `us_freeway`, ...), which are published as `.graphjson` files.
         - On first call for a given name, downloads the .graphjson file from GitHub into the cache directory.
         - On subsequent calls, loads directly from cache without any network requests.
@@ -257,24 +244,18 @@ class GeoGraphNetworks:
             - Type: bool
             - What: Whether to load the shapes of the edges. The shape of an edge is the list of points that draw it on a map between its two nodes. False downloads a file of about half the size. The route lengths are the same, and a `coordinate_path` then goes in a straight line from node to node.
             - Default: True
-        - `load_elevation_metrics`
-            - Type: bool
-            - What: Whether to create `elevation_gain` and `elevation_loss` from the elevations stored in the released network file right after loading.
-            - Default: False
 
         Raises:
 
-        - `TypeError` if `load_elevation_metrics` is not a bool
         - `ValueError` if the downloaded file is damaged, or if it is not the file that scgraph records for the network release that it loads by default. The file does not enter the cache.
         - `ValueError` if the file does not have the digest of `content_sha256`, or if `network_release` is not a tag
-        - `ValueError` if `network_release`, `content_sha256`, `load_intermediate_nodes` or `load_elevation_metrics` is passed for a network that is not loaded from a network release, or if `load_elevation_metrics=True` is passed for a file without elevations
+        - `ValueError` if `network_release`, `content_sha256` or `load_intermediate_nodes` is passed for a network that is not loaded from a network release
         - `FileNotFoundError` if the network release does not have the file, or with `local_files_only` if the file is not in the cache
         - `ConnectionError` if the server refuses the download
         """
         from scgraph.geographs.geograph import LazyGeoGraph
 
         check_loader_arguments(reduce_iterations, lazy)
-        check_load_elevation_metrics(load_elevation_metrics)
         # The warnings come from this call, also for a lazy load that reads the network
         # later.
         built_in_geographs.warn_deprecated_load(name, geograph_url)
@@ -288,7 +269,6 @@ class GeoGraphNetworks:
             network_release,
             content_sha256,
             load_intermediate_nodes,
-            load_elevation_metrics,
         )
         return LazyGeoGraph(load_now) if lazy else load_now()
 
@@ -595,7 +575,6 @@ class GeoGraphNetworks:
         refresh: bool = False,
         local_files_only: bool | None = None,
         run_validation_cases: bool = False,
-        load_elevation_metrics: bool | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -661,10 +640,6 @@ class GeoGraphNetworks:
             - Type: bool
             - What: Whether to check the built network against the validation cases of its pipeline; a network that fails is not kept in the cache, and a RuntimeError names the failed cases; a network that the cache already holds is checked as it is, and stays
             - Default: False
-        - `load_elevation_metrics`
-            - Type: bool | None
-            - What: Whether to create `elevation_gain` and `elevation_loss` from the elevations stored in the built file right after loading. With None, defaults to True when `options` enables `"elevation"`, and False otherwise
-            - Default: None
 
         Returns:
 
@@ -673,8 +648,7 @@ class GeoGraphNetworks:
         Raises:
 
         - `RuntimeError` with `run_validation_cases` if the network fails a validation case, or if `work_dir` holds the files of a build of another version and `refresh` is false
-        - `TypeError` if the option `classes` is a string (give a list of names), or if `load_elevation_metrics` is not a bool or None
-        - `ValueError` if `load_elevation_metrics=True` is passed for a network file without elevations
+        - `TypeError` if the option `classes` is a string (give a list of names), or if the option `add_elevations` is not a bool
         - `ValueError` for not one of `name` and `pipeline`, an unknown name, a pipeline module named like a network of scgraph, a missing, refused or invalid region, a region without a source, an option that the network does not have, or a missing option, before any large download; with `local_files_only`, for `refresh=True` or a cached network of another file format
         - `FileNotFoundError` with `local_files_only` if the network is not in the cache
         - `ImportError` for the OpenStreetMap networks if `osmium` is not installed (`pip install scgraph[osm]`), before downloading the extract
@@ -682,7 +656,6 @@ class GeoGraphNetworks:
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
-        check_load_elevation_metrics(load_elevation_metrics, allow_none=True)
         check_loader_arguments(reduce_iterations, lazy)
         if lazy:
             options_copy = dict(options) if options is not None else None
@@ -699,7 +672,6 @@ class GeoGraphNetworks:
                     refresh=refresh,
                     local_files_only=local_files_only,
                     run_validation_cases=run_validation_cases,
-                    load_elevation_metrics=load_elevation_metrics,
                 )
             )
         from scgraph.pipelines.network_builder import build_network_file
@@ -715,15 +687,8 @@ class GeoGraphNetworks:
             local_files_only=local_files_only,
             run_validation_cases=run_validation_cases,
         )
-        should_load_elevation_metrics = (
-            bool((options or {}).get("elevation"))
-            if load_elevation_metrics is None
-            else load_elevation_metrics
-        )
         return GeoGraph.load_from_scgraph(
-            network_path,
-            reduce_iterations=reduce_iterations,
-            load_elevation_metrics=should_load_elevation_metrics,
+            network_path, reduce_iterations=reduce_iterations
         )
 
     @staticmethod

@@ -8,7 +8,7 @@ The cache directory holds four folders:
 | `networks/` | One folder for each built network, region and set of options, with a `cache.json` and the network file that it names | `build_network_file` |
 | `releases/` | One folder for each network release, with the files that `load_geograph` downloaded | `fetch_released_file` |
 | `.work/` | The work folder of each build that runs or that failed | `build_network_file` |
-| `elevation/` | The elevation tiles that `create_elevation_metrics` downloaded, in `elevation/skadi/` | `scgraph.sources.elevation_tiles` |
+| `elevation/` | The elevation tiles that `add_elevations` downloaded, in `elevation/skadi/` | `scgraph.sources.elevation_tiles` |
 
 `cache.json` names the network file of one build, in its own folder. The name of
 the file is the digest of its content. Example:

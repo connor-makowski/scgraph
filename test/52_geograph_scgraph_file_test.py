@@ -1290,7 +1290,7 @@ def test_a_part_of_one_node_mode_has_its_nodes_and_the_edges_between_them(
 
 # The elevation gain and loss of each edge of the road, port and sea file, in
 # decimetres, in the order of its edges. A reverse edge has the values swapped.
-# Then the elevation of each node, in metres.
+# Then the elevation of each node, in metres. A file may hold no steepest grades.
 ELEVATIONS_DM = {
     "edge_elevation_gains_dm": array("H", [12, 30, 0, 0, 7, 25, 0]),
     "edge_elevation_losses_dm": array("H", [30, 12, 25, 0, 0, 0, 7]),
@@ -1300,22 +1300,19 @@ ELEVATIONS_DM = {
 
 def _elevations_by_external_ids(geograph):
     # {(origin, destination): (gain, loss)}, with the external ids of the nodes
-    geograph.create_elevation_metrics()
     ids = geograph.external_node_ids
     return {
         (ids[edge["origin_id"]], ids[edge["destination_id"]]): (
-            edge["metric_weights"]["elevation_gain"],
-            edge["metric_weights"]["elevation_loss"],
+            edge["elevation_gain"],
+            edge["elevation_loss"],
         )
         for edge in geograph.get_edges()
     }
 
 
-def test_a_file_saved_with_its_elevations_gives_the_same_metrics(
-    tmp_path, monkeypatch
+def test_a_file_saved_with_its_elevations_gives_the_same_elevations(
+    tmp_path,
 ):
-    # Offline, `create_elevation_metrics` would raise if it read a tile
-    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, "d", more_arrays=ELEVATIONS_DM)
     GeoGraph.load_from_scgraph(path).save_as_scgraph(tmp_path / "saved.scgraph")
@@ -1330,19 +1327,9 @@ def test_a_file_saved_with_its_elevations_gives_the_same_metrics(
     }  # fmt: skip
 
 
-def test_a_file_with_elevations_credits_the_tiles(tmp_path):
-    path = str(tmp_path / "modes.scgraph")
-    _write_road_port_and_sea(path, "d", more_arrays=ELEVATIONS_DM)
-
-    sources = GeoGraph.get_scgraph_info(path)["sources"]
-
-    assert "elevation" in [source["name"] for source in sources]
-
-
 def test_a_part_of_one_node_mode_keeps_the_elevations_of_its_edges(
-    tmp_path, monkeypatch
+    tmp_path,
 ):
-    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, "d", more_arrays=ELEVATIONS_DM)
     every_edge = _elevations_by_external_ids(GeoGraph.load_from_scgraph(path))
@@ -1358,18 +1345,18 @@ def test_a_part_of_one_node_mode_keeps_the_elevations_of_its_edges(
     assert dict(zip(roads.external_node_ids, elevations)) == {10: 10, 11: 11}
 
 
-def test_an_edit_drops_the_elevations_of_the_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
+def test_an_edit_drops_the_elevations_of_the_file(tmp_path):
     path = str(tmp_path / "modes.scgraph")
     _write_road_port_and_sea(path, "d", more_arrays=ELEVATIONS_DM)
     geograph = GeoGraph.load_from_scgraph(path)
     # New edge ids: the elevations no longer fit. The edit also removes `toll`.
-    with pytest.warns(UserWarning, match="toll"):
+    with (
+        pytest.warns(UserWarning, match="elevations"),
+        pytest.warns(UserWarning, match="toll"),
+    ):
         geograph.add_edge(0, 4, 50.0)
 
-    # The call must read the tiles, and offline the cache has none
-    with pytest.raises(FileNotFoundError, match="elevation tile"):
-        geograph.create_elevation_metrics(cache_dir=tmp_path)
+    assert not geograph.has_elevations
 
 
 def test_a_part_of_two_node_modes_has_their_nodes_in_the_order_of_the_file(

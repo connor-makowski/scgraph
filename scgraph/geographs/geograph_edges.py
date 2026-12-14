@@ -84,16 +84,15 @@ class GeoGraphEdges:
         edge_arrays: tuple[array | memoryview, ...] | None,
         edge_class_ids: array | memoryview | None = None,
         edge_is_bridge_or_tunnel: array | None = None,
-        elevations: tuple | None = None,
+        elevations: dict | None = None,
     ) -> None:
         # Keep the arrays of the edges of `graph_object` for `_read_edge_arrays`:
         # `node_first_edge_ids`, `edge_destination_node_ids` and the lengths. `edge_class_ids` gives the
         # class id of each of these edges when a network file holds it. With
         # None, `_read_edge_class_ids` computes it. `edge_is_bridge_or_tunnel`
         # gives 1 for each edge on a bridge or in a tunnel (`load_from_osm`).
-        # `elevations` gives the elevation gain and loss of each edge in
-        # decimetres and the elevation of each node in metres, when a network
-        # file holds them. `create_elevation_metrics`
+        # `elevations` gives the elevation arrays of the network, by their names
+        # in a network file, when a network file holds them. `add_elevations`
         # computes them otherwise. An edit calls this method without these
         # arrays, because the edges change.
         self._edge_arrays = edge_arrays
@@ -136,6 +135,7 @@ class GeoGraphEdges:
         - A list with one dictionary for each edge, in the order of the origins: `{"origin_id", "destination_id", "length", "edge_class", "edge_mode", "metric_weights"}`
         - `length` is in `geograph_units`. `edge_class` is the name of the class of the edge and `edge_mode` is the edge mode of that class; both are None for an edge without a class
         - `metric_weights` is a dictionary `{name: weight}`: the weight of the edge in each metric other than `length`; infinity for an edge that is closed in the metric
+        - A geograph with elevations (see `has_elevations`) also gives `elevation_gain` and `elevation_loss`, the metres that the edge climbs and descends, and `steepest_grade_percent`, the steepest grade of the edge in its direction. A network file may hold the gains and the losses without the steepest grades: the dictionary then has no `steepest_grade_percent`. `add_elevations` gives the rules
         """
         node_first_edge_ids, edge_destination_node_ids, _ = (
             self._read_edge_arrays()
@@ -205,6 +205,19 @@ class GeoGraphEdges:
                 (name, metric_record.weights)
                 for name, metric_record in self._read_metrics().items()
             ]
+        # The arrays of the elevations, by the key of the dictionary of an edge.
+        # A value is in tenths of the unit of its key: decimetres for metres,
+        # and permille for percent (`scgraph.network_model.elevations`).
+        elevations = self._elevations or {}
+        elevation_values = [
+            (key, elevations[name])
+            for key, name in (
+                ("elevation_gain", "edge_elevation_gains_dm"),
+                ("elevation_loss", "edge_elevation_losses_dm"),
+                ("steepest_grade_percent", "edge_steepest_grades_permille"),
+            )
+            if name in elevations
+        ]
         for origin_id, edge_id in edges:
             destination_id = edge_destination_node_ids[edge_id]
             class_row = find_class(origin_id, destination_id)
@@ -217,6 +230,10 @@ class GeoGraphEdges:
                 "metric_weights": {
                     name: weights[edge_id]
                     for name, weights in weights_of_metrics
+                },
+                **{
+                    key: values[edge_id] / 10
+                    for key, values in elevation_values
                 },
             }
 

@@ -25,10 +25,10 @@ THE OPTIONS
   `GeoGraph.load_from_osm`, with the same meanings and the same defaults. The
   classes may come in any order. On the command line a value is JSON, so a rule is
   `--option 'travel_profile_rules={"follows_turn_restrictions": false}'`.
-- `elevation`: whether the network file keeps the elevation gain and loss of each
-  edge. False by default. With true, the build reads the elevation tiles of the
-  area, and `GeoGraph.build_geograph` loads the metrics `elevation_gain` and
-  `elevation_loss` automatically (pass `load_elevation_metrics=False` to skip them).
+- `add_elevations`: whether the build adds the elevation of each node, and the gain,
+  the loss and the steepest grade of each edge, as `GeoGraph.add_elevations` does.
+  False by default. With true, the build reads the elevation tiles of the area. The
+  geograph of the file then has them (`has_elevations`).
 
 WHAT THE NETWORK HOLDS
 
@@ -52,7 +52,7 @@ SOURCES AND LIMITS
 - The build takes the memory of `GeoGraph.load_from_osm`: its docstring gives the
   figure. A later call loads the network from the cache.
 - An address with another ending, a name that is not a class, an unknown travel
-  profile or rule, or an `elevation` that is not true or false raises an error
+  profile or rule, or an `add_elevations` that is not true or false raises an error
   before any download.
 """
 
@@ -91,7 +91,7 @@ OPTIONS = (
     "max_km_between_nodes",
     "min_node_count_of_component",
     "load_shapes",
-    "elevation",
+    "add_elevations",
 )
 
 _EXTRACT_SUFFIXES = (".osm.pbf", ".osm", ".osm.bz2")
@@ -116,20 +116,21 @@ def resolve_options(options: dict) -> dict:
 
     Raises:
         TypeError: `classes` is a string: a list of names is expected. A rule of
-            the travel profile has the wrong type.
+            the travel profile has the wrong type. `add_elevations` is not true or
+            false.
         ValueError: The address has another ending. `classes` holds a name that is
             not a class, or names that `GeoGraph.load_from_osm` does not load
             together, such as roads with railway lines. The travel profile or a
-            rule is unknown. `elevation` is not true or false.
+            rule is unknown.
     """
     if not options["url"].endswith(_EXTRACT_SUFFIXES):
         raise ValueError(
             f"The address of an extract ends with one of {_EXTRACT_SUFFIXES}: "
             f"got {options['url']}"
         )
-    if not isinstance(options.get("elevation", False), bool):
-        raise ValueError(
-            f"elevation is true or false: got {options['elevation']!r}"
+    if not isinstance(options.get("add_elevations", False), bool):
+        raise TypeError(
+            f"add_elevations is true or false: got {options['add_elevations']!r}"
         )
     read_travel_profile(
         options.get("travel_profile", DEFAULT_TRAVEL_PROFILE),
@@ -150,7 +151,7 @@ def build(
     max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
     min_node_count_of_component: int | None = None,
     load_shapes: bool = True,
-    elevation: bool = False,
+    add_elevations: bool = False,
     cache_dir: str | None = None,
 ) -> tuple[dict, list[dict], list[dict]]:
     """Read the ways of the extract, as `GeoGraph.load_from_osm` reads them.
@@ -161,7 +162,8 @@ def build(
             min_node_count_of_component, load_shapes: The arguments of
             `GeoGraph.load_from_osm`, with its defaults. `resolve_options` sorts the
             classes.
-        elevation: Whether the file keeps the elevation gain and loss of each edge.
+        add_elevations: Whether the build adds the elevations of the nodes and of
+            the edges.
         cache_dir: The cache directory, which keeps the elevation tiles.
 
     Returns:
@@ -200,7 +202,7 @@ def build(
     class_table = build_class_table(class_names)
     if not load_shapes:
         del arrays["edge_first_shape_point_ids"], arrays["shape_points"]
-    if elevation:
+    if add_elevations:
         step3_elevation.add_elevations(
             arrays,
             edge_is_bridge_or_tunnel,

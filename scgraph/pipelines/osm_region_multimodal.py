@@ -21,12 +21,11 @@ THE OPTIONS
   (`scgraph.network_assembly.polylines.MAX_KM_BETWEEN_NODES`).
 - `min_node_count_of_component`: the smallest number of nodes of a kept strongly
   connected component. None by default: the network keeps its largest component.
-- `elevation`: whether the network file keeps the elevation gain and loss of each
-  edge. False by default. With true, the build reads the elevation tiles of the
-  area, and warns before it downloads more than 100 MB of them.
-  `GeoGraph.build_geograph` loads the metrics `elevation_gain` and
-  `elevation_loss` automatically (pass `load_elevation_metrics=False` to skip them).
-  A value that is not true or false raises a `ValueError` before any download.
+- `add_elevations`: whether the build adds the elevation of each node, and the gain,
+  the loss and the steepest grade of each edge. False by default. With true, the
+  build reads the elevation tiles of the area, and warns before it downloads more
+  than 100 MB of them. A value that is not true or false raises a `TypeError` before
+  any download.
 
 WHAT THE NETWORK HOLDS
 
@@ -109,9 +108,9 @@ NODES AND SHAPES
   but its chains are contracted like those of a road.
 - The shape of each road, ferry or railway edge is simplified to within 50 m. Its
   length is measured on the full shape.
-- With the option `elevation`, each edge has its elevation gain and loss
-  (`step3_elevation`), read every 30 m along its simplified shape from the AWS
-  Terrain Tiles.
+- With the option `add_elevations`, each edge has its elevation gain, its elevation
+  loss and its steepest grade (`step3_elevation`), read every 30 m along its
+  simplified shape from the AWS Terrain Tiles.
 - One edge at most goes from a node to another. Of several roads from one junction
   to another, the build keeps the shortest of each class. The shortest of all joins
   the two junctions. Each other one passes through a node that the build adds at its
@@ -181,7 +180,7 @@ OPTIONS = (
     "classes",
     "max_km_between_nodes",
     "min_node_count_of_component",
-    "elevation",
+    "add_elevations",
 )
 # The classes of the roads and of the ferries of a build that names none, sorted as
 # `resolve_options` sorts the classes of a caller
@@ -197,13 +196,13 @@ def resolve_options(options: dict) -> dict:
 
     Raises:
         TypeError: `classes` is a string, or a rule of the travel profile has the
-            wrong type.
-        ValueError: `elevation` is not true or false. The travel profile or a rule
-            is unknown. A class is not a class of roads or of ferries.
+            wrong type. `add_elevations` is not true or false.
+        ValueError: The travel profile or a rule is unknown. A class is not a
+            class of roads or of ferries.
     """
-    if not isinstance(options.get("elevation", False), bool):
-        raise ValueError(
-            f"elevation is true or false: got {options['elevation']!r}"
+    if not isinstance(options.get("add_elevations", False), bool):
+        raise TypeError(
+            f"add_elevations is true or false: got {options['add_elevations']!r}"
         )
     read_travel_profile(
         options.get("travel_profile", DEFAULT_TRAVEL_PROFILE),
@@ -272,7 +271,7 @@ def build(
     min_node_count_of_component: int | None = None,
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
-    elevation: bool = False,
+    add_elevations: bool = False,
     keep_tiles: bool = True,
 ) -> tuple[dict, list[dict], list[dict]]:
     """Build the multimodal network of a region. `osm_world_multimodal` calls this
@@ -292,7 +291,8 @@ def build(
         work_dir: A folder where the build keeps files between its steps, so that a later
             build resumes from them. None keeps nothing.
         cache_dir: The cache directory, which keeps the elevation tiles.
-        elevation: Whether the file keeps the elevation gain and loss of each edge.
+        add_elevations: Whether the build adds the elevations of the nodes and of
+            the edges.
         keep_tiles: False deletes each elevation tile that the build downloaded, after
             its read.
 
@@ -385,10 +385,10 @@ def build(
     # a junction that still has one node, and each added node gets the connectors
     # of its junction.
     graph = assembly.forbid_turns(graph, forbidden_turns)
-    # 8. The elevation gain and loss of each edge, before the contraction. The
-    # flag of the bridges and the tunnels leaves the graph in every case.
+    # 8. The elevations of the nodes and of the edges, before the contraction.
+    # The flag of the bridges and the tunnels leaves the graph in every case.
     flags = graph.pop("edge_is_bridge_or_tunnel", None)
-    if elevation:
+    if add_elevations:
         with log_step(logger, "add the elevations", {}) as counts:
             step3_elevation.add_elevations(
                 graph,

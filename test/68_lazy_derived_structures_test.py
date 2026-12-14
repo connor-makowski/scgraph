@@ -869,23 +869,23 @@ def test_geograph_edit_removes_raw_metric_and_dependent_sum_and_fn_only(
     )
 
 
-def test_geograph_edit_removes_elevation_metrics_and_dependent_fuel_fn(
+def test_geograph_edit_removes_elevations_and_dependent_fuel_fn(
     tmp_path,
 ):
     write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
     geograph = _build_geograph()
-    geograph.create_elevation_metrics(cache_dir=tmp_path)
+    geograph.add_elevations(cache_dir=tmp_path)
     geograph.create_metric(
         "litres",
         edge_weight_fn=lambda e: (
-            0.25 * e["length"] + 0.009 * e["metric_weights"]["elevation_gain"]
+            0.25 * e["length"] + 0.009 * e["elevation_gain"]
         ),
         off_graph_weight_per_km=0.25,
     )
 
-    with pytest.warns(
-        UserWarning,
-        match="elevation_gain.*elevation_loss.*litres.*create_elevation_metrics",
+    with (
+        pytest.warns(UserWarning, match="removed its elevations"),
+        pytest.warns(UserWarning, match="litres.*create_metric"),
     ):
         geograph.add_edge(0, 3, 15.0, symmetric=True, edge_class="primary")
 
@@ -1257,7 +1257,7 @@ def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
     write_elevation_tile(tmp_path, "N00E000", [[100] * 11 for _ in range(11)])
     source = _build_geograph()
     source.create_metric("file_metric", weight_per_km=3.0)
-    source.create_elevation_metrics(cache_dir=tmp_path)
+    source.add_elevations(cache_dir=tmp_path)
     file_path = tmp_path / "full.scgraph"
     source.save_as_scgraph(file_path)
     shutil.rmtree(tmp_path / "elevation")
@@ -1471,7 +1471,7 @@ def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data
         nodes=[list(point) for point in _PRISM_NODES],
     )
     source.create_metric("file_metric", weight_per_km=3.0)
-    source.create_elevation_metrics(cache_dir=tmp_path)
+    source.add_elevations(cache_dir=tmp_path)
     file_path = tmp_path / "selective_metrics.scgraph"
     source.save_as_scgraph(file_path)
     shutil.rmtree(tmp_path / "elevation")

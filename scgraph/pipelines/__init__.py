@@ -273,7 +273,7 @@ the ways to keep. The caller gives the options to `build_geograph` as
 - `OPTIONS`, optional: the names of the options that the caller may give. Each name
   is a keyword parameter of `build` with a default, which is the default of the
   option. The default is a JSON value: a list, not a tuple. Example:
-  `OPTIONS = ("classes", "elevation")`.
+  `OPTIONS = ("classes", "add_elevations")`.
 
 `build_geograph` refuses a name that the pipeline does not declare, before any
 download. A pipeline checks the values in one of two places:

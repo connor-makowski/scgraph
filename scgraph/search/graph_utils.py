@@ -12,8 +12,7 @@ distances. `check_node_id`, `check_number` and
 builds. `check_hierarchy_options` checks the options of CH and TNR hierarchies
 for both builds. `ReductionSettings`, `CHSettings`, and `TNRSettings`
 hold saved reduction and hierarchy settings. `check_loader_arguments` checks
-the arguments of a loader that the reduction reads, and
-`check_load_elevation_metrics` checks its `load_elevation_metrics` argument.
+the arguments of a loader that the reduction reads.
 `read_target_names` checks the `targets` argument of `prepare()` and
 `reset_cache()`. `list_graph_algorithms` lists the public search algorithms of
 a `Graph`. `BUILTIN_LENGTH_ONLY_ALGORITHMS` lists the built-in searches that
@@ -561,34 +560,6 @@ def check_loader_arguments(reduce_iterations: object, lazy: object) -> None:
     _read_iterations(reduce_iterations, "reduce_iterations")
     if not isinstance(lazy, bool):
         raise TypeError(f"lazy must be a bool, not {lazy!r}")
-
-
-def check_load_elevation_metrics(
-    load_elevation_metrics: object, *, allow_none: bool = False
-) -> None:
-    """Check the `load_elevation_metrics` argument of a loader.
-
-    Args:
-        load_elevation_metrics: Whether the loader creates elevation metrics
-            from stored elevations.
-        allow_none: True when `load_elevation_metrics` also accepts None.
-
-    Raises:
-        TypeError: `load_elevation_metrics` has the wrong type.
-    """
-    if allow_none:
-        if load_elevation_metrics is not None and not isinstance(
-            load_elevation_metrics, bool
-        ):
-            raise TypeError(
-                "load_elevation_metrics must be a bool or None, "
-                f"not {load_elevation_metrics!r}"
-            )
-    elif not isinstance(load_elevation_metrics, bool):
-        raise TypeError(
-            "load_elevation_metrics must be a bool, "
-            f"not {load_elevation_metrics!r}"
-        )
 
 
 def read_target_names(
