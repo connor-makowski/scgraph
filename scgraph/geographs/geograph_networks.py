@@ -544,11 +544,11 @@ class GeoGraphNetworks:
         """
         Function:
 
-        - Download the online sources of a reference network once, build the network on this machine and keep it in the local cache; later calls load it from the cache, without any network request, until an upgrade of scgraph changes how that network is built
-        - With `offline=True` (or the environment variable `SCGRAPH_OFFLINE=1`), nothing is downloaded: a network built with another version of its pipeline is loaded with a warning (one of another file format is refused), and one that is not in the cache raises a FileNotFoundError
+        - Download the online sources of a reference network once. Build the network on this machine and keep it in the local cache. Later calls load the network from the cache, without any network request. A later call builds the network again when an upgrade of scgraph changes how the network is built
+        - With `offline=True`, or with the environment variable `SCGRAPH_OFFLINE=1`, the call downloads nothing. It loads a network that another version of its pipeline built, with a warning. It refuses a network of another file format. It raises a FileNotFoundError when the cache does not hold the network
         - Sources can take several GB (an OpenStreetMap extract of a country): a download above 100 MB is announced with a logging warning before it starts; `logging.basicConfig(level=logging.INFO)` shows each download and the credit to cite, and the DEBUG level shows each step of the build with its counts
-        - These networks are not the files that `load_geograph` returns: their node numbers differ, and the road and rail networks have more nodes, which the reduction at the load hides from a search
-        - The network file's header says what built it (pipeline, sources and the time their data is up to, software): `GeoGraph.get_scgraph_info(file)` reads it
+        - These networks differ from the files that `load_geograph` returns. Their nodes have other ids. The road and rail networks have more nodes. The load reduces the network, so a search does not visit these extra nodes (see `create_reduction`)
+        - The header of the network file says what built the network: the pipeline, the sources, the software, and the date of the newest data of each source. `GeoGraph.get_scgraph_info(file)` reads this header
         - The cache keeps one network for each name, list of `regions` and set of `pipeline_options`
         - `GeoGraph.list_buildable_geographs()` lists the networks, their options and who to credit
 
@@ -561,16 +561,16 @@ class GeoGraphNetworks:
         - `pipeline`
             - Type: module | None
             - Note: Keyword-only
-            - What: A pipeline module of your own, with the contract of `scgraph.pipelines` (for example a copy of one, adapted); it is cached under its last name (`my.cycleways` in `networks/cycleways/`), which must not be the name of a network of scgraph; two modules with the same last name share that cache entry, and `list_buildable_geographs` does not list it
+            - What: A pipeline module of your own. It has the functions and constants that `scgraph.pipelines` asks of a pipeline. A copy of a pipeline of scgraph, adapted, is a good start. The cache keeps the network under the last part of the module name: `my.cycleways` is kept in `networks/cycleways/`. This last part must not be the name of a network of scgraph. Two modules with the same last part share one cache entry. `list_buildable_geographs` does not list the module
 
         Optional Arguments, which are keyword-only. They come in the order of the questions that they answer: which network, where the files are, what is checked, when.
 
         - `regions`
             - Type: list[str] | None
-            - What: The regions of a network that needs them (`needs_regions` in `list_buildable_geographs()`, or a pipeline with `{region}` in a source URL); for `osm_region_multimodal`, the path of each Geofabrik extract, as in its download URL: `["europe/luxembourg"]`, `["north-america/us/texas"]` (all of them: https://download.geofabrik.de/index-v1-nogeom.json)
+            - What: The regions of a network that needs them. A network needs regions when `needs_regions` is True in `list_buildable_geographs()`, or when a source URL of your pipeline holds `{region}`. For `osm_region_multimodal`, a region is the path of an extract of Geofabrik, a site that publishes OpenStreetMap extracts. The path is the one in the download URL, such as `"europe/luxembourg"` or `"north-america/us/texas"`. https://download.geofabrik.de/index-v1-nogeom.json lists all the paths
             - Default: None
-            - Note: The build sorts the regions and keeps each one once, so the same regions in another order give the same network. One region is a list of one region
-            - Note: Several regions give one network. The build downloads the extract of each region and merges them into one file, so a road that crosses the border of two regions stays joined. Only a pipeline whose download takes several URLs builds several regions (`scgraph.pipelines`, *The download functions*)
+            - Note: The build sorts the regions and keeps each name once. So the same regions in another order give the same network. A call with one region gives a list with one name, such as `["europe/luxembourg"]`
+            - Note: Several regions give one network. The build downloads the extract of each region and merges the extracts into one file. So a road that crosses the border of two regions stays joined. Only a pipeline whose download function takes several URLs can build several regions (`scgraph.pipelines`, *The download functions*)
             - Example: `GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/france/haute-normandie", "europe/france/ile-de-france"])` builds the roads from Paris to the port of Le Havre
         - `pipeline_options`
             - Type: dict | None
@@ -578,7 +578,7 @@ class GeoGraphNetworks:
             - Default: None: no option
             - Example: `GeoGraph.build_geograph("osm_extract_ways", pipeline_options={"url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf", "classes": ["primary", "secondary"]})`
             - Note: An option with its default value counts as an option that is not given. For `osm_extract_ways`, the same classes in another order are the same options
-            - Note: An option that the network does not have raises a ValueError before any download. `osm_extract_ways` also refuses then an address with another ending, a name that is not a class, and an unknown travel profile
+            - Note: An option that the network does not have raises a ValueError before any download. `osm_extract_ways` raises a ValueError before any download in three more cases. Its `url` does not end with `.osm.pbf`, `.osm` or `.osm.bz2`. A name in its `classes` is not a class. Its `travel_profile` is unknown
         - `cache_dir`
             - Type: str | None
             - What: Path to the local cache directory
@@ -588,7 +588,7 @@ class GeoGraphNetworks:
             - What: The work folder, where the build keeps the downloaded sources and the files of its steps, so that a long build can be resumed
             - Default: None: a folder in the cache directory, which the build removes after it succeeds
             - Note: The build does not remove a folder that you give. A build that fails keeps its work folder, and the next call resumes from it
-            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When it records other values, the files of the folder may follow old rules. The build then empties its own folder, and refuses a `work_dir` that you give, with a RuntimeError, unless you pass `rebuild=True`
+            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When the file records other values, the files of the folder may come from a build with other settings. In this case, the build empties its own folder. It refuses a `work_dir` that you give, with a RuntimeError, unless you pass `rebuild=True`
         - `rebuild`
             - Type: bool
             - What: Whether to download the sources and build the network again even if the cache holds a current build. The build empties the work folder first, also a `work_dir` that you give
@@ -599,7 +599,7 @@ class GeoGraphNetworks:
             - Default: None: True if the environment variable `SCGRAPH_OFFLINE` is `1`, else False
         - `run_validation_cases`
             - Type: bool
-            - What: Whether to check the built network against the validation cases of its pipeline; a network that fails is not kept in the cache, and a RuntimeError names the failed cases; a network that the cache already holds is checked as it is, and stays
+            - What: Whether to check the built network against the validation cases of its pipeline. A network that fails a case is not kept in the cache, and a RuntimeError names the failed cases. A network that the cache already holds is checked too. If it fails, the call raises the error, and the network stays in the cache
             - Default: False
         - `lazy`
             - Type: bool
@@ -614,7 +614,11 @@ class GeoGraphNetworks:
 
         - `RuntimeError` with `run_validation_cases` if the network fails a validation case, or if `work_dir` holds the files of a build of another version and `rebuild` is false
         - `TypeError` if `regions` or the option `classes` is a string (give a list of names), if the option `add_elevations` is not a bool, or if `rebuild`, `run_validation_cases` or `lazy` is not a bool
-        - `ValueError` for not one of `name` and `pipeline`, an unknown name, a pipeline module named like a network of scgraph, missing, refused or invalid regions, a region without a source, several regions for a pipeline whose download takes one URL, an option that the network does not have, or a missing option, before any large download; with `offline`, for `rebuild=True` or a cached network of another file format
+        - `ValueError` when the call gives neither `name` nor `pipeline`, or gives both
+        - `ValueError` for an unknown `name`, or for a pipeline module that has the name of a network of scgraph
+        - `ValueError` for regions that are missing, refused or invalid, for a region without a source, or for several regions with a pipeline whose download takes one URL
+        - `ValueError` for an option that the network does not have, or for a missing option. The call raises the errors of this list before any large download
+        - `ValueError` with `offline`, for `rebuild=True` or for a cached network of another file format
         - `FileNotFoundError` with `offline` if the network is not in the cache
         - `ImportError` for the OpenStreetMap networks if `osmium` is not installed (`pip install scgraph[osm]`), before downloading the extract
         - `requests.HTTPError` or `ConnectionError` if a source can't be downloaded; a network already cached stays there. A build that fails keeps its downloaded sources in the work folder (`.work/` of the cache directory). The next call resumes from it. `clear_geograph_cache()` removes it

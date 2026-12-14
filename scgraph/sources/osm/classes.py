@@ -36,7 +36,8 @@ FERRIES = ("ferry", "shuttle_train")
 # The high-speed lines and the main lines. One read keeps roads and ferries, or
 # railway lines.
 MAIN_RAILWAY_LINES = ("rail_highspeed", "rail_main")
-# Every railway line: the branch lines and the other lines too
+# Every class of railway line: the main lines, the branch lines and the other lines.
+# No class holds yards, sidings and spurs (`select_rail`).
 RAILWAY_LINES = (*MAIN_RAILWAY_LINES, "rail_branch", "rail_other")
 
 # The second group names the roads and the paths of one scale. None of its named

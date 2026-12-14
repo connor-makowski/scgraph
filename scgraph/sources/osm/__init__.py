@@ -1,8 +1,15 @@
-"""The reader of OpenStreetMap files, with the rules that choose the ways of a read.
+"""The code that loads OpenStreetMap files, with the rules that choose the ways of the
+network.
 
-The package exports the named lists of classes of `classes` and the table of the
-travel profiles of `travel_profiles`, for the arguments `classes`,
-`travel_profile` and `travel_profile_rules` of `GeoGraph.load_from_osm`. Example:
+An OpenStreetMap file holds nodes, ways and relations. A way is a line of nodes, such
+as a road, a railway line or a river. A relation links other objects, such as the ways
+that meet at a junction with a turn restriction. Each object has tags, which are pairs
+of a key and a value.
+
+The package exports the named lists of classes, for the argument `classes` of
+`GeoGraph.load_from_osm`. It also exports `TRAVEL_PROFILE_TABLE`, the table of the
+travel profiles of `travel_profiles`, which the arguments `travel_profile` and
+`travel_profile_rules` of `GeoGraph.load_from_osm` use. Example:
 `from scgraph.sources.osm import MAIN_ROADS, FERRIES`.
 """
 

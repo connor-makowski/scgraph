@@ -9,8 +9,9 @@ sets no speed: a metric does. `TRAVEL_PROFILE_TABLE` has one row for each profil
 that starts with `name`. The code reads the fields of a row, and never tests the
 name of a profile.
 
-A way of OpenStreetMap is a line of a road or of a path, with tags. The class of a
-way is its `highway` value, or its `route` value for a ferry.
+A way of OpenStreetMap is a line of a road or of a path, with tags. A tag is a pair of
+a key and a value. The class of a way is its `highway` value, or its `route` value for
+a ferry.
 `scgraph.sources.osm.way_filter` keeps the ways of some classes, and calls three
 functions of this module:
 
@@ -18,8 +19,8 @@ functions of this module:
 - `get_way_direction` gives the directions of a way for a profile (rule 2).
 - `get_turn_restriction_kind` says what a relation forbids to a profile (rule 4).
 
-`read_travel_profile` gives the row of a profile, with the rules of the caller in
-place of its own rules.
+`read_travel_profile` gives the row of a profile. The rules of the caller replace
+the fields of this row.
 
 THE FIELDS OF A ROW
 
@@ -30,7 +31,7 @@ THE FIELDS OF A ROW
 | `classes_closed_by_default` | The classes that the profile may not take, unless an access tag more specific than `vehicle` and `access` opens the way. OpenStreetMap calls them default access restrictions |
 | `follows_one_way` | Whether the profile follows the tag `oneway` |
 | `follows_turn_restrictions` | Whether the profile follows the tag `restriction` of a turn restriction |
-| `limit_tag_keys` | For each value of a vehicle, the keys of the tags of its limits |
+| `limit_tag_keys` | For each name of `vehicle`, the keys of the tags that give the limit of a way for it, such as `maxheight` for `height_in_meters` |
 | `vehicle` | The values of the vehicle, by the names of `limit_tag_keys`. An empty dict applies no limit |
 
 The four profiles have these access tag keys:
@@ -56,11 +57,11 @@ a way for local traffic, and the read cannot tell such a trip from another.
 
 A way of a class in `classes_closed_by_default` is closed, unless an access tag
 key more specific than `vehicle` and `access` opens it. The general keys `vehicle`
-and `access` (`GENERAL_ACCESS_TAG_KEYS`) do not open such a way, as in OSRM. A car
-and a truck take no cycleway, footway, pedestrian street, path or steps. A bike and
-a person on foot take no motorway and no trunk road, with their links, and no
-shuttle train. A bike takes no footway, pedestrian street or steps. A person on
-foot takes no cycleway.
+and `access` (`GENERAL_ACCESS_TAG_KEYS`) do not open such a way. This is the rule of
+OSRM, an open-source routing engine. A car and a truck may not use a cycleway,
+footway, pedestrian street, path or steps. A bike and a person on foot may not use
+a motorway, a trunk road or a shuttle train. A bike may not use a footway, pedestrian
+street or steps. A person on foot may not use a cycleway.
 
 Examples:
 
@@ -77,17 +78,19 @@ RULE 2: THE DIRECTIONS
 
 The read takes the first of these steps that gives an answer:
 
-1. A tag `oneway:<key>`, with a key of `access_tag_keys`, applies to every
-   profile. `yes`, `true` and `1` give one way, in the order of the nodes of the
-   way. `-1` and `reverse` give one way, against that order. `no` gives both ways.
-   The first key that the way has with one of these values decides.
+1. A tag `oneway:<key>`, where `<key>` is one of the `access_tag_keys` of the
+   profile, decides the direction, also for a profile without `follows_one_way`.
+   `yes`, `true` and `1` make the way one way, in the order of the nodes of the
+   way. `-1` and `reverse` make it one way, against that order. `no` makes it a
+   way for both directions. The first key that the way has with one of these
+   values decides.
 2. A profile with the key `bicycle` goes both ways on a way whose `cycleway` value
    starts with `opposite`. This value is deprecated, and older data holds it.
 3. A profile without `follows_one_way` goes both ways.
 4. The tag `oneway` gives the direction, with the values of step 1. A motorway and
    a roundabout are one way without this tag. The values `reversible` and
-   `alternating` leave the way out, as in OSRM, because the direction of the way
-   changes with the time.
+   `alternating` exclude the way from the network, as in OSRM, because the
+   direction of the way changes with the time.
 5. The way goes both ways.
 
 Examples: a street with `oneway=yes` is one way for a car and for a bike, and
@@ -97,10 +100,10 @@ foot.
 
 RULE 3: THE LIMITS OF A VEHICLE
 
-The field `vehicle` gives the values of the vehicle. A way is closed when a tag of
-`limit_tag_keys` holds a lower limit than the value of the vehicle. A way with the
-value of the vehicle stays open. A limit tag holds only for a profile whose row has
-its key. A car reads `maxheight`, `maxweight` and `maxweightrating`. A truck also
+The field `vehicle` gives the values of the vehicle. A way is closed when one of the
+tags of `limit_tag_keys` gives a limit below the value of the vehicle. A way whose
+limit equals the value of the vehicle stays open. A profile applies a limit tag only
+when its row lists the key of this tag in `limit_tag_keys`. A car reads `maxheight`, `maxweight` and `maxweightrating`. A truck also
 reads `maxwidth`, `maxlength`, `maxaxleload`, `maxweight:hgv` and
 `maxweightrating:hgv`. A bike and a person on foot read no limit.
 
@@ -120,14 +123,15 @@ vehicle 4 m high.
 
 RULE 4: THE TURN RESTRICTIONS
 
-A turn restriction is a relation of the file (docstring of
-`scgraph.sources.osm.reader`). Its **kind** says what it forbids, such as
-`no_left_turn`. The read takes the first of these steps that gives an answer:
+A turn restriction is a relation of OpenStreetMap: an object with tags that links the
+ways that meet at a junction (docstring of `scgraph.sources.osm.reader`). Its **kind**
+says what it forbids, such as `no_left_turn`. The read takes the first of these steps that gives an answer:
 
-1. A relation whose tag `except` names a key of `access_tag_keys` does not hold
-   for the profile.
+1. A relation whose tag `except` names a key of `access_tag_keys` does not apply
+   to the profile.
 2. The tag `restriction:<key>`, for the first key of `access_tag_keys` that the
-   relation has, gives the kind. It binds only a profile with that key.
+   relation has, gives the kind. It applies only to a profile that has this key in
+   `access_tag_keys`.
 3. A profile with `follows_turn_restrictions` takes the kind of the tag
    `restriction`.
 
@@ -252,19 +256,19 @@ _TONNES_IN_UNIT = {"": 1, "t": 1, "st": 0.90718474, "lbs": 0.00045359237}
 def read_travel_profile(
     travel_profile: str, travel_profile_rules: dict | None = None
 ) -> dict:
-    """Return the row of a travel profile, with the rules of the caller in place of
-    its own rules.
+    """Return the row of a travel profile. The rules of the caller replace the
+    fields of this row.
 
     Example: `read_travel_profile("truck", {"vehicle": {"height_in_meters": 4.2}})`
     gives the row of `truck` in `TRAVEL_PROFILE_TABLE`, with a vehicle 4.2 m high.
     The function warns when a value of `vehicle` has no key in `limit_tag_keys`,
-    because the read then applies no limit for it.
+    because a load of an OpenStreetMap file then applies no limit for this value.
 
     Args:
         travel_profile: The name of a row of `TRAVEL_PROFILE_TABLE`.
         travel_profile_rules: The fields that replace the fields of the row, or
-            None. A list stands for a tuple, so the JSON form of a field is
-            accepted.
+            None. The function converts a list to a tuple, so the JSON form of
+            a field works.
 
     Returns:
         A new row. Its lists of names are tuples.

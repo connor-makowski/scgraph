@@ -389,8 +389,8 @@ class GeoGraphIO:
         - The nodes are the points where lines meet or end. A line is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`. The other points are the shape of the edges
         - Lines meet only at a point that they share: two lines that cross between their points are not joined
         - A line goes both ways. Each edge has the great-circle length of its line, in kilometers
-        - Of two lines between the same two nodes, the shortest is kept. With `class_property`, a longer line of another class is kept too, with one more node at its middle: this node has an id below zero in `external_node_ids`
-        - The read builds its graph with `scgraph.network_assembly.assembly`, as `load_from_osm` does: it builds the graph of the pieces, keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes along a Hilbert curve. `external_node_ids[i]` is the position of the point of node i among the points of the file, each counted once, in the order of the file: the node id of release 3.6.0
+        - Of the lines between two nodes, the shortest stays an edge. With `class_property`, the shortest line of each other class stays too, with a new node at its middle. This new node has an id below zero in `external_node_ids`
+        - The read builds its graph with `scgraph.network_assembly.assembly`, as `load_from_osm` does. It builds the graph of the pieces, keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes along a Hilbert curve. `external_node_ids[i]` is the node id that release 3.6.0 gave to the point of node i. This id counts the different points of the file in the order of the file, so a point that two lines share has one id
         - Release 3.6.0 made every point a node. `max_km_between_nodes=0` gives that graph again
         - The read does not simplify the lines. To simplify them first, call `scgraph.sources.geojson.simplify_geojson` with a `filename_out`, then load that file. `scgraph.geometry.visvalingam` and `scgraph.geometry.douglas_peucker` simplify one line
         - The geograph records the default reduction of `create_reduction`, which the first query builds
@@ -499,21 +499,22 @@ class GeoGraphIO:
 
         - Load a GeoGraph from an OpenStreetMap file (`.osm.pbf`, `.osm` or `.osm.bz2`)
         - Needs the optional dependency `osmium`: `pip install scgraph[osm]`
-        - A **way** of OpenStreetMap is a line of a road, of a railway or of another feature. `classes` says which kinds of ways the network may hold. By default, the read keeps every road and path that the travel profile may take, and the ferries
+        - A **way** of OpenStreetMap is a line of a road, of a railway or of another feature. `classes` says which kinds of ways the network may hold. By default, the read keeps the ferries and every road and path that the travel profile may take
         - The **travel profile** says which of these ways are open, in which directions, and which turns are forbidden (`travel_profile`). A way closed to the profile is left out. The routes of the network are the routes of the profile
         - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name of `classes` (its attribute `classes` gives the names). With a `way_filter_fn` that gives classes, it has one row for each class that `way_filter_fn` gives. The rows are in alphabetical order. `scgraph.network_model.edge_classes.build_class_table` gives the edge mode of each class
         - A railway line and a ferry go both ways
         - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A ferry is the exception: it joins the road nodes closest to its two ends, when both are within 2 km (`scgraph.sources.osm.reader.FERRY_END_KM`)
-        - Each edge has the length of its drawing, in kilometers, so it is never shorter than the straight line between its ends. The edge of a ferry goes from one road node to the other: its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
-        - One edge at most goes from a node to another. Of two ways of one class between the same two nodes, the shortest is kept. A longer way of another class is kept too, with one more node at its middle: this node has an id below zero in `external_node_ids`
-        - Nodes are the OSM nodes where kept ways meet or end; a way is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`, except a bridge or a tunnel, which is cut only where it meets another way
+        - Each edge has the length of the line through its nodes and its shape points, in kilometers. This length is never shorter than the straight line between its ends
+        - The edge of a ferry goes from one road node to the other. Its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
+        - Two nodes have at most one edge from the first to the second. Of the ways between them, the shortest stays an edge. The shortest way of each other class stays too, with a new node at its middle. This new node has an id below zero in `external_node_ids`
+        - The nodes are the OSM nodes where kept ways meet or end. A way is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`. A bridge or a tunnel is cut only where it meets another way
         - Nodes are numbered along a Hilbert curve (nodes close on the globe get close ids), and `external_node_ids[i]` is node i's OSM id
-        - A route makes no turn that a turn restriction of the file forbids to the travel profile
-        - Some junctions then have more than one node, with the same point and the same external id. `scgraph/network_model/turn_restrictions.py` explains these nodes
+        - A route makes no turn that a turn restriction of the file forbids for the travel profile
+        - Because of the turn restrictions, some junctions have more than one node. These nodes have the same point and the same external id. `scgraph/network_model/turn_restrictions.py` explains these nodes
         - Conditional turn restrictions and a turn restriction on a ferry are not read
-        - The read builds its graph with `scgraph.sources.osm.reader` and `scgraph.network_assembly.assembly`, as the OpenStreetMap pipelines do, on one node mode: it reads and cuts the ways, builds the graph, keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes. It neither contracts chains nor simplifies shapes
+        - The read builds its graph as the OpenStreetMap pipelines do, with `scgraph.sources.osm.reader` and `scgraph.network_assembly.assembly`. The graph has one node mode. The read cuts the ways, builds the graph, keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes. It neither contracts chains nor simplifies shapes
         - The geograph records the default reduction of `create_reduction`, which the first query builds
-        - The `metadata` of the geograph records the file as its source, with the credit of OpenStreetMap: "© OpenStreetMap contributors", under the ODbL 1.0. A save writes it, and `get_scgraph_info` gives it as the `attribution` of the file
+        - The `metadata` of the geograph records the file as its source, with the credit of OpenStreetMap, "© OpenStreetMap contributors". The credit names the license of the data, the Open Database License (ODbL 1.0). A save writes this credit to the file, and `get_scgraph_info` gives it as the `attribution` of the file
         - Memory: about 24 bytes for each node of the kept ways, and at most 64 MiB to read the file, whatever its size (`scgraph.sources.osm.id_filter`)
 
         Required Arguments:
@@ -528,27 +529,27 @@ class GeoGraphIO:
             - Type: str
             - What: The rules of the traffic of the network: `"car"`, `"truck"`, `"bike"` or `"foot"`, a person on foot. The rules say which ways are open, their directions, and the forbidden turns. The read checks the tags of each way against the rules of this profile. The docstring of `scgraph.sources.osm.travel_profiles` gives each rule with its tags
                 - Access: a tag such as `access=private`, `hgv=no` or `bicycle=no` closes a way. The most specific tag decides: `access=private` with `foot=yes` is open to a person on foot. A way for local traffic (`destination`) stays open
-                - Classes: a car and a truck take no cycleway, footway or path. A bike and a person on foot take no motorway and no trunk road, and a bike takes no footway. A tag of the profile such as `bicycle=yes` opens such a way. The general tags `access=yes` and `vehicle=yes` do not
-                - Directions: a car, a truck and a bike follow the one-way streets, and leave out a way with `oneway=reversible` or `oneway=alternating`. A tag such as `oneway:bicycle=no` or `oneway:foot=yes` holds for the profile of its key
+                - Classes: a car and a truck may not use a cycleway, a footway or a path. A bike and a person on foot may not use a motorway or a trunk road, and a bike may not use a footway. A tag of the profile such as `bicycle=yes` opens such a way. The general tags `access=yes` and `vehicle=yes` do not
+                - Directions: a car, a truck and a bike follow the one-way streets, and leave out a way with `oneway=reversible` or `oneway=alternating`. The tag `oneway:bicycle=no` applies to a bike, and the tag `oneway:foot=yes` applies to a person on foot
                 - Turn restrictions: a car, a truck and a bike follow them. A person on foot follows only a tag such as `restriction:foot`
             - Default: `"car"` (`scgraph.sources.osm.travel_profiles.DEFAULT_TRAVEL_PROFILE`)
             - Note: The travel profile has no effect on railway lines
             - Note: With `way_filter_fn`, the caller decides the open ways and their directions, and the travel profile chooses the turn restrictions only
         - `travel_profile_rules`
             - Type: dict | None
-            - What: The rules that replace those of the named profile, as fields of its row in `scgraph.sources.osm.TRAVEL_PROFILE_TABLE`. An unknown field raises a ValueError, and a value of the wrong type a TypeError
+            - What: The rules that replace those of the named profile, as fields of its row in `scgraph.sources.osm.TRAVEL_PROFILE_TABLE`. An unknown field raises a ValueError. A value of the wrong type raises a TypeError
             - Default: None: the rules of the named profile
-            - Example: `{"vehicle": {"height_in_meters": 4.2}}` with the profile `"truck"` leaves out a way with a lower `maxheight`. `maxheight=13'9"` is read as 4.19 m
+            - Example: a truck 4.2 m high on the roads between towns is `GeoGraph.load_from_osm(filename, travel_profile="truck", travel_profile_rules={"vehicle": {"height_in_meters": 4.2}}, classes=ROADS_BETWEEN_TOWNS)`. The read leaves out a way with a lower `maxheight`. `maxheight=13'9"` is read as 4.19 m
             - Example: `{"follows_turn_restrictions": False}` gives a network without the added nodes of the turn restrictions
-            - Note: The field `vehicle` holds the height, the width and the length in meters, and the weight and the axle load in tonnes. A value without its tag keys in `limit_tag_keys` has no effect, and the read warns. A bike and a person on foot read no limit
+            - Note: The field `vehicle` has five keys: `height_in_meters`, `width_in_meters`, `length_in_meters`, `weight_in_tonnes` and `axle_load_in_tonnes`. For a weight of 12 tonnes, give `{"vehicle": {"weight_in_tonnes": 12}}`. A key that has no tag keys in `limit_tag_keys` has no effect, and the read warns. A bike and a person on foot apply no limit
 
         Optional Arguments, which ways the network covers:
 
         - `classes`
             - Type: Iterable[str]
-            - What: The classes of the ways that the network may hold: its scale. A way is kept when its class is in `classes` and the travel profile may take it
+            - What: The classes of the ways that the network may hold, such as the roads between towns, or every street. A way is kept when its class is in `classes` and the travel profile may take it
                 - Named lists: `scgraph.sources.osm` gives tuples of names, and `+` joins them. `ROADS_BETWEEN_TOWNS` keeps the roads of a country, and `LOCAL_STREETS + CYCLEWAYS` keeps the streets of a town and the cycleways. The guide *Networks* gives each named list with its use
-                - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`: `scgraph.sources.osm.HIGHWAY_VALUES` holds them
+                - Roads: the class of a road is its `highway` value in OpenStreetMap. `["motorway", "motorway_link"]` keeps the motorways. A class name is one of the `highway` values of a road or of a path in the OpenStreetMap wiki, such as `residential` or `cycleway`. `scgraph.sources.osm.HIGHWAY_VALUES` holds these names
                 - Ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
                 - Railway lines: `rail_highspeed` is a line with `highspeed=yes`. Of the other lines, `rail_main` has `usage=main`, `rail_branch` has `usage=branch`, and `rail_other` has another `usage` value or none
             - Default: None: `ROADS_AND_PATHS` and `FERRIES`, so the network holds every street of the travel profile
@@ -558,7 +559,7 @@ class GeoGraphIO:
             - Note: A name may have no edge in the geograph: no way of the file has this class, or its ways are in a dropped component (`min_node_count_of_component`). The read logs these names at INFO
         - `way_filter_fn`
             - Type: Callable (tags -> int | tuple[int, str] | None), the tags of a way read as `tags.get(key)` or `key in tags`
-            - What: A way filter of the caller, in place of `classes` and of the access rules of the travel profile. It gives, from the tags of a way, its direction: 1 (one way, along its drawing), -1 (one way, against it), 0 (both ways), or None to leave the way out. In place of the direction, it may give a pair: the direction and the name of the class of the way. Any name is a class, such as `"river"`: a name that is not a `highway` value, a ferry or a railway class has the edge mode None
+            - What: A function of the caller that chooses the ways of the network. It replaces `classes` and the access rules of the travel profile. It takes the tags of a way and gives the direction of the way. The direction is 1 for one way in the order of the nodes of the way, -1 for one way against that order, and 0 for both ways. The function gives None to leave the way out. It may give a pair of the direction and the name of the class of the way. The name may be any name, such as `"river"`. A name that is not a `highway` value, a ferry or a railway class has the edge mode None
             - Default: None: the ways of `classes`
             - Note: `way_filter_fn` is for the ways that `classes` cannot name, such as a river. A call gives `classes` or `way_filter_fn`, not both
             - Note: When `way_filter_fn` gives a direction alone for every way, the geograph has no classes. `way_filter_fn` gives a class to every way that it keeps, or to none
@@ -580,7 +581,7 @@ class GeoGraphIO:
             - Type: int | None
             - What: The smallest number of nodes of a kept strongly connected component: a part of the network where every node can reach every other. A dropped part holds one-way dead ends, or fragments that the border of the extract cut off
             - Default: None: the read keeps only the largest component, so that origins and destinations are never placed on a dropped part
-            - Note: 0 keeps every node and every edge. A number above 0 drops the edges between two components, and parts without a road link to the others, such as islands, if they are smaller
+            - Note: 0 keeps every node and every edge. A number above 0 drops each component that has fewer nodes than this number, and the edges between two components. An island without a road link to the other parts is a component of its own
         - `load_shapes`
             - Type: bool
             - What: Whether to keep the shape of each edge, to draw routes
@@ -918,11 +919,11 @@ class GeoGraphIO:
         - The edges of OSMnx keep their directions. Each edge has the `length` of OSMnx, in kilometers. The edges of a street that goes both ways are cut at the same points
         - An edge is cut at the first point of its geometry where the edge since the previous node reaches `max_km_between_nodes`. A cut point becomes a node with an id below zero in `external_node_ids`. The parts of a cut edge share its length and its travel time in proportion to their great-circle lengths. `scgraph.sources.osmnx` explains the read
         - Each edge has the class of its `highway` value (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`. The class table lists the classes in alphabetical order. `scgraph.network_model.edge_classes.build_class_table` gives the edge mode of each class: `road` for a value of `HIGHWAY_VALUES`, and None for another value
-        - Of several edges from one node to another, the shortest is kept, with its class, its travel time and its shape. The shortest edge of each other class is kept too, with one more node at its middle: this node has an id below zero in `external_node_ids`
-        - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one (`add_edge_travel_times` of OSMnx). `get_shortest_path(metric="travel_time")` then finds the fastest route: its result has the kilometers of this route in `length` and its seconds in `metric_totals["travel_time"]`. Set `geograph.default_metric = "travel_time"` to make it the metric of a query that names no `metric`
+        - Of several edges from one node to another, the read keeps the shortest, with its class, its travel time and its shape. It also keeps the shortest edge of each other class, with a new node at its middle. This new node has an id below zero in `external_node_ids`
+        - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one (`add_edge_travel_times` of OSMnx). With this metric, `get_shortest_path(metric="travel_time")` finds the fastest route. In its result, the key `length` gives the kilometers of this route, and `metric_totals["travel_time"]` gives its seconds. Set `geograph.default_metric = "travel_time"` to make it the metric of a query that names no `metric`
         - The read builds its graph with `scgraph.network_assembly.assembly`, as `load_from_osm` does: it keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes along a Hilbert curve. `external_node_ids[i]` is node i's id in OSMnx, its OSM id, when every id is an integer
         - The geograph records the default reduction of `create_reduction`, which the first query builds
-        - The `metadata` of the geograph records the credit of OpenStreetMap as its source: "© OpenStreetMap contributors", under the ODbL 1.0. A save writes it, and `get_scgraph_info` gives it as the `attribution` of the file
+        - The `metadata` of the geograph records the credit of OpenStreetMap as its source, "© OpenStreetMap contributors". The credit names the license of the data, the Open Database License (ODbL 1.0). A save writes this credit to the file, and `get_scgraph_info` gives it as the `attribution` of the file
 
         Required Arguments:
 

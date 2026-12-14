@@ -417,9 +417,9 @@ class GeoGraph(
         - The geograph that the method is called on does not change. Each route of the part is a route of this geograph, with the same length
         - The part keeps every metric, the classes, the elevations and the shapes of its edges, and the sources of its node modes. Its `metadata` records the arguments of the call in `selection`. `scgraph.network_assembly.network_selection` gives the steps
         - The part is not the network file of this geograph: its `scgraph_file` is None
-        - Each node of the part keeps its id in this geograph in `external_node_ids`, unless this geograph has external node ids of its own: the node then keeps them
+        - In `external_node_ids`, a node of the part has its node id in this geograph. If this geograph has external node ids of its own, the node keeps those ids instead
         - `select` decides which nodes and edges the memory holds. A metric decides which edges a route may take. `select(classes=...)` drops every edge of another class, also the connectors between two node modes. To route on some classes only, create a metric that closes the other classes, for example `create_metric("main_rail", class_weight_per_km={"rail_branch": None})`
-        - Example: `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` keeps the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of Europe
+        - Example: `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` keeps the roads and the railways of the Iberian Peninsula, with every sea lane, port and airport of the world
 
         Optional Arguments:
 
@@ -433,7 +433,7 @@ class GeoGraph(
             - Default: None (every edge)
         - `bbox`
             - Type: Sequence[float] | None
-            - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`. A node of a node mode that the bbox cuts is kept when it is inside the bbox
+            - What: A bounding box `(south, west, north, east)` in degrees, as in `get_nodes`. For the node modes of `node_modes_cut_by_bbox`, the part keeps only the nodes that are inside the box
             - Default: None (no node is cut)
         - `node_modes_cut_by_bbox`
             - Type: list[str] | None
@@ -442,7 +442,7 @@ class GeoGraph(
         - `min_node_count_of_component`
             - Type: int | None
             - What: The smallest number of nodes of a kept strongly connected component, a part where every node can reach every other node. None keeps the largest component only, and 0 keeps every node and every edge, as in the loaders of a source
-            - Default: 10. A bbox leaves small fragments of roads at its border, and 10 nodes drops them. The roads of an island are a separate component, and 10 nodes keeps them
+            - Default: 10. A bbox leaves small fragments of roads at its border. With the default of 10, `select` drops each component of fewer than 10 nodes, so it drops these fragments. The roads of an island are a separate component of more than 10 nodes, so `select` keeps them
 
         Returns:
 
@@ -451,7 +451,10 @@ class GeoGraph(
         Raises:
 
         - `TypeError` if `node_modes`, `classes` or `node_modes_cut_by_bbox` is a string (give a list of names)
-        - `ValueError` if a name is not a node mode or a class of this geograph, if the bbox has its south above its north or its west beyond its east, if `node_modes_cut_by_bbox` is given without `bbox`, or if the part holds no node
+        - `ValueError` if a name is not a node mode or a class of this geograph
+        - `ValueError` if the south of the bbox is above its north, or its west is beyond its east
+        - `ValueError` if `node_modes_cut_by_bbox` is given without `bbox`
+        - `ValueError` if the part holds no node
         """
         arrays, metadata = network_selection.select_part(
             *self._get_network_arrays(),
@@ -474,11 +477,11 @@ class GeoGraph(
         Function:
 
         - Return a new geograph that joins several geographs: all their nodes and edges, and connectors between them
-        - A hub is a node of the node mode `port`, `airport` or `rail_terminal`. A connector joins a hub to a road or rail node of another geograph, within 20 km of a road node or 10 km of a rail node: the closest node of the largest strongly connected component. Its length is the straight line times 1.2, in each direction. `scgraph.network_assembly.network_joining` gives the rules
+        - A hub is a node of the node mode `port`, `airport` or `rail_terminal`. A connector joins a hub to a road or rail node of another geograph. The road node is within 20 km of the hub, and the rail node within 10 km. The connector goes to the node closest to the hub, among the nodes of the largest strongly connected component. Its length is the straight line times 1.2, in each direction. `scgraph.network_assembly.network_joining` gives the rules
         - A join adds edges at the hubs and at the connection points only. Two geographs of neighbouring regions are not joined at their border: build them together with `build_geograph`
-        - The geographs that the call joins do not change. The call holds them, one copy of their network arrays, and a second copy while it orders the nodes
+        - The geographs that the call joins do not change. During the call, the memory holds these geographs and one copy of their network arrays. While the call orders the nodes, it holds a second copy
         - Limit: a connector is a straight line, which may cross a strait. The multimodal pipelines also check the water that the line of a connector crosses
-        - Example: `GeoGraph.join([paris, boston, GeoGraph.load_geograph("world_multimodal").select(node_modes=["sea", "port", "airport"])])` joins the roads of two regions to the airports of the world within 20 km of them
+        - Example: `GeoGraph.join([paris, boston, GeoGraph.load_geograph("world_multimodal").select(node_modes=["sea", "port", "airport"])])` joins the roads of `paris` and `boston` to the sea lanes, the ports and the airports of the world. A port or an airport gets a connector to a road node that is at most 20 km from it
 
         | Data | What the joined geograph holds |
         |---|---|
@@ -515,7 +518,12 @@ class GeoGraph(
         Raises:
 
         - `TypeError` if `hub_node_modes` is a string (give a list of names)
-        - `ValueError` if `geographs` holds fewer than two geographs, if a name of `hub_node_modes` is not a node mode of hubs, if `connection_points` is given with more than two geographs, if the geographs have different `geograph_units`, if the joined geograph has more than 256 node modes or 255 classes, or if a class name has two edge modes
+        - `ValueError` if `geographs` holds fewer than two geographs
+        - `ValueError` if a name of `hub_node_modes` is not a node mode of hubs
+        - `ValueError` if `connection_points` is given with more than two geographs
+        - `ValueError` if the geographs have different `geograph_units`
+        - `ValueError` if the joined geograph has more than 256 node modes or more than 255 classes
+        - `ValueError` if a class name has two edge modes
         """
         arrays, metadata = network_joining.join_network_arrays(
             [geograph._get_network_arrays() for geograph in geographs],
