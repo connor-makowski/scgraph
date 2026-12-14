@@ -243,7 +243,7 @@
 //   and the limit can keep some beaten edges. Every shortest length stays, up to rounding in
 //   its last digits.
 //   The value comes from the setting of create_reduction(). The rule of its value "auto" is in
-//   scgraph/graph_utils.py. The second level reduces most kept nodes of the first level. So the
+//   scgraph/search/graph_utils.py. The second level reduces most kept nodes of the first level. So the
 //   nodes that it keeps are joined by many contracted edges (ARCHITECTURE.md, section 4), and
 //   many of these edges are beaten.
 //   Example, used in every part: three kept nodes A, B and C, and three one-way edges.
@@ -401,7 +401,7 @@ std::pair<double, double> find_largest_and_median_finite_weight(std::span<const 
 
 // RoutesToTheBoundary is the setting routes_to_the_boundary of create_reduction() for one
 // level. AUTO lets build_graph_reduction choose with the rule of should_store_routes_to_the_boundary.
-// scgraph.helpers.graph_reduction.RoutesToTheBoundary has the same three values.
+// scgraph.search.graph_reduction.RoutesToTheBoundary has the same three values.
 enum class RoutesToTheBoundary { AUTO, STORED, SEARCHED };
 
 // MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SEARCH_ROUTES is the constant of the rule
@@ -413,7 +413,7 @@ enum class RoutesToTheBoundary { AUTO, STORED, SEARCHED };
 inline constexpr int64_t MIN_KEPT_NODE_COUNT_PER_NODE_OF_THE_LARGEST_CHAIN_TO_SEARCH_ROUTES = 140;
 
 // should_store_routes_to_the_boundary applies the rule of routes_to_the_boundary = "auto" to one
-// level. The docstring of Graph.create_reduction (scgraph/graph_reducer.py) states the rule for
+// level. The docstring of Graph.create_reduction (scgraph/search/graph_reducer.py) states the rule for
 // a user.
 //
 // WHY THE RULE HOLDS

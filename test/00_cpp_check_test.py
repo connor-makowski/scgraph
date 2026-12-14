@@ -1,7 +1,8 @@
 import os
 
 from scgraph.utils import has_cpp
-from scgraph import Graph, array_views
+from scgraph import Graph
+from scgraph.network_model import array_views
 
 
 def test_cpp_availability():
@@ -23,7 +24,7 @@ def test_cpp_availability():
         assert (
             not has_cpp()
         ), "Expected an installation without the C++ extension"
-        assert Graph.__module__ == "scgraph.graph"
+        assert Graph.__module__ == "scgraph.search.graph"
 
 
 if __name__ == "__main__":

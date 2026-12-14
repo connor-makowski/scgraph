@@ -87,8 +87,8 @@ def build_main_roads(files, *, work_dir=None):
     mode: read and cut the ways, store the pieces as a graph, assemble the arrays.
     Its select functions give no class.
     """
-    from scgraph import network_assembly
-    from scgraph.helpers import osm
+    from scgraph.network_assembly import assembly
+    from scgraph.sources.osm import reader as osm
     from scgraph.pipelines.steps import step1_osm_sources
 
     pieces = osm.build_way_pieces(
@@ -99,8 +99,8 @@ def build_main_roads(files, *, work_dir=None):
         os.path.join(work_dir, "ways") if work_dir else None,
         ferry_selects={"road": osm.select_vehicle_ferries},
     )
-    graph = network_assembly.build_graph_from_pieces(pieces["road"])
-    arrays = network_assembly.assemble_network(
+    graph = assembly.build_graph_from_pieces(pieces["road"])
+    arrays = assembly.assemble_network(
         graph,
         max_km_between_nodes=step1_osm_sources.MAX_KM_BETWEEN_NODES,
         min_component_nodes=None,  # only the largest component

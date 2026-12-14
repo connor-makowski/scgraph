@@ -10,8 +10,8 @@ from decimal import Decimal
 import pytest
 
 from scgraph import GeoGraph, GridGraph
-from scgraph.graph import Graph as PyGraph
-from scgraph.helpers.geojson import simplify_geojson
+from scgraph.search.graph import Graph as PyGraph
+from scgraph.sources.geojson import simplify_geojson
 
 from helpers import CppGraph, needs_the_cpp_extension
 

@@ -83,7 +83,7 @@
 //     its window only. A NeighborIds that moves takes its new memory from the context of the
 //     thread. The result of a window is the same in any order of the windows.
 //   - A test reads the count of the ids and which ids a NeighborIds holds, never their order.
-//     The pure-Python version (helpers/node_marking.py) runs the same two stages,
+//     The pure-Python version (search/node_marking.py) runs the same two stages,
 //     one window after the other, then the same later tests, in the same order. So both
 //     versions give the same marks.
 //
@@ -117,7 +117,7 @@
 //       time of a read is not the reason for a constant.
 
 // NODE_COUNT_OF_WINDOW is the node count of a window of stage 1. WHY THESE VALUES
-// says why it is a constant and why it has this value. helpers/node_marking.py holds
+// says why it is a constant and why it has this value. search/node_marking.py holds
 // the same value, because the two builds give the same marks only with the same window.
 inline constexpr int32_t NODE_COUNT_OF_WINDOW = 4096;
 

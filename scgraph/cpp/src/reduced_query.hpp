@@ -108,7 +108,7 @@
 //   Example: the path 1, 2, 3, 4, 5 has the length 3 + 4 + 1 + 2 = 10 in the graph of the caller.
 //
 // THE PURE-PYTHON VERSION
-//   GraphReducer.run_with_reduced (scgraph/graph_reducer.py) gives the same lengths. When an origin
+//   GraphReducer.run_with_reduced (scgraph/search/graph_reducer.py) gives the same lengths. When an origin
 //   node and a destination node share a chain, it runs Dijkstra on the graph of the level alone.
 
 struct ReducedQueryOptions {

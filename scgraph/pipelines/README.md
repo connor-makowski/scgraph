@@ -76,7 +76,7 @@ another cache directory. The option `--work-dir` gives the work folder and keeps
 
 The build below has eight steps. The modules of `scgraph/pipelines/steps` group them in four:
 read the sources (`step1_…`), join the networks (`step2_…`), assemble the network
-(`scgraph/network_assembly.py`, which `load_from_osm` uses too) and validate (`step4_…`). A
+(`scgraph/network_assembly/assembly.py`, which `load_from_osm` uses too) and validate (`step4_…`). A
 module name gives the group of a step, not its number:
 `step2_land_mask` does step 4.
 
@@ -116,7 +116,7 @@ Where to read more: `network_builder.py`, function `build_network_file`.
 
 #### 2. Reading and Cutting the Ways
 
-`scgraph.helpers.osm.build_way_pieces` reads the extract and keeps the ways that the pipeline
+`scgraph.sources.osm.reader.build_way_pieces` reads the extract and keeps the ways that the pipeline
 selects. A **way** is a line of OpenStreetMap: a part of a road, of a railway or of a ferry
 route. A **piece** is the part of a way between two nodes of the network.
 
@@ -145,10 +145,10 @@ The build follows these rules:
 - Each node mode has its own junctions and its own pieces. A road and a railway can share a
   node of OpenStreetMap at a level crossing. The build makes one node for each node mode
   there, so no route goes from a road to a railway at a level crossing.
-- `scgraph.helpers.osm.build_ferry_edges` keeps a vehicle ferry when each end is within 2 km of a
+- `scgraph.sources.osm.reader.build_ferry_edges` keeps a vehicle ferry when each end is within 2 km of a
   road node. The edge of a ferry has the length of its route, and of the straight line from each
   end to its road node. The ferries give 12 edges in this build, one for each direction.
-- `scgraph.network_assembly.build_graph_from_pieces` stores the pieces of each node mode as a
+- `scgraph.network_assembly.assembly.build_graph_from_pieces` stores the pieces of each node mode as a
   graph. Between two nodes, it keeps the shortest edge of each class. Two ferry routes of this
   build join the same two road nodes, so the file has 10 edges of the class `ferry`.
 - A graph holds one edge at most from a node to another. So the function keeps the shortest
@@ -156,8 +156,8 @@ The build follows these rules:
 - For example, a primary road and a shorter motorway join the same two junctions. The function
   splits the primary road. A query by time can then choose between the two roads.
 
-Where to read more: the docstrings at the top of `scgraph/helpers/osm.py` and of
-`scgraph/network_assembly.py`.
+Where to read more: the docstrings at the top of `scgraph/sources/osm/reader.py` and of
+`scgraph/network_assembly/assembly.py`.
 
 #### 3. Reading the Sea Lanes
 
@@ -205,7 +205,7 @@ Where to read more: the docstring at the top of `steps/step2_hub_connectors.py`.
 
 #### 6. Assembling the Graph
 
-`scgraph.network_assembly.assemble_network` keeps the connected part, contracts the chains and
+`scgraph.network_assembly.assembly.assemble_network` keeps the connected part, contracts the chains and
 orders the nodes.
 
 | Step | Nodes | Edges |
@@ -228,7 +228,7 @@ orders the nodes.
   forbids one turn at a junction, such as no left turn. Before this step, the pipeline applies the
   turn restrictions between two kept roads. A junction with a turn
   restriction then has more than one road node, at the same point
-  (`scgraph/turn_restrictions.py` explains why). Such a junction keeps all its nodes or loses
+  (`scgraph/network_model/turn_restrictions.py` explains why). Such a junction keeps all its nodes or loses
   them all, and no chain is contracted through it. The table above comes from the extract of
   2026-11-18, built without the turn restrictions. The numbers of this item come from another
   build, on the extract of 2026-11-16. There, the turn restrictions forbid 1,091 turns and
@@ -242,7 +242,7 @@ orders the nodes.
   the contraction. The contraction then adds up the values of the edges of each chain. The header credits the tiles with the lines of their
   [attribution page](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
 
-Where to read more: the docstring at the top of `scgraph/network_assembly.py`.
+Where to read more: the docstring at the top of `scgraph/network_assembly/assembly.py`.
 
 #### 7. Writing the Network File
 
@@ -502,7 +502,7 @@ maintainers see.
    records the tag of this network release, and loads its networks. The maintainer runs
    `python utils/pin_network_release.py TAG`, and a PR adds the new module to `dev`.
    - The script writes the tag, the `content_sha256` of each file and the counts of each
-     network into `scgraph/network_release.py`.
+     network into `scgraph/network_distribution/network_release.py`.
    - The script formats the module as `utils/prettify.py` does, so this formatter changes no
      line.
 4. **Update the documents.** The README and the guides of `guides/` hold no number of a
@@ -513,7 +513,7 @@ maintainers see.
 
 Two checks protect a published file. Job 1 stops a run whose tag is already published. And
 scgraph refuses a downloaded file whose `content_sha256` is not the one in
-`scgraph/network_release.py` (Part 4).
+`scgraph/network_distribution/network_release.py` (Part 4).
 
 ### Troubleshooting
 
@@ -551,7 +551,7 @@ where scgraph keeps network files on the machine of a user.
    the same `content_sha256` hold the same network. This check finds a download that was cut
    or damaged.
 3. **Check the pin.** For the pinned network release, the `content_sha256` must also be the one
-   that `scgraph/network_release.py` records. This check finds a file that was replaced on the
+   that `scgraph/network_distribution/network_release.py` records. This check finds a file that was replaced on the
    server. A file of another network release has the first check only.
 4. **Keep.** The cache keeps the decompressed file as
    `releases/networks-2026.12.01-dev.3/oceania.no_shapes.scgraph`. A later load makes no
@@ -586,7 +586,7 @@ Where to read more: the docstring of `fetch_released_file`, in `geograph_network
   cache keeps one network for each set of options. A function `resolve_options` checks them
   before any download. The docstring of `scgraph.pipelines` gives the rule.
 - **The classes of your pipeline.** A pipeline module can define `CLASS_TABLE`: a list with
-  one row `{"name": ..., "edge_mode": ...}` for each class, as in `scgraph/edge_classes.py`.
+  one row `{"name": ..., "edge_mode": ...}` for each class, as in `scgraph/network_model/edge_classes.py`.
   The runner reads `CLASS_TABLE` when `build` returns the arrays of the network file.
 - **The node modes of your pipeline.** `build` returns them as a table: one dict for each node mode,
   with its `name` and its `source`. A pipeline module that keeps this table in a

@@ -2,7 +2,7 @@ import json
 import tempfile
 from pathlib import Path
 from scgraph import GeoGraph
-from scgraph.geograph import LazyGeoGraph
+from scgraph.geographs.geograph import LazyGeoGraph
 from helpers import assert_result
 
 

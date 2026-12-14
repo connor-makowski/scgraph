@@ -18,11 +18,11 @@ import contextlib
 import struct
 from array import array
 
-from scgraph import network_assembly
-from scgraph.coordinates import encode_coordinate
-from scgraph.edge_classes import CLASS_IDS
-from scgraph.helpers.geojson import format_coord_list
-from scgraph.node_modes import get_default_node_mode_table
+from scgraph.network_assembly import assembly
+from scgraph.geometry.coordinates import encode_coordinate
+from scgraph.network_model.edge_classes import CLASS_IDS
+from scgraph.sources.geojson import format_coord_list
+from scgraph.network_model.node_modes import get_default_node_mode_table
 from scgraph.utils import hard_round, haversine
 
 PIPELINE_VERSION = 1
@@ -145,12 +145,12 @@ def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
         files: The path of the downloaded file of the source `sea_lanes`.
 
     Returns:
-        The graph as a dict of arrays, as `network_assembly.build_graph_from_pieces` returns
+        The graph as a dict of arrays, as `assembly.build_graph_from_pieces` returns
         it, with `edge_class_ids`. The edges have no shape points.
     """
     points, weights, class_ids = _read_lane_graph(files)
     node_first_edge_ids, edge_destination_node_ids, metric_length = (
-        network_assembly.build_csr_from_adjacency_list(weights)
+        assembly.build_csr_from_adjacency_list(weights)
     )
     graph = {
         "node_first_edge_ids": node_first_edge_ids,
@@ -173,7 +173,7 @@ def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
             ),
         ),
     }
-    return network_assembly.order_nodes(graph)
+    return assembly.order_nodes(graph)
 
 
 # The kind `sea_distances` measures between ports. This network has no port

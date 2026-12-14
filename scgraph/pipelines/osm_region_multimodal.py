@@ -21,8 +21,8 @@ WHAT THE NETWORK HOLDS
 - Roads. The network holds the motorway, trunk and primary roads, and their links.
   One-way roads are followed in their legal direction.
 - Turn restrictions. The network follows the turn restrictions of OpenStreetMap for
-  cars, between two of these roads. `scgraph.helpers.osm` explains which turn
-  restrictions are read. `scgraph/turn_restrictions.py` explains how a network
+  cars, between two of these roads. `scgraph.sources.osm.reader` explains which turn
+  restrictions are read. `scgraph/network_model/turn_restrictions.py` explains how a network
   follows them: a junction may have several nodes at the same point, with the same
   id.
 - Vehicle ferries. A vehicle ferry joins two road nodes, both ways. Its edge has the
@@ -123,11 +123,11 @@ SOURCES AND LIMITS
 import logging
 import os
 
-from scgraph import network_assembly
-from scgraph.coordinates import decode_coordinate
-from scgraph.node_modes import list_node_mode_names
-from scgraph.node_snapping import ROAD_NODE_MODE
-from scgraph.helpers.osm import (
+from scgraph.network_assembly import assembly
+from scgraph.geometry.coordinates import decode_coordinate
+from scgraph.network_model.node_modes import list_node_mode_names
+from scgraph.snapping.node_snapping import ROAD_NODE_MODE
+from scgraph.sources.osm.reader import (
     build_way_pieces,
     read_turn_restrictions,
     select_main_roads_with_class,
@@ -138,8 +138,8 @@ from scgraph.pipelines import eurostat_sea_lanes
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.pipelines.steps import step2_hub_connectors, step3_elevation
 from scgraph.pipelines.steps.step2_land_mask import LandMask
-from scgraph.step_logs import log_step
-from scgraph.turn_restrictions import list_forbidden_turns
+from scgraph.infrastructure.step_logs import log_step
+from scgraph.network_model.turn_restrictions import list_forbidden_turns
 
 logger = logging.getLogger(__name__)
 
@@ -252,13 +252,11 @@ def build(
         optional_modes=("rail",),
         ferry_selects={"road": select_vehicle_ferries_with_class},
     )
-    roads = network_assembly.build_graph_from_pieces(pieces["road"])
+    roads = assembly.build_graph_from_pieces(pieces["road"])
     layers = {"road": roads}
     # A region may have no railway. Its hubs then join the roads and the sea lanes.
     if len(pieces["rail"].km):
-        layers["rail"] = network_assembly.build_graph_from_pieces(
-            pieces["rail"]
-        )
+        layers["rail"] = assembly.build_graph_from_pieces(pieces["rail"])
     del pieces  # the graphs hold their own arrays
     # 2. The forbidden turns of the roads, as node ids of the road layer. The road layer
     # comes first in the join at the hubs (6), so its node ids do not change.
@@ -312,7 +310,7 @@ def build(
     # 7. Forbid the turns. It comes after the hubs: a hub is then joined to
     # a junction that still has one node, and each added node gets the connectors
     # of its junction.
-    graph = network_assembly.forbid_turns(graph, forbidden_turns)
+    graph = assembly.forbid_turns(graph, forbidden_turns)
     # 8. The elevation gain and loss of each edge, before the contraction. The
     # flag of the bridges and the tunnels leaves the graph in every case.
     flags = graph.pop("edge_is_bridge_or_tunnel", None)
@@ -323,7 +321,7 @@ def build(
             )
             counts["edges"] = len(graph["edge_destination_node_ids"])
     # 9. Keep the connected network, contract its chains, number its nodes
-    arrays = network_assembly.assemble_network(
+    arrays = assembly.assemble_network(
         graph,
         max_km_between_nodes=max_km_between_nodes,
         min_component_nodes=min_component_nodes,

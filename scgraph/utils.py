@@ -14,7 +14,7 @@ import os
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from math import pi, sin, cos, asin
-from scgraph.deprecations import warn_deprecated
+from scgraph.infrastructure.deprecations import warn_deprecated
 
 # The length of 1 km in each unit, by the exact definitions: 1 mile is 1.609344
 # km, and 1 foot is 0.3048 m. Every conversion of a length reads this table.

@@ -76,7 +76,7 @@
 //   reverse edge is missing or has no shape point.
 //
 // THE PURE-PYTHON VERSION
-//   helpers/reversed_shapes.py has the same two functions, with the same results and errors.
+//   network_model/reversed_shapes.py has the same two functions, with the same results and errors.
 
 // The message of the error of a damaged edge with a reversed shape, the same in both versions
 inline constexpr const char* REVERSED_SHAPE_ERROR =

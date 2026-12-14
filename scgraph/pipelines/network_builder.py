@@ -25,10 +25,11 @@ from pathlib import Path
 
 import requests
 
-from scgraph import network_file, pipelines
-from scgraph.files import download_file, is_offline
-from scgraph.geograph import GeoGraph
-from scgraph.geograph_cache import (
+from scgraph import pipelines
+from scgraph.network_model import network_file
+from scgraph.infrastructure.files import download_file, is_offline
+from scgraph.geographs.geograph import GeoGraph
+from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
     NETWORKS_FOLDER,
     WORK_FOLDER,

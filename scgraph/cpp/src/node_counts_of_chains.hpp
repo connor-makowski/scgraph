@@ -7,7 +7,7 @@
 
 // NodeCountsOfChains limits the node count of each chain while a reduction rule marks nodes.
 // The node marking of the reduction rules uses it (node_marking.hpp).
-// scgraph/helpers/node_counts_of_chains.py is its pure-Python version.
+// scgraph/search/node_counts_of_chains.py is its pure-Python version.
 //
 // WHAT IT ANSWERS
 //   A chain is a group of marked nodes that edges of the graph join, in either direction. A
@@ -44,7 +44,7 @@
 //   smallest networks.
 
 // DEFAULT_MAX_NODE_COUNT_OF_CHAIN is the default of max_node_count_of_chain, the largest node
-// count of a chain. scgraph/helpers/node_counts_of_chains.py has the same value.
+// count of a chain. scgraph/search/node_counts_of_chains.py has the same value.
 inline constexpr int32_t DEFAULT_MAX_NODE_COUNT_OF_CHAIN = 256;
 
 class NodeCountsOfChains {

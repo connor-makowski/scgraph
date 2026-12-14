@@ -66,7 +66,7 @@ Each graph operation has two implementations that give the same results:
 1. **C++ extension (`scgraph/cpp/`)**: compiled with nanobind, in C++20 with `-O3`. It is the faster one.
 2. **Pure Python**: used when the C++ extension is not compiled.
 
-`bmssp` is the one exception. Both builds run the same module, `scgraph/bmssp_search.py`, with the library bmsspy. bmsspy chooses its own solver: compiled when it has its extension, in pure Python otherwise.
+`bmssp` is the one exception. Both builds run the same module, `scgraph/search/bmssp_search.py`, with the library bmsspy. bmsspy chooses its own solver: compiled when it has its extension, in pure Python otherwise.
 
 ### Pipeline Subsystem (`scgraph.pipelines`)
 
@@ -74,14 +74,14 @@ The package `scgraph.pipelines` builds networks from their online sources. A pip
 
 * `network_builder.build_network_file` downloads the sources and calls `build` in a work folder. It writes a `.scgraph` file with the metadata of the build in its header, then moves the file into the cache.
 * `derived_networks.derive_network_file` writes a network file from another network file, the parent file, and downloads nothing. The derived file holds some node modes of the parent file, and the nodes of the node modes that `bbox_node_modes` names inside a bbox. It reads the header of the parent file only, and imports no pipeline.
-* The costly functions of `step2_land_mask` and of `scgraph.network_assembly` have a C++ version in `scgraph/cpp/src/` (`network_assembly.hpp`) and in `scgraph/cpp/src/pipelines/` (`land_mask.hpp`). Their pure-Python version gives the same results.
+* The costly functions of `step2_land_mask` and of `scgraph.network_assembly.assembly` have a C++ version in `scgraph/cpp/src/` (`assembly.hpp`) and in `scgraph/cpp/src/pipelines/` (`land_mask.hpp`). Their pure-Python version gives the same results.
 
 A build of roads runs these steps in this order. Each line says, on the right, what the step does for the turn restrictions.
 
 ```
 read the ways -> build the graph -> list the forbidden turns
      -> join the hubs            each junction still has one node
-     -> add the junction nodes   scgraph/turn_restrictions.py explains the method
+     -> add the junction nodes   scgraph/network_model/turn_restrictions.py explains the method
      -> keep the components      a junction keeps all its nodes or none
      -> contract the chains      never through a junction with several nodes
      -> order the nodes          the nodes of a junction stay together
@@ -164,8 +164,8 @@ A `GeoGraph` adds these attributes to its `Graph`:
 
 * **`nodes`**: The point of each node, as `[latitude, longitude]` in degrees.
 * **`external_node_ids`**: The id that each node has outside this network: in its data source (for example its 64-bit OpenStreetMap id), or in the file of release 3.6.0. A node that scgraph adds gets a negative id: a node added after the load, and the node that a build puts where it splits an edge. The node mode of a node and its id together name the node. A junction is one crossing of roads. In a network that follows turn restrictions, the node mode and the id name a junction, and a junction may have several nodes.
-* **Turn restrictions**: A network that follows the turn restrictions of its source gives some junctions more than one node. [`turn_restrictions.py`](scgraph/turn_restrictions.py) explains the method, with diagrams. The nodes of a junction follow each other. They have the same point, the same external id and the same node mode. The row of this node mode in `node_mode_table` has `has_turn_restrictions`.
-* **`node_mode_ids`**: A byte array that gives the node mode of each node, such as `road`, `sea` or `port`. Each node has one node mode. The value is the position of that node mode in `node_mode_table`, counted from 0. [`node_modes.py`](scgraph/node_modes.py) holds the rules of the table `node_mode_table`: the table of one node mode without a name, the names of the node modes, and the node mode ids of a network file. The attribute `node_modes` of a `GeoGraph` lists the names of its node modes, in the order of the table.
+* **Turn restrictions**: A network that follows the turn restrictions of its source gives some junctions more than one node. [`turn_restrictions.py`](scgraph/network_model/turn_restrictions.py) explains the method, with diagrams. The nodes of a junction follow each other. They have the same point, the same external id and the same node mode. The row of this node mode in `node_mode_table` has `has_turn_restrictions`.
+* **`node_mode_ids`**: A byte array that gives the node mode of each node, such as `road`, `sea` or `port`. Each node has one node mode. The value is the position of that node mode in `node_mode_table`, counted from 0. [`node_modes.py`](scgraph/network_model/node_modes.py) holds the rules of the table `node_mode_table`: the table of one node mode without a name, the names of the node modes, and the node mode ids of a network file. The attribute `node_modes` of a `GeoGraph` lists the names of its node modes, in the order of the table.
 * **`intermediate_nodes`**: The shape of each edge: `intermediate_nodes[u][v] = [[lat, lon], ...]`. The shape of an edge is the list of points that draw it on a map between its two nodes.
 * **Node order**: A `.scgraph` file numbers its nodes along a 2D Hilbert curve. This curve is one line that visits every cell of a square grid, so that cells close on the line are close on the grid. A network with several node modes groups its nodes by node mode first, in the order of `node_modes`, then orders each group along the curve. Two nodes that are close on the globe then have close ids: a search reads nearby parts of memory, and the snapping index is faster.
 
@@ -173,22 +173,22 @@ A `GeoGraph` adds these attributes to its `Graph`:
 
 A `GeoGraph` also holds the class of each edge and the metrics of the network. Its code is in these modules:
 
-* `scgraph/edge_classes.py` holds the class of each edge, and finds it by the two nodes of the edge.
-* `scgraph/metrics.py` holds the record of a metric, and computes its weights.
-* `scgraph/geograph.py` holds the constructor, the properties, the list of the nodes and the validation of nodes.
-* `scgraph/geograph_edges.py` holds the code that reads the edges and their classes.
-* `scgraph/geograph_hierarchies.py` holds the per-metric CH and TNR hierarchy configuration and preparation.
-* `scgraph/geograph_metrics.py` holds the code that creates and reads the metrics.
-* `scgraph/geograph_reduction.py` holds `create_reduction()` and `remove_reduction()`, and manages the shared reduction across metrics.
-* `scgraph/geograph_routing.py` holds the queries, their totals and their legs.
-* `scgraph/geograph_modifiers.py` holds the edits of the network.
-* `scgraph/geograph_io.py` holds the loaders and savers.
-* `scgraph/geograph_networks.py` holds the methods that load, build, list and clear the networks of scgraph.
+* `scgraph/network_model/edge_classes.py` holds the class of each edge, and finds it by the two nodes of the edge.
+* `scgraph/metrics/metric.py` holds the record of a metric, and computes its weights.
+* `scgraph/geographs/geograph.py` holds the constructor, the properties, the list of the nodes and the validation of nodes.
+* `scgraph/geographs/geograph_edges.py` holds the code that reads the edges and their classes.
+* `scgraph/geographs/geograph_hierarchies.py` holds the per-metric CH and TNR hierarchy configuration and preparation.
+* `scgraph/geographs/geograph_metrics.py` holds the code that creates and reads the metrics.
+* `scgraph/geographs/geograph_reduction.py` holds `create_reduction()` and `remove_reduction()`, and manages the shared reduction across metrics.
+* `scgraph/geographs/geograph_routing.py` holds the queries, their totals and their legs.
+* `scgraph/geographs/geograph_modifiers.py` holds the edits of the network.
+* `scgraph/geographs/geograph_io.py` holds the loaders and savers.
+* `scgraph/geographs/geograph_networks.py` holds the methods that load, build, list and clear the networks of scgraph.
 
 Two docstrings explain this code with an example:
 
-* The docstring of [`edge_classes.py`](scgraph/edge_classes.py) defines the class id and the edge id. It shows how the geograph finds the class of an edge by its two nodes, before and after an edit.
-* The docstring of [`metrics.py`](scgraph/metrics.py) defines a metric and an array by edge id. It shows how `create_metric` computes the weights.
+* The docstring of [`edge_classes.py`](scgraph/network_model/edge_classes.py) defines the class id and the edge id. It shows how the geograph finds the class of an edge by its two nodes, before and after an edit.
+* The docstring of [`metrics.py`](scgraph/metrics/metric.py) defines a metric and an array by edge id. It shows how `create_metric` computes the weights.
 
 * **The edges**: `graph_object._get_edge_arrays()` gives the edges by origin, in three arrays: `node_first_edge_ids`, `edge_destination_node_ids` and the lengths.
 * **Where the classes come from**: A loader gives the classes, or the constructor with its arguments `class_table` and `edge_classes`. `class_table` gives the rows `{"name", "edge_mode"}`. `edge_classes` gives, for each node, a dict from the destination of an edge to the name of its class. `intermediate_nodes` has the same structure.
@@ -196,8 +196,8 @@ Two docstrings explain this code with an example:
 * **The array of the class ids**: A network file and the weights per km of `create_metric` need a `uint8` array by edge id: the class id of each edge. The geograph keeps this array beside the arrays of the edges.
 * **The metrics**: Each metric is one record, with a `float64` array of weights by edge id and the weight per km of the off-graph legs (`off_graph_weight_per_km`). The record of `length` has no array: its weights are those of `graph_object`. The geograph builds this record without a read of the edges, and builds it again when `graph_object` or `geograph_units` changes. The attribute `metrics` lists the names of the metrics, and `metric_table` gives their rows.
 * **An edge without a class**: Its class id is 255, its edge mode is `None`, and it has no weight at a hub. In `create_metric`, it takes the weight per km of the edge mode `None`: a number of `weight_per_km` gives it, and a dict by edge mode gives it with the key `None`.
-* **The elevation metrics**: `create_elevation_metrics` creates the metrics `elevation_gain` and `elevation_loss` from elevation tiles. [`scgraph/helpers/elevation_tiles.py`](scgraph/helpers/elevation_tiles.py) reads the tiles and explains how it computes the two values, in pure Python in both builds.
-* **The kernels**: The kernels of the weights have a C++ version (`scgraph/cpp/src/metric_weights.hpp`) and a pure-Python version (`scgraph/helpers/metric_weights.py`).
+* **The elevation metrics**: `create_elevation_metrics` creates the metrics `elevation_gain` and `elevation_loss` from elevation tiles. [`scgraph/sources/elevation_tiles.py`](scgraph/sources/elevation_tiles.py) reads the tiles and explains how it computes the two values, in pure Python in both builds.
+* **The kernels**: The kernels of the weights have a C++ version (`scgraph/cpp/src/metric_weights.hpp`) and a pure-Python version (`scgraph/metrics/metric_weights.py`).
 * **The default metric**: `default_metric` names the metric of a query that names no metric. It is `length`, until a loader or the caller sets it. For example, `load_from_osmnx_graph` sets it to `travel_time` with `weight_key="travel_time"`, and the `length` of this geograph is still in km.
   * A query raises a `ValueError` while the geograph does not have its default metric, for example after an edit removes a raw default metric.
 * **One `Graph` for each metric**: For `length`, `get_graph_object(metric)` returns `graph_object`. For another metric, it builds a `Graph` from `node_first_edge_ids`, `edge_destination_node_ids` and the weights of the metric, at the first query by this metric.
@@ -271,7 +271,7 @@ flowchart TD
 The origin and the destination are dictionaries with `latitude` and `longitude` in degrees.
 
 ### 2. Network Snapping (`OrderedSnapIndex`)
-An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bounding boxes, with 8 children per box. The public class `scgraph.node_snapping.SnapIndex` indexes the points of a caller. It also takes points in a scattered order: it sorts a copy of them along a Hilbert curve.
+An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bounding boxes, with 8 children per box. The public class `scgraph.snapping.node_snapping.SnapIndex` indexes the points of a caller. It also takes points in a scattered order: it sorts a copy of them along a Hilbert curve.
 
 **The node modes.** By default, a query point snaps to its closest road node when the geograph has roads, and to its closest node otherwise. A geograph has roads when one of its nodes has the node mode `road`. With roads, a query point also snaps to a node of the node mode `None`: a node that `add_coord_node` added without `node_mode`. So a default query can start at a node that the user added.
 
@@ -279,14 +279,14 @@ An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bou
 
 **The indexes.** The geograph has one `OrderedSnapIndex` of all its nodes. It builds one more `OrderedSnapIndex` for each node mode, at the first query that snaps to this node mode. A query point snaps to the closest node among the indexes of its node modes. The nodes of a network file are sorted by node mode, so the index of a node mode reads the points of its nodes in the file.
 
-`scgraph/node_snapping.py` holds these indexes and gives the index of a query. Its docstring gives an example with real values.
+`scgraph/snapping/node_snapping.py` holds these indexes and gives the index of a query. Its docstring gives an example with real values.
 
 **The nodes.** The option `node_addition_type` chooses the nodes that the point is connected to, among the nodes of these node modes:
 * `'closest'`: the closest node.
 * `'quadrant'`: the closest node in each of the four quadrants around the point.
 * `'all'`: every node within `node_addition_lat_lon_bound` degrees of latitude and of longitude of the point. If there is none, the closest node.
 
-**A junction with several nodes.** A query point that is connected to one node of a junction is connected to each of them, at the same distance (`connect_to_nodes_of_junctions` in `scgraph/turn_restrictions.py`). So a route may end at any node of the junction. The same module says why this is also right for a route that starts there.
+**A junction with several nodes.** A query point that is connected to one node of a junction is connected to each of them, at the same distance (`connect_to_nodes_of_junctions` in `scgraph/network_model/turn_restrictions.py`). So a route may end at any node of the junction. The same module says why this is also right for a route that starts there.
 
 **The off-graph legs.** With `'quadrant'` or `'all'`, a point has several candidate nodes. The search multiplies the km of each off-graph leg by `node_addition_circuity` (default: 4). Without this penalty, a route could reach a distant node in a straight line, for example across land in a sea network, and not enter the network at a nearby node.
 
@@ -302,7 +302,7 @@ If the straight line from origin to destination is not longer than the shortest 
 The selected algorithm (default: `bidirectional_buckets`) runs from the origin candidates to the destination candidates:
 * The search runs on the graph of the metric of the query: `get_graph_object(metric)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.
 * No search takes a closed edge. When every route needs one, the search raises `PathNotFoundError`.
-* `dijkstra_buckets` and `bidirectional_buckets` group nodes into a ring of distance buckets instead of a priority queue (Dial's algorithm). [`scgraph/cpp/src/bucket_ring.hpp`](scgraph/cpp/src/bucket_ring.hpp) explains the bucket width, the ring size and the search steps; `scgraph/graph.py` is the pure-Python version.
+* `dijkstra_buckets` and `bidirectional_buckets` group nodes into a ring of distance buckets instead of a priority queue (Dial's algorithm). [`scgraph/cpp/src/bucket_ring.hpp`](scgraph/cpp/src/bucket_ring.hpp) explains the bucket width, the ring size and the search steps; `scgraph/search/graph.py` is the pure-Python version.
 * `a_star` uses a distance to the destination as a lower bound. The argument `heuristic_fn` is the function that gives this distance:
   * With `heuristic_fn=geograph.haversine`, the bound is the great-circle distance. The search computes it from the coordinates in radians, which the `GeoGraph` keeps.
   * With `heuristic_fn=geograph.cheap_ruler`, the bound is the distance that `cheap_ruler` returns.
@@ -311,7 +311,7 @@ The selected algorithm (default: `bidirectional_buckets`) runs from the origin c
   * The search stops when, for the node taken from the queue, the distance from the origin plus the lower bound reaches the length of the best route found. With more than 4 destination candidates, it computes no lower bound and works as Dijkstra does.
 * A search counts its node scans. A node scan is one pass over the edges of one node. When the search ends, it stores the count for its thread (`guides/routing.md`, *Logging*; `_last_search_in_thread` in Python, `tl_node_scans` in C++). `GeoGraph.get_shortest_path` reads it for its DEBUG record.
 
-**Pareto paths.** `GeoGraph.get_pareto_paths` runs the steps 1, 2 and 5 with the closest node of each point. Its step 3 is one search for every Pareto path, in the kernel `find_pareto_paths`. [`scgraph/cpp/src/pareto_paths.hpp`](scgraph/cpp/src/pareto_paths.hpp) explains it, and `scgraph/helpers/pareto_paths.py` is its pure-Python version. On a geograph that is not reduced, the kernel reads the arrays of the edges of the geograph and the weights of the metrics. On a reduced geograph, the search runs on the graph of the kept nodes of the reduction (`find_pareto_paths_on_reduction`, explained in [`scgraph/cpp/src/kept_node_graph.hpp`](scgraph/cpp/src/kept_node_graph.hpp)). It returns the same Pareto paths, with fewer labels. When an origin node and a destination node are in one chain, or when the reduction holds the lengths alone (no metric other than `length` and its plain sums), the search runs on the edges of the geograph.
+**Pareto paths.** `GeoGraph.get_pareto_paths` runs the steps 1, 2 and 5 with the closest node of each point. Its step 3 is one search for every Pareto path, in the kernel `find_pareto_paths`. [`scgraph/cpp/src/pareto_paths.hpp`](scgraph/cpp/src/pareto_paths.hpp) explains it, and `scgraph/search/pareto_paths.py` is its pure-Python version. On a geograph that is not reduced, the kernel reads the arrays of the edges of the geograph and the weights of the metrics. On a reduced geograph, the search runs on the graph of the kept nodes of the reduction (`find_pareto_paths_on_reduction`, explained in [`scgraph/cpp/src/kept_node_graph.hpp`](scgraph/cpp/src/kept_node_graph.hpp)). It returns the same Pareto paths, with fewer labels. When an origin node and a destination node are in one chain, or when the reduction holds the lengths alone (no metric other than `length` and its plain sums), the search runs on the edges of the geograph.
 
 ### 4. Path Expansion
 If the search ran on a reduced graph, `run_with_reduced` replaces each contracted edge of the path by the nodes of its chain.
@@ -335,7 +335,7 @@ Graph reduction hides the nodes that a search can skip, and joins the nodes that
 ```mermaid
 flowchart TD
     subgraph BuildTime["Pipeline Assembly (Static Contraction)"]
-        A["Flat CSR Arrays"] --> B["network_assembly.contract_chains"]
+        A["Flat CSR Arrays"] --> B["assembly.contract_chains"]
         B --> C["Contracted CSR Graph & Aggregated Polyline Shapes"]
         C --> D["Binary .scgraph Network File"]
     end
@@ -365,7 +365,7 @@ The code, the tests and the documents use these words for a reduction, each with
 
 `graph.create_reduction(iterations=-1, *, reduction_rule="star_mesh", level_count=1, max_node_count_of_chain="auto", routes_to_the_boundary="auto", max_edge_count_of_node_to_remove_beaten_edges="auto", lazy=False)` reduces a `Graph` in memory (`remove_reduction()` disables the reduction):
 
-1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. `scgraph/helpers/reduction_rules.py` (and `scgraph/cpp/src/reduction_rules.hpp`) defines every reduction rule and its node tests, with examples. Each reduction rule gives one test of one node or more. The passes run the first test in two stages (stage 1 in windows on several threads in C++, stage 2 over all nodes), then run each later test over all unmarked nodes on one thread (`scgraph/helpers/node_marking.py`).
+1. **Mark the nodes to hide**: A reduction rule marks them, and `reduction_rule` names it. `scgraph/search/reduction_rules.py` (and `scgraph/cpp/src/reduction_rules.hpp`) defines every reduction rule and its node tests, with examples. Each reduction rule gives one test of one node or more. The passes run the first test in two stages (stage 1 in windows on several threads in C++, stage 2 over all nodes), then run each later test over all unmarked nodes on one thread (`scgraph/search/node_marking.py`).
 
    | `reduction_rule` | The nodes that it hides | Its test |
    |---|---|---|
@@ -390,8 +390,8 @@ The code, the tests and the documents use these words for a reduction, each with
    * `reduced_graph_connections` reads stored routes. On a level without them, the C++ graph builds a second reduction with stored routes at the first read.
 4. **Add higher levels (`level_count` above 1, or `"auto"`)**: Steps 1 to 3 are the first level. The graph of the second level is the kept graph of the first level. Of several edges between two kept nodes, the kept graph keeps the one with the smallest weight. `create_reduction()` reduces this graph in the same way, with tests that accept extra edges: `has_no_more_extra_edges_than` with a bound that doubles from 1 to 1,024, then `has_neighbor`. The third level reduces the kept graph of the second level, and so on. A level is added only when the level below keeps more nodes than one chain of the new level can contain, and when the tests mark at least one node. A level also removes beaten edges through kept nodes that have at most `max_edge_count_of_node_to_remove_beaten_edges` outgoing edges (with `"auto"`, `0` at the first level and `256` at every higher level). A beaten edge joins two of its kept nodes, and a route of two edges through a third kept node is shorter (`scgraph/cpp/src/graph_reduction.hpp`, *BEATEN EDGES*).
 
-   `level_count` is the largest count of levels: an integer from 1 to 16, or `"auto"`. With an integer, `create_reduction()` adds levels until it reaches this count, or until it cannot add a level. With `"auto"`, it also stops when the tests of a new level mark fewer than 30 % of the nodes of its graph, or when this graph has 3 times the chain limit of the new level or fewer nodes. It builds 16 levels at most (`MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL`, `MIN_CHAINS_FOR_AUTO_LEVEL` and `MAX_LEVEL_COUNT` in `scgraph/helpers/reduction_rules.py`).
-   `max_node_count_of_chain="auto"` gives one chain limit to each level (`_get_auto_max_node_count_of_chain` in `scgraph/graph_utils.py`): 256 with 1 or 2 levels; 64, then 128 and 128 with 3 levels; 64 at every level with 4 levels or more, and with `level_count="auto"`.
+   `level_count` is the largest count of levels: an integer from 1 to 16, or `"auto"`. With an integer, `create_reduction()` adds levels until it reaches this count, or until it cannot add a level. With `"auto"`, it also stops when the tests of a new level mark fewer than 30 % of the nodes of its graph, or when this graph has 3 times the chain limit of the new level or fewer nodes. It builds 16 levels at most (`MIN_REDUCTION_PERCENT_FOR_AUTO_LEVEL`, `MIN_CHAINS_FOR_AUTO_LEVEL` and `MAX_LEVEL_COUNT` in `scgraph/search/reduction_rules.py`).
+   `max_node_count_of_chain="auto"` gives one chain limit to each level (`_get_auto_max_node_count_of_chain` in `scgraph/search/graph_utils.py`): 256 with 1 or 2 levels; 64, then 128 and 128 with 3 levels; 64 at every level with 4 levels or more, and with `level_count="auto"`.
 5. **Answer a query (`run_with_reduced`)**:
    * **Both ends outside chains**: a built-in algorithm searches the kept graph. With several levels, it searches the kept graph of the last level.
    * **Origin inside a chain**: the origin becomes a dictionary of distances to the boundary nodes of its chain.
@@ -404,7 +404,7 @@ The code, the tests and the documents use these words for a reduction, each with
 
 `iterations=-1`, the default, repeats the passes until a pass marks no new node. `iterations=1` runs one pass.
 
-The kernel `build_graph_reduction` is the function that builds a reduction, in C++ and in pure Python. It builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric. Two nodes keep every route that no other route dominates (*Dominates* in the table above). Of several routes with the same weights, the kernel keeps one. `Graph.create_reduction` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed. An edit of a graph drops the built reduction. The graph keeps its `ReductionSettings`, the saved arguments of `create_reduction()` (`scgraph/graph_utils.py`). The next search or `prepare()` that needs the reduction builds it again.
+The kernel `build_graph_reduction` is the function that builds a reduction, in C++ and in pure Python. It builds a reduction for one metric or for several. An edge of a reduction is one route, with one weight for each metric. Two nodes keep every route that no other route dominates (*Dominates* in the table above). Of several routes with the same weights, the kernel keeps one. `Graph.create_reduction` calls the kernel with the weights of the graph as its one metric. The internal method `Graph._reduce_with(reduction, metric_id)` makes a graph read a reduction that was built elsewhere, with the weights of one of its metrics. Several graphs can read one reduction, and the C++ build copies no array. A reduction is never changed. An edit of a graph drops the built reduction. The graph keeps its `ReductionSettings`, the saved arguments of `create_reduction()` (`scgraph/search/graph_utils.py`). The next search or `prepare()` that needs the reduction builds it again.
 
 Every loader of `GeoGraph` calls `GeoGraph.create_reduction` at the end of its load, unless it gets `reduce_iterations=0`. Every loader calls it with `lazy=True`: it records the reduction rule and the iterations, and builds nothing. The first query or `prepare()` that needs the reduction builds one reduction for every metric of the geograph (section 2, *Classes and Metrics*). So a user who creates metrics after the load pays one build. The reduction rule runs once, because every reduction rule reads the edges and not the weights. The kernel then runs once, with the weights of `length` and of each metric that is not a plain sum. A plain sum is a metric that `create_metric` made with `weighted_sum_of` and without `edge_weights`, while each metric that it names keeps its weights. `graph_object` and the graph of each metric read this reduction with the weights of their metric. The graph of a plain sum reads the same arrays, with one array of weights for each reduced graph: the same sum of the weights of the metrics that it names. Called without `lazy=True`, `create_reduction()` builds the reduction at the call.
 
@@ -417,21 +417,21 @@ Each row of the table names a part of the reduction. It gives the functions of t
 | Part | Python | C++ | Test to run first |
 |---|---|---|---|
 | The check of the settings | `graph_utils.read_reduction_settings` | The binding calls the Python function (`read_reduction_settings` in `bindings/graph_bindings.cpp`) | `test/61` |
-| The marks | `helpers/node_marking.mark_reduced_nodes`, with the tests of `helpers/reduction_rules.py` | `mark_reduced_nodes` in `node_marking.hpp`, with the tests of `reduction_rules.hpp` | `test_dual_sided_reduction_parity_marnet` in `test/41` |
-| The build of a level | `GraphReducer._ensure_reduction` (*), `_build_reduction_from_marks`, `helpers/graph_reduction.build_graph_reduction` | `GraphReducer::build_configured_reduction` (*), `build_reduction_from_marks`, `build_graph_reduction` in `graph_reduction.cpp` | The general test of `test/33` |
+| The marks | `search/node_marking.mark_reduced_nodes`, with the tests of `search/reduction_rules.py` | `mark_reduced_nodes` in `node_marking.hpp`, with the tests of `reduction_rules.hpp` | `test_dual_sided_reduction_parity_marnet` in `test/41` |
+| The build of a level | `GraphReducer._ensure_reduction` (*), `_build_reduction_from_marks`, `search/graph_reduction.build_graph_reduction` | `GraphReducer::build_configured_reduction` (*), `build_reduction_from_marks`, `build_graph_reduction` in `graph_reduction.cpp` | The general test of `test/33` |
 | The form of a level (the rule of `"auto"`) | None: the pure-Python kernel stores every route | `should_omit_routes_to_the_boundary` and `should_store_routes_to_the_boundary` in `graph_reduction.cpp` | `test_routes_to_the_boundary_chooses_the_form_of_each_level` in `test/43` |
 | The kept graph and the higher levels | `GraphReducer._ensure_kept_graph`, `_add_second_level`, `_add_second_level_marked_by`; `GeoGraphReduction._add_higher_levels` for a geograph | `GraphReducer::ensure_kept_graph`, `build_configured_reduction`, `add_second_level`, `add_second_level_marked_by` | The cases "two levels" of the general test of `test/33` |
-| The beaten edges of a higher level | `helpers/graph_reduction._remove_beaten_edges_from_reduction` | `remove_beaten_edges_from_reduction` in `graph_reduction.cpp` | The case "two levels, stored" of the general test of `test/33` |
+| The beaten edges of a higher level | `search/graph_reduction._remove_beaten_edges_from_reduction` | `remove_beaten_edges_from_reduction` in `graph_reduction.cpp` | The case "two levels, stored" of the general test of `test/33` |
 | A query at a reduced node | `GraphReducer.run_with_reduced` (*) | `run_reduced_entries` (*) in `reduced_query.hpp`, called by `Graph::run_on_reduced_graph` in `graph.cpp`; `find_routes_to_the_boundary` in `searches_in_chain.cpp` | The general test of `test/33` |
 | The expansion of a path | `GraphReducer.expand_path`, `_find_hidden_nodes` (*) | `GraphReducer::expand_path`, `hidden_nodes` (*) | The general test of `test/33` |
 | What a reduction has built | `graph_reducer.build_reduction_level_statistics` | The binding calls the Python function | `test/43`, `test/68` |
 | The reduction of a geograph | `GeoGraphReduction._build_reduction` in `geograph_reduction.py` | It calls the kernel of the build | `test/62` |
 
-When a metric is created, created again or removed, the reduction no longer fits the metrics of the geograph. The next query builds it again for the new list, with the marks of the reduction rule that the geograph kept: no reduction rule runs. A plain sum needs no new reduction. An edit drops the reduction and the marks, and the next query runs the reduction rule again. The docstring of [`geograph_reduction.py`](scgraph/geograph_reduction.py) explains the reduction of a geograph, with an example.
+When a metric is created, created again or removed, the reduction no longer fits the metrics of the geograph. The next query builds it again for the new list, with the marks of the reduction rule that the geograph kept: no reduction rule runs. A plain sum needs no new reduction. An edit drops the reduction and the marks, and the next query runs the reduction rule again. The docstring of [`geograph_reduction.py`](scgraph/geographs/geograph_reduction.py) explains the reduction of a geograph, with an example.
 
 ---
 
-### Static CSR Contraction (`network_assembly.contract_chains`)
+### Static CSR Contraction (`assembly.contract_chains`)
 
 `contract_chains` works on the CSR arrays of a build:
 * It takes `(node_first_edge_ids, edge_destination_node_ids, weights, node_mode_ids, max_km_between_nodes, edge_class_ids, kept_node_flags)` and returns a `ContractedGraph` namedtuple:
@@ -439,7 +439,7 @@ When a metric is created, created again or removed, the reduction no longer fits
   * `node_first_edge_ids`, `edge_destination_node_ids`, `weights`: the contracted edges, as CSR arrays of the kept nodes.
   * `member_offsets`, `members`: the ids of the input edges that each contracted edge replaces.
 * `node_mode_ids` is optional. A chain is never contracted across two node modes.
-* `edge_class_ids` is optional: the class of each edge. The header of `scgraph/network_assembly.py` gives its rule.
+* `edge_class_ids` is optional: the class of each edge. The header of `scgraph/network_assembly/assembly.py` gives its rule.
 * `max_km_between_nodes` cuts a chain into pieces of about that length (default: no cut).
 * `kept_node_flags` is optional: one byte for each node. A node with a byte other than 0 is never removed. `assemble_network` flags the nodes of each junction that has several nodes, so that no edge is merged through such a junction.
 * A piece that would create a self-loop or a duplicate edge is split at its midpoint. So the node that the build put in the middle of a split edge is kept (the guide [Network Pipelines](scgraph/pipelines/README.md#2-reading-and-cutting-the-ways), step 2).
@@ -543,7 +543,7 @@ flowchart TD
 
 ### Persistent Filesystem Cache (`SCGRAPH_CACHE_DIR`)
 
-scgraph keeps the networks that it builds or downloads in a cache directory (default on Linux: `~/.cache/scgraph`). The module `scgraph/geograph_networks.py` loads, builds, lists and clears the networks of scgraph, and downloads the file of a network of a network release into the cache. The module `scgraph/built_in_geographs.py` downloads the seven networks of release 3.6.0 and warns that they are deprecated. `geograph_networks.py` converts each one. The module `scgraph/geograph_cache.py` holds the names of the folders below, the read and the write of `cache.json`, and the guard that refuses a save into `networks/`. The cache directory holds:
+scgraph keeps the networks that it builds or downloads in a cache directory (default on Linux: `~/.cache/scgraph`). The module `scgraph/geographs/geograph_networks.py` loads, builds, lists and clears the networks of scgraph, and downloads the file of a network of a network release into the cache. The module `scgraph/network_distribution/built_in_geographs.py` downloads the seven networks of release 3.6.0 and warns that they are deprecated. `geograph_networks.py` converts each one. The module `scgraph/network_distribution/cache_directory.py` holds the names of the folders below, the read and the write of `cache.json`, and the guard that refuses a save into `networks/`. The cache directory holds:
 * **Built networks**: `networks/<name>/<region>/<content_sha256>.scgraph` next to a `cache.json` that names the file and gives the download time. A build with options has one more folder, `options_<digest of the options>`, and the header of its file holds the options. The folder `networks/` holds a `CACHEDIR.TAG` file, so a backup tool can leave it out. A save also reads this tag: `save_as_scgraph` and `save_as_graphjson` refuse a file under a folder `networks/` that holds it.
 * **Built-in networks**: `<name>.graphjson` is a built-in network of release 3.6.0 that `load_geograph` downloaded. `<name>.scgraph` is its conversion, which the first load writes and later loads read. A damaged conversion is made again from the `.graphjson`.
 * **Network Releases**: `releases/<tag>/<name>.scgraph` is a network file that `load_geograph` downloaded from the network release `<tag>`, and `<name>.no_shapes.scgraph` is the same network without edge shapes. A file gets this name only after its content is checked, so a later load does not check it again. The guide [scgraph/pipelines/README.md](scgraph/pipelines/README.md), Part 4, shows the steps of a load.
@@ -655,7 +655,7 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 | `metadata.crs` | `str` | `EPSG:4326`. `read` and `write` refuse another value, and a header without this key. |
 | `metadata.metrics` | `list[dict]` | One row for each metric, `length` first. |
 | `metadata.node_order` | `str` | `"hilbert"`. `read` and `write` refuse another value, and a header without this key. |
-| `metadata.node_modes` | `list[dict]` | One row for each node mode: its `name`, the `source` of its node ids, and its `node_count`. A row has `"has_turn_restrictions": true` when the node mode follows turn restrictions: a junction may then have several nodes (`scgraph/turn_restrictions.py`). A row has `"edge_source"`, a source name, when the edges of the node mode come from another source than its node ids: the row of `airport` has `"edge_source": "flights"`. |
+| `metadata.node_modes` | `list[dict]` | One row for each node mode: its `name`, the `source` of its node ids, and its `node_count`. A row has `"has_turn_restrictions": true` when the node mode follows turn restrictions: a junction may then have several nodes (`scgraph/network_model/turn_restrictions.py`). A row has `"edge_source"`, a source name, when the edges of the node mode come from another source than its node ids: the row of `airport` has `"edge_source": "flights"`. |
 | `metadata.default_off_graph_circuity`, `metadata.default_node_addition_circuity` | `float` | The two circuity defaults of the `GeoGraph` that `save_as_scgraph` saved. A file without them (a file of a pipeline) loads with the defaults of the constructor, 1 and 4. |
 | `metadata.classes` | `list[dict]` | Only with `edge_class_ids`: one row for each class, its `name` and `edge_mode`. 255 rows at most. |
 | `metadata.pipeline` | `dict` | The pipeline that built the file: `name`, `region`, and `PIPELINE_VERSION` as `version`. |
@@ -701,7 +701,7 @@ The latitude comes first, as in `EPSG:4326`; `save_as_geojson` puts the longitud
 
 * **Weights**: `read` refuses weights of another dtype than `float64`.
 * **`edge_class_ids`**: a program reads the name of a class from the header: a later version may give a class another position.
-* **Coordinates**: `float64` is in degrees, exact. `int32` is in $10^{-7}$ degree, as in OpenStreetMap: about 1.1 cm at the equator, in 4 bytes instead of 8. `scgraph/coordinates.py` converts between the two forms, and `scgraph/cpp/src/coordinates.hpp` is its C++ version.
+* **Coordinates**: `float64` is in degrees, exact. `int32` is in $10^{-7}$ degree, as in OpenStreetMap: about 1.1 cm at the equator, in 4 bytes instead of 8. `scgraph/geometry/coordinates.py` converts between the two forms, and `scgraph/cpp/src/coordinates.hpp` is its C++ version.
 * **`external_node_ids`**: a node that the build adds has an id below zero. No two nodes of one node mode have the same id, except the nodes of one junction, in a node mode with `has_turn_restrictions`; `read` does not check it.
 
 The arrays of the example, weights rounded (count of values in parentheses):

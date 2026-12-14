@@ -7,14 +7,14 @@ from types import SimpleNamespace
 import pytest
 from helpers import great_circle_km, needs_the_cpp_extension
 
-from scgraph import network_assembly
-from scgraph.helpers.douglas_peucker import simplify_shapes
-from scgraph.helpers.near_nodes import NearNodes
-from scgraph.helpers.polylines import PieceArrays
+from scgraph.network_assembly import assembly
+from scgraph.geometry.douglas_peucker import simplify_shapes
+from scgraph.geometry.near_nodes import NearNodes
+from scgraph.network_assembly.polylines import PieceArrays
 from scgraph.utils import has_cpp
 
 PYTHON = SimpleNamespace(
-    **vars(network_assembly.python), simplify_shapes=simplify_shapes
+    **vars(assembly.python), simplify_shapes=simplify_shapes
 )
 BACKENDS = {"python": PYTHON}
 if has_cpp():
@@ -239,7 +239,7 @@ EDGE_DESTINATION_NODE_IDS = array("i", [1, 2, 1, 3, 2, 5, 4])
     ],
 )
 def test_components_are_kept_by_their_size(options, kept_nodes):
-    nodes, labels = network_assembly.keep_strongly_connected_components(
+    nodes, labels = assembly.keep_strongly_connected_components(
         NODE_FIRST_EDGE_IDS, EDGE_DESTINATION_NODE_IDS, **options
     )
 
@@ -352,8 +352,8 @@ def assembled(tmp_path_factory):
             [PLACES[origin], PLACES[destination]],
             shapes.get(origin, []),
         )
-    arrays = network_assembly.assemble_network(
-        network_assembly.build_graph_from_pieces(pieces),
+    arrays = assembly.assemble_network(
+        assembly.build_graph_from_pieces(pieces),
         max_km_between_nodes=100,
         min_component_nodes=1,
     )
@@ -415,8 +415,8 @@ def test_an_assembled_edge_has_the_class_of_its_pieces(tmp_path):
         ends = [places[origin], places[origin + 1]]
         pieces.append(origin, origin + 1, 1.0, 0, ends, [], class_id)
 
-    arrays = network_assembly.assemble_network(
-        network_assembly.build_graph_from_pieces(pieces),
+    arrays = assembly.assemble_network(
+        assembly.build_graph_from_pieces(pieces),
         max_km_between_nodes=100,
         min_component_nodes=1,
     )
@@ -441,14 +441,14 @@ def test_a_contracted_edge_climbs_what_its_members_climb(tmp_path):
     for origin in (1, 2):
         ends = [places[origin], places[origin + 1]]
         pieces.append(origin, origin + 1, 1.0, 0, ends, [], 5)
-    graph = network_assembly.build_graph_from_pieces(pieces)
+    graph = assembly.build_graph_from_pieces(pieces)
     gains = _by_external_node_ids(graph, lambda edge: edge)
     graph["edge_elevation_gains_dm"] = array("H", [0] * len(gains))
     for (u, v), edge in gains.items():
         graph["edge_elevation_gains_dm"][edge] = 10 * u + v
     graph["edge_elevation_losses_dm"] = array("H", [100] * len(gains))
 
-    arrays = network_assembly.assemble_network(
+    arrays = assembly.assemble_network(
         graph, max_km_between_nodes=100, min_component_nodes=1
     )
 
@@ -468,7 +468,7 @@ def test_pieces_with_and_without_a_class_are_refused():
     pieces.append(2, 3, 1.0, 0, [[0, 0.01], [0, 0.02]], [])
 
     with pytest.raises(ValueError, match="have a class and the others"):
-        network_assembly.build_graph_from_pieces(pieces)
+        assembly.build_graph_from_pieces(pieces)
 
 
 # A one-way fork. The street from W enters the junction J, and two streets leave
@@ -480,7 +480,7 @@ W, J, A, B = range(4)
 FORK_STREETS = [(W, J), (J, A), (J, B), (A, B), (B, W)]
 FORK_PLACES = {W: [0, 0], J: [0, 0.01], A: [0.01, 0.02], B: [-0.01, 0.02]}
 FORK_CLASS_IDS = [5, 3, 5, 3, 5]
-# `scgraph.turn_restrictions` explains the node that this forbidden turn adds to
+# `scgraph.network_model.turn_restrictions` explains the node that this forbidden turn adds to
 # J. The street from W then enters the added node, and no street enters the
 # node of the junction.
 NO_TURN_FROM_W_TO_B = [W, J, B]
@@ -498,7 +498,7 @@ def _fork_graph():
             [[0.02, 0.001 * i]],
             FORK_CLASS_IDS[i],
         )
-    return network_assembly.build_graph_from_pieces(pieces)
+    return assembly.build_graph_from_pieces(pieces)
 
 
 def _length_class_and_shape(arrays):
@@ -515,7 +515,7 @@ def _length_class_and_shape(arrays):
 def test_an_edge_of_an_added_node_has_the_length_the_class_and_the_shape_of_its_street():
     fork = _fork_graph()
 
-    with_added_node = network_assembly.forbid_turns(fork, [NO_TURN_FROM_W_TO_B])
+    with_added_node = assembly.forbid_turns(fork, [NO_TURN_FROM_W_TO_B])
 
     # The added node has the id of J in the source. So its edge to A, and the
     # edge that enters it from W, are read here as the streets (J, A) and (W, J).
@@ -527,11 +527,11 @@ def test_an_edge_of_an_added_node_has_the_length_the_class_and_the_shape_of_its_
 # A route may start at a junction that no route enters. So a junction with a
 # node in a kept component keeps all its nodes, with their edges.
 def test_a_kept_junction_keeps_its_node_that_no_edge_enters():
-    with_added_node = network_assembly.forbid_turns(
+    with_added_node = assembly.forbid_turns(
         _fork_graph(), [NO_TURN_FROM_W_TO_B]
     )
 
-    kept = network_assembly.keep_components(with_added_node, None)
+    kept = assembly.keep_components(with_added_node, None)
 
     # The street from J to B is an edge of the first node of the junction only.
     assert set(_length_class_and_shape(kept)) == set(FORK_STREETS)
@@ -549,7 +549,7 @@ def _motorway_and_primary_road(points_of_primary_road, junctions=(10, 20)):
     ends = [[0, 0], [0, 0.03]]
     pieces.append(*junctions, 3.0, -1, ends, [], MOTORWAY)
     pieces.append(*junctions, 4.0, 0, ends, points_of_primary_road, PRIMARY)
-    return network_assembly.build_graph_from_pieces(pieces)
+    return assembly.build_graph_from_pieces(pieces)
 
 
 def test_a_longer_road_of_another_class_between_two_junctions_is_split():
@@ -633,7 +633,7 @@ def _csr(one_way=(), two_way=()):
     # origin
     edges = [*one_way, *two_way, *((v, u, km) for u, v, km in two_way)]
     columns = (array(t, c) for t, c in zip("qqd", zip(*edges)))
-    return network_assembly.python.build_csr_from_edges(*columns)[1:4]
+    return assembly.python.build_csr_from_edges(*columns)[1:4]
 
 
 def _two_way(*pairs):
@@ -935,7 +935,7 @@ def test_the_cpp_kernel_contracts_random_chains_as_the_python_kernel():
             assert list(map(list, contracted)) == list(
                 map(
                     list,
-                    network_assembly.python.contract_chains(*arguments),
+                    assembly.python.contract_chains(*arguments),
                 )
             ), f"seed {seed}"
 

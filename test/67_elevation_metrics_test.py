@@ -15,7 +15,7 @@ import requests
 from helpers import write_elevation_tile
 
 from scgraph import GeoGraph
-from scgraph.helpers import elevation_tiles
+from scgraph.sources import elevation_tiles
 
 VOID = -32768
 # A valley at 0 m in the columns 4 to 6, and ground at 100 m elsewhere
@@ -332,7 +332,7 @@ def test_a_connector_climbs_only_from_one_end_to_the_other(tmp_path):
 
 class _TileAnswer:
     # The answer of the server to the request of a tile, with what
-    # `scgraph.files.download_file` reads of it
+    # `scgraph.infrastructure.files.download_file` reads of it
     def __init__(self, data):
         self.data, self.headers = data, {"Content-Length": str(len(data))}
         self.raw = io.BytesIO(data)

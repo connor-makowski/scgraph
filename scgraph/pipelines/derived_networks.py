@@ -109,16 +109,21 @@ import os
 from array import array
 from collections.abc import Sequence
 
-from scgraph import network_assembly, network_file, pipelines
-from scgraph.coordinates import encode_coordinate
-from scgraph.geograph_cache import get_released_file_name
-from scgraph.node_modes import build_node_mode_ids, list_node_mode_names
+from scgraph import pipelines
+from scgraph.network_assembly import assembly
+from scgraph.network_model import network_file
+from scgraph.geometry.coordinates import encode_coordinate
+from scgraph.network_distribution.cache_directory import get_released_file_name
+from scgraph.network_model.node_modes import (
+    build_node_mode_ids,
+    list_node_mode_names,
+)
 from scgraph.pipelines.steps.step4_validation_cases import (
     RULES,
     load_validation_cases,
     validate_network,
 )
-from scgraph.step_logs import log_step
+from scgraph.infrastructure.step_logs import log_step
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +270,7 @@ def derive_network_file(
     with log_step(
         logger,
         "select the nodes",
-        network_assembly.count_nodes_and_edges(parent_arrays),
+        assembly.count_nodes_and_edges(parent_arrays),
     ) as counts:
         # 1. Select the nodes
         cut_node_mode_ids = {
@@ -292,11 +297,11 @@ def derive_network_file(
             ),
         )
         # 2. Cut the graph. Node `selected[i]` becomes node `i`.
-        graph = network_assembly.renumber_nodes(parent_arrays, selected)
-        counts.update(network_assembly.count_nodes_and_edges(graph, "kept_"))
+        graph = assembly.renumber_nodes(parent_arrays, selected)
+        counts.update(assembly.count_nodes_and_edges(graph, "kept_"))
     # 3. Keep the strongly connected components, as a build does. A junction
-    # with several nodes keeps them all (`scgraph/turn_restrictions.py`).
-    graph = network_assembly.keep_components(graph, min_component_nodes)
+    # with several nodes keeps them all (`scgraph/network_model/turn_restrictions.py`).
+    graph = assembly.keep_components(graph, min_component_nodes)
     if len(graph["node_first_edge_ids"]) == 1:
         raise ValueError(
             f"{parent_file} has no component of {min_component_nodes} nodes "

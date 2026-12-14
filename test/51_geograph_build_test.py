@@ -31,10 +31,12 @@ from helpers import (
     write_elevation_tile,
 )
 
-from scgraph import GeoGraph, network_assembly, network_file, pipelines
-from scgraph.helpers import osm
-from scgraph.helpers.hilbert import get_hilbert_order
-from scgraph.node_modes import build_node_mode_ids
+from scgraph import GeoGraph, pipelines
+from scgraph.network_assembly import assembly
+from scgraph.network_model import network_file
+from scgraph.sources.osm import reader as osm
+from scgraph.geometry.hilbert import get_hilbert_order
+from scgraph.network_model.node_modes import build_node_mode_ids
 from scgraph.pipelines import eurostat_sea_lanes, osm_region_multimodal
 from scgraph.pipelines import network_builder
 from scgraph.pipelines.steps import step1_osm_sources
@@ -1233,7 +1235,7 @@ def test_a_ferry_edge_and_a_shuttle_train_edge_have_their_own_classes(tmp_path):
         max_km_between_nodes=2,
         ferry_selects={"road": osm.select_vehicle_ferries_with_class},
     )
-    graph = network_assembly.build_graph_from_pieces(pieces["road"])
+    graph = assembly.build_graph_from_pieces(pieces["road"])
 
     ids, node_first_edge_ids = (
         graph["external_node_ids"],

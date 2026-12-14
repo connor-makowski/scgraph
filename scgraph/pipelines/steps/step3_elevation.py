@@ -2,7 +2,7 @@
 its chains, and the elevation of each node.
 
 `osm_region_multimodal` and `osm_world_multimodal` call `add_elevations` on the graph
-of the network, before `scgraph.network_assembly.assemble_network`. Before the
+of the network, before `scgraph.network_assembly.assembly.assemble_network`. Before the
 contraction, the flag of a bridge or a tunnel is exact for each edge. The function
 reads the graph as a geograph, and `GeoGraph.create_elevation_metrics` gives the
 rules. The contraction then adds up the values of each chain, as it adds up the
@@ -17,9 +17,10 @@ A file stores a value in decimetres, as an unsigned 16-bit integer: from 0 to
 import os
 from array import array
 
-from scgraph import Graph, array_views
-from scgraph.edge_classes import CLASS_TABLE
-from scgraph.geograph import GeoGraph
+from scgraph import Graph
+from scgraph.network_model import array_views
+from scgraph.network_model.edge_classes import CLASS_TABLE
+from scgraph.geographs.geograph import GeoGraph
 
 
 def add_elevations(
@@ -33,12 +34,12 @@ def add_elevations(
     the arrays of a graph.
 
     Args:
-        graph: The graph of the network, as `network_assembly.forbid_turns` returns
+        graph: The graph of the network, as `assembly.forbid_turns` returns
             it, with int32 points and `edge_class_ids` of
             `scgraph.pipelines.CLASS_TABLE`, and `node_mode_ids`. The geograph reads
             its arrays in place.
         edge_is_bridge_or_tunnel: 1 for each edge on a bridge or in a tunnel, as
-            `network_assembly.build_graph_from_pieces` gives it, or None.
+            `assembly.build_graph_from_pieces` gives it, or None.
         node_mode_table: The node modes that `node_mode_ids` gives. A node of the
             node mode `sea` gets 0.
         cache_dir: The cache directory that keeps the tiles.

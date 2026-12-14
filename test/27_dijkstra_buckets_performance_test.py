@@ -1,5 +1,5 @@
 import random
-from scgraph.graph import Graph as PythonGraph
+from scgraph.search.graph import Graph as PythonGraph
 
 from helpers import CppGraph, needs_the_cpp_extension
 

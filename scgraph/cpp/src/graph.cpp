@@ -1326,7 +1326,7 @@ std::pair<const Graph*, int> Graph::select_hierarchy_owner() {
         return {nullptr, 0};
     }
     validate_non_negative_weights();
-    // Same threshold as MIN_HIGHER_LEVEL_KEPT_NODES in scgraph/graph_utils.py,
+    // Same threshold as MIN_HIGHER_LEVEL_KEPT_NODES in scgraph/search/graph_utils.py,
     // which states its reason.
     constexpr size_t MIN_HIGHER_LEVEL_KEPT_NODES = 32;
     ensure_kept_graph();

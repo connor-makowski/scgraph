@@ -85,7 +85,7 @@ After an error, the cache is as it was before the call. You can make the call ag
 Each version of scgraph loads one network release, so the same version loads the same network on every machine. A later version of scgraph may load a newer network release. To load exactly the same network then, record the tag of the network release and the `content_sha256` of the file. The `content_sha256` is the SHA-256 digest of the content of a network file.
 
 ```py
-from scgraph import network_release
+from scgraph.network_distribution import network_release
 
 tag = network_release.TAG  # the tag of the network release that this scgraph loads
 info = GeoGraph.get_scgraph_info(europe.scgraph_file)
@@ -273,7 +273,7 @@ michigan_roads = GeoGraph.load_from_osm("michigan-latest.osm.pbf")
 michigan_roads.create_metric("minutes", weight_per_km={"road": 60 / 80}, off_graph_weight_per_km=60 / 30, class_weight_per_km={"motorway": 60 / 110})
 
 # Other classes: the motorways only, with their links
-from scgraph.helpers.osm import MOTORWAYS, RAILWAY_LINES
+from scgraph.sources.osm.reader import MOTORWAYS, RAILWAY_LINES
 
 michigan_motorways = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=MOTORWAYS)
 # The streets and the cycleways that a bicycle uses, with the rules of a bike
@@ -293,7 +293,7 @@ michigan_waterways = GeoGraph.load_from_osm(
 
 `load_from_osm` reads the file at each call. `build_geograph("osm_extract_ways", options=...)` downloads the extract, builds the same network once and keeps it in the cache: the notebook [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb) shows it.
 
-`classes` names the classes of the ways to keep: the docstring of `load_from_osm` gives them. `scgraph.helpers.osm` holds named lists of these names. Each one is a tuple, and `+` joins two of them: `classes=LOCAL_STREETS + CYCLEWAYS`. To add one name, write `classes=[*STREETS_FOR_CARS, "service"]`: this load also keeps the service roads.
+`classes` names the classes of the ways to keep: the docstring of `load_from_osm` gives them. `scgraph.sources.osm.reader` holds named lists of these names. Each one is a tuple, and `+` joins two of them: `classes=LOCAL_STREETS + CYCLEWAYS`. To add one name, write `classes=[*STREETS_FOR_CARS, "service"]`: this load also keeps the service roads.
 
 | The ways | Named list | The classes that it holds |
 |---|---|---|
@@ -324,10 +324,10 @@ None of the five named lists of the second table holds the ferries. For a region
 - **Limits.** `vehicle_height_meters` and `vehicle_weight_tonnes` give the height and the weight of a car or of a truck. A way with a lower `maxheight` or `maxweight` is left out. Without them, the load reads no limit.
 - **Turn restrictions.** A car, a truck and a bike each follow their own. A walker follows none.
 
-The docstring of `scgraph/helpers/osm_traveler_rules.py` gives each rule with its tags and its examples. With `select`, the caller decides the open ways and their directions, and the traveler chooses the turn restrictions only.
+The docstring of `scgraph/sources/osm/traveler_rules.py` gives each rule with its tags and its examples. With `select`, the caller decides the open ways and their directions, and the traveler chooses the turn restrictions only.
 
 ```py
-from scgraph.helpers.osm import STREETS_FOR_TRUCKS
+from scgraph.sources.osm.reader import STREETS_FOR_TRUCKS
 
 by_truck = GeoGraph.load_from_osm(
     "michigan-latest.osm.pbf", classes=STREETS_FOR_TRUCKS, traveler="truck",
@@ -349,7 +349,7 @@ A **turn restriction** of OpenStreetMap forbids a turn at a junction, such as `n
 
 ```py
 # Every street of a city, with nodes about 200 m apart
-from scgraph.helpers.osm import STREETS_FOR_CARS
+from scgraph.sources.osm.reader import STREETS_FOR_CARS
 
 paris = GeoGraph.load_from_osm("ile-de-france-latest.osm.pbf", classes=STREETS_FOR_CARS, max_km_between_nodes=0.2)
 # The same streets, where a route may make any turn
@@ -361,12 +361,12 @@ paris_any_turn = GeoGraph.load_from_osm(..., load_turn_restrictions=False)
 - The `path` of a result may hold any node of a junction. `geograph.external_node_ids[node_id]` gives the OpenStreetMap id of the junction for each of them.
 - A query point that snaps to a junction is connected to each node of the junction. So a route can end there from any street, and a route that starts there can take any street.
 - The row of `node_mode_table` has `"has_turn_restrictions": True` for a node mode that follows turn restrictions. `save_as_scgraph` and `save_as_graphjson` keep the turn restrictions. `save_as_geojson` writes the lines of the edges only, so a geograph loaded from a GeoJSON file follows none.
-- The turn restrictions are those of the traveler: a car by default. A walker follows none. The restrictions that hold for some hours only are not read. The docstring of `scgraph/helpers/osm.py` gives the rules.
+- The turn restrictions are those of the traveler: a car by default. A walker follows none. The restrictions that hold for some hours only are not read. The docstring of `scgraph/sources/osm/reader.py` gives the rules.
 - The pipelines `osm_extract_ways`, `osm_region_multimodal` and `osm_world_multimodal` follow the turn restrictions too, between the roads that they keep.
 - `add_coord_edge` joins two nodes, and not the other nodes of their junctions.
 - A route may turn back at any node, unless a restriction forbids it there: `no_u_turn`, or an `only_` restriction.
 
-The module [`scgraph/turn_restrictions.py`](https://github.com/connor-makowski/scgraph/blob/main/scgraph/turn_restrictions.py) explains the method, with diagrams.
+The module [`scgraph/network_model/turn_restrictions.py`](https://github.com/connor-makowski/scgraph/blob/main/scgraph/network_model/turn_restrictions.py) explains the method, with diagrams.
 
 ### The Pipeline of scgraph 3.6.0 for OpenStreetMap
 
@@ -387,7 +387,7 @@ osmium export michigan_roads.osm.pbf -f geojson --overwrite -o michigan_roads.ge
 # 4. Simplify the GeoJSON: first with scgraph, which makes Mapshaper faster, then with Mapshaper.
 #    Mapshaper repairs the line intersections, which correct routing needs
 npm install -g mapshaper
-python -c "from scgraph.helpers.geojson import simplify_geojson; simplify_geojson('michigan_roads.geojson', 'michigan_roads_simple.geojson', precision=4, pct_to_keep=100, min_points=3)"
+python -c "from scgraph.sources.geojson import simplify_geojson; simplify_geojson('michigan_roads.geojson', 'michigan_roads_simple.geojson', precision=4, pct_to_keep=100, min_points=3)"
 mapshaper michigan_roads_simple.geojson -simplify 10% -filter-fields -o force michigan_roads_simple.geojson
 mapshaper michigan_roads_simple.geojson -snap -clean -o force michigan_roads_simple.geojson
 ```

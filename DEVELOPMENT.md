@@ -26,16 +26,16 @@ scgraph/
   __init__.py          # Public exports: Graph, CHGraph, TNRGraph, GeoGraph, GridGraph, PathNotFoundError, NegativeCycleError
   graph.py, graph_reducer.py, graph_utils.py, bmssp_search.py, contraction_hierarchies.py, transit_node_routing.py, grid.py  # Core graph classes (see Key Classes)
   geograph.py, geograph_*.py, node_snapping.py, edge_classes.py, metrics.py  # GeoGraph, its mixins, snapping, classes and metrics
-  network_file.py, network_release.py, network_assembly.py, turn_restrictions.py, built_in_geographs.py  # .scgraph I/O, pinned release, network assembly, built-in 3.6 networks
+  network_file.py, network_release.py, assembly.py, turn_restrictions.py, built_in_geographs.py  # .scgraph I/O, pinned release, network assembly, built-in 3.6 networks
   utils.py             # Public: the distance functions (haversine, cheap_ruler, distance_converter) and has_cpp
-  errors.py, files.py, geograph_cache.py, coordinates.py, node_modes.py, deprecations.py, step_logs.py  # Internal modules
+  errors.py, files.py, cache_directory.py, coordinates.py, node_modes.py, deprecations.py, step_logs.py  # Internal modules
   pipelines/           # Buildable networks, hub tables (data/), and build steps (steps/); runner: network_builder.py; guide: README.md
   helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction, reduction rules and their passes, node counts of chains), plus GeoJSON, polyline, OSM, elevation and simplification helpers
   cpp/
     src/               # C++20 graph classes and kernels (mirroring Python classes and helpers/); pipelines/ (land_mask)
     bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp
 test/                  # Numbered pytest files NN_module_feature_test.py; conftest.py (fixtures), helpers.py
-utils/                 # bench.py, compare_versions.py, prettify.py, check_import_layers.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, docs.py (release only)
+utils/                 # bench.py, compare_versions.py, prettify.py, check_domain_imports.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, docs.py (release only)
 noxfile.py, pyproject.toml, CMakeLists.txt  # Test and lint sessions; package, build and lint config; C++20 build
 README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and developer docs
 ```
@@ -50,7 +50,7 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 | `uv run utils/bench.py` | Run timing benchmarks (about 40 s) and write `benchmark.md`. Sections in its docstring: `load`, `prepare`, `query`, `distance`, `grid`, `misc`, `snap`, and `synthetic` with `--only` |
 | `python3 utils/compare_versions.py BASE HEAD` | Benchmark two git refs side by side; options in `--help` |
 | `uv run utils/prettify.py` | Remove unused imports (ruff), format (black) |
-| `uv run nox -s lint` | Check `scgraph` and `test` with ruff, the types of `scgraph` with pyrefly, and the imports of `scgraph` with `utils/check_import_layers.py`. `.github/workflows/tests.yml` runs this session and `tests-3.12` on every pull request |
+| `uv run nox -s lint` | Check `scgraph` and `test` with ruff, the types of `scgraph` with pyrefly, and the imports of `scgraph` with `utils/check_domain_imports.py`. `.github/workflows/tests.yml` runs this session and `tests-3.12` on every pull request |
 
 ## Core Architecture
 
@@ -61,7 +61,7 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 | Class | File | Role |
 |---|---|---|
 | `Graph` | `graph.py` | A graph of node ids: the algorithms, `create_reduction()`, the decorator `@Graph.algorithm`, the shortest path trees |
-| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`helpers/node_marking.py` runs the test of the rule from `helpers/reduction_rules.py`), reads the reduction that the kernel builds (`helpers/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
+| `GraphReducer` | `graph_reducer.py` | Hides the nodes that a reduction rule marks (`search/node_marking.py` runs the test of the rule from `search/reduction_rules.py`), reads the reduction that the kernel builds (`search/graph_reduction.py`), and expands a path back to the original nodes (ARCHITECTURE.md §4) |
 | `GeoGraph`, `LazyGeoGraph` | `geograph.py`, `geograph_*.py`, `node_snapping.py` | A `Graph` (attribute `graph_object`) with a point for each node: snapping, loaders and savers, cache, network builds. It also holds the class of each edge (`edge_classes.py`) and the metrics (`metrics.py`), with one `Graph` for each metric (`get_graph_object`) |
 | `CHGraph`, `TNRGraph` | `contraction_hierarchies.py`, `transit_node_routing.py` | Read-only hierarchies built once for fast queries (ARCHITECTURE.md §2, *Trees and Hierarchies*) |
 | `GridGraph` | `grid.py` | A 2D grid with obstacles, with 4 or 8 directions |
@@ -103,7 +103,7 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 ## Coding Conventions
 
 - **Line length**: 80 characters (black config in `pyproject.toml`). **Python version**: 3.11+ (use `X | Y` union syntax, `match`, etc.)
-- **Formatting and checks**: Always run `uv run utils/prettify.py` then `uv run nox -s lint` before committing. A finding of `ruff`, `pyrefly` or `utils/check_import_layers.py` blocks a PR. The rules and their reasons are in `pyproject.toml`.
+- **Formatting and checks**: Always run `uv run utils/prettify.py` then `uv run nox -s lint` before committing. A finding of `ruff`, `pyrefly` or `utils/check_domain_imports.py` blocks a PR. The rules and their reasons are in `pyproject.toml`.
 - **Names**: A function name starts with a verb (`build_`, `find_`, `select_`, `read_`, `get_`). A function that returns a boolean starts with `is_`, `has_`, `can_` or `should_`. A function that acts and tells whether it could act starts with `try_to_` (`try_to_join_node_to_chains_of_its_neighbors`).
   - A parameter says what it holds, with its unit (`max_km_between_nodes`), and keeps that name in every function and in the C++ binding. A plural noun (`node_modes`, `classes`, `metrics`) is a list of names, as a parameter and as an attribute. The full description is a list of rows, each a dict that starts with `name`: the name of such a list ends with `_table` (`node_mode_table`), and the constructor and the attribute use the same name. An object is passed only for a thing without a name, such as a pipeline module.
   - Internal names: `_name` in Python, `name_` for C++ members. A test helper that only returns data may be named for that data (`_small_graph`).
@@ -119,11 +119,11 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 - **Sentences**: Every text (docstring, comment, commit message, issue, PR) uses plain sentences. A sentence has a concrete subject, a verb and an object. It holds one idea in about 20 words. Define a term where it first appears, and keep one word for one thing. [WRITING.md](WRITING.md) gives the rules with examples: read it before you write a text.
 - **Exceptions**: Raise a specific type (`ValueError`, `PathNotFoundError`…), never a bare `Exception`. A condition that raises in C++ raises the same type in pure Python.
 - **Numbers**: Coordinates stored as integers (1e-7 degree) are converted from 32 bits to 64 bits before any difference or product; distances are computed in `float64`.
-- **C++ fallback**: Every algorithm implemented in C++ must have a pure Python equivalent; C++ is opt-in at build time. Where the two functions have the same name, arguments and results, the module that calls the kernel chooses between the C++ and the Python function once, at the top of the module: `try: from scgraph.cpp import compute_x`, then `except ImportError: from scgraph.helpers.x import compute_x`, so the caller has no branch on the build. A module that cannot use this form says why in a comment at the line of its import.
+- **C++ fallback**: Every algorithm implemented in C++ must have a pure Python equivalent; C++ is opt-in at build time. Where the two functions have the same name, arguments and results, the module that calls the kernel chooses between the C++ and the Python function once, at the top of the module: `try: from scgraph.cpp import compute_x`, then `except ImportError: from scgraph.<folder>.x import compute_x`, where the pure-Python module is in the folder of its domain, so the caller has no branch on the build. A module that cannot use this form says why in a comment at the line of its import.
 - **Messages**: Use `logging.getLogger(__name__)` for information, `warnings.warn` for what the caller can avoid, and exceptions for errors. Only a command-line entry point prints. A step of a load or of a query logs its counts and its duration with `step_logs.log_step`, at DEBUG. A build of the reduction logs at INFO, because every loader reduces by default (`guides/routing.md`, *Logging*).
 - **No new runtime dependencies**: Runtime code must only import stdlib + `geokdtree`, `requests`. An optional feature may need an optional extra, imported only when it is called: `osm` (osmium, a library that reads OpenStreetMap files) for a reader, `bmssp` (bmsspy) for `Graph.bmssp`
 - **Public API**: The public names are the names of the table *Public API* of the README and of the `__all__` of each module. A name outside them can change without a deprecation. A PR that adds a public name adds it to `__all__` and to the README.
-- **No unnecessary abstractions**: Don't create shared helpers unless the same logic appears 3+ times. Remove code that nothing calls. A rule (a check, a default value, a constant or a conversion) is written once, in one module, and the other modules call it; `utils/check_import_layers.py` fails the lint session on an import that goes up a layer.
+- **No unnecessary abstractions**: Don't create shared helpers unless the same logic appears 3+ times. Remove code that nothing calls. A rule (a check, a default value, a constant or a conversion) is written once, in one module, and the other modules call it; `utils/check_domain_imports.py` fails the lint session on an import that the map of the domain folders does not allow.
 - **Don't mutate caller-provided arguments**: Make a copy of small inputs (option dicts, lists of blocks, etc.) before modifying them; large graph data may be kept without copying for performance, so say so in the docstring
 
 ## Contribution Workflow

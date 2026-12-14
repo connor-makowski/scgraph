@@ -11,8 +11,9 @@ import pytest
 from helpers import great_circle_km, needs_the_cpp_extension
 
 from scgraph import GeoGraph, Graph, PathNotFoundError
-from scgraph.helpers import graph_reduction, kept_node_graph
-from scgraph.helpers.pareto_paths import find_pareto_paths
+from scgraph.search import graph_reduction
+from scgraph.search import kept_node_graph
+from scgraph.search.pareto_paths import find_pareto_paths
 
 # The network of the example of scgraph/cpp/src/pareto_paths.hpp: four nodes, and
 # each edge with its (hours, euros). From node 0 to node 3, the paths are

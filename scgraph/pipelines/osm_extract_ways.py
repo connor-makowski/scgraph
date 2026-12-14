@@ -62,9 +62,9 @@ SOURCES AND LIMITS
   `elevation` that is not true or false raises a `ValueError` before any download.
 """
 
-from scgraph.geograph import GeoGraph
-from scgraph.helpers.osm import resolve_classes
-from scgraph.helpers.osm_traveler_rules import (
+from scgraph.geographs.geograph import GeoGraph
+from scgraph.sources.osm.reader import resolve_classes
+from scgraph.sources.osm.traveler_rules import (
     check_traveler,
     resolve_vehicle_limits,
 )

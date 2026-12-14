@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from scgraph import GeoGraph, network_file, pipelines
+from scgraph import GeoGraph, pipelines
+from scgraph.network_model import network_file
 from scgraph.pipelines import derived_networks
 
 # The parent network of these tests. A node is `id: [latitude, longitude]`.
@@ -296,7 +297,7 @@ def test_the_header_of_a_derived_file_records_its_derivation(
 
 
 # A one-way fork with a turn restriction, as a build stores it
-# (`scgraph/turn_restrictions.py`). The street from W enters the junction J, and
+# (`scgraph/network_model/turn_restrictions.py`). The street from W enters the junction J, and
 # two streets leave J: to A and to B. The streets from A to B and from B to W
 # let a route come back to W. Each street is 1 km long. The turn from W to B is
 # forbidden, so J has two nodes, with the external id 20. The street from W

@@ -50,7 +50,7 @@ WHAT A PIPELINE MODULE HOLDS
     - a GeoGraph. The example below does this.
     - `(arrays, node_mode_table)`. `arrays` holds the arrays of the network file, as
       `network_file.write` takes them. The nodes are already in the order of the
-      file: by node mode, then along a Hilbert curve (`scgraph.network_assembly.assemble_network`
+      file: by node mode, then along a Hilbert curve (`scgraph.network_assembly.assembly.assemble_network`
       gives this order). `metric_length` holds km. `arrays` also holds `node_mode_ids`, the
       node mode id of each node, when the network has several node modes; the runner
       writes the count of the nodes of each node mode in its place. `node_mode_table` lists
@@ -156,9 +156,9 @@ A build runs steps, such as "read and cut the ways" or "contract the chains". Ea
 step logs one line at DEBUG, with its counts and its duration (`step_logs.log_step`).
 The functions of steps 2 and 4 are in `scgraph.pipelines.steps`, with the downloads of
 step 1. `GeoGraph.load_from_osm` calls the other functions too, so they are in
-`scgraph.helpers.osm` and in `scgraph.network_assembly`:
+`scgraph.sources.osm.reader` and in `scgraph.network_assembly.assembly`:
 
-1. Read the sources. `scgraph.helpers.osm.build_way_pieces` reads the ways of an
+1. Read the sources. `scgraph.sources.osm.reader.build_way_pieces` reads the ways of an
    OpenStreetMap file that the select functions keep. It takes the select functions of
    each network, such as the road network. One read of the file serves every network.
    Each network gets its own junctions and its own pieces, so a road never joins a
@@ -168,11 +168,11 @@ step 1. `GeoGraph.load_from_osm` calls the other functions too, so they are in
 2. Join the networks. `step2_hub_connectors.join_networks_at_hubs` joins the road, rail
    and sea networks at hubs: ports, airports and rail terminals.
    `step2_land_mask.LandMask` tells land from water for the connectors of a hub.
-3. Assemble the graph. `scgraph.network_assembly.build_graph_from_pieces` stores the
-   pieces as a graph. `scgraph.helpers.osm.read_turn_restrictions` reads the turn
-   restrictions of the file, and `scgraph.turn_restrictions.list_forbidden_turns` gives them as forbidden turns
+3. Assemble the graph. `scgraph.network_assembly.assembly.build_graph_from_pieces` stores the
+   pieces as a graph. `scgraph.sources.osm.reader.read_turn_restrictions` reads the turn
+   restrictions of the file, and `scgraph.network_model.turn_restrictions.list_forbidden_turns` gives them as forbidden turns
    of the road graph. After the join of step 2, `forbid_turns` adds the nodes that make the graph
-   follow them (`scgraph/turn_restrictions.py`). A hub is then joined to a junction
+   follow them (`scgraph/network_model/turn_restrictions.py`). A hub is then joined to a junction
    that still has one node, and each added node gets the connectors of its junction.
    `assemble_network` keeps the strongly connected components, contracts the chains
    of nodes and puts the nodes in the order of the file. No chain is contracted
@@ -275,7 +275,7 @@ download. A pipeline checks the values in one of two places:
   download.
 
 The cache keeps one network for each set of options, in a folder of its own
-(`scgraph.geograph_cache.get_build_folder`). An option with its default value counts
+(`scgraph.network_distribution.cache_directory.get_build_folder`). An option with its default value counts
 as an option that is not given. The header of the network file records the options.
 `GeoGraph.list_buildable_geographs` gives the options of each network, and
 `GeoGraph.list_geograph_cache` gives the options of each build in the cache.
@@ -287,7 +287,7 @@ of options, unless `resolve_options` gives them one order.
 HOW TO ADD A NETWORK TO SCGRAPH
 
 1. Add the module to this package, with the names above.
-2. Add its name to `BUILDABLE_NETWORKS` of `scgraph/geograph_networks.py` and to the
+2. Add its name to `BUILDABLE_NETWORKS` of `scgraph/geographs/geograph_networks.py` and to the
    `Literal` of `GeoGraph.build_geograph`, in alphabetical order. A test checks that the
    two lists are the same.
 3. Add its row to the table of *Building Networks from Their Sources*, in
@@ -307,9 +307,9 @@ import inspect
 import platform
 import sysconfig
 
-from scgraph.edge_classes import CLASS_TABLE
-from scgraph.files import download_file
-from scgraph.geograph_networks import BUILDABLE_NETWORKS
+from scgraph.network_model.edge_classes import CLASS_TABLE
+from scgraph.infrastructure.files import download_file
+from scgraph.geographs.geograph_networks import BUILDABLE_NETWORKS
 from scgraph.utils import has_cpp
 
 __all__ = ["BUILDABLE_NETWORKS", "CLASS_TABLE", "download_file"]

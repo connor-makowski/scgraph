@@ -1,4 +1,4 @@
-// Read graph_reducer.hpp and scgraph/graph_reducer.py first.
+// Read graph_reducer.hpp and scgraph/search/graph_reducer.py first.
 // reduction_rules.hpp defines the reduction rules and their node tests.
 #include <functional>
 #include <algorithm>

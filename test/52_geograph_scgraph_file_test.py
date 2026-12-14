@@ -7,8 +7,10 @@ from array import array
 
 import pytest
 
-from scgraph import GeoGraph, coordinates, network_file
-from scgraph.helpers.hilbert import get_hilbert_order
+from scgraph import GeoGraph
+from scgraph.geometry import coordinates
+from scgraph.network_model import network_file
+from scgraph.geometry.hilbert import get_hilbert_order
 from scgraph.utils import has_cpp
 
 # The small network has four nodes, listed in Hilbert order. Node 0 has a

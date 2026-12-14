@@ -1,6 +1,6 @@
 import pytest
-from scgraph.graph import Graph as PyGraph
-from scgraph.graph_utils import normalize_node_input
+from scgraph.search.graph import Graph as PyGraph
+from scgraph.search.graph_utils import normalize_node_input
 from heapq import heapify, heappop, heappush
 
 

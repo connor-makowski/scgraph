@@ -12,7 +12,7 @@ import time
 
 import requests
 
-from scgraph.files import (
+from scgraph.infrastructure.files import (
     MAX_RETRIES,
     check_byte_range_answer,
     create_retry_session,

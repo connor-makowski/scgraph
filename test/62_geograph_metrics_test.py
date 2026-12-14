@@ -6,7 +6,7 @@ import math
 import pytest
 
 from scgraph import GeoGraph, PathNotFoundError
-from scgraph.graph import Graph as PythonGraph
+from scgraph.search.graph import Graph as PythonGraph
 
 from helpers import great_circle_km
 

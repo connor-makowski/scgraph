@@ -114,7 +114,7 @@
 //   the nearer one.
 //
 // THE PURE-PYTHON VERSION
-//   helpers/snap_index.py gives the same answers. The comparison in double here uses the
+//   snapping/snap_index.py gives the same answers. The comparison in double here uses the
 //   same expression as the Python distance, with the platform's cos and sin, and is
 //   compiled without fused multiply-add (-ffp-contract=off in CMakeLists.txt). So both
 //   return the same node when two nodes tie to the last bit. Both must keep the same

@@ -9,10 +9,10 @@ from helpers import build_main_roads, great_circle_km
 
 from scgraph import GeoGraph
 from scgraph.pipelines import osm_world_multimodal
-from scgraph.helpers import osm
+from scgraph.sources.osm import reader as osm
 from scgraph.pipelines.steps import step1_osm_sources
-from scgraph.helpers.hilbert import get_hilbert_order
-from scgraph.helpers.osm import (
+from scgraph.geometry.hilbert import get_hilbert_order
+from scgraph.sources.osm.reader import (
     CYCLEWAYS,
     FOOTWAYS,
     LOCAL_STREETS,

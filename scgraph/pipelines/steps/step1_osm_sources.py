@@ -7,8 +7,8 @@ imports `osmium` only when it reads a file.
 WHAT IT ANSWERS
 
 `download` and `PLANET["download"]` are the download functions of the OpenStreetMap
-sources. `get_source` gives the source that `scgraph.helpers.osm.build_way_pieces`
-reads. The docstring of `scgraph.helpers.osm` explains the select functions and the
+sources. `get_source` gives the source that `scgraph.sources.osm.reader.build_way_pieces`
+reads. The docstring of `scgraph.sources.osm.reader` explains the select functions and the
 pieces.
 
 WHERE THE FILE IS
@@ -29,12 +29,12 @@ from typing import TYPE_CHECKING, BinaryIO
 
 import requests
 
-from scgraph import files
-from scgraph.helpers.osm import (
+from scgraph.infrastructure import files
+from scgraph.sources.osm.reader import (
     MAX_KM_BETWEEN_NODES as MAX_KM_BETWEEN_NODES,
     require_osmium,
 )
-from scgraph.helpers.osm_id_filter import find_pbf_layout, get_blob_length
+from scgraph.sources.osm.id_filter import find_pbf_layout, get_blob_length
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
@@ -162,7 +162,7 @@ class StreamedPbf:
 def get_source(
     filename: str | os.PathLike,
 ) -> "str | os.PathLike | StreamedPbf":
-    """Return the source that `scgraph.helpers.osm.build_way_pieces` reads for the file
+    """Return the source that `scgraph.sources.osm.reader.build_way_pieces` reads for the file
     that a download function wrote: a `StreamedPbf` for a layout file, and `filename`
     for an OSM file.
     """
@@ -194,7 +194,7 @@ def _write_pbf_layout_file(
         ValueError: The header of the file does not declare the order
             `Type_then_ID`. A build reads such a file by groups of blobs, which
             needs the nodes, then the ways, each by increasing id
-            (`scgraph.helpers.osm_id_filter`).
+            (`scgraph.sources.osm.id_filter`).
     """
     osmium = require_osmium()
     session = files.create_retry_session()

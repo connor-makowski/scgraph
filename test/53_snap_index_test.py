@@ -8,9 +8,9 @@ import pytest
 from geokdtree import GeoKDTree
 
 from scgraph import GeoGraph
-from scgraph.helpers.hilbert import get_hilbert_order
-from scgraph.helpers.snap_index import OrderedSnapIndex as PythonSnapIndex
-from scgraph.node_snapping import SnapIndex
+from scgraph.geometry.hilbert import get_hilbert_order
+from scgraph.snapping.snap_index import OrderedSnapIndex as PythonSnapIndex
+from scgraph.snapping.node_snapping import SnapIndex
 
 # The pure-Python index and, when the extension is built, the C++ index.
 SNAP_INDEX_CLASSES = {"python": PythonSnapIndex}
@@ -270,7 +270,7 @@ def test_snap_index_refuses_scattered_nodes_and_says_how_to_sort(
         implementation(_networks()[network])
 
 
-# `scgraph.node_snapping.SnapIndex` is the index that a caller builds. It
+# `scgraph.snapping.node_snapping.SnapIndex` is the index that a caller builds. It
 # also takes the scattered networks that the two classes above refuse. A node keeps
 # its id: its position in the order given.
 @pytest.mark.parametrize("network", list(_networks()))

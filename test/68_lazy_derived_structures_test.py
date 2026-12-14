@@ -9,7 +9,7 @@ import weakref
 import pytest
 
 from scgraph import GeoGraph, Graph, NegativeCycleError, PathNotFoundError
-from scgraph.graph import Graph as PythonGraph
+from scgraph.search.graph import Graph as PythonGraph
 from helpers import needs_the_cpp_extension, write_elevation_tile
 
 # A 6-node undirected graph for hierarchy and lazy-preparation tests.
@@ -824,7 +824,7 @@ def test_geograph_no_op_edits_keep_caches_and_hierarchies(caplog):
     initial_metric_calls = len(metric_calls)
     initial_ch_calls = len(ch_counter.calls)
 
-    with caplog.at_level(logging.INFO, logger="scgraph.geograph"):
+    with caplog.at_level(logging.INFO, logger="scgraph.geographs.geograph"):
         assert geograph.remove_edge(0, 3) is None
         # Self-loop is a no-op on Graph.add_edge.
         geograph.add_edge(0, 0, 1.0)
@@ -1198,7 +1198,7 @@ def test_geograph_prepare_builds_only_requested_targets(caplog):
         metric="cost", heuristic_fn=ch_counter.score, lazy=True
     )
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph.geographs.geograph"):
         geograph.prepare(["metrics"])
         assert len(metric_calls) > 0
         assert geograph.graph_object.reduced_graph is None
@@ -1282,7 +1282,7 @@ def test_geograph_reset_cache_clears_caches_and_preserves_settings_and_raw_data(
     assert loaded.metrics == ["length", "file_metric", "created_metric"]
     assert loaded.get_node_elevations() == [100] * len(loaded.nodes)
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph.geographs.geograph"):
         loaded.prepare()
 
     assert len(metric_calls) > calls_before[0]
@@ -1347,7 +1347,7 @@ def test_geograph_reset_cache_empty_targets_keeps_all_caches(caplog):
     assert geograph.graph_object.get_cache()[0] != 0
     assert geograph.get_graph_object("cost").get_cache()[0] != 0
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph.geographs.geograph"):
         geograph.prepare()
 
     assert (
@@ -1372,7 +1372,7 @@ def test_geograph_reset_cache_snap_index_keeps_other_caches(caplog):
     assert geograph.graph_object.get_cache()[0] != 0
     assert geograph.get_graph_object("cost").get_cache()[0] != 0
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph.geographs.geograph"):
         geograph.prepare()
 
     assert (
@@ -1401,7 +1401,7 @@ def test_geograph_reset_cache_shortest_path_trees_clears_all_metrics_trees_only(
     )
     assert geograph.graph_object.reduced_graph is not None
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph.geographs.geograph"):
         geograph.prepare()
 
     assert (
@@ -1428,7 +1428,7 @@ def test_geograph_reset_cache_hierarchy_clears_all_metrics_hierarchies_only(
     assert geograph.graph_object.get_cache()[0] != 0
     assert geograph.get_graph_object("cost").get_cache()[0] != 0
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph.geographs.geograph"):
         geograph.prepare()
 
     assert len(metric_calls) == counts_before[0]
@@ -1452,7 +1452,7 @@ def test_geograph_reset_cache_reduction_cascades_but_keeps_metrics_and_snap_inde
     assert geograph.graph_object.reduced_graph is None
     assert all(entry == 0 for entry in geograph.graph_object.get_cache())
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph.geographs.geograph"):
         geograph.prepare()
 
     assert len(metric_calls) == counts_before[0]
@@ -1505,7 +1505,7 @@ def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data
     assert all(entry == 0 for entry in loaded.graph_object.get_cache())
     assert loaded.get_node_elevations() == [100] * len(loaded.nodes)
 
-    with caplog.at_level(logging.DEBUG, logger="scgraph.geograph"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph.geographs.geograph"):
         loaded.prepare()
 
     assert len(metric_calls) > calls_before[0]

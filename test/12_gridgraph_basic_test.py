@@ -1,7 +1,7 @@
 import pytest
 
 from scgraph import Graph, GridGraph
-from scgraph.graph import Graph as PythonGraph
+from scgraph.search.graph import Graph as PythonGraph
 from scgraph.utils import hard_round
 
 _X_SIZE = 11

@@ -13,8 +13,8 @@ from functools import lru_cache
 from itertools import groupby
 from pathlib import Path
 
-from scgraph.errors import PathNotFoundError
-from scgraph.geograph import GeoGraph
+from scgraph.search.errors import PathNotFoundError
+from scgraph.geographs.geograph import GeoGraph
 from scgraph.utils import haversine
 
 logger = logging.getLogger(__name__)

@@ -4,17 +4,18 @@ import random
 import pytest
 from helpers import great_circle_km
 
-from scgraph import GeoGraph, network_file
-from scgraph.helpers.osm import (
+from scgraph import GeoGraph
+from scgraph.network_model import network_file
+from scgraph.sources.osm.reader import (
     read_turn_restrictions,
     select_main_roads,
 )
-from scgraph.turn_restrictions import (
+from scgraph.network_model.turn_restrictions import (
     add_junction_nodes,
     list_forbidden_turns,
 )
-from scgraph import network_assembly
-from scgraph.helpers import osm
+from scgraph.network_assembly import assembly
+from scgraph.sources.osm import reader as osm
 
 osmium = pytest.importorskip("osmium")
 
@@ -448,12 +449,12 @@ def test_a_built_network_keeps_the_junction_of_a_turn_restriction(tmp_path):
     pieces = osm.build_way_pieces(
         streets, {"road": select_main_roads}, ("highway",), 2
     )
-    graph = network_assembly.build_graph_from_pieces(pieces["road"])
-    graph = network_assembly.forbid_turns(
+    graph = assembly.build_graph_from_pieces(pieces["road"])
+    graph = assembly.forbid_turns(
         graph,
         list_forbidden_turns(graph, read_turn_restrictions(streets)),
     )
-    arrays = network_assembly.assemble_network(
+    arrays = assembly.assemble_network(
         graph, max_km_between_nodes=2, min_component_nodes=None
     )
     file = str(tmp_path / "built.scgraph")

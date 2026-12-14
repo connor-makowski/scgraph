@@ -1,6 +1,6 @@
 #pragma once
 // The integer form of a coordinate, and its conversion to degrees: the C++ version of
-// scgraph/coordinates.py. Read that module first.
+// scgraph/geometry/coordinates.py. Read that module first.
 //
 // The integer form stores a coordinate as an int32 number of units of 1e-7 degree. The
 // division below gives the same double as the Python module, so both builds read one

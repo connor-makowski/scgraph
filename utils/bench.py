@@ -59,7 +59,7 @@ Subsets (--only) and the changes that need them:
                Visvalingam
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
                and 1,000 queries of three kinds (cpp/src/snap_index.*,
-               cpp/src/float4.hpp, helpers/snap_index.py, helpers/hilbert.py)
+               cpp/src/float4.hpp, snapping/snap_index.py, geometry/hilbert.py)
     synthetic  graphs that make large a number that the built-in networks keep
                small, such as the neighbors of a node or the Pareto paths: the
                reductions, CH Prep, 200 searches and get_pareto_paths (a cost
@@ -891,7 +891,10 @@ def bench_gridgraphs(results):
 
 def bench_misc(results):
     from scgraph import GeoGraph
-    from scgraph.helpers.visvalingam import visvalingam
+    try:
+        from scgraph.geometry.visvalingam import visvalingam
+    except ImportError:  # a commit before the folders of the domains
+        from scgraph.helpers.visvalingam import visvalingam
 
     uf_geo = GeoGraph.load_geograph(
         "us_freeway", cache_dir=CACHE_DIR, reduce_iterations=0

@@ -6,7 +6,7 @@ from array import array
 from copy import deepcopy
 import pytest
 from scgraph import NegativeCycleError, PathNotFoundError
-from scgraph.helpers.reduction_rules import REDUCTION_RULES
+from scgraph.search.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
 

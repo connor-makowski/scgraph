@@ -3,7 +3,7 @@
 A network release is a set of network files published under one tag. Each file is
 compressed with gzip. The tests replace the download: the fixture `releases`
 holds the files of fake network releases. Two tests download a real file of the
-pinned network release: the release that `scgraph.network_release` names.
+pinned network release: the release that `scgraph.network_distribution.network_release` names.
 """
 
 import gzip
@@ -15,7 +15,8 @@ import requests
 
 from helpers import list_files
 
-from scgraph import GeoGraph, network_release
+from scgraph import GeoGraph
+from scgraph.network_distribution import network_release
 
 # A tag that is not the pinned network release
 OTHER_TAG = "networks-2000.01.01"
@@ -306,7 +307,7 @@ def test_content_sha256_refuses_a_file_with_another_digest(
 def test_the_pinned_network_release_refuses_a_file_that_scgraph_does_not_record(
     releases, cache, tmp_path
 ):
-    # `scgraph.network_release` records the digest of each file of the pinned
+    # `scgraph.network_distribution.network_release` records the digest of each file of the pinned
     # network release. The small network is not one of these files.
     default_file = f"{network_release.TAG}/europe.scgraph.gz"
     releases.files[default_file] = _compress_small_network(tmp_path)

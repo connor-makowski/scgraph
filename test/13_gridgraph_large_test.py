@@ -1,5 +1,5 @@
 import pytest
-from scgraph.grid import GridGraph
+from scgraph.search.grid import GridGraph
 from scgraph.utils import hard_round
 
 _X_SIZE = 300

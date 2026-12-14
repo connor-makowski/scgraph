@@ -99,7 +99,7 @@
 //   So a length can differ from the length of a Dijkstra search in its last digits.
 //
 // THE PURE-PYTHON VERSION
-//   scgraph/contraction_hierarchies.py follows steps 1 to 3 of HOW A BUILD GOES. It has no
+//   scgraph/search/contraction_hierarchies.py follows steps 1 to 3 of HOW A BUILD GOES. It has no
 //   internal ids, and it removes no beaten arc. Its query takes the side with the smaller heap
 //   head, in place of turns. So the two builds can hold other arcs, but give the same lengths.
 #pragma once

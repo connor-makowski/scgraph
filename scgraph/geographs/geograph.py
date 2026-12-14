@@ -1,0 +1,717 @@
+"""Geographic graphs: a `Graph` whose nodes have a latitude and a longitude.
+
+- `GeoGraphIO`, in `scgraph/geographs/geograph_io.py`, loads and saves networks (GeoJSON,
+  graphjson, `.scgraph` files, OpenStreetMap, OSMnx).
+- `GeoGraphNetworks`, in `scgraph/geographs/geograph_networks.py`, loads, builds, lists and
+  clears the networks of scgraph, and downloads the released networks.
+- `GeoGraphModifiers`, in `scgraph/geographs/geograph_modifiers.py`, adds and removes nodes and
+  edges, by id or by coordinates.
+- `GeoGraphEdges`, in `scgraph/geographs/geograph_edges.py`, holds the edge classes, reads the
+  arrays of the edges, and lists the edges of the network or of a path.
+- `GeoGraphHierarchies`, in `scgraph/geographs/geograph_hierarchies.py`, configures, removes, and
+  prepares CH and TNR hierarchies per metric.
+- `GeoGraphMetrics`, in `scgraph/geographs/geograph_metrics.py`, creates, reads and removes the
+  metrics, and builds the graph that a search by a metric runs on.
+- `GeoGraphReduction`, in `scgraph/geographs/geograph_reduction.py`, holds `create_reduction()` and
+  `remove_reduction()`, and builds, keeps and drops the reduction that the graph of each
+  metric reads.
+- `GeoGraphRouting`, `GeoGraphUtils` and `GeoGraphDistanceCalculations`, in
+  `scgraph/geographs/geograph_routing.py`, answer `get_shortest_path` and `distance_matrix`, connect a
+  point to nearby nodes, build the coordinates of a path, and give the haversine and
+  cheap-ruler distances.
+- `GeoGraph` joins these classes.
+- `LazyGeoGraph` stands for a `GeoGraph` and loads it at its first use.
+
+Users reach this module through `scgraph.GeoGraph`. `scgraph/network_distribution/built_in_geographs.py`
+holds the seven networks of scgraph 3.6.0.
+"""
+
+from scgraph.network_model.edge_classes import EdgeClasses
+from scgraph.snapping.node_snapping import SnapIndexes
+from scgraph.metrics.metric import Metric
+from scgraph.geometry.coordinates import COORDINATE_DTYPES
+from scgraph.network_model.node_modes import get_default_node_mode_table, list_node_mode_names
+from scgraph.network_model import array_views
+from scgraph.geographs import geograph_io
+from scgraph.geographs import geograph_networks
+from scgraph.geographs.geograph_io import GeoGraphIO
+from scgraph.geographs.geograph_modifiers import GeoGraphModifiers
+from scgraph.geographs.geograph_edges import GeoGraphEdges
+from scgraph.geographs.geograph_hierarchies import GeoGraphHierarchies
+from scgraph.geographs.geograph_metrics import GeoGraphMetrics
+from scgraph.geographs.geograph_reduction import GeoGraphReduction
+from scgraph.geographs.geograph_networks import GeoGraphNetworks
+from scgraph.geographs.geograph_routing import (
+    GeoGraphUtils,
+    GeoGraphDistanceCalculations,
+    GeoGraphRouting,
+)
+from array import array
+from math import inf
+from typing import TYPE_CHECKING, Literal
+from collections.abc import Iterable, Sequence
+from scgraph import Graph
+from scgraph.infrastructure.deprecations import warn_deprecated
+from scgraph.search.graph_utils import read_target_names
+from scgraph.utils import check_units
+
+# Valid target names for `GeoGraph.prepare(targets=...)` and
+# `GeoGraph.reset_cache(targets=...)`.
+GEOGRAPH_PREPARE_TARGETS = frozenset(
+    {"metrics", "reduction", "hierarchy", "snap_index"}
+)
+GEOGRAPH_RESET_CACHE_TARGETS = frozenset(
+    {"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}
+)
+
+if (
+    TYPE_CHECKING
+):  # Only for annotations. A function that needs one of these modules imports it.
+    from geokdtree import GeoKDTree
+    from scgraph.snapping.snap_index import OrderedSnapIndex
+    from scgraph.snapping.node_snapping import NodeIdSnapIndex
+
+
+class GeoGraph(
+    GeoGraphIO,
+    GeoGraphNetworks,
+    GeoGraphModifiers,
+    GeoGraphEdges,
+    GeoGraphHierarchies,
+    GeoGraphMetrics,
+    GeoGraphReduction,
+    GeoGraphRouting,
+    GeoGraphUtils,
+    GeoGraphDistanceCalculations,
+):
+    def __init__(
+        self,
+        graph: list[dict[int, int | float]],
+        nodes: list[list[float]],
+        validate: bool = False,
+        intermediate_nodes: list[dict[int, list[list[float]]]] | None = None,
+        default_off_graph_circuity: float = 1,
+        default_node_addition_circuity: float = 4,
+        geograph_units: Literal["km", "m", "mi", "ft"] = "km",
+        *,
+        external_node_ids: list[int] | None = None,
+        node_mode_ids: list[int] | None = None,
+        node_mode_table: list[dict] | None = None,
+        coordinate_dtype: Literal["float64", "int32"] = "float64",
+        class_table: list[dict] | None = None,
+        edge_classes: list[dict[int, str]] | None = None,
+    ) -> None:
+        """
+        Function:
+
+        - Create a GeoGraph object
+        - The attribute `graph_object` is the `Graph` object that holds the edges of the geograph
+        - Change the edges only with the methods `add_edge`, `remove_edge`, `add_node` and `remove_node` of the geograph or of `graph_object`
+        - If the count of the edges changes in another way, `create_metric` and `save_as_scgraph` raise a ValueError
+        - Read `graph_object.graph` and `graph`, and do not write into them. ARCHITECTURE.md (section 2, *How a Graph Is Stored in Memory*) says what a write does with the C++ extension and in pure Python
+        - The attribute `default_metric` is the name of the metric that a call uses when it gets no `metric`. `get_shortest_path`, `distance_matrix`, `get_path_weight` and `get_graph_object` use it
+        - `default_metric` is 'length', until a loader or the caller sets it to another name in `metrics`
+        - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have. This happens, for example, after an edit removes a raw metric
+        - A raw metric has weights and no definition, such as a metric loaded from a file or from OSMnx
+
+        Required Arguments:
+
+        - `graph`
+            - Type: list of dictionaries
+            - See: https://connor-makowski.github.io/scgraph/scgraph/graph.html#Graph
+            - Note: The pure-Python build may keep and modify this list, in place of a copy. The C++ build copies it. Do not modify the list after the call
+        - `nodes`
+            - Type: list of lists of ints or floats
+            - What: A list of lists where the values are coordinates (latitude then longitude)
+            - Note: The length of the nodes list must be the same as that of the graph list
+            - Note: Kept without copying and may be modified by the GeoGraph; do not modify it afterwards
+            - Example:
+            ```
+                [
+                    # London (index 0)
+                    [51.5074, 0.1278],
+                    # Paris (index 1)
+                    [48.8566, 2.3522],
+                    # Berlin (index 2)
+                    [52.5200, 13.4050],
+                    # Rome (index 3)
+                    [41.9028, 12.4964],
+                    # Madrid (index 4)
+                    [40.4168, 3.7038],
+                    # Lisbon (index 5)
+                    [38.7223, 9.1393]
+                ]
+            ```
+
+        Optional Arguments:
+
+        - `validate`
+            - Type: bool
+            - What: Whether to validate the graph upon initialization
+            - Default: False
+        - `intermediate_nodes`
+            - Type: list of dicts of lists of [float, float]
+            - What: One dict per node, {destination: [[latitude, longitude], ...]}: the coordinates of each edge's shape, between its two nodes (not repeated), from origin to destination
+            - Note: Allows for more detailed path plotting along edges without needing to increase the number of nodes in the graph
+            - Default: None
+        - `external_node_ids`
+            - Type: list of ints | None
+            - What: The external id of each node. The external id of a node is its id outside this network, in its data source or in a file of release 3.6.0
+            - Note: The attribute `external_node_ids` gives this list back
+            - Note: Node ids in paths and graph methods stay positions; `[geograph.external_node_ids[p] for p in path]` translates a path
+            - Note: Nodes added later (`add_coord_node`, merges) get negative ids, below all the others; extend `nodes` in place (replacing it leaves `external_node_ids` counting the former list)
+            - Default: None (each node's id is its position)
+        - `node_mode_ids`
+            - Type: list of ints | None
+            - What: The node mode of each node (road, sea, port, ...), as its position in `node_mode_table`; read back as `node_mode_ids`
+            - Note: `(node mode, node id)` identifies a node: node ids of different node modes may come from different sources
+            - Default: None (every node in the first node mode)
+        - `node_mode_table`
+            - Type: list of dicts | None
+            - What: The node modes, each a dict with its `name` (str or None) and, optionally, the `source` of its node ids (the name of an entry of the network's sources); read back as `node_mode_table`. The attribute `node_modes` is the list of their names
+            - Note: At most 256 node modes; two node modes may have the same name (two sea networks merged)
+            - Note: A node mode with `"has_turn_restrictions": True` follows turn restrictions: some of its junctions have more than one node (`scgraph/network_model/turn_restrictions.py`). The nodes of a junction come one right after the other, with the same external id and the same point. A query point that is connected to one node of a junction is connected to each of them
+            - Default: None (one node mode, without a name: `[{"name": None}]`)
+        - `coordinate_dtype`
+            - Type: str
+            - What: The coordinate dtype `save_as_scgraph` uses by default, 'float64' or 'int32' (see there); loaders that round to 7 decimals or fewer, and int32 network files, give 'int32'
+            - Default: 'float64'
+        - `class_table`
+            - Type: list of dicts | None
+            - What: The classes of the edges, each a dict with its `name` (str) and the `edge_mode` of its edges; read back as `class_table`. The attribute `classes` is the list of their names
+            - Note: At most 255 classes; more raise a ValueError
+            - Example: `[{"name": "motorway", "edge_mode": "road"}, {"name": "ferry", "edge_mode": "sea"}]`
+            - Default: None (a geograph without classes)
+        - `edge_classes`
+            - Type: list of dicts | None
+            - What: One dict per node, {destination: name of a class}: the class of each edge, as a name of `class_table`; `get_edges` reads it back as `edge_class`
+            - Note: An edge that is not in its dict has no class
+            - Note: A name that is not in `class_table`, a destination that is no edge of `graph`, a list that has not one dict per node, or `edge_classes` without `class_table` raises a ValueError
+            - Example: `[{1: "motorway"}, {0: "motorway", 2: "ferry"}, {1: "ferry"}]`
+            - Default: None (no edge has a class)
+        - `default_off_graph_circuity`
+            - Type: float | int
+            - What: The physical distance multiplier applied to final off-graph access legs (origin -> entrance node and exit node -> destination) after the route is solved
+            - Note: A circuity is a factor that multiplies the straight-line distance of an off-graph leg
+            - Purpose: Accounts for the real-world winding of local roads or converts spatial distances to different graph units (e.g. time)
+                - EG: For distance routing, 1.0 represents straight-line (great-circle) access distance, while 1.2 models average local street circuity
+                - EG: For travel time in seconds with an assumed off-graph speed of 30 km/h, set circuity to 3600 / 30 = 120
+                - EG: Set to 0 if off-graph travel should not contribute to the reported route length/time
+            - Default: 1
+        - `default_node_addition_circuity`
+            - Type: float | int
+            - What: The algorithmic search penalty applied to candidate off-graph connection legs *during* shortest path finding
+            - Purpose: Prevents the pathfinding algorithm from "flying" off-network across impassable geographic barriers (e.g. crossing land in a maritime graph or crossing water without bridges)
+                - When connecting origins/destinations with multiple candidate entry points (`node_addition_type="quadrant"` or `"all"`), this factor artificially inflates the cost of traveling off-graph during the search
+                - A higher penalty (default: 4) forces the search to enter the graph at a nearby node rather than shortcutting off-graph towards the destination
+                - Once the optimal route sequence is determined, the actual reported path length uses `default_off_graph_circuity` instead of this penalty factor
+            - Default: 4
+        - `geograph_units`
+            - Type: str
+            - What: The units in which the geograph is represented
+            - Default: 'km'
+            - Options:
+                - 'km': Kilometers
+                - 'm': Meters
+                - 'mi': Miles
+                - 'ft': Feet
+            - Note: A value set on the attribute `geograph_units` after the constructor is not checked: a value that is not one of these units raises a KeyError at the next query
+        """
+        if isinstance(graph, Graph) or (
+            hasattr(graph, "get_shortest_path") and not isinstance(graph, list)
+        ):
+            self.graph_object = graph
+        else:
+            self.graph_object = Graph(graph=graph, validate=validate)
+        self.nodes = nodes
+        if external_node_ids is not None and len(external_node_ids) != len(
+            nodes
+        ):
+            raise ValueError("external_node_ids must give one id per node")
+        self.external_node_ids = array_views.ExternalNodeIds(
+            (
+                range(len(nodes))
+                if external_node_ids is None
+                else external_node_ids
+            ),
+            nodes,
+        )
+        if coordinate_dtype not in COORDINATE_DTYPES:
+            raise ValueError("coordinate_dtype must be 'float64' or 'int32'")
+        self.coordinate_dtype = coordinate_dtype
+        # How the network was built, as read from a network file (see save_as_scgraph)
+        self.metadata = {}
+        # The network file that the geograph was read from, if any (load_from_scgraph)
+        self.scgraph_file = None
+        # The class of each edge (`scgraph/network_model/edge_classes.py`)
+        self._edge_classes = EdgeClasses()
+        # The metrics other than `length`, by name (`scgraph/metrics/metric.py`). A
+        # method reads them with `_read_metrics`: an edit of `graph_object`
+        # invalidates recomputable metrics and removes raw metrics.
+        self._metrics = {}
+        # Saved CH and TNR hierarchy settings per metric name
+        # (`scgraph/geographs/geograph_hierarchies.py`).
+        self._ch_settings_of_metrics = {}
+        self._tnr_settings_of_metrics = {}
+        # The elevation gain and loss of each edge in decimetres and the
+        # elevation of each node in metres, three arrays, or None
+        # (`_set_edge_arrays`)
+        self._elevations = None
+        # The record of `length`, as `_read_metric("length")` last built it
+        self._length_metric = None
+        # The description of the lengths in the network file of the geograph
+        self._length_description = None
+        # The arrays of the edges of `graph_object`
+        # (`Graph._get_edge_arrays`), as `_read_edge_arrays` last read them: `node_first_edge_ids`,
+        # `edge_destination_node_ids` and the lengths. The id of an edge is its position in `edge_destination_node_ids`.
+        # The graph and its count of edits at that
+        # time show whether the graph was edited since.
+        self._edge_arrays = None
+        self._edge_arrays_graph = self.graph_object
+        self._edge_arrays_edit_count = self.graph_object._edit_count
+        # The class id of each of these edges, by edge id, as
+        # `_read_edge_class_ids` computed it. None before the first call and
+        # after an edit.
+        self._edge_class_ids = None
+        # 1 for each edge on a bridge or in a tunnel, by edge id, or None
+        # (`_set_edge_arrays`)
+        self._edge_is_bridge_or_tunnel = None
+        if class_table is not None or edge_classes is not None:
+            node_first_edge_ids, edge_destination_node_ids, _ = (
+                self._read_edge_arrays()
+            )
+            self._edge_classes = EdgeClasses.build_from_class_names(
+                class_table,
+                edge_classes,
+                node_first_edge_ids,
+                edge_destination_node_ids,
+            )
+        self.node_mode_table = (
+            [dict(mode) for mode in node_mode_table]
+            if node_mode_table
+            else get_default_node_mode_table()
+        )
+        self.node_mode_ids = array(
+            "B", bytes(len(nodes) if node_mode_ids is None else node_mode_ids)
+        )
+        if node_mode_ids is not None and (
+            len(self.node_mode_ids) != len(nodes)
+            or max(self.node_mode_ids, default=0) >= len(self.node_mode_table)
+        ):
+            raise ValueError(
+                "node_mode_ids must give each node the position of a row of "
+                "node_mode_table"
+            )
+        self.intermediate_nodes = intermediate_nodes
+        self.default_off_graph_circuity = default_off_graph_circuity
+        self.default_node_addition_circuity = default_node_addition_circuity
+        self.default_get_intermediate_nodes = (
+            True if intermediate_nodes is not None else False
+        )
+        check_units(geograph_units, "geograph_units")
+        self.geograph_units = geograph_units
+        # The name of the metric that a call without `metric` uses
+        self.default_metric = "length"
+        # Built at the first snap, not here: a GeoGraph that never snaps never pays for it
+        self.snap_index = None
+        # len(nodes), not len(graph): a C++ graph would be copied to Python to count it
+        self._original_graph_length = len(self.nodes)
+
+    @classmethod
+    def _build_from_edge_arrays(
+        cls,
+        edge_arrays: tuple[array | memoryview, ...],
+        edge_class_ids: array | memoryview | None = None,
+        metrics: dict[str, Metric] | None = None,
+        class_table: list[dict] | None = None,
+        edge_classes: list[dict[int, str]] | None = None,
+        edge_is_bridge_or_tunnel: array | None = None,
+        elevations: tuple | None = None,
+        **kwargs,
+    ) -> "GeoGraph":
+        # Create a geograph from what a loader read, with the other arguments of
+        # the constructor. `edge_arrays` are the node_first_edge_ids, the edge_destination_node_ids and the
+        # lengths of the edges of the graph, in the order of
+        # `Graph._get_edge_arrays`. The geograph keeps them without a copy.
+        # `edge_class_ids` is the class id of each edge, by edge id, when a
+        # network file holds it. `metrics` are the metrics other than `length`.
+        geograph = cls(**kwargs)
+        geograph._set_edge_arrays(
+            edge_arrays,
+            edge_class_ids,
+            edge_is_bridge_or_tunnel,
+            elevations,
+        )
+        node_first_edge_ids, edge_destination_node_ids, _ = edge_arrays
+        if edge_class_ids is not None:
+            geograph._edge_classes = EdgeClasses(
+                class_table,
+                node_first_edge_ids,
+                edge_destination_node_ids,
+                edge_class_ids,
+            )
+        elif class_table is not None or edge_classes is not None:
+            geograph._edge_classes = EdgeClasses.build_from_class_names(
+                class_table,
+                edge_classes,
+                node_first_edge_ids,
+                edge_destination_node_ids,
+            )
+        geograph._metrics = dict(metrics or {})
+        return geograph
+
+    @property
+    def node_modes(self) -> list[str | None]:
+        """
+        The name of each node mode, in the order of `node_mode_table`. A geograph
+        without named node modes gives `[None]`. A node mode id is a position in
+        this list.
+        """
+        return list_node_mode_names(self.node_mode_table)
+
+    def _read_node_mode_ids(self) -> array:
+        # Return the node mode id of each node. A node appended to `nodes`
+        # directly has no id in `node_mode_ids`: it is in the first node mode, as
+        # a node of the constructor without `node_mode_ids`. The attribute does
+        # not change.
+        missing = len(self.nodes) - len(self.node_mode_ids)
+        if missing <= 0:
+            return self.node_mode_ids
+        return self.node_mode_ids + array("B", bytes(missing))
+
+    def get_nodes(
+        self,
+        node_mode: str | None = None,
+        bbox: Sequence[float] | None = None,
+    ) -> list[dict]:
+        """
+        Function:
+
+        - Get the nodes of the geograph, or those of one node mode or inside a bounding box
+
+        Optional Arguments:
+
+        - `node_mode`: The name of a node mode of `node_modes`: only the nodes of this node mode are returned; an unknown name raises a ValueError
+        - `bbox`: A bounding box `(south, west, north, east)` in degrees: only the nodes with `south <= latitude <= north` and `west <= longitude <= east` are returned; a bbox with its south above its north, or its west beyond its east, raises a ValueError
+
+        Returns:
+
+        - A list with one dictionary for each node, in the order of the node ids: `{"node_id", "latitude", "longitude", "node_mode"}`. `node_mode` is the name of the node mode of the node (None on a geograph without named node modes)
+        """
+        node_mode_names = list_node_mode_names(
+            self.node_mode_table,
+            () if node_mode is None else [node_mode],
+            "node_mode",
+        )
+        south, west, north, east = (
+            (-inf, -inf, inf, inf) if bbox is None else bbox
+        )
+        # A NaN in the bbox fails this test too
+        if not (south <= north and west <= east):
+            raise ValueError(
+                f"bbox {bbox} has its south above its north, or its west beyond "
+                "its east: a bbox is (south, west, north, east)"
+            )
+        nodes = []
+        for node_id, (point, node_mode_id) in enumerate(
+            zip(self.nodes, self._read_node_mode_ids())
+        ):
+            if (
+                node_mode in (None, node_mode_names[node_mode_id])
+                and south <= point[0] <= north
+                and west <= point[1] <= east
+            ):
+                nodes.append(
+                    {
+                        "node_id": node_id,
+                        "latitude": point[0],
+                        "longitude": point[1],
+                        "node_mode": node_mode_names[node_mode_id],
+                    }
+                )
+        return nodes
+
+    @property
+    def graph(self) -> Sequence[dict[int, int | float]]:
+        """The edges of each node, as `graph_object.graph` gives them, whether or not the graph is reduced.
+        With the C++ extension, it is a read-only view (`scgraph/network_model/array_views.py`, `NodeEdges`).
+        In pure Python, it is the list of the graph."""
+        return self.graph_object.graph
+
+    @property
+    def snap_index(self) -> "OrderedSnapIndex | NodeIdSnapIndex | GeoKDTree":
+        """
+        The index that snaps coordinates to their closest nodes (`closest_idx(point)`,
+        `closest_idx_per_quadrant(point)`), built when a network file is loaded or else at
+        the first snap, and again after nodes were added or removed.
+
+        - Nodes too scattered for the index (a graph built from a list, or many nodes added
+          to a network file) are indexed in Hilbert order, sorted in Python at each build:
+          an exact tie between two places then goes to the node earlier on the curve
+        """
+        return self._snap_indexes.get_index_of_every_node(self)
+
+    @snap_index.setter
+    def snap_index(
+        self,
+        snap_index: "OrderedSnapIndex | NodeIdSnapIndex | GeoKDTree | None",
+    ) -> None:
+        # Set to None by add_coord_node, remove_coord_node and merge_with_other_geograph
+        # (merge keeps the index of the networks before the merge while it connects
+        # them); direct edits of nodes are not detected. The new `SnapIndexes` has no
+        # index of a node mode: they are rebuilt with the index.
+        self._snap_indexes = SnapIndexes(snap_index)
+        # Node coordinates in radians for the native A* heuristic, rebuilt with the index
+        self._node_radians = None
+        if snap_index is None:
+            self._geokdtree = None
+
+    @property
+    def geokdtree(self) -> "GeoKDTree":
+        """
+        A `geokdtree.GeoKDTree` of the nodes.
+        Interchangeable with `snap_index`, sharing the same `closest_idx` and
+        `closest_idx_per_quadrant` methods.
+        """
+        if self._geokdtree is None:
+            from geokdtree import GeoKDTree
+
+            self._geokdtree = GeoKDTree(points=self.nodes)
+        return self._geokdtree
+
+    @geokdtree.setter
+    def geokdtree(self, geokdtree: "GeoKDTree | None") -> None:
+        self._geokdtree = geokdtree
+        self.snap_index = geokdtree
+
+    def prepare(self, targets: Iterable[str] | None = None) -> None:
+        """
+        Function:
+
+        - Build configured derived structures that are not yet built.
+        - Builds only structures configured on this geograph and not yet up to date; already built structures stay unchanged.
+        - Respects dependencies automatically: `"reduction"` prepares `"metrics"` first, and `"hierarchy"` prepares `"metrics"` and `"reduction"` first.
+
+        Optional Arguments:
+
+        - `targets`:
+            - Type: Iterable[str] | None
+            - What: Names of the structures to prepare, from `{"metrics", "reduction", "hierarchy", "snap_index"}`. None prepares all configured structures
+            - Default: None
+
+        Returns:
+
+        - None
+
+        Raises:
+
+        - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
+        - `ValueError`: `targets` contains an unknown target name, or a metric definition or hierarchy fails to build
+        """
+        selected = read_target_names(targets, GEOGRAPH_PREPARE_TARGETS)
+        if not selected:
+            return
+        if selected & {"metrics", "reduction", "hierarchy"}:
+            self._read_metrics()
+        if selected & {"reduction", "hierarchy"}:
+            self._read_reduction()
+            if self._reduction is not None:
+                for metric in self._read_metrics(compute_weights=False):
+                    self.get_graph_object(metric)
+        if "hierarchy" in selected:
+            self._prepare_hierarchies()
+        if "snap_index" in selected and len(self.nodes):
+            self.snap_index  # noqa: B018 (reading it builds the index)
+
+    def reset_cache(self, targets: Iterable[str] | None = None) -> None:
+        """
+        Function:
+
+        - Clear built caches in memory while keeping configured settings and raw input data.
+        - With `targets=None`, clears the caches of `graph_object`, the shared reduction, and the graph of each metric. It also clears the computed weights of metrics created by `create_metric()`, the snapping indexes, the radian coordinate cache, and the cached edge arrays.
+        - With a target subset, clears only the selected caches and any caches that depend on them. Clearing `"metrics"` also clears `"reduction"`, `"hierarchy"`, and `"shortest_path_trees"`. Clearing `"reduction"` also clears `"hierarchy"` and `"shortest_path_trees"`.
+        - Keeps reduction settings, metric definitions, hierarchy settings, raw metrics loaded from a network file or OSMnx, and loaded elevation arrays. The next query or `prepare()` rebuilds configured structures lazily.
+
+        Optional Arguments:
+
+        - `targets`:
+            - Type: Iterable[str] | None
+            - What: Names of the caches to clear, from `{"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}`. None clears all built caches
+            - Default: None
+
+        Returns:
+
+        - None
+
+        Raises:
+
+        - `TypeError`: `targets` is a string, bytes, not iterable, or contains a non-string item
+        - `ValueError`: `targets` contains an unknown target name
+        """
+        selected = read_target_names(targets, GEOGRAPH_RESET_CACHE_TARGETS)
+        if not selected:
+            return
+        self._sync_graph_edits()
+        if targets is None:
+            self.graph_object.reset_cache()
+            # Drop cached edge arrays and class id array while preserving loaded
+            # `_elevations` and `_edge_is_bridge_or_tunnel`.
+            self._edge_arrays = None
+            self._edge_class_ids = None
+        if "metrics" in selected:
+            for metric_record in self._metrics.values():
+                metric_record.min_weight_per_length_unit = None
+                if metric_record.definition is not None:
+                    metric_record.weights = None
+        if selected & {"metrics", "reduction"}:
+            self._drop_reduction()
+            if targets is not None:
+                self.graph_object.reset_cache(["reduction"])
+        else:
+            graph_targets = selected & {"hierarchy", "shortest_path_trees"}
+            if graph_targets:
+                self.graph_object.reset_cache(graph_targets)
+                for metric_record in self._metrics.values():
+                    if metric_record.graph_object is not None:
+                        metric_record.graph_object.reset_cache(graph_targets)
+        if "snap_index" in selected:
+            self.snap_index = None
+
+    def validate_nodes(self) -> None:
+        """
+
+        Function:
+
+        - Validate that self.nodes is properly formatted (see GeoGraph.__init__ docs for more details)
+        - Raises an exception if the nodes are invalid
+        - Returns None if the nodes are valid
+
+        Required Arguments:
+
+        - None
+
+        Optional Arguments:
+
+        - None
+        """
+        if not (isinstance(self.nodes, (list, array_views.NodePoints))):
+            raise ValueError("Your nodes must be a list")
+        if not (all([isinstance(i, list) for i in self.nodes])):
+            raise ValueError("Your nodes must be a list of lists")
+        if not (all([len(i) == 2 for i in self.nodes])):
+            raise ValueError(
+                "Your nodes must be a list of lists where each sub list has a length of 2"
+            )
+        if not (
+            all(
+                [
+                    (
+                        isinstance(i[0], (int, float))
+                        and isinstance(i[1], (int, float))
+                    )
+                    for i in self.nodes
+                ]
+            )
+        ):
+            raise ValueError(
+                "Your nodes must be a list of lists where each sub list has a numeric latitude and longitude value"
+            )
+        if not (
+            all(
+                [
+                    (
+                        i[0] >= -90
+                        and i[0] <= 90
+                        and i[1] >= -180
+                        and i[1] <= 180
+                    )
+                    for i in self.nodes
+                ]
+            )
+        ):
+            raise ValueError(
+                "Your nodes must be a list of lists where each sub list has a length of 2 with a latitude [-90,90] and longitude [-180,180] value"
+            )
+
+    def _get_node_addition_type(self, node_addition_type):
+        if node_addition_type in ("kdclosest", "kdquadrant"):
+            current = node_addition_type.removeprefix("kd")
+            warn_deprecated(
+                f"The node addition type '{node_addition_type}'",
+                stacklevel=4,
+                instead=f"Use '{current}', which gives the same result.",
+            )
+            return current
+        if node_addition_type not in ["closest", "quadrant", "all"]:
+            raise ValueError(
+                "node_addition_type must be one of 'kdclosest', 'kdquadrant', 'closest', 'quadrant', or 'all'"
+            )
+        return node_addition_type
+
+
+class LazyGeoGraph(GeoGraph):
+    """
+    A lazy-loading proxy for GeoGraph that delays loading/fetching the graph
+    until its first attribute access or method invocation.
+    """
+
+    def __init__(self, loader_fn) -> None:
+        object.__setattr__(self, "_loader_fn", loader_fn)
+        object.__setattr__(self, "_initialized", False)
+
+    def _load(self) -> "GeoGraph":
+        if not object.__getattribute__(self, "_initialized"):
+            loader_fn = object.__getattribute__(self, "_loader_fn")
+            real_geo = loader_fn()
+            object.__setattr__(self, "_initialized", True)
+            object.__getattribute__(self, "__dict__").update(real_geo.__dict__)
+        return self
+
+    def load(self) -> "GeoGraph":
+        """Explicitly load the underlying GeoGraph if not already loaded."""
+        return self._load()
+
+    def __getattribute__(self, name: str):
+        if name in (
+            "_loader_fn",
+            "_initialized",
+            "_load",
+            "load",
+            "__class__",
+        ):
+            return object.__getattribute__(self, name)
+        if not object.__getattribute__(self, "_initialized"):
+            object.__getattribute__(self, "_load")()
+        return object.__getattribute__(self, name)
+
+    def __setattr__(self, name: str, value) -> None:
+        if name in ("_loader_fn", "_initialized"):
+            object.__setattr__(self, name, value)
+        else:
+            if not object.__getattribute__(self, "_initialized"):
+                object.__getattribute__(self, "_load")()
+            super().__setattr__(name, value)
+
+    def __delattr__(self, name: str) -> None:
+        if name in ("_loader_fn", "_initialized"):
+            object.__delattr__(self, name)
+        else:
+            if not object.__getattribute__(self, "_initialized"):
+                object.__getattribute__(self, "_load")()
+            super().__delattr__(name)
+
+    def __repr__(self) -> str:
+        if not object.__getattribute__(self, "_initialized"):
+            return f"<LazyGeoGraph (not loaded) at {hex(id(self))}>"
+        return f"<LazyGeoGraph (loaded) at {hex(id(self))}>"
+
+    def __dir__(self) -> list[str]:
+        self._load()
+        return super().__dir__()
+
+
+# The methods of `GeoGraphIO` and `GeoGraphNetworks` annotate their result as "GeoGraph".
+# Their modules cannot import the class at the top, so `typing.get_type_hints` finds it
+# through this name.
+geograph_io.GeoGraph = GeoGraph
+geograph_networks.GeoGraph = GeoGraph

@@ -45,10 +45,10 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from scgraph.coordinates import decode_coordinate, encode_coordinates
-from scgraph.edge_classes import CLASS_IDS
-from scgraph.helpers.near_nodes import NearNodes
-from scgraph.network_assembly import find_strongly_connected_components
+from scgraph.geometry.coordinates import decode_coordinate, encode_coordinates
+from scgraph.network_model.edge_classes import CLASS_IDS
+from scgraph.geometry.near_nodes import NearNodes
+from scgraph.network_assembly.assembly import find_strongly_connected_components
 from scgraph.utils import haversine
 
 if TYPE_CHECKING:
@@ -190,7 +190,7 @@ def read_flights(filename: str | os.PathLike) -> list[tuple[int, int]]:
 
 class _Network:
     """One network, such as the road network, from the network file's arrays
-    (`network_assembly.build_graph_from_pieces`'s layout): its node points in 1e-7 degree, its
+    (`assembly.build_graph_from_pieces`'s layout): its node points in 1e-7 degree, its
     node ids and its edges, each with its class.
     """
 
