@@ -111,6 +111,43 @@ def build_shape_arrays(
     return {"edge_first_shape_point_ids": starts, "shape_points": points}
 
 
+def get_shape_from_line(
+    line: list[list[float]],
+    origin_point: list[float],
+    destination_point: list[float],
+) -> list[list[float]]:
+    """Return the shape of an edge from the line that a source draws for it.
+
+    A shape holds the points between the two nodes of its edge, from the origin to
+    the destination. A source may draw the line from the destination, and may repeat
+    the points of the nodes. The function reverses a line that starts at the
+    destination and ends at the origin, when the two nodes are at two places. It then
+    removes the points equal to the origin at its start, and equal to the destination
+    at its end.
+
+    Example: the line `[[0, 0.01], [0.002, 0.005], [0, 0]]` of an edge from `[0, 0]`
+    to `[0, 0.01]` gives the shape `[[0.002, 0.005]]`.
+
+    Args:
+        line: The points of the line, as `[latitude, longitude]` lists.
+        origin_point, destination_point: The points of the two nodes of the edge.
+
+    Returns:
+        A new list of the points of the shape, empty when the line has no point
+        between the nodes.
+    """
+    shape = list(line)
+    if shape and shape[0] == destination_point and shape[-1] == origin_point:
+        if origin_point != destination_point:
+            shape.reverse()
+    while shape and shape[-1] == destination_point:
+        del shape[-1]
+    first = 0
+    while first < len(shape) and shape[first] == origin_point:
+        first += 1
+    return shape[first:]
+
+
 class _ListView:
     """The comparison and the text that the views of this module share with the list that
     each one replaces: equal to a list or a view with the same items."""

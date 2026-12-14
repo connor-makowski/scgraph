@@ -156,11 +156,9 @@ def _load_network(
         str(cached_file), reduce_iterations=0
     )
     geograph.node_mode_table = [{"name": None, "source": cached_file.name}]
-    # To 1e-7 degree, as OSM: the file's compact encoding (a few published ports
-    # have 9 decimals, from arcseconds)
+    # The save rounds the points to 1e-7 degree, as OSM: the file's compact
+    # encoding (a few published ports have 9 decimals, from arcseconds)
     geograph.coordinate_dtype = "int32"
-    for node in geograph.nodes:
-        node[:] = round(node[0], 7), round(node[1], 7)
     with open(cached_file, "rb") as file:
         sha256 = hashlib.file_digest(file, "sha256").hexdigest()
     source = {

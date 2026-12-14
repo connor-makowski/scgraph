@@ -1,17 +1,19 @@
 """Read and simplify GeoJSON files of lines.
 
-`simplify_geojson` rounds the coordinates, simplifies each line, and merges all lines
-into one MultiLineString. `parse_geojson` turns such a file into a graph: a node at
-each point, and edges both ways between consecutive points, with their haversine length.
-`GeoGraph.load_from_geojson` calls both functions, and users can call them directly.
+`read_line_pieces` cuts the lines of a GeoJSON file into the pieces of a network, for
+`GeoGraph.load_from_geojson`. `simplify_geojson` rounds the coordinates, simplifies each
+line, and merges all lines into one MultiLineString. A user calls it to simplify the
+lines before a read.
 """
 
 import json
 import logging
 import os
+from collections import Counter
 
 from scgraph.geometry.coordinates import hard_round
-from scgraph.geometry.distances import haversine
+from scgraph.network_assembly.polylines import PieceArrays, cut_polylines
+from scgraph.network_model.network_file import NO_CLASS_ID
 from scgraph.infrastructure.deprecations import warn_deprecated_parameter
 from scgraph.geometry.douglas_peucker import douglas_peucker
 from scgraph.geometry.visvalingam import visvalingam
@@ -181,75 +183,118 @@ def simplify_geojson(
     return single_multi_line
 
 
-def parse_geojson(
-    filename_in: str | os.PathLike,
-    precision: int = 4,
-    pct_to_keep: float = 100,
-    min_points: int = 3,
-    silent: bool | None = None,
-) -> dict:
-    """
-    Parse and simplify a GeoJSON file.
+def read_line_pieces(
+    filename: str | os.PathLike,
+    *,
+    class_property: str | None,
+    max_km_between_nodes: float,
+    decimal_places_of_coordinates: int,
+) -> tuple[PieceArrays, list[str]]:
+    """Cut the lines of a GeoJSON file into the pieces of a network.
+
+    The read rounds each point to `decimal_places_of_coordinates`, as
+    `simplify_geojson` does. The points of the lines that round to one place are one
+    "vertex". A vertex that two lines share, or that one line passes twice, is a
+    junction. `scgraph.network_assembly.polylines.cut_polylines` then cuts each line at
+    its junctions, at its last point, and where a piece reaches `max_km_between_nodes`.
+    A line goes both ways.
+
+    Example: the lines A-B-C and B-D share the point B. With `max_km_between_nodes`
+    above their lengths, the pieces are A-B, B-C and B-D.
 
     Args:
-
-    - filename_in (str): Input GeoJSON file path.
-
-    Optional Args:
-
-    - precision (int): Decimal places to round coordinates.
-    - pct_to_keep (int|float): Percentage of the interior line points to keep.
-    - min_points (int): Minimum number of points to keep in the simplified line.
-    - silent: Deprecated and without effect. scgraph reports its messages through `logging`.
+        filename: The path of a FeatureCollection or a GeometryCollection. The read
+            keeps its LineString and MultiLineString geometries.
+        class_property: The property of a feature that gives the class of its edges,
+            or None for edges without a class. A value that is not a string is read as
+            its text. A feature without this property gives edges without a class.
+        max_km_between_nodes: The length in km at which a line is cut.
+        decimal_places_of_coordinates: The decimal places of the rounded points.
 
     Returns:
-        list: List of cleaned coordinates as a single MultiLineString.
+        `(pieces, class_names)`. The id of a vertex is the position of its point
+        among the points of the file, each counted once, in the order of the file.
+        Release 3.6.0 gave this id to the node of each point. `class_names` lists the
+        classes in alphabetical order. The class id of a piece is the position of its
+        class in this list.
+
+    Raises:
+        ValueError: The file is not a collection, a latitude is outside [-90, 90],
+            or `class_property` gives more than 255 classes.
     """
-    warn_deprecated_parameter("silent", silent)
-    single_multi_line = simplify_geojson(
-        filename_in=filename_in,
-        filename_out=None,
-        precision=precision,
-        pct_to_keep=pct_to_keep,
-        min_points=min_points,
+    with open(filename, "r") as file:
+        data = json.load(file)
+    if data["type"] == "FeatureCollection":
+        features = [
+            (feature.get("geometry") or {}, feature.get("properties") or {})
+            for feature in data["features"]
+        ]
+    elif data["type"] == "GeometryCollection":
+        features = [(geometry, {}) for geometry in data["geometries"]]
+    else:
+        raise ValueError(f"Unsupported GeoJSON type: {data['type']}")
+    lines = []  # (class name, points) for each line of two points or more
+    for geometry, properties in features:
+        if geometry.get("type") == "LineString":
+            coordinates = [geometry.get("coordinates", [])]
+        elif geometry.get("type") == "MultiLineString":
+            coordinates = geometry.get("coordinates", [])
+        else:
+            continue
+        class_name = properties.get(class_property) if class_property else None
+        for line in coordinates:
+            points = []
+            for lon_lat in line:
+                point = format_coord_tuple(
+                    lon_lat, decimal_places_of_coordinates
+                )
+                if not points or point != points[-1]:
+                    points.append(point)
+            if len(points) > 1:
+                lines.append(
+                    (None if class_name is None else str(class_name), points)
+                )
+    class_names = sorted({name for name, _ in lines} - {None})
+    if len(class_names) > NO_CLASS_ID:
+        raise ValueError(
+            f"{class_property} gives {len(class_names)} classes: a network holds "
+            f"{NO_CLASS_ID} at most"
+        )
+    class_ids = {name: class_id for class_id, name in enumerate(class_names)}
+    vertex_ids = {}  # the id of each rounded (longitude, latitude) point
+    for _, points in lines:
+        for point in points:
+            vertex_ids.setdefault(point, len(vertex_ids))
+    use_counts = Counter(
+        vertex_ids[point] for _, points in lines for point in points
     )
-    total_geometries = len(single_multi_line)
-
-    odd_dict = {}
-    for line in single_multi_line:
-        line = [tuple(coord) for coord in line]
-        for i in range(len(line) - 1):
-            start = line[i]
-            end = line[i + 1]
-            if start == end:
-                continue
-            else:
-                start_item = odd_dict.get(start, [])
-                start_item.append(end)
-                odd_dict[start] = start_item
-                end_item = odd_dict.get(end, [])
-                end_item.append(start)
-                odd_dict[end] = end_item
-
-    nodes = [key for key in odd_dict.keys()]
-    node_map = {key: idx for idx, key in enumerate(nodes)}
-    graph = []
-    for key, value in odd_dict.items():
-        graph_sub = {}
-        start_node = key
-        for end_node in value:
-            # Nodes are (longitude, latitude); haversine takes [latitude, longitude]
-            graph_sub[node_map[end_node]] = hard_round(
-                3,
-                haversine(
-                    origin=[start_node[1], start_node[0]],
-                    destination=[end_node[1], end_node[0]],
-                ),
+    junctions = {
+        vertex_id for vertex_id, count in use_counts.items() if count > 1
+    }
+    pieces = PieceArrays(tolerance_meters=None)
+    for class_name, points in lines:
+        # A vertex is (id, [latitude, longitude])
+        vertices = [
+            (vertex_ids[point], [point[1], point[0]]) for point in points
+        ]
+        point_of_vertex = dict(vertices)
+        for origin_id, destination_id, km, direction, shape in cut_polylines(
+            (0, vertices), junctions, max_km_between_nodes
+        ):
+            pieces.append(
+                origin_id,
+                destination_id,
+                km,
+                direction,
+                [point_of_vertex[origin_id], point_of_vertex[destination_id]],
+                shape,
+                class_ids.get(class_name, NO_CLASS_ID) if class_names else None,
             )
-        graph.append(graph_sub)
-    nodes = [[i[1], i[0]] for i in nodes]
+    pieces.flush()
     logger.info(
-        "Built a graph of %d nodes from %d lines", len(nodes), total_geometries
+        "Read %d lines of %s into %d pieces",
+        len(lines),
+        filename,
+        len(pieces.km),
     )
-
-    return {"nodes": nodes, "graph": graph}
+    return pieces, class_names

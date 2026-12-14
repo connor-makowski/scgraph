@@ -90,8 +90,8 @@ both directions. The middle of a piece with `k` shape points is its shape point 
 `k // 2`, counted from 0. The middle of a piece without a shape point is the point
 halfway between its two ends. The new node is at the middle. Each half has the class and
 the direction of the piece. The polyline of a half is the line through its two ends and
-its shape points. The two halves share the length of the piece in proportion to the
-great-circle lengths of their polylines. The new nodes get the ids below zero and below
+its shape points. The two halves share the length of the piece, and its weight in
+each other metric, in proportion to the great-circle lengths of their polylines. The new nodes get the ids below zero and below
 every id of the pieces: -1, then -2, when no piece has a negative id.
 
 Example: the primary road above goes from junction 10 at (0, 0) to junction 20 at
@@ -145,7 +145,6 @@ from scgraph.geometry.coordinates import (
     get_units_per_degree,
 )
 from scgraph.search.components import (
-    build_csr_from_adjacency_list,
     find_strongly_connected_components as find_strongly_connected_components,
     find_strongly_connected_components_python,
     keep_strongly_connected_components,
@@ -509,7 +508,8 @@ def _split_pieces(pieces, split_pieces, first_new_id):
         halves of piece `split_pieces[j]`: from its origin to the new node, then from the new
         node to its destination.
     """
-    halves = PieceArrays(tolerance_meters=None)
+    halves = PieceArrays(tolerance_meters=None, metrics=pieces.metrics)
+    metric_count = len(pieces.metrics)
     for j, i in enumerate(split_pieces):
         first, last = (
             pieces.piece_first_shape_point_ids[i],
@@ -533,7 +533,15 @@ def _split_pieces(pieces, split_pieces, first_new_id):
         lengths = [haversine(p, q) for p, q in zip(line, line[1:])]
         # fsum gives the same sum on every version of Python
         total, km = math.fsum(lengths), pieces.km[i]
-        first_km = km * math.fsum(lengths[:middle]) / total if total else km / 2
+        first_length = math.fsum(lengths[:middle])
+        weights = pieces.metric_weights[
+            metric_count * i : metric_count * (i + 1)
+        ]
+        # The length and the weight in each other metric of the first half
+        first_km, *first_weights = (
+            value * first_length / total if total else value / 2
+            for value in (km, *weights)
+        )
         new_id, direction = first_new_id - j, pieces.directions[i]
         class_id = pieces.class_ids[i]
         way_id = pieces.way_ids[i] if len(pieces.way_ids) else None
@@ -549,6 +557,7 @@ def _split_pieces(pieces, split_pieces, first_new_id):
             class_id,
             way_id,
             is_bridge_or_tunnel,
+            first_weights,
         )
         halves.append(
             new_id,
@@ -560,6 +569,7 @@ def _split_pieces(pieces, split_pieces, first_new_id):
             class_id,
             way_id,
             is_bridge_or_tunnel,
+            [weight - first for weight, first in zip(weights, first_weights)],
         )
     halves.flush()
     return halves
@@ -587,6 +597,8 @@ def build_graph_from_pieces(
         of each edge. It is not an array of a network file: the caller removes it
         when the turn restrictions are applied. `edge_is_bridge_or_tunnel` gives
         the flag of the piece of each edge, when the pieces come from ways.
+        `metric_<name>` gives the weight of each edge in each metric of the
+        `metrics` of the pieces.
 
     Raises:
         ValueError: Every piece joins a node to itself. Or some pieces have a class
@@ -636,10 +648,16 @@ def build_graph_from_pieces(
     node_points = array("i", bytes(8 * len(external_node_ids)))
     points, edge_first_shape_point_ids = array("i"), array("i", [0])
     edge_way_ids, edge_is_bridge_or_tunnel = array("q"), array("B")
+    metric_count = len(pieces.metrics)
+    metric_weights = [array("d") for _ in pieces.metrics]
     for u in range(len(external_node_ids)):
         for a in range(node_first_edge_ids[u], node_first_edge_ids[u + 1]):
             i, b = piece[kept[a]], back[kept[a]]
             source_pieces = pieces if kept[a] < first_edge_of_halves else halves
+            for k, weights_of_metric in enumerate(metric_weights):
+                weights_of_metric.append(
+                    source_pieces.metric_weights[metric_count * i + k]
+                )
             if len(pieces.way_ids):
                 edge_way_ids.append(source_pieces.way_ids[i])
             if len(pieces.is_bridge_or_tunnel):
@@ -676,6 +694,8 @@ def build_graph_from_pieces(
         graph["edge_way_ids"] = edge_way_ids
     if edge_is_bridge_or_tunnel:
         graph["edge_is_bridge_or_tunnel"] = edge_is_bridge_or_tunnel
+    for name, weights_of_metric in zip(pieces.metrics, metric_weights):
+        graph[f"metric_{name}"] = weights_of_metric
     return graph
 
 
@@ -1107,7 +1127,6 @@ def count_nodes_and_edges(graph: dict, prefix: str = "") -> dict[str, int]:
 
 
 python = SimpleNamespace(
-    build_csr_from_adjacency_list=build_csr_from_adjacency_list,
     build_csr_from_edges=build_csr_from_edges_python,
     find_strongly_connected_components=find_strongly_connected_components_python,
     contract_chains=contract_chains_python,

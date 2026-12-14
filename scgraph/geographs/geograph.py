@@ -339,9 +339,8 @@ class GeoGraph(
         *,
         load_shapes: bool = True,
     ) -> "GeoGraph":
-        """Return the geograph of network arrays. `load_from_osm`,
-        `load_from_scgraph` and `load_from_osmnx_graph` build their geograph with
-        this method.
+        """Return the geograph of network arrays. Every loader of a file or of a
+        source builds its geograph with this method.
 
         The geograph keeps the arrays without a copy: the C++ graph reads its edges in
         place, `nodes` reads `node_points`, and `intermediate_nodes` reads the shape

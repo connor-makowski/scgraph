@@ -201,7 +201,8 @@ def test_reduce_load_from_geojson_default_false():
         with open(filepath, "w") as f:
             json.dump(geojson_data, f)
 
-        geo = GeoGraph.load_from_geojson(filepath, reduce_iterations=0)
+        geo = GeoGraph.load_from_geojson(filepath)
+        geo.remove_reduction()
         assert getattr(geo.graph_object, "reduced_graph", None) is None
 
 
@@ -228,7 +229,8 @@ def test_reduce_load_from_geojson_true():
         with open(filepath, "w") as f:
             json.dump(geojson_data, f)
 
-        geo = GeoGraph.load_from_geojson(filepath, reduce_iterations=1)
+        geo = GeoGraph.load_from_geojson(filepath)
+        geo.create_reduction(1)
         assert (
             getattr(geo.get_graph_object(), "reduced_graph", None) is not None
         )
@@ -236,13 +238,15 @@ def test_reduce_load_from_geojson_true():
 
 def test_reduce_load_from_osmnx_default_false():
     mock_g = MockOSMNxGraph()
-    geo = GeoGraph.load_from_osmnx_graph(mock_g, reduce_iterations=0)
+    geo = GeoGraph.load_from_osmnx_graph(mock_g)
+    geo.remove_reduction()
     assert getattr(geo.graph_object, "reduced_graph", None) is None
 
 
 def test_reduce_load_from_osmnx_true():
     mock_g = MockOSMNxGraph()
-    geo = GeoGraph.load_from_osmnx_graph(mock_g, reduce_iterations=1)
+    geo = GeoGraph.load_from_osmnx_graph(mock_g)
+    geo.create_reduction(1)
     assert getattr(geo.get_graph_object(), "reduced_graph", None) is not None
 
 

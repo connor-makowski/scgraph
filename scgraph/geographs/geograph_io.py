@@ -12,9 +12,8 @@ from scgraph.search.graph_utils import (
     check_load_elevation_metrics,
     check_loader_arguments,
 )
-from scgraph.sources.geojson import parse_geojson, simplify_geojson
-from scgraph.network_assembly.polylines import build_graph_from_polylines
-from scgraph.geometry.hilbert import get_hilbert_order
+from scgraph.sources.geojson import read_line_pieces
+from scgraph.sources.osmnx import read_edge_pieces
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
 from scgraph.sources.osm.reader import OPENSTREETMAP_CREDIT
 from scgraph.sources.osm.travel_profiles import (
@@ -27,21 +26,19 @@ from scgraph.sources.osm.way_filter import (
     resolve_classes,
     warn_of_closed_classes,
 )
-from scgraph.geometry.coordinates import (
-    check_query_point,
-    get_coordinate_dtype_for_precision,
-)
+from scgraph.geometry.coordinates import check_query_point
 from scgraph.network_distribution.cache_directory import check_save_path
 from scgraph.network_model.node_modes import build_node_mode_ids, get_default_node_mode_table
 from scgraph.network_model.turn_restrictions import has_turn_restrictions
 from scgraph.network_model import array_views
+from scgraph.network_model.array_views import get_shape_from_line
 from scgraph.network_model import network_file
+from scgraph.network_model.edge_classes import EdgeClasses
 import json
 import os
 import warnings
 from numbers import Real
 from array import array
-from collections import Counter
 from itertools import accumulate
 from math import isfinite
 from typing import TYPE_CHECKING, Literal
@@ -52,6 +49,7 @@ import logging
 if TYPE_CHECKING:  # Only for annotations.
     import networkx
     from scgraph.geographs.geograph import GeoGraph
+    from scgraph.network_assembly.polylines import PieceArrays
 
 # The records keep the logger name that they had in `scgraph.geographs.geograph`: the documents
 # show this name, and a user filters on it.
@@ -363,138 +361,110 @@ class GeoGraphIO:
     @staticmethod
     def load_from_geojson(
         filename: str | os.PathLike,
-        precision: int = 5,
-        pct_to_keep: float = 100,
-        min_points: int = 3,
-        load_intermediate_nodes: bool = True,
-        silent: bool | None = None,
-        reduce_iterations: int = -1,
-        lazy: bool = False,
         *,
-        max_km_between_nodes: float | None = None,
+        class_property: str | None = None,
+        max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
+        decimal_places_of_coordinates: int = 5,
+        min_node_count_of_component: int | None = None,
+        load_shapes: bool = True,
+        lazy: bool = False,
     ) -> "GeoGraph":
         """
         Function:
 
-        - Load a GeoGraph from an arbitrary geojson file (GeometryCollection or FeatureCollection)
-        - This function
-            - Merges all LineStrings and MultiLineStrings into a single MultiLineString
-            - Simplifies the MultiLineString to reduce the number of points using a percentage based Visvalengam simplification algorithm
-            - Rounds the coordinates to the specified precision
-            - Merges lines that start and end at the same location after rounding
-            - Converts the MultiLineString into a GeoGraph object
-            - Numbers the nodes along a Hilbert curve (nodes close on the globe get close ids); without `max_km_between_nodes`, `external_node_ids[i]` is node i's id before this ordering (the numbering of earlier versions)
-        - Note:
-            - All edges read in will be undirected
-
+        - Load a GeoGraph from the lines of a GeoJSON file: a FeatureCollection or a GeometryCollection of LineString and MultiLineString geometries
+        - The read rounds each point to `decimal_places_of_coordinates`. The ends of two lines that round to the same point are one node
+        - The nodes are the points where lines meet or end. A line is also cut at the first point where the edge since the previous node reaches `max_km_between_nodes`. The other points are the shape of the edges
+        - Lines meet only at a point that they share: two lines that cross between their points are not joined
+        - A line goes both ways. Each edge has the great-circle length of its line, in kilometers
+        - Of two lines between the same two nodes, the shortest is kept. With `class_property`, a longer line of another class is kept too, with one more node at its middle: this node has an id below zero in `external_node_ids`
+        - The read builds its graph with `scgraph.network_assembly.assembly`, as `load_from_osm` does: it builds the graph of the pieces, keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes along a Hilbert curve. `external_node_ids[i]` is the position of the point of node i among the points of the file, each counted once, in the order of the file: the node id of release 3.6.0
+        - Release 3.6.0 made every point a node. `max_km_between_nodes=0` gives that graph again
+        - The read does not simplify the lines. To simplify them first, call `scgraph.sources.geojson.simplify_geojson` with a `filename_out`, then load that file. `scgraph.geometry.visvalingam` and `scgraph.geometry.douglas_peucker` simplify one line
+        - The geograph records the default reduction of `create_reduction`, which the first query builds
+        - The `metadata` of the geograph records the name of the file as its source
 
         Required Arguments:
 
         - `filename`
-            - Type: str
-            - What: The filename of the geojson file to load
-            - EG: 'custom.geojson'
-                - Stored as: 'custom.geojson'
-                    - In your current directory
+            - Type: str | os.PathLike
+            - What: The path of the GeoJSON file
 
-        Optional Arguments:
+        Optional Arguments, which lines the network covers:
 
-        - `precision`
+        - `class_property`
+            - Type: str | None
+            - What: The property of a feature that gives the class of its edges, such as `"type"`. The class table of the geograph lists the classes in alphabetical order. `scgraph.sources.osm.way_filter.build_class_table` gives the edge mode of each class: `road` for a `highway` value of OpenStreetMap, `rail` for a railway class of scgraph, and None for another name
+            - Default: None: the edges have no class
+            - Note: A feature without this property gives edges without a class. A value that is not a string is read as its text: `3` gives the class `"3"`
+
+        Optional Arguments, how the lines become a network:
+
+        - `max_km_between_nodes`
+            - Type: float
+            - What: Length in kilometers at which a line is cut into a new edge, at the next point of the line, so that origins and destinations can attach close to where they are. Pass `math.inf` to cut a line only where it meets another line or ends, and 0 to make every point a node
+            - Default: 2 (`scgraph.network_assembly.polylines.MAX_KM_BETWEEN_NODES`)
+        - `decimal_places_of_coordinates`
             - Type: int
-            - What: Decimal places to round coordinates when loading and simplifying the lines
-            - Default: 5
-        - `pct_to_keep`
-            - Type: int|float
-            - What: Percentage of the interior line points to keep (note the ends are always kept)
-            - Default: 100
-        - `min_points`
-            - Type: int
-            - What: Minimum number of points to keep in the simplified line (The ends are always kept but should be included in this count)
-            - Default: 3
-        - `load_intermediate_nodes`
+            - What: The decimal places of the coordinates. Two points that round to the same coordinates are one point
+            - Default: 5, about 1 m
+            - Note: 7 at most, the precision of a network file
+        - `min_node_count_of_component`
+            - Type: int | None
+            - What: The smallest number of nodes of a kept strongly connected component, as in `load_from_osm`
+            - Default: None: the read keeps only the largest component
+            - Note: 0 keeps every node and every edge
+        - `load_shapes`
             - Type: bool
-            - What: Whether to keep the shape of each edge (its intermediate points) in the GeoGraph object
+            - What: Whether to keep the shape of each edge, to draw routes
             - Default: True
-            - Note: Only used with `max_km_between_nodes`; otherwise every point is a node and edges have no intermediate points.
-        - `silent`
-            - Deprecated and without effect. scgraph reports its messages through `logging`.
-        - `reduce_iterations`
-            - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
-            - Default: -1
-            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
+
+        Optional Arguments, when the read happens:
+
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
             - Default: False
-        - `max_km_between_nodes`
-            - Type: float | int | None
-            - What: With None, every point of a polyline is a node. With a number of km, the nodes are the points where polylines meet or end. A polyline is also cut at the first point where the edge since the previous node reaches this length. The other points become the shape of the edges, whose length is the length of their full polyline
-            - Default: None
-            - Note: Useful for sources with many points per line, such as rail or road networks, to keep the graph small
+
+        Raises:
+
+        - `TypeError` if `max_km_between_nodes` is not a number, or `decimal_places_of_coordinates` is not an integer
+        - `ValueError` if `decimal_places_of_coordinates` is outside 0 to 7
+        - `ValueError` if the file is not a FeatureCollection or a GeometryCollection, a latitude is outside [-90, 90], or `class_property` gives more than 255 classes
+        - `ValueError` if no line of the file joins two points
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
-        warn_deprecated_parameter("silent", silent)
-        check_loader_arguments(reduce_iterations, lazy)
+        _check_max_km_between_nodes(max_km_between_nodes)
+        _check_decimal_places_of_coordinates(decimal_places_of_coordinates)
+        # The geograph records the default reduction, of -1 iterations
+        check_loader_arguments(-1, lazy)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_geojson(
-                    filename=filename,
-                    precision=precision,
-                    pct_to_keep=pct_to_keep,
-                    min_points=min_points,
-                    load_intermediate_nodes=load_intermediate_nodes,
-                    reduce_iterations=reduce_iterations,
-                    lazy=False,
+                    filename,
+                    class_property=class_property,
                     max_km_between_nodes=max_km_between_nodes,
+                    decimal_places_of_coordinates=decimal_places_of_coordinates,
+                    min_node_count_of_component=min_node_count_of_component,
+                    load_shapes=load_shapes,
+                    lazy=False,
                 )
             )
-        if max_km_between_nodes is not None:
-            # A vertex is (id, point). Its id is its (longitude, latitude) tuple in the
-            # file, so that the vertices at one place are one vertex.
-            lines = [
-                [(tuple(lon_lat), [lon_lat[1], lon_lat[0]]) for lon_lat in line]
-                for line in simplify_geojson(
-                    filename_in=filename,
-                    precision=precision,
-                    pct_to_keep=pct_to_keep,
-                    min_points=min_points,
-                )
-            ]
-            uses = Counter(vertex_id for line in lines for vertex_id, _ in line)
-            junctions = {
-                vertex_id for vertex_id, count in uses.items() if count > 1
-            }
-            # A GeoGraph numbers its nodes by index, so the node ids are dropped
-            graph, nodes, shapes = build_graph_from_polylines(
-                ((0, line) for line in lines), junctions, max_km_between_nodes
-            )
-            geograph = GeoGraph(
-                graph=graph,
-                nodes=nodes,
-                intermediate_nodes=shapes if load_intermediate_nodes else None,
-                coordinate_dtype=get_coordinate_dtype_for_precision(precision),
-            )
-            geograph.create_reduction(reduce_iterations, lazy=True)
-            return geograph
-        data = parse_geojson(
-            filename_in=filename,
-            precision=precision,
-            pct_to_keep=pct_to_keep,
-            min_points=min_points,
-            # load_intermediate_nodes=load_intermediate_nodes,
+        pieces, class_names = read_line_pieces(
+            filename,
+            class_property=class_property,
+            max_km_between_nodes=max_km_between_nodes,
+            decimal_places_of_coordinates=decimal_places_of_coordinates,
         )
-        # In Hilbert order: nodes close on the globe get close ids. The points stay
-        # float64, so that each node keeps its rounded coordinates.
-        geograph = GeoGraph._from_network_arrays(
-            *GeoGraph(graph=data["graph"], nodes=data["nodes"])._get_network_arrays(
-                coordinate_dtype="float64"
-            )
+        return _build_geograph_of_pieces(
+            pieces,
+            sources=[{"name": os.path.basename(os.fspath(filename))}],
+            class_table=build_class_table(class_names) if class_names else None,
+            metric_table=None,
+            min_node_count_of_component=min_node_count_of_component,
+            load_shapes=load_shapes,
         )
-        geograph.coordinate_dtype = get_coordinate_dtype_for_precision(precision)
-        geograph.create_reduction(reduce_iterations, lazy=True)
-        return geograph
 
     @staticmethod
     def load_from_osm(
@@ -594,7 +564,6 @@ class GeoGraphIO:
             - Type: float
             - What: Length in kilometers at which a way is cut into a new edge (at the next point of the way), so that origins and destinations can attach close to where they are. Pass `math.inf` to cut a way only where it meets another kept way or ends. None is refused with a TypeError
             - Default: 2 (`scgraph.network_assembly.polylines.MAX_KM_BETWEEN_NODES`)
-            - Note: This differs from `load_from_geojson`, where None makes every point a node
         - `min_node_count_of_component`
             - Type: int | None
             - What: The smallest number of nodes of a kept strongly connected component: a part of the network where every node can reach every other. A dropped part holds one-way dead ends, or fragments that the border of the extract cut off
@@ -628,12 +597,7 @@ class GeoGraphIO:
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
-        if not isinstance(max_km_between_nodes, Real):
-            raise TypeError(
-                f"max_km_between_nodes must be a number of km, not "
-                f"{max_km_between_nodes!r}: pass math.inf to cut a way only "
-                "where it meets another way or ends"
-            )
+        _check_max_km_between_nodes(max_km_between_nodes)
         profile = read_travel_profile(travel_profile, travel_profile_rules)
         if way_filter_fn is None:
             if way_filter_tag_keys is not None:
@@ -828,19 +792,81 @@ class GeoGraphIO:
             raise ValueError(
                 "JSON file is not a valid GeoGraph. Ensure it was saved using the save_as_graphjson method."
             )
-        data.pop("type")
-        # Clean the graph data such that all keys are ints (JSON only allows string keys, but we want int keys for the graph)
-        data["graph"] = [
-            {int(k): v for k, v in item.items()} for item in data["graph"]
-        ]
+        # JSON gives the keys of a dict as strings
+        graph = [{int(k): v for k, v in row.items()} for row in data["graph"]]
+        nodes = data["nodes"]
+        # The edges by origin, in the order of the keys of each row: the arrays of a
+        # network file. The nodes and their ids stay those of the file.
+        arrays = {
+            "node_first_edge_ids": array(
+                "i", accumulate(map(len, graph), initial=0)
+            ),
+            "edge_destination_node_ids": array(
+                "i", (destination_id for row in graph for destination_id in row)
+            ),
+            "metric_length": array(
+                "d", (length for row in graph for length in row.values())
+            ),
+            "node_points": array(
+                "d", (value for node in nodes for value in node)
+            ),
+        }
         if data.get("intermediate_nodes") is not None:
-            data["intermediate_nodes"] = [
-                {int(k): v for k, v in item.items()}
-                for item in data["intermediate_nodes"]
-            ]
             # Files saved by scgraph 3.0 to 3.6 repeat each edge's two nodes in its shape
-            _keep_interior_points(data["intermediate_nodes"], data["nodes"])
-        geograph = GeoGraph(**data)
+            shapes = [
+                {
+                    int(k): get_shape_from_line(
+                        line, nodes[origin_id], nodes[int(k)]
+                    )
+                    for k, line in row.items()
+                }
+                for origin_id, row in enumerate(data["intermediate_nodes"])
+            ]
+            arrays.update(
+                array_views.build_shape_arrays(
+                    shapes,
+                    arrays["node_first_edge_ids"],
+                    arrays["edge_destination_node_ids"],
+                )
+            )
+        if "external_node_ids" in data:
+            arrays["external_node_ids"] = array("q", data["external_node_ids"])
+        # A file without node modes has every node in the first node mode
+        arrays["node_mode_ids"] = array(
+            "B", data.get("node_mode_ids") or bytes(len(nodes))
+        )
+        if "class_table" in data or "edge_classes" in data:
+            # The check of the classes of the constructor of `GeoGraph`
+            edge_classes = EdgeClasses.build_from_class_names(
+                data.get("class_table"),
+                data.get("edge_classes")
+                and [
+                    {int(k): name for k, name in row.items()}
+                    for row in data["edge_classes"]
+                ],
+                arrays["node_first_edge_ids"],
+                arrays["edge_destination_node_ids"],
+            )
+            edge_class_ids = edge_classes.list_edge_class_ids(
+                arrays["node_first_edge_ids"], arrays["edge_destination_node_ids"]
+            )
+            # An empty class table gives a geograph without classes
+            if edge_class_ids is not None:
+                arrays["edge_class_ids"] = edge_class_ids
+        metadata = {
+            "classes": data.get("class_table"),
+            "metrics": [
+                {"name": "length", "units": data.get("geograph_units", "km")}
+            ],
+            "node_modes": data.get("node_mode_table")
+            or get_default_node_mode_table(),
+            **{
+                key: data[key]
+                for key in network_file.GEOGRAPH_DEFAULT_KEYS
+                if key in data
+            },
+        }
+        geograph = GeoGraph._from_network_arrays(arrays, metadata)
         geograph.create_reduction(reduce_iterations, lazy=True)
         return geograph
 
@@ -977,219 +1003,108 @@ class GeoGraphIO:
     @staticmethod
     def load_from_osmnx_graph(
         osmnx_graph: "networkx.MultiDiGraph",
-        coord_precision: int = 5,
-        weight_precision: int = 3,
-        weight_key: Literal["length", "travel_time"] = "length",
-        off_graph_travel_speed: float | None = None,
-        load_intermediate_nodes: bool = True,
-        silent: bool | None = None,
-        reduce_iterations: int = -1,
+        *,
+        max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
+        decimal_places_of_coordinates: int = 5,
+        decimal_places_of_weights: int = 3,
+        min_node_count_of_component: int | None = None,
+        load_shapes: bool = True,
+        off_graph_speed_in_km_per_hour: float | None = None,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
         Function:
 
-        - Load a GeoGraph from an OSMnx graph object
-        - This function:
-            - Will convert the OSMnx graph into a GeoGraph object
-            - Rounds the coordinates to the specified precision
-            - Rounds the lengths (in kilometers) and the travel times (in seconds) to the specified precision
-            - This preserves directionality of edges from the OSMnx graph
-            - Numbers the nodes along a Hilbert curve (nodes close on the globe get close ids); `external_node_ids[i]` is node i's OSMnx id (its OSM id), when the ids are integers
-            - Keeps the `highway` value of each edge as its class, of the edge mode `road` (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`
-            - The lengths of the geograph are always the `length` of the edges, in kilometers
-            - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one: `get_shortest_path(metric="travel_time")` then finds the fastest path. Its result has the kilometers of this path in `length` and its seconds in `metric_totals["travel_time"]`
-            - The weight of an off-graph leg, the straight line between a query point and its node, is its kilometers times 3600 / `off_graph_travel_speed` seconds in the metric `travel_time`, or times 240 seconds without a speed
-            - Of several edges from one node to another, keeps the one with the smallest value of `weight_key`, with its length, its class and its travel time. So with the weight key 'length', `travel_time` holds the time of the shortest edge, which may not be the fastest
+        - Load a GeoGraph from a graph of OSMnx, a library that downloads the streets of a place from OpenStreetMap
+        - OSMnx has already chosen the ways and their directions (`network_type`, `custom_filter`). So the read takes no travel profile and no classes: set them in OSMnx
+        - The edges of OSMnx keep their directions. Each edge has the `length` of OSMnx, in kilometers. The edges of a street that goes both ways are cut at the same points
+        - An edge is cut at the first point of its geometry where the edge since the previous node reaches `max_km_between_nodes`. A cut point becomes a node with an id below zero in `external_node_ids`. The parts of a cut edge share its length and its travel time in proportion to their great-circle lengths. `scgraph.sources.osmnx` explains the read
+        - Each edge has the class of its `highway` value, of the edge mode `road` (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`
+        - Of several edges from one node to another, the shortest is kept, with its class, its travel time and its shape. The shortest edge of each other class is kept too, with one more node at its middle: this node has an id below zero in `external_node_ids`
+        - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one (`add_edge_travel_times` of OSMnx). `get_shortest_path(metric="travel_time")` then finds the fastest route: its result has the kilometers of this route in `length` and its seconds in `metric_totals["travel_time"]`. Set `geograph.default_metric = "travel_time"` to make it the metric of a query that names no `metric`
+        - The read builds its graph with `scgraph.network_assembly.assembly`, as `load_from_osm` does: it keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes along a Hilbert curve. `external_node_ids[i]` is node i's id in OSMnx, its OSM id, when every id is an integer
+        - The geograph records the default reduction of `create_reduction`, which the first query builds
+        - The `metadata` of the geograph records the credit of OpenStreetMap as its source: "© OpenStreetMap contributors", under the ODbL 1.0. A save writes it, and `get_scgraph_info` gives it as the `attribution` of the file
 
         Required Arguments:
 
         - `osmnx_graph`
-            - Type: osmnx.graph
-            - What: The OSMnx graph object to load
-            - EG: G
+            - Type: networkx.MultiDiGraph
+            - What: The graph that OSMnx returns, such as the graph of `osmnx.graph_from_place`
 
-        Optional Arguments:
+        Optional Arguments, how the edges become a network:
 
-        - `coord_precision`
+        - `max_km_between_nodes`
+            - Type: float
+            - What: Length in kilometers at which an edge is cut, at the next point of its geometry, so that origins and destinations can attach close to where they are. Pass `math.inf` to cut no edge
+            - Default: 2 (`scgraph.network_assembly.polylines.MAX_KM_BETWEEN_NODES`)
+        - `decimal_places_of_coordinates`
             - Type: int
-            - What: Decimal places to round coordinates when loading the graph
-            - Default: 5
-        - `weight_precision`
+            - What: The decimal places of the coordinates of the nodes and of the shapes
+            - Default: 5, about 1 m
+            - Note: 7 at most, the precision of a network file
+        - `decimal_places_of_weights`
             - Type: int
-            - What: Decimal places to round weights when loading the graph
+            - What: The decimal places of the lengths, in kilometers, and of the travel times, in seconds
             - Default: 3
-            - Note: By default, OSMNX returns meters, but they are adjusted to kilometers in this function before rounding
-        - `weight_key`
-            - Type: str
-            - What: The edge attribute that the queries minimise. It sets the `default_metric` of the geograph: the metric of a query that names no `metric`
-            - Options:
-                - 'length': Use the length attribute (in kilometers)
-                - 'travel_time': Use the travel_time attribute (in seconds). Every edge must have one
-            - Default: 'length'
-            - Note: With 'travel_time', a query without `metric` finds the fastest path: `length` is its kilometers and `metric_totals["travel_time"]` its seconds. `metric="length"` finds the shortest path on the same geograph
-        - `off_graph_travel_speed`
-            - Type: int | float | None
-            - What: The travel speed (km/h) to assume for off-graph travel in the metric `travel_time`
-            - Default: None
-            - Options:
-                - If a number, the weight of 1 km off the graph is 3600 / speed seconds in the metric `travel_time` (`off_graph_weight_per_km`)
-                - If None, the weight of 1 km off the graph is 240 seconds: 15 km/h
-            - Note: The speed does not change the lengths: an off-graph leg counts its kilometers in `length`
-        - `load_intermediate_nodes`
+        - `min_node_count_of_component`
+            - Type: int | None
+            - What: The smallest number of nodes of a kept strongly connected component, as in `load_from_osm`. OSMnx keeps a weakly connected component, which may hold one-way dead ends
+            - Default: None: the read keeps only the largest component
+            - Note: 0 keeps every node and every edge
+        - `load_shapes`
             - Type: bool
-            - What: Whether to load the intermediate nodes for each edge (if they exist)
+            - What: Whether to keep the shape of each edge, to draw routes
             - Default: True
-            - Note: The shape kept for an edge is the points of its geometry between its two nodes, from origin to destination (a geometry listed from destination to origin is reversed, repeated end nodes are dropped); an edge without such points has no shape
-        - `silent`
-            - Deprecated and without effect. scgraph reports its messages through `logging`.
-        - `reduce_iterations`
-            - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
-            - Default: -1
-            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
+
+        Optional Arguments, data of the source:
+
+        - `off_graph_speed_in_km_per_hour`
+            - Type: float | None
+            - What: The speed from a query point to its node, in the metric `travel_time`. The weight of 1 km off the graph is 3600 / speed seconds (`off_graph_weight_per_km`)
+            - Default: None: 240 seconds for 1 km, 15 km/h
+            - Note: The speed does not change the lengths: an off-graph leg counts its kilometers in `length`
+
+        Optional Arguments, when the read happens:
+
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
             - Default: False
 
+        Raises:
+
+        - `TypeError` if `max_km_between_nodes` is not a number, or `decimal_places_of_coordinates` is not an integer
+        - `ValueError` if `decimal_places_of_coordinates` is outside 0 to 7
+        - `ValueError` if a travel time is below zero
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
-        warn_deprecated_parameter("silent", silent)
-        if weight_key not in ("length", "travel_time"):
-            raise ValueError(
-                f"weight_key must be 'length' or 'travel_time': got {weight_key!r}"
-            )
-        check_loader_arguments(reduce_iterations, lazy)
+        _check_max_km_between_nodes(max_km_between_nodes)
+        _check_decimal_places_of_coordinates(decimal_places_of_coordinates)
+        # The geograph records the default reduction, of -1 iterations
+        check_loader_arguments(-1, lazy)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osmnx_graph(
-                    osmnx_graph=osmnx_graph,
-                    coord_precision=coord_precision,
-                    weight_precision=weight_precision,
-                    weight_key=weight_key,
-                    off_graph_travel_speed=off_graph_travel_speed,
-                    load_intermediate_nodes=load_intermediate_nodes,
-                    reduce_iterations=reduce_iterations,
+                    osmnx_graph,
+                    max_km_between_nodes=max_km_between_nodes,
+                    decimal_places_of_coordinates=decimal_places_of_coordinates,
+                    decimal_places_of_weights=decimal_places_of_weights,
+                    min_node_count_of_component=min_node_count_of_component,
+                    load_shapes=load_shapes,
+                    off_graph_speed_in_km_per_hour=off_graph_speed_in_km_per_hour,
                     lazy=False,
                 )
             )
-        located = {
-            node: [
-                round(data["y"], coord_precision),
-                round(data["x"], coord_precision),
-            ]
-            for node, data in osmnx_graph.nodes(data=True)
-        }
-        # In Hilbert order: nodes close on the globe get close ids
-        node_list = list(osmnx_graph.nodes)
-        node_list = [
-            node_list[i]
-            for i in get_hilbert_order([located[node] for node in node_list])
-        ]
-        node_to_idx = {node: i for i, node in enumerate(node_list)}
-
-        graph = [dict() for _ in range(len(node_list))]
-        if load_intermediate_nodes:
-            intermediate_nodes = [dict() for _ in range(len(node_list))]
-        # OSMnx gives a length in meters and a travel time in seconds
-        weight_divisor = 1000 if weight_key == "length" else 1
-        # The weight of the kept edge from a node to another, and its attributes
-        kept_weights = [dict() for _ in range(len(node_list))]
-        kept_attributes = [dict() for _ in range(len(node_list))]
-        for u, v, data in osmnx_graph.edges(data=True):
-            i = node_to_idx[u]
-            j = node_to_idx[v]
-            weight = round(
-                float(data.get(weight_key)) / weight_divisor, weight_precision
-            )
-            # Keep only the parallel edge with the smallest weight, with its own
-            # length and its own geometry
-            if weight >= kept_weights[i].get(j, float("inf")):
-                continue
-            kept_weights[i][j] = weight
-            graph[i][j] = round(
-                float(data.get("length")) / 1000, weight_precision
-            )
-            kept_attributes[i][j] = data
-            if load_intermediate_nodes and "geometry" in data:
-                intermediate_nodes[i][j] = [
-                    [
-                        round(lon_lat[1], coord_precision),
-                        round(lon_lat[0], coord_precision),
-                    ]
-                    for lon_lat in data["geometry"].coords
-                ]
-            elif load_intermediate_nodes:
-                intermediate_nodes[i].pop(j, None)
-
-        nodes = [located[node] for node in node_list]
-        # The edges by origin, in the order of the keys of each row: the arrays
-        # of a network file
-        arrays = {
-            "node_first_edge_ids": array(
-                "i", accumulate(map(len, graph), initial=0)
-            ),
-            "edge_destination_node_ids": array(
-                "i", (destination_id for row in graph for destination_id in row)
-            ),
-            "metric_length": array(
-                "d", (length for row in graph for length in row.values())
-            ),
-            "node_points": array(
-                "d", (value for node in nodes for value in node)
-            ),
-        }
-        # OSMnx identifies its nodes by their OSM ids (integers, numpy's included)
-        try:
-            arrays["external_node_ids"] = array("q", node_list)
-        except (TypeError, OverflowError):
-            pass
-        if load_intermediate_nodes:
-            # An edge's geometry should run from its first node to its second
-            _keep_interior_points(intermediate_nodes, nodes)
-            arrays.update(
-                array_views.build_shape_arrays(
-                    intermediate_nodes,
-                    arrays["node_first_edge_ids"],
-                    arrays["edge_destination_node_ids"],
-                )
-            )
-        # The attributes of each edge, by edge id. A row of `kept_attributes` has
-        # the keys of the same row of `graph`, in the same order.
-        edge_attributes = [
-            data for row in kept_attributes for data in row.values()
-        ]
-        # The class of an edge is its `highway` value. OSMnx gives a list to an
-        # edge that it made from ways of several values.
-        edge_class_names = [
-            highway[0] if isinstance(highway, list) else highway
-            for highway in (data.get("highway") for data in edge_attributes)
-        ]
-        class_names = sorted(set(edge_class_names) - {None})
-        class_table = None
-        if class_names:
-            class_table = [
-                {"name": name, "edge_mode": "road"} for name in class_names
-            ]
-            class_ids = {name: i for i, name in enumerate(class_names)}
-            arrays["edge_class_ids"] = array(
-                "B",
-                (
-                    class_ids.get(name, network_file.NO_CLASS_ID)
-                    for name in edge_class_names
-                ),
-            )
+        pieces, class_names = read_edge_pieces(
+            osmnx_graph,
+            max_km_between_nodes=max_km_between_nodes,
+            decimal_places_of_coordinates=decimal_places_of_coordinates,
+            decimal_places_of_weights=decimal_places_of_weights,
+        )
         metric_table = [{"name": "length", "units": "km"}]
-        if all("travel_time" in data for data in edge_attributes):
-            arrays["metric_travel_time"] = array(
-                "d",
-                (
-                    round(float(data["travel_time"]), weight_precision)
-                    for data in edge_attributes
-                ),
-            )
+        if "travel_time" in pieces.metrics:
             metric_table.append(
                 {
                     "name": "travel_time",
@@ -1197,25 +1112,23 @@ class GeoGraphIO:
                     "description": "Attribute travel_time of the OSMnx graph.",
                     "off_graph_weight_per_km": (
                         240.0
-                        if off_graph_travel_speed is None
-                        else 3600 / off_graph_travel_speed
+                        if off_graph_speed_in_km_per_hour is None
+                        else 3600 / off_graph_speed_in_km_per_hour
                     ),
                 }
             )
-        metadata = network_file.build_header_metadata(
-            {},
-            node_mode_table=get_default_node_mode_table(),
-            node_mode_ids=bytes(len(nodes)),
+        return _build_geograph_of_pieces(
+            pieces,
+            sources=[{"name": "osmnx_graph", **OPENSTREETMAP_CREDIT}],
+            # Every class is a `highway` value, so its edges are roads
+            class_table=[
+                {"name": name, "edge_mode": "road"} for name in class_names
+            ]
+            or None,
             metric_table=metric_table,
-            class_table=class_table,
+            min_node_count_of_component=min_node_count_of_component,
+            load_shapes=load_shapes,
         )
-        geograph = GeoGraph._from_network_arrays(arrays, metadata)
-        geograph.coordinate_dtype = get_coordinate_dtype_for_precision(
-            coord_precision
-        )
-        geograph.default_metric = weight_key
-        geograph.create_reduction(reduce_iterations, lazy=True)
-        return geograph
 
     # Misc IO Methods
     @staticmethod
@@ -1336,22 +1249,75 @@ def _give_ids_to_classes(way_filter_fn: Callable, class_ids: dict) -> Callable:
     return select
 
 
-def _keep_interior_points(shapes, nodes):
-    # Edge shapes hold the points between the edge's two nodes, from origin to destination:
-    # reverse a shape that runs from the destination to the origin, remove the points
-    # equal to the origin at its start and to the destination at its end, and the edges
-    # left without points, as a network file has none (edits the shapes in place)
-    for origin, row in enumerate(shapes):
-        start = nodes[origin]
-        for destination, shape in list(row.items()):
-            end = nodes[destination]
-            if shape and shape[0] == end and shape[-1] == start != end:
-                shape.reverse()
-            while shape and shape[-1] == end:
-                del shape[-1]
-            first = 0
-            while first < len(shape) and shape[first] == start:
-                first += 1
-            del shape[:first]
-            if not shape:
-                del row[destination]
+def _check_max_km_between_nodes(max_km_between_nodes: object) -> None:
+    """Raise a TypeError when `max_km_between_nodes` is not a number of km."""
+    if not isinstance(max_km_between_nodes, Real):
+        raise TypeError(
+            f"max_km_between_nodes must be a number of km, not "
+            f"{max_km_between_nodes!r}: pass math.inf to cut a line only "
+            "where it meets another line or ends"
+        )
+
+
+def _check_decimal_places_of_coordinates(
+    decimal_places_of_coordinates: object,
+) -> None:
+    """Raise an error when the coordinates cannot have this number of decimal
+    places. A network file stores a coordinate in units of 1e-7 degree, so 7 places
+    at most."""
+    if not isinstance(decimal_places_of_coordinates, int) or isinstance(
+        decimal_places_of_coordinates, bool
+    ):
+        raise TypeError(
+            "decimal_places_of_coordinates must be an int, not "
+            f"{decimal_places_of_coordinates!r}"
+        )
+    if not 0 <= decimal_places_of_coordinates <= 7:
+        raise ValueError(
+            "decimal_places_of_coordinates must be from 0 to 7, the precision of "
+            f"a network file, not {decimal_places_of_coordinates}"
+        )
+
+
+def _build_geograph_of_pieces(
+    pieces: "PieceArrays",
+    *,
+    sources: list[dict],
+    class_table: list[dict] | None,
+    metric_table: list[dict] | None,
+    min_node_count_of_component: int | None,
+    load_shapes: bool,
+) -> "GeoGraph":
+    """Return the geograph of the pieces of a read, with one node mode.
+
+    The function builds the graph of the pieces, keeps the strongly connected
+    components and orders the nodes (`scgraph.network_assembly.assembly`). The
+    geograph records the default reduction.
+
+    Args:
+        pieces: The pieces of the read.
+        sources: The sources of the header, each with its `name`.
+        class_table: The class table, for pieces with classes, or None.
+        metric_table: The metric table, `length` first, for pieces with the
+            weights of other metrics, or None for lengths in km only.
+        min_node_count_of_component: As in `load_from_osm`.
+        load_shapes: Whether the geograph keeps the shapes of the edges.
+    """
+    from scgraph.geographs.geograph import GeoGraph
+    from scgraph.network_assembly import assembly
+
+    arrays = assembly.build_graph_from_pieces(pieces)
+    arrays = assembly.keep_components(arrays, min_node_count_of_component)
+    arrays = assembly.order_nodes(arrays)
+    metadata = network_file.build_header_metadata(
+        {"sources": sources},
+        node_mode_table=get_default_node_mode_table(),
+        node_mode_ids=bytes(len(arrays["node_first_edge_ids"]) - 1),
+        metric_table=metric_table,
+        class_table=class_table,
+    )
+    geograph = GeoGraph._from_network_arrays(
+        arrays, metadata, load_shapes=load_shapes
+    )
+    geograph.create_reduction(lazy=True)
+    return geograph

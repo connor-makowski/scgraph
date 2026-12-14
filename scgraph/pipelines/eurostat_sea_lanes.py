@@ -69,8 +69,8 @@ def _read_lines(files):
     return lines
 
 
-def _read_lane_graph(files):
-    """Return the graph of the lines, with the nodes in the order of their first
+def _read_lane_edges(files):
+    """Return the edges of the lines, with the nodes in the order of their first
     point in the lines.
 
     Each point of a line is rounded to COORDINATE_DECIMALS decimals, as
@@ -83,14 +83,15 @@ def _read_lane_graph(files):
     (36.0, 14.5), so they share one node there.
 
     Returns:
-        `(points, weights, class_ids)`. `points` holds the `[latitude, longitude]`
-        of each node, in degrees. `weights[u]` gives the km of the edge from node `u`
-        to each of its neighbours, and `class_ids[u]` gives the class id of this
-        edge. The neighbours of a node are in the order in which the lines reach
-        them, as in `load_from_geojson`.
+        `(points, origins, destinations, weights, class_ids)`. `points` holds the
+        `[latitude, longitude]` of each node, in degrees. The four arrays give the
+        origin id, the destination id, the km and the class id of each edge, in the
+        order of the lines. `assembly.build_csr_from_edges` takes the first three.
     """
     node_ids = {}  # the node id of each rounded point
-    points, weights, class_ids = [], [], []
+    points = []
+    origins, destinations, weights = array("q"), array("q"), array("d")
+    class_ids = array("B")
     for line, passage in _read_lines(files):
         rounded = []
         for lon_lat in line["coordinates"]:
@@ -104,16 +105,20 @@ def _read_lane_graph(files):
             node_id = node_ids.setdefault(tuple(point), len(points))
             if node_id == len(points):
                 points.append(point)
-                weights.append({})
-                class_ids.append({})
             nodes.append(node_id)
         class_id = CLASS_IDS[passage or "open_sea"]
         for a, b in zip(nodes, nodes[1:]):
-            # Each direction has its own haversine, as in `load_from_geojson`
-            weights[a][b] = hard_round(3, haversine(points[a], points[b]))
-            weights[b][a] = hard_round(3, haversine(points[b], points[a]))
-            class_ids[a][b] = class_ids[b][a] = class_id
-    return points, weights, class_ids
+            # Each direction has its own haversine
+            for origin, destination in ((a, b), (b, a)):
+                origins.append(origin)
+                destinations.append(destination)
+                weights.append(
+                    hard_round(
+                        3, haversine(points[origin], points[destination])
+                    )
+                )
+                class_ids.append(class_id)
+    return points, origins, destinations, weights, class_ids
 
 
 def build(
@@ -122,7 +127,13 @@ def build(
     """Build the sea lanes, with the class of each edge.
 
     A lane gives one node for each of its points, and one edge each way between two
-    consecutive points. The two edges have the class of the lane.
+    consecutive points. The two edges have the class of the lane. Every component
+    stays.
+
+    This rule differs from the rule of `GeoGraph.load_from_geojson`, for three reasons.
+    The lanes form one component, so a rule of components would remove nothing. A
+    contraction of the chains would remove few nodes, and their points would stay as
+    shape points. `osm_region_multimodal` joins its ports to the nodes of these lanes.
 
     Example: a lane with the `pass` value `suez` has the points A, B and C. The edges
     A-B, B-A, B-C and C-B have the class `suez`.
@@ -156,10 +167,17 @@ def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
         The graph as a dict of arrays, as `assembly.build_graph_from_pieces` returns
         it, with `edge_class_ids`. The edges have no shape points.
     """
-    points, weights, class_ids = _read_lane_graph(files)
-    node_first_edge_ids, edge_destination_node_ids, metric_length = (
-        assembly.build_csr_from_adjacency_list(weights)
-    )
+    points, origins, destinations, weights, class_ids = _read_lane_edges(files)
+    # Each point is the end of an edge. So node u has the external id u, and
+    # points[u] is its point.
+    (
+        external_node_ids,
+        node_first_edge_ids,
+        edge_destination_node_ids,
+        metric_length,
+        kept,
+        _,
+    ) = assembly.build_csr_from_edges(origins, destinations, weights)
     graph = {
         "node_first_edge_ids": node_first_edge_ids,
         "edge_destination_node_ids": edge_destination_node_ids,
@@ -171,15 +189,8 @@ def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
             "i", bytes(4 * (len(edge_destination_node_ids) + 1))
         ),
         "shape_points": array("i"),
-        "external_node_ids": array("q", range(len(points))),
-        "edge_class_ids": array(
-            "B",
-            (
-                class_ids[u][v]
-                for u in range(len(points))
-                for v in sorted(class_ids[u])
-            ),
-        ),
+        "external_node_ids": external_node_ids,
+        "edge_class_ids": array("B", (class_ids[i] for i in kept)),
     }
     return assembly.order_nodes(graph)
 

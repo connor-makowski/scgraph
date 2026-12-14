@@ -224,7 +224,9 @@ class MockOSMNxGraph:
 
 def test_lazy_load_from_osmnx():
     mock_g = MockOSMNxGraph()
-    geo = GeoGraph.load_from_osmnx_graph(mock_g, lazy=True)
+    geo = GeoGraph.load_from_osmnx_graph(
+        mock_g, min_node_count_of_component=0, lazy=True
+    )
     assert isinstance(geo, GeoGraph)
     assert geo._initialized is False
     assert len(geo.nodes) == 2

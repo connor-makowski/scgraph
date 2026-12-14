@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 
 import pytest
 from helpers import great_circle_km
@@ -21,8 +22,9 @@ LONG_CUT, LONG_END = (1, 0.02), (1, 0.03)
 
 
 @pytest.fixture(scope="module")
-def geograph(tmp_path_factory):
-    """The network of the four lines, cut where a piece reaches 2 km."""
+def lines_file(tmp_path_factory):
+    """The file of the four lines. They form three components: the straight
+    line with the branch line, the crossing line, and the long line."""
     path = tmp_path_factory.mktemp("geojson") / "lines.geojson"
     lines = [STRAIGHT_LINE, BRANCH_LINE, CROSSING_LINE, LONG_LINE]
     path.write_text(
@@ -36,7 +38,16 @@ def geograph(tmp_path_factory):
             }
         )
     )
-    return GeoGraph.load_from_geojson(str(path), max_km_between_nodes=2)
+    return str(path)
+
+
+@pytest.fixture(scope="module")
+def geograph(lines_file):
+    """The network of the four lines, cut where a piece reaches 2 km, with
+    every component."""
+    return GeoGraph.load_from_geojson(
+        lines_file, max_km_between_nodes=2, min_node_count_of_component=0
+    )
 
 
 def _by_end_points(geograph, rows):
@@ -105,6 +116,53 @@ def test_an_edge_has_the_length_and_the_shape_of_its_line(geograph, edges):
         + great_circle_km(LONG_BEND, LONG_CUT)
     )
     assert shapes[(LONG_START, LONG_CUT)] == [list(LONG_BEND)]
+
+
+def test_a_read_keeps_only_the_largest_component_by_default(lines_file):
+    geograph = GeoGraph.load_from_geojson(lines_file)
+
+    # The straight line and the branch line have four nodes. The crossing line
+    # has two, and the long line three.
+    assert sorted(map(tuple, geograph.nodes)) == [
+        (0, 0),
+        (0, 0.01),
+        (0, 0.02),
+        (0.01, 0.01),
+    ]
+
+
+def test_class_property_gives_the_class_of_the_edges_of_each_feature(
+    tmp_path,
+):
+    path = tmp_path / "classes.geojson"
+    path.write_text(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"type": kind},
+                        "geometry": {"type": "LineString", "coordinates": line},
+                    }
+                    for kind, line in [
+                        ("motorway", STRAIGHT_LINE),
+                        ("river", BRANCH_LINE),
+                    ]
+                ],
+            }
+        )
+    )
+
+    geograph = GeoGraph.load_from_geojson(str(path), class_property="type")
+
+    # The branch line cuts the straight line in two pieces: four edges of the
+    # class motorway. The branch line gives two edges of the class river. A
+    # motorway is a road of OpenStreetMap, and a river has no edge mode.
+    classes_and_modes = Counter(
+        (edge["edge_class"], edge["edge_mode"]) for edge in geograph.get_edges()
+    )
+    assert classes_and_modes == {("motorway", "road"): 4, ("river", None): 2}
 
 
 def test_coordinates_rounded_to_7_decimals_or_fewer_are_integers(geograph):

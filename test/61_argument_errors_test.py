@@ -478,7 +478,6 @@ def test_create_reduction_refuses_a_setting_of_the_wrong_type(
     [
         GeoGraph.load_geograph,
         GeoGraph.load_from_scgraph,
-        GeoGraph.load_from_geojson,
     ],
 )
 def test_a_loader_refuses_reduce_iterations_of_the_wrong_type(load):

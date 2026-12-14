@@ -1,4 +1,5 @@
 import pytest
+from collections import Counter
 from types import SimpleNamespace
 from scgraph import GeoGraph
 
@@ -34,7 +35,9 @@ def _drawn_through(*points):
 
 
 # Two nodes on the equator, 0.01 degree of longitude apart: 1.112 km. OSMnx
-# gives the length of an edge in meters, and scgraph stores kilometers.
+# gives the length of an edge in meters, and scgraph stores kilometers. A graph
+# of one-way edges from WEST to EAST has no component of two nodes, so the
+# tests of such a graph keep every component.
 WEST, EAST = 1, 2
 PLACES = {WEST: (0.0, 0.0), EAST: (0.01, 0.0)}
 # Two edges from WEST to EAST. The straight edge passes the point half way.
@@ -76,7 +79,9 @@ def test_the_shortest_of_parallel_edges_is_kept_with_its_own_shape(
         PLACES, [(WEST, EAST, edge) for edge in parallel_edges]
     )
 
-    geograph = GeoGraph.load_from_osmnx_graph(osmnx_graph)
+    geograph = GeoGraph.load_from_osmnx_graph(
+        osmnx_graph, min_node_count_of_component=0
+    )
 
     assert geograph.graph_object.graph[0] == {1: 1.112}
     assert geograph.intermediate_nodes[0] == shapes_kept
@@ -89,7 +94,9 @@ def test_an_edge_drawn_from_node_to_node_without_a_point_between_has_no_shape():
     }
     osmnx_graph = _OSMnxGraph(PLACES, [(WEST, EAST, edge)])
 
-    geograph = GeoGraph.load_from_osmnx_graph(osmnx_graph)
+    geograph = GeoGraph.load_from_osmnx_graph(
+        osmnx_graph, min_node_count_of_component=0
+    )
 
     assert geograph.intermediate_nodes[0] == {}
 
@@ -104,7 +111,9 @@ def test_a_geometry_listed_from_destination_to_origin_is_reversed():
     }
     osmnx_graph = _OSMnxGraph(PLACES, [(WEST, EAST, edge)])
 
-    geograph = GeoGraph.load_from_osmnx_graph(osmnx_graph)
+    geograph = GeoGraph.load_from_osmnx_graph(
+        osmnx_graph, min_node_count_of_component=0
+    )
 
     assert geograph.intermediate_nodes[0] == {
         1: [[0.002, 0.003], [0.001, 0.007]]
@@ -126,7 +135,9 @@ def test_geometry_points_that_round_onto_the_nodes_are_left_out():
     }
     osmnx_graph = _OSMnxGraph(PLACES, [(WEST, EAST, edge)])
 
-    geograph = GeoGraph.load_from_osmnx_graph(osmnx_graph)
+    geograph = GeoGraph.load_from_osmnx_graph(
+        osmnx_graph, min_node_count_of_component=0
+    )
 
     assert geograph.intermediate_nodes[0] == {1: [[0.0, 0.005]]}
 
@@ -143,7 +154,9 @@ def test_an_edge_between_two_nodes_at_the_same_place_keeps_its_shape():
     }
     osmnx_graph = _OSMnxGraph(two_nodes_at_one_place, [(WEST, EAST, loop)])
 
-    geograph = GeoGraph.load_from_osmnx_graph(osmnx_graph)
+    geograph = GeoGraph.load_from_osmnx_graph(
+        osmnx_graph, min_node_count_of_component=0
+    )
 
     assert geograph.intermediate_nodes[0] == {
         1: [[0.002, 0.003], [0.001, 0.007]]
@@ -155,7 +168,9 @@ def test_osmnx_nodes_keep_their_osm_ids_in_hilbert_order():
     east_listed_first = {EAST: PLACES[EAST], WEST: PLACES[WEST]}
     osmnx_graph = _OSMnxGraph(east_listed_first, [(WEST, EAST, STRAIGHT_EDGE)])
 
-    geograph = GeoGraph.load_from_osmnx_graph(osmnx_graph)
+    geograph = GeoGraph.load_from_osmnx_graph(
+        osmnx_graph, min_node_count_of_component=0
+    )
 
     assert list(geograph.external_node_ids) == [WEST, EAST]
     assert geograph.nodes == [[0.0, 0.0], [0.0, 0.01]]
@@ -166,7 +181,9 @@ def test_osmnx_coordinates_rounded_to_7_decimals_or_fewer_are_integers():
     # as an int32, in 1e-7 degree.
     osmnx_graph = _OSMnxGraph(PLACES, [(WEST, EAST, STRAIGHT_EDGE)])
 
-    geograph = GeoGraph.load_from_osmnx_graph(osmnx_graph)
+    geograph = GeoGraph.load_from_osmnx_graph(
+        osmnx_graph, min_node_count_of_component=0
+    )
 
     assert geograph.coordinate_dtype == "int32"
 
@@ -180,9 +197,10 @@ def test_osmnx_coordinates_rounded_to_7_decimals_or_fewer_are_integers():
 #     WEST ----- EAST    the street: 1.112 km, 200 s
 #
 # The bypass and the alley also go from WEST to EAST. Both are longer than
-# the street. A load by length keeps the street, and drops the two others
-# with their classes and their travel times. From WEST to EAST, the street is
-# then the shortest way and the avenue is the fastest.
+# the street, and each has a class of its own. So the load keeps the three
+# edges: the street as it is, the bypass and the alley each with one more node
+# at its middle. From WEST to EAST, the street is the shortest way and the
+# bypass is the fastest.
 NORTH = 3
 BYPASS = {"length": 3000, "travel_time": 100.0, "highway": "trunk"}
 STREET = {"length": 1112, "travel_time": 200.0, "highway": "residential"}
@@ -213,17 +231,17 @@ POINT_OF_WEST = {"latitude": 0.0, "longitude": 0.0}
 POINT_OF_EAST = {"latitude": 0.0, "longitude": 0.01}
 
 
-# 1 km of an off-graph leg takes 3600 s / the off-graph travel speed in km/h.
+# 1 km of an off-graph leg takes 3600 s / the off-graph speed in km/h.
 # Without a speed, it takes 240 s: 15 km/h.
 @pytest.mark.parametrize(
-    "off_graph_travel_speed, off_graph_seconds_per_km",
+    "off_graph_speed_in_km_per_hour, off_graph_seconds_per_km",
     [(None, 240.0), (30, 120.0)],
 )
 def test_the_travel_times_of_an_osmnx_graph_are_the_metric_travel_time(
-    off_graph_travel_speed, off_graph_seconds_per_km
+    off_graph_speed_in_km_per_hour, off_graph_seconds_per_km
 ):
     town = GeoGraph.load_from_osmnx_graph(
-        TOWN, off_graph_travel_speed=off_graph_travel_speed
+        TOWN, off_graph_speed_in_km_per_hour=off_graph_speed_in_km_per_hour
     )
 
     assert town.metric_table == [
@@ -244,28 +262,66 @@ def test_a_route_by_travel_time_is_the_fastest_and_has_its_km_as_length():
         POINT_OF_WEST, POINT_OF_EAST, metric="travel_time"
     )
 
-    # The avenue: 0.8 km + 0.8 km, in 60 s + 60 s.
-    assert route["length"] == pytest.approx(1.6)
-    assert route["metric_totals"]["travel_time"] == 120.0
+    # The bypass: 3 km in 100 s. The avenue takes 60 s + 60 s.
+    assert route["length"] == pytest.approx(3.0)
+    assert route["metric_totals"]["travel_time"] == 100.0
 
 
 def test_an_osmnx_edge_has_the_class_of_its_highway_value():
     town = GeoGraph.load_from_osmnx_graph(TOWN)
 
-    osm_id = list(town.external_node_ids)
-    classes_and_modes = {
-        (osm_id[edge["origin_id"]], osm_id[edge["destination_id"]]): (
-            edge["edge_class"],
-            edge["edge_mode"],
-        )
-        for edge in town.get_edges()
-    }
+    classes_and_modes = Counter(
+        (edge["edge_class"], edge["edge_mode"]) for edge in town.get_edges()
+    )
     assert classes_and_modes == {
-        (WEST, EAST): ("residential", "road"),
-        (WEST, NORTH): ("primary", "road"),
-        (NORTH, EAST): ("primary", "road"),
-        (EAST, WEST): (None, None),
+        ("residential", "road"): 1,  # the street
+        ("trunk", "road"): 2,  # the bypass, in two halves
+        ("service", "road"): 2,  # the alley, in two halves
+        ("primary", "road"): 2,  # the avenue: the first value of a list
+        (None, None): 1,  # the street back, without highway
     }
+
+
+def test_an_osmnx_edge_is_cut_and_its_parts_share_its_length_and_travel_time():
+    # A street on the equator, both ways, with points at the longitudes 0,
+    # 0.01, 0.02, 0.03 and 0.035: 3.892 km. Both edges are walked from WEST,
+    # the lower id, and cut at 0.02, where the part reaches 2.224 km. The
+    # parts share 3.892 km and 350 s as 2.224 km to 1.668 km: 200 s and 150 s.
+    far_east = 4
+    points = [(0.0, 0.0), (0.01, 0.0), (0.02, 0.0), (0.03, 0.0), (0.035, 0.0)]
+    street = {"length": 3892, "travel_time": 350.0}
+    osmnx_graph = _OSMnxGraph(
+        {WEST: points[0], far_east: points[-1]},
+        [
+            (WEST, far_east, street | {"geometry": _drawn_through(*points)}),
+            (
+                far_east,
+                WEST,
+                street | {"geometry": _drawn_through(*points[::-1])},
+            ),
+        ],
+    )
+
+    geograph = GeoGraph.load_from_osmnx_graph(osmnx_graph)
+
+    assert sorted(map(tuple, geograph.nodes)) == [
+        (0, 0),
+        (0, 0.02),
+        (0, 0.035),
+    ]
+    lengths_and_travel_times = Counter(
+        (edge["length"], edge["metric_weights"]["travel_time"])
+        for edge in geograph.get_edges()
+    )
+    assert lengths_and_travel_times == {(2.224, 200.0): 2, (1.668, 150.0): 2}
+
+
+def test_an_osmnx_read_records_the_credit_of_openstreetmap():
+    town = GeoGraph.load_from_osmnx_graph(TOWN)
+
+    assert town.metadata["sources"][0]["credit"] == (
+        "© OpenStreetMap contributors"
+    )
 
 
 # A search needs weights of zero or more.
@@ -274,17 +330,19 @@ def test_an_osmnx_graph_with_a_travel_time_below_zero_is_refused():
     town = _OSMnxGraph(PLACES, [(WEST, EAST, street_with_a_wrong_time)])
 
     with pytest.raises(ValueError, match="in the metric 'travel_time'"):
-        GeoGraph.load_from_osmnx_graph(town)
+        GeoGraph.load_from_osmnx_graph(town, min_node_count_of_component=0)
 
 
-# With `weight_key="travel_time"`, a query without `metric` minimises the
-# travel time. From WEST to EAST, the loader then keeps the bypass, which is
-# the fastest of the three edges: 3 km in 100 s.
+# With the default metric `travel_time`, a query without `metric` minimises
+# the travel time. From WEST to EAST, the fastest edge is the bypass: 3 km in
+# 100 s.
 @pytest.fixture
 def town_by_travel_time():
-    return GeoGraph.load_from_osmnx_graph(
-        TOWN, weight_key="travel_time", off_graph_travel_speed=30
+    town = GeoGraph.load_from_osmnx_graph(
+        TOWN, off_graph_speed_in_km_per_hour=30
     )
+    town.default_metric = "travel_time"
+    return town
 
 
 def test_a_load_by_travel_time_gives_the_fastest_route_with_its_km_as_length(

@@ -1,20 +1,20 @@
-"""Turn polylines into a graph for routing.
+"""Cut polylines into the pieces of a network.
 
 A "polyline" is a road, a railway or a sea lane, given as a list of "vertices". A vertex
 is a pair (id, point). A point is [latitude, longitude]. The id names the vertex in its
 source, for example an OSM node id. Two vertices with the same id have the same point.
 
 WHAT IT ANSWERS
-    `build_graph_from_polylines` builds a graph from the polylines. A path in the graph
-    goes from one node to another node along the polylines, in the directions that they
-    allow. Its length is the length along the polylines, in kilometers. Thus the shortest
-    path between two nodes is the shortest route between them along the polylines.
-    A path can go from one polyline to another only at a node. So each place where two
-    polylines meet must be a node. Such a place is a "junction". The caller gives the ids
-    of the junctions.
     `cut_polylines` gives the "pieces" of a polyline. A piece is the part of a polyline
     between two consecutive nodes. Each piece becomes an edge.
     `PieceArrays` stores the pieces of a large network as arrays.
+    `scgraph.network_assembly.assembly.build_graph_from_pieces` builds the graph from
+    the pieces. A path in the graph goes from one node to another node along the
+    polylines, in the directions that they allow. Its length is the length along the
+    polylines, in kilometers.
+    A path can go from one polyline to another only at a node. So each place where two
+    polylines meet must be a node. Such a place is a "junction". The caller gives the ids
+    of the junctions.
 
 HOW A POLYLINE IS CUT
     A walk along a polyline cuts it at a vertex in three cases:
@@ -37,24 +37,6 @@ HOW A POLYLINE IS CUT
       [0, 0.02]. Vertex 5 is the last vertex: piece 4 -> 5, 1.112 km.
     - Road B. Vertex 6 is the last vertex: piece 2 -> 6, 1.112 km.
     The nodes are the vertices 1, 2, 4, 5 and 6. Vertex 3 is a shape point.
-
-HOW THE PIECES BECOME A GRAPH
-    1. A piece that starts and ends at the same node is dropped. Such an edge is never
-       part of a shortest path.
-    2. A piece of a two-way polyline gives an edge in each direction. A piece of a one-way
-       polyline gives one edge. The reverse edge has the shape points in reverse order.
-    3. The graph keeps one edge from a node to another node: the shortest one, with its
-       shape. Among edges of equal length, it keeps the first one.
-    4. Each node gets an "index": its position in the lists that describe the graph,
-       from 0. The indexes follow a Hilbert curve (`scgraph.geometry.hilbert`). Nodes
-       that are close on the globe then get close indexes. `OrderedSnapIndex`, which finds the
-       node closest to a point, needs this order. Two nodes at the same position on the
-       curve are ordered by their point, then by their id. Thus the indexes do not
-       depend on the order of the polylines.
-    Example, with the roads above. The nodes get the indexes 0 to 4, in this order: the
-    vertices 1, 2, 6, 4 and 5. The graph has seven edges: 0 <-> 1 (1.112 km), 1 <-> 3
-    (2.224 km, with the shape point [0, 0.02]), 3 <-> 4 (1.112 km), and 1 -> 2 (1.112 km,
-    one way).
 """
 
 import mmap
@@ -67,7 +49,6 @@ try:
 except ImportError:
     from scgraph.geometry.douglas_peucker import simplify_shapes
 
-from scgraph.geometry.hilbert import hilbert_key
 from scgraph.geometry.coordinates import encode_coordinates
 from scgraph.geometry.distances import haversine
 
@@ -114,81 +95,6 @@ def cut_polylines(
             start, km = i, 0.0
 
 
-def build_graph_from_polylines(
-    polylines: Iterable[tuple[int, list[tuple[Hashable, list[float]]]]],
-    junctions: Container,
-    max_km_between_nodes: float,
-) -> tuple[
-    list[dict[int, float]],
-    list[list[float]],
-    list[dict[int, list[list[float]]]],
-]:
-    """
-    Build a graph from the pieces of `polylines`, as *How the pieces become a graph* in
-    the module docstring says.
-
-    Args:
-        polylines: Pairs `(direction, vertices)`, as `cut_polylines` takes one.
-        junctions: As in `cut_polylines`.
-        max_km_between_nodes: As in `cut_polylines`.
-
-    Returns:
-        `(graph, nodes, shapes)`, where `i` and `j` are node ids. `graph[i]` maps each node `j` that an edge from node `i` reaches
-        to the length of that edge, in kilometers. `nodes[i]` is the point of node `i`.
-        `shapes[i][j]` is the list of shape points of the edge from `i` to `j`, if the
-        edge has any.
-    """
-    edges = {}  # (origin id, destination id) -> (km, shape)
-    points = {}  # id of a node -> its point
-    for polyline in polylines:
-        vertex_points = dict(polyline[1])
-        for origin_id, destination_id, km, direction, shape in cut_polylines(
-            polyline, junctions, max_km_between_nodes
-        ):
-            # 1. Drop a loop
-            if origin_id == destination_id:
-                continue
-            points[origin_id] = vertex_points[origin_id]
-            points[destination_id] = vertex_points[destination_id]
-            # 2. One edge for each direction of travel. 3. Keep the shortest.
-            if direction >= 0:
-                key = (origin_id, destination_id)
-                _keep_shortest(edges, key, km, shape)
-            if direction <= 0:
-                key = (destination_id, origin_id)
-                _keep_shortest(edges, key, km, shape[::-1])
-
-    # 4. Give each node its id, along the Hilbert curve
-    external_node_ids = sorted(
-        points,
-        key=lambda node_id: (
-            hilbert_key(*points[node_id]),
-            *points[node_id],
-            node_id,
-        ),
-    )
-    node_id_of_vertex = {
-        node_id: i for i, node_id in enumerate(external_node_ids)
-    }
-    graph = [{} for _ in external_node_ids]
-    shapes = [{} for _ in external_node_ids]
-    for (origin_id, destination_id), (km, shape) in edges.items():
-        origin, destination = (
-            node_id_of_vertex[origin_id],
-            node_id_of_vertex[destination_id],
-        )
-        graph[origin][destination] = km
-        if shape:
-            shapes[origin][destination] = shape
-    nodes = [points[node_id] for node_id in external_node_ids]
-    return graph, nodes, shapes
-
-
-def _keep_shortest(edges, key, km, shape):
-    if key not in edges or km < edges[key][0]:
-        edges[key] = (km, shape)
-
-
 class PieceArrays:
     """The pieces of the cut ways, stored as arrays that grow.
 
@@ -208,7 +114,11 @@ class PieceArrays:
       piece of no way. The array is empty when the pieces do not come from ways. A
       turn restriction names its ways by these ids;
     - `is_bridge_or_tunnel` (uint8): 1 for a piece of a way on a bridge or in a
-      tunnel. The array is empty when the pieces do not come from ways.
+      tunnel. The array is empty when the pieces do not come from ways;
+    - `metric_weights` (float64): the weight of the piece in each metric of `metrics`,
+      the names of the metrics other than `length`. The weight of piece `i` in metric
+      `k` is `metric_weights[i * len(metrics) + k]`. The array is empty without
+      `metrics`.
 
     `flush` simplifies the shapes of the new pieces to within `tolerance_meters`
     (`simplify_shapes`) and stores them. `append` calls it every BATCH pieces.
@@ -228,10 +138,14 @@ class PieceArrays:
         class_ids="B",
         way_ids="q",
         is_bridge_or_tunnel="B",
+        metric_weights="d",
     )
 
-    def __init__(self, tolerance_meters=50, work_dir=None, truncate=True):
+    def __init__(
+        self, tolerance_meters=50, work_dir=None, truncate=True, metrics=()
+    ):
         self.tolerance_meters, self.work_dir = tolerance_meters, work_dir
+        self.metrics = tuple(metrics)
         if work_dir is not None:
             os.makedirs(work_dir, exist_ok=True)
         for name, code in self.COLUMNS.items():
@@ -266,13 +180,15 @@ class PieceArrays:
         class_id: int | None = None,
         way_id: int | None = None,
         is_bridge_or_tunnel: bool | None = None,
+        metric_weights: Sequence[float] = (),
     ) -> None:
         """Add one piece. `endpoint_coords` and `shape_points` are `[latitude, longitude]`
         points in degrees. `class_id` is the id of the class of the piece in the
         `class_ids` of `build_way_pieces`. It is None for pieces without a class. `way_id`
         is the id of the way of the piece in the OpenStreetMap file, and
         `is_bridge_or_tunnel` says whether this way is a bridge or a tunnel. Both are
-        None for pieces that do not come from ways.
+        None for pieces that do not come from ways. `metric_weights` gives the weight
+        of the piece in each metric of `metrics`, in the same order.
         """
         new = self._new
         new["origins"].append(origin_id)
@@ -292,6 +208,7 @@ class PieceArrays:
             new["way_ids"].append(way_id)
         if is_bridge_or_tunnel is not None:
             new["is_bridge_or_tunnel"].append(is_bridge_or_tunnel)
+        new["metric_weights"].extend(metric_weights)
         self._starts.append(len(new["points"]) // 2)
         if len(self._starts) > self.BATCH:
             self.flush()

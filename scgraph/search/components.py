@@ -4,8 +4,6 @@ In a strongly connected component, every node can reach every other node along t
 edges. `GeoGraph.load_from_osm` and the pipelines call these functions through
 `scgraph.network_assembly.assembly`.
 
-`build_csr_from_adjacency_list` takes a graph in the layout of a GeoGraph.
-
 `find_strongly_connected_components` has a C++ version
 (`cpp/src/network_assembly.hpp`). The module uses it when the extension is built, and
 it takes `array` or `memoryview` buffers then.
@@ -107,32 +105,6 @@ except ImportError:
     find_strongly_connected_components = (
         find_strongly_connected_components_python
     )
-
-
-def build_csr_from_adjacency_list(
-    adjacency_list: list[dict[int, int | float]],
-) -> tuple[array, array, array]:
-    """Store a graph in the layout of a GeoGraph as CSR arrays.
-
-    Args:
-        adjacency_list: For each node, a dict that gives the weight of the edge to each
-            destination_id.
-
-    Returns:
-        `(node_first_edge_ids, edge_destination_node_ids, weights)`:
-        int32, int32 and float64. The edges of a node are sorted by destination id.
-    """
-    node_first_edge_ids, edge_destination_node_ids, weights = (
-        array("i", [0]),
-        array("i"),
-        array("d"),
-    )
-    for row in adjacency_list:
-        for destination_id in sorted(row):
-            edge_destination_node_ids.append(destination_id)
-            weights.append(row[destination_id])
-        node_first_edge_ids.append(len(edge_destination_node_ids))
-    return node_first_edge_ids, edge_destination_node_ids, weights
 
 
 def keep_strongly_connected_components(

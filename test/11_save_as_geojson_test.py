@@ -34,7 +34,7 @@ def test_save_load_geojson(tmp_graph, reduce):
         geo.create_reduction()
     geojson_path = str(tmp / "test.geojson")
     geo.save_as_geojson(geojson_path)
-    loaded = GeoGraph.load_from_geojson(geojson_path, silent=True)
+    loaded = GeoGraph.load_from_geojson(geojson_path)
     assert loaded.nodes == _NODES
     # GeoJSON stores geometries: compare edges, not their recomputed lengths
     edges = [set(d) for d in loaded.graph_object.graph]
