@@ -47,7 +47,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from scgraph.geometry.coordinates import decode_coordinate, encode_coordinates
-from scgraph.network_model.edge_classes import CLASS_IDS
 from scgraph.network_assembly.network_joining import (
     CIRCUITY,
     JOINED_NODE_MODES_OF_HUBS,
@@ -242,6 +241,7 @@ def join_networks_at_hubs(
     hubs: Iterable[Hub],
     land_mask: "LandMask",
     node_modes: Sequence[str],
+    class_table: Sequence[dict],
     flights: Iterable[tuple[int, int]] = (),
 ) -> tuple[dict, dict[str, int]]:
     """Join several networks at their hubs.
@@ -263,6 +263,9 @@ def join_networks_at_hubs(
         land_mask: Land and water around the hubs. Its raster is released.
         node_modes: The names of the node modes: every layer and every kind
             of hub.
+        class_table: The class table of the network that the build writes. It has
+            a row for `flight`, and a row `<node mode>_connector` for each layer,
+            such as `road_connector`.
         flights: The two airport ids of each pair with regular flights.
 
     Returns:
@@ -270,15 +273,16 @@ def join_networks_at_hubs(
         joined of each kind. `node_mode_ids` gives the position of the node mode of each
         node in `node_modes`. `external_node_ids` keeps each layer's ids and gives each
         hub its id in its table. `edge_class_ids` gives the id of the class of each edge
-        in `scgraph.pipelines.CLASS_TABLE`, and `edge_is_bridge_or_tunnel` its flag: 0 for a
+        in `class_table`, and `edge_is_bridge_or_tunnel` its flag: 0 for a
         connector or a flight.
     """
     layers = {mode: _Network(network) for mode, network in layers.items()}
     # The class id of a connector, by the network that it reaches, and of a flight
+    class_ids = {row["name"]: i for i, row in enumerate(class_table)}
     connector_class_id = {
-        mode: CLASS_IDS[f"{mode}_connector"] for mode in layers
+        mode: class_ids[f"{mode}_connector"] for mode in layers
     }
-    flight_class_id = CLASS_IDS["flight"]
+    flight_class_id = class_ids["flight"]
     first, n = {}, 0  # the index of each layer's first node
     for mode, layer in layers.items():
         first[mode], n = n, n + len(layer)

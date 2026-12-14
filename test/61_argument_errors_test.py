@@ -276,6 +276,9 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             "length",
         ),
         lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
+        lambda geograph: GeoGraph.build_geograph(
+            "osm_region_multimodal", regions="europe/monaco"
+        ),
         # A rule of a travel profile has the type of its field in
         # TRAVEL_PROFILE_TABLE
         lambda geograph: GeoGraph.load_from_osm(
@@ -497,7 +500,7 @@ def _two_nodes():
         lambda: GeoGraph.build_geograph("osm_region_multimodal", offline="no"),
         lambda: GeoGraph.build_geograph(
             "osm_region_multimodal",
-            region="europe/monaco",
+            regions=["europe/monaco"],
             pipeline_options={"add_elevations": "yes"},
         ),
         lambda: GeoGraph.build_geograph(

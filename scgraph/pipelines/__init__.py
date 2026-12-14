@@ -26,11 +26,12 @@ WHAT A PIPELINE MODULE HOLDS
   the `name` of the source, as the rows of `sources` in the header of a network file do:
     - `name`: the name of the source, such as `ways`. `build` finds the file of the
       source under this name.
-    - `url`: where the source is. The runner replaces `{region}` in it by the `region`
-      argument of `build_geograph`. A pipeline needs a region when one of its URLs
-      holds `{region}`, and takes none otherwise: the runner refuses another call.
-      Another name between braces, such as `{url}`, is an option that the caller
-      must give (see *The options*).
+    - `url`: where the source is. The runner replaces `{region}` in it by each region
+      of the argument `regions` of `build_geograph`, so a URL with `{region}` gives
+      one URL for each region. A pipeline needs regions when one of its URLs holds
+      `{region}`, and takes none otherwise: the runner refuses another call. Another
+      name between braces, such as `{url}`, is an option that the caller must give
+      (see *The options*).
     - `credit`: the credit line that a user cites with results.
     - `license`: an SPDX identifier. Write `LicenseRef-…` when SPDX has no identifier,
       and `NOASSERTION` when the license could not be established.
@@ -62,11 +63,14 @@ WHAT A PIPELINE MODULE HOLDS
   them. `build` may also take a keyword `cache_dir`. The runner then passes the
   cache directory, where `osm_extract_ways` keeps the elevation tiles. `build` may
   also take a keyword `offline`. The runner then passes whether the call is offline,
-  which the elevation step reads.
+  which the elevation step reads. `build` may also take a keyword `regions`. The
+  runner then passes the regions of the call, sorted, or None for a pipeline without
+  regions.
 - `VALIDATION`, optional: `{"cases": [...]}`, the cases that the built network must
   pass. A case describes a known route of the real world. The docstring of
   `steps/step4_validation_cases` describes the kinds of cases, their rules and the entries
-  of this list. A pipeline with regions gives `{"cases": {region: [...]}}`.
+  of this list. A pipeline with regions gives `{"cases": {region: [...]}}`. A build
+  then checks the cases of each of its regions.
 - `download`, optional: a download function for the sources that have none of their
   own. The default is `download_file`.
 - `OPTIONS`, optional: the names of the options that a caller may give (see *The
@@ -84,14 +88,23 @@ reads. This is the source itself, or a small file that says how to read the sour
 place (the download function of `step1_osm_sources.PLANET` does this for the planet, which is never stored).
 
 The function may return a dict. The runner adds it to the record of the source: the
-entry of the source in the header of the network file. For example, `step1_osm_sources.download`
-returns the `version` of an OpenStreetMap extract, the time that its data is up to.
+entry of the source in the header of the network file.
 
 The runner also puts the `sha256` and the `bytes` of the downloaded file in the
 record. There is one exception. A source can have its own `download` in `SOURCE_TABLE`.
 When that function returns a dict, the dict must identify the source, and the runner
 does not compute `sha256` and `bytes`. The download function of
 `step1_osm_sources.PLANET` gives the `bytes` and the `md5` that the server publishes.
+
+A download function whose first parameter is `urls` takes a list of URLs:
+`download(urls, filename)`. It writes to `filename` one file for all of them, and
+returns one dict for each URL, in the same order. Each dict identifies its file, so
+the runner computes nothing. The header of the network file holds one record for
+each URL. Only such a function serves a build of several regions: the runner refuses
+several regions before any download otherwise. Example: `step1_osm_sources.download`
+downloads the OpenStreetMap extract of each region and merges them into one file. Its
+dict of each extract holds `sha256`, `bytes` and `version`, the time that the data of
+the extract is up to.
 
 THE NODE MODES
 
@@ -146,7 +159,7 @@ loaded from the file holds them: `GeoGraph.class_table` and `GeoGraph.get_edges`
 
 HOW TO RUN A PIPELINE
 
-    GeoGraph.build_geograph("osm_region_multimodal", region="europe/denmark")
+    GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"])
     python -m scgraph.pipelines.network_builder osm_region_multimodal --region europe/denmark --validate
 
 The first line builds the network, or loads it from the cache. The command builds the
@@ -194,8 +207,9 @@ WHAT THE NETWORK FILE RECORDS
 The runner writes the metadata of the build into the header of the network file
 (`build_metadata`). `GeoGraph.get_scgraph_info` reads it back:
 
-- `pipeline`: its `name`, its `region` and its `version`, and the `options` of the
-  build when it has some;
+- `pipeline`: its `name`, its `regions` (a sorted list, or None for a pipeline
+  without regions) and its `version`, and the `options` of the build when it has
+  some;
 - `sources`: the record of each source, with `name`, `url`, `credit`, `license`,
   `license_url`, `sha256` and `bytes` (or what the own `download` of the source
   returns), and `version` if the data has one;
@@ -256,8 +270,8 @@ connected component, contracts the chains and orders the nodes. Its network has 
 node mode and no class.
 
 Save it as `cycleways.py`. Then `import cycleways` and
-`GeoGraph.build_geograph(pipeline=cycleways, region="europe/luxembourg")` build the
-network.
+`GeoGraph.build_geograph(pipeline=cycleways, regions=["europe/luxembourg"])` build
+the network.
 The cache keeps it under the last part of the name of the module, in
 `networks/cycleways/europe/luxembourg/`. To adapt a pipeline of scgraph, copy its
 module under another name: scgraph refuses a module that has the name of one of its
@@ -341,7 +355,7 @@ BUILDABLE_NETWORKS = (
 
 def build_metadata(
     name: str,
-    region: str | None,
+    regions: list[str] | None,
     version: int,
     sources: list[dict],
     description: str | None = None,
@@ -352,7 +366,8 @@ def build_metadata(
 
     Args:
         name: The name of the pipeline.
-        region: The region of the build, or None for a pipeline without regions.
+        regions: The regions of the build, sorted, or None for a pipeline without
+            regions.
         version: The `PIPELINE_VERSION` of the pipeline.
         sources: The record of each downloaded source.
         description: The docstring of the pipeline.
@@ -374,7 +389,7 @@ def build_metadata(
     return {
         "pipeline": {
             "name": name,
-            "region": region,
+            "regions": regions,
             "version": version,
             **({"options": options} if options else {}),
         },

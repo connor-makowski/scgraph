@@ -2,14 +2,13 @@
 the network and keeps it in the cache. `GeoGraph.build_geograph` calls it, and its
 docstring gives the arguments.
 
-`python -m scgraph.pipelines.network_builder NAME [--region R] [--cache-dir D] [--validate]`
+`python -m scgraph.pipelines.network_builder NAME [--region R ...] [--cache-dir D] [--validate]`
 builds a network without loading it, and prints the path of its file. `--help` lists
 the other options.
 """
 
 import argparse
 import difflib
-import hashlib
 import importlib
 import inspect
 import json
@@ -20,6 +19,7 @@ import shutil
 import string
 import types
 import warnings
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,18 +28,22 @@ import requests
 from scgraph import pipelines
 from scgraph.network_model import network_file
 from scgraph.sources import elevation_tiles
-from scgraph.infrastructure.files import download_file, resolve_offline
+from scgraph.infrastructure.files import (
+    download_file,
+    identify_file,
+    resolve_offline,
+)
 from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
     NETWORKS_FOLDER,
     WORK_FOLDER,
-    check_region,
     create_networks_folder,
     find_cached_file,
     get_build_folder,
+    resolve_cache_dir,
+    resolve_regions,
     write_cache_json,
 )
-from scgraph.network_distribution.cache_directory import resolve_cache_dir
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +69,9 @@ def _clean_work(work: Path, cache: Path) -> None:
             break
 
 
-def _validate_pipeline(pipeline, name, region, filename):
+def _validate_pipeline(pipeline, name, regions, filename):
     """Check the network file against the cases that the pipeline lists for the
-    region. Raise a RuntimeError when a case fails. A pipeline without cases passes.
+    regions. Raise a RuntimeError when a case fails. A pipeline without cases passes.
     """
     validation = getattr(pipeline, "VALIDATION", None)
     if not validation:
@@ -77,7 +81,7 @@ def _validate_pipeline(pipeline, name, region, filename):
         validate_network,
     )
 
-    cases = load_validation_cases(validation, region=region)
+    cases = load_validation_cases(validation, regions=regions)
     if not cases:
         return
     logger.info("Validating %s against %d case(s)", name, len(cases))
@@ -134,7 +138,7 @@ def _resolve_pipeline(
 
 def find_url_names(pipeline: types.ModuleType) -> list[str]:
     """Return the names between braces in the source URLs of the pipeline, sorted, each
-    once. A pipeline declares with `region` that it needs a region, and with another
+    once. A pipeline declares with `region` that it needs regions, and with another
     name that it has a required option (`scgraph.pipelines`).
 
     Example: the URLs `https://host/{region}.pbf` and `{url}` give `["region", "url"]`.
@@ -149,23 +153,59 @@ def find_url_names(pipeline: types.ModuleType) -> list[str]:
     )
 
 
-def _check_region(
-    pipeline: types.ModuleType, name: str, region: str | None
-) -> None:
-    """Raise a ValueError when `region` does not fit what the pipeline declares."""
-    needs_region = "region" in find_url_names(pipeline)
-    if needs_region and region is None:
+def _get_download(pipeline: types.ModuleType, source: dict) -> Callable:
+    """Return the download function of a source: its own, or the one of its
+    pipeline, or `download_file`."""
+    return source.get("download") or getattr(
+        pipeline, "download", download_file
+    )
+
+
+def _can_take_several_urls(download: Callable) -> bool:
+    """Return True for a download function that takes a list of URLs. Its first
+    parameter is `urls` (`scgraph.pipelines`, *The download functions*)."""
+    return next(iter(inspect.signature(download).parameters)) == "urls"
+
+
+def _resolve_regions(
+    pipeline: types.ModuleType, name: str, regions: Sequence[str] | None
+) -> list[str] | None:
+    """Return the regions of a build, sorted and each once, or None for a pipeline
+    without regions.
+
+    Raises:
+        TypeError: `regions` is a string.
+        ValueError: The regions do not fit what the pipeline declares, or a region is
+            not valid. Or the download of a source with `{region}` takes one URL,
+            and the build has several regions.
+    """
+    if regions is not None:
+        regions = resolve_regions(regions)
+    needs_regions = "region" in find_url_names(pipeline)
+    if needs_regions and not regions:
         raise ValueError(
-            f"The pipeline '{name}' needs a region: the value of {{region}} in "
-            "a URL of its sources"
+            f"The pipeline '{name}' needs regions: each one is a value of "
+            "{region} in a URL of its sources"
         )
-    if not needs_region and region is not None:
+    if not needs_regions and regions is not None:
         raise ValueError(
             f"The pipeline '{name}' takes no region: no URL of its sources "
             "holds {region}"
         )
-    if region is not None:
-        check_region(region)
+    for source in pipeline.SOURCE_TABLE:
+        if (
+            regions
+            and len(regions) > 1
+            and "{region}" in source["url"]
+            and not _can_take_several_urls(_get_download(pipeline, source))
+        ):
+            raise ValueError(
+                f"The pipeline '{name}' builds one region at a time: the download "
+                f"function of its source '{source['name']}' takes one URL. A "
+                "download function that takes several URLs names its first "
+                "parameter `urls`"
+            )
+    return regions
 
 
 def find_pipeline_options(
@@ -176,7 +216,7 @@ def find_pipeline_options(
     A pipeline declares its options in two places (`scgraph.pipelines`, *The options*):
 
     - a name between braces in a source URL, such as `{url}`. The caller must give
-      this option. `{region}` is not an option: it has its own argument;
+      this option. `{region}` is not an option: the argument `regions` gives it;
     - a name of `OPTIONS`. It is a keyword parameter of `build`, whose default is the
       default of the option. The caller may give this option.
 
@@ -336,66 +376,102 @@ def _should_build(
 
 def _download_sources(
     pipeline: types.ModuleType,
-    region: str | None,
+    regions: list[str] | None,
     options: dict,
     sources_dir: Path,
 ) -> tuple[dict[str, str], list[dict]]:
     """Download the sources of the pipeline into `sources_dir`. A source that an earlier
-    build left there with its record is not downloaded again. `region` and `options`
+    build left there with its records is not downloaded again. `regions` and `options`
     fill the names between braces of the source URLs.
+
+    A source URL with `{region}` gives one URL for each region. The download function
+    of the source receives the list of these URLs when its first parameter is `urls`,
+    and returns one record for each URL. It then writes one file for all of them.
 
     Returns:
         `(files, records)`. `files` maps the name of each source to the path of its
-        file. `records` lists the record of each source, which goes into the header of
-        the network file.
+        file. `records` lists the record of each source, or of each URL of a source,
+        which goes into the header of the network file.
+
+    Raises:
+        ValueError: The server has no file for a region.
     """
     sources_dir.mkdir(parents=True, exist_ok=True)
     files, records = {}, []
     for about in pipeline.SOURCE_TABLE:
         source = about["name"]
-        url = about["url"].format(region=region, **options)
-        source_path = sources_dir.joinpath(source + "".join(Path(url).suffixes))
+        urls = [
+            about["url"].format(region=region, **options)
+            for region in (
+                regions if regions and "{region}" in about["url"] else [None]
+            )
+        ]
+        source_path = sources_dir.joinpath(
+            source + "".join(Path(urls[0]).suffixes)
+        )
+        # The records of a source, as a list, so that a build resumes with them
         record_path = sources_dir.joinpath(f"{source}.meta.json")
         files[source] = str(source_path)
         if source_path.is_file() and record_path.is_file():
             try:
-                records.append(json.loads(record_path.read_text()))
+                records += json.loads(record_path.read_text())
                 continue
             except (json.JSONDecodeError, OSError):
                 pass
-        own_download = about.get("download")
-        download = own_download or getattr(pipeline, "download", download_file)
-        try:
-            learnt = download(url, str(source_path))
-        except requests.HTTPError as error:
-            if "{region}" in about["url"] and error.response.status_code == 404:
-                raise ValueError(
-                    f"The region '{region}' has no source: {url} does not exist"
-                ) from error
-            raise
-        # A source may have a download function of its own. When that function
-        # returns a dict, the dict identifies the source. Otherwise the runner
-        # identifies the file by its digest and its size.
-        measured = {}
-        if own_download is None or not isinstance(learnt, dict):
-            with open(source_path, "rb") as file:
-                measured = {
-                    "sha256": hashlib.file_digest(file, "sha256").hexdigest(),
-                    "bytes": source_path.stat().st_size,
-                }
-        record = {
-            "name": source,
-            "url": url,
-            **measured,
+        download = _get_download(pipeline, about)
+        credit_and_version = {
             "credit": about["credit"],
             "license": about["license"],
             "license_url": about["license_url"],
             **({"version": about["version"]} if "version" in about else {}),
-            **(learnt if isinstance(learnt, dict) else {}),
         }
-        records.append(record)
         try:
-            record_path.write_text(json.dumps(record))
+            if _can_take_several_urls(download):
+                learnt = download(urls, str(source_path))
+                # The download identifies each file that it downloaded
+                source_records = [
+                    {
+                        "name": source,
+                        "url": url,
+                        **credit_and_version,
+                        **learnt_of_url,
+                    }
+                    for url, learnt_of_url in zip(urls, learnt)
+                ]
+            else:
+                learnt = download(urls[0], str(source_path))
+                # A source may have a download function of its own. When that
+                # function returns a dict, the dict identifies the source.
+                # Otherwise the runner identifies the file by its digest and its
+                # size.
+                is_identified = "download" in about and isinstance(learnt, dict)
+                source_records = [
+                    {
+                        "name": source,
+                        "url": urls[0],
+                        **({} if is_identified else identify_file(source_path)),
+                        **credit_and_version,
+                        **(learnt if isinstance(learnt, dict) else {}),
+                    }
+                ]
+        except requests.HTTPError as error:
+            missing_url = getattr(error.response, "url", None)
+            if (
+                regions
+                and "{region}" in about["url"]
+                and getattr(error.response, "status_code", None) == 404
+            ):
+                region = dict(zip(urls, regions)).get(
+                    missing_url, ", ".join(regions)
+                )
+                raise ValueError(
+                    f"The region '{region}' has no source: {missing_url} does not "
+                    "exist"
+                ) from error
+            raise
+        records += source_records
+        try:
+            record_path.write_text(json.dumps(source_records))
         except OSError:
             pass
     return files, records
@@ -478,7 +554,7 @@ def _move_into_cache(
 
 def build_network_file(
     name: str | None = None,
-    region: str | None = None,
+    regions: Sequence[str] | None = None,
     cache_dir: str | os.PathLike | None = None,
     *,
     pipeline: types.ModuleType | None = None,
@@ -492,12 +568,13 @@ def build_network_file(
 
     When the cache holds the network, built by the same `PIPELINE_VERSION`, the
     function builds nothing and returns the cached file. The cache keeps one network
-    for each name, region and set of options.
+    for each name, list of regions and set of options.
 
     Args:
         name: The name of a pipeline of scgraph. Give `name` or `pipeline`.
-        region: The region, for a pipeline with regions: the value of `{region}` in
-            its source URLs, for example 'europe/denmark'.
+        regions: The regions, for a pipeline with regions: each one is a value of
+            `{region}` in its source URLs, for example `["europe/denmark"]`. The
+            function sorts them and keeps each one once.
         cache_dir: The cache directory. None takes `SCGRAPH_CACHE_DIR`, then the
             cache directory of the platform.
         pipeline: A pipeline module of the caller, in place of `name`.
@@ -510,7 +587,7 @@ def build_network_file(
             the function removes after a build that succeeds. The function does not
             remove a folder that the caller gives. A build that fails keeps its work
             folder, and the next call resumes from it. An earlier build of another
-            `PIPELINE_VERSION`, region, set of options or version of scgraph may have
+            `PIPELINE_VERSION`, list of regions, set of options or version of scgraph may have
             left the folder:
             the function then empties its own folder first, and refuses a folder
             that the caller gives.
@@ -529,10 +606,12 @@ def build_network_file(
         The path of the network file in the cache.
 
     Raises:
+        TypeError: `regions` is a string.
         ValueError: Not one of `name` and `pipeline`. The name is unknown, or the
-            module has the name of a pipeline of scgraph. The region is missing for a
-            pipeline with regions, given to another pipeline, not valid, or has no
-            source. An option is unknown to the pipeline, or a required one is
+            module has the name of a pipeline of scgraph. The regions are missing for
+            a pipeline with regions, given to another pipeline, not valid, or one has
+            no source. Several regions are given to a pipeline whose download takes
+            one URL. An option is unknown to the pipeline, or a required one is
             missing. With `offline`: `rebuild` is true, or scgraph cannot
             read the cached file.
         FileNotFoundError: The network is not in the cache, with `offline`.
@@ -542,16 +621,16 @@ def build_network_file(
     """
     offline = resolve_offline(offline)
     pipeline, name = _resolve_pipeline(name, pipeline)
-    _check_region(pipeline, name, region)
+    regions = _resolve_regions(pipeline, name, regions)
     options, build_options = _resolve_options(pipeline, name, pipeline_options)
     cache = resolve_cache_dir(cache_dir)
-    build_folder = get_build_folder(name, region, options)
+    build_folder = get_build_folder(name, regions, options)
     folder = cache.joinpath(NETWORKS_FOLDER, build_folder)
     # cache.json names the network file, which is named by its content
     cached_file = find_cached_file(folder.joinpath(CACHE_JSON))
     if not _should_build(pipeline, name, folder, cached_file, rebuild, offline):
         if run_validation_cases:
-            _validate_pipeline(pipeline, name, region, cached_file)
+            _validate_pipeline(pipeline, name, regions, cached_file)
         return str(cached_file)
 
     create_networks_folder(cache)
@@ -563,13 +642,13 @@ def build_network_file(
         if work_dir
         else cache.joinpath(WORK_FOLDER, build_folder)
     )
-    # A work folder serves one pipeline, version, region, set of options and
+    # A work folder serves one pipeline, version, list of regions, set of options and
     # scgraph version. After an upgrade, its files may follow old rules, so the
     # build does not resume from them. It empties its own folder. A folder of the
     # caller may hold other files: the caller empties it with `rebuild`.
     stamp = work.joinpath("scgraph_work.json")
     built_by = pipelines.build_metadata(
-        name, region, pipeline.PIPELINE_VERSION, [], options=options
+        name, regions, pipeline.PIPELINE_VERSION, [], options=options
     )
     built_by = {
         **built_by["pipeline"],
@@ -591,13 +670,14 @@ def build_network_file(
     building = work.joinpath(f"{name}.scgraph")
     try:
         files, sources = _download_sources(
-            pipeline, region, options, work.joinpath("sources")
+            pipeline, regions, options, work.joinpath("sources")
         )
         logger.info("Building %s", name)
         parameters = inspect.signature(pipeline.build).parameters
         network = pipeline.build(
             files,
             **build_options,
+            **({"regions": regions} if "regions" in parameters else {}),
             **({"work_dir": str(work)} if "work_dir" in parameters else {}),
             **({"cache_dir": str(cache)} if "cache_dir" in parameters else {}),
             **({"offline": offline} if "offline" in parameters else {}),
@@ -606,7 +686,7 @@ def build_network_file(
         # the same rules, sources and software give the same file
         metadata = pipelines.build_metadata(
             name,
-            region,
+            regions,
             pipeline.PIPELINE_VERSION,
             sources,
             pipeline.__doc__,
@@ -614,7 +694,7 @@ def build_network_file(
         )
         digest = _write_network(network, building, metadata)
         if run_validation_cases:
-            _validate_pipeline(pipeline, name, region, building)
+            _validate_pipeline(pipeline, name, regions, building)
         built_file = _move_into_cache(
             building, digest, folder, downloaded, cached_file
         )
@@ -677,7 +757,11 @@ def main(argv: list[str] | None = None) -> None:
         "name", help="a name of GeoGraph.list_buildable_geographs()"
     )
     parser.add_argument(
-        "--region", help="the region, for a network with regions"
+        "--region",
+        action="append",
+        dest="regions",
+        help="a region, for a network with regions; give the argument once for "
+        "each region",
     )
     parser.add_argument(
         "--option",
@@ -720,7 +804,7 @@ def main(argv: list[str] | None = None) -> None:
         print(  # noqa: T201 (the output of the command)
             build_network_file(
                 args.name,
-                args.region,
+                args.regions,
                 args.cache_dir,
                 pipeline_options=dict(args.option),
                 work_dir=args.work_dir,

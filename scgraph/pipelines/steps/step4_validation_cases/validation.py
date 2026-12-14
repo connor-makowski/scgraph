@@ -8,6 +8,7 @@ import csv
 import logging
 import math
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import groupby
@@ -351,29 +352,29 @@ def _read_all_cases() -> dict[str, dict]:
 
 
 def load_validation_cases(
-    validation: dict, region: str | None = None
+    validation: dict, regions: Sequence[str] | None = None
 ) -> list[dict]:
     """Return the cases that the `VALIDATION` of a pipeline lists (the module
     docstring describes the entries). For a regional pipeline, return the cases of
-    `region`, and no case when the region has none. Without `region`, return the
-    cases of every region.
+    each region of `regions`, and no case for a region that has none. Without
+    `regions`, return the cases of every region.
 
     Args:
         validation: The `VALIDATION` dict of a pipeline.
-        region: The region of the build, for a regional pipeline. None for every region.
+        regions: The regions of the build, for a regional pipeline. None for every
+            region.
 
     Raises:
         ValueError: An entry is neither the id of a case nor the name of a kind.
     """
     entries = validation["cases"]
     if isinstance(entries, dict):  # region -> entries
-        entries = (
-            entries.get(region, [])
-            if region
-            else [
-                entry for of_region in entries.values() for entry in of_region
-            ]
-        )
+        entries = [
+            entry
+            for region, entries_of_region in entries.items()
+            if regions is None or region in regions
+            for entry in entries_of_region
+        ]
     all_cases = _read_all_cases()
     cases = []
     for entry in entries:

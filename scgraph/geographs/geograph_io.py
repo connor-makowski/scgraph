@@ -556,7 +556,7 @@ class GeoGraphIO:
                 - Ferries: `ferry` and `shuttle_train`. Give them together with classes of roads, because a ferry joins two road nodes
                 - Railway lines: `rail_highspeed` is a line with `highspeed=yes`. Of the other lines, `rail_main` has `usage=main`, `rail_branch` has `usage=branch`, and `rail_other` has another `usage` value or none
             - Default: None: `ROADS_AND_PATHS` and `FERRIES`, so the network holds every street of the travel profile
-            - Note: One call reads roads and ferries, or railway lines. `build_geograph("osm_region_multimodal", region=...)` builds a network that joins roads and railway lines
+            - Note: One call reads roads and ferries, or railway lines. `build_geograph("osm_region_multimodal", regions=[...])` builds a network that joins roads and railway lines
             - Note: A name that is not a class raises a ValueError before the file is read, with the closest name: `residental` gives `residential`. For another `highway` value, pass `way_filter_fn`
             - Note: When every class of road that `classes` names is closed by default to the travel profile, such as `cycleway` for a car, the read warns
             - Note: A name may have no edge in the geograph: no way of the file has this class, or its ways are in a dropped component (`min_node_count_of_component`). The read logs these names at INFO

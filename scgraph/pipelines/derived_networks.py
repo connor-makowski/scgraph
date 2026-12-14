@@ -235,7 +235,7 @@ def validate_derived_network_file(
     cases = [
         case
         for case in load_validation_cases(
-            pipeline.VALIDATION, parent_pipeline["region"]
+            pipeline.VALIDATION, parent_pipeline["regions"]
         )
         if is_selected(case)
     ]

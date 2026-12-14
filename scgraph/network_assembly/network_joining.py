@@ -463,18 +463,21 @@ def _warn_of_dropped_metrics(networks):
 
 def _join_sources(networks):
     """The source records of every network, in order, and the new name of each
-    source of each network. A name that an earlier record has gets a suffix."""
+    source of each network. A name that an earlier network has gets a suffix. The
+    records of one network that share a name keep one name: a build of several
+    regions has one record `osm` for each extract."""
     sources, renamed_sources, names = [], [], set()
     for _, metadata in networks:
         renamed = {}
         for source in metadata.get("sources", []):
-            name, suffix = source.get("name"), 2
-            new_name = name
-            while new_name in names:
-                new_name, suffix = f"{name}_{suffix}", suffix + 1
-            names.add(new_name)
-            renamed[name] = new_name
-            sources.append({**source, "name": new_name})
+            name = source.get("name")
+            if name not in renamed:
+                new_name, suffix = name, 2
+                while new_name in names:
+                    new_name, suffix = f"{name}_{suffix}", suffix + 1
+                names.add(new_name)
+                renamed[name] = new_name
+            sources.append({**source, "name": renamed[name]})
         renamed_sources.append(renamed)
     return sources, renamed_sources
 

@@ -1,10 +1,12 @@
 """What every module needs to fetch and write a file safely: a write under a temporary
-name that is then renamed, the download of a file, the session and the check of a
-download by byte ranges, and the readers of `SCGRAPH_OFFLINE` and of `offline`.
+name that is then renamed, the download of a file and the record that identifies it,
+the session and the check of a download by byte ranges, and the readers of
+`SCGRAPH_OFFLINE` and of `offline`.
 
 This module is internal.
 """
 
+import hashlib
 import logging
 import os
 import secrets
@@ -213,6 +215,16 @@ def download_file(
                 raise requests.ConnectionError(
                     f"The download of {url} stopped at {received} of {size} bytes"
                 )
+
+
+def identify_file(filename: str | os.PathLike) -> dict[str, str | int]:
+    """Return the record that identifies a downloaded file: its `sha256`, as
+    hexadecimal digits, and its size in `bytes`."""
+    with open(filename, "rb") as file:
+        return {
+            "sha256": hashlib.file_digest(file, "sha256").hexdigest(),
+            "bytes": os.path.getsize(filename),
+        }
 
 
 def download_published_file(url: str, filename: str | os.PathLike) -> None:

@@ -394,9 +394,11 @@ def test_list_geographs_reads_contents_txt_of_another_url(
 @pytest.fixture
 def filled_cache(tmp_path):
     """A cache holding a built-in geograph, two files of a network release, built
-    networks (eurostat_sea_lanes, a real network file, and osm_region_multimodal of a region
-    and of a sub-region), a cache.json that names no file, a build's work folder and a
-    user file.
+    networks (eurostat_sea_lanes, a real network file, and osm_region_multimodal of a region,
+    of a sub-region and of two regions), a cache.json that names no file, a build's work
+    folder and a user file. The folder of the two regions `europe/denmark` and
+    `europe/sweden` is named by the first 12 digits of the SHA-256 of
+    `["europe/denmark", "europe/sweden"]`.
     """
     files = {
         "marnet.graphjson": b"x" * 10,
@@ -409,6 +411,9 @@ def filled_cache(tmp_path):
         "networks/osm_region_multimodal/europe/cache.json": "e.scgraph",
         "networks/osm_region_multimodal/europe/france/f.scgraph": b"x" * 40,
         "networks/osm_region_multimodal/europe/france/cache.json": "f.scgraph",
+        "networks/osm_region_multimodal/regions_16308396eada/r.scgraph": b"x"
+        * 20,
+        "networks/osm_region_multimodal/regions_16308396eada/cache.json": "r.scgraph",
         "networks/osm_world_multimodal/cache.json": "gone.scgraph",
         ".work/osm_region_multimodal/europe/sources/rail.osm.pbf": b"x" * 50,
     }
@@ -418,7 +423,7 @@ def filled_cache(tmp_path):
             content = json.dumps({"file": content}).encode()
         (tmp_path / path).write_bytes(content)
     built = GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[0, 0], [0, 1]])
-    pipeline = {"name": "eurostat_sea_lanes", "region": None, "version": 3}
+    pipeline = {"name": "eurostat_sea_lanes", "regions": None, "version": 3}
     built.save_as_scgraph(
         str(tmp_path / "networks/eurostat_sea_lanes/m.scgraph"),
         metadata={"pipeline": pipeline, "software": {"scgraph": "9.9"}},
@@ -432,7 +437,7 @@ def test_cache_info_lists_what_scgraph_keeps_on_disk(filled_cache):
         (filled_cache / "networks/eurostat_sea_lanes/m.scgraph").stat().st_size
     )
     assert [
-        (i["kind"], i["name"], i["region"], Path(i["file"]).name, i["bytes"])
+        (i["kind"], i["name"], i["regions"], Path(i["file"]).name, i["bytes"])
         for i in info
     ] == [
         ("built-in", "marnet", None, "marnet.graphjson", 10),
@@ -440,8 +445,10 @@ def test_cache_info_lists_what_scgraph_keeps_on_disk(filled_cache):
         ("released", "europe", None, "europe.no_shapes.scgraph", 3),
         ("released", "europe", None, "europe.scgraph", 7),
         ("built", "eurostat_sea_lanes", None, "m.scgraph", built_bytes),
-        ("built", "osm_region_multimodal", "europe", "e.scgraph", 30),
-        ("built", "osm_region_multimodal", "europe/france", "f.scgraph", 40),
+        ("built", "osm_region_multimodal", ["europe"], "e.scgraph", 30),
+        ("built", "osm_region_multimodal", ["europe/france"], "f.scgraph", 40),
+        # The header gives the regions: this file has none
+        ("built", "osm_region_multimodal", None, "r.scgraph", 20),
         (
             "building",
             "osm_region_multimodal",
@@ -478,7 +485,7 @@ def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
                 "networks/eurostat_sea_lanes/m.scgraph",
                 "networks/eurostat_sea_lanes/cache.json",
             },
-            id="the built network of a name without region",
+            id="the built network of a name without regions",
         ),
         pytest.param(
             {"name": "europe"},
@@ -495,16 +502,29 @@ def test_clear_geograph_cache_keeps_the_files_that_scgraph_did_not_write(
                 "networks/osm_region_multimodal/europe/cache.json",
                 "networks/osm_region_multimodal/europe/france/f.scgraph",
                 "networks/osm_region_multimodal/europe/france/cache.json",
+                "networks/osm_region_multimodal/regions_16308396eada/r.scgraph",
+                "networks/osm_region_multimodal/regions_16308396eada/cache.json",
             },
-            id="every region of a name without region",
+            id="every region of a name without regions",
         ),
         pytest.param(
-            {"name": "osm_region_multimodal", "region": "europe"},
+            {"name": "osm_region_multimodal", "regions": ["europe"]},
             {
                 "networks/osm_region_multimodal/europe/e.scgraph",
                 "networks/osm_region_multimodal/europe/cache.json",
             },
             id="a region without its sub-regions",
+        ),
+        pytest.param(
+            {
+                "name": "osm_region_multimodal",
+                "regions": ["europe/sweden", "europe/denmark"],
+            },
+            {
+                "networks/osm_region_multimodal/regions_16308396eada/r.scgraph",
+                "networks/osm_region_multimodal/regions_16308396eada/cache.json",
+            },
+            id="two regions in any order",
         ),
     ],
 )
@@ -522,8 +542,8 @@ def test_clear_geograph_cache_removes_only_the_files_of_the_selected_network(
     "selector",
     [
         {"name": "../networks"},
-        {"name": "osm_region_multimodal", "region": "../.."},
-        {"region": "europe"},
+        {"name": "osm_region_multimodal", "regions": ["../.."]},
+        {"regions": ["europe"]},
     ],
 )
 def test_clear_geograph_cache_refuses_a_selector_that_leaves_the_network(

@@ -5,7 +5,7 @@ The cache directory holds four folders:
 
 | Folder | What it holds | Who writes it |
 |---|---|---|
-| `networks/` | One folder for each built network, region and set of options, with a `cache.json` and the network file that it names | `build_network_file` |
+| `networks/` | One folder for each built network, list of regions and set of options, with a `cache.json` and the network file that it names | `build_network_file` |
 | `releases/` | One folder for each network release, with the files that `load_geograph` downloaded | `fetch_released_file` |
 | `.work/` | The work folder of each build that runs or that failed | `build_network_file` |
 | `elevation/` | The elevation tiles that `add_elevations` downloaded, in `elevation/skadi/` | `scgraph.sources.elevation_tiles` |
@@ -17,7 +17,9 @@ the file is the digest of its content. Example:
 
 A build with options has one more folder, named by a digest of its options
 (`get_build_folder`). Example: `networks/osm_extract_ways/options_5d1f0c2a9b7e/`.
-The header of the network file holds the options themselves.
+A build of several regions has a folder named by a digest of its regions, in place
+of the folder of its region. The header of the network file holds the regions and
+the options themselves.
 
 The folder `networks/` also holds a `CACHEDIR.TAG` file, so a backup tool can leave
 it out. A save refuses a file inside this folder (`check_save_path`).
@@ -32,6 +34,7 @@ import json
 import os
 import platform
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 from scgraph.infrastructure import files
@@ -41,9 +44,11 @@ RELEASES_FOLDER = "releases"
 WORK_FOLDER = ".work"
 ELEVATION_FOLDER = "elevation"
 CACHE_JSON = "cache.json"
-# The start of the name of the folder of the options of a build. A part of a region
-# holds no underscore, so this folder is never taken for a part of a region.
+# The start of the name of the folder of the options of a build, and of the folder of
+# a build of several regions. A part of a region holds no underscore, so these folders
+# are never taken for a part of a region.
 OPTIONS_FOLDER_PREFIX = "options_"
+REGIONS_FOLDER_PREFIX = "regions_"
 _CACHEDIR_TAG_NAME = "CACHEDIR.TAG"
 # The signature comes from the Cache Directory Tagging Specification
 _CACHEDIR_TAG = (
@@ -95,24 +100,32 @@ def get_released_file_name(name: str, has_shapes: bool) -> str:
     return f"{name}.scgraph" if has_shapes else f"{name}.no_shapes.scgraph"
 
 
-def check_region(region: str) -> None:
-    """Refuse a region that is not a safe part of a path in the folder `networks/`.
+def resolve_regions(regions: Sequence[str]) -> list[str]:
+    """Return the regions of a build sorted, each once, so that the same regions in
+    another order give the same build.
 
     A region becomes a part of the path of its build folder, such as `europe/denmark`
     in `networks/osm_region_multimodal/europe/denmark/`. So it holds nothing else.
 
     Args:
-        region: The region of a build, such as `europe/denmark`.
+        regions: The regions of a build, such as `["europe/denmark"]`.
 
     Raises:
-        ValueError: `region` holds a character other than a lowercase letter, a
+        TypeError: `regions` is a string, and not a list of regions.
+        ValueError: A region holds a character other than a lowercase letter, a
             digit, a hyphen, or a `/` between two parts.
     """
-    if not re.fullmatch(r"[a-z0-9-]+(/[a-z0-9-]+)*", region):
-        raise ValueError(
-            f"Invalid region '{region}': lowercase letters, digits and hyphens, "
-            "in parts joined by '/'"
+    if isinstance(regions, str):
+        raise TypeError(
+            f"regions must be a list of regions, such as ['{regions}'], not a string"
         )
+    for region in regions:
+        if not re.fullmatch(r"[a-z0-9-]+(/[a-z0-9-]+)*", region):
+            raise ValueError(
+                f"Invalid region '{region}': lowercase letters, digits and hyphens, "
+                "in parts joined by '/'"
+            )
+    return sorted(set(regions))
 
 
 def create_networks_folder(cache_path: Path) -> None:
@@ -128,26 +141,34 @@ def create_networks_folder(cache_path: Path) -> None:
     )
 
 
-def get_build_folder(name: str, region: str | None, options: dict) -> Path:
+def get_build_folder(
+    name: str, regions: list[str] | None, options: dict
+) -> Path:
     """Return the folder of a build, as a path inside `networks/` or `.work/`.
 
-    The cache keeps one folder for each name, region and set of options. A build with
-    options has one more part: `options_`, then the first 12 hexadecimal digits of the
-    SHA-256 of the options, written as JSON with sorted keys. So the same options give
+    The cache keeps one folder for each name, list of regions and set of options. The
+    folder of one region is the path of the region. The folder of several regions is
+    `regions_`, then the first 12 hexadecimal digits of the SHA-256 of the regions,
+    written as JSON. A build with options has one more part: `options_`, then the
+    digits of the options, written as JSON with sorted keys. So the same options give
     the same folder, in whatever order the caller wrote their names.
 
-    Example: `osm_region_multimodal`, the region `europe/denmark` and no option give
-    `osm_region_multimodal/europe/denmark`. `osm_extract_ways`, no region and the
-    options `{"classes": ["primary"], "url": ...}` give a path such as
-    `osm_extract_ways/options_5d1f0c2a9b7e`.
+    Example: `osm_region_multimodal`, the regions `["europe/denmark"]` and no option
+    give `osm_region_multimodal/europe/denmark`. The regions `["europe/denmark",
+    "europe/sweden"]` give `osm_region_multimodal/regions_16308396eada`.
+    `osm_extract_ways`, no region and the options `{"classes": ["primary"], "url":
+    ...}` give a path such as `osm_extract_ways/options_5d1f0c2a9b7e`.
 
     Args:
         name: The name of the network.
-        region: The region of the build, or None.
+        regions: The regions of the build, as `resolve_regions` returns them, or None.
         options: The options of the build, as `{name: value}`, where each value is a
             JSON value. An empty dict for a build without options.
     """
-    folder = Path(name, region or "")
+    folder = Path(name, *(regions or []))
+    if regions and len(regions) > 1:
+        digest = hashlib.sha256(json.dumps(regions).encode()).hexdigest()
+        folder = Path(name, REGIONS_FOLDER_PREFIX + digest[:12])
     if not options:
         return folder
     text = json.dumps(options, sort_keys=True)
@@ -156,16 +177,19 @@ def get_build_folder(name: str, region: str | None, options: dict) -> Path:
 
 
 def find_build_region(parts: tuple[str, ...]) -> str | None:
-    """Return the region of a build folder, or None for a build without a region.
+    """Return the region of a build folder, or None for a build without a region or
+    with several regions.
 
     Args:
         parts: The parts of the path of the folder, after the name of its network.
             The folder of the options is not a part of the region. Example:
             `("europe", "denmark")` gives `europe/denmark`, and
-            `("options_5d1f0c2a9b7e",)` gives None.
+            `("regions_16308396eada", "options_5d1f0c2a9b7e")` gives None.
     """
     if parts and parts[-1].startswith(OPTIONS_FOLDER_PREFIX):
         parts = parts[:-1]
+    if parts and parts[-1].startswith(REGIONS_FOLDER_PREFIX):
+        return None
     return "/".join(parts) or None
 
 

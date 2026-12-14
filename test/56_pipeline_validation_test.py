@@ -35,20 +35,25 @@ CASES_BY_REGION = {
 
 
 @pytest.mark.parametrize(
-    "region, case_ids",
+    "regions, case_ids",
     [
         pytest.param(
-            "europe/denmark",
+            ["europe/denmark"],
             ["aarhus_to_copenhagen_intermodal"],
             id="a region that has cases",
         ),
-        pytest.param("europe/spain", [], id="a region without cases"),
+        pytest.param(["europe/spain"], [], id="a region without cases"),
+        pytest.param(
+            ["europe/denmark", "europe/spain"],
+            ["aarhus_to_copenhagen_intermodal"],
+            id="two regions, one with cases",
+        ),
     ],
 )
-def test_a_regional_pipeline_gets_the_cases_of_the_region_asked(
-    region, case_ids
+def test_a_regional_pipeline_gets_the_cases_of_the_regions_asked(
+    regions, case_ids
 ):
-    cases = load_validation_cases(CASES_BY_REGION, region=region)
+    cases = load_validation_cases(CASES_BY_REGION, regions=regions)
 
     assert [case["id"] for case in cases] == case_ids
 

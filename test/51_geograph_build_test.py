@@ -282,7 +282,7 @@ def test_a_network_file_records_what_built_it_and_from_which_sources(
 
     assert network_file_info["pipeline"] == {
         "name": "eurostat_sea_lanes",
-        "region": None,
+        "regions": None,
         "version": eurostat_sea_lanes.PIPELINE_VERSION,
     }
     assert first_line_of_pipeline_docstring in network_file_info["description"]
@@ -849,7 +849,9 @@ paths = json.loads(local_sources)
 for row in osm_region_multimodal.SOURCE_TABLE:
     if row["name"] in paths:
         row["url"] = server + paths[row["name"]]
-GeoGraph.build_geograph(name, region=region or None, cache_dir=cache_dir)
+GeoGraph.build_geograph(
+    name, regions=[region] if region else None, cache_dir=cache_dir
+)
 """
 
 
@@ -949,10 +951,12 @@ def test_build_geograph_names_a_region_geofabrik_does_not_have(
         monkeypatch.setitem(
             find_source(osm_region_multimodal, name), "url", source + path
         )
-    # The local server has no file /nowhere.osm
+    # The local server has the file /west.osm, and no file /nowhere.osm
     with pytest.raises(ValueError, match="The region 'nowhere' has no source"):
         GeoGraph.build_geograph(
-            "osm_region_multimodal", region="nowhere", cache_dir=str(tmp_path)
+            "osm_region_multimodal",
+            regions=["west", "nowhere"],
+            cache_dir=str(tmp_path),
         )
     # The small sources were downloaded before the extract. No network is built.
     kinds = {
@@ -983,7 +987,7 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
         write_elevation_tile(tmp_path, name, rising_west)
     strait = GeoGraph.build_geograph(
         "osm_region_multimodal",
-        region="strait",
+        regions=["strait"],
         pipeline_options={"add_elevations": True},
         cache_dir=tmp_path,
     )
@@ -1166,7 +1170,7 @@ def strait_network(tmp_path_factory):
     with _local_server() as server:
         return GeoGraph.build_geograph(
             pipeline=_main_roads_pipeline(server),
-            region="strait",
+            regions=["strait"],
             cache_dir=tmp_path_factory.mktemp("strait"),
         )
 
@@ -1551,7 +1555,7 @@ def _build_coast_network(tmp_path, region="roads"):
         for name, path in paths.items():
             patch.setitem(find_source(pipeline, name), "url", server + path)
         return GeoGraph.build_geograph(
-            "osm_region_multimodal", region=region, cache_dir=tmp_path
+            "osm_region_multimodal", regions=[region], cache_dir=tmp_path
         )
 
 
@@ -1568,7 +1572,7 @@ def coast_cache(tmp_path_factory):
 def coast_network(coast_cache):
     return GeoGraph.build_geograph(
         "osm_region_multimodal",
-        region="roads",
+        regions=["roads"],
         cache_dir=coast_cache,
         offline=True,
     )
@@ -1581,7 +1585,7 @@ def test_a_pipeline_whose_selects_give_no_class_builds_no_edge_classes(
     pytest.importorskip("osmium")
     path = _build_file(
         pipeline=_main_roads_pipeline(source),
-        region="strait",
+        regions=["strait"],
         cache_dir=tmp_path,
     )
 
@@ -1589,6 +1593,179 @@ def test_a_pipeline_whose_selects_give_no_class_builds_no_edge_classes(
 
     assert "edge_class_ids" not in arrays
     assert "classes" not in metadata
+
+
+# Two neighbouring regions, as two Geofabrik extracts. Each node is (latitude,
+# longitude). Way 2 crosses the border between the nodes 2 and 3: each extract
+# holds it whole, with its two nodes. Way 1 runs 1, 6, 2 in the west, and way 3
+# runs 3, 5, 4 in the east. Each has a bend, so that a route that snaps to its
+# end without it is shorter.
+_BORDER_NODES = {
+    1: (0.01, -0.02), 2: (0, -0.01), 3: (0, 0.01), 4: (-0.01, 0.02),
+    5: (-0.01, 0.01), 6: (0.01, -0.01),
+}  # fmt: skip
+
+
+def _build_region_osm(node_ids, ways):
+    """The OSM file of a region, as bytes: the nodes of `node_ids` of
+    `_BORDER_NODES`, then the primary roads of `ways`, each `(way id, node ids)`.
+    The nodes, then the ways, come by increasing id, as in a Geofabrik extract.
+    """
+    lines = [
+        f'<node id="{node}" version="1" lat="{latitude}" lon="{longitude}"/>'
+        for node, (latitude, longitude) in _BORDER_NODES.items()
+        if node in node_ids
+    ]
+    for way, nodes in ways:
+        refs = "".join(f'<nd ref="{node}"/>' for node in nodes)
+        lines.append(
+            f'<way id="{way}" version="1">{refs}<tag k="highway" v="primary"/></way>'
+        )
+    return ('<osm version="0.6">' + "\n".join(lines) + "</osm>").encode()
+
+
+_FILES["/west.osm"] = _build_region_osm(
+    {1, 2, 3, 6}, [(1, [1, 6, 2]), (2, [2, 3])]
+)
+_FILES["/east.osm"] = _build_region_osm(
+    {2, 3, 4, 5}, [(2, [2, 3]), (3, [3, 5, 4])]
+)
+
+
+@pytest.fixture(scope="module")
+def border_network(tmp_path_factory):
+    """The network that the pipeline of main roads builds from the regions "west"
+    and "east": the local server has their files /west.osm and /east.osm."""
+    pytest.importorskip("osmium")
+    with _local_server() as server:
+        return GeoGraph.build_geograph(
+            pipeline=_main_roads_pipeline(server),
+            regions=["west", "east"],
+            cache_dir=tmp_path_factory.mktemp("border"),
+        )
+
+
+def test_the_same_regions_in_another_order_load_the_same_build(
+    border_network,
+):
+    cache_dir = Path(border_network.scgraph_file).parents[3]
+    # offline: the call loads the cached network, or raises
+    reordered = GeoGraph.build_geograph(
+        pipeline=_main_roads_pipeline("http://unused"),
+        regions=["east", "west", "east"],
+        cache_dir=cache_dir,
+        offline=True,
+    )
+
+    assert reordered.scgraph_file == border_network.scgraph_file
+
+
+def test_a_build_of_two_regions_records_each_extract_and_its_regions(
+    border_network,
+):
+    info = GeoGraph.get_scgraph_info(border_network.scgraph_file)
+    cache_dir = Path(border_network.scgraph_file).parents[3]
+    (built,) = [
+        entry
+        for entry in GeoGraph.list_geograph_cache(cache_dir)
+        if entry["kind"] == "built"
+    ]
+
+    # The regions are sorted
+    assert info["pipeline"]["regions"] == ["east", "west"]
+    assert [Path(source["url"]).name for source in info["sources"]] == [
+        "east.osm",
+        "west.osm",
+    ]
+    assert (
+        info["sources"][0]["sha256"]
+        == hashlib.sha256(_FILES["/east.osm"]).hexdigest()
+    )
+    assert built["regions"] == ["east", "west"]
+
+
+def test_a_road_across_the_border_of_two_regions_stays_joined(border_network):
+    route = border_network.get_shortest_path(
+        origin_node={
+            "latitude": 0.01,
+            "longitude": -0.02,
+        },  # node 1, in the west
+        destination_node={"latitude": -0.01, "longitude": 0.02},  # node 4
+    )
+
+    assert route["length"] == pytest.approx(
+        _border_km(1, 6, 2, 3, 5, 4), rel=1e-6
+    )
+
+
+def _border_km(*nodes):
+    """The length of the line through these nodes of `_BORDER_NODES`."""
+    places = [_BORDER_NODES[node] for node in nodes]
+    return sum(great_circle_km(a, b) for a, b in zip(places, places[1:]))
+
+
+# The road of the island is 70 km from every hub of the local sources.
+_FILES["/island.osm"] = b"""<osm version="0.6">
+<node id="21" version="1" lat="0.5" lon="-0.5"/>
+<node id="22" version="1" lat="0.5" lon="-0.49"/>
+<way id="21" version="1"><nd ref="21"/><nd ref="22"/><tag k="highway" v="primary"/></way>
+</osm>"""
+
+
+def test_a_region_that_no_hub_joins_to_the_others_is_named_in_a_warning(
+    tmp_path, source, monkeypatch
+):
+    pytest.importorskip("osmium")
+    for name, path in _LOCAL_SOURCES.items():
+        monkeypatch.setitem(
+            find_source(osm_region_multimodal, name), "url", source + path
+        )
+
+    # The multimodal network keeps its largest component: the west and its hubs
+    with pytest.warns(UserWarning, match="keeps no node") as warned:
+        GeoGraph.build_geograph(
+            "osm_region_multimodal",
+            regions=["west", "island"],
+            cache_dir=tmp_path,
+        )
+
+    assert [
+        str(warning.message).split("'")[1]
+        for warning in warned
+        if "keeps no node" in str(warning.message)
+    ] == ["island"]
+
+
+# The merge of the extracts reads each one in order. The file /roads.osm lists
+# railway nodes after the ways of the roads.
+def test_an_extract_that_is_not_sorted_by_kind_then_id_is_refused(
+    tmp_path, source, monkeypatch
+):
+    pytest.importorskip("osmium")
+    for name, path in _LOCAL_SOURCES.items():
+        monkeypatch.setitem(
+            find_source(osm_region_multimodal, name), "url", source + path
+        )
+
+    with pytest.raises(ValueError, match="is not sorted by kind"):
+        GeoGraph.build_geograph(
+            "osm_region_multimodal",
+            regions=["west", "roads"],
+            cache_dir=tmp_path,
+        )
+
+
+def test_several_regions_are_refused_when_the_download_takes_one_url(
+    tmp_path, monkeypatch
+):
+    pipeline = _main_roads_pipeline("http://unused")
+    pipeline.download = pipelines.download_file  # its parameter is `url`
+    monkeypatch.setattr("requests.get", None)  # any download fails at once
+
+    with pytest.raises(ValueError, match="builds one region at a time"):
+        GeoGraph.build_geograph(
+            pipeline=pipeline, regions=["west", "east"], cache_dir=tmp_path
+        )
 
 
 def test_nodes_are_stored_by_node_mode_and_each_node_mode_names_its_source(
@@ -1851,7 +2028,7 @@ def test_each_edge_has_the_class_of_its_way_its_connector_or_its_flight(
 ):
     path = _build_file(
         "osm_region_multimodal",
-        region="roads",
+        regions=["roads"],
         cache_dir=coast_cache,
         offline=True,
     )
@@ -2016,11 +2193,11 @@ def test_eurostat_sea_lanes_leaves_out_the_lanes_of_the_arctic_passages(
         ),
         ({"name": "osm_region_multimodal"}, "'osm_region_multimodal' needs"),
         (
-            {"name": "eurostat_sea_lanes", "region": "europe/luxembourg"},
+            {"name": "eurostat_sea_lanes", "regions": ["europe/luxembourg"]},
             "'eurostat_sea_lanes' takes no region",
         ),
         (
-            {"name": "osm_region_multimodal", "region": "../europe"},
+            {"name": "osm_region_multimodal", "regions": ["../europe"]},
             "Invalid region",
         ),
     ],

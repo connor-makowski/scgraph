@@ -22,6 +22,7 @@ import logging
 import os
 import shutil
 import types
+from collections.abc import Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Literal
 
@@ -34,10 +35,11 @@ from scgraph.network_distribution.cache_directory import (
     NETWORKS_FOLDER,
     RELEASES_FOLDER,
     WORK_FOLDER,
-    check_region,
     find_build_region,
     find_cached_file,
+    get_build_folder,
     get_released_file_name,
+    resolve_regions,
 )
 from scgraph.network_distribution import built_in_geographs
 from scgraph.network_distribution.released_files import fetch_released_file
@@ -336,13 +338,14 @@ class GeoGraphNetworks:
         cache_dir: str | os.PathLike | None = None,
         *,
         name: str | None = None,
-        region: str | None = None,
+        regions: Sequence[str] | None = None,
     ) -> None:
         """
         Function:
 
         - Remove what scgraph keeps in the local cache directory: the built-in geographs `load_geograph` downloaded (and their `.scgraph` conversions), the network files it downloaded from network releases (under `releases/`) and the networks `build_geograph` built (under `networks/`)
-        - With `name` (and `region`), remove only that network: its built-in geograph, its files of every network release, and its built networks (of every region and of every set of options, or of `region` only)
+        - With `name`, remove only that network: its built-in geograph, its files of every network release, and its built networks of every list of regions and of every set of options
+        - With `name` and `regions`, remove only the built network of these regions
         - Other files in the directory are kept; the directory itself is removed if nothing else is left in it
         - On Windows, the files of a network still loaded in this process can't be removed: they are left in place, with a logging warning that names them, until a later clear
 
@@ -359,10 +362,10 @@ class GeoGraphNetworks:
             - Type: str | None
             - What: The network to remove, by the name `load_geograph` or `build_geograph` take (not a pipeline module of one's own)
             - Default: None: every network
-        - `region`
-            - Type: str | None
-            - What: With `name`, the region of the built network to remove (its sub-regions are kept)
-            - Default: None: every region
+        - `regions`
+            - Type: list[str] | None
+            - What: With `name`, the regions of the built network to remove, as `build_geograph` takes them; the same regions in another order are the same build. The build of a sub-region, or of a list with other regions, is kept
+            - Default: None: every list of regions
         """
         if name is not None and name not in {
             *built_in_geographs.BUILT_IN_GEOGRAPHS,
@@ -370,10 +373,10 @@ class GeoGraphNetworks:
             *BUILDABLE_NETWORKS,
         }:
             raise ValueError(f"Unknown network '{name}'")
-        if region is not None:
+        if regions is not None:
+            regions = resolve_regions(regions)
             if name is None:
-                raise ValueError(f"Invalid region '{region}': no name with it")
-            check_region(region)
+                raise ValueError(f"Invalid regions {regions}: no name with them")
         cache_path = resolve_cache_dir(cache_dir)
         root = cache_path.joinpath(NETWORKS_FOLDER)
 
@@ -395,7 +398,7 @@ class GeoGraphNetworks:
         # Only what scgraph writes there, so that a folder given as the cache keeps the
         # user's own files; then the folder itself if nothing else is left
         for built_in in built_in_geographs.BUILT_IN_GEOGRAPHS:
-            if name in (None, built_in) and region is None:
+            if name in (None, built_in) and regions is None:
                 for suffix in (".graphjson", ".scgraph"):
                     remove(cache_path.joinpath(built_in + suffix))
         if name is None:
@@ -404,7 +407,7 @@ class GeoGraphNetworks:
             remove(
                 cache_path.joinpath(WORK_FOLDER)
             )  # failed or interrupted builds
-        elif region is None:
+        elif regions is None:
             remove(root.joinpath(name))
             for has_shapes in (True, False):
                 file_name = get_released_file_name(name, has_shapes)
@@ -412,7 +415,7 @@ class GeoGraphNetworks:
                     remove(file)
         else:
             # Only this entry's files: a sub-region is an entry of its own, in a sub-folder
-            folder = root.joinpath(name, region)
+            folder = root.joinpath(get_build_folder(name, regions, {}))
             for file in [*folder.glob("*.scgraph"), folder / CACHE_JSON]:
                 remove(file)
         if cache_path.is_dir() and not any(cache_path.iterdir()):
@@ -440,7 +443,7 @@ class GeoGraphNetworks:
         - A list of dicts, one per file or folder:
             - `kind`: str — `"built-in"` (a built-in geograph `load_geograph` downloaded, `.graphjson`, or its conversion, `.scgraph`), `"released"` (a network file `load_geograph` downloaded from a network release), `"built"` (a network `build_geograph` built) or `"building"` (the work folder of a build that is running, has failed or was interrupted; `clear_geograph_cache()` removes it)
             - `name`: str | None — the network name
-            - `region`: str | None — the region of a built network, if it has one
+            - `regions`: list[str] | None — the regions of a built network, read from the header of its file, if it has some
             - `options`: dict — the options of a built network, or an empty dict for a build without options
             - `file`: str — the path of the file or folder
             - `bytes`: int — its size
@@ -452,7 +455,7 @@ class GeoGraphNetworks:
             {
                 "kind": "built-in",
                 "name": name,
-                "region": None,
+                "regions": None,
                 "file": str(file),
                 "bytes": file.stat().st_size,
             }
@@ -465,7 +468,7 @@ class GeoGraphNetworks:
                 {
                     "kind": "released",
                     "name": file.name.split(".")[0],
-                    "region": None,
+                    "regions": None,
                     "file": str(file),
                     "bytes": file.stat().st_size,
                     "network_release": file.parent.name,
@@ -486,14 +489,18 @@ class GeoGraphNetworks:
                     header["software"]["scgraph"],
                 )
                 options = header["pipeline"].get("options", {})
+                regions = header["pipeline"]["regions"]
             except (ValueError, KeyError, TypeError, AttributeError):
-                # A header that cannot be read gives no versions and no options
+                # A header that cannot be read gives no versions and no options.
+                # The folder of one region gives its region.
                 versions, options = (None, None), {}
+                region = find_build_region(tuple(folders))
+                regions = None if region is None else [region]
             info.append(
                 {
                     "kind": "built",
                     "name": name,
-                    "region": find_build_region(tuple(folders)),
+                    "regions": regions,
                     "options": options,
                     "file": str(file),
                     "bytes": file.stat().st_size,
@@ -506,7 +513,7 @@ class GeoGraphNetworks:
                 {
                     "kind": "building",
                     "name": work.name,
-                    "region": None,
+                    "regions": None,
                     "file": str(work),
                     "bytes": sum(
                         f.stat().st_size for f in work.rglob("*") if f.is_file()
@@ -528,7 +535,7 @@ class GeoGraphNetworks:
         ) = None,
         *,
         pipeline: types.ModuleType | None = None,
-        region: str | None = None,
+        regions: Sequence[str] | None = None,
         pipeline_options: dict | None = None,
         cache_dir: str | os.PathLike | None = None,
         work_dir: str | os.PathLike | None = None,
@@ -545,7 +552,7 @@ class GeoGraphNetworks:
         - Sources can take several GB (an OpenStreetMap extract of a country): a download above 100 MB is announced with a logging warning before it starts; `logging.basicConfig(level=logging.INFO)` shows each download and the credit to cite, and the DEBUG level shows each step of the build with its counts
         - These networks are not the files that `load_geograph` returns: their node numbers differ, and the road and rail networks have more nodes, which the reduction at the load hides from a search
         - The network file's header says what built it (pipeline, sources and the time their data is up to, software): `GeoGraph.get_scgraph_info(file)` reads it
-        - The cache keeps one network for each name, region and set of `pipeline_options`
+        - The cache keeps one network for each name, list of `regions` and set of `pipeline_options`
         - `GeoGraph.list_buildable_geographs()` lists the networks, their options and who to credit
 
         Required Arguments: one of `name` and `pipeline`
@@ -561,10 +568,13 @@ class GeoGraphNetworks:
 
         Optional Arguments, which are keyword-only. They come in the order of the questions that they answer: which network, where the files are, what is checked, when.
 
-        - `region`
-            - Type: str | None
-            - What: The region of a network that needs one (`needs_region` in `list_buildable_geographs()`, or a pipeline with `{region}` in a source URL); for `osm_region_multimodal`, the path of a Geofabrik extract, as in its download URL: 'europe/luxembourg', 'north-america/us/texas' (all of them: https://download.geofabrik.de/index-v1-nogeom.json)
+        - `regions`
+            - Type: list[str] | None
+            - What: The regions of a network that needs them (`needs_regions` in `list_buildable_geographs()`, or a pipeline with `{region}` in a source URL); for `osm_region_multimodal`, the path of each Geofabrik extract, as in its download URL: `["europe/luxembourg"]`, `["north-america/us/texas"]` (all of them: https://download.geofabrik.de/index-v1-nogeom.json)
             - Default: None
+            - Note: The build sorts the regions and keeps each one once, so the same regions in another order give the same network. One region is a list of one region
+            - Note: Several regions give one network. The build downloads the extract of each region and merges them into one file, so a road that crosses the border of two regions stays joined. Only a pipeline whose download takes several URLs builds several regions (`scgraph.pipelines`, *The download functions*)
+            - Example: `GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/france/haute-normandie", "europe/france/ile-de-france"])` builds the roads from Paris to the port of Le Havre
         - `pipeline_options`
             - Type: dict | None
             - What: The options of the network, as `{name: value}`: the choices of the caller that change the network. Each network has its own options: `list_buildable_geographs()` gives their names and their defaults. The docstring of its module, such as `scgraph.pipelines.osm_extract_ways`, describes each one. A value is a string, a number, a boolean, None, a list or a dict
@@ -581,7 +591,7 @@ class GeoGraphNetworks:
             - What: The work folder, where the build keeps the downloaded sources and the files of its steps, so that a long build can be resumed
             - Default: None: a folder in the cache directory, which the build removes after it succeeds
             - Note: The build does not remove a folder that you give. A build that fails keeps its work folder, and the next call resumes from it
-            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the region, the options and the version of scgraph. When it records other values, the files of the folder may follow old rules. The build then empties its own folder, and refuses a `work_dir` that you give, with a RuntimeError, unless you pass `rebuild=True`
+            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the regions, the options and the version of scgraph. When it records other values, the files of the folder may follow old rules. The build then empties its own folder, and refuses a `work_dir` that you give, with a RuntimeError, unless you pass `rebuild=True`
         - `rebuild`
             - Type: bool
             - What: Whether to download the sources and build the network again even if the cache holds a current build. The build empties the work folder first, also a `work_dir` that you give
@@ -606,8 +616,8 @@ class GeoGraphNetworks:
         Raises:
 
         - `RuntimeError` with `run_validation_cases` if the network fails a validation case, or if `work_dir` holds the files of a build of another version and `rebuild` is false
-        - `TypeError` if the option `classes` is a string (give a list of names), if the option `add_elevations` is not a bool, or if `rebuild`, `run_validation_cases` or `lazy` is not a bool
-        - `ValueError` for not one of `name` and `pipeline`, an unknown name, a pipeline module named like a network of scgraph, a missing, refused or invalid region, a region without a source, an option that the network does not have, or a missing option, before any large download; with `offline`, for `rebuild=True` or a cached network of another file format
+        - `TypeError` if `regions` or the option `classes` is a string (give a list of names), if the option `add_elevations` is not a bool, or if `rebuild`, `run_validation_cases` or `lazy` is not a bool
+        - `ValueError` for not one of `name` and `pipeline`, an unknown name, a pipeline module named like a network of scgraph, missing, refused or invalid regions, a region without a source, several regions for a pipeline whose download takes one URL, an option that the network does not have, or a missing option, before any large download; with `offline`, for `rebuild=True` or a cached network of another file format
         - `FileNotFoundError` with `offline` if the network is not in the cache
         - `ImportError` for the OpenStreetMap networks if `osmium` is not installed (`pip install scgraph[osm]`), before downloading the extract
         - `requests.HTTPError` or `ConnectionError` if a source can't be downloaded; a network already cached stays there. A build that fails keeps its downloaded sources in the work folder (`.work/` of the cache directory). The next call resumes from it. `clear_geograph_cache()` removes it
@@ -618,6 +628,8 @@ class GeoGraphNetworks:
         check_is_bool(run_validation_cases, "run_validation_cases")
         check_is_bool(lazy, "lazy")
         offline = resolve_offline(offline)
+        # A copy, so that a later change of the caller's list does not reach a lazy build
+        regions = None if regions is None else resolve_regions(regions)
         if lazy:
             options_copy = (
                 dict(pipeline_options) if pipeline_options is not None else None
@@ -626,7 +638,7 @@ class GeoGraphNetworks:
                 lambda: GeoGraph.build_geograph(
                     name,
                     pipeline=pipeline,
-                    region=region,
+                    regions=regions,
                     pipeline_options=options_copy,
                     cache_dir=cache_dir,
                     work_dir=work_dir,
@@ -639,7 +651,7 @@ class GeoGraphNetworks:
 
         network_path = build_network_file(
             name,
-            region,
+            regions,
             cache_dir,
             pipeline=pipeline,
             pipeline_options=pipeline_options,
@@ -666,7 +678,7 @@ class GeoGraphNetworks:
             - `description`: str — what the network is and where it comes from
             - `credit`: str — who to credit with results
             - `license`: str — the licences of the sources (SPDX identifiers; `NOASSERTION` when not established)
-            - `needs_region`: bool — whether `build_geograph` needs a `region`
+            - `needs_regions`: bool — whether `build_geograph` needs `regions`
             - `required_options`: list[str] — the options that `build_geograph` needs for this network
             - `option_defaults`: dict — the default of each option that a caller may give
         """
@@ -679,7 +691,7 @@ class GeoGraphNetworks:
         listing = []
         for name in BUILDABLE_NETWORKS:
             network = importlib.import_module(f"scgraph.pipelines.{name}")
-            needs_region = "region" in find_url_names(network)
+            needs_regions = "region" in find_url_names(network)
             required_options, option_defaults = find_pipeline_options(network)
             listing.append(
                 {
@@ -689,7 +701,7 @@ class GeoGraphNetworks:
                     ),
                     "credit": join_source_values(network, "credit"),
                     "license": join_source_values(network, "license"),
-                    "needs_region": needs_region,
+                    "needs_regions": needs_regions,
                     "required_options": required_options,
                     "option_defaults": option_defaults,
                 }

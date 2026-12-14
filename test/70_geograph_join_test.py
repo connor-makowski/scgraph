@@ -335,37 +335,46 @@ def test_the_joined_geographs_do_not_change():
 
 
 def test_a_joined_geograph_keeps_the_sources_and_the_records_of_each_geograph():
-    # Two reads of OpenStreetMap, each with its source `osm`
-    def road_read(latitude, extract):
+    # Two reads of OpenStreetMap, each with its source `osm`. The east read is a
+    # build of two regions: it has one record `osm` for each extract.
+    def road_read(latitude, extracts):
         road = _two_way_line([(latitude, 0), (latitude, 0.1)])
         road.node_mode_table = [{"name": "road", "source": "osm"}]
         road.metadata = {
-            "sources": [{"name": "osm", "url": extract}],
-            "pipeline": {"region": extract},
+            "sources": [
+                {"name": "osm", "url": extract} for extract in extracts
+            ],
+            "pipeline": {"regions": extracts},
         }
         return road
 
     joined = GeoGraph.join(
-        [road_read(0, "west.osm.pbf"), road_read(1, "east.osm.pbf")],
+        [
+            road_read(0, ["west.osm.pbf"]),
+            road_read(1, ["east.osm.pbf", "north.osm.pbf"]),
+        ],
         connection_points=[[0.5, 0]],
     )
 
+    # The records of the east read keep one name, which its row cites
     assert joined.metadata["sources"] == [
         {"name": "osm", "url": "west.osm.pbf"},
         {"name": "osm_2", "url": "east.osm.pbf"},
+        {"name": "osm_2", "url": "north.osm.pbf"},
     ]
     assert joined.node_mode_table[0] == {
         "name": "road",
         "source": ["osm", "osm_2"],
     }
     assert joined.metadata["joined_from"] == [
-        {"pipeline": {"region": "west.osm.pbf"}},
-        {"pipeline": {"region": "east.osm.pbf"}},
+        {"pipeline": {"regions": ["west.osm.pbf"]}},
+        {"pipeline": {"regions": ["east.osm.pbf", "north.osm.pbf"]}},
     ]
-    # A part of the roads keeps both credits
+    # A part of the roads keeps every credit
     roads = joined.select(node_modes=["road"], min_node_count_of_component=0)
     assert [source["name"] for source in roads.metadata["sources"]] == [
         "osm",
+        "osm_2",
         "osm_2",
     ]
 

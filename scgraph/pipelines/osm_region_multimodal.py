@@ -1,6 +1,6 @@
-"""Roads and railways of one region, joined to the sea lanes of the world and to
-flights at ports, airports and rail terminals. The region is an OpenStreetMap extract
-of Geofabrik, for example `region="europe/denmark"`.
+"""Roads and railways of one region or of several regions, joined to the sea lanes of
+the world and to flights at ports, airports and rail terminals. A region is an
+OpenStreetMap extract of Geofabrik, for example `regions=["europe/denmark"]`.
 
 `osm_world_multimodal` builds the same network for the whole world, from the
 OpenStreetMap planet. It calls the `build` of this module.
@@ -116,6 +116,19 @@ NODES AND SHAPES
   the two junctions. Each other one passes through a node that the build adds at its
   middle, with a negative id. The same rule holds for ferries and railways.
 
+SEVERAL REGIONS
+
+- The build reads the extracts of several regions as one extract
+  (`step1_osm_sources.download`). A road that crosses the border of two regions stays
+  joined, because the two extracts share its node at the border. Example:
+  `regions=["europe/france/haute-normandie", "europe/france/ile-de-france"]` joins
+  the roads of Paris to the port of Le Havre.
+- The network keeps its largest component by default. A region that no road, ferry
+  or hub joins to the others may then keep no node. The build warns for each such
+  region. `min_node_count_of_component` keeps it.
+- The land mask covers the roads of all the regions. For two regions far apart, it
+  covers the large box around both of them.
+
 SOURCES AND LIMITS
 
 - Sources: the OpenStreetMap extract of Geofabrik, the sea lanes of Eurostat
@@ -138,6 +151,8 @@ SOURCES AND LIMITS
 
 import logging
 import os
+import warnings
+from array import array
 
 from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.network_assembly import assembly
@@ -273,6 +288,7 @@ def build(
     add_elevations: bool = False,
     keep_tiles: bool = True,
     offline: bool | None = None,
+    regions: list[str] | None = None,
 ) -> tuple[dict, list[dict], list[dict]]:
     """Build the multimodal network of a region. `osm_world_multimodal` calls this
     function with other values of the keywords.
@@ -297,6 +313,9 @@ def build(
             its read.
         offline: Whether the elevation step reads only the tiles of the cache. None
             is True when the environment variable `SCGRAPH_OFFLINE` is `1`.
+        regions: The regions of the extracts of `files["osm"]`, which the runner
+            passes. With several regions, the build warns for each region that keeps
+            no node. None checks nothing.
 
     Returns:
         `(arrays, node_mode_table, class_table)`: the arrays of the network file, its
@@ -380,6 +399,7 @@ def build(
             region_hubs,
             mask,
             list_node_mode_names(NODE_MODE_TABLE),
+            class_table,
             flights=step2_hub_connectors.read_flights(files["flights"]),
         )
         counts.update(joined)
@@ -408,7 +428,42 @@ def build(
         max_km_between_nodes=max_km_between_nodes,
         min_component_nodes=min_node_count_of_component,
     )
+    # 10. A region that no road, ferry or hub joins to the others may keep no node
+    if regions and len(regions) > 1:
+        _warn_of_regions_without_nodes(files["osm"], regions, arrays)
     return arrays, NODE_MODE_TABLE, class_table
+
+
+def _warn_of_regions_without_nodes(
+    filename: str, regions: list[str], arrays: dict
+) -> None:
+    """Warn for each region whose extract holds no node of the network. The nodes
+    of OpenStreetMap are the road and rail nodes with a positive id: a negative id is
+    a node that the build added."""
+    osm_node_mode_ids = {
+        node_mode_id
+        for node_mode_id, row in enumerate(NODE_MODE_TABLE)
+        if row["source"] == "osm"
+    }
+    osm_node_ids = array(
+        "q",
+        (
+            node_id
+            for node_id, node_mode_id in zip(
+                arrays["external_node_ids"], arrays["node_mode_ids"]
+            )
+            if node_id > 0 and node_mode_id in osm_node_mode_ids
+        ),
+    )
+    for region in step1_osm_sources.find_regions_without_nodes(
+        filename, regions, osm_node_ids
+    ):
+        warnings.warn(
+            f"The region '{region}' keeps no node: no road, ferry or hub joins it "
+            "to the other regions, and the network keeps its largest component. "
+            "The option min_node_count_of_component keeps smaller components",
+            stacklevel=5,  # the line that called GeoGraph.build_geograph
+        )
 
 
 VALIDATION = {

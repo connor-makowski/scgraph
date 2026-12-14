@@ -93,7 +93,7 @@ def resolve_classes(classes: Iterable[str] | None) -> tuple[list[str], str]:
         raise ValueError(
             f"The classes {class_names} have the edge modes {sorted(edge_modes)}. "
             "One read keeps roads and ferries, or railway lines: "
-            "build_geograph('osm_region_multimodal', region=...) builds a network "
+            "build_geograph('osm_region_multimodal', regions=[...]) builds a network "
             "with every edge mode"
         )
     if set(class_names) <= set(FERRIES):
