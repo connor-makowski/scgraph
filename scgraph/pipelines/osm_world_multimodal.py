@@ -63,6 +63,7 @@ def build(
     min_node_count_of_component: int | None = MIN_NODE_COUNT_OF_COMPONENT,
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
+    offline: bool | None = None,
 ) -> tuple[dict, list[dict], list[dict]]:
     """Build the multimodal network of the world: `osm_region_multimodal.build`, with
     the defaults of this module, and the option `add_elevations`: the released
@@ -85,6 +86,7 @@ def build(
         cache_dir=cache_dir,
         add_elevations=True,
         keep_tiles=False,
+        offline=offline,
     )
 
 

@@ -11,8 +11,7 @@ distances. `check_node_id`, `check_number` and
 `read_reduction_settings` checks the arguments of `create_reduction()` for both
 builds. `check_hierarchy_options` checks the options of CH and TNR hierarchies
 for both builds. `ReductionSettings`, `CHSettings`, and `TNRSettings`
-hold saved reduction and hierarchy settings. `check_loader_arguments` checks
-the arguments of a loader that the reduction reads.
+hold saved reduction and hierarchy settings.
 `read_target_names` checks the `targets` argument of `prepare()` and
 `reset_cache()`. `list_graph_algorithms` lists the public search algorithms of
 a `Graph`. `BUILTIN_LENGTH_ONLY_ALGORITHMS` lists the built-in searches that
@@ -30,6 +29,7 @@ import math
 import numbers
 import operator
 
+from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.infrastructure.deprecations import warn_deprecated
 from scgraph.search.errors import NegativeCycleError
 from scgraph.search.graph_reduction import RoutesToTheBoundary
@@ -261,15 +261,13 @@ def _read_count(value: object, name: str, accepted: str = "an int") -> int:
     return value
 
 
-def _read_iterations(iterations: object, name: str = "iterations") -> int:
+def _read_iterations(iterations: object) -> int:
     """
     Check a count of passes of a reduction rule, and return it as an int.
 
     Args:
         iterations: -1 for passes until a pass marks no node, 0 for no
             reduction, or a count of passes.
-        name: The name of the argument in the call of the user. A loader names
-            it `reduce_iterations`.
 
     Returns:
         The count, as an int.
@@ -278,9 +276,9 @@ def _read_iterations(iterations: object, name: str = "iterations") -> int:
         TypeError: The count is not an integer, or it is a bool.
         ValueError: The count is below -1.
     """
-    iterations = _read_count(iterations, name)
+    iterations = _read_count(iterations, "iterations")
     if iterations < -1:
-        raise ValueError(f"{name} must be -1 or more, not {iterations}")
+        raise ValueError(f"iterations must be -1 or more, not {iterations}")
     return iterations
 
 
@@ -526,8 +524,7 @@ def read_reduction_settings(
     routes_to_the_boundary_of_each_level = _read_routes_to_the_boundary(
         routes_to_the_boundary, level_count
     )
-    if not isinstance(lazy, bool):
-        raise TypeError(f"lazy must be a bool, not {lazy!r}")
+    check_is_bool(lazy, "lazy")
     return ReductionSettings(
         iterations=iterations,
         reduction_rule=reduction_rule,
@@ -540,26 +537,6 @@ def read_reduction_settings(
             )
         ),
     )
-
-
-def check_loader_arguments(reduce_iterations: object, lazy: object) -> None:
-    """
-    Check the arguments `reduce_iterations` and `lazy` of a loader. A loader
-    calls this function before it reads a file.
-
-    Args:
-        reduce_iterations: The argument `iterations` of the reduction that the
-            loader records.
-        lazy: True for a geograph that loads its network at its first use.
-
-    Raises:
-        TypeError: `reduce_iterations` is not an integer, or `lazy` is not a
-            bool.
-        ValueError: `reduce_iterations` is below -1.
-    """
-    _read_iterations(reduce_iterations, "reduce_iterations")
-    if not isinstance(lazy, bool):
-        raise TypeError(f"lazy must be a bool, not {lazy!r}")
 
 
 def read_target_names(

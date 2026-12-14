@@ -48,7 +48,7 @@ def test_save_as_geojson_writes_a_node_added_to_a_geograph_with_shapes(
     geo = GeoGraph(
         graph=[{1: 2.0}, {0: 2.0}],
         nodes=[[0, 0], [0, 0.02]],
-        intermediate_nodes=[{1: [[0.001, 0.01]]}, {0: [[0.001, 0.01]]}],
+        shapes=[{1: [[0.001, 0.01]]}, {0: [[0.001, 0.01]]}],
     )
     # The added node 2 has no shape, so its edges are straight lines
     geo.add_coord_node({"latitude": 0.01, "longitude": 0.01})
@@ -84,7 +84,7 @@ def test_load_from_graphjson_reads_a_shape_with_or_without_its_end_nodes(
     geograph = GeoGraph(
         nodes=[[0.0, 0.0], [0.0, 0.01], [0.0, 0.02]],
         graph=[{1: 1.5}, {0: 1.5, 2: 1.5}, {1: 1.5}],
-        intermediate_nodes=[
+        shapes=[
             # Form of the files of scgraph 3.6: the shape repeats the two nodes
             {1: [[0.0, 0.0], [0.003, 0.005], [0.0, 0.01]]},
             {

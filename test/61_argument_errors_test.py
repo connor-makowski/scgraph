@@ -222,11 +222,6 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.create_reduction(
             routes_to_the_boundary=["searched", "stored"]
         ),
-        # A loader checks its arguments before it reads its file, which does
-        # not exist here
-        lambda geograph: geograph.load_from_scgraph(
-            "missing.scgraph", reduce_iterations=-5
-        ),
     ],
 )
 def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
@@ -473,20 +468,83 @@ def test_create_reduction_refuses_a_setting_of_the_wrong_type(
         graph.create_reduction(**settings)
 
 
-# A loader names its argument `reduce_iterations` in the message. It checks
-# the argument before it reads its file, which does not exist here.
+def _two_nodes():
+    return GeoGraph(graph=_GRAPH, nodes=_NODES)
+
+
+# A loader, a pipeline and a call that reads elevation tiles check each flag before
+# they read a file or download one, and a flag that is not true or false raises a
+# TypeError. The files do not exist here.
 @pytest.mark.parametrize(
-    "load",
+    "call",
     [
-        GeoGraph.load_geograph,
-        GeoGraph.load_from_scgraph,
+        lambda: GeoGraph.load_geograph("europe", lazy="yes"),
+        lambda: GeoGraph.load_geograph("europe", load_shapes="yes"),
+        lambda: GeoGraph.load_geograph("europe", offline="yes"),
+        lambda: GeoGraph.load_from_scgraph("missing", lazy="yes"),
+        lambda: GeoGraph.load_from_graphjson("missing", lazy="yes"),
+        lambda: GeoGraph.load_from_geojson("missing", load_shapes="yes"),
+        lambda: GeoGraph.load_from_geojson("missing", lazy="yes"),
+        lambda: GeoGraph.load_from_osm("missing", load_shapes="yes"),
+        lambda: GeoGraph.load_from_osm("missing", lazy="yes"),
+        lambda: GeoGraph.load_from_osmnx_graph(None, load_shapes="yes"),
+        lambda: GeoGraph.load_from_osmnx_graph(None, lazy="yes"),
+        lambda: GeoGraph.build_geograph("osm_region_multimodal", lazy="yes"),
+        lambda: GeoGraph.build_geograph("osm_region_multimodal", rebuild=1),
+        lambda: GeoGraph.build_geograph(
+            "osm_region_multimodal", run_validation_cases="yes"
+        ),
+        lambda: GeoGraph.build_geograph("osm_region_multimodal", offline="no"),
+        lambda: GeoGraph.build_geograph(
+            "osm_region_multimodal",
+            region="europe/monaco",
+            pipeline_options={"add_elevations": "yes"},
+        ),
+        lambda: GeoGraph.build_geograph(
+            "osm_extract_ways",
+            pipeline_options={
+                "url": "https://example.org/a.osm.pbf",
+                "load_shapes": "yes",
+            },
+        ),
+        lambda: GeoGraph.build_geograph(
+            "osm_extract_ways",
+            pipeline_options={
+                "url": "https://example.org/a.osm.pbf",
+                "add_elevations": "yes",
+            },
+        ),
+        lambda: _two_nodes().add_elevations(offline="yes"),
+        lambda: _two_nodes().add_elevations(keep_tiles="yes"),
+        lambda: _two_nodes().get_node_elevations(offline="yes"),
+        lambda: _two_nodes().get_node_elevations(keep_tiles="yes"),
     ],
 )
-def test_a_loader_refuses_reduce_iterations_of_the_wrong_type(load):
-    with pytest.raises(
-        TypeError, match="reduce_iterations must be an int, not '1'"
-    ):
-        load("missing", reduce_iterations="1")
+def test_a_flag_that_is_not_a_bool_raises_a_type_error(call):
+    with pytest.raises(TypeError, match="must be a bool, not"):
+        call()
+
+
+@pytest.mark.parametrize(
+    "save",
+    [
+        lambda geograph, path: geograph.save_as_scgraph(
+            path / "a.scgraph", save_shapes="yes"
+        ),
+        lambda geograph, path: geograph.save_as_graphjson(
+            path / "a.graphjson", save_shapes="yes"
+        ),
+        lambda geograph, path: geograph.save_as_geojson(
+            path / "a.geojson", save_shapes="yes"
+        ),
+        lambda geograph, path: geograph.save_as_geojson(
+            path / "a.geojson", compact=1
+        ),
+    ],
+)
+def test_a_writer_refuses_a_flag_that_is_not_a_bool(geograph, tmp_path, save):
+    with pytest.raises(TypeError, match="must be a bool, not"):
+        save(geograph, tmp_path)
 
 
 def test_reduce_refuses_iterations_below_minus_one(graph_class):

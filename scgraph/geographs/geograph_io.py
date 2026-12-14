@@ -5,10 +5,12 @@ GeoJSON, graphjson, `.scgraph` files, OpenStreetMap files and OSMnx graphs.
 `scgraph.geographs.geograph` imports it and re-exports it.
 """
 
-from scgraph.infrastructure.argument_checks import check_is_not_string
+from scgraph.infrastructure.argument_checks import (
+    check_is_bool,
+    check_is_not_string,
+)
 from scgraph.infrastructure.deprecations import warn_deprecated_parameter
 from scgraph.infrastructure.step_logs import log_step
-from scgraph.search.graph_utils import check_loader_arguments
 from scgraph.sources.geojson import read_line_pieces
 from scgraph.sources.osmnx import read_edge_pieces
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
@@ -79,6 +81,7 @@ def get_line_path(
         - What: path to save the output to
         - Default: None
         - Note: if `filename` is not None, the output will be saved to the specified path
+        - Note: A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
     """
     if isinstance(output["coordinate_path"], list):
         if output.get("long_first"):
@@ -98,6 +101,7 @@ def get_line_path(
             ],
         }
     if filename:
+        check_save_path(filename)
         with open(filename, "w") as f:
             f.write(json.dumps(linestring))
     return linestring
@@ -109,9 +113,9 @@ class GeoGraphIO:
     def save_as_geojson(
         self,
         filename: str | os.PathLike,
-        compact: bool = False,
-        save_intermediate_nodes: bool = True,
         *,
+        save_shapes: bool = True,
+        compact: bool = False,
         metrics: list[str] | None = None,
     ) -> None:
         """
@@ -127,11 +131,16 @@ class GeoGraphIO:
         Required Arguments:
 
         - `filename`
-            - Type: str
+            - Type: str | os.PathLike
             - What: The filename to save the geojson file as
+            - Note: A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
 
-        Optional Arguments:
+        Optional Arguments, which are keyword-only:
 
+        - `save_shapes`
+            - Type: bool
+            - What: Whether to include the shapes of the edges in the saved file (if they exist)
+            - Default: True
         - `compact`
             - Type: bool
             - What:
@@ -150,7 +159,10 @@ class GeoGraphIO:
             - Note: With `compact=True`, the file holds the lines only, so `metrics` has no effect
 
         """
+        check_is_bool(save_shapes, "save_shapes")
+        check_is_bool(compact, "compact")
         check_is_not_string(metrics, "metrics")
+        check_save_path(filename)
         if metrics is None:
             metrics = list(self._read_metrics())
         # An unknown name raises the ValueError of a query by this metric
@@ -178,11 +190,7 @@ class GeoGraphIO:
                 coordinates = [
                     [point[1], point[0]]
                     for point in array_views.get_coordinate_path(
-                        (
-                            self.intermediate_nodes
-                            if save_intermediate_nodes
-                            else None
-                        ),
+                        self.intermediate_nodes if save_shapes else None,
                         path,
                         [self.nodes[node_id] for node_id in path],
                     )
@@ -219,7 +227,8 @@ class GeoGraphIO:
     def save_as_graphjson(
         self,
         filename: str | os.PathLike,
-        save_intermediate_nodes: bool = True,
+        *,
+        save_shapes: bool = True,
     ) -> None:
         """
         Function:
@@ -229,6 +238,7 @@ class GeoGraphIO:
         - Only the graph and nodes are saved, not the methods or any other attributes of the GeoGraph class
         - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_mode_table`. A geograph loaded from the file then follows the turn restrictions too
         - Another geograph loses its node modes. A geograph loaded from the file snaps to every node by default, so its routes can change
+        - The format of release 3.6.0 keeps the graph, the nodes and the shapes only. A geograph with classes, with metrics other than `length`, with elevations or with sources gives a `UserWarning` that names what the file loses. `save_as_scgraph` keeps all of them
 
         Required Arguments:
 
@@ -239,21 +249,29 @@ class GeoGraphIO:
                 - Stored as: 'custom.graphjson'
                     - In your current directory
             - Note: The filename must end with .graphjson
-            - Note: A file inside the `networks/` folder of the default cache directory, or inside a folder `networks/` that holds the `CACHEDIR.TAG` of a build, raises a ValueError: save it elsewhere
+            - Note: A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
 
-        Optional Arguments:
+        Optional Arguments, which are keyword-only:
 
-        - `save_intermediate_nodes`
+        - `save_shapes`
             - Type: bool
-            - What: Whether to include the intermediate nodes in the saved JSON file (if they exist)
+            - What: Whether to include the shapes of the edges in the saved JSON file (if they exist)
             - Default: True
         """
+        check_is_bool(save_shapes, "save_shapes")
         filename = os.fspath(filename)
         if not filename.endswith(".graphjson"):
             raise ValueError("Filename must end with .graphjson")
         check_save_path(filename)
+        lost = _list_what_graphjson_loses(self)
+        if lost:
+            warnings.warn(
+                f"The graphjson format of release 3.6.0 cannot keep the {lost}"
+                " of this geograph. Use save_as_scgraph to keep them.",
+                stacklevel=2,
+            )
         extra_kwargs = {}
-        if self.intermediate_nodes is not None and save_intermediate_nodes:
+        if self.intermediate_nodes is not None and save_shapes:
             extra_kwargs["intermediate_nodes"] = [
                 dict(row) for row in self.intermediate_nodes
             ]
@@ -281,8 +299,8 @@ class GeoGraphIO:
     def save_as_scgraph(
         self,
         filename: str | os.PathLike,
-        save_intermediate_nodes: bool = True,
         *,
+        save_shapes: bool = True,
         metadata: dict | None = None,
         coordinate_dtype: Literal["auto", "float64", "int32"] = "auto",
     ) -> str:
@@ -304,14 +322,14 @@ class GeoGraphIO:
             - What: The filename to save the network file as
             - Note: The filename must end with .scgraph
             - Note: The file keeps `default_node_addition_circuity` and `default_off_graph_circuity`, and `load_from_scgraph` reads them back. A file without them, such as a file of a pipeline, loads with the defaults of the constructor (4 and 1)
-            - Note: A file inside the `networks/` folder of the default cache directory, or inside a folder `networks/` that holds the `CACHEDIR.TAG` of a build, raises a ValueError: save it elsewhere
+            - Note: A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
             - Note: On Windows (C++ build), a file that a live GeoGraph (or its `snap_index`) was loaded from raises a PermissionError: save to another name
 
-        Optional Arguments:
+        Optional Arguments, which are keyword-only:
 
-        - `save_intermediate_nodes`
+        - `save_shapes`
             - Type: bool
-            - What: Whether to include the intermediate nodes in the saved file (if they exist)
+            - What: Whether to include the shapes of the edges in the saved file (if they exist)
             - Default: True
         - `metadata`
             - Type: dict | None
@@ -329,6 +347,7 @@ class GeoGraphIO:
 
         - The `content_sha256` of the file: the SHA-256 of every byte after its first 40, also stored in its bytes 8 to 39
         """
+        check_is_bool(save_shapes, "save_shapes")
         filename = os.fspath(filename)
         if not filename.endswith(".scgraph"):
             raise ValueError(
@@ -349,7 +368,7 @@ class GeoGraphIO:
         check_save_path(filename)
         arrays, header = self._get_network_arrays(
             metadata,
-            save_shapes=save_intermediate_nodes,
+            save_shapes=save_shapes,
             coordinate_dtype=coordinate_dtype,
         )
         return network_file.write(filename, arrays, header)
@@ -434,8 +453,8 @@ class GeoGraphIO:
 
         _check_max_km_between_nodes(max_km_between_nodes)
         _check_decimal_places_of_coordinates(decimal_places_of_coordinates)
-        # The geograph records the default reduction, of -1 iterations
-        check_loader_arguments(-1, lazy)
+        check_is_bool(load_shapes, "load_shapes")
+        check_is_bool(lazy, "lazy")
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_geojson(
@@ -618,8 +637,8 @@ class GeoGraphIO:
                 "The field vehicle of the travel profile is read with classes, "
                 "not with way_filter_fn"
             )
-        # The geograph records the default reduction, of -1 iterations
-        check_loader_arguments(-1, lazy)
+        check_is_bool(load_shapes, "load_shapes")
+        check_is_bool(lazy, "lazy")
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osm(
@@ -726,16 +745,14 @@ class GeoGraphIO:
                 else None
             ),
         )
-        geograph = GeoGraph._from_network_arrays(
+        return GeoGraph._from_network_arrays(
             arrays, metadata, load_shapes=load_shapes
         )
-        geograph.create_reduction(lazy=True)
-        return geograph
 
     @staticmethod
     def load_from_graphjson(
         filename: str | os.PathLike,
-        reduce_iterations: int = -1,
+        *,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
@@ -743,6 +760,7 @@ class GeoGraphIO:
 
         - Load a GeoGraph from a JSON file that was saved using the `save_as_graphjson` method
         - Edge shapes are read as the points between their edge's two nodes, from origin to destination: nodes they repeat (files saved by released versions) are dropped, a shape running from destination to origin is reversed, and an edge left without points has no shape
+        - The geograph records the default reduction of `create_reduction`, which the first query builds. Call `remove_reduction()` after the load to drop it
 
         Required Arguments:
 
@@ -753,13 +771,8 @@ class GeoGraphIO:
                 - Stored as: 'custom.json'
                     - In your current directory
 
-        Optional Arguments:
+        Optional Arguments, which are keyword-only:
 
-        - `reduce_iterations`
-            - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
-            - Default: -1
-            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -771,12 +784,11 @@ class GeoGraphIO:
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
-        check_loader_arguments(reduce_iterations, lazy)
+        check_is_bool(lazy, "lazy")
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_graphjson(
                     filename=filename,
-                    reduce_iterations=reduce_iterations,
                     lazy=False,
                 )
             )
@@ -863,9 +875,7 @@ class GeoGraphIO:
                 if key in data
             },
         }
-        geograph = GeoGraph._from_network_arrays(arrays, metadata)
-        geograph.create_reduction(reduce_iterations, lazy=True)
-        return geograph
+        return GeoGraph._from_network_arrays(arrays, metadata)
 
     @staticmethod
     def get_scgraph_info(filename: str | os.PathLike) -> dict:
@@ -892,7 +902,7 @@ class GeoGraphIO:
     @staticmethod
     def load_from_scgraph(
         filename: str | os.PathLike,
-        reduce_iterations: int = -1,
+        *,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
@@ -909,6 +919,7 @@ class GeoGraphIO:
         - `metrics` holds the metrics of the file, with their weights. These raw metrics have no definition, so an edit of the network removes them with a `UserWarning` (see `add_edge`). `default_metric` is 'length'
         - `metadata` holds what the file says about how the network was built (`sources`, `pipeline`, ...), which `save_as_scgraph` writes back by default
         - `scgraph_file` is the path of the file that was read: `GeoGraph.get_scgraph_info(geograph.scgraph_file)` gives its `content_sha256` and the credit line to cite (`attribution`). A later change of the geograph, such as a merge, does not change `scgraph_file`.
+        - The geograph records the default reduction of `create_reduction`, which the first query builds. Call `remove_reduction()` after the load to drop it
         - The snapping index (`snap_index`) is built while loading, so that the first query is as fast as the next ones. On a file with road nodes and other nodes, the first query also builds the index of the road nodes
 
         Required Arguments:
@@ -918,13 +929,8 @@ class GeoGraphIO:
             - What: The filename of the network file to load
             - Note: The filename must end with .scgraph
 
-        Optional Arguments:
+        Optional Arguments, which are keyword-only:
 
-        - `reduce_iterations`
-            - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
-            - Default: -1
-            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
         - `lazy`
             - Type: bool
             - What: Whether to delay loading the geograph until its first use
@@ -932,12 +938,11 @@ class GeoGraphIO:
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
-        check_loader_arguments(reduce_iterations, lazy)
+        check_is_bool(lazy, "lazy")
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_scgraph(
                     filename=filename,
-                    reduce_iterations=reduce_iterations,
                     lazy=False,
                 )
             )
@@ -960,7 +965,6 @@ class GeoGraphIO:
         except ValueError as error:
             raise ValueError(f"{filename}: {error}") from error
         geograph.scgraph_file = filename
-        geograph.create_reduction(reduce_iterations, lazy=True)
         # Every route snaps its points (node ids depend on how the file was sorted): the
         # index is built now, not at the first query (an empty network has none)
         if len(geograph.nodes):
@@ -1052,8 +1056,8 @@ class GeoGraphIO:
 
         _check_max_km_between_nodes(max_km_between_nodes)
         _check_decimal_places_of_coordinates(decimal_places_of_coordinates)
-        # The geograph records the default reduction, of -1 iterations
-        check_loader_arguments(-1, lazy)
+        check_is_bool(load_shapes, "load_shapes")
+        check_is_bool(lazy, "lazy")
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osmnx_graph(
@@ -1133,6 +1137,7 @@ class GeoGraphIO:
         - `filename`: str | None
             - Name of the output GeoJSON file.
             - If None, the function will not save the file
+            - A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
             - Default: None
         - `show_progress`
             - Deprecated and without effect. The progress is logged at INFO, once for each tenth of the routes.
@@ -1148,6 +1153,8 @@ class GeoGraphIO:
         from scgraph.geographs.geograph import GeoGraph
 
         warn_deprecated_parameter("show_progress", show_progress)
+        if filename is not None:
+            check_save_path(filename)
         if not (isinstance(routes, list)):
             raise ValueError("Routes must be a list")
         if not (all([isinstance(i, dict) for i in routes])):
@@ -1186,6 +1193,25 @@ class GeoGraphIO:
         if filename is not None:
             json.dump(output, open(filename, "w"))
         return output
+
+
+def _list_what_graphjson_loses(geograph: "GeoGraph") -> str:
+    """Return what `save_as_graphjson` cannot write for the geograph, as text such
+    as `classes, elevations`, or an empty text when nothing is lost.
+
+    The format of release 3.6.0 keeps the graph, the nodes, the shapes and, for a
+    geograph that follows turn restrictions, its node modes.
+    """
+    lost = []
+    if geograph.class_table:
+        lost.append("classes")
+    if geograph._read_metrics(compute_weights=False):
+        lost.append("metrics other than length")
+    if geograph.has_elevations:
+        lost.append("elevations")
+    if geograph.metadata.get("sources"):
+        lost.append("sources")
+    return ", ".join(lost)
 
 
 def _give_ids_to_classes(way_filter_fn: Callable, class_ids: dict) -> Callable:
@@ -1286,8 +1312,6 @@ def _build_geograph_of_pieces(
         metric_table=metric_table,
         class_table=class_table,
     )
-    geograph = GeoGraph._from_network_arrays(
+    return GeoGraph._from_network_arrays(
         arrays, metadata, load_shapes=load_shapes
     )
-    geograph.create_reduction(lazy=True)
-    return geograph

@@ -64,6 +64,12 @@ template <> struct type_caster<NodeIdVariant> {
 };
 }  // namespace nanobind::detail
 
+// A file name is a str or an os.PathLike, as in the pure-Python build. os.fspath raises
+// a TypeError for any other type.
+static std::string read_file_name(const nb::object& path) {
+    return nb::cast<std::string>(nb::module_::import_("os").attr("fspath")(path));
+}
+
 // Warn that `name`, a dict of extra arguments, is deprecated and has no effect, if the
 // caller gave it. The pure-Python class gives the same warning.
 static void warn_deprecated_kwargs(const char* name, nb::handle value) {
@@ -1222,7 +1228,8 @@ NB_MODULE(cpp, m) {
         })
         .def_prop_ro("original_graph", &CHGraph::get_original_graph)
         .def_prop_ro("graph", &CHGraph::get_original_graph)
-        .def("save_as_chjson", [](const CHGraph& self, const std::string& filename) {
+        .def("save_as_chjson", [](const CHGraph& self, const nb::object& path) {
+            std::string filename = read_file_name(path);
             if (filename.size() < 7 || filename.substr(filename.size() - 7) != ".chjson") {
                 throw std::invalid_argument("Filename must end with .chjson");
             }
@@ -1248,7 +1255,8 @@ NB_MODULE(cpp, m) {
             json.attr("dump")(d, f);
             f.attr("close")();
         }, nb::arg("filename"), "Save the current CHGraph as a JSON file.")
-        .def_static("load_from_chjson", [](const std::string& filename) {
+        .def_static("load_from_chjson", [](const nb::object& path) {
+            std::string filename = read_file_name(path);
             if (filename.size() < 7 || filename.substr(filename.size() - 7) != ".chjson") {
                 throw std::invalid_argument("Filename must end with .chjson");
             }
@@ -1366,7 +1374,8 @@ NB_MODULE(cpp, m) {
             })
             .def_prop_ro("forward_access_nodes", &TNRGraph::get_forward_access_nodes)
             .def_prop_ro("backward_access_nodes", &TNRGraph::get_backward_access_nodes)
-            .def("save_as_tnrjson", [](const TNRGraph& self, const std::string& filename) {
+            .def("save_as_tnrjson", [](const TNRGraph& self, const nb::object& path) {
+                std::string filename = read_file_name(path);
                 if (filename.size() < 8 || filename.substr(filename.size() - 8) != ".tnrjson") {
                     throw std::invalid_argument("Filename must end with .tnrjson");
                 }
@@ -1425,7 +1434,8 @@ NB_MODULE(cpp, m) {
                 json.attr("dump")(d, f);
                 f.attr("close")();
             }, nb::arg("filename"), "Save the current TNRGraph as a JSON file.")
-            .def_static("load_from_tnrjson", [](const std::string& filename) {
+            .def_static("load_from_tnrjson", [](const nb::object& path) {
+                std::string filename = read_file_name(path);
                 if (filename.size() < 8 || filename.substr(filename.size() - 8) != ".tnrjson") {
                     throw std::invalid_argument("Filename must end with .tnrjson");
                 }

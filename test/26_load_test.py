@@ -261,7 +261,7 @@ def test_load_geograph_reads_a_graphjson_with_an_added_node_when_the_cache_is_re
     geograph = GeoGraph(
         graph=[{1: 111.2}, {0: 111.2}],
         nodes=[[0, 0], [0, 1]],
-        intermediate_nodes=[{1: [[0, 0.5]]}, {0: [[0, 0.5]]}],
+        shapes=[{1: [[0, 0.5]]}, {0: [[0, 0.5]]}],
     )
     geograph.add_coord_node({"latitude": 0, "longitude": 2})
     geograph.save_as_graphjson(str(tmp_path / "marnet.graphjson"))
@@ -315,23 +315,19 @@ def requested(monkeypatch):
     return urls
 
 
-def test_local_files_only_refuses_a_network_that_is_not_in_the_cache(
+def test_offline_refuses_a_network_that_is_not_in_the_cache(
     tmp_path, requested
 ):
-    with pytest.raises(FileNotFoundError, match="local_files_only"):
-        GeoGraph.load_geograph(
-            "marnet", cache_dir=str(tmp_path), local_files_only=True
-        )
+    with pytest.raises(FileNotFoundError, match="offline"):
+        GeoGraph.load_geograph("marnet", cache_dir=str(tmp_path), offline=True)
     assert requested == []
 
 
 # The cached marnet has two nodes, the downloaded one would have one node.
-def test_local_files_only_loads_a_cached_network_without_a_request(
-    tmp_path, requested
-):
+def test_offline_loads_a_cached_network_without_a_request(tmp_path, requested):
     _save_as_cached_marnet(tmp_path, nodes=[[0, 0], [0, 1]])
     geo = GeoGraph.load_geograph(
-        "marnet", cache_dir=str(tmp_path), local_files_only=True
+        "marnet", cache_dir=str(tmp_path), offline=True
     )
     assert len(geo.nodes) == 2
     assert requested == []
@@ -355,12 +351,12 @@ def test_scgraph_offline_refuses_a_value_that_is_not_0_or_1(
     assert requested == []
 
 
-def test_local_files_only_false_downloads_despite_scgraph_offline(
+def test_offline_false_downloads_despite_scgraph_offline(
     tmp_path, monkeypatch, requested
 ):
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
     geo = GeoGraph.load_geograph(
-        "marnet", cache_dir=str(tmp_path), local_files_only=False
+        "marnet", cache_dir=str(tmp_path), offline=False
     )
     assert len(geo.nodes) == 1
     assert len(requested) == 1
@@ -393,17 +389,6 @@ def test_list_geographs_reads_contents_txt_of_another_url(
     )
     assert [g["name"] for g in mirror] == ["mine"]
     assert requested == ["https://example.org/geographs/contents.txt"]
-
-
-def test_the_name_of_a_released_network_at_another_url_loads_from_that_url(
-    tmp_path, requested
-):
-    # A caller who hosts geographs of scgraph 3.6.0 may have named one "europe".
-    GeoGraph.load_geograph(
-        "europe", str(tmp_path), geograph_url="https://example.org/geographs"
-    )
-
-    assert requested == ["https://example.org/geographs/europe.graphjson"]
 
 
 @pytest.fixture

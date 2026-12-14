@@ -195,7 +195,7 @@ class GeoGraphReduction:
 
         - Configure the reduction of this geograph, and build it unless `lazy` is True. One reduction serves `length` and every other metric.
         - `Graph.create_reduction` defines the words of a reduction, and describes each setting.
-        - With `lazy=True`, the reduction is built at `prepare()` or at the first query that needs it. Every loader calls `create_reduction(lazy=True)`.
+        - With `lazy=True`, the reduction is built at `prepare()` or at the first query that needs it. Every loader and the constructor of `GeoGraph` call `create_reduction(lazy=True)`.
         - A call with the same settings keeps the built reduction.
         - With other metrics, the first level keeps every route between two nodes that no other route dominates. `ARCHITECTURE.md` (section 4) defines "dominates".
         - Create the metrics before the first query. A new metric, other than a plain weighted sum, makes the next query or `prepare()` build the reduction again.

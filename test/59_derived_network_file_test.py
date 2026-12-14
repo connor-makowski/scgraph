@@ -60,7 +60,7 @@ def parent_file(tmp_path_factory):
     GeoGraph(
         graph=graph,
         nodes=list(NODES.values()),
-        intermediate_nodes=shapes,
+        shapes=shapes,
         external_node_ids=list(NODES),
         node_mode_ids=[0] * 4
         + [1]
@@ -332,7 +332,7 @@ def test_a_derived_file_keeps_every_node_of_a_junction(tmp_path):
             [-0.01, 0.02],
             [-1, 0],
         ],
-        intermediate_nodes=[{} for _ in range(6)],
+        shapes=[{} for _ in range(6)],
         external_node_ids=[10, 20, 20, 30, 40, 50],
         node_mode_ids=[0] * 5 + [1],
         node_mode_table=[
@@ -376,7 +376,7 @@ def test_a_derivation_with_min_node_count_of_component_0_keeps_every_edge(
     parent = GeoGraph(
         graph=[{e: 1.0}, {w: 1.0, d: 1.0}, {}, {}],
         nodes=[[0, 0], [0, 0.01], [0, 0.02], [-1, 0]],
-        intermediate_nodes=[{} for _ in range(4)],
+        shapes=[{} for _ in range(4)],
         node_mode_ids=[0, 0, 0, 1],
         node_mode_table=[
             {"name": "road", "source": "osm"},
@@ -504,7 +504,7 @@ def denmark_file(tmp_path_factory):
     GeoGraph(
         graph=[{1: 1.6, 2: 100.0}, {0: 1.6}, {0: 100.0, 3: 87.0}, {2: 87.0}],
         nodes=[AARHUS, ARHUS_PORT, NORTH_OF_DENMARK, COPENHAGEN],
-        intermediate_nodes=[{}, {}, {}, {}],
+        shapes=[{}, {}, {}, {}],
         node_mode_ids=[0, 1, 0, 0],
         node_mode_table=[{"name": "road"}, {"name": "port"}],
         coordinate_dtype="int32",
@@ -603,7 +603,7 @@ def _write_small_world(path, pipeline_name):
     GeoGraph(
         graph=graph,
         nodes=nodes,
-        intermediate_nodes=shapes,
+        shapes=shapes,
         node_mode_ids=node_mode_ids,
         node_mode_table=WORLD_NODE_MODE_TABLE,
         coordinate_dtype="int32",

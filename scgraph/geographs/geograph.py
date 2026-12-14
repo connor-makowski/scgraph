@@ -104,7 +104,7 @@ class GeoGraph(
         graph: list[dict[int, int | float]],
         nodes: list[list[float]],
         validate: bool = False,
-        intermediate_nodes: list[dict[int, list[list[float]]]] | None = None,
+        shapes: list[dict[int, list[list[float]]]] | None = None,
         default_off_graph_circuity: float = 1,
         default_node_addition_circuity: float = 4,
         geograph_units: Literal["km", "m", "mi", "ft"] = "km",
@@ -120,6 +120,7 @@ class GeoGraph(
         Function:
 
         - Create a GeoGraph object
+        - The geograph records the default reduction of `create_reduction`, which its first query builds. `remove_reduction()` drops it
         - The attribute `graph_object` is the `Graph` object that holds the edges of the geograph
         - Change the edges only with the methods `add_edge`, `remove_edge`, `add_node` and `remove_node` of the geograph or of `graph_object`
         - If the count of the edges changes in another way, `create_metric` and `save_as_scgraph` raise a ValueError
@@ -164,10 +165,11 @@ class GeoGraph(
             - Type: bool
             - What: Whether to validate the graph upon initialization
             - Default: False
-        - `intermediate_nodes`
+        - `shapes`
             - Type: list of dicts of lists of [float, float]
             - What: One dict per node, {destination: [[latitude, longitude], ...]}: the coordinates of each edge's shape, between its two nodes (not repeated), from origin to destination
             - Note: Allows for more detailed path plotting along edges without needing to increase the number of nodes in the graph
+            - Note: The attribute `intermediate_nodes` gives this list back
             - Default: None
         - `external_node_ids`
             - Type: list of ints | None
@@ -316,11 +318,11 @@ class GeoGraph(
                 "node_mode_ids must give each node the position of a row of "
                 "node_mode_table"
             )
-        self.intermediate_nodes = intermediate_nodes
+        self.intermediate_nodes = shapes
         self.default_off_graph_circuity = default_off_graph_circuity
         self.default_node_addition_circuity = default_node_addition_circuity
         self.default_get_intermediate_nodes = (
-            True if intermediate_nodes is not None else False
+            True if shapes is not None else False
         )
         check_units(geograph_units, "geograph_units")
         self.geograph_units = geograph_units
@@ -333,6 +335,7 @@ class GeoGraph(
         # True when the nodes are in the order of a network file
         # (`_from_network_arrays`): a save then does not order them again
         self._has_node_order_of_network_file = False
+        self.create_reduction(lazy=True)
 
     @classmethod
     def _from_network_arrays(
@@ -386,7 +389,7 @@ class GeoGraph(
         geograph = cls(
             graph=graph,
             nodes=array_views.NodePoints(arrays["node_points"]),
-            intermediate_nodes=(
+            shapes=(
                 array_views.EdgeShapes(arrays)
                 if load_shapes and "edge_first_shape_point_ids" in arrays
                 else None
@@ -728,7 +731,6 @@ class GeoGraph(
         part = GeoGraph._from_network_arrays(arrays, metadata)
         # The file holds the part: its credit line covers the part too
         part.scgraph_file = self.scgraph_file
-        part.create_reduction(lazy=True)
         return part
 
     @property

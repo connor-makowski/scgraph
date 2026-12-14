@@ -46,7 +46,7 @@ from scgraph.network_model.node_modes import build_node_mode_ids
 from scgraph.pipelines import eurostat_sea_lanes, osm_region_multimodal
 from scgraph.pipelines import network_builder
 from scgraph.pipelines.steps import step1_osm_sources
-from scgraph.utils import has_cpp
+from scgraph.utils import get_line_path, has_cpp
 
 
 def _sea_gpkg(lanes):
@@ -386,32 +386,32 @@ def test_build_geograph_builds_again_a_network_without_a_readable_file(
 
 
 # The tests below state when `build_geograph` may download. The argument
-# `local_files_only=True` forbids it, and so does SCGRAPH_OFFLINE=1 in the
+# `offline=True` forbids it, and so does SCGRAPH_OFFLINE=1 in the
 # environment when the argument is not given. Another value of the variable
 # leaves the choice to the argument.
 @pytest.mark.parametrize(
-    "scgraph_offline, local_files_only",
+    "scgraph_offline, offline",
     [("0", True), ("1", None)],
-    ids=["local_files_only=True", "SCGRAPH_OFFLINE=1"],
+    ids=["offline=True", "SCGRAPH_OFFLINE=1"],
 )
 def test_a_network_that_is_not_in_the_cache_is_refused_without_a_download(
     tmp_path,
     sea_lanes_are_the_local_lines,
     monkeypatch,
     scgraph_offline,
-    local_files_only,
+    offline,
 ):
     monkeypatch.setenv("SCGRAPH_OFFLINE", scgraph_offline)
 
     # The message names the two ways to forbid the download.
     with pytest.raises(
         FileNotFoundError,
-        match=r"local_files_only=True \(or SCGRAPH_OFFLINE=1\)",
+        match=r"offline=True \(or SCGRAPH_OFFLINE=1\)",
     ):
         GeoGraph.build_geograph(
             "eurostat_sea_lanes",
             cache_dir=tmp_path,
-            local_files_only=local_files_only,
+            offline=offline,
         )
 
     assert _Source.served == []
@@ -429,20 +429,20 @@ def test_scgraph_offline_loads_a_cached_network_without_a_request(
     assert _Source.served == ["/lines.gpkg"]  # the first build only
 
 
-def test_local_files_only_false_builds_despite_scgraph_offline(
+def test_offline_false_builds_despite_scgraph_offline(
     tmp_path, sea_lanes_are_the_local_lines, monkeypatch
 ):
     monkeypatch.setenv("SCGRAPH_OFFLINE", "1")
 
     geo = GeoGraph.build_geograph(
-        "eurostat_sea_lanes", cache_dir=tmp_path, local_files_only=False
+        "eurostat_sea_lanes", cache_dir=tmp_path, offline=False
     )
 
     assert len(geo.nodes) == 4
     assert _Source.served == ["/lines.gpkg"]
 
 
-def test_refresh_is_refused_when_scgraph_offline_forbids_the_download(
+def test_rebuild_is_refused_when_scgraph_offline_forbids_the_download(
     tmp_path, sea_lanes_are_the_local_lines, monkeypatch
 ):
     GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
@@ -450,13 +450,13 @@ def test_refresh_is_refused_when_scgraph_offline_forbids_the_download(
 
     with pytest.raises(ValueError, match="SCGRAPH_OFFLINE"):
         GeoGraph.build_geograph(
-            "eurostat_sea_lanes", cache_dir=tmp_path, refresh=True
+            "eurostat_sea_lanes", cache_dir=tmp_path, rebuild=True
         )
 
     assert _Source.served == ["/lines.gpkg"]  # the first build only
 
 
-def test_local_files_only_refuses_a_cached_network_that_cannot_be_read(
+def test_offline_refuses_a_cached_network_that_cannot_be_read(
     tmp_path, sea_lanes_are_the_local_lines
 ):
     built_file = Path(_build_file("eurostat_sea_lanes", cache_dir=tmp_path))
@@ -464,7 +464,7 @@ def test_local_files_only_refuses_a_cached_network_that_cannot_be_read(
 
     with pytest.raises(ValueError, match="can't be read"):
         GeoGraph.build_geograph(
-            "eurostat_sea_lanes", cache_dir=tmp_path, local_files_only=True
+            "eurostat_sea_lanes", cache_dir=tmp_path, offline=True
         )
 
     assert _Source.served == ["/lines.gpkg"]  # the first build only
@@ -477,13 +477,13 @@ def test_a_failed_download_leaves_the_cached_network_and_says_how_to_load_it(
     # The server now answers 404 for the source.
     monkeypatch.delitem(_FILES, "/lines.gpkg")
 
-    with pytest.raises(requests.HTTPError, match="local_files_only=True"):
+    with pytest.raises(requests.HTTPError, match="offline=True"):
         GeoGraph.build_geograph(
-            "eurostat_sea_lanes", cache_dir=tmp_path, refresh=True
+            "eurostat_sea_lanes", cache_dir=tmp_path, rebuild=True
         )
 
     cached = GeoGraph.build_geograph(
-        "eurostat_sea_lanes", cache_dir=tmp_path, local_files_only=True
+        "eurostat_sea_lanes", cache_dir=tmp_path, offline=True
     )
     assert len(cached.nodes) == 4
 
@@ -549,7 +549,7 @@ def test_build_file_caches_a_network_that_passes_its_validation(
     )
 
     cached = GeoGraph.build_geograph(
-        pipeline=pipeline, cache_dir=tmp_path, local_files_only=True
+        pipeline=pipeline, cache_dir=tmp_path, offline=True
     )
     assert len(cached.nodes) == 4
     assert built_file.startswith(str(tmp_path / "networks" / "lines"))
@@ -584,12 +584,12 @@ def test_a_failed_validation_leaves_the_network_of_an_earlier_build_cached(
         _build_file(
             pipeline=failing,
             cache_dir=tmp_path,
-            refresh=True,
+            rebuild=True,
             run_validation_cases=True,
         )
 
     cached_file = _build_file(
-        pipeline=failing, cache_dir=tmp_path, local_files_only=True
+        pipeline=failing, cache_dir=tmp_path, offline=True
     )
     assert cached_file == earlier_file
     assert Path(cached_file).read_bytes() == earlier_bytes
@@ -619,7 +619,7 @@ def test_validate_checks_a_cached_network_without_building_it_again(
             pipeline=failing,
             cache_dir=tmp_path,
             run_validation_cases=True,
-            local_files_only=True,
+            offline=True,
         )
 
     assert _Source.served == ["/lines.gpkg"]  # the first build only
@@ -641,7 +641,7 @@ def test_a_failed_build_keeps_its_sources_for_the_next_build(tmp_path, source):
     assert _Source.served == ["/lines.gpkg"]  # downloaded once
 
 
-def test_refresh_downloads_the_sources_again_after_a_failed_build(
+def test_rebuild_downloads_the_sources_again_after_a_failed_build(
     tmp_path, source
 ):
     broken = _lines_pipeline(source, build=_fail_to_build)
@@ -649,7 +649,7 @@ def test_refresh_downloads_the_sources_again_after_a_failed_build(
         GeoGraph.build_geograph(pipeline=broken, cache_dir=tmp_path)
 
     repaired = _lines_pipeline(source)
-    GeoGraph.build_geograph(pipeline=repaired, cache_dir=tmp_path, refresh=True)
+    GeoGraph.build_geograph(pipeline=repaired, cache_dir=tmp_path, rebuild=True)
 
     assert _Source.served == ["/lines.gpkg"] * 2
 
@@ -682,7 +682,7 @@ def test_a_build_refuses_a_work_folder_of_the_caller_that_another_version_left(
 
     next_version = _lines_pipeline(source)
     next_version.PIPELINE_VERSION = 2
-    with pytest.raises(RuntimeError, match="refresh=True"):
+    with pytest.raises(RuntimeError, match="rebuild=True"):
         _build_file(
             pipeline=next_version,
             cache_dir=tmp_path / "cache",
@@ -729,7 +729,7 @@ def test_a_build_works_in_a_folder_on_another_disk_than_the_cache(
     cached = GeoGraph.build_geograph(
         pipeline=_lines_pipeline(source),
         cache_dir=tmp_path,
-        local_files_only=True,
+        offline=True,
     )
     assert len(cached.nodes) == 4
 
@@ -752,9 +752,7 @@ def test_build_geograph_builds_again_for_another_pipeline_version(
     assert _Source.served == ["/lines.gpkg"] * 2  # once for each version
 
 
-def test_local_files_only_loads_a_network_of_another_pipeline_version(
-    tmp_path, source
-):
+def test_offline_loads_a_network_of_another_pipeline_version(tmp_path, source):
     GeoGraph.build_geograph(
         pipeline=_lines_pipeline(source), cache_dir=tmp_path
     )
@@ -766,7 +764,7 @@ def test_local_files_only_loads_a_network_of_another_pipeline_version(
         UserWarning, match="pipeline version 1, now 2;"
     ) as caught:
         geo = GeoGraph.build_geograph(
-            pipeline=next_version, cache_dir=tmp_path, local_files_only=True
+            pipeline=next_version, cache_dir=tmp_path, offline=True
         )
 
     (warning,) = [w for w in caught if "pipeline version" in str(w.message)]
@@ -785,7 +783,7 @@ def test_a_new_build_replaces_the_network_file_of_the_earlier_build(
     monkeypatch.setitem(_FILES, "/lines.gpkg", _LINES_GPKG_WITH_A_MOVED_END)
 
     new_file = Path(
-        _build_file(pipeline=pipeline, cache_dir=tmp_path, refresh=True)
+        _build_file(pipeline=pipeline, cache_dir=tmp_path, rebuild=True)
     )
 
     folder = tmp_path / "networks" / "lines"
@@ -986,7 +984,7 @@ def test_a_region_without_a_railway_builds_without_rail_nodes(
     strait = GeoGraph.build_geograph(
         "osm_region_multimodal",
         region="strait",
-        options={"add_elevations": True},
+        pipeline_options={"add_elevations": True},
         cache_dir=tmp_path,
     )
 
@@ -1276,7 +1274,7 @@ def _classes_of_the_strait_network(source, cache_dir, classes):
     from the strait for these classes."""
     network = GeoGraph.build_geograph(
         "osm_extract_ways",
-        options=_strait_options(source, classes),
+        pipeline_options=_strait_options(source, classes),
         cache_dir=cache_dir,
     )
     return {edge["edge_class"] for edge in network.get_edges()}
@@ -1317,7 +1315,10 @@ def test_the_same_options_written_another_way_find_the_same_build(
 
     GeoGraph.build_geograph(
         "osm_extract_ways",
-        options={"url": f"{source}/strait.osm", **options_written_another_way},
+        pipeline_options={
+            "url": f"{source}/strait.osm",
+            **options_written_another_way,
+        },
         cache_dir=tmp_path,
     )
 
@@ -1359,7 +1360,7 @@ def test_a_wrong_option_is_refused_before_any_download(
 
     with pytest.raises(ValueError, match=message):
         GeoGraph.build_geograph(
-            "osm_extract_ways", options=options, cache_dir=tmp_path
+            "osm_extract_ways", pipeline_options=options, cache_dir=tmp_path
         )
 
     assert _Source.served == []
@@ -1372,9 +1373,9 @@ def test_an_add_elevations_option_that_is_not_a_bool_is_refused(
     # string is true for Python, so the network would get elevations.
     options = {**_strait_options(source, ["trunk"]), "add_elevations": "yes"}
 
-    with pytest.raises(TypeError, match="true or false"):
+    with pytest.raises(TypeError, match="add_elevations must be a bool"):
         GeoGraph.build_geograph(
-            "osm_extract_ways", options=options, cache_dir=tmp_path
+            "osm_extract_ways", pipeline_options=options, cache_dir=tmp_path
         )
 
     assert _Source.served == []
@@ -1387,7 +1388,7 @@ def _build_elevation_network_in_cache(source, tmp_path, monkeypatch):
     write_elevation_tile(tmp_path, "N00E000", rising_to_the_east)
     options = {**_strait_options(source, ["primary"]), "add_elevations": True}
     GeoGraph.build_geograph(
-        "osm_extract_ways", options=options, cache_dir=tmp_path
+        "osm_extract_ways", pipeline_options=options, cache_dir=tmp_path
     )
     # Offline and without the tile, a read of a tile would raise.
     shutil.rmtree(tmp_path / "elevation")
@@ -1400,7 +1401,7 @@ def test_a_network_built_with_add_elevations_keeps_its_elevations(
 ):
     options = _build_elevation_network_in_cache(source, tmp_path, monkeypatch)
     road_1 = GeoGraph.build_geograph(
-        "osm_extract_ways", options=options, cache_dir=tmp_path
+        "osm_extract_ways", pipeline_options=options, cache_dir=tmp_path
     )
     # Road 1 climbs 1 m from node 1, at 0 E, to node 2, at 0.01 E
     gains = [edge["elevation_gain"] for edge in road_1.get_edges()]
@@ -1415,7 +1416,7 @@ def test_build_geograph_lazy_copies_options_dict(source, tmp_path, monkeypatch):
     mutable_options = dict(options)
     lazy_road = GeoGraph.build_geograph(
         "osm_extract_ways",
-        options=mutable_options,
+        pipeline_options=mutable_options,
         cache_dir=tmp_path,
         lazy=True,
     )
@@ -1428,7 +1429,7 @@ def test_a_network_is_refused_without_its_required_option(tmp_path):
     with pytest.raises(ValueError, match="url"):
         GeoGraph.build_geograph(
             "osm_extract_ways",
-            options={"classes": ["trunk"]},
+            pipeline_options={"classes": ["trunk"]},
             cache_dir=tmp_path,
         )
 
@@ -1443,13 +1444,13 @@ def test_a_failed_build_with_options_keeps_its_downloaded_extract(
     options = _strait_options(source, ("secondary", "tertiary"))
     with pytest.raises(ValueError, match="No way of"):
         GeoGraph.build_geograph(
-            "osm_extract_ways", options=options, cache_dir=tmp_path
+            "osm_extract_ways", pipeline_options=options, cache_dir=tmp_path
         )
     downloads_of_the_first_call = list(_Source.served)
 
     with pytest.raises(ValueError, match="No way of"):
         GeoGraph.build_geograph(
-            "osm_extract_ways", options=options, cache_dir=tmp_path
+            "osm_extract_ways", pipeline_options=options, cache_dir=tmp_path
         )
 
     assert _Source.served == downloads_of_the_first_call
@@ -1472,7 +1473,7 @@ def test_a_built_network_records_its_options(source, tmp_path):
     pytest.importorskip("osmium")
     options = _strait_options(source, ["trunk"])
     trunk_roads = GeoGraph.build_geograph(
-        "osm_extract_ways", options=options, cache_dir=tmp_path
+        "osm_extract_ways", pipeline_options=options, cache_dir=tmp_path
     )
 
     header = GeoGraph.get_scgraph_info(trunk_roads.scgraph_file)
@@ -1569,7 +1570,7 @@ def coast_network(coast_cache):
         "osm_region_multimodal",
         region="roads",
         cache_dir=coast_cache,
-        local_files_only=True,
+        offline=True,
     )
 
 
@@ -1852,7 +1853,7 @@ def test_each_edge_has_the_class_of_its_way_its_connector_or_its_flight(
         "osm_region_multimodal",
         region="roads",
         cache_dir=coast_cache,
-        local_files_only=True,
+        offline=True,
     )
 
     arrays, metadata = network_file.read(path)
@@ -2040,8 +2041,23 @@ def test_build_geograph_checks_its_arguments_before_downloading(
     [
         (GeoGraph.save_as_scgraph, "edited.scgraph"),
         (GeoGraph.save_as_graphjson, "edited.graphjson"),
+        (GeoGraph.save_as_geojson, "edited.geojson"),
+        (
+            lambda geo, target: GeoGraph.get_multi_path_geojson([], target),
+            "routes.geojson",
+        ),
+        (
+            lambda geo, target: get_line_path({"coordinate_path": []}, target),
+            "line.geojson",
+        ),
     ],
-    ids=["save_as_scgraph", "save_as_graphjson"],
+    ids=[
+        "save_as_scgraph",
+        "save_as_graphjson",
+        "save_as_geojson",
+        "get_multi_path_geojson",
+        "get_line_path",
+    ],
 )
 def test_saving_a_file_among_the_built_networks_of_the_cache_is_refused(
     tmp_path, monkeypatch, save, file_name

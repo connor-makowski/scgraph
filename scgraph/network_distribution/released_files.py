@@ -33,15 +33,15 @@ _RELEASE_URL = "https://github.com/connor-makowski/scgraph/releases/download"
 def fetch_released_file(
     name: str,
     tag: str | None,
-    load_intermediate_nodes: bool,
+    has_shapes: bool,
     content_sha256: str | None,
     cache_path: Path,
-    local_files_only: bool,
+    offline: bool,
 ) -> Path:
     """Return the path, in the cache, of a network file of a network release. Download
     the file if the cache does not hold it.
 
-    Example: `name="europe"` and `load_intermediate_nodes=False`, for the network release
+    Example: `name="europe"` and `has_shapes=False`, for the network release
     `networks-2026.11.20`.
 
     1. The cache keeps the file as
@@ -65,15 +65,14 @@ def fetch_released_file(
     Args:
         name: The name of a network of `RELEASED_GEOGRAPHS`.
         tag: The tag of the network release, or None for `network_release.TAG`.
-        load_intermediate_nodes: False for the file without the intermediate nodes
-            of the edges.
+        has_shapes: False for the file without the shapes of the edges.
         content_sha256: The digest that the file must have, or None.
         cache_path: The cache directory.
-        local_files_only: If True, the function never downloads.
+        offline: If True, the function never downloads.
 
     Raises:
         ValueError: `tag` is not a tag, or a step 4 or 6 fails.
-        FileNotFoundError: The file is not in the cache and `local_files_only` is
+        FileNotFoundError: The file is not in the cache and `offline` is
             True, or the network release does not have the file.
         ConnectionError: The server answers the download with another error status.
     """
@@ -83,15 +82,15 @@ def fetch_released_file(
             f"Invalid network_release '{tag}': a network release is named by its tag, "
             f"such as '{pinned_network_release.TAG}'"
         )
-    file_name = get_released_file_name(name, load_intermediate_nodes)
+    file_name = get_released_file_name(name, has_shapes)
     # `network_release` lists the digest of a file under its name without `.scgraph`
     stem = file_name.removesuffix(".scgraph")
     file = cache_path.joinpath(RELEASES_FOLDER, tag, file_name)
     if not file.is_file():
-        if local_files_only:
+        if offline:
             raise FileNotFoundError(
                 f"The network '{stem}' of the network release '{tag}' is not in the "
-                f"cache ({cache_path}) and local_files_only=True (or "
+                f"cache ({cache_path}) and offline=True (or "
                 "SCGRAPH_OFFLINE=1) forbids downloading it"
             )
         url = f"{_RELEASE_URL}/{tag}/{stem}.scgraph.gz"

@@ -35,6 +35,15 @@ def test_save_load_search_result(tmp_path, ch_graph_and_result):
     assert_result(loaded.search(0, 5), expected)
 
 
+def test_a_hierarchy_file_is_saved_and_loaded_with_a_path_object(
+    tmp_path, ch_graph_and_result
+):
+    original, expected = ch_graph_and_result
+    original.save_as_chjson(tmp_path / "test.chjson")
+    loaded = CHGraph.load_from_chjson(tmp_path / "test.chjson")
+    assert_result(loaded.search(0, 5), expected)
+
+
 def test_load_without_original_graph(tmp_path, ch_graph_and_result):
     original, expected = ch_graph_and_result
     path = str(tmp_path / "test.chjson")

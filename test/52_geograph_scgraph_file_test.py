@@ -6,6 +6,7 @@ import pickle
 from array import array
 
 import pytest
+from helpers import write_elevation_tile
 
 from scgraph import GeoGraph
 from scgraph.geometry import coordinates
@@ -39,7 +40,7 @@ def _small(external_node_ids=None):
     return GeoGraph(
         graph=[dict(row) for row in SMALL_GRAPH],
         nodes=[list(node) for node in SMALL_NODES],
-        intermediate_nodes=SMALL_SHAPES,
+        shapes=SMALL_SHAPES,
         geograph_units="mi",
         external_node_ids=external_node_ids,
     )
@@ -78,7 +79,7 @@ def test_a_network_saved_without_its_shapes_is_read_back_without_shapes(
     tmp_path,
 ):
     path = str(tmp_path / "small.scgraph")
-    _small().save_as_scgraph(path, save_intermediate_nodes=False)
+    _small().save_as_scgraph(path, save_shapes=False)
 
     loaded = GeoGraph.load_from_scgraph(path)
 
@@ -160,7 +161,7 @@ def _small_listed_backwards():
     return GeoGraph(
         graph=[{}, {}, {3: 5}, {1: 1.25, 2: 5}],
         nodes=[[1.0, 1.0], [0.01, 0.0], [0.0, 0.01], [0.0, 0.0]],
-        intermediate_nodes=[{}, {}, {}, {2: [[0.0029, 0.0058]]}],
+        shapes=[{}, {}, {}, {2: [[0.0029, 0.0058]]}],
     )
 
 
@@ -508,7 +509,7 @@ def _two_way_road(shapes):
     return GeoGraph(
         graph=[dict(row) for row in TWO_WAY_ROAD],
         nodes=[list(node) for node in TWO_WAY_ROAD_NODES],
-        intermediate_nodes=shapes,
+        shapes=shapes,
     )
 
 
@@ -718,9 +719,10 @@ def test_a_network_file_gives_the_route_of_the_graph_where_two_tie(
     )
     geograph.save_as_scgraph(path)
 
-    # The geograph of the graph is not reduced, so the loaded one is not either:
-    # a reduction can break the tie the other way
-    loaded = GeoGraph.load_from_scgraph(path, reduce_iterations=0)
+    # Neither geograph is reduced: a reduction can break the tie the other way
+    loaded = GeoGraph.load_from_scgraph(path)
+    loaded.remove_reduction()
+    geograph.remove_reduction()
 
     assert _route_west_to_east(loaded) == _route_west_to_east(geograph)
 
@@ -1523,7 +1525,7 @@ def test_load_from_scgraph_keeps_the_original_graph_after_reduction(tmp_path):
         graph=[dict(row) for row in chain],
         nodes=[[0.0, 0.01 * i] for i in range(5)],
     ).save_as_scgraph(path)
-    loaded = GeoGraph.load_from_scgraph(path, reduce_iterations=-1)
+    loaded = GeoGraph.load_from_scgraph(path)
     assert loaded.graph == chain
 
 
@@ -1610,6 +1612,7 @@ def test_snapping_finds_a_node_added_to_a_loaded_network(small_file):
     assert loaded.snap_index.closest_idx([8.9, 8.9]) == 4
 
 
+@pytest.mark.filterwarnings("ignore:The graphjson format")
 def test_a_loaded_network_with_an_added_node_is_saved_as_graphjson(
     small_file, tmp_path
 ):
@@ -1934,3 +1937,55 @@ def test_a_graphjson_file_is_saved_and_loaded_with_a_path_object(tmp_path):
     loaded = GeoGraph.load_from_graphjson(tmp_path / "two_nodes.graphjson")
 
     assert loaded.nodes == saved.nodes
+
+
+def _two_nodes():
+    return GeoGraph(graph=[{1: 1.0}, {0: 1.0}], nodes=[[0.5, 0.2], [0.5, 0.8]])
+
+
+def _with_classes(tmp_path):
+    return GeoGraph(
+        graph=[{1: 1.0}, {0: 1.0}],
+        nodes=[[0.5, 0.2], [0.5, 0.8]],
+        class_table=[{"name": "primary", "edge_mode": "road"}],
+        edge_classes=[{1: "primary"}, {0: "primary"}],
+    )
+
+
+def _with_a_metric(tmp_path):
+    geograph = _two_nodes()
+    geograph.create_metric(
+        "hours", weight_per_km=2.0, off_graph_weight_per_km=1.0, units="h"
+    )
+    return geograph
+
+
+def _with_elevations(tmp_path):
+    write_elevation_tile(tmp_path, "N00E000", [[0] * 11] * 11)
+    geograph = _two_nodes()
+    geograph.add_elevations(cache_dir=tmp_path)
+    return geograph
+
+
+def _with_sources(tmp_path):
+    geograph = _two_nodes()
+    geograph.metadata = {"sources": [{"name": "extract.osm.pbf"}]}
+    return geograph
+
+
+@pytest.mark.parametrize(
+    "make_geograph, lost",
+    [
+        (_with_classes, "classes"),
+        (_with_a_metric, "metrics other than length"),
+        (_with_elevations, "elevations"),
+        (_with_sources, "sources"),
+    ],
+)
+def test_save_as_graphjson_warns_of_what_the_format_of_release_3_6_0_cannot_keep(
+    tmp_path, make_geograph, lost
+):
+    geograph = make_geograph(tmp_path)
+
+    with pytest.warns(UserWarning, match=lost):
+        geograph.save_as_graphjson(tmp_path / "network.graphjson")

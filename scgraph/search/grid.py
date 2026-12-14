@@ -716,34 +716,35 @@ class GridGraph:
             "output_coordinate_path must be 'list_of_dicts' or 'list_of_lists' or 'list_of_tuples'"
         )
 
-    def export_object(
+    def save_as_gridgraph(
         self, filename: str = "", include_blocks: bool = False
-    ) -> dict:
+    ) -> None:
         """
         Function:
 
-        - Export the graph as a list of dictionaries
+        - Save the graph in a file, which `load_from_gridgraph` reads
+        - The file is a compressed pickle. Load only a file that you trust (see `load_from_gridgraph`)
 
         Arguments:
 
         - `filename`
             - Type: str
-            - What: The name of the file to export the graph to.
+            - What: The name of the file to save the graph in.
             - An extension of .gridgraph will be added to the file name if not already present
 
         Optional Arguments:
 
         - `include_blocks`
             - Type: bool
-            - What: Whether to include the blocks in the export
+            - What: Whether to include the blocks in the file
             - Default: False
             - Note: This is not needed as the graph is already created
-            - Note: You can include blocks in the export if you need them for some reason
-                - This will be set as the blocks attribute in the imported object
-                - This will increase the size of the export file
+            - Note: You can include blocks in the file if you need them for some reason
+                - This will be set as the blocks attribute in the loaded object
+                - This will increase the size of the file
         """
         if filename == "":
-            raise ValueError("filename must be specified to export the graph")
+            raise ValueError("filename must be specified to save the graph")
         filename = (
             filename
             if filename.endswith(".gridgraph")
@@ -812,28 +813,28 @@ class GridGraph:
             json.dump({"type": "FeatureCollection", "features": features}, f)
 
     @staticmethod
-    def import_object(filename: str = "") -> "GridGraph":
+    def load_from_gridgraph(filename: str = "") -> "GridGraph":
         """
         Function:
 
-        - A staticmethod to import the graph from a file
-        - Only load a file that you trust: the file is a pickle, and loading it runs the code that it holds
+        - A staticmethod to load the graph from a file that `save_as_gridgraph` wrote
+        - The file is a compressed pickle. Never load a file from an unknown source: loading a pickle runs the code that the file holds
 
         Arguments:
 
         - `filename`
             - Type: str
-            - What: The name of the file to import the graph from.
+            - What: The name of the file to load the graph from.
             - An extension of .gridgraph will be added to the file name if not already present
 
         Returns:
 
         - `GridGraph`
             - Type: GridGraph
-            - What: The imported graph object
+            - What: The loaded graph object
         """
         if filename == "":
-            raise ValueError("filename must be specified to import the graph")
+            raise ValueError("filename must be specified to load the graph")
         filename = (
             filename
             if filename.endswith(".gridgraph")

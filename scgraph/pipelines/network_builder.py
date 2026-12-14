@@ -28,7 +28,7 @@ import requests
 from scgraph import pipelines
 from scgraph.network_model import network_file
 from scgraph.sources import elevation_tiles
-from scgraph.infrastructure.files import download_file, is_offline
+from scgraph.infrastructure.files import download_file, resolve_offline
 from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
     NETWORKS_FOLDER,
@@ -91,7 +91,7 @@ def _validate_pipeline(pipeline, name, region, filename):
     logger.info("Validation %s", result.summary())
 
 
-_OFFLINE = "local_files_only=True (or SCGRAPH_OFFLINE=1)"
+_OFFLINE = "offline=True (or SCGRAPH_OFFLINE=1)"
 
 
 def _resolve_pipeline(
@@ -283,16 +283,16 @@ def _should_build(
     name: str,
     folder: Path,
     cached_file: Path | None,
-    refresh: bool,
-    local_files_only: bool,
+    rebuild: bool,
+    offline: bool,
 ) -> bool:
     """Return True when the network must be built.
 
     There are four cases: the cache does not hold the network; another version of the
     pipeline built the cached file; scgraph cannot read the cached file; the caller asks
-    for a refresh.
+    for a rebuild.
 
-    With `local_files_only`, the function never returns True. It raises when `refresh`
+    With `offline`, the function never returns True. It raises when `rebuild`
     is true, when the cache does not hold the network, or when scgraph cannot read the
     cached file. It warns when another version of the pipeline built the file.
     """
@@ -305,9 +305,9 @@ def _should_build(
         except (ValueError, KeyError, TypeError):
             pass  # the file is damaged, or it has another format
     stale = cached and built_by != pipeline.PIPELINE_VERSION
-    if local_files_only:
-        if refresh:
-            raise ValueError(f"refresh=True downloads: not with {_OFFLINE}")
+    if offline:
+        if rebuild:
+            raise ValueError(f"rebuild=True downloads: not with {_OFFLINE}")
         if not cached:
             raise FileNotFoundError(
                 f"{name} is not in the cache ({folder}) and {_OFFLINE} "
@@ -331,7 +331,7 @@ def _should_build(
             "of the file format; building it again",
             name,
         )
-    return refresh or not cached or stale
+    return rebuild or not cached or stale
 
 
 def _download_sources(
@@ -482,10 +482,10 @@ def build_network_file(
     cache_dir: str | os.PathLike | None = None,
     *,
     pipeline: types.ModuleType | None = None,
-    options: dict | None = None,
+    pipeline_options: dict | None = None,
     work_dir: str | os.PathLike | None = None,
-    refresh: bool = False,
-    local_files_only: bool | None = None,
+    rebuild: bool = False,
+    offline: bool | None = None,
     run_validation_cases: bool = False,
 ) -> str:
     """Build a network into the local cache and return the path of its file.
@@ -501,7 +501,7 @@ def build_network_file(
         cache_dir: The cache directory. None takes `SCGRAPH_CACHE_DIR`, then the
             cache directory of the platform.
         pipeline: A pipeline module of the caller, in place of `name`.
-        options: The options of the pipeline, as `{name: value}`:
+        pipeline_options: The options of the pipeline, as `{name: value}`:
             `find_pipeline_options` gives the names that the pipeline declares. A
             value is a string, a number, a boolean, None, a list or a dict. An option
             with its default value counts as an option that is not given.
@@ -514,15 +514,15 @@ def build_network_file(
             left the folder:
             the function then empties its own folder first, and refuses a folder
             that the caller gives.
-        refresh: Download the sources and build again, even if the cache holds a
+        rebuild: Download the sources and build again, even if the cache holds a
             current network. The function empties the work folder first, also a
             `work_dir` that the caller gives.
-        local_files_only: Use the cache only, and download nothing. None takes True
+        offline: Use the cache only, and download nothing. None takes True
             when the environment variable `SCGRAPH_OFFLINE` is `1`.
         run_validation_cases: Check the network against its validation cases. A network that is
             built is checked before it enters the cache. If it fails, the cache stays
             unchanged. A network that the cache already holds is checked as it is.
-            With `local_files_only=True`, the call checks the cached network and
+            With `offline=True`, the call checks the cached network and
             downloads nothing.
 
     Returns:
@@ -533,26 +533,23 @@ def build_network_file(
             module has the name of a pipeline of scgraph. The region is missing for a
             pipeline with regions, given to another pipeline, not valid, or has no
             source. An option is unknown to the pipeline, or a required one is
-            missing. With `local_files_only`: `refresh` is true, or scgraph cannot
+            missing. With `offline`: `rebuild` is true, or scgraph cannot
             read the cached file.
-        FileNotFoundError: The network is not in the cache, with `local_files_only`.
+        FileNotFoundError: The network is not in the cache, with `offline`.
         RuntimeError: The network fails its validation. Or `work_dir` holds the files
-            of a build of another version, and `refresh` is false.
+            of a build of another version, and `rebuild` is false.
         requests.HTTPError: A source cannot be downloaded.
     """
-    if local_files_only is None:
-        local_files_only = is_offline()
+    offline = resolve_offline(offline)
     pipeline, name = _resolve_pipeline(name, pipeline)
     _check_region(pipeline, name, region)
-    options, build_options = _resolve_options(pipeline, name, options)
+    options, build_options = _resolve_options(pipeline, name, pipeline_options)
     cache = resolve_cache_dir(cache_dir)
     build_folder = get_build_folder(name, region, options)
     folder = cache.joinpath(NETWORKS_FOLDER, build_folder)
     # cache.json names the network file, which is named by its content
     cached_file = find_cached_file(folder.joinpath(CACHE_JSON))
-    if not _should_build(
-        pipeline, name, folder, cached_file, refresh, local_files_only
-    ):
+    if not _should_build(pipeline, name, folder, cached_file, rebuild, offline):
         if run_validation_cases:
             _validate_pipeline(pipeline, name, region, cached_file)
         return str(cached_file)
@@ -569,7 +566,7 @@ def build_network_file(
     # A work folder serves one pipeline, version, region, set of options and
     # scgraph version. After an upgrade, its files may follow old rules, so the
     # build does not resume from them. It empties its own folder. A folder of the
-    # caller may hold other files: the caller empties it with `refresh`.
+    # caller may hold other files: the caller empties it with `rebuild`.
     stamp = work.joinpath("scgraph_work.json")
     built_by = pipelines.build_metadata(
         name, region, pipeline.PIPELINE_VERSION, [], options=options
@@ -582,12 +579,12 @@ def build_network_file(
         is_stale = json.loads(stamp.read_text()) != built_by
     except (OSError, ValueError):
         is_stale = False
-    if is_stale and work_dir and not refresh:
+    if is_stale and work_dir and not rebuild:
         raise RuntimeError(
             f"{work} holds the files of another build (see {stamp.name}). Pass "
-            "refresh=True to empty this folder, or give another work_dir"
+            "rebuild=True to empty this folder, or give another work_dir"
         )
-    if refresh or is_stale:
+    if rebuild or is_stale:
         shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True, exist_ok=True)
     stamp.write_text(json.dumps(built_by))
@@ -603,6 +600,7 @@ def build_network_file(
             **build_options,
             **({"work_dir": str(work)} if "work_dir" in parameters else {}),
             **({"cache_dir": str(cache)} if "cache_dir" in parameters else {}),
+            **({"offline": offline} if "offline" in parameters else {}),
         )
         # Everything that describes the network, except clock times, so that
         # the same rules, sources and software give the same file
@@ -647,7 +645,7 @@ def build_network_file(
         if cached_file is not None and isinstance(error, OSError):
             error.add_note(
                 f"The cache still holds {name}: build_geograph(..., "
-                "local_files_only=True) loads it"
+                "offline=True) loads it"
             )
         raise
     if work_dir is None:
@@ -697,13 +695,13 @@ def main(argv: list[str] | None = None) -> None:
         "cache directory, removed after a build that succeeds)",
     )
     parser.add_argument(
-        "--refresh",
+        "--rebuild",
         action="store_true",
         help="download the sources and build again; the work folder is emptied "
         "first, also a --work-dir",
     )
     parser.add_argument(
-        "--local-files-only",
+        "--offline",
         action="store_true",
         help="use the cache only and download nothing; with --validate, check "
         "the cached network",
@@ -724,11 +722,11 @@ def main(argv: list[str] | None = None) -> None:
                 args.name,
                 args.region,
                 args.cache_dir,
-                options=dict(args.option),
+                pipeline_options=dict(args.option),
                 work_dir=args.work_dir,
-                refresh=args.refresh,
+                rebuild=args.rebuild,
                 # None lets SCGRAPH_OFFLINE decide
-                local_files_only=args.local_files_only or None,
+                offline=args.offline or None,
                 run_validation_cases=args.validate,
             )
         )

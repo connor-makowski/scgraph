@@ -1,6 +1,6 @@
 """What every module needs to fetch and write a file safely: a write under a temporary
 name that is then renamed, the download of a file, the session and the check of a
-download by byte ranges, and the reader of `SCGRAPH_OFFLINE`.
+download by byte ranges, and the readers of `SCGRAPH_OFFLINE` and of `offline`.
 
 This module is internal.
 """
@@ -14,6 +14,8 @@ from pathlib import Path
 
 import requests
 from requests.adapters import HTTPAdapter, Retry
+
+from scgraph.infrastructure.argument_checks import check_is_bool
 
 # The records of a download keep the logger name that the documents show.
 logger = logging.getLogger("scgraph.pipelines")
@@ -42,6 +44,21 @@ def is_offline() -> bool:
     if value not in ("", "0", "1"):
         raise ValueError(f"SCGRAPH_OFFLINE must be 1 or 0, not '{value}'")
     return value == "1"
+
+
+def resolve_offline(offline: bool | None) -> bool:
+    """Return whether a call may download nothing: `offline`, or the value of the
+    environment variable `SCGRAPH_OFFLINE` when `offline` is None.
+
+    Raises:
+        TypeError: `offline` is neither a bool nor None.
+        ValueError: `offline` is None and the variable has a value that
+            `is_offline` refuses.
+    """
+    if offline is None:
+        return is_offline()
+    check_is_bool(offline, "offline")
+    return offline
 
 
 @contextmanager

@@ -39,7 +39,7 @@ WHAT A PIPELINE MODULE HOLDS
     - `download`, optional: a download function for this source only (see below).
 - `PIPELINE_VERSION`: an integer, with one use: the runner builds again a network
   of the cache that another `PIPELINE_VERSION` built, or that it cannot read (with
-  `local_files_only`, it warns and loads the file). Raise it when the same
+  `offline`, it warns and loads the file). Raise it when the same
   sources would give another graph, in the release of scgraph that brings the
   change. Do not raise it for a change that leaves the graph the same. Never lower it
   after a release. A network release does not read it: its tag names it.
@@ -60,7 +60,9 @@ WHAT A PIPELINE MODULE HOLDS
   `build` may take a keyword `work_dir`. The runner then passes its work folder. A
   long build keeps files there between its steps, and a later build resumes from
   them. `build` may also take a keyword `cache_dir`. The runner then passes the
-  cache directory, where `osm_extract_ways` keeps the elevation tiles.
+  cache directory, where `osm_extract_ways` keeps the elevation tiles. `build` may
+  also take a keyword `offline`. The runner then passes whether the call is offline,
+  which the elevation step reads.
 - `VALIDATION`, optional: `{"cases": [...]}`, the cases that the built network must
   pass. A case describes a known route of the real world. The docstring of
   `steps/step4_validation_cases` describes the kinds of cases, their rules and the entries
@@ -265,7 +267,7 @@ THE OPTIONS
 
 An option is a choice of the caller that changes the network, such as the classes of
 the ways to keep. The caller gives the options to `build_geograph` as
-`options={name: value}`. A pipeline declares its options in two places:
+`pipeline_options={name: value}`. A pipeline declares its options in two places:
 
 - a name between braces in a source URL, other than `{region}`. The caller must
   give this option, as a string. Example: the source URL `{url}` of

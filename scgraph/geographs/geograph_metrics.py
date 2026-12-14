@@ -9,6 +9,7 @@ of each metric reads.
 """
 
 from dataclasses import replace
+from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.geometry.distances import get_units_per_km
 from scgraph.metrics.metric import (
     Metric,
@@ -389,8 +390,7 @@ class GeoGraphMetrics:
         - `ValueError`: An argument breaks a rule above. The message names the argument, or the two nodes of the first edge with a weight below zero or not a number
         """
         self._sync_graph_edits()
-        if not isinstance(lazy, bool):
-            raise TypeError("lazy must be a bool.")
+        check_is_bool(lazy, "lazy")
         self._check_metric_name(name)
         self._check_one_weight_definition(
             weight_per_km, weighted_sum_of, edge_weight_fn
@@ -723,10 +723,9 @@ class GeoGraphMetrics:
         - `requests.RequestException`: A download failed. The geograph gets no elevations
         - `ValueError`: An edge climbs or descends more than 6,553.5 m, the most that the decimetres of the geograph hold, also without a save
         """
-        if not (offline is None or isinstance(offline, bool)):
-            raise TypeError(f"offline must be a bool or None, not {offline!r}")
-        if not isinstance(keep_tiles, bool):
-            raise TypeError(f"keep_tiles must be a bool, not {keep_tiles!r}")
+        if offline is not None:
+            check_is_bool(offline, "offline")
+        check_is_bool(keep_tiles, "keep_tiles")
         if self.has_elevations:
             warnings.warn(
                 "The geograph already has elevations: add_elevations() changes "
@@ -756,6 +755,7 @@ class GeoGraphMetrics:
         node_ids: list[int] | None = None,
         *,
         cache_dir: str | os.PathLike | None = None,
+        offline: bool | None = None,
         keep_tiles: bool = True,
     ) -> list[int | None]:
         """
@@ -770,14 +770,18 @@ class GeoGraphMetrics:
         Optional Arguments:
 
         - `node_ids`: The ids of the nodes, in the order of the result. None gives every node
-        - `cache_dir`, `keep_tiles`: As in `add_elevations`
+        - `cache_dir`, `offline`, `keep_tiles`: As in `add_elevations`. They apply only when the geograph has no elevations and the call reads the tiles
 
         Raises:
 
         - `TypeError`, `ValueError`: A node id is not the id of a node of the geograph. The check comes before any tile read
-        - `FileNotFoundError`: `SCGRAPH_OFFLINE` is `1`, and the cache does not hold a tile
+        - `TypeError`: `offline` is not a bool or None, or `keep_tiles` is not a bool
+        - `FileNotFoundError`: The call is offline, and the cache does not hold a tile
         - `requests.RequestException`: A download failed
         """
+        if offline is not None:
+            check_is_bool(offline, "offline")
+        check_is_bool(keep_tiles, "keep_tiles")
         node_count = len(self.nodes)
         if node_ids is None:
             node_ids = range(node_count)
@@ -791,7 +795,7 @@ class GeoGraphMetrics:
                 node_mode_table=self.node_mode_table,
                 class_table=self.class_table,
                 cache_dir=cache_dir,
-                offline=None,
+                offline=offline,
                 keep_tiles=keep_tiles,
             )
         return [

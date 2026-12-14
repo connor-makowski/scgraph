@@ -43,10 +43,10 @@ from scgraph.network_distribution import built_in_geographs
 from scgraph.network_distribution.released_files import fetch_released_file
 from scgraph.pipelines import BUILDABLE_NETWORKS
 from scgraph.network_distribution import network_release as pinned_network_release
-from scgraph.infrastructure.files import is_offline
+from scgraph.infrastructure.argument_checks import check_is_bool
+from scgraph.infrastructure.files import resolve_offline
 from scgraph.network_distribution.cache_directory import resolve_cache_dir
 from scgraph.infrastructure.step_logs import log_step
-from scgraph.search.graph_utils import check_loader_arguments
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph.geographs.geograph import GeoGraph
@@ -65,49 +65,32 @@ RELEASED_GEOGRAPHS = tuple(pinned_network_release.NETWORKS)
 def _load_network(
     name: str,
     cache_dir: str | os.PathLike | None,
-    geograph_url: str,
-    reduce_iterations: int,
-    local_files_only: bool | None,
+    offline: bool,
     network_release: str | None,
     content_sha256: str | None,
-    load_intermediate_nodes: bool,
+    load_shapes: bool,
 ) -> "GeoGraph":
     """Load the network of `GeoGraph.load_geograph` now. The arguments are those of
-    that method."""
+    that method, with `offline` resolved."""
     from scgraph.geographs.geograph import GeoGraph
 
-    if local_files_only is None:
-        local_files_only = is_offline()
     cache_path = resolve_cache_dir(cache_dir)
-    # A caller that passes its own `geograph_url` hosts `.graphjson` files, and
-    # one of them may have the name of a released network. That name then loads
-    # the file of the caller.
-    if (
-        name in RELEASED_GEOGRAPHS
-        and geograph_url == built_in_geographs.GEOGRAPH_URL
-    ):
+    if name in RELEASED_GEOGRAPHS:
         released_file = fetch_released_file(
             name=name,
             tag=network_release,
-            load_intermediate_nodes=load_intermediate_nodes,
+            has_shapes=load_shapes,
             content_sha256=content_sha256,
             cache_path=cache_path,
-            local_files_only=local_files_only,
+            offline=offline,
         )
-        return GeoGraph.load_from_scgraph(
-            str(released_file), reduce_iterations=reduce_iterations
-        )
-    if (network_release, content_sha256, load_intermediate_nodes) != (
-        None,
-        None,
-        True,
-    ):
+        return GeoGraph.load_from_scgraph(str(released_file))
+    if (network_release, content_sha256, load_shapes) != (None, None, True):
         raise ValueError(
             f"'{name}' is not loaded from a network release: its name is not in "
             "the network release that this scgraph loads "
-            f"({pinned_network_release.TAG}), or `geograph_url` is given. "
-            "`network_release`, `content_sha256` and `load_intermediate_nodes` "
-            "do not apply to it"
+            f"({pinned_network_release.TAG}). `network_release`, "
+            "`content_sha256` and `load_shapes` do not apply to it"
         )
     cache_path.mkdir(parents=True, exist_ok=True)
     cached_file = cache_path.joinpath(f"{name}.graphjson")
@@ -115,29 +98,21 @@ def _load_network(
     converted = cache_path.joinpath(f"{name}.scgraph")
     if converted.exists():
         try:
-            return GeoGraph.load_from_scgraph(
-                str(converted),
-                reduce_iterations=reduce_iterations,
-                lazy=False,
-            )
+            return GeoGraph.load_from_scgraph(str(converted))
         except ValueError:  # damaged, or another format: converted again
             pass
     if not cached_file.exists():
-        if local_files_only:
+        if offline:
             raise FileNotFoundError(
                 f"Geograph '{name}' is not in the cache ({cache_path}) and "
-                "local_files_only=True (or SCGRAPH_OFFLINE=1) forbids downloading it"
+                "offline=True (or SCGRAPH_OFFLINE=1) forbids downloading it"
             )
         files.download_published_file(
-            f"{geograph_url}/{name}.graphjson", cached_file
+            f"{built_in_geographs.GEOGRAPH_URL}/{name}.graphjson", cached_file
         )
     # Written in Hilbert order (nodes close on the globe get close ids): node ids
     # differ from the .graphjson's, which the nodes keep as their external_node_ids
-    # The network is reduced after the save: by the load of the network file,
-    # or below when the cache can't be written. So this load does not reduce.
-    geograph = GeoGraph.load_from_graphjson(
-        str(cached_file), reduce_iterations=0
-    )
+    geograph = GeoGraph.load_from_graphjson(str(cached_file))
     geograph.node_mode_table = [{"name": None, "source": cached_file.name}]
     # The save rounds the points to 1e-7 degree, as OSM: the file's compact
     # encoding (a few published ports have 9 decimals, from arcseconds)
@@ -146,7 +121,7 @@ def _load_network(
         sha256 = hashlib.file_digest(file, "sha256").hexdigest()
     source = {
         "name": cached_file.name,
-        "url": f"{geograph_url}/{cached_file.name}",
+        "url": f"{built_in_geographs.GEOGRAPH_URL}/{cached_file.name}",
         "sha256": sha256,
     }
     try:
@@ -161,42 +136,38 @@ def _load_network(
         geograph = GeoGraph._from_network_arrays(
             *geograph._get_network_arrays()
         )
-        geograph.create_reduction(reduce_iterations, lazy=True)
         if len(geograph.nodes):  # as load_from_scgraph
             geograph.snap_index  # noqa: B018 (reading it builds the index)
         return geograph
     del geograph  # one copy of the network in memory at a time
-    return GeoGraph.load_from_scgraph(
-        str(converted), reduce_iterations=reduce_iterations, lazy=False
-    )
+    return GeoGraph.load_from_scgraph(str(converted))
 
 
 class GeoGraphNetworks:
     @staticmethod
     def load_geograph(
         name: str,
-        cache_dir: str | os.PathLike | None = None,
-        geograph_url: str = built_in_geographs.GEOGRAPH_URL,
-        reduce_iterations: int = -1,
-        lazy: bool = False,
         *,
-        local_files_only: bool | None = None,
         network_release: str | None = None,
         content_sha256: str | None = None,
-        load_intermediate_nodes: bool = True,
+        load_shapes: bool = True,
+        cache_dir: str | os.PathLike | None = None,
+        offline: bool | None = None,
+        lazy: bool = False,
     ) -> "GeoGraph":
         """
         Function:
 
         - Load a built-in GeoGraph by name, using a local cache.
         - A network release is a set of networks that the maintainers of scgraph build from open sources and publish together under one tag. A network of a network release is a released network. The name of a released network, such as `europe`, `world_sea` or `world_multimodal`, loads that network. `list_geographs` gives every name, and `guides/networks.md` describes each network (section *Released Networks*).
-        - For such a name, the first call downloads the network file, decompresses it, checks its content, then keeps it in the cache. Later calls read the cache without any network request. The arguments `network_release`, `content_sha256` and `load_intermediate_nodes` apply to these networks only. `select` gives a part of a network, such as its roads: `GeoGraph.load_geograph("europe").select(node_modes=["road"])`.
+        - For such a name, the first call downloads the network file, decompresses it, checks its content, then keeps it in the cache. Later calls read the cache without any network request. The arguments `network_release`, `content_sha256` and `load_shapes` apply to these networks only. `select` gives a part of a network, such as its roads: `GeoGraph.load_geograph("europe").select(node_modes=["road"])`.
+        - The geograph records the default reduction of `create_reduction`, which its first query builds. A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to call `remove_reduction()`.
         - The points below apply to the seven networks of scgraph 3.6.0 (`marnet`, `us_freeway`, ...), which are published as `.graphjson` files.
         - On first call for a given name, downloads the .graphjson file from GitHub into the cache directory.
         - On subsequent calls, loads directly from cache without any network requests.
         - The first load converts the .graphjson into a network file beside it (`<name>.scgraph`, much faster to load), which later loads read; the .graphjson is kept, and a damaged conversion is made again from it.
         - The conversion orders the nodes along a Hilbert curve, so that nodes close on the globe get close ids: node ids differ from those of the .graphjson (lengths do not; of two routes of exactly equal length, another may be returned), and `external_node_ids[i]` is node i's id in the .graphjson (its id in scgraph 3.6.0). `load_from_graphjson` on the cached .graphjson keeps its numbering.
-        - With `local_files_only=True` (or the environment variable `SCGRAPH_OFFLINE=1`), never downloads: a geograph that is not in the cache raises a FileNotFoundError.
+        - With `offline=True` (or the environment variable `SCGRAPH_OFFLINE=1`), never downloads: a geograph that is not in the cache raises a FileNotFoundError.
 
         Required Arguments:
 
@@ -205,33 +176,8 @@ class GeoGraphNetworks:
             - What: The name of the released or built-in geograph to load
             - Examples: 'europe', 'world_sea', 'north_america', 'world_multimodal'
 
-        Optional Arguments:
+        Optional Arguments, which are keyword-only. They come in the order of the questions that they answer: which file, how, where, when.
 
-        - `cache_dir`
-            - Type: str | None
-            - What: Path to the local cache directory where geograph files are stored
-            - Default: None: the `SCGRAPH_CACHE_DIR` environment variable if set, else the platform's cache directory
-                - Linux:   ~/.cache/scgraph/
-                - macOS:   ~/Library/Caches/scgraph/
-                - Windows: %LOCALAPPDATA%\\scgraph\\
-        - `geograph_url`
-            - Type: str
-            - What: The base URL where the built-in geograph .graphjson files are hosted
-            - Note: With another URL than the default, every name loads `<name>.graphjson` from that URL, also the name of a released network
-            - Note: Deprecated. A call that passes another URL than the default gets a `DeprecationWarning`, and scgraph 5.0 removes the parameter. To load your own network, use `load_from_graphjson` or `load_from_scgraph`
-        - `reduce_iterations`
-            - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
-            - Default: -1
-            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
-        - `lazy`
-            - Type: bool
-            - What: Whether to delay loading/fetching the geograph until its first use
-            - Default: False
-        - `local_files_only`
-            - Type: bool | None
-            - What: Whether to use only the cache, without any network request
-            - Default: None: True if the environment variable `SCGRAPH_OFFLINE` is `1`, else False
         - `network_release`
             - Type: str | None
             - What: The tag of the network release to load, for example 'networks-2026.11.20'
@@ -240,35 +186,51 @@ class GeoGraphNetworks:
             - Type: str | None
             - What: The `content_sha256` that the network file must have. It is the SHA-256 digest of the content of the file, and `get_scgraph_info` gives it. A file with another digest raises a ValueError. Pass it with `network_release` to load exactly the network of an earlier computation.
             - Default: None
-        - `load_intermediate_nodes`
+        - `load_shapes`
             - Type: bool
             - What: Whether to load the shapes of the edges. The shape of an edge is the list of points that draw it on a map between its two nodes. False downloads a file of about half the size. The route lengths are the same, and a `coordinate_path` then goes in a straight line from node to node.
             - Default: True
+        - `cache_dir`
+            - Type: str | os.PathLike | None
+            - What: Path to the local cache directory where geograph files are stored
+            - Default: None: the `SCGRAPH_CACHE_DIR` environment variable if set, else the platform's cache directory
+                - Linux:   ~/.cache/scgraph/
+                - macOS:   ~/Library/Caches/scgraph/
+                - Windows: %LOCALAPPDATA%\\scgraph\\
+        - `offline`
+            - Type: bool | None
+            - What: Whether to use only the cache, without any network request
+            - Default: None: True if the environment variable `SCGRAPH_OFFLINE` is `1`, else False
+        - `lazy`
+            - Type: bool
+            - What: Whether to delay loading/fetching the geograph until its first use
+            - Default: False
 
         Raises:
 
+        - `TypeError` if `load_shapes`, `offline` or `lazy` is not a bool (`offline` may also be None)
         - `ValueError` if the downloaded file is damaged, or if it is not the file that scgraph records for the network release that it loads by default. The file does not enter the cache.
         - `ValueError` if the file does not have the digest of `content_sha256`, or if `network_release` is not a tag
-        - `ValueError` if `network_release`, `content_sha256` or `load_intermediate_nodes` is passed for a network that is not loaded from a network release
-        - `FileNotFoundError` if the network release does not have the file, or with `local_files_only` if the file is not in the cache
+        - `ValueError` if `network_release`, `content_sha256` or `load_shapes` is passed for a network that is not loaded from a network release
+        - `FileNotFoundError` if the network release does not have the file, or with `offline` if the file is not in the cache
         - `ConnectionError` if the server refuses the download
         """
         from scgraph.geographs.geograph import LazyGeoGraph
 
-        check_loader_arguments(reduce_iterations, lazy)
-        # The warnings come from this call, also for a lazy load that reads the network
-        # later.
-        built_in_geographs.warn_deprecated_load(name, geograph_url)
+        check_is_bool(load_shapes, "load_shapes")
+        check_is_bool(lazy, "lazy")
+        offline = resolve_offline(offline)
+        # The warning comes from this call, also for a lazy load that reads the
+        # network later.
+        built_in_geographs.warn_deprecated_load(name)
         load_now = partial(
             _load_network,
             name,
             cache_dir,
-            geograph_url,
-            reduce_iterations,
-            local_files_only,
+            offline,
             network_release,
             content_sha256,
-            load_intermediate_nodes,
+            load_shapes,
         )
         return LazyGeoGraph(load_now) if lazy else load_now()
 
@@ -326,7 +288,7 @@ class GeoGraphNetworks:
                 *RELEASED_GEOGRAPHS,
             }
         )
-        # As in load_geograph: another URL hosts `.graphjson` files only
+        # Another URL hosts `.graphjson` files only
         released = set(RELEASED_GEOGRAPHS)
         if geograph_url != built_in_geographs.GEOGRAPH_URL:
             url = f"{geograph_url.rstrip('/')}/contents.txt"
@@ -564,27 +526,26 @@ class GeoGraphNetworks:
             ]
             | None
         ) = None,
-        region: str | None = None,
-        cache_dir: str | os.PathLike | None = None,
-        reduce_iterations: int = -1,
-        lazy: bool = False,
         *,
         pipeline: types.ModuleType | None = None,
-        options: dict | None = None,
+        region: str | None = None,
+        pipeline_options: dict | None = None,
+        cache_dir: str | os.PathLike | None = None,
         work_dir: str | os.PathLike | None = None,
-        refresh: bool = False,
-        local_files_only: bool | None = None,
+        rebuild: bool = False,
+        offline: bool | None = None,
         run_validation_cases: bool = False,
+        lazy: bool = False,
     ) -> "GeoGraph":
         """
         Function:
 
         - Download the online sources of a reference network once, build the network on this machine and keep it in the local cache; later calls load it from the cache, without any network request, until an upgrade of scgraph changes how that network is built
-        - With `local_files_only=True` (or the environment variable `SCGRAPH_OFFLINE=1`), nothing is downloaded: a network built with another version of its pipeline is loaded with a warning (one of another file format is refused), and one that is not in the cache raises a FileNotFoundError
+        - With `offline=True` (or the environment variable `SCGRAPH_OFFLINE=1`), nothing is downloaded: a network built with another version of its pipeline is loaded with a warning (one of another file format is refused), and one that is not in the cache raises a FileNotFoundError
         - Sources can take several GB (an OpenStreetMap extract of a country): a download above 100 MB is announced with a logging warning before it starts; `logging.basicConfig(level=logging.INFO)` shows each download and the credit to cite, and the DEBUG level shows each step of the build with its counts
         - These networks are not the files that `load_geograph` returns: their node numbers differ, and the road and rail networks have more nodes, which the reduction at the load hides from a search
         - The network file's header says what built it (pipeline, sources and the time their data is up to, software): `GeoGraph.get_scgraph_info(file)` reads it
-        - The cache keeps one network for each name, region and set of `options`
+        - The cache keeps one network for each name, region and set of `pipeline_options`
         - `GeoGraph.list_buildable_geographs()` lists the networks, their options and who to credit
 
         Required Arguments: one of `name` and `pipeline`
@@ -592,53 +553,50 @@ class GeoGraphNetworks:
         - `name`
             - Type: str | None
             - What: The name of a network of scgraph (see `GeoGraph.list_buildable_geographs()`)
+            - Note: The only argument that a call may give by position
         - `pipeline`
             - Type: module | None
+            - Note: Keyword-only
             - What: A pipeline module of your own, with the contract of `scgraph.pipelines` (for example a copy of one, adapted); it is cached under its last name (`my.cycleways` in `networks/cycleways/`), which must not be the name of a network of scgraph; two modules with the same last name share that cache entry, and `list_buildable_geographs` does not list it
 
-        Optional Arguments:
+        Optional Arguments, which are keyword-only. They come in the order of the questions that they answer: which network, where the files are, what is checked, when.
 
         - `region`
             - Type: str | None
             - What: The region of a network that needs one (`needs_region` in `list_buildable_geographs()`, or a pipeline with `{region}` in a source URL); for `osm_region_multimodal`, the path of a Geofabrik extract, as in its download URL: 'europe/luxembourg', 'north-america/us/texas' (all of them: https://download.geofabrik.de/index-v1-nogeom.json)
             - Default: None
-        - `options`
+        - `pipeline_options`
             - Type: dict | None
             - What: The options of the network, as `{name: value}`: the choices of the caller that change the network. Each network has its own options: `list_buildable_geographs()` gives their names and their defaults. The docstring of its module, such as `scgraph.pipelines.osm_extract_ways`, describes each one. A value is a string, a number, a boolean, None, a list or a dict
             - Default: None: no option
-            - Example: `GeoGraph.build_geograph("osm_extract_ways", options={"url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf", "classes": ["primary", "secondary"]})`
+            - Example: `GeoGraph.build_geograph("osm_extract_ways", pipeline_options={"url": "https://download.geofabrik.de/europe/monaco-latest.osm.pbf", "classes": ["primary", "secondary"]})`
             - Note: An option with its default value counts as an option that is not given. For `osm_extract_ways`, the same classes in another order are the same options
             - Note: An option that the network does not have raises a ValueError before any download. `osm_extract_ways` also refuses then an address with another ending, a name that is not a class, and an unknown travel profile
         - `cache_dir`
             - Type: str | None
             - What: Path to the local cache directory
             - Default: None: the `SCGRAPH_CACHE_DIR` environment variable if set, else the platform's cache directory (as in `load_geograph`)
-        - `reduce_iterations`
-            - Type: int
-            - What: Number of reduction iterations to perform upon loading. If -1, the default, reduces iteratively until convergence, with the default reduction rule of `create_reduction`. If 0, loads the network with no reduction, as release 3.6 did. Route lengths are the same in both cases, up to rounding in their last digits.
-            - Default: -1
-            - Note: A reduction makes the first query longer, and each later query faster. `guides/routing.md` (section *Graph Reduction*) says when to pass 0.
-        - `lazy`
-            - Type: bool
-            - What: Whether to delay downloading or loading the geograph until its first use
-            - Default: False
         - `work_dir`
             - Type: str | os.PathLike | None
             - What: The work folder, where the build keeps the downloaded sources and the files of its steps, so that a long build can be resumed
             - Default: None: a folder in the cache directory, which the build removes after it succeeds
             - Note: The build does not remove a folder that you give. A build that fails keeps its work folder, and the next call resumes from it
-            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the region, the options and the version of scgraph. When it records other values, the files of the folder may follow old rules. The build then empties its own folder, and refuses a `work_dir` that you give, with a RuntimeError, unless you pass `refresh=True`
-        - `refresh`
+            - Note: The file `scgraph_work.json` of the folder records the pipeline, its `PIPELINE_VERSION`, the region, the options and the version of scgraph. When it records other values, the files of the folder may follow old rules. The build then empties its own folder, and refuses a `work_dir` that you give, with a RuntimeError, unless you pass `rebuild=True`
+        - `rebuild`
             - Type: bool
             - What: Whether to download the sources and build the network again even if the cache holds a current build. The build empties the work folder first, also a `work_dir` that you give
             - Default: False
-        - `local_files_only`
+        - `offline`
             - Type: bool | None
             - What: Whether to use only the cache, without any network request
             - Default: None: True if the environment variable `SCGRAPH_OFFLINE` is `1`, else False
         - `run_validation_cases`
             - Type: bool
             - What: Whether to check the built network against the validation cases of its pipeline; a network that fails is not kept in the cache, and a RuntimeError names the failed cases; a network that the cache already holds is checked as it is, and stays
+            - Default: False
+        - `lazy`
+            - Type: bool
+            - What: Whether to delay downloading or loading the geograph until its first use
             - Default: False
 
         Returns:
@@ -647,30 +605,33 @@ class GeoGraphNetworks:
 
         Raises:
 
-        - `RuntimeError` with `run_validation_cases` if the network fails a validation case, or if `work_dir` holds the files of a build of another version and `refresh` is false
-        - `TypeError` if the option `classes` is a string (give a list of names), or if the option `add_elevations` is not a bool
-        - `ValueError` for not one of `name` and `pipeline`, an unknown name, a pipeline module named like a network of scgraph, a missing, refused or invalid region, a region without a source, an option that the network does not have, or a missing option, before any large download; with `local_files_only`, for `refresh=True` or a cached network of another file format
-        - `FileNotFoundError` with `local_files_only` if the network is not in the cache
+        - `RuntimeError` with `run_validation_cases` if the network fails a validation case, or if `work_dir` holds the files of a build of another version and `rebuild` is false
+        - `TypeError` if the option `classes` is a string (give a list of names), if the option `add_elevations` is not a bool, or if `rebuild`, `run_validation_cases` or `lazy` is not a bool
+        - `ValueError` for not one of `name` and `pipeline`, an unknown name, a pipeline module named like a network of scgraph, a missing, refused or invalid region, a region without a source, an option that the network does not have, or a missing option, before any large download; with `offline`, for `rebuild=True` or a cached network of another file format
+        - `FileNotFoundError` with `offline` if the network is not in the cache
         - `ImportError` for the OpenStreetMap networks if `osmium` is not installed (`pip install scgraph[osm]`), before downloading the extract
         - `requests.HTTPError` or `ConnectionError` if a source can't be downloaded; a network already cached stays there. A build that fails keeps its downloaded sources in the work folder (`.work/` of the cache directory). The next call resumes from it. `clear_geograph_cache()` removes it
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
-        check_loader_arguments(reduce_iterations, lazy)
+        check_is_bool(rebuild, "rebuild")
+        check_is_bool(run_validation_cases, "run_validation_cases")
+        check_is_bool(lazy, "lazy")
+        offline = resolve_offline(offline)
         if lazy:
-            options_copy = dict(options) if options is not None else None
+            options_copy = (
+                dict(pipeline_options) if pipeline_options is not None else None
+            )
             return LazyGeoGraph(
                 lambda: GeoGraph.build_geograph(
-                    name=name,
-                    region=region,
-                    cache_dir=cache_dir,
-                    reduce_iterations=reduce_iterations,
-                    lazy=False,
+                    name,
                     pipeline=pipeline,
-                    options=options_copy,
+                    region=region,
+                    pipeline_options=options_copy,
+                    cache_dir=cache_dir,
                     work_dir=work_dir,
-                    refresh=refresh,
-                    local_files_only=local_files_only,
+                    rebuild=rebuild,
+                    offline=offline,
                     run_validation_cases=run_validation_cases,
                 )
             )
@@ -681,15 +642,13 @@ class GeoGraphNetworks:
             region,
             cache_dir,
             pipeline=pipeline,
-            options=options,
+            pipeline_options=pipeline_options,
             work_dir=work_dir,
-            refresh=refresh,
-            local_files_only=local_files_only,
+            rebuild=rebuild,
+            offline=offline,
             run_validation_cases=run_validation_cases,
         )
-        return GeoGraph.load_from_scgraph(
-            network_path, reduce_iterations=reduce_iterations
-        )
+        return GeoGraph.load_from_scgraph(network_path)
 
     @staticmethod
     def list_buildable_geographs() -> list[dict]:

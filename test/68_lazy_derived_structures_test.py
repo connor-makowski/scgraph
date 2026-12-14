@@ -1005,6 +1005,8 @@ def test_remove_metric_clears_metric_hierarchies():
 
 def test_geograph_merge_keeps_created_metrics_and_implicit_length_hierarchy():
     geograph = _build_geograph()
+    # The implicit hierarchy of a reduced geograph is built on its reduced graph
+    geograph.remove_reduction()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
         _GEO_ORIGIN, _GEO_DESTINATION, algorithm_fn="contraction_hierarchy"
@@ -1542,6 +1544,8 @@ def test_geograph_reset_cache_refuses_invalid_targets_without_clearing(
 
 def test_geograph_implicit_hierarchy_query_on_metric_is_rebuilt_by_prepare():
     geograph = _build_geograph()
+    # The implicit hierarchy of a reduced geograph is built on its reduced graph
+    geograph.remove_reduction()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
         _GEO_ORIGIN,
@@ -1562,6 +1566,8 @@ def test_geograph_callable_hierarchy_query_on_metric_is_rebuilt_by_prepare():
         return self.contraction_hierarchy(origin_id, destination_id)
 
     geograph = _build_geograph()
+    # The implicit hierarchy of a reduced geograph is built on its reduced graph
+    geograph.remove_reduction()
     geograph.create_metric("cost", weight_per_km=2.0)
     geograph.get_shortest_path(
         _GEO_ORIGIN,

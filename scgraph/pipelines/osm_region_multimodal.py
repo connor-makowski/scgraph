@@ -139,6 +139,7 @@ SOURCES AND LIMITS
 import logging
 import os
 
+from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.network_assembly import assembly
 from scgraph.geometry.coordinates import decode_coordinate
 from scgraph.network_model.node_modes import (
@@ -200,10 +201,8 @@ def resolve_options(options: dict) -> dict:
         ValueError: The travel profile or a rule is unknown. A class is not a
             class of roads or of ferries.
     """
-    if not isinstance(options.get("add_elevations", False), bool):
-        raise TypeError(
-            f"add_elevations is true or false: got {options['add_elevations']!r}"
-        )
+    if "add_elevations" in options:
+        check_is_bool(options["add_elevations"], "add_elevations")
     read_travel_profile(
         options.get("travel_profile", DEFAULT_TRAVEL_PROFILE),
         options.get("travel_profile_rules"),
@@ -273,6 +272,7 @@ def build(
     cache_dir: str | os.PathLike | None = None,
     add_elevations: bool = False,
     keep_tiles: bool = True,
+    offline: bool | None = None,
 ) -> tuple[dict, list[dict], list[dict]]:
     """Build the multimodal network of a region. `osm_world_multimodal` calls this
     function with other values of the keywords.
@@ -295,6 +295,8 @@ def build(
             the edges.
         keep_tiles: False deletes each elevation tile that the build downloaded, after
             its read.
+        offline: Whether the elevation step reads only the tiles of the cache. None
+            is True when the environment variable `SCGRAPH_OFFLINE` is `1`.
 
     Returns:
         `(arrays, node_mode_table, class_table)`: the arrays of the network file, its
@@ -396,6 +398,7 @@ def build(
                 NODE_MODE_TABLE,
                 class_table,
                 cache_dir,
+                offline,
                 keep_tiles,
             )
             counts["edges"] = len(graph["edge_destination_node_ids"])

@@ -34,9 +34,7 @@ def _two_way_road(start, end, shape=None, edge_class=None, edge_mode="road"):
     return GeoGraph(
         graph=[{1: 100}, {0: 100}],
         nodes=[start, end],
-        intermediate_nodes=(
-            None if shape is None else [{1: shape}, {0: shape[::-1]}]
-        ),
+        shapes=(None if shape is None else [{1: shape}, {0: shape[::-1]}]),
         class_table=edge_class
         and [{"name": edge_class, "edge_mode": edge_mode}],
         edge_classes=edge_class and [{1: edge_class}, {0: edge_class}],
@@ -99,7 +97,7 @@ def test_a_metric_of_the_caller_reads_the_elevations_of_an_edge(tmp_path):
     roads = GeoGraph(
         graph=[{1: 30, 2: 20}, {0: 30, 2: 20}, {0: 20, 1: 20}],
         nodes=[[0.5, 0.1], [0.5, 0.3], [0.8, 0.2]],
-        intermediate_nodes=[{1: [[0.5, 0.8]]}, {0: [[0.5, 0.8]]}, {}],
+        shapes=[{1: [[0.5, 0.8]]}, {0: [[0.5, 0.8]]}, {}],
     )
     roads.add_elevations(cache_dir=tmp_path)
 
@@ -208,6 +206,12 @@ def test_add_elevations_offline_without_the_tile_raises(tmp_path):
     with pytest.raises(FileNotFoundError, match="N00E000"):
         road.add_elevations(cache_dir=tmp_path, offline=True)
     assert not road.has_elevations
+
+
+def test_get_node_elevations_offline_without_the_tile_raises(tmp_path):
+    road = _two_way_road([0.5, 0.2], [0.5, 0.5])
+    with pytest.raises(FileNotFoundError, match="N00E000"):
+        road.get_node_elevations(cache_dir=tmp_path, offline=True)
 
 
 # The tiles mark a void with -32768, and the tiles of the United States also with

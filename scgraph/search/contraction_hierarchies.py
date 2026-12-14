@@ -121,6 +121,7 @@ then scans node 3, at 7, and reaches node 0 at 7 + 3 = 10. Node 0 is not queued,
 """
 
 import json
+import os
 from heapq import heappush, heappop, heapify
 from math import isfinite
 from collections.abc import Callable
@@ -171,7 +172,7 @@ def _check_hierarchy_weight(
 
 
 class CHGraphIO:
-    def save_as_chjson(self, filename: str) -> None:
+    def save_as_chjson(self, filename: str | os.PathLike) -> None:
         """
         Function:
 
@@ -180,7 +181,7 @@ class CHGraphIO:
         Required Arguments:
 
         - `filename`
-            - Type: str
+            - Type: str | os.PathLike
             - What: The filename to save the JSON file as
             - Note: The filename must end with .chjson
 
@@ -188,6 +189,7 @@ class CHGraphIO:
 
         - None
         """
+        filename = os.fspath(filename)
         if not filename.endswith(".chjson"):
             raise ValueError("Filename must end with .chjson")
 
@@ -211,7 +213,7 @@ class CHGraphIO:
             )
 
     @classmethod
-    def load_from_chjson(cls, filename: str) -> "CHGraph":
+    def load_from_chjson(cls, filename: str | os.PathLike) -> "CHGraph":
         """
         Function:
 
@@ -220,7 +222,7 @@ class CHGraphIO:
         Required Arguments:
 
         - `filename`
-            - Type: str
+            - Type: str | os.PathLike
             - What: The filename of the JSON file to load
             - Note: The filename must end with .chjson
 
@@ -233,6 +235,7 @@ class CHGraphIO:
         - `ValueError`: The file is not a saved CHGraph, its parts do not have `nodes_count` entries, a destination id is not a node, or a weight is negative or NaN
         - `TypeError`: A destination id or a weight of the file has a wrong type
         """
+        filename = os.fspath(filename)
         if not filename.endswith(".chjson"):
             raise ValueError("Filename must end with .chjson")
 

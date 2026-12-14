@@ -48,14 +48,15 @@ SOURCES AND LIMITS
   own.
 - A server may replace the file at an address: Geofabrik does it for its `-latest`
   files, and BBBike for each city. The cache keeps the network of the first build,
-  and `refresh=True` downloads the extract and builds it again.
+  and `rebuild=True` downloads the extract and builds it again.
 - The build takes the memory of `GeoGraph.load_from_osm`: its docstring gives the
   figure. A later call loads the network from the cache.
 - An address with another ending, a name that is not a class, an unknown travel
-  profile or rule, or an `add_elevations` that is not true or false raises an error
+  profile or rule, or a `load_shapes` or an `add_elevations` that is not true or false raises an error
   before any download.
 """
 
+from scgraph.infrastructure.argument_checks import check_is_bool
 from scgraph.network_assembly import assembly
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
 from scgraph.network_model.node_modes import get_default_node_mode_table
@@ -116,8 +117,8 @@ def resolve_options(options: dict) -> dict:
 
     Raises:
         TypeError: `classes` is a string: a list of names is expected. A rule of
-            the travel profile has the wrong type. `add_elevations` is not true or
-            false.
+            the travel profile has the wrong type. `load_shapes` or `add_elevations`
+            is not true or false.
         ValueError: The address has another ending. `classes` holds a name that is
             not a class, or names that `GeoGraph.load_from_osm` does not load
             together, such as roads with railway lines. The travel profile or a
@@ -128,10 +129,9 @@ def resolve_options(options: dict) -> dict:
             f"The address of an extract ends with one of {_EXTRACT_SUFFIXES}: "
             f"got {options['url']}"
         )
-    if not isinstance(options.get("add_elevations", False), bool):
-        raise TypeError(
-            f"add_elevations is true or false: got {options['add_elevations']!r}"
-        )
+    for flag in ("load_shapes", "add_elevations"):
+        if flag in options:
+            check_is_bool(options[flag], flag)
     read_travel_profile(
         options.get("travel_profile", DEFAULT_TRAVEL_PROFILE),
         options.get("travel_profile_rules"),
@@ -153,6 +153,7 @@ def build(
     load_shapes: bool = True,
     add_elevations: bool = False,
     cache_dir: str | None = None,
+    offline: bool | None = None,
 ) -> tuple[dict, list[dict], list[dict]]:
     """Read the ways of the extract, as `GeoGraph.load_from_osm` reads them.
 
@@ -165,6 +166,8 @@ def build(
         add_elevations: Whether the build adds the elevations of the nodes and of
             the edges.
         cache_dir: The cache directory, which keeps the elevation tiles.
+        offline: Whether the elevation step reads only the tiles of the cache. None
+            is True when the environment variable `SCGRAPH_OFFLINE` is `1`.
 
     Returns:
         `(arrays, node_mode_table, class_table)`: the arrays of the network file,
@@ -209,6 +212,7 @@ def build(
             node_mode_table,
             class_table,
             cache_dir,
+            offline,
             keep_tiles=True,
         )
     return arrays, node_mode_table, class_table

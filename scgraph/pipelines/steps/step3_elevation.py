@@ -28,6 +28,7 @@ def add_elevations(
     node_mode_table: list[dict],
     class_table: list[dict] | None,
     cache_dir: str | os.PathLike | None,
+    offline: bool | None,
     keep_tiles: bool,
 ) -> None:
     """Add the elevation arrays of a network file to the arrays of a graph: the
@@ -45,6 +46,7 @@ def add_elevations(
         class_table: The classes that `edge_class_ids` gives, or None for a graph
             without classes. A ferry, a sea lane or a flight climbs nothing.
         cache_dir: The cache directory that keeps the tiles.
+        offline: As in `GeoGraph.add_elevations`.
         keep_tiles: As in `GeoGraph.add_elevations`. The world build gives False.
 
     Raises:
@@ -59,7 +61,7 @@ def add_elevations(
             node_mode_table=node_mode_table,
             class_table=class_table,
             cache_dir=cache_dir,
-            offline=None,
+            offline=offline,
             keep_tiles=keep_tiles,
         )
     )

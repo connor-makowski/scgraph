@@ -1775,7 +1775,7 @@ def test_the_coordinate_paths_of_the_legs_follow_the_one_of_the_route():
     road_with_a_bend = GeoGraph(
         graph=[{1: 60.0}, {2: 60.0}, {}],
         nodes=[[0.0, 0.0], [0.0, 0.5], [0.0, 1.0]],
-        intermediate_nodes=[{1: [[0.1, 0.25]]}, {}, {}],
+        shapes=[{1: [[0.1, 0.25]]}, {}, {}],
     )
 
     route = road_with_a_bend.get_shortest_path(

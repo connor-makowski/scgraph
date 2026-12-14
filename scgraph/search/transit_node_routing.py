@@ -70,6 +70,7 @@ is not above the shortest length. Example: the shortest route 0, 1, 2 goes up fr
 """
 
 import json
+import os
 from heapq import heappush, heappop, heapify
 from math import isfinite
 from collections.abc import Callable
@@ -88,17 +89,18 @@ from scgraph.search.errors import PathNotFoundError
 
 
 class TNRGraphIO:
-    def save_as_tnrjson(self, filename: str) -> None:
+    def save_as_tnrjson(self, filename: str | os.PathLike) -> None:
         """
         Function:
         - Save the current TNRGraph as a JSON file
 
         Required Arguments:
         - `filename`
-            - Type: str
+            - Type: str | os.PathLike
             - What: The filename to save the JSON file as
             - Note: The filename must end with .tnrjson
         """
+        filename = os.fspath(filename)
         if not filename.endswith(".tnrjson"):
             raise ValueError("Filename must end with .tnrjson")
 
@@ -143,20 +145,21 @@ class TNRGraphIO:
             )
 
     @classmethod
-    def load_from_tnrjson(cls, filename: str) -> "TNRGraph":
+    def load_from_tnrjson(cls, filename: str | os.PathLike) -> "TNRGraph":
         """
         Function:
         - Load a TNRGraph from a JSON file
 
         Required Arguments:
         - `filename`
-            - Type: str
+            - Type: str | os.PathLike
             - What: The filename of the JSON file to load
 
         Raises:
         - `ValueError`: The file is not a saved TNRGraph, its parts do not have `nodes_count` entries, a destination id is not a node, or a weight is negative or NaN
         - `TypeError`: A destination id or a weight of the file has a wrong type
         """
+        filename = os.fspath(filename)
         if not filename.endswith(".tnrjson"):
             raise ValueError("Filename must end with .tnrjson")
 

@@ -399,7 +399,8 @@ def _load_on_node_modes(network, node_modes: tuple) -> GeoGraph:
     # No reduction: each kind of case other than coverage makes a few queries,
     # and the coverage rule calls `reset_cache`, which would force a reduction
     # rebuild if one were configured.
-    loaded = GeoGraph.load_from_scgraph(str(network), reduce_iterations=0)
+    loaded = GeoGraph.load_from_scgraph(str(network))
+    loaded.remove_reduction()
     if not node_modes or file_modes <= set(node_modes):
         return loaded
     # Every component stays: a case checks the network as the build wrote it

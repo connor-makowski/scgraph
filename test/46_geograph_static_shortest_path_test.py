@@ -504,6 +504,8 @@ def test_geograph_subclass_keeps_its_own_haversine():
         nodes=deepcopy(_MILES_NODES),
         geograph_units="mi",
     )
+    # A search on the reduced graph may call no heuristic
+    geograph.remove_reduction()
     _find_miles_route_length(
         geograph, "a_star", heuristic_fn=geograph.haversine
     )

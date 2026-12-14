@@ -65,6 +65,8 @@ def _example_geograph(
         if name == "euros":
             edge_weights.update(dict.fromkeys(edges_closed_in_euros, inf))
         geograph.create_metric(name, weight_per_km=1, edge_weights=edge_weights)
+    # The tests count the labels of a search on the network as it is
+    geograph.remove_reduction()
     return geograph
 
 
