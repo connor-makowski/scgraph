@@ -12,6 +12,7 @@ import pytest
 from scgraph import GeoGraph, pipelines
 from scgraph.network_model import network_file
 from scgraph.pipelines import derived_networks
+from scgraph.pipelines.derived_networks import __main__ as derived_command
 
 # The parent network of these tests. A node is `id: [latitude, longitude]`.
 # A road joins the nodes 1, 2 and 3 along the equator. A second road goes
@@ -534,13 +535,13 @@ def test_a_derived_file_fails_only_for_a_case_that_its_parent_file_passes(
     )
 
     # The whole network passes one case and fails two, as its parent file.
-    derived_networks.validate_derived_network_file(whole_file, denmark_file)
+    derived_command.validate_derived_network_file(whole_file, denmark_file)
     # The bbox cuts the road between the two towns. The message names this
     # case, and not the case of the port, which the parent file fails too.
     with pytest.raises(
         RuntimeError, match="passes: aarhus_to_copenhagen_intermodal$"
     ):
-        derived_networks.validate_derived_network_file(cut_file, denmark_file)
+        derived_command.validate_derived_network_file(cut_file, denmark_file)
 
 
 # A small world for the files of a network release, with the six modes of
@@ -632,7 +633,7 @@ def test_a_network_release_gets_two_files_for_each_derived_network(
     small_world_file, tmp_path
 ):
     written = derived_networks.derive_network_release_files(
-        small_world_file, tmp_path, run_validation_cases=False
+        small_world_file, tmp_path
     )
 
     assert [Path(path).name for path in written] == [
@@ -652,9 +653,7 @@ def test_the_index_of_a_network_release_describes_every_file(
     files.mkdir()
     previous.mkdir()
     shutil.copy(small_world_file, files)
-    derived_networks.derive_network_release_files(
-        small_world_file, files, run_validation_cases=False
-    )
+    derived_networks.derive_network_release_files(small_world_file, files)
 
     subprocess.run(
         [
@@ -690,7 +689,6 @@ def test_a_derived_network_has_the_modes_or_the_bbox_of_its_name(
         small_world_file,
         tmp_path,
         ["europe", "world_sea"],
-        run_validation_cases=False,
     )
 
     europe, europe_without_shapes, world_sea, _ = map(
@@ -725,7 +723,7 @@ def test_a_name_that_is_not_a_derived_network_is_refused(
 def test_the_derive_command_writes_without_validation_when_asked(
     small_world_file, tmp_path, capsys
 ):
-    derived_networks.main(
+    derived_command.main(
         [
             small_world_file,
             str(tmp_path),

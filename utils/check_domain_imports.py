@@ -12,9 +12,10 @@ else. A module of a domain never imports an entry point.
 
 The script reads every `import` of every module under `scgraph/` with `ast`, at the top
 of the file and inside functions. It prints each import that breaks the map, and exits
-with 1 if one of them is not in `EXCEPTIONS`. A folder that is not in `MAY_IMPORT` is a
-failure too: give it a line there. The script does not check an import under
-`TYPE_CHECKING`, nor an import of `scgraph.cpp`.
+with 1 if there is one. The map has no exception: move the module to the folder of its
+domain, or change the import. A folder that is not in `MAY_IMPORT` is a failure too: give
+it a line there. The script does not check an import under `TYPE_CHECKING`, nor an
+import of `scgraph.cpp`.
 
 Run it from the root of the repository: `python utils/check_domain_imports.py`.
 """
@@ -61,13 +62,6 @@ MAY_IMPORT = {
         "search",
         "geometry",
     },
-}
-
-# The imports that break the map and wait for their fix: (importing module, imported
-# module), both below `scgraph`, and an empty string for the package itself. Each entry
-# is a fault, and the list must become empty.
-EXCEPTIONS: set[tuple[str, str]] = {
-    ("pipelines.steps.step4_validation_cases.validation", "geographs.geograph"),
 }
 
 
@@ -155,12 +149,11 @@ def main() -> int:
                 print(f"{path}:{line}: the folder of `{imported}` has no line in MAY_IMPORT")
                 failures += 1
             elif not can_import(domain, imported_domain):
-                is_exception = (module, imported) in EXCEPTIONS
                 print(
                     f"{path}:{line}: `{module}` ({domain}) imports `{imported or 'scgraph'}`"
-                    f" ({imported_domain})" + ("  [waits for its fix]" if is_exception else "")
+                    f" ({imported_domain})"
                 )
-                failures += 0 if is_exception else 1
+                failures += 1
     if failures:
         print(f"{failures} import(s) break the map of the domains")
         return 1

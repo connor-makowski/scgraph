@@ -174,7 +174,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 - The address of any server works. It must end with `.osm.pbf`, `.osm` or `.osm.bz2`.
 - A wrong option raises a `ValueError` before any download: an option that the network does not have, an address with another ending, a name that is not a class, roads with railway lines, or a `load_turn_restrictions` or an `elevation` that is not true or false.
 
-**The command line.** `python -m scgraph.pipelines.network_builder NAME [--region R] [--option NAME=VALUE] [--cache-dir D]` builds a network without loading it, and prints the path of its file.
+**The command line.** `python -m scgraph.pipelines NAME [--region R] [--option NAME=VALUE] [--cache-dir D]` builds a network without loading it, and prints the path of its file.
 
 A build keeps its downloaded sources in a **work folder** of the cache. The file `scgraph_work.json` of this folder records the pipeline, its version, the region, the options and the version of scgraph. When a build finds other values, it empties its own folder. It refuses a `work_dir` that you give, unless you pass `refresh=True`. The docstring of `build_geograph` gives the rule.
 

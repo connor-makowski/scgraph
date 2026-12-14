@@ -1,13 +1,11 @@
 """The runner of the pipelines. `build_network_file` downloads the sources of a network, builds
 the network and keeps it in the cache. `GeoGraph.build_geograph` calls it, and its
-docstring gives the arguments.
+docstring gives the arguments. `validate_built_network` checks the geograph of a built
+network against the validation cases of its pipeline.
 
-`python -m scgraph.pipelines.network_builder NAME [--region R ...] [--cache-dir D] [--validate]`
-builds a network without loading it, and prints the path of its file. `--help` lists
-the other options.
+The command line is in `scgraph.pipelines.__main__`: `python -m scgraph.pipelines --help`.
 """
 
-import argparse
 import difflib
 import importlib
 import inspect
@@ -32,6 +30,10 @@ from scgraph.infrastructure.files import (
     download_file,
     identify_file,
     resolve_offline,
+)
+from scgraph.pipelines.steps.step4_validation_cases import (
+    load_validation_cases,
+    validate_network,
 )
 from scgraph.network_distribution.cache_directory import (
     CACHE_JSON,
@@ -69,25 +71,37 @@ def _clean_work(work: Path, cache: Path) -> None:
             break
 
 
-def _validate_pipeline(pipeline, name, regions, filename):
-    """Check the network file against the cases that the pipeline lists for the
-    regions. Raise a RuntimeError when a case fails. A pipeline without cases passes.
+def validate_built_network(
+    geograph,
+    name: str | None = None,
+    regions: Sequence[str] | None = None,
+    *,
+    pipeline: types.ModuleType | None = None,
+) -> None:
+    """Check the geograph of a network that a pipeline built against the validation
+    cases that the pipeline lists for the regions of the build. A pipeline without
+    cases passes.
+
+    Args:
+        geograph: The `GeoGraph` of the network file, as `validate_network` takes it.
+        name: The name of a pipeline of scgraph. Give `name` or `pipeline`.
+        regions: The regions of the build, as `build_network_file` takes them.
+        pipeline: A pipeline module of the caller, in place of `name`.
+
+    Raises:
+        ValueError: As `build_network_file`, for `name`, `pipeline` and `regions`.
+        RuntimeError: The network fails a case.
     """
+    pipeline, name = _resolve_pipeline(name, pipeline)
+    regions = _resolve_regions(pipeline, name, regions)
     validation = getattr(pipeline, "VALIDATION", None)
     if not validation:
         return
-    from scgraph.pipelines.steps.step4_validation_cases import (
-        load_validation_cases,
-        validate_network,
-    )
-
     cases = load_validation_cases(validation, regions=regions)
     if not cases:
         return
     logger.info("Validating %s against %d case(s)", name, len(cases))
-    # validate_network releases the file before it returns. The caller then
-    # moves the file into the cache, and Windows cannot move a mapped file.
-    result = validate_network(filename, cases)
+    result = validate_network(geograph, cases)
     if not result.is_success:
         raise RuntimeError(
             f"Pipeline validation failed for {name}: {result.summary()}"
@@ -562,7 +576,7 @@ def build_network_file(
     work_dir: str | os.PathLike | None = None,
     rebuild: bool = False,
     offline: bool | None = None,
-    run_validation_cases: bool = False,
+    check_built_file: Callable[[str], None] | None = None,
 ) -> str:
     """Build a network into the local cache and return the path of its file.
 
@@ -596,11 +610,13 @@ def build_network_file(
             `work_dir` that the caller gives.
         offline: Use the cache only, and download nothing. None takes True
             when the environment variable `SCGRAPH_OFFLINE` is `1`.
-        run_validation_cases: Check the network against its validation cases. A network that is
-            built is checked before it enters the cache. If it fails, the cache stays
-            unchanged. A network that the cache already holds is checked as it is.
-            With `offline=True`, the call checks the cached network and
-            downloads nothing.
+        check_built_file: A function that takes the path of a network file, and raises
+            an error when the network is not valid. The function checks a network that
+            is built before it enters the cache. If the check raises, the cache stays
+            unchanged. It also checks a network that the cache already holds, as it is.
+            The function must release the file before it returns: Windows cannot move
+            a file that is open. `validate_built_network` is such a check, once the
+            file is open as a geograph. None checks nothing.
 
     Returns:
         The path of the network file in the cache.
@@ -615,8 +631,9 @@ def build_network_file(
             missing. With `offline`: `rebuild` is true, or scgraph cannot
             read the cached file.
         FileNotFoundError: The network is not in the cache, with `offline`.
-        RuntimeError: The network fails its validation. Or `work_dir` holds the files
-            of a build of another version, and `rebuild` is false.
+        RuntimeError: `work_dir` holds the files of a build of another version, and
+            `rebuild` is false.
+        Exception: The error that `check_built_file` raises.
         requests.HTTPError: A source cannot be downloaded.
     """
     offline = resolve_offline(offline)
@@ -629,8 +646,8 @@ def build_network_file(
     # cache.json names the network file, which is named by its content
     cached_file = find_cached_file(folder.joinpath(CACHE_JSON))
     if not _should_build(pipeline, name, folder, cached_file, rebuild, offline):
-        if run_validation_cases:
-            _validate_pipeline(pipeline, name, regions, cached_file)
+        if check_built_file:
+            check_built_file(str(cached_file))
         return str(cached_file)
 
     create_networks_folder(cache)
@@ -693,8 +710,8 @@ def build_network_file(
             options,
         )
         digest = _write_network(network, building, metadata)
-        if run_validation_cases:
-            _validate_pipeline(pipeline, name, regions, building)
+        if check_built_file:
+            check_built_file(str(building))
         built_file = _move_into_cache(
             building, digest, folder, downloaded, cached_file
         )
@@ -731,102 +748,3 @@ def build_network_file(
     if work_dir is None:
         _clean_work(work, cache)
     return str(built_file)
-
-
-def _parse_option_argument(text: str) -> tuple[str, object]:
-    """Return `(name, value)` for the command-line option `NAME=VALUE`. The value is
-    read as JSON, and as a string when it is not JSON. Example: `classes=["primary"]`
-    gives a list, and `url=https://example.org/a.osm.pbf` gives a string.
-    """
-    name, separator, value = text.partition("=")
-    if not separator:
-        raise argparse.ArgumentTypeError(f"'{text}' is not NAME=VALUE")
-    try:
-        return name, json.loads(value)
-    except ValueError:
-        return name, value
-
-
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(
-        prog="python -m scgraph.pipelines.network_builder",
-        description="Build a network from its online sources into the cache, without "
-        "loading it, and print the path of its network file.",
-    )
-    parser.add_argument(
-        "name", help="a name of GeoGraph.list_buildable_geographs()"
-    )
-    parser.add_argument(
-        "--region",
-        action="append",
-        dest="regions",
-        help="a region, for a network with regions; give the argument once for "
-        "each region",
-    )
-    parser.add_argument(
-        "--option",
-        action="append",
-        default=[],
-        type=_parse_option_argument,
-        metavar="NAME=VALUE",
-        help="an option of the pipeline; the value is read as JSON, or as a "
-        "string when it is not JSON; give the argument once for each option",
-    )
-    parser.add_argument("--cache-dir", help="the cache directory")
-    parser.add_argument(
-        "--work-dir",
-        help="the work folder, kept after the build (default: a folder in the "
-        "cache directory, removed after a build that succeeds)",
-    )
-    parser.add_argument(
-        "--rebuild",
-        action="store_true",
-        help="download the sources and build again; the work folder is emptied "
-        "first, also a --work-dir",
-    )
-    parser.add_argument(
-        "--offline",
-        action="store_true",
-        help="use the cache only and download nothing; with --validate, check "
-        "the cached network",
-    )
-    parser.add_argument(
-        "--validate",
-        action="store_true",
-        help="check the built network against its validation cases; the "
-        "network enters the cache only if it passes",
-    )
-    args = parser.parse_args(argv)
-    logging.basicConfig(
-        level=logging.INFO
-    )  # each download, and the credit to cite
-    try:
-        print(  # noqa: T201 (the output of the command)
-            build_network_file(
-                args.name,
-                args.regions,
-                args.cache_dir,
-                pipeline_options=dict(args.option),
-                work_dir=args.work_dir,
-                rebuild=args.rebuild,
-                # None lets SCGRAPH_OFFLINE decide
-                offline=args.offline or None,
-                run_validation_cases=args.validate,
-            )
-        )
-    except KeyboardInterrupt:
-        parser.exit(
-            130,
-            "\nInterrupted. A work folder that holds files is kept, and the next "
-            "build resumes from it.\n",
-        )
-    except (
-        ValueError,
-        FileNotFoundError,
-        RuntimeError,
-    ) as error:  # the message says what to change: no traceback
-        parser.exit(2, f"{error}\n")
-
-
-if __name__ == "__main__":
-    main()

@@ -647,7 +647,20 @@ class GeoGraphNetworks:
                     run_validation_cases=run_validation_cases,
                 )
             )
-        from scgraph.pipelines.network_builder import build_network_file
+        from scgraph.pipelines.network_builder import (
+            build_network_file,
+            validate_built_network,
+        )
+
+        def check_built_file(file):
+            # The geograph is released when the function returns, so that the
+            # runner can move the file into the cache
+            validate_built_network(
+                GeoGraph.load_from_scgraph(file),
+                name,
+                regions,
+                pipeline=pipeline,
+            )
 
         network_path = build_network_file(
             name,
@@ -658,7 +671,7 @@ class GeoGraphNetworks:
             work_dir=work_dir,
             rebuild=rebuild,
             offline=offline,
-            run_validation_cases=run_validation_cases,
+            check_built_file=check_built_file if run_validation_cases else None,
         )
         return GeoGraph.load_from_scgraph(network_path)
 

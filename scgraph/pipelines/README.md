@@ -48,13 +48,13 @@ because the extract and the code change.
 
 ```
 pip install "scgraph[osm]"
-python -m scgraph.pipelines.network_builder osm_region_multimodal --region europe/denmark --validate
+python -m scgraph.pipelines osm_region_multimodal --region europe/denmark --validate
 ```
 
 The command prints the path of the **network file**: the file `<name>.scgraph` that stores one
 network. The command logs each download. To see each step with its counts, call
 `GeoGraph.build_geograph` from Python with the logging level DEBUG. It calls the **runner**,
-the module `network_builder.py`:
+the module `network_builder.py`. The command line is `__main__.py`:
 
 ```py
 import logging
@@ -268,7 +268,7 @@ records*, and `ARCHITECTURE.md`, section 7.
 
 #### 8. Validating the Network
 
-With `--validate`, `validate_network` checks the file against the cases of the pipeline. A case
+With `--validate`, the command opens the file, and `validate_network` checks its geograph against the cases of the pipeline. A case
 describes one known fact of the real world. Most cases give two points and a reference value
 for the route between them. This build has three cases, and all three pass.
 
@@ -334,9 +334,9 @@ gives each edge mode a speed or a cost, and finds the fastest or the cheapest ro
 
 ## Part 2. Deriving a Network from a Network File
 
-`derive_network_file` of `derived_networks.py` reads one network file, the parent file, and
+`derive_network_file` of the package `derived_networks` reads one network file, the parent file, and
 writes a smaller one, the derived file. It downloads nothing. The docstring of
-`derived_networks.py` gives the rules.
+`derived_networks/__init__.py` gives the rules.
 
 A derivation takes a list of node modes and a bbox: a rectangle `(south, west, north, east)` in
 degrees. The table `DERIVED_NETWORKS` of the same module lists the ten derived networks of a

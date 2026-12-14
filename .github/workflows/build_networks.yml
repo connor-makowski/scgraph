@@ -79,7 +79,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Build and validate the world network
         run: |
-          uv run python -m scgraph.pipelines.network_builder osm_world_multimodal --cache-dir cache --validate
+          uv run python -m scgraph.pipelines osm_world_multimodal --cache-dir cache --validate
           mkdir -p files
           cp cache/networks/osm_world_multimodal/*.scgraph files/world_multimodal.scgraph
       - uses: actions/upload-artifact@v4

@@ -29,7 +29,7 @@ scgraph/
   network_file.py, network_release.py, assembly.py, turn_restrictions.py, built_in_geographs.py  # .scgraph I/O, pinned release, network assembly, built-in 3.6 networks
   utils.py             # Public: the distance functions (haversine, cheap_ruler, distance_converter) and has_cpp
   errors.py, files.py, cache_directory.py, coordinates.py, node_modes.py, deprecations.py, step_logs.py  # Internal modules
-  pipelines/           # Buildable networks, hub tables (data/), and build steps (steps/); runner: network_builder.py; guide: README.md
+  pipelines/           # Buildable networks, hub tables (data/), and build steps (steps/); runner: network_builder.py, command line: __main__.py; guide: README.md
   helpers/             # Pure-Python kernels matching cpp/src/ (snapping, edge selection, metric weights, Pareto paths, graph reduction, reduction rules and their passes, node counts of chains), plus GeoJSON, polyline, OSM, elevation and simplification helpers
   cpp/
     src/               # C++20 graph classes and kernels (mirroring Python classes and helpers/); pipelines/ (land_mask)
@@ -88,7 +88,7 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 - `test/conftest.py` — session-scoped fixtures: `marnet`, `us_freeway`, `oak_ridge_maritime`, `north_america_rail`, `world_highways_and_marnet`, `built_in`. The tests download these networks into a temporary cache per session, never the user's. Set `SCGRAPH_CACHE_DIR` to keep the downloads between runs.
 - `test/conftest.py` also gives the fixtures `graph_class`, `ch_class` and `tnr_class`. A test of `Graph`, `CHGraph` or `TNRGraph` takes the fixture: it runs with the pure-Python class, then with the C++ class if the extension is built
 - `test/helpers.py` — `assert_result(realized, expected)` (`realized` is the result of the call) rounds `length` to 3dp, and ignores `metric_totals` when `expected` has none, before comparing; `needs_the_cpp_extension` marks a test that compares the C++ classes with the pure-Python classes, or that checks the C++ classes alone
-- `scgraph/pipelines/steps/step4_validation_cases/` — `validate_network` checks a built network against the cases of `cases/*.csv`: `python -m scgraph.pipelines.network_builder NAME --validate` (add `--local-files-only` to check a network in the cache without a download)
+- `scgraph/pipelines/steps/step4_validation_cases/` — `validate_network` checks the geograph of a built network against the cases of `cases/*.csv`: `python -m scgraph.pipelines NAME --validate` (add `--offline` to check a network in the cache without a download)
 
 **Test models:** `test/63_geograph_default_metric_test.py` shows a `GeoGraph` test file. `test/58_a_star_search_test.py` shows a `graph_class` test file that runs in both builds.
 

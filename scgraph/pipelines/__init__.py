@@ -3,7 +3,8 @@ A pipeline builds one network from its online sources.
 
 A pipeline is a module. `GeoGraph.build_geograph` runs it: the runner
 (`scgraph.pipelines.network_builder`) downloads the sources, calls `build`, writes the network
-file and keeps it in the cache. Each pipeline of this package is also an example to
+file and keeps it in the cache. With `run_validation_cases`, `build_geograph` gives the runner a
+check of the built file. Each pipeline of this package is also an example to
 copy and adapt. The guide `README.md` of this package follows a network from its
 sources to its use: the build step by step, the derivation, the network release and the
 load.
@@ -11,7 +12,7 @@ load.
 WHAT IS STABLE
 
 scgraph keeps these names working from one release to the next: the contract below,
-the four pipeline modules, the command `python -m scgraph.pipelines.network_builder`,
+the four pipeline modules, the command `python -m scgraph.pipelines`,
 `derived_networks.derive_network_file`, and the names in the `__all__` of
 `steps.step1_osm_sources` and of `steps.step4_validation_cases`. The other functions of
 `steps` are internal. A copy of a pipeline of scgraph that calls them follows one
@@ -160,7 +161,7 @@ loaded from the file holds them: `GeoGraph.class_table` and `GeoGraph.get_edges`
 HOW TO RUN A PIPELINE
 
     GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"])
-    python -m scgraph.pipelines.network_builder osm_region_multimodal --region europe/denmark --validate
+    python -m scgraph.pipelines osm_region_multimodal --region europe/denmark --validate
 
 The first line builds the network, or loads it from the cache. The command builds the
 network without loading it, and prints the path of its file. With `--validate`, the
@@ -193,8 +194,8 @@ step 1. `GeoGraph.load_from_osm` calls the other functions too, so they are in
    `assemble_network` keeps the strongly connected components, contracts the chains
    of nodes and puts the nodes in the order of the file. No chain is contracted
    across two node modes or two classes, or through a junction with several nodes.
-4. Validate the network. `step4_validation_cases.validate_network` checks the built
-   file against the cases of `VALIDATION`.
+4. Validate the network. `step4_validation_cases.validate_network` checks the geograph
+   of the built file against the cases of `VALIDATION`.
 
 From `build_graph_from_pieces` on, a graph is a dict of the
 arrays of the network file. `GeoGraph.load_from_osm` runs steps 1 and 3 on one node

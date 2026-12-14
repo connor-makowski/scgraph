@@ -44,7 +44,7 @@ from scgraph.sources.osm.way_filter import (
 from scgraph.geometry.hilbert import get_hilbert_order
 from scgraph.network_model.node_modes import build_node_mode_ids
 from scgraph.pipelines import eurostat_sea_lanes, osm_region_multimodal
-from scgraph.pipelines import network_builder
+from scgraph.pipelines import __main__ as command_line
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.utils import get_line_path, has_cpp
 
@@ -1035,7 +1035,7 @@ def test_build_command_builds_the_file_build_geograph_loads(
         "url",
         f"{source}/lines.gpkg",
     )
-    network_builder.main(["eurostat_sea_lanes", "--cache-dir", str(tmp_path)])
+    command_line.main(["eurostat_sea_lanes", "--cache-dir", str(tmp_path)])
     path = capsys.readouterr().out.strip()
     folder = tmp_path / "networks" / "eurostat_sea_lanes"
     assert path == str(
@@ -1044,6 +1044,19 @@ def test_build_command_builds_the_file_build_geograph_loads(
     geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=str(tmp_path))
     assert _Source.served == ["/lines.gpkg"]  # loaded, not built again
     assert len(geo.nodes) == 4
+
+
+def test_build_command_with_validate_stops_when_a_case_fails(
+    tmp_path, sea_lanes_are_the_local_lines, capsys
+):
+    # The two lines of the local source join no port of the cases of the pipeline
+    with pytest.raises(SystemExit) as stop:
+        command_line.main(
+            ["eurostat_sea_lanes", "--cache-dir", str(tmp_path), "--validate"]
+        )
+
+    assert stop.value.code == 2
+    assert "validation failed for eurostat_sea_lanes" in capsys.readouterr().err
 
 
 # A source's own download hook is called for that source only, and its record says
@@ -1516,7 +1529,7 @@ def test_list_buildable_geographs_gives_the_options_of_a_network():
 def test_build_command_takes_the_options_of_a_network(source, tmp_path, capsys):
     pytest.importorskip("osmium")
 
-    network_builder.main(
+    command_line.main(
         [
             "osm_extract_ways",
             "--option",
