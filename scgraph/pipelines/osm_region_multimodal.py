@@ -14,8 +14,7 @@ THE OPTIONS
 - `classes`: the classes of the roads and of the ferries, as the argument of
   `GeoGraph.load_from_osm`. `MAIN_ROADS_AND_FERRIES` by default: the roads between
   large towns are the scale of the released networks. A name is a class of roads or
-  of ferries. The class table of the network holds the rows of
-  `scgraph.pipelines.CLASS_TABLE`, then a row for each name that is not there.
+  of ferries. None gives the default.
 - `max_km_between_nodes`: the length in km at which a way is cut, and at which a
   chain is cut. 2 by default
   (`scgraph.network_assembly.polylines.MAX_KM_BETWEEN_NODES`).
@@ -89,7 +88,8 @@ NODE MODES AND CLASSES
   source of its node ids: OpenStreetMap for roads and railways, the World Port Index for
   a port, OurAirports for an airport, Wikidata for a rail terminal. A node with a
   negative id is in no source: the build added it (*Nodes and shapes*).
-- Each edge has a class. `edge_class_ids` gives its position in the class table. A road edge
+- Each edge has a class. `edge_class_ids` gives its position in the class table, which
+  lists the classes in alphabetical order. A road edge
   has the `highway` value of its way, and a vehicle ferry is `ferry` or `shuttle_train`.
   A railway edge is `rail_highspeed`, `rail_main`, `rail_branch` or `rail_other`. A sea
   edge has the name of its passage, for example `suez`, or `open_sea`. A flight is
@@ -162,7 +162,7 @@ from scgraph.network_model.node_modes import (
     list_node_mode_names,
 )
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
-from scgraph.network_model.edge_classes import CLASS_IDS, CLASS_TABLE
+from scgraph.network_model.edge_classes import CLASS_TABLE, build_class_table
 from scgraph.sources.osm.classes import FERRIES, MAIN_ROADS
 from scgraph.sources.osm.reader import (
     build_way_pieces,
@@ -174,7 +174,6 @@ from scgraph.sources.osm.travel_profiles import (
     read_travel_profile,
 )
 from scgraph.sources.osm.way_filter import (
-    build_class_table,
     build_way_filter,
     resolve_classes,
     select_rail_with_class,
@@ -208,7 +207,7 @@ def resolve_options(options: dict) -> dict:
 
     The names of the classes come back sorted, each one once. So the same classes
     in another order are the same options, and the cache keeps one network for
-    them.
+    them. `classes=None` gives `MAIN_ROADS_AND_FERRIES`, the default.
 
     Raises:
         TypeError: `classes` is a string, or a rule of the travel profile has the
@@ -222,9 +221,11 @@ def resolve_options(options: dict) -> dict:
         options.get("travel_profile", DEFAULT_TRAVEL_PROFILE),
         options.get("travel_profile_rules"),
     )
-    if options.get("classes") is None:
-        return options
-    class_names, edge_mode = resolve_classes(options["classes"])
+    class_names, edge_mode = resolve_classes(
+        MAIN_ROADS_AND_FERRIES
+        if options.get("classes") is None
+        else options["classes"]
+    )
     if edge_mode != "road":
         raise ValueError(
             f"The classes {class_names} are not classes of roads or of ferries: "
@@ -319,8 +320,9 @@ def build(
 
     Returns:
         `(arrays, node_mode_table, class_table)`: the arrays of the network file, its
-        node modes and its classes. The class table holds the rows of `CLASS_TABLE`,
-        then a row for each name of `classes` that is not there.
+        node modes and its classes. The class table lists in alphabetical order
+        the names of `classes` and the classes of `CLASS_TABLE` that are not
+        roads, with `road_connector` (`build_class_table`).
     """
 
     def folder(step):
@@ -333,10 +335,13 @@ def build(
     select_roads, select_ferries, road_tag_keys = build_way_filter(
         classes, profile
     )
-    class_table = [
-        *CLASS_TABLE,
-        *build_class_table(name for name in classes if name not in CLASS_IDS),
-    ]
+    # The classes of the roads that the caller names, and every class of the
+    # railways, of the sea lanes, of the flights and of the connectors
+    class_table = build_class_table(
+        {*classes, "road_connector"}
+        | {row["name"] for row in CLASS_TABLE if row["edge_mode"] != "road"}
+    )
+    class_ids = {row["name"]: i for i, row in enumerate(class_table)}
     pieces = build_way_pieces(
         step1_osm_sources.get_source(files["osm"]),
         {"rail": select_rail_with_class, "road": select_roads},
@@ -345,7 +350,7 @@ def build(
         folder("ways"),
         optional_modes=("rail",),
         ferry_selects={"road": select_ferries} if select_ferries else None,
-        class_ids={row["name"]: i for i, row in enumerate(class_table)},
+        class_ids=class_ids,
     )
     roads = assembly.build_graph_from_pieces(pieces["road"])
     layers = {"road": roads}
@@ -365,7 +370,7 @@ def build(
     # 3. The sea lanes, with the passage of each lane as its class
     with log_step(logger, "read the sea lanes", {}) as counts:
         sea = eurostat_sea_lanes.build_sea_lane_arrays(
-            {"sea_lanes": files["sea"]}
+            {"sea_lanes": files["sea"]}, class_ids
         )
         counts["nodes"] = len(sea["external_node_ids"])
     # 4. The land and the water around the roads, where connectors are checked
@@ -426,7 +431,7 @@ def build(
     arrays = assembly.assemble_network(
         graph,
         max_km_between_nodes=max_km_between_nodes,
-        min_component_nodes=min_node_count_of_component,
+        min_node_count_of_component=min_node_count_of_component,
     )
     # 10. A region that no road, ferry or hub joins to the others may keep no node
     if regions and len(regions) > 1:

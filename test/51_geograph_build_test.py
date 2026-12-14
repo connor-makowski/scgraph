@@ -1314,6 +1314,24 @@ def test_the_cache_keeps_one_network_for_each_set_of_options(source, tmp_path):
     assert _Source.served == downloads_of_the_two_builds
 
 
+# The strait has no secondary road. The pipeline reads the file as
+# `GeoGraph.load_from_osm` does, with the same log.
+def test_osm_extract_ways_logs_the_classes_that_have_no_edge(
+    source, tmp_path, caplog
+):
+    pytest.importorskip("osmium")
+    with caplog.at_level(logging.INFO, logger="scgraph"):
+        _classes_of_the_strait_network(
+            source, tmp_path, ["primary", "secondary"]
+        )
+
+    assert [
+        record.levelname
+        for record in caplog.records
+        if "no edge of the classes ['secondary']" in record.getMessage()
+    ] == ["INFO"]
+
+
 @pytest.mark.parametrize(
     "options_written_another_way",
     [
@@ -1426,6 +1444,38 @@ def test_a_network_built_with_add_elevations_keeps_its_elevations(
     # The file credits the elevation tiles
     sources = GeoGraph.get_scgraph_info(road_1.scgraph_file)["sources"]
     assert "elevation" in [source["name"] for source in sources]
+
+
+# A primary road climbs from node 1 to node 2, 0.004 degree north, and comes
+# back down to node 3. Nodes 1 and 3 are its two ends, on the equator.
+_FILES["/hill.osm"] = b"""<osm version="0.6">
+<node id="1" version="1" lat="0" lon="0"/>
+<node id="2" version="1" lat="0.004" lon="0.0005"/>
+<node id="3" version="1" lat="0" lon="0.001"/>
+<way id="1" version="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/></way>
+</osm>"""
+
+
+def test_a_network_built_without_shapes_has_the_elevations_of_its_shapes(
+    source, tmp_path
+):
+    pytest.importorskip("osmium")
+    # The ground rises 1,000 m for each 0.1 degree to the north: 40 m at node 2
+    rising_to_the_north = [[1000 * (10 - row)] * 11 for row in range(11)]
+    write_elevation_tile(tmp_path, "N00E000", rising_to_the_north)
+    options = {
+        "url": f"{source}/hill.osm",
+        "load_shapes": False,
+        "add_elevations": True,
+    }
+
+    hill = GeoGraph.build_geograph(
+        "osm_extract_ways", pipeline_options=options, cache_dir=tmp_path
+    )
+
+    # Each way, the road climbs 40 m to node 2, then goes down 40 m
+    gains = [edge["elevation_gain"] for edge in hill.get_edges()]
+    assert gains == [pytest.approx(40, abs=1)] * 2
 
 
 def test_build_geograph_lazy_copies_options_dict(source, tmp_path, monkeypatch):
@@ -1860,8 +1910,7 @@ def test_a_port_is_joined_to_the_sea_by_the_length_of_its_path_on_water(
 
 
 def test_a_build_logs_the_counts_of_each_step(tmp_path, caplog):
-    # The logger scgraph.pipelines leaves out the load that follows the build
-    with caplog.at_level(logging.DEBUG, logger="scgraph.pipelines"):
+    with caplog.at_level(logging.DEBUG, logger="scgraph"):
         _build_coast_network(tmp_path)
 
     counts = {
@@ -1871,7 +1920,11 @@ def test_a_build_logs_the_counts_of_each_step(tmp_path, caplog):
             if key not in ("step", "duration_ms")
         }
         for record in caplog.records
+        # The modules of a build. The load that follows it logs under others.
         if hasattr(record, "scgraph")
+        and record.name.startswith(
+            ("scgraph.pipelines", "scgraph.sources", "scgraph.network_assembly")
+        )
     }
     assert counts == {
         # Roads: the main road in 2 pieces and the fragment. Railways: the line
@@ -2080,8 +2133,25 @@ def test_each_edge_has_the_class_of_its_way_its_connector_or_its_flight(
         ("rail", "rail_terminal"): {"rail_connector"},
         ("port", "sea"): {"sea_connector"},
     }
-    # A row of `classes` also gives the mode of the edges of its class.
+    # A row of `classes` also gives the mode of the edges of its class. The
+    # rows are in alphabetical order.
     assert {"name": "flight", "edge_mode": "air"} in metadata["classes"]
+    class_names = [row["name"] for row in metadata["classes"]]
+    assert class_names == sorted(class_names)
+
+
+# `classes=None` is the default of the pipeline: the main roads and the ferries.
+# So the call finds the network of the coast in the cache, and builds nothing.
+def test_classes_none_finds_the_build_of_the_default_classes(coast_cache):
+    coast = GeoGraph.build_geograph(
+        "osm_region_multimodal",
+        regions=["roads"],
+        pipeline_options={"classes": None},
+        cache_dir=coast_cache,
+        offline=True,
+    )
+
+    assert "primary" in coast.classes
 
 
 def test_a_query_point_at_sea_snaps_to_a_road_node_of_a_multimodal_network(

@@ -27,7 +27,7 @@ THE FIELDS OF A ROW
 |---|---|
 | `name` | The name of the profile |
 | `access_tag_keys` | The keys of the access tags of the profile, from the most specific to the most general. An access tag says who may use a way |
-| `classes_closed_by_default` | The classes that the profile may not take when the way has none of its access tags. OpenStreetMap calls them default access restrictions |
+| `classes_closed_by_default` | The classes that the profile may not take, unless an access tag more specific than `vehicle` and `access` opens the way. OpenStreetMap calls them default access restrictions |
 | `follows_one_way` | Whether the profile follows the tag `oneway` |
 | `follows_turn_restrictions` | Whether the profile follows the tag `restriction` of a turn restriction |
 | `limit_tag_keys` | For each value of a vehicle, the keys of the tags of its limits |
@@ -54,11 +54,13 @@ closes the way when each part does. Any other value keeps the way open: `yes`,
 `designated`, `destination`, `delivery`, `customers`. A trip may start or end on
 a way for local traffic, and the read cannot tell such a trip from another.
 
-When the way has none of the access tag keys, it is open, unless its class is in
-`classes_closed_by_default`. A car and a truck take no cycleway, footway,
-pedestrian street, path or steps. A bike and a person on foot take no motorway and
-no trunk road, with their links, and no shuttle train. A bike takes no footway,
-pedestrian street or steps. A person on foot takes no cycleway.
+A way of a class in `classes_closed_by_default` is closed, unless an access tag
+key more specific than `vehicle` and `access` opens it. The general keys `vehicle`
+and `access` (`GENERAL_ACCESS_TAG_KEYS`) do not open such a way, as in OSRM. A car
+and a truck take no cycleway, footway, pedestrian street, path or steps. A bike and
+a person on foot take no motorway and no trunk road, with their links, and no
+shuttle train. A bike takes no footway, pedestrian street or steps. A person on
+foot takes no cycleway.
 
 Examples:
 
@@ -68,6 +70,8 @@ Examples:
 - `highway=primary, hgv=no` is closed to a truck and open to a car.
 - `highway=footway, bicycle=yes` is open to a bike.
 - `highway=trunk, bicycle=yes` is open to a bike.
+- `highway=footway, access=yes` is closed to a car and open to a person on foot.
+- `highway=footway, motorcar=yes` is open to a car.
 
 RULE 2: THE DIRECTIONS
 
@@ -81,7 +85,9 @@ The read takes the first of these steps that gives an answer:
    starts with `opposite`. This value is deprecated, and older data holds it.
 3. A profile without `follows_one_way` goes both ways.
 4. The tag `oneway` gives the direction, with the values of step 1. A motorway and
-   a roundabout are one way without this tag.
+   a roundabout are one way without this tag. The values `reversible` and
+   `alternating` leave the way out, as in OSRM, because the direction of the way
+   changes with the time.
 5. The way goes both ways.
 
 Examples: a street with `oneway=yes` is one way for a car and for a bike, and
@@ -100,13 +106,15 @@ reads `maxwidth`, `maxlength`, `maxaxleload`, `maxweight:hgv` and
 
 | Value of the vehicle | Tag value | Unit | Example |
 |---|---|---|---|
-| `height_in_meters`, `width_in_meters`, `length_in_meters` | A number, or a number and `m` | meters | `3.8`, `3.8 m` |
-| `height_in_meters`, `width_in_meters`, `length_in_meters` | Feet and inches | 0.3048 m per foot, 0.0254 m per inch | `13'9"` is 4.19 m |
+| `height_in_meters`, `width_in_meters`, `length_in_meters` | A number, or a number and `m` | meters | `3.8`, `3.8 m`, `3,8` |
+| `height_in_meters`, `width_in_meters`, `length_in_meters` | Feet and inches | 0.3048 m per foot, 0.0254 m per inch | `13'9"` and `13' 9"` are 4.19 m |
 | `weight_in_tonnes`, `axle_load_in_tonnes` | A number, or a number and `t` | tonnes | `7.5`, `7.5 t` |
 | `weight_in_tonnes`, `axle_load_in_tonnes` | A number and `st` | short tons, 0.90718474 t each | `2.5 st` is 2.27 t |
 | `weight_in_tonnes`, `axle_load_in_tonnes` | A number and `lbs` | pounds, 0.00045359237 t each | `5000 lbs` is 2.27 t |
 
-Another value, such as `default` or `none`, gives no limit. Example:
+A number may have a decimal comma: `3,8` is 3.8. A comma before groups of three digits
+separates the thousands: `45,000 lbs` is 45000 pounds. Another value, such as `default`
+or `none`, gives no limit. Example:
 `maxheight=13'9"` closes the way to a vehicle 4.2 m high, and keeps it open to a
 vehicle 4 m high.
 
@@ -145,6 +153,9 @@ __all__ = ["TRAVEL_PROFILE_TABLE"]
 CLOSING_VALUES = frozenset(
     ("no", "private", "agricultural", "forestry", "military", "use_sidepath")
 )
+# The access tag keys of every vehicle, or of every traffic. A value of these keys
+# does not open a class that is closed by default to a profile.
+GENERAL_ACCESS_TAG_KEYS = frozenset(("vehicle", "access"))
 # The classes that no motor vehicle takes without an access tag
 _CLASSES_CLOSED_TO_MOTOR_VEHICLES = (
     "cycleway",
@@ -228,8 +239,12 @@ TRAVEL_PROFILE_TABLE = [
 DEFAULT_TRAVEL_PROFILE = "car"
 
 _ONE_WAY = {"yes": 1, "true": 1, "1": 1, "-1": -1, "reverse": -1}
-_NUMBER_AND_UNIT = re.compile(r"(\d+(?:\.\d+)?) ?([a-z]*)")
-_FEET_AND_INCHES = re.compile(r"(\d+)'(?:(\d+(?:\.\d+)?)\")?")
+# The values of `oneway` for a way whose direction changes with the time
+_CHANGING_DIRECTION = ("reversible", "alternating")
+_NUMBER_AND_UNIT = re.compile(r"(\d+(?:,\d{3})*(?:[.,]\d+)?) ?([a-z]*)")
+_FEET_AND_INCHES = re.compile(r"(\d+)' ?(?:(\d+(?:\.\d+)?)\")?")
+# A number whose commas separate groups of three digits, such as `45,000`
+_NUMBER_WITH_THOUSANDS = re.compile(r"\d{1,3}(?:,\d{3})+")
 _METERS_IN_UNIT = {"": 1, "m": 1}
 _TONNES_IN_UNIT = {"": 1, "t": 1, "st": 0.90718474, "lbs": 0.00045359237}
 
@@ -319,18 +334,20 @@ def is_closed_to(
             value for a ferry.
         travel_profile: A row, as `read_travel_profile` returns it.
     """
-    for key in travel_profile["access_tag_keys"]:
-        access = tags.get(key)
-        if access is not None:
-            # Mappers write `agricultural;forestry` for two kinds of traffic
-            if access in CLOSING_VALUES or all(
-                part.strip() in CLOSING_VALUES for part in access.split(";")
-            ):
-                return True
-            break
-    else:
-        if class_name in travel_profile["classes_closed_by_default"]:
+    deciding_key = next(
+        (key for key in travel_profile["access_tag_keys"] if key in tags), None
+    )
+    if deciding_key is not None:
+        access = tags.get(deciding_key)
+        # Mappers write `agricultural;forestry` for two kinds of traffic
+        if access in CLOSING_VALUES or all(
+            part.strip() in CLOSING_VALUES for part in access.split(";")
+        ):
             return True
+    if (
+        deciding_key is None or deciding_key in GENERAL_ACCESS_TAG_KEYS
+    ) and class_name in travel_profile["classes_closed_by_default"]:
+        return True
     limit_tag_keys = travel_profile["limit_tag_keys"]
     return any(
         _has_limit_below(
@@ -343,10 +360,12 @@ def is_closed_to(
     )
 
 
-def get_way_direction(tags: "osmium.osm.TagList", travel_profile: dict) -> int:
+def get_way_direction(
+    tags: "osmium.osm.TagList", travel_profile: dict
+) -> int | None:
     """Return the direction of a way for the travel profile, by rule 2 of the
     module docstring: 1 (one way, in the order of its nodes), -1 (one way, against
-    that order) or 0 (both ways).
+    that order) or 0 (both ways). Return None to leave the way out.
 
     Args:
         tags: The tags of the way.
@@ -372,6 +391,8 @@ def get_way_direction(tags: "osmium.osm.TagList", travel_profile: dict) -> int:
     oneway = tags.get("oneway")
     if oneway in _ONE_WAY:
         return _ONE_WAY[oneway]
+    if oneway in _CHANGING_DIRECTION:
+        return None
     if oneway is None and (
         tags.get("highway") == "motorway"
         or tags.get("junction") in ("roundabout", "circular")
@@ -474,7 +495,10 @@ def _read_number(value, factor_of_unit):
     match = _NUMBER_AND_UNIT.fullmatch(value or "")
     if match is None or match[2] not in factor_of_unit:
         return None
-    return float(match[1]) * factor_of_unit[match[2]]
+    number = match[1]
+    if _NUMBER_WITH_THOUSANDS.fullmatch(number):
+        number = number.replace(",", "")
+    return float(number.replace(",", ".")) * factor_of_unit[match[2]]
 
 
 def _read_meters(value):

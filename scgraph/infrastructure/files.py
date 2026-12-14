@@ -19,8 +19,7 @@ from requests.adapters import HTTPAdapter, Retry
 
 from scgraph.infrastructure.argument_checks import check_is_bool
 
-# The records of a download keep the logger name that the documents show.
-logger = logging.getLogger("scgraph.pipelines")
+logger = logging.getLogger(__name__)
 
 # In bytes. A larger download is logged at WARNING, which shows without a logging
 # setup.

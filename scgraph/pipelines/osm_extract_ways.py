@@ -57,23 +57,13 @@ SOURCES AND LIMITS
 """
 
 from scgraph.infrastructure.argument_checks import check_is_bool
-from scgraph.network_assembly import assembly
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
-from scgraph.network_model.node_modes import get_default_node_mode_table
-from scgraph.sources.osm.reader import (
-    build_way_pieces,
-    list_forbidden_turns,
-    read_turn_restrictions,
-)
+from scgraph.sources.osm.reader import read_network_arrays
 from scgraph.sources.osm.travel_profiles import (
     DEFAULT_TRAVEL_PROFILE,
     read_travel_profile,
 )
-from scgraph.sources.osm.way_filter import (
-    build_class_table,
-    build_way_filter,
-    resolve_classes,
-)
+from scgraph.sources.osm.way_filter import resolve_classes
 from scgraph.pipelines.steps import step1_osm_sources, step3_elevation
 
 PIPELINE_VERSION = 3
@@ -155,7 +145,8 @@ def build(
     cache_dir: str | None = None,
     offline: bool | None = None,
 ) -> tuple[dict, list[dict], list[dict]]:
-    """Read the ways of the extract, as `GeoGraph.load_from_osm` reads them.
+    """Read the ways of the extract with `read_network_arrays`, as
+    `GeoGraph.load_from_osm` reads them.
 
     Args:
         files: The path of the downloaded extract, under the name `extract`.
@@ -164,7 +155,8 @@ def build(
             `GeoGraph.load_from_osm`, with its defaults. `resolve_options` sorts the
             classes.
         add_elevations: Whether the build adds the elevations of the nodes and of
-            the edges.
+            the edges. The build reads the elevations along the shapes of the
+            edges, and only then drops the shapes for `load_shapes=False`.
         cache_dir: The cache directory, which keeps the elevation tiles.
         offline: Whether the elevation step reads only the tiles of the cache. None
             is True when the environment variable `SCGRAPH_OFFLINE` is `1`.
@@ -173,38 +165,14 @@ def build(
         `(arrays, node_mode_table, class_table)`: the arrays of the network file,
         its node modes and its classes.
     """
-    profile = read_travel_profile(travel_profile, travel_profile_rules)
-    class_names, _ = resolve_classes(classes)
-    select, select_ferries, tag_keys = build_way_filter(class_names, profile)
-    # The steps of `GeoGraph.load_from_osm`: the ways are cut, their shapes are
-    # kept whole, and no chain is contracted
-    pieces = build_way_pieces(
+    arrays, node_mode_table, class_table = read_network_arrays(
         files["extract"],
-        {"ways": select},
-        tag_keys,
-        max_km_between_nodes,
-        shape_tolerance_meters=None,
-        ferry_selects={"ways": select_ferries} if select_ferries else None,
-        class_ids={name: class_id for class_id, name in enumerate(class_names)},
-    )["ways"]
-    graph = assembly.build_graph_from_pieces(pieces)
-    forbidden_turns = list_forbidden_turns(
-        graph, read_turn_restrictions(files["extract"], profile)
+        read_travel_profile(travel_profile, travel_profile_rules),
+        classes=classes,
+        max_km_between_nodes=max_km_between_nodes,
+        min_node_count_of_component=min_node_count_of_component,
     )
-    graph = assembly.forbid_turns(graph, forbidden_turns)
-    graph = assembly.keep_components(graph, min_node_count_of_component)
-    arrays = assembly.order_nodes(graph)
     edge_is_bridge_or_tunnel = arrays.pop("edge_is_bridge_or_tunnel", None)
-    # A junction has several nodes only when the read added nodes for a forbidden
-    # turn
-    node_mode_table = (
-        [{"name": None, "has_turn_restrictions": True}]
-        if forbidden_turns
-        else get_default_node_mode_table()
-    )
-    class_table = build_class_table(class_names)
-    if not load_shapes:
-        del arrays["edge_first_shape_point_ids"], arrays["shape_points"]
     if add_elevations:
         step3_elevation.add_elevations(
             arrays,
@@ -215,4 +183,7 @@ def build(
             offline,
             keep_tiles=True,
         )
+    # The elevation of an edge is read along its shape, so the shapes go after
+    if not load_shapes:
+        del arrays["edge_first_shape_point_ids"], arrays["shape_points"]
     return arrays, node_mode_table, class_table

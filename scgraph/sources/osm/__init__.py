@@ -10,7 +10,6 @@ from scgraph.sources.osm.classes import (
     CYCLEWAYS,
     FERRIES,
     FOOTWAYS,
-    HIGHWAY_VALUES,
     LOCAL_STREETS,
     MAIN_RAILWAY_LINES,
     MAIN_ROADS,
@@ -21,6 +20,10 @@ from scgraph.sources.osm.classes import (
     ROADS_BETWEEN_TOWNS,
 )
 from scgraph.sources.osm.travel_profiles import TRAVEL_PROFILE_TABLE
+
+# The network model owns the `highway` values, because they give a class its edge
+# mode
+from scgraph.network_model.edge_classes import HIGHWAY_VALUES
 
 __all__ = [
     "CYCLEWAYS",

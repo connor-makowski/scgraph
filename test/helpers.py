@@ -121,6 +121,6 @@ def build_main_roads(files, *, work_dir=None):
     arrays = assembly.assemble_network(
         graph,
         max_km_between_nodes=MAX_KM_BETWEEN_NODES,
-        min_component_nodes=None,  # only the largest component
+        min_node_count_of_component=None,  # only the largest component
     )
     return arrays, [{"name": None}], None

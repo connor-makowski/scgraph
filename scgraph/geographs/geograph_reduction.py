@@ -156,9 +156,7 @@ except ImportError:
 if TYPE_CHECKING:  # annotations only
     from scgraph.search.graph_backend import Graph
 
-# The records keep the logger name of the other records of a geograph: the
-# documents show this name, and a user filters on it.
-logger = logging.getLogger("scgraph.geographs.geograph")
+logger = logging.getLogger(__name__)
 
 
 class GeoGraphReduction:

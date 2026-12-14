@@ -54,9 +54,6 @@ if TYPE_CHECKING:  # Only for annotations.
     from scgraph.geographs.geograph import GeoGraph
 
 logger = logging.getLogger(__name__)
-# The record of the conversion of a built-in network keeps the logger name that it had
-# in `scgraph.geographs.geograph`: the documents show this name, and a user filters on it.
-_geograph_logger = logging.getLogger("scgraph.geographs.geograph")
 
 
 # The names of the released networks: the networks of the network release that
@@ -129,7 +126,7 @@ def _load_network(
     try:
         geograph.metadata = {"sources": [source]}
         with log_step(
-            _geograph_logger, "convert the built-in network", {"name": name}
+            logger, "convert the built-in network", {"name": name}
         ):
             geograph.save_as_scgraph(str(converted))
     except OSError:

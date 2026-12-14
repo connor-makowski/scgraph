@@ -476,7 +476,7 @@ def test_a_built_network_keeps_the_junction_of_a_turn_restriction(tmp_path):
         list_forbidden_turns(graph, read_turn_restrictions(streets, car)),
     )
     arrays = assembly.assemble_network(
-        graph, max_km_between_nodes=2, min_component_nodes=None
+        graph, max_km_between_nodes=2, min_node_count_of_component=None
     )
     file = str(tmp_path / "built.scgraph")
     node_mode_table = [{"name": None, "has_turn_restrictions": True}]

@@ -121,8 +121,7 @@ if TYPE_CHECKING:  # Only for an annotation
 
 __all__ = ["SnapIndex"]
 
-# The README gives the records of the snapping indexes under this name.
-logger = logging.getLogger("scgraph.geographs.geograph")
+logger = logging.getLogger(__name__)
 
 
 class NodeIdSnapIndex:

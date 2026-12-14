@@ -149,10 +149,10 @@ class the id of its row in the class table of the pipeline
 (`scgraph.sources.osm.reader.build_way_pieces`, argument `class_ids`).
 
 The class table of a network is the third value of `build`. A value of
-`edge_class_ids` is the id of a row of this table. The multimodal pipelines start
-their table with the rows of `CLASS_TABLE`, and add a row for each class of roads
-that is not there. `scgraph.sources.osm.way_filter.build_class_table` gives the edge
-mode of a class of OpenStreetMap.
+`edge_class_ids` is the id of a row of this table.
+The pipelines that read OpenStreetMap build their class table with
+`scgraph.network_model.edge_classes.build_class_table`. It lists the classes in
+alphabetical order, and gives the edge mode of each class.
 
 A network file holds the class of each edge and one row `{"name", "edge_mode"}` for each
 class (`ARCHITECTURE.md`, section 7), and `network_file.read` returns them. A GeoGraph
@@ -261,7 +261,7 @@ def build(files):
     arrays = assembly.assemble_network(
         graph,
         max_km_between_nodes=MAX_KM_BETWEEN_NODES,
-        min_component_nodes=None,  # the largest component only
+        min_node_count_of_component=None,  # the largest component only
     )
     return arrays, [{"name": None}], None
 ```

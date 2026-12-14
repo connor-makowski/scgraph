@@ -28,8 +28,12 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 from scgraph.infrastructure.argument_checks import check_is_not_string
-from scgraph.network_model.edge_classes import CLASS_TABLE
-from scgraph.sources.osm.classes import FERRIES, HIGHWAY_VALUES, ROADS_AND_PATHS
+from scgraph.network_model.edge_classes import (
+    CLASS_TABLE,
+    HIGHWAY_VALUES,
+    build_class_table,
+)
+from scgraph.sources.osm.classes import FERRIES, ROADS_AND_PATHS
 from scgraph.sources.osm.travel_profiles import get_way_direction, is_closed_to
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
@@ -104,29 +108,6 @@ def resolve_classes(classes: Iterable[str] | None) -> tuple[list[str], str]:
     return class_names, edge_modes.pop()
 
 
-def build_class_table(class_names: Iterable[str]) -> list[dict]:
-    """Return the class table of a read: one row `{"name", "edge_mode"}` for each
-    name, in the order of the names.
-
-    A class of `CLASS_TABLE` has the edge mode of its row there: a ferry has `road`
-    and a railway line `rail`. Another `highway` value of `HIGHWAY_VALUES` has
-    `road`. Any other name, such as the `"river"` of a `way_filter_fn`, has None.
-
-    Example: `["residential", "rail_main", "river"]` gives the edge modes `road`,
-    `rail` and None.
-    """
-    edge_mode_of_class = {row["name"]: row["edge_mode"] for row in CLASS_TABLE}
-    return [
-        {
-            "name": name,
-            "edge_mode": edge_mode_of_class.get(
-                name, "road" if name in HIGHWAY_VALUES else None
-            ),
-        }
-        for name in class_names
-    ]
-
-
 def warn_of_closed_classes(
     class_names: Iterable[str], travel_profile: dict
 ) -> None:
@@ -150,12 +131,12 @@ def warn_of_closed_classes(
             f"the travel profile '{travel_profile['name']}': the read keeps their "
             "ways only where an access tag opens them. Choose the travel profile "
             "of these classes with the argument travel_profile",
-            stacklevel=3,
+            stacklevel=4,
         )
 
 
 def build_way_filter(
-    classes: Iterable[str] | None, travel_profile: dict
+    class_names: Iterable[str], travel_profile: dict
 ) -> tuple[Callable, Callable | None, tuple[str, ...]]:
     """Return the way filters and the tag keys that keep the ways of some classes
     that are open to a travel profile.
@@ -168,21 +149,18 @@ def build_way_filter(
     `("highway", "route")`.
 
     Args:
-        classes: The names of the classes to keep, as `resolve_classes` takes them.
+        class_names: The names of the classes to keep, as `resolve_classes`
+            returns them.
         travel_profile: A row, as `read_travel_profile` returns it.
 
     Returns:
         The way filter of the ways, the way filter of the ferries, and the tag keys
         of the ways that reach them. The way filter of the ferries is None when no
         name is a class of ferries. `build_way_pieces` takes the three.
-
-    Raises:
-        TypeError, ValueError: `resolve_classes` refuses `classes`.
     """
-    class_names, edge_mode = resolve_classes(classes)
     class_names = frozenset(class_names)
 
-    if edge_mode == "rail":
+    if {row["edge_mode"] for row in build_class_table(class_names)} == {"rail"}:
 
         def select_named_railway_lines(tags):
             selected = select_rail_with_class(tags)
@@ -199,7 +177,8 @@ def build_way_filter(
             tags, highway, travel_profile
         ):
             return None
-        return get_way_direction(tags, travel_profile), highway
+        direction = get_way_direction(tags, travel_profile)
+        return None if direction is None else (direction, highway)
 
     def select_ferries(tags):
         route = tags.get("route")

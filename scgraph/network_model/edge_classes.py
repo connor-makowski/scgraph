@@ -63,9 +63,8 @@ from scgraph.network_model.network_file import NO_CLASS_ID
 
 # The classes that scgraph knows, each with its edge mode: one row `{"name",
 # "edge_mode"}` for each class (the docstring of `scgraph.pipelines`, *The classes*).
-# The class table of a multimodal network starts with these rows, in this order. A
-# read of OpenStreetMap builds the class table of its network from the classes that
-# it met (`scgraph.sources.osm.way_filter.build_class_table`).
+# A reader builds the class table of its network from the classes that it met
+# (`build_class_table`).
 CLASS_TABLE = [
     # Roads: the `highway` value of the way, or the `route` value of a vehicle ferry
     {"name": "motorway", "edge_mode": "road"},
@@ -101,6 +100,44 @@ CLASS_TABLE = [
 ]
 # The id of each class: the value that `edge_class_ids` holds for an edge of the class
 CLASS_IDS = {row["name"]: class_id for class_id, row in enumerate(CLASS_TABLE)}
+# The `highway` values of a way that the OpenStreetMap wiki gives for a road or a
+# path (https://wiki.openstreetmap.org/wiki/Key:highway). Each one is the name of a
+# class of roads. The values `proposed` and `construction` are roads that are planned
+# or being built.
+HIGHWAY_VALUES = frozenset(
+    """motorway motorway_link trunk trunk_link primary primary_link secondary
+    secondary_link tertiary tertiary_link unclassified residential living_street
+    service track road busway bus_guideway escape raceway cycleway footway
+    pedestrian path steps bridleway corridor via_ferrata proposed construction""".split()
+)
+
+
+def build_class_table(class_names: Iterable[str]) -> list[dict]:
+    """Return the class table of a network: one row `{"name", "edge_mode"}` for each
+    class name, in alphabetical order.
+
+    Every reader builds its class table with this function, so the class ids of
+    every network follow one order. A class of `CLASS_TABLE` has the edge mode of
+    its row there: a ferry has `road`, and a railway line `rail`. Another name of
+    `HIGHWAY_VALUES` has `road`. Any other name, such as the `"river"` of a way
+    filter, has None.
+
+    Example: `["river", "residential", "rail_main"]` gives the rows of `rail_main`
+    (`rail`), `residential` (`road`) and `river` (None), in this order.
+
+    Args:
+        class_names: The names of the classes, each one once.
+    """
+    edge_mode_of_class = {row["name"]: row["edge_mode"] for row in CLASS_TABLE}
+    return [
+        {
+            "name": name,
+            "edge_mode": edge_mode_of_class.get(
+                name, "road" if name in HIGHWAY_VALUES else None
+            ),
+        }
+        for name in sorted(class_names)
+    ]
 
 
 # What `find_class` gives for an edge without a class

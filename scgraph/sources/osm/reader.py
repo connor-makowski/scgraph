@@ -2,6 +2,8 @@
 `GeoGraph.load_from_osm` and for the OpenStreetMap pipelines.
 
 `build_way_pieces` calls `locate_ways`, then cuts the ways into pieces.
+`read_network_arrays` reads a file into the arrays of a network, for
+`GeoGraph.load_from_osm` and for the pipeline `osm_extract_ways`.
 
 The module needs the optional dependency `osmium` (`pip install scgraph[osm]`). It
 imports `osmium` only when it reads a file.
@@ -162,7 +164,7 @@ import logging
 import math
 import os
 from array import array
-from collections.abc import Callable, Container, Iterator, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Sequence
 from typing import NamedTuple
 from contextlib import contextmanager
 from functools import partial
@@ -170,9 +172,17 @@ from pathlib import Path
 from types import ModuleType
 
 from scgraph.geometry.coordinates import decode_coordinate
-from scgraph.network_model.edge_classes import CLASS_IDS
+from scgraph.network_assembly import assembly
+from scgraph.network_model.edge_classes import CLASS_IDS, build_class_table
+from scgraph.network_model.network_file import NO_CLASS_ID
+from scgraph.network_model.node_modes import get_default_node_mode_table
 from scgraph.geometry.near_nodes import NearNodes
 from scgraph.sources.osm.travel_profiles import get_turn_restriction_kind
+from scgraph.sources.osm.way_filter import (
+    build_way_filter,
+    resolve_classes,
+    warn_of_closed_classes,
+)
 from scgraph.sources.osm.id_filter import (
     SortedIds,
     read_with_id_filter,
@@ -184,8 +194,7 @@ from scgraph.network_assembly.polylines import (
 )
 from scgraph.infrastructure.step_logs import log_step
 
-# The steps of a build log under one logger name, wherever their module is.
-logger = logging.getLogger("scgraph.pipelines")
+logger = logging.getLogger(__name__)
 
 
 # The credit of the data of OpenStreetMap, with its license. The record of each source
@@ -867,3 +876,159 @@ def _follow_via_ways(from_edges, edges_of_via_ways):
         if previous_id is None:  # the way does not leave the last turn node
             return None
     return turn_node_ids
+
+
+def read_network_arrays(
+    filename: str | os.PathLike,
+    travel_profile: dict,
+    *,
+    classes: Iterable[str] | None,
+    way_filter_fn: Callable | None = None,
+    way_filter_tag_keys: tuple[str, ...] | None = None,
+    max_km_between_nodes: float,
+    min_node_count_of_component: int | None,
+) -> tuple[dict, list[dict], list[dict] | None]:
+    """Read the ways of an OpenStreetMap file into the arrays of a network with one
+    node mode.
+
+    `GeoGraph.load_from_osm` and the pipeline `osm_extract_ways` call this function,
+    so they build the same network from the same arguments. The docstring of
+    `GeoGraph.load_from_osm` describes this network. The function takes the steps
+    of `scgraph.network_assembly.assembly`: it reads and cuts the ways, builds the
+    graph, adds the nodes of the turn restrictions, keeps the strongly connected
+    components and orders the nodes. It neither contracts the chains nor
+    simplifies the shapes.
+
+    The function warns when every class of road in `classes` is closed by default
+    to the travel profile (`warn_of_closed_classes`). It logs at INFO each name of
+    `classes` that no edge of the network has.
+
+    Example: `read_network_arrays("monaco.osm.pbf", read_travel_profile("car"),
+    classes=["trunk", "primary"], max_km_between_nodes=2,
+    min_node_count_of_component=None)` gives the primary roads and the trunk roads
+    that a car may take, and the class table of `primary` and `trunk`.
+
+    Args:
+        filename: The path of the OpenStreetMap file.
+        travel_profile: A row, as `read_travel_profile` returns it.
+        classes, way_filter_fn, way_filter_tag_keys, max_km_between_nodes,
+            min_node_count_of_component: The arguments of `GeoGraph.load_from_osm`,
+            which checks them first.
+
+    Returns:
+        `(arrays, node_mode_table, class_table)`. `arrays` are the arrays of a
+        network file, with `edge_is_bridge_or_tunnel`. The node mode table has one
+        row, with `has_turn_restrictions` when the read added nodes for a forbidden
+        turn. The class table lists the classes in alphabetical order
+        (`build_class_table`). It is None when the way filter gives no class.
+
+    Raises:
+        TypeError, ValueError: `resolve_classes` refuses `classes`.
+        ValueError: No way of the file is kept. `way_filter_fn` gives more than
+            255 classes, a wrong value, or a class to some of the kept ways only.
+    """
+    if way_filter_fn is None:
+        class_names, edge_mode = resolve_classes(classes)
+        if classes is not None and edge_mode == "road":
+            warn_of_closed_classes(class_names, travel_profile)
+        select, select_ferries, tag_keys = build_way_filter(
+            class_names, travel_profile
+        )
+        class_ids = {
+            name: class_id for class_id, name in enumerate(class_names)
+        }
+    else:
+        class_ids = {}
+        select = _give_ids_to_classes(way_filter_fn, class_ids)
+        select_ferries = None
+        tag_keys = (
+            ("highway",) if way_filter_tag_keys is None else way_filter_tag_keys
+        )
+    pieces = build_way_pieces(
+        filename,
+        {"ways": select},
+        tag_keys,
+        max_km_between_nodes,
+        optional_modes=("ways",),
+        shape_tolerance_meters=None,
+        ferry_selects={"ways": select_ferries} if select_ferries else None,
+        class_ids=class_ids,
+    )["ways"]
+    if not len(pieces.km):
+        raise ValueError(
+            f"No way of {filename} has one of the tag keys {tag_keys} and "
+            + (
+                "is kept by way_filter_fn"
+                if way_filter_fn
+                else f"one of the classes {class_names}"
+            )
+        )
+    arrays = assembly.build_graph_from_pieces(pieces)
+    forbidden_turns = list_forbidden_turns(
+        arrays, read_turn_restrictions(filename, travel_profile)
+    )
+    arrays = assembly.forbid_turns(arrays, forbidden_turns)
+    arrays = assembly.keep_components(arrays, min_node_count_of_component)
+    class_table = None
+    if "edge_class_ids" in arrays:
+        class_table = build_class_table(class_ids)
+        # The read numbers the classes of `way_filter_fn` in the order of the file.
+        # The class table lists them in alphabetical order, so the ids change.
+        translation = bytearray(range(NO_CLASS_ID + 1))
+        for class_id, class_row in enumerate(class_table):
+            translation[class_ids[class_row["name"]]] = class_id
+        arrays["edge_class_ids"] = array(
+            "B", bytes(arrays["edge_class_ids"]).translate(translation)
+        )
+    if classes is not None:
+        kept_class_ids = set(arrays["edge_class_ids"])
+        names_without_an_edge = [
+            class_row["name"]
+            for class_id, class_row in enumerate(class_table)
+            if class_id not in kept_class_ids
+        ]
+        if names_without_an_edge:
+            logger.info(
+                "The network of %s has no edge of the classes %s",
+                filename,
+                names_without_an_edge,
+            )
+    arrays = assembly.order_nodes(arrays)
+    # A junction has several nodes only when the read added nodes for a forbidden
+    # turn
+    node_mode_table = (
+        [{"name": None, "has_turn_restrictions": True}]
+        if forbidden_turns
+        else get_default_node_mode_table()
+    )
+    return arrays, node_mode_table, class_table
+
+
+def _give_ids_to_classes(way_filter_fn: Callable, class_ids: dict) -> Callable:
+    """Return a way filter that gives what `way_filter_fn` gives, and that adds each
+    class that `way_filter_fn` gives to `class_ids`, with the next id.
+
+    The ids follow the order of the first way of each class in the file. Example: a
+    filter that gives `"river"`, then `"canal"`, gives `{"river": 0, "canal": 1}`.
+
+    Raises:
+        ValueError: `way_filter_fn` gives more classes than a network holds.
+    """
+
+    def select(tags):
+        selected = way_filter_fn(tags)
+        if (
+            isinstance(selected, tuple)
+            and len(selected) == 2
+            and isinstance(selected[1], str)
+            and selected[1] not in class_ids
+        ):
+            if len(class_ids) == NO_CLASS_ID:
+                raise ValueError(
+                    f"way_filter_fn gives more than {NO_CLASS_ID} classes: a "
+                    "network holds no more"
+                )
+            class_ids[selected[1]] = len(class_ids)
+        return selected
+
+    return select

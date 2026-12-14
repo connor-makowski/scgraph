@@ -110,7 +110,7 @@ except ImportError:
 def keep_strongly_connected_components(
     node_first_edge_ids: array | memoryview,
     edge_destination_node_ids: array | memoryview,
-    min_component_nodes: int | None = None,
+    min_node_count_of_component: int | None = None,
 ) -> tuple[bytes, array | memoryview]:
     """Choose the nodes to keep, by strongly connected component.
 
@@ -121,9 +121,10 @@ def keep_strongly_connected_components(
         node_first_edge_ids: For each node, the id of its first edge, and one more
             value at the end: the count of the edges (int32).
         edge_destination_node_ids: The destination id of each edge (int32).
-        min_component_nodes: The smallest number of nodes of a kept component. None keeps
-            only the largest component. Example: `osm_world_multimodal` gives 1000, so that
-            an island with roads of its own stays in the network.
+        min_node_count_of_component: The smallest number of nodes of a kept
+            component. None keeps only the largest component. Example:
+            `osm_world_multimodal` gives 1000, so that an island with roads of its
+            own stays in the network.
 
     Returns:
         `(is_node_kept, labels)`. `is_node_kept` holds one byte for each node: 1 for a
@@ -133,10 +134,10 @@ def keep_strongly_connected_components(
     labels, sizes = find_strongly_connected_components(
         node_first_edge_ids, edge_destination_node_ids
     )
-    if min_component_nodes is None:
+    if min_node_count_of_component is None:
         largest = max(range(len(sizes)), key=sizes.__getitem__, default=-1)
         wanted = [c == largest for c in range(len(sizes))]
     else:
-        wanted = [size >= min_component_nodes for size in sizes]
+        wanted = [size >= min_node_count_of_component for size in sizes]
     # `map` reads the labels in C, without a loop in Python
     return bytes(map(wanted.__getitem__, labels)), labels

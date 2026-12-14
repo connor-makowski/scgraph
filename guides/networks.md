@@ -319,7 +319,7 @@ None of the five named lists of the second table holds the ferries. For a region
 
 `classes` says which classes of ways the network keeps. `traveler` says which of these ways are open, and in which directions. The load reads four things for the traveler:
 
-- **Access.** A tag closes a way to the traveler that it names: `access=private`, `motor_vehicle=no`, `hgv=no`, `bicycle=no`, `foot=no`. The most exact tag decides, so a way with `access=private` and `foot=yes` is open to a walker. A way for local traffic (`destination`, `delivery`, `customers`) stays open, because a trip may start or end there. Some classes are closed to a traveler unless a tag opens them: a footway to a bike, a cycleway to a walker, a motorway to both, and a footway, a cycleway or a path to a car and a truck.
+- **Access.** A tag closes a way to the traveler that it names: `access=private`, `motor_vehicle=no`, `hgv=no`, `bicycle=no`, `foot=no`. The most exact tag decides, so a way with `access=private` and `foot=yes` is open to a walker. A way for local traffic (`destination`, `delivery`, `customers`) stays open, because a trip may start or end there. Some classes are closed to a traveler unless a tag of that traveler opens them, such as `bicycle=yes`: a footway to a bike, a cycleway to a walker, a motorway to both, and a footway, a cycleway or a path to a car and a truck. The general tags `access=yes` and `vehicle=yes` do not open them.
 - **Directions.** A car, a truck and a bike follow the one-way streets. A bike goes both ways on a one-way street with `oneway:bicycle=no`. A walker goes both ways on every way.
 - **Limits.** `vehicle_height_meters` and `vehicle_weight_tonnes` give the height and the weight of a car or of a truck. A way with a lower `maxheight` or `maxweight` is left out. Without them, the load reads no limit.
 - **Turn restrictions.** A car, a truck and a bike each follow their own. A walker follows none.
@@ -335,7 +335,7 @@ by_truck = GeoGraph.load_from_osm(
 )
 ```
 
-The load keeps the largest part of the network in which every node can reach every other node. A join such as `LOCAL_STREETS + CYCLEWAYS` leaves out the larger roads that join the districts of a city, so it keeps a small part of the city. `min_component_nodes=0` keeps every part.
+The load keeps the largest part of the network in which every node can reach every other node. A join such as `LOCAL_STREETS + CYCLEWAYS` leaves out the larger roads that join the districts of a city, so it keeps a small part of the city. `min_node_count_of_component=0` keeps every part.
 
 A name that is not a class raises a `ValueError` before the file is read, with the closest name. A `select` that returns directions alone, as the example of the waterways above, gives a geograph without classes.
 

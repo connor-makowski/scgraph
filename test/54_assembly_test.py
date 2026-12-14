@@ -235,7 +235,7 @@ EDGE_DESTINATION_NODE_IDS = array("i", [1, 2, 1, 3, 2, 5, 4])
             id="only the largest component without a minimum size",
         ),
         pytest.param(
-            {"min_component_nodes": 2},
+            {"min_node_count_of_component": 2},
             [0, 1, 1, 1, 1, 1],
             id="every component of the minimum size",
         ),
@@ -358,7 +358,7 @@ def assembled(tmp_path_factory):
     arrays = assembly.assemble_network(
         assembly.build_graph_from_pieces(pieces),
         max_km_between_nodes=100,
-        min_component_nodes=1,
+        min_node_count_of_component=1,
     )
     return arrays
 
@@ -421,7 +421,7 @@ def test_an_assembled_edge_has_the_class_of_its_pieces(tmp_path):
     arrays = assembly.assemble_network(
         assembly.build_graph_from_pieces(pieces),
         max_km_between_nodes=100,
-        min_component_nodes=1,
+        min_node_count_of_component=1,
     )
 
     # Place 2 is contracted. Place 3 stays, and each edge has its class.
@@ -456,7 +456,7 @@ def test_a_contracted_edge_climbs_what_its_members_climb(tmp_path):
     )
 
     arrays = assembly.assemble_network(
-        graph, max_km_between_nodes=100, min_component_nodes=1
+        graph, max_km_between_nodes=100, min_node_count_of_component=1
     )
 
     # Place 2 is contracted: each edge adds up the gains and the losses of its

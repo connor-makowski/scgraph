@@ -52,9 +52,7 @@ except ImportError:
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph.search.graph_backend import Graph
 
-# The records keep the logger name that they had in `scgraph.geographs.geograph`: the documents
-# show this name, and a user filters on it.
-logger = logging.getLogger("scgraph.geographs.geograph")
+logger = logging.getLogger(__name__)
 
 
 def _add_path_weights(

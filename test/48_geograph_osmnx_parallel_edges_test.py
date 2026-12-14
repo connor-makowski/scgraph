@@ -282,6 +282,19 @@ def test_an_osmnx_edge_has_the_class_of_its_highway_value():
     }
 
 
+# A custom filter of OSMnx may keep a way whose `highway` value is not a road,
+# such as a platform. Its class has no edge mode, as in every reader.
+def test_an_osmnx_class_that_is_not_a_highway_value_has_no_edge_mode():
+    platform = {"length": 1112, "highway": "platform"}
+    station = _OSMnxGraph(
+        PLACES, [(WEST, EAST, platform), (EAST, WEST, platform)]
+    )
+
+    network = GeoGraph.load_from_osmnx_graph(station)
+
+    assert network.class_table == [{"name": "platform", "edge_mode": None}]
+
+
 def test_an_osmnx_edge_is_cut_and_its_parts_share_its_length_and_travel_time():
     # A street on the equator, both ways, with points at the longitudes 0,
     # 0.01, 0.02, 0.03 and 0.035: 3.892 km. Both edges are walked from WEST,

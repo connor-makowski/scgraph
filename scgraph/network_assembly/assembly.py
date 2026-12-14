@@ -44,7 +44,8 @@ HOW A RUN GOES
    component, every node can reach every other node. An edge between two components
    is dropped. A junction with a node in a kept component keeps all its nodes:
    `keep_components` adds the other nodes of the junction to this component. With
-   `min_component_nodes=0`, `keep_components` keeps every node and every edge.
+   `min_node_count_of_component=0`, `keep_components` keeps every node and every
+   edge.
 3. `contract_chains` removes each pass-through node. A pass-through node has exactly
    two neighbours, and a route that enters it can only go on to the other neighbour.
    There are two cases. Either an edge joins the node to each neighbour in each
@@ -163,8 +164,7 @@ from scgraph.network_model.turn_restrictions import (
     list_junctions_with_several_nodes,
 )
 
-# The steps of a build log under one logger name, wherever their module is.
-logger = logging.getLogger("scgraph.pipelines")
+logger = logging.getLogger(__name__)
 
 
 def build_csr_from_edges_python(
@@ -706,7 +706,7 @@ def assemble_network(
     graph: dict[str, array | memoryview],
     *,
     max_km_between_nodes: float,
-    min_component_nodes: int | None,
+    min_node_count_of_component: int | None,
 ) -> dict[str, array]:
     """Turn a graph into the arrays of a network file.
 
@@ -720,14 +720,15 @@ def assemble_network(
         graph: The graph, as `build_graph_from_pieces` returns it, with `node_mode_ids`
             if it has several node modes. The function empties this dict, to free it.
         max_km_between_nodes: The length in km at which `contract_chains` cuts a chain.
-        min_component_nodes: The smallest number of nodes of a kept component. None keeps
-            only the largest component, and 0 keeps every node and every edge.
+        min_node_count_of_component: The smallest number of nodes of a kept
+            component. None keeps only the largest component, and 0 keeps every
+            node and every edge.
 
     Returns:
         The arrays of the network file, as `network_file.write` takes them, and
         `node_mode_ids` if the graph has several node modes.
     """
-    graph = keep_components(graph, min_component_nodes)
+    graph = keep_components(graph, min_node_count_of_component)
     with log_step(
         logger, "contract the chains", count_nodes_and_edges(graph)
     ) as counts:
@@ -928,7 +929,7 @@ except ImportError:
 
 def keep_components(
     graph: dict[str, array | memoryview],
-    min_component_nodes: int | None,
+    min_node_count_of_component: int | None,
     *,
     keeps_edge_order: bool = False,
 ) -> dict[str, array]:
@@ -938,9 +939,9 @@ def keep_components(
     Args:
         graph: The graph, as `build_graph_from_pieces` returns it. The function
             empties this dict, to free it, unless it returns it.
-        min_component_nodes: The smallest number of nodes of a kept component. None
-            keeps only the largest component. 0 keeps every node and every edge:
-            the function returns `graph`.
+        min_node_count_of_component: The smallest number of nodes of a kept
+            component. None keeps only the largest component. 0 keeps every node
+            and every edge: the function returns `graph`.
         keeps_edge_order: Whether the edges of each node keep their order, as in
             `order_nodes`. False sorts them by their new destination id.
 
@@ -949,7 +950,7 @@ def keep_components(
         component. A junction with a node in a kept component keeps all its nodes
         (`scgraph.network_model.turn_restrictions`).
     """
-    if min_component_nodes == 0:
+    if min_node_count_of_component == 0:
         # A number above 0 drops each edge between two components, also a
         # one-way edge that is on no cycle. 0 keeps these edges too.
         return graph
@@ -964,7 +965,7 @@ def keep_components(
             *keep_strongly_connected_components(
                 graph["node_first_edge_ids"],
                 graph["edge_destination_node_ids"],
-                min_component_nodes,
+                min_node_count_of_component,
             ),
         )
         kept_nodes = array("i", compress(range(len(labels)), is_node_kept))

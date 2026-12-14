@@ -14,17 +14,15 @@ from scgraph.infrastructure.step_logs import log_step
 from scgraph.sources.geojson import read_line_pieces
 from scgraph.sources.osmnx import read_edge_pieces
 from scgraph.network_assembly.polylines import MAX_KM_BETWEEN_NODES
-from scgraph.sources.osm.reader import OPENSTREETMAP_CREDIT
+from scgraph.sources.osm.reader import (
+    OPENSTREETMAP_CREDIT,
+    read_network_arrays,
+)
 from scgraph.sources.osm.travel_profiles import (
     DEFAULT_TRAVEL_PROFILE,
     read_travel_profile,
 )
-from scgraph.sources.osm.way_filter import (
-    build_class_table,
-    build_way_filter,
-    resolve_classes,
-    warn_of_closed_classes,
-)
+from scgraph.sources.osm.way_filter import resolve_classes
 from scgraph.geometry.coordinates import check_query_point
 from scgraph.network_distribution.cache_directory import check_save_path
 from scgraph.network_model.node_modes import get_default_node_mode_table
@@ -32,7 +30,7 @@ from scgraph.network_model.turn_restrictions import has_turn_restrictions
 from scgraph.network_model import array_views
 from scgraph.network_model.array_views import get_shape_from_line
 from scgraph.network_model import network_file
-from scgraph.network_model.edge_classes import EdgeClasses
+from scgraph.network_model.edge_classes import EdgeClasses, build_class_table
 import json
 import os
 import warnings
@@ -50,9 +48,7 @@ if TYPE_CHECKING:  # Only for annotations.
     from scgraph.geographs.geograph import GeoGraph
     from scgraph.network_assembly.polylines import PieceArrays
 
-# The records keep the logger name that they had in `scgraph.geographs.geograph`: the documents
-# show this name, and a user filters on it.
-logger = logging.getLogger("scgraph.geographs.geograph")
+logger = logging.getLogger(__name__)
 
 # A method that builds a geograph names `GeoGraph` or `LazyGeoGraph`, which
 # `scgraph.geographs.geograph` defines. That module imports this one at its top, so each such
@@ -410,7 +406,7 @@ class GeoGraphIO:
 
         - `class_property`
             - Type: str | None
-            - What: The property of a feature that gives the class of its edges, such as `"type"`. The class table of the geograph lists the classes in alphabetical order. `scgraph.sources.osm.way_filter.build_class_table` gives the edge mode of each class: `road` for a `highway` value of OpenStreetMap, `rail` for a railway class of scgraph, and None for another name
+            - What: The property of a feature that gives the class of its edges, such as `"type"`. The class table of the geograph lists the classes in alphabetical order. `scgraph.network_model.edge_classes.build_class_table` gives the edge mode of each class: `road` for a `highway` value of OpenStreetMap, `rail` for a railway class of scgraph, and None for another name
             - Default: None: the edges have no class
             - Note: A feature without this property gives edges without a class. A value that is not a string is read as its text: `3` gives the class `"3"`
 
@@ -476,7 +472,7 @@ class GeoGraphIO:
         return _build_geograph_of_pieces(
             pieces,
             sources=[{"name": os.path.basename(os.fspath(filename))}],
-            class_table=build_class_table(class_names) if class_names else None,
+            class_table=build_class_table(class_names) or None,
             metric_table=None,
             min_node_count_of_component=min_node_count_of_component,
             load_shapes=load_shapes,
@@ -505,7 +501,7 @@ class GeoGraphIO:
         - Needs the optional dependency `osmium`: `pip install scgraph[osm]`
         - A **way** of OpenStreetMap is a line of a road, of a railway or of another feature. `classes` says which kinds of ways the network may hold. By default, the read keeps every road and path that the travel profile may take, and the ferries
         - The **travel profile** says which of these ways are open, in which directions, and which turns are forbidden (`travel_profile`). A way closed to the profile is left out. The routes of the network are the routes of the profile
-        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name of `classes`, in alphabetical order (its attribute `classes` gives the names). With a `way_filter_fn` that gives classes, it has one row for each class that `way_filter_fn` gives, in the order of the first way of each class in the file. `scgraph.sources.osm.way_filter.build_class_table` gives the edge mode of each class
+        - The **class** of an edge is the kind of its way, such as `motorway`, and `get_edges` gives the class of each edge. The geograph lists the kept classes in its attribute `class_table`: one row `{"name", "edge_mode"}` for each name of `classes` (its attribute `classes` gives the names). With a `way_filter_fn` that gives classes, it has one row for each class that `way_filter_fn` gives. The rows are in alphabetical order. `scgraph.network_model.edge_classes.build_class_table` gives the edge mode of each class
         - A railway line and a ferry go both ways
         - Ways meet only where they share an OSM node: roads that cross on a bridge or in a tunnel are not connected. A ferry is the exception: it joins the road nodes closest to its two ends, when both are within 2 km (`scgraph.sources.osm.reader.FERRY_END_KM`)
         - Each edge has the length of its drawing, in kilometers, so it is never shorter than the straight line between its ends. The edge of a ferry goes from one road node to the other: its length is the length of the ferry route, plus the straight line from each end of the route to the road node that it joins
@@ -532,8 +528,8 @@ class GeoGraphIO:
             - Type: str
             - What: The rules of the traffic of the network: `"car"`, `"truck"`, `"bike"` or `"foot"`, a person on foot. The rules say which ways are open, their directions, and the forbidden turns. The read checks the tags of each way against the rules of this profile. The docstring of `scgraph.sources.osm.travel_profiles` gives each rule with its tags
                 - Access: a tag such as `access=private`, `hgv=no` or `bicycle=no` closes a way. The most specific tag decides: `access=private` with `foot=yes` is open to a person on foot. A way for local traffic (`destination`) stays open
-                - Classes: a car and a truck take no cycleway, footway or path. A bike and a person on foot take no motorway and no trunk road, and a bike takes no footway. A tag such as `bicycle=yes` opens such a way
-                - Directions: a car, a truck and a bike follow the one-way streets. A tag such as `oneway:bicycle=no` or `oneway:foot=yes` holds for the profile of its key
+                - Classes: a car and a truck take no cycleway, footway or path. A bike and a person on foot take no motorway and no trunk road, and a bike takes no footway. A tag of the profile such as `bicycle=yes` opens such a way. The general tags `access=yes` and `vehicle=yes` do not
+                - Directions: a car, a truck and a bike follow the one-way streets, and leave out a way with `oneway=reversible` or `oneway=alternating`. A tag such as `oneway:bicycle=no` or `oneway:foot=yes` holds for the profile of its key
                 - Turn restrictions: a car, a truck and a bike follow them. A person on foot follows only a tag such as `restriction:foot`
             - Default: `"car"` (`scgraph.sources.osm.travel_profiles.DEFAULT_TRAVEL_PROFILE`)
             - Note: The travel profile has no effect on railway lines
@@ -621,13 +617,6 @@ class GeoGraphIO:
                     "way_filter_tag_keys is read with way_filter_fn only: remove "
                     "way_filter_tag_keys, or give way_filter_fn"
                 )
-            # A wrong name is refused now, and not at the first use of a lazy load.
-            # The names are read once, here, so `classes` may be an iterator.
-            class_names, edge_mode = resolve_classes(classes)
-            if classes is not None:
-                classes = class_names
-                if edge_mode == "road":
-                    warn_of_closed_classes(class_names, profile)
         elif classes is not None:
             raise ValueError(
                 "load_from_osm takes classes or way_filter_fn, not both"
@@ -640,6 +629,10 @@ class GeoGraphIO:
         check_is_bool(load_shapes, "load_shapes")
         check_is_bool(lazy, "lazy")
         if lazy:
+            # A wrong name is refused now, and not at the first use. The names
+            # are read once, here, so `classes` may be an iterator.
+            if classes is not None:
+                classes, _ = resolve_classes(classes)
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_osm(
                     filename=filename,
@@ -654,74 +647,15 @@ class GeoGraphIO:
                     lazy=False,
                 )
             )
-        from scgraph.network_assembly import assembly
-        from scgraph.sources.osm.reader import (
-            build_way_pieces,
-            list_forbidden_turns,
-            read_turn_restrictions,
-        )
-
-        if way_filter_fn is None:
-            select, select_ferries, tag_keys = build_way_filter(
-                class_names, profile
-            )
-            class_ids = {
-                name: class_id for class_id, name in enumerate(class_names)
-            }
-            # The names that the caller gave: the read reports those without an edge
-            given_class_ids = class_ids if classes is not None else {}
-        else:
-            class_ids = {}
-            select = _give_ids_to_classes(way_filter_fn, class_ids)
-            class_names = select_ferries = None
-            given_class_ids = {}
-            tag_keys = (
-                ("highway",)
-                if way_filter_tag_keys is None
-                else way_filter_tag_keys
-            )
-        # The functions that the OpenStreetMap pipelines build their graph with,
-        # without the hubs and without the contraction of the chains. The shapes
-        # are kept as they are.
-        pieces = build_way_pieces(
+        arrays, node_mode_table, class_table = read_network_arrays(
             filename,
-            {"ways": select},
-            tag_keys,
-            max_km_between_nodes,
-            optional_modes=("ways",),
-            shape_tolerance_meters=None,
-            ferry_selects={"ways": select_ferries} if select_ferries else None,
-            class_ids=class_ids,
-        )["ways"]
-        if not len(pieces.km):
-            raise ValueError(
-                f"No way of {filename} has one of the tag keys {tag_keys} and "
-                + (
-                    "is kept by way_filter_fn"
-                    if class_names is None
-                    else f"one of the classes {class_names}"
-                )
-            )
-        arrays = assembly.build_graph_from_pieces(pieces)
-        forbidden_turns = list_forbidden_turns(
-            arrays, read_turn_restrictions(filename, profile)
+            profile,
+            classes=classes,
+            way_filter_fn=way_filter_fn,
+            way_filter_tag_keys=way_filter_tag_keys,
+            max_km_between_nodes=max_km_between_nodes,
+            min_node_count_of_component=min_node_count_of_component,
         )
-        arrays = assembly.forbid_turns(arrays, forbidden_turns)
-        arrays = assembly.keep_components(arrays, min_node_count_of_component)
-        if given_class_ids:
-            kept_class_ids = set(arrays["edge_class_ids"])
-            names_without_an_edge = [
-                name
-                for name, class_id in given_class_ids.items()
-                if class_id not in kept_class_ids
-            ]
-            if names_without_an_edge:
-                logger.info(
-                    "The geograph of %s has no edge of the classes %s",
-                    filename,
-                    names_without_an_edge,
-                )
-        arrays = assembly.order_nodes(arrays)
         metadata = network_file.build_header_metadata(
             {
                 "sources": [
@@ -731,19 +665,9 @@ class GeoGraphIO:
                     }
                 ]
             },
-            # A junction has several nodes only when the read added nodes for a
-            # forbidden turn
-            node_mode_table=(
-                [{"name": None, "has_turn_restrictions": True}]
-                if forbidden_turns
-                else get_default_node_mode_table()
-            ),
+            node_mode_table=node_mode_table,
             node_mode_ids=bytes(len(arrays["node_first_edge_ids"]) - 1),
-            class_table=(
-                build_class_table(sorted(class_ids, key=class_ids.__getitem__))
-                if "edge_class_ids" in arrays
-                else None
-            ),
+            class_table=class_table,
         )
         return GeoGraph._from_network_arrays(
             arrays, metadata, load_shapes=load_shapes
@@ -993,7 +917,7 @@ class GeoGraphIO:
         - OSMnx has already chosen the ways and their directions (`network_type`, `custom_filter`). So the read takes no travel profile and no classes: set them in OSMnx
         - The edges of OSMnx keep their directions. Each edge has the `length` of OSMnx, in kilometers. The edges of a street that goes both ways are cut at the same points
         - An edge is cut at the first point of its geometry where the edge since the previous node reaches `max_km_between_nodes`. A cut point becomes a node with an id below zero in `external_node_ids`. The parts of a cut edge share its length and its travel time in proportion to their great-circle lengths. `scgraph.sources.osmnx` explains the read
-        - Each edge has the class of its `highway` value, of the edge mode `road` (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`
+        - Each edge has the class of its `highway` value (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`. The class table lists the classes in alphabetical order. `scgraph.network_model.edge_classes.build_class_table` gives the edge mode of each class: `road` for a value of `HIGHWAY_VALUES`, and None for another value
         - Of several edges from one node to another, the shortest is kept, with its class, its travel time and its shape. The shortest edge of each other class is kept too, with one more node at its middle: this node has an id below zero in `external_node_ids`
         - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one (`add_edge_travel_times` of OSMnx). `get_shortest_path(metric="travel_time")` then finds the fastest route: its result has the kilometers of this route in `length` and its seconds in `metric_totals["travel_time"]`. Set `geograph.default_metric = "travel_time"` to make it the metric of a query that names no `metric`
         - The read builds its graph with `scgraph.network_assembly.assembly`, as `load_from_osm` does: it keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes along a Hilbert curve. `external_node_ids[i]` is node i's id in OSMnx, its OSM id, when every id is an integer
@@ -1094,11 +1018,7 @@ class GeoGraphIO:
         return _build_geograph_of_pieces(
             pieces,
             sources=[{"name": "osmnx_graph", **OPENSTREETMAP_CREDIT}],
-            # Every class is a `highway` value, so its edges are roads
-            class_table=[
-                {"name": name, "edge_mode": "road"} for name in class_names
-            ]
-            or None,
+            class_table=build_class_table(class_names) or None,
             metric_table=metric_table,
             min_node_count_of_component=min_node_count_of_component,
             load_shapes=load_shapes,
@@ -1212,37 +1132,6 @@ def _list_what_graphjson_loses(geograph: "GeoGraph") -> str:
     if geograph.metadata.get("sources"):
         lost.append("sources")
     return ", ".join(lost)
-
-
-def _give_ids_to_classes(way_filter_fn: Callable, class_ids: dict) -> Callable:
-    """Return a way filter that gives what `way_filter_fn` gives, and that adds each
-    class that `way_filter_fn` gives to `class_ids`, with the next id.
-
-    A read of `way_filter_fn` builds its class table from these ids, in the order of
-    the first way of each class in the file. Example: a filter that gives `"river"`,
-    then `"canal"`, gives `{"river": 0, "canal": 1}`.
-
-    Raises:
-        ValueError: `way_filter_fn` gives more classes than a network holds.
-    """
-
-    def select(tags):
-        selected = way_filter_fn(tags)
-        if (
-            isinstance(selected, tuple)
-            and len(selected) == 2
-            and isinstance(selected[1], str)
-            and selected[1] not in class_ids
-        ):
-            if len(class_ids) == network_file.NO_CLASS_ID:
-                raise ValueError(
-                    f"way_filter_fn gives more than {network_file.NO_CLASS_ID} "
-                    "classes: a network holds no more"
-                )
-            class_ids[selected[1]] = len(class_ids)
-        return selected
-
-    return select
 
 
 def _check_max_km_between_nodes(max_km_between_nodes: object) -> None:

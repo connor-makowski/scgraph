@@ -312,6 +312,27 @@ def test_a_way_filter_fn_may_give_a_class_that_scgraph_does_not_know(
     assert network.class_table == [{"name": "canal", "edge_mode": None}]
 
 
+# The read meets the class `street` first, in way 1, then `avenue`, in way 6.
+def test_the_classes_of_a_way_filter_fn_are_in_alphabetical_order(osm_file):
+    def select_primary_as_street_and_trunk_as_avenue(tags):
+        classes = {"primary": "street", "trunk": "avenue"}
+        highway = tags.get("highway")
+        return (0, classes[highway]) if highway in classes else None
+
+    network = GeoGraph.load_from_osm(
+        osm_file,
+        way_filter_fn=select_primary_as_street_and_trunk_as_avenue,
+        min_node_count_of_component=0,
+    )
+
+    assert network.classes == ["avenue", "street"]
+    assert {
+        edge["edge_class"]
+        for edge in network.get_edges()
+        if network.nodes[edge["origin_id"]] == [0.0, 0.0]
+    } == {"street"}
+
+
 def test_a_way_filter_fn_that_gives_a_class_to_some_ways_only_is_refused(
     osm_file,
 ):
@@ -596,6 +617,27 @@ def test_the_most_specific_access_tag_key_decides(tmp_path):
     assert edges == {(1, 2), (2, 1)}
 
 
+# `access` names every traffic. So `access=yes` does not open a footway to a
+# car, which takes no footway by default. `motorcar=yes` names cars, and opens it.
+def test_a_general_access_tag_does_not_open_a_class_closed_by_default(tmp_path):
+    footway_open_to_every_traffic = {"highway": "footway", "access": "yes"}
+    footway_open_to_cars = {"highway": "footway", "motorcar": "yes"}
+    edges = _edges_of_streets(
+        tmp_path, [footway_open_to_every_traffic, footway_open_to_cars]
+    )
+    assert edges == {(2, 3), (3, 2)}
+
+
+# The direction of a reversible way changes with the time of day, so a car
+# leaves it out, as in OSRM.
+@pytest.mark.parametrize("oneway", ["reversible", "alternating"])
+def test_a_way_whose_direction_changes_is_left_out(tmp_path, oneway):
+    changing_street = {"highway": "primary", "oneway": oneway}
+    open_street = {"highway": "primary"}
+    edges = _edges_of_streets(tmp_path, [changing_street, open_street])
+    assert edges == {(2, 3), (3, 2)}
+
+
 # A bike takes neither class without an access tag
 @pytest.mark.parametrize("class_name", ["footway", "trunk"])
 def test_a_bike_takes_a_way_closed_by_default_only_where_a_tag_opens_it(
@@ -617,9 +659,11 @@ def test_a_person_on_foot_without_classes_keeps_a_footway(tmp_path):
     assert edges == {(1, 2), (2, 1)}
 
 
-# 3.8 m is lower than 4.2 m. 13 feet and 9 inches are 13 * 0.3048 + 9 * 0.0254 =
-# 4.19 m. The file writes the inch mark `"` as `&quot;`.
-@pytest.mark.parametrize("max_height", ["3.8", "3.8 m", "13'9&quot;"])
+# 3.8 m and 4,0 m are lower than 4.2 m. 13 feet and 9 inches are 13 * 0.3048 +
+# 9 * 0.0254 = 4.19 m. The file writes the inch mark `"` as `&quot;`.
+@pytest.mark.parametrize(
+    "max_height", ["3.8", "3.8 m", "4,0", "13'9&quot;", "13' 9&quot;"]
+)
 def test_a_way_lower_than_the_vehicle_is_left_out(tmp_path, max_height):
     low_bridge = {"highway": "primary", "maxheight": max_height}
     open_street = {"highway": "primary"}
@@ -667,6 +711,22 @@ def test_a_way_too_weak_for_the_truck_is_left_out(tmp_path, weight_tag):
         travel_profile_rules={"vehicle": {"weight_in_tonnes": 19}},
     )
     assert edges == {(2, 3), (3, 2)}
+
+
+# Each limit is not lower than 19 t: 45,000 pounds are 45000 * 0.00045359237 =
+# 20.4 t, written with a comma that separates the thousands.
+@pytest.mark.parametrize(
+    "weight_tag", [{"maxweight": "19"}, {"maxweight": "45,000 lbs"}]
+)
+def test_a_way_as_strong_as_the_truck_stays_open(tmp_path, weight_tag):
+    strong_bridge = {"highway": "primary", **weight_tag}
+    edges = _edges_of_streets(
+        tmp_path,
+        [strong_bridge],
+        travel_profile="truck",
+        travel_profile_rules={"vehicle": {"weight_in_tonnes": 19}},
+    )
+    assert edges == {(1, 2), (2, 1)}
 
 
 def test_a_way_narrower_than_the_truck_is_left_out(tmp_path):
@@ -730,11 +790,12 @@ def test_an_unknown_travel_profile_or_rule_is_refused_with_the_closest_name(
 
 # A car takes a cycleway only where a tag opens it. So the cycleways, loaded
 # without `travel_profile="bike"`, would lose most of their ways without a word.
-def test_classes_closed_to_the_travel_profile_warn(osm_file):
+def test_classes_closed_to_the_travel_profile_warn(tmp_path):
+    cycleway_open_to_cars = {"highway": "cycleway", "motorcar": "yes"}
     with pytest.warns(
         UserWarning, match="cycleway.*closed by default to the travel profile"
     ):
-        GeoGraph.load_from_osm(osm_file, classes=CYCLEWAYS, lazy=True)
+        _edges_of_streets(tmp_path, [cycleway_open_to_cars], classes=CYCLEWAYS)
 
 
 def test_a_height_given_for_a_person_on_foot_warns_that_it_has_no_effect(

@@ -48,22 +48,3 @@ ROADS_BETWEEN_TOWNS = MAIN_ROADS + REGIONAL_ROADS
 # use. A travel profile keeps the classes that are open to it. A read that names no
 # classes keeps these classes and the ferries.
 ROADS_AND_PATHS = ROADS_BETWEEN_TOWNS + LOCAL_STREETS + CYCLEWAYS + FOOTWAYS
-
-# The `highway` values of a way that the OpenStreetMap wiki gives for a road or a
-# path (https://wiki.openstreetmap.org/wiki/Key:highway). Each one is the name of a
-# class of roads. The values `proposed` and `construction` are roads that are planned
-# or being built. Another name is most often a typing mistake, so a read refuses it.
-HIGHWAY_VALUES = set(ROADS_AND_PATHS) | {
-    "service",
-    "track",
-    "bus_guideway",
-    "escape",
-    "raceway",
-    "road",
-    "busway",
-    "bridleway",
-    "corridor",
-    "via_ferrata",
-    "proposed",
-    "construction",
-}

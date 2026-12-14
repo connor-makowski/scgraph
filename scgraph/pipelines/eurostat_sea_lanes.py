@@ -69,7 +69,7 @@ def _read_lines(files):
     return lines
 
 
-def _read_lane_edges(files):
+def _read_lane_edges(files, class_ids):
     """Return the edges of the lines, with the nodes in the order of their first
     point in the lines.
 
@@ -83,7 +83,7 @@ def _read_lane_edges(files):
     (36.0, 14.5), so they share one node there.
 
     Returns:
-        `(points, origins, destinations, weights, class_ids)`. `points` holds the
+        `(points, origins, destinations, weights, edge_class_ids)`. `points` holds the
         `[latitude, longitude]` of each node, in degrees. The four arrays give the
         origin id, the destination id, the km and the class id of each edge, in the
         order of the lines. `assembly.build_csr_from_edges` takes the first three.
@@ -91,7 +91,7 @@ def _read_lane_edges(files):
     node_ids = {}  # the node id of each rounded point
     points = []
     origins, destinations, weights = array("q"), array("q"), array("d")
-    class_ids = array("B")
+    edge_class_ids = array("B")
     for line, passage in _read_lines(files):
         rounded = []
         for lon_lat in line["coordinates"]:
@@ -106,7 +106,7 @@ def _read_lane_edges(files):
             if node_id == len(points):
                 points.append(point)
             nodes.append(node_id)
-        class_id = CLASS_IDS[passage or "open_sea"]
+        class_id = class_ids[passage or "open_sea"]
         for a, b in zip(nodes, nodes[1:]):
             # Each direction has its own haversine
             for origin, destination in ((a, b), (b, a)):
@@ -117,8 +117,8 @@ def _read_lane_edges(files):
                         3, haversine(points[origin], points[destination])
                     )
                 )
-                class_ids.append(class_id)
-    return points, origins, destinations, weights, class_ids
+                edge_class_ids.append(class_id)
+    return points, origins, destinations, weights, edge_class_ids
 
 
 def build(
@@ -153,7 +153,9 @@ def build(
     )
 
 
-def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
+def build_sea_lane_arrays(
+    files: dict[str, str], class_ids: dict[str, int] = CLASS_IDS
+) -> dict[str, array]:
     """Build the sea lanes as the arrays of a graph, for a pipeline that joins them
     to other networks, or to write the file of the sea lanes.
 
@@ -162,12 +164,17 @@ def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
 
     Args:
         files: The path of the downloaded file of the source `sea_lanes`.
+        class_ids: The id of each class of a lane, by name. By default, the ids of
+            `CLASS_TABLE`. A pipeline that joins the lanes gives the ids of its own
+            class table.
 
     Returns:
         The graph as a dict of arrays, as `assembly.build_graph_from_pieces` returns
         it, with `edge_class_ids`. The edges have no shape points.
     """
-    points, origins, destinations, weights, class_ids = _read_lane_edges(files)
+    points, origins, destinations, weights, edge_class_ids = _read_lane_edges(
+        files, class_ids
+    )
     # Each point is the end of an edge. So node u has the external id u, and
     # points[u] is its point.
     (
@@ -190,7 +197,7 @@ def build_sea_lane_arrays(files: dict[str, str]) -> dict[str, array]:
         ),
         "shape_points": array("i"),
         "external_node_ids": external_node_ids,
-        "edge_class_ids": array("B", (class_ids[i] for i in kept)),
+        "edge_class_ids": array("B", (edge_class_ids[i] for i in kept)),
     }
     return assembly.order_nodes(graph)
 
