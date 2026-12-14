@@ -32,8 +32,8 @@ except ImportError:
     # This line runs before the NullHandler of `scgraph` is added. So with no
     # logging setup, Python prints the message on the standard error.
     logger.warning(
-        "scgraph runs without its C++ extension. Searches and reduce() take "
-        "more time. The section Installation of the README tells how to get "
+        "scgraph runs without its C++ extension. Searches and "
+        "create_reduction() take more time. The section Installation of the README tells how to get "
         "the extension. To hide this message, call "
         'logging.getLogger("scgraph").setLevel(logging.ERROR) before the '
         "import of scgraph."

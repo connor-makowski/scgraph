@@ -9,6 +9,13 @@ has the smallest area. It stops when the number of points that `pct_to_keep` and
 from collections.abc import Sequence, Callable
 from heapq import heappush, heappop
 
+__all__ = [
+    "min_edge",
+    "triangle_area",
+    "triangle_area_plus_min_edge",
+    "visvalingam",
+]
+
 
 def triangle_area(
     p1: Sequence[float],

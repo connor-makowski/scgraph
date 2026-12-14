@@ -13,7 +13,7 @@ serves by one connector, an edge in each direction:
   long, on the cells of a `LandMask`. The edge weighs the length of that path, plus
   the short line from its last cell to the sea node.
 
-A hub serves the networks of `JOINED_NODE_MODES_OF_HUBS` (`network_joining`): road for
+A hub serves the networks of `NODE_MODES_JOINED_BY_HUB` (`network_joining`): road for
 a port and an airport, road and rail for a rail terminal. A port also serves the sea,
 and rail when its table says so. The flights of an airport count as a second network:
 two airports with regular flights between them are joined by an edge in each
@@ -49,7 +49,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from scgraph.geometry.coordinates import decode_coordinate, encode_coordinates
 from scgraph.network_assembly.network_joining import (
     CIRCUITY,
-    JOINED_NODE_MODES_OF_HUBS,
+    NODE_MODES_JOINED_BY_HUB,
     MAX_KM_OF_LAND_CONNECTOR,
     LandConnectorSearch,
 )
@@ -157,7 +157,7 @@ def read_ports(filename: str | os.PathLike) -> list[Hub]:
             "port",
             int(row["id"]),
             _get_point(row),
-            (*JOINED_NODE_MODES_OF_HUBS["port"], "sea")
+            (*NODE_MODES_JOINED_BY_HUB["port"], "sea")
             + (("rail",) if row["rail"] == "1" else ()),
             row["harbor_type"] == "Open Roadstead",
         )
@@ -172,7 +172,7 @@ def read_airports(filename: str | os.PathLike) -> list[Hub]:
             "airport",
             int(row["id"]),
             _get_point(row),
-            JOINED_NODE_MODES_OF_HUBS["airport"],
+            NODE_MODES_JOINED_BY_HUB["airport"],
         )
         for row in _read_rows(filename)
     ]
@@ -186,7 +186,7 @@ def read_rail_terminals(filename: str | os.PathLike) -> list[Hub]:
             "rail_terminal",
             int(row["id"]),
             _get_point(row),
-            JOINED_NODE_MODES_OF_HUBS["rail_terminal"],
+            NODE_MODES_JOINED_BY_HUB["rail_terminal"],
         )
         for row in _read_rows(filename)
     ]

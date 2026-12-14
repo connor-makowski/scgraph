@@ -573,7 +573,7 @@ def build_network_file(
     work_dir: str | os.PathLike | None = None,
     rebuild: bool = False,
     offline: bool | None = None,
-    check_built_file: Callable[[str], None] | None = None,
+    check_built_file_fn: Callable[[str], None] | None = None,
 ) -> str:
     """Build a network into the local cache and return the path of its file.
 
@@ -607,7 +607,7 @@ def build_network_file(
             `work_dir` that the caller gives.
         offline: Use the cache only, and download nothing. None takes True
             when the environment variable `SCGRAPH_OFFLINE` is `1`.
-        check_built_file: A function that takes the path of a network file, and raises
+        check_built_file_fn: A function that takes the path of a network file, and raises
             an error when the network is not valid. The function checks a network that
             is built before it enters the cache. If the check raises, the cache stays
             unchanged. It also checks a network that the cache already holds, as it is.
@@ -630,7 +630,7 @@ def build_network_file(
         FileNotFoundError: The network is not in the cache, with `offline`.
         RuntimeError: `work_dir` holds the files of a build of another version, and
             `rebuild` is false.
-        Exception: The error that `check_built_file` raises.
+        Exception: The error that `check_built_file_fn` raises.
         requests.HTTPError: A source cannot be downloaded.
     """
     offline = resolve_offline(offline)
@@ -643,8 +643,8 @@ def build_network_file(
     # cache.json names the network file, which is named by its content
     cached_file = find_cached_file(folder.joinpath(CACHE_JSON))
     if not _should_build(pipeline, name, folder, cached_file, rebuild, offline):
-        if check_built_file:
-            check_built_file(str(cached_file))
+        if check_built_file_fn:
+            check_built_file_fn(str(cached_file))
         return str(cached_file)
 
     create_networks_folder(cache)
@@ -707,8 +707,8 @@ def build_network_file(
             options,
         )
         digest = _write_network(network, building, metadata)
-        if check_built_file:
-            check_built_file(str(building))
+        if check_built_file_fn:
+            check_built_file_fn(str(building))
         built_file = _move_into_cache(
             building, digest, folder, downloaded, cached_file
         )

@@ -197,8 +197,9 @@ from scgraph.infrastructure.step_logs import log_step
 logger = logging.getLogger(__name__)
 
 
-# The credit of the data of OpenStreetMap, with its license. The record of each source
-# of OpenStreetMap in the header of a network file holds these three fields.
+# The fields of a source record that give the credit of the data of OpenStreetMap and
+# its license. The record of each source of OpenStreetMap in the header of a network
+# file holds these three fields, after its name.
 OPENSTREETMAP_CREDIT = {
     "credit": "© OpenStreetMap contributors",
     "license": "ODbL-1.0",
@@ -1015,7 +1016,7 @@ def _give_ids_to_classes(way_filter_fn: Callable, class_ids: dict) -> Callable:
         ValueError: `way_filter_fn` gives more classes than a network holds.
     """
 
-    def select(tags):
+    def way_filter(tags):
         selected = way_filter_fn(tags)
         if (
             isinstance(selected, tuple)
@@ -1027,4 +1028,4 @@ def _give_ids_to_classes(way_filter_fn: Callable, class_ids: dict) -> Callable:
             class_ids[selected[1]] = len(class_ids)
         return selected
 
-    return select
+    return way_filter

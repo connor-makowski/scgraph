@@ -22,6 +22,14 @@ from collections.abc import Callable, Sequence
 logger = logging.getLogger(__name__)
 
 
+__all__ = [
+    "format_coord_list",
+    "format_coord_tuple",
+    "lessThanAbs",
+    "simplify_geojson",
+]
+
+
 def lessThanAbs(  # noqa: N802 (public since 3.6.0)
     threshold: float, a: float
 ) -> int | float:

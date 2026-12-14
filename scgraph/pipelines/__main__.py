@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
-    def check_built_file(file):
+    def check_built_file_fn(file):
         # The geograph is released when the function returns, so that the runner
         # can move the file into the cache
         validate_built_network(
@@ -105,7 +105,9 @@ def main(argv: list[str] | None = None) -> None:
                 rebuild=args.rebuild,
                 # None lets SCGRAPH_OFFLINE decide
                 offline=args.offline or None,
-                check_built_file=check_built_file if args.validate else None,
+                check_built_file_fn=(
+                    check_built_file_fn if args.validate else None
+                ),
             )
         )
     except KeyboardInterrupt:

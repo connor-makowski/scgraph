@@ -39,6 +39,8 @@ download that is not the published file.
 `utils/pin_network_release.py TAG` writes this module. Do not edit it by hand.
 """
 
+__all__ = ["TAG"]
+
 # The tag of the pinned network release
 TAG = "{tag}"
 # The `content_sha256` of each network file of this release. A key is the name of a

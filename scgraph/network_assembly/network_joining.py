@@ -24,7 +24,7 @@ their check of the water that the line of a connector crosses.
 
 | Rule | Value |
 |---|---|
-| Node modes that a hub joins | `JOINED_NODE_MODES_OF_HUBS` |
+| Node modes that a hub joins | `NODE_MODES_JOINED_BY_HUB` |
 | Longest straight line | `MAX_KM_OF_LAND_CONNECTOR`: 20 km to a road node, 10 km to a rail node |
 | Node | The closest node of the largest strongly connected component, among the nodes within the limit |
 | Length | The straight line times `CIRCUITY`, in each direction |
@@ -125,13 +125,13 @@ from scgraph.search.components import find_strongly_connected_components
 # The node modes that a hub of each node mode joins. A port and an airport join the
 # roads, and a rail terminal joins the roads and the railways. A multimodal pipeline
 # also joins a port to the sea lanes, and to the railways when its table says so.
-JOINED_NODE_MODES_OF_HUBS = {
+NODE_MODES_JOINED_BY_HUB = {
     "port": (ROAD_NODE_MODE,),
     "airport": (ROAD_NODE_MODE,),
     "rail_terminal": (ROAD_NODE_MODE, "rail"),
 }
 # The node modes of the hubs
-HUB_NODE_MODES = tuple(JOINED_NODE_MODES_OF_HUBS)
+HUB_NODE_MODES = tuple(NODE_MODES_JOINED_BY_HUB)
 # The longest straight line of a land connector to a node of each node mode, in km
 MAX_KM_OF_LAND_CONNECTOR = {ROAD_NODE_MODE: 20, "rail": 10}
 # A land connector weighs this many times its straight line, because a real road bends
@@ -171,14 +171,14 @@ class LandConnectorSearch:
         self,
         point: Sequence[float],
         max_km: float,
-        is_connector_allowed: Callable[[int, float], bool],
+        is_connector_allowed_fn: Callable[[int, float], bool],
     ) -> tuple[int, float] | None:
         """Return the node that a connector from a point joins.
 
         Args:
             point: The `[latitude, longitude]` of the hub, in degrees.
             max_km: The longest straight line of the connector.
-            is_connector_allowed: A check of each node, in the order of the rule. It
+            is_connector_allowed_fn: A check of each node, in the order of the rule. It
                 receives the id of the node and the km of the straight line.
 
         Returns:
@@ -188,7 +188,7 @@ class LandConnectorSearch:
             (-self._node_counts_of_components[node_id], km, node_id)
             for km, node_id in self.near_nodes.find_within(point, max_km)
         ):
-            if is_connector_allowed(node_id, km):
+            if is_connector_allowed_fn(node_id, km):
                 return node_id, km
         return None
 
@@ -209,7 +209,7 @@ def join_network_arrays(
             `edge_is_bridge_or_tunnel`, 1 for each edge on a bridge or in a tunnel.
             The function does not change them.
         hub_node_modes: The node modes of the hubs that get connectors. Each name
-            is a key of `JOINED_NODE_MODES_OF_HUBS`.
+            is a key of `NODE_MODES_JOINED_BY_HUB`.
         connection_points: The `[latitude, longitude]` of each connection point, in
             degrees. None adds no point.
 
@@ -660,7 +660,7 @@ def _find_connectors(
             for other_id, other_names in enumerate(names_of_networks):
                 if other_id == network_id:
                     continue
-                for node_mode in JOINED_NODE_MODES_OF_HUBS[
+                for node_mode in NODE_MODES_JOINED_BY_HUB[
                     names[node_mode_ids[hub_id]]
                 ]:
                     if node_mode not in other_names:

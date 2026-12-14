@@ -250,12 +250,12 @@ PIPELINE_VERSION = 1
 SOURCE_TABLE = [{"name": "ways", **step1_osm_sources.GEOFABRIK}]
 download = step1_osm_sources.download  # checks osmium before downloading the extract
 
-def select(tags):
+def way_filter(tags):
     return 0 if tags.get("highway") == "cycleway" else None
 
 def build(files):
     pieces = build_way_pieces(
-        files["ways"], {"ways": select}, ("highway",), MAX_KM_BETWEEN_NODES
+        files["ways"], {"ways": way_filter}, ("highway",), MAX_KM_BETWEEN_NODES
     )
     graph = assembly.build_graph_from_pieces(pieces["ways"])
     arrays = assembly.assemble_network(
