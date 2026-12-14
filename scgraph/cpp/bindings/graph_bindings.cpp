@@ -22,6 +22,7 @@
 #include <typeinfo>
 #include <tuple>
 #include "../src/graph.hpp"
+#include "../src/reduced_distance_matrix.hpp"
 #include "../src/contraction_hierarchies.hpp"
 #include "../src/transit_node_routing.hpp"
 #include "ndarray_types.hpp"
@@ -974,6 +975,54 @@ NB_MODULE(cpp, m) {
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("tree_data"), nb::arg("length_only") = false,
            "Get the path from origin to destination using tree data")
+
+        .def("_compute_reduced_distance_matrix", [](Graph& self,
+                                                    const std::vector<int>& origin_ids,
+                                                    const std::vector<std::vector<int>>& destination_node_groups,
+                                                    double dist_multiplier,
+                                                    const std::optional<std::vector<double>>& origin_off_graph_dists,
+                                                    const std::optional<std::vector<double>>& destination_off_graph_dists) -> std::pair<nb::list, int64_t> {
+            const size_t rows = origin_ids.size();
+            const size_t cols = destination_node_groups.size();
+            const bool has_off = origin_off_graph_dists.has_value() && destination_off_graph_dists.has_value();
+            if (has_off && (origin_off_graph_dists->size() != rows || destination_off_graph_dists->size() != cols)) {
+                throw std::invalid_argument("off-graph distance lists must match origin and destination counts");
+            }
+            const std::vector<double> distances =
+                compute_reduced_distance_matrix(self, origin_ids, destination_node_groups);
+            const double* origin_off = has_off ? origin_off_graph_dists->data() : nullptr;
+            const double* dest_off = has_off ? destination_off_graph_dists->data() : nullptr;
+            int64_t failed_pairs = 0;
+            nb::list matrix;
+            for (size_t i = 0; i < rows; ++i) {
+                nb::list row;
+                const int origin_id = origin_ids[i];
+                const double origin_extra = has_off ? origin_off[i] : 0.0;
+                for (size_t j = 0; j < cols; ++j) {
+                    const auto& group = destination_node_groups[j];
+                    if (!group.empty() && origin_id == group[0]) {
+                        row.append(nb::float_(0.0));
+                    } else {
+                        const double d = distances[i * cols + j];
+                        if (std::isfinite(d)) {
+                            const double val = has_off
+                                ? (d * dist_multiplier + origin_extra + dest_off[j])
+                                : (d * dist_multiplier);
+                            row.append(nb::float_(val));
+                        } else {
+                            row.append(nb::none());
+                            ++failed_pairs;
+                        }
+                    }
+                }
+                matrix.append(std::move(row));
+            }
+            return {std::move(matrix), failed_pairs};
+        }, nb::arg("origin_ids"), nb::arg("destination_node_groups"),
+           nb::arg("dist_multiplier") = 1.0,
+           nb::arg("origin_off_graph_dists") = nb::none(),
+           nb::arg("destination_off_graph_dists") = nb::none(),
+           "Compute a distance matrix on a reduced graph via upward projections to the top level")
 
         // Shortest path algorithms - all return dicts
         .def("dijkstra", [](Graph& self,

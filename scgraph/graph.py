@@ -121,7 +121,7 @@ weight -2 on the edge from node 2 to node 1, both return `[0, 2, 1, 3]` and the 
 """
 
 from array import array
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from heapq import heappop, heappush
 from math import asin, ceil, cos, isfinite, sin, sqrt
 from scgraph.array_checks import is_sorted_from_zero
@@ -130,6 +130,9 @@ from scgraph.errors import (
     NOT_CONNECTED_MESSAGE,
     NegativeCycleError,
     PathNotFoundError,
+)
+from scgraph.helpers.reduced_distance_matrix import (
+    compute_reduced_distance_matrix,
 )
 from scgraph.graph_utils import (
     CHSettings,
@@ -1586,6 +1589,24 @@ class GraphAlgorithms:
             origin_id=origin_id,
             destination_id=destination_id,
             length_only=length_only,
+        )
+
+    def _compute_reduced_distance_matrix(
+        self,
+        origin_ids: Sequence[int],
+        destination_node_groups: Sequence[Sequence[int]],
+        dist_multiplier: float = 1.0,
+        origin_off_graph_dists: Sequence[float] | None = None,
+        destination_off_graph_dists: Sequence[float] | None = None,
+    ) -> tuple[list[list[int | float | None]], int]:
+        """Compute a distance matrix on a reduced graph via upward projections."""
+        return compute_reduced_distance_matrix(
+            self,
+            origin_ids,
+            destination_node_groups,
+            dist_multiplier=dist_multiplier,
+            origin_off_graph_dists=origin_off_graph_dists,
+            destination_off_graph_dists=destination_off_graph_dists,
         )
 
     def _validate_non_negative_weights_for_hierarchy(self) -> None:

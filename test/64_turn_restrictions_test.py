@@ -361,6 +361,28 @@ def test_distance_matrix_follows_the_turn_restrictions(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("routes_to_the_boundary", ["stored", "searched"])
+def test_distance_matrix_follows_the_turn_restrictions_when_reduced(
+    tmp_path, routes_to_the_boundary
+):
+    streets = _load(tmp_path, NO_LEFT_TURN_AT_B)
+    streets.create_reduction(
+        level_count="auto",
+        max_node_count_of_chain=4,
+        routes_to_the_boundary=routes_to_the_boundary,
+    )
+    places = [
+        dict(zip(("latitude", "longitude"), _POINTS[place]))
+        for place in (WEST, NORTH, B, EAST)
+    ]
+    assert streets.distance_matrix(places) == [
+        pytest.approx([0, 5 * STREET_KM, 2 * STREET_KM, 3 * STREET_KM]),
+        pytest.approx([3 * STREET_KM, 0, STREET_KM, 2 * STREET_KM]),
+        pytest.approx([2 * STREET_KM, STREET_KM, 0, STREET_KM]),
+        pytest.approx([3 * STREET_KM, 2 * STREET_KM, STREET_KM, 0]),
+    ]
+
+
 @pytest.mark.parametrize("file_format", ["scgraph", "graphjson"])
 def test_a_saved_network_keeps_its_turn_restrictions(tmp_path, file_format):
     file = str(tmp_path / f"streets.{file_format}")

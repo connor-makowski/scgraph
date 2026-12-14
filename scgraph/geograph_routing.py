@@ -1890,39 +1890,61 @@ class GeoGraphRouting:
             )
             entry_idx_and_distance.append((node_idx, distance))
 
-        for node_idx_start, (entry_idx_start, entry_length_start) in enumerate(
-            entry_idx_and_distance
-        ):
-            for node_idx_end, (entry_idx_end, entry_length_end) in enumerate(
-                entry_idx_and_distance
-            ):
-                if entry_idx_start == entry_idx_end:
-                    output_matrix[node_idx_start][node_idx_end] = 0.0
-                    continue
-                if follows_turn_restrictions:
-                    entry_idx_end = find_route_end_at_junction(
-                        self, graph_object, entry_idx_start, entry_idx_end
-                    )
-                try:
-                    if output_metric == metric:
-                        length = graph_object.cached_shortest_path(
-                            origin_id=entry_idx_start,
-                            destination_id=entry_idx_end,
-                            length_only=True,
-                        )["length"]
-                    else:
-                        path = graph_object.cached_shortest_path(
-                            origin_id=entry_idx_start,
-                            destination_id=entry_idx_end,
-                        )["path"]
-                        length = self._get_path_total(path, output_metric)
-                    output_matrix[node_idx_start][node_idx_end] = (
-                        (length * dist_multiplier)
-                        + entry_length_start
-                        + entry_length_end
-                    )
-                except PathNotFoundError:
-                    failed_pairs += 1
+        if output_metric == metric and graph_object.is_reduced is not None:
+            origin_ids = [node_id for node_id, _ in entry_idx_and_distance]
+            off_graph_dists = [dist for _, dist in entry_idx_and_distance]
+            if follows_turn_restrictions:
+                destination_node_groups = [
+                    list(find_nodes_of_junction(self, node_id))
+                    for node_id in origin_ids
+                ]
+            else:
+                destination_node_groups = [[node_id] for node_id in origin_ids]
+            output_matrix, failed_pairs = (
+                graph_object._compute_reduced_distance_matrix(
+                    origin_ids,
+                    destination_node_groups,
+                    dist_multiplier=dist_multiplier,
+                    origin_off_graph_dists=off_graph_dists,
+                    destination_off_graph_dists=off_graph_dists,
+                )
+            )
+        else:
+            for node_idx_start, (
+                entry_idx_start,
+                entry_length_start,
+            ) in enumerate(entry_idx_and_distance):
+                for node_idx_end, (
+                    entry_idx_end,
+                    entry_length_end,
+                ) in enumerate(entry_idx_and_distance):
+                    if entry_idx_start == entry_idx_end:
+                        output_matrix[node_idx_start][node_idx_end] = 0.0
+                        continue
+                    if follows_turn_restrictions:
+                        entry_idx_end = find_route_end_at_junction(
+                            self, graph_object, entry_idx_start, entry_idx_end
+                        )
+                    try:
+                        if output_metric == metric:
+                            length = graph_object.cached_shortest_path(
+                                origin_id=entry_idx_start,
+                                destination_id=entry_idx_end,
+                                length_only=True,
+                            )["length"]
+                        else:
+                            path = graph_object.cached_shortest_path(
+                                origin_id=entry_idx_start,
+                                destination_id=entry_idx_end,
+                            )["path"]
+                            length = self._get_path_total(path, output_metric)
+                        output_matrix[node_idx_start][node_idx_end] = (
+                            (length * dist_multiplier)
+                            + entry_length_start
+                            + entry_length_end
+                        )
+                    except PathNotFoundError:
+                        failed_pairs += 1
         if failed_pairs:
             warnings.warn(
                 f"{failed_pairs} pair(s) of nodes have no path between them:"

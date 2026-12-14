@@ -903,7 +903,7 @@ def bench_misc(results):
     lats = [34.0 + i * 8.0 / n for i in range(n)]
     lons = [-118.0 + i * 33.0 / n for i in range(n)]
     dm_nodes = [{"latitude": a, "longitude": o} for a in lats for o in lons]
-    ms, _ = timed(
+    ms, dm = timed(
         uf_geo.distance_matrix,
         dm_nodes,
         off_graph_circuity=1,
@@ -915,6 +915,73 @@ def bench_misc(results):
         "Time",
         ms,
     )
+    results.check(
+        "misc",
+        "distance_matrix|us_freeway",
+        round_length(sum(d for row in dm for d in row if d is not None)),
+    )
+
+    uf_red = GeoGraph.load_geograph(
+        "us_freeway", cache_dir=CACHE_DIR, reduce_iterations=0
+    )
+    if time_geograph_reduction(uf_red, -1, "star_mesh", "auto") is not None:
+        # Warm up snap index before timing distance_matrix
+        uf_red.get_shortest_path(*map(point, QUERY_PAIRS["us_freeway"][0]))
+        ms, dm_red = timed(
+            uf_red.distance_matrix,
+            dm_nodes,
+            off_graph_circuity=1,
+            output_units="km",
+        )
+        results.cell(
+            "misc",
+            [
+                "Distance Matrix (10x10 = 100 points, Auto Levels)",
+                "us_freeway",
+            ],
+            "Time",
+            ms,
+        )
+        results.check(
+            "misc",
+            "distance_matrix_reduced|us_freeway",
+            round_length(
+                sum(d for row in dm_red for d in row if d is not None)
+            ),
+        )
+
+    wh_red = GeoGraph.load_geograph(
+        "world_highways_and_marnet", cache_dir=CACHE_DIR, reduce_iterations=0
+    )
+    if time_geograph_reduction(wh_red, -1, "star_mesh", "auto") is not None:
+        wh_red.get_shortest_path(
+            *map(point, QUERY_PAIRS["world_highways_and_marnet"][0])
+        )
+        wh_lats = [36.0 + i * 22.0 / n for i in range(n)]
+        wh_lons = [-8.0 + i * 38.0 / n for i in range(n)]
+        wh_dm_nodes = [
+            {"latitude": a, "longitude": o} for a in wh_lats for o in wh_lons
+        ]
+        ms, wh_dm = timed(
+            wh_red.distance_matrix,
+            wh_dm_nodes,
+            off_graph_circuity=1,
+            output_units="km",
+        )
+        results.cell(
+            "misc",
+            [
+                "Distance Matrix (10x10 = 100 points, Auto Levels)",
+                "world_highways_and_marnet",
+            ],
+            "Time",
+            ms,
+        )
+        results.check(
+            "misc",
+            "distance_matrix_reduced|world_highways_and_marnet",
+            round_length(sum(d for row in wh_dm for d in row if d is not None)),
+        )
 
     orig = {"latitude": 34.0522, "longitude": -118.2437}
     dest = {"latitude": 40.7128, "longitude": -74.0060}
