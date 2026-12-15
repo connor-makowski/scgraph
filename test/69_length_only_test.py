@@ -312,7 +312,7 @@ def test_gridgraph_length_only_refuses_output_path():
         )
 
 
-def test_custom_graph_algorithm_without_weight_only_still_works_with_weight_only():
+def test_weight_only_works_with_a_custom_algorithm_that_has_no_weight_only():
     nodes = [[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]]
     graph = [{1: 111.0}, {0: 111.0, 2: 111.0}, {1: 111.0}]
     geo = GeoGraph(graph=graph, nodes=nodes)

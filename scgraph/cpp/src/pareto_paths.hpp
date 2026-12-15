@@ -8,6 +8,8 @@
 // metrics or more: hours and euros, for example. GeoGraph.get_pareto_routes calls it.
 //
 // WHAT IT ANSWERS
+//   The "total" of a path in a metric is its weight in this metric: the sum of the
+//   weights of its edges.
 //   A path "dominates" another path when its total is not above the other's in any
 //   metric, and below it in one metric at least. A "Pareto path" is a path that no other
 //   path dominates. The totals of the Pareto paths form the "Pareto front".
