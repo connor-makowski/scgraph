@@ -28,6 +28,7 @@ from scgraph.network_model.node_modes import (
     build_node_mode_table_from_classes,
     check_node_mode_name,
     get_default_node_mode_table,
+    set_node_mode_name,
 )
 from scgraph.network_model.turn_restrictions import has_turn_restrictions
 from scgraph.network_model import array_views
@@ -452,7 +453,8 @@ class GeoGraphIO:
         - `ValueError` if `decimal_places_of_coordinates` is outside 0 to 7
         - `ValueError` if the file is not a FeatureCollection or a GeometryCollection, a latitude is outside [-90, 90], or `class_property` gives more than 255 classes
         - `ValueError` if no line of the file joins two points
-        - `TypeError` if `node_mode` is not a string or None, and `ValueError` if it is an empty string
+        - `TypeError` if `node_mode` is not a string or None
+        - `ValueError` if `node_mode` is an empty string
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
@@ -480,14 +482,13 @@ class GeoGraphIO:
             max_km_between_nodes=max_km_between_nodes,
             decimal_places_of_coordinates=decimal_places_of_coordinates,
         )
+        # The lines of a file can be anything, so no rule names their node mode
+        node_mode_table = get_default_node_mode_table()
+        set_node_mode_name(node_mode_table, node_mode)
         return _build_geograph_of_pieces(
             pieces,
             sources=[{"name": os.path.basename(os.fspath(filename))}],
-            node_mode_table=(
-                get_default_node_mode_table()
-                if node_mode is None
-                else [{"name": node_mode}]
-            ),
+            node_mode_table=node_mode_table,
             class_table=build_class_table(class_names) or None,
             metric_table=None,
             min_node_count_of_component=min_node_count_of_component,
@@ -628,7 +629,8 @@ class GeoGraphIO:
         - `ValueError` if `way_filter_fn` returns a value that is not 1, -1, 0, None, or a pair of a direction and the name of a class. `True` and `False` are refused too
         - `ValueError` if `way_filter_fn` gives more than 255 classes
         - `ValueError` if `way_filter_fn` gives a class to some of the kept ways only
-        - `TypeError` if `node_mode` is not a string or None, and `ValueError` if it is an empty string
+        - `TypeError` if `node_mode` is not a string or None
+        - `ValueError` if `node_mode` is an empty string
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
@@ -681,9 +683,7 @@ class GeoGraphIO:
             max_km_between_nodes=max_km_between_nodes,
             min_node_count_of_component=min_node_count_of_component,
         )
-        if node_mode is not None:
-            # The row keeps `has_turn_restrictions`: only its name changes.
-            node_mode_table[0]["name"] = node_mode
+        set_node_mode_name(node_mode_table, node_mode)
         metadata = network_file.build_header_metadata(
             {
                 "sources": [
@@ -984,6 +984,10 @@ class GeoGraphIO:
             - Type: bool
             - What: Whether to keep the shape of each edge, to draw routes
             - Default: True
+        - `node_mode`
+            - Type: str | None
+            - What: The name of the node mode of every node, such as `"rail"` for a graph of railway lines. `GeoGraph.join` joins a hub only to a node of the node mode `road` or `rail`
+            - Default: None: the loader names the node mode by the edge mode of the classes (see Function)
 
         Optional Arguments, data of the source:
 
@@ -992,10 +996,6 @@ class GeoGraphIO:
             - What: The speed from a query point to its node, in the metric `travel_time`. The weight of 1 km off the graph is 3600 / speed seconds (`off_graph_weight_per_km`)
             - Default: None: 240 seconds for 1 km, 15 km/h
             - Note: The speed does not change the lengths: an off-graph leg counts its kilometers in `length`
-        - `node_mode`
-            - Type: str | None
-            - What: The name of the node mode of every node, such as `"rail"` for a graph of railway lines. `GeoGraph.join` joins a hub only to a node of the node mode `road` or `rail`
-            - Default: None: the loader names the node mode by the edge mode of the classes (see Function)
 
         Optional Arguments, when the read happens:
 
@@ -1009,7 +1009,8 @@ class GeoGraphIO:
         - `TypeError` if `max_km_between_nodes` is not a number, or `decimal_places_of_coordinates` is not an integer
         - `ValueError` if `decimal_places_of_coordinates` is outside 0 to 7
         - `ValueError` if a travel time is below zero
-        - `TypeError` if `node_mode` is not a string or None, and `ValueError` if it is an empty string
+        - `TypeError` if `node_mode` is not a string or None
+        - `ValueError` if `node_mode` is an empty string
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
@@ -1053,14 +1054,12 @@ class GeoGraphIO:
                 }
             )
         class_table = build_class_table(class_names) or None
+        node_mode_table = build_node_mode_table_from_classes(class_table)
+        set_node_mode_name(node_mode_table, node_mode)
         return _build_geograph_of_pieces(
             pieces,
             sources=[{"name": "osmnx_graph", **OPENSTREETMAP_CREDIT}],
-            node_mode_table=(
-                build_node_mode_table_from_classes(class_table)
-                if node_mode is None
-                else [{"name": node_mode}]
-            ),
+            node_mode_table=node_mode_table,
             class_table=class_table,
             metric_table=metric_table,
             min_node_count_of_component=min_node_count_of_component,
