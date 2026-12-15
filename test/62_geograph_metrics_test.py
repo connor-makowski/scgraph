@@ -649,16 +649,16 @@ def test_a_route_after_a_change_of_units_has_the_length_of_a_geograph_made_in_th
         )
 
     query = {
-        "origin_node": {"latitude": 0, "longitude": 0.1},
-        "destination_node": {"latitude": 0, "longitude": 0.01},
+        "origin": {"latitude": 0, "longitude": 0.1},
+        "destination": {"latitude": 0, "longitude": 0.01},
     }
     changed = make_geograph("km")
-    changed.get_shortest_path(**query)
+    changed.get_route(**query)
     changed.geograph_units = "mi"
 
-    expected = make_geograph("mi").get_shortest_path(**query)["length"]
+    expected = make_geograph("mi").get_route(**query)["length"]
 
-    assert changed.get_shortest_path(**query)["length"] == expected
+    assert changed.get_route(**query)["length"] == expected
 
 
 # Nodes 0, 1 and 2 lie on the equator at the longitudes 0, 1 and 2 degrees. The
@@ -677,9 +677,9 @@ def test_an_a_star_search_by_length_finds_the_shortest_path(heuristic_name):
         nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]],
     )
 
-    route = geograph.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 2},
+    route = geograph.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 0, "longitude": 2},
         node_addition_type="closest",
         destination_node_addition_type="closest",
         algorithm_fn="a_star",
@@ -982,7 +982,7 @@ def test_a_metric_with_a_name_that_is_not_allowed_is_refused(network, name):
 def test_a_route_has_no_weight_in_a_removed_metric(network_with_minutes):
     network_with_minutes.remove_metric(name="minutes")
 
-    route = network_with_minutes.get_shortest_path(WEST_POINT, EAST_POINT)
+    route = network_with_minutes.get_route(WEST_POINT, EAST_POINT)
     assert route["metric_weights"] == {"length": route["length"]}
 
 
@@ -1113,7 +1113,7 @@ def test_a_route_by_a_metric_has_the_smallest_weight_in_this_metric(
         "cost", weighted_sum_of={"minutes": 2, "length": 0.5}
     )
 
-    route = network_with_minutes.get_shortest_path(
+    route = network_with_minutes.get_route(
         WEST_POINT,
         EAST_POINT,
         metric="minutes",
@@ -1138,7 +1138,7 @@ def test_a_route_by_a_metric_has_the_smallest_weight_in_this_metric(
 def test_a_route_by_the_length_has_its_weight_in_each_metric(
     network_with_minutes,
 ):
-    route = network_with_minutes.get_shortest_path(WEST_POINT, EAST_POINT)
+    route = network_with_minutes.get_route(WEST_POINT, EAST_POINT)
 
     # The shortest route takes the primary road: 80 km at 1.5 minutes per km.
     assert route["metric_weights"] == {
@@ -1150,9 +1150,7 @@ def test_a_route_by_the_length_has_its_weight_in_each_metric(
 def test_the_weights_of_a_route_hold_its_length_in_the_unit_of_the_query(
     network,
 ):
-    route = network.get_shortest_path(
-        WEST_POINT, EAST_POINT, output_length_units="mi"
-    )
+    route = network.get_route(WEST_POINT, EAST_POINT, output_length_units="mi")
 
     assert route["metric_weights"] == {"length": route["length"]}
 
@@ -1172,7 +1170,7 @@ def test_a_route_by_a_metric_avoids_a_class_that_the_metric_closes(
     )
     network.create_metric("cost", weighted_sum_of={"minutes": 2, "length": 0.5})
 
-    route = network.get_shortest_path(
+    route = network.get_route(
         WEST_POINT, EAST_POINT, metric=metric, output_path=True
     )
 
@@ -1192,7 +1190,7 @@ def test_the_error_for_a_route_that_a_metric_closes_names_the_metric(network):
     # The destination snaps to the open sea node, which only sea lanes reach.
     # A route by the length exists: the error names the metric that has none.
     with pytest.raises(PathNotFoundError, match="by the metric 'minutes'"):
-        network.get_shortest_path(
+        network.get_route(
             WEST_POINT,
             {"latitude": -0.065, "longitude": 2.5},
             metric="minutes",
@@ -1208,7 +1206,7 @@ def test_off_graph_legs_of_zero_weight_do_not_make_a_route_direct(network):
         off_graph_weight_per_km=0.0,
     )
 
-    route = network.get_shortest_path(
+    route = network.get_route(
         WEST_POINT, EAST_POINT, metric="minutes", output_path=True
     )
 
@@ -1234,7 +1232,7 @@ def test_a_metric_of_a_geograph_in_miles_counts_the_miles_of_an_off_graph_leg():
         off_graph_weight_per_km=2 / 1.609344,
     )
 
-    route = geograph_in_miles.get_shortest_path(
+    route = geograph_in_miles.get_route(
         {"latitude": 0, "longitude": -0.1},
         {"latitude": 0, "longitude": 1.1},
         metric="cost",
@@ -1260,7 +1258,7 @@ def test_a_star_with_a_bound_of_the_geograph_finds_the_best_route(
     # to the destination times 0.25, the fewest minutes that 1 km of an edge
     # takes. A bound in km would be above the 31 minutes of the railway, and
     # the search would stop at the motorway.
-    route = network_with_minutes.get_shortest_path(
+    route = network_with_minutes.get_route(
         WEST_POINT,
         EAST_POINT,
         metric="minutes",
@@ -1303,7 +1301,7 @@ def test_every_algorithm_finds_the_weight_in_a_metric_that_closes_a_class(
         off_graph_weight_per_km=4.0,
     )
 
-    route = network.get_shortest_path(
+    route = network.get_route(
         WEST_POINT,
         EAST_POINT,
         metric="minutes",
@@ -1320,7 +1318,7 @@ def test_every_algorithm_finds_the_weight_in_a_metric_that_closes_a_class(
 def test_weight_only_gives_the_weight_in_the_metric_of_the_query_alone(
     network_with_minutes,
 ):
-    result = network_with_minutes.get_shortest_path(
+    result = network_with_minutes.get_route(
         WEST_POINT, EAST_POINT, metric="minutes", weight_only=True
     )
 
@@ -1334,7 +1332,7 @@ def test_weight_only_gives_the_weight_in_the_metric_of_the_query_alone(
 # weight_only returns no path
 def test_a_query_refuses_weights_that_it_cannot_give(network_with_minutes):
     with pytest.raises(ValueError, match="output_legs"):
-        network_with_minutes.get_shortest_path(
+        network_with_minutes.get_route(
             WEST_POINT, EAST_POINT, weight_only=True, output_legs=True
         )
 
@@ -1342,7 +1340,7 @@ def test_a_query_refuses_weights_that_it_cannot_give(network_with_minutes):
 def test_get_path_weight_gives_the_weight_of_a_route_in_a_metric(
     network_with_minutes,
 ):
-    shortest_route = network_with_minutes.get_shortest_path(
+    shortest_route = network_with_minutes.get_route(
         WEST_POINT, EAST_POINT, output_path=True
     )
 
@@ -1357,7 +1355,7 @@ def test_get_path_weight_gives_the_weight_of_a_route_in_a_metric(
 # Each case is a method that takes a metric, and its other arguments. The
 # geograph has no metric `speed`.
 QUERIES_BY_A_METRIC = {
-    "get_shortest_path": (WEST_POINT, EAST_POINT),
+    "get_route": (WEST_POINT, EAST_POINT),
     "get_path_weight": ({"path": [0], "coordinate_path": [[0, 0]]},),
 }
 
@@ -1380,7 +1378,7 @@ def test_reduce_reduces_the_graph_of_each_metric_and_keeps_its_routes(
     )
     # This query builds the graph of the minutes. The graph of the cost is
     # built after the reduction.
-    route = network_with_minutes.get_shortest_path(
+    route = network_with_minutes.get_route(
         WEST_POINT, EAST_POINT, metric="minutes"
     )
 
@@ -1391,9 +1389,7 @@ def test_reduce_reduces_the_graph_of_each_metric_and_keeps_its_routes(
     assert minutes_graph.reduced_graph is not None
     assert cost_graph.reduced_graph is not None
     assert (
-        network_with_minutes.get_shortest_path(
-            WEST_POINT, EAST_POINT, metric="minutes"
-        )
+        network_with_minutes.get_route(WEST_POINT, EAST_POINT, metric="minutes")
         == route
     )
 
@@ -1436,7 +1432,7 @@ def test_a_metric_that_exists_before_reduce_gives_the_weight_of_the_route_on_the
     hubs.create_metric("minutes", weight_per_km=1.0, edge_weights=motorway)
     hubs.create_reduction(**settings)
 
-    route = hubs.get_shortest_path(
+    route = hubs.get_route(
         {"latitude": 0, "longitude": 0},
         {"latitude": 0, "longitude": 1},
         metric="minutes",
@@ -1459,7 +1455,7 @@ def test_a_metric_created_after_reduce_gives_the_weight_of_the_route_on_the_geog
     network.create_reduction(reduction_rule="pass_through")
     network.create_metric("minutes", **MINUTES)
 
-    route = network.get_shortest_path(WEST_POINT, EAST_POINT, metric="minutes")
+    route = network.get_route(WEST_POINT, EAST_POINT, metric="minutes")
 
     # The railway, the fastest route: 31 minutes, and 4 minutes for each km of
     # the two off-graph legs
@@ -1473,12 +1469,10 @@ def test_a_metric_created_again_after_reduce_gives_the_sum_of_its_new_weights(
 ):
     network_with_minutes.create_reduction(reduction_rule="pass_through")
     # This query builds the graph of the old minutes, which reads the reduction
-    network_with_minutes.get_shortest_path(
-        WEST_POINT, EAST_POINT, metric="minutes"
-    )
+    network_with_minutes.get_route(WEST_POINT, EAST_POINT, metric="minutes")
     network_with_minutes.create_metric("minutes", weight_per_km=1.0)
 
-    route = network_with_minutes.get_shortest_path(
+    route = network_with_minutes.get_route(
         WEST_POINT, EAST_POINT, metric="minutes"
     )
 
@@ -1497,7 +1491,7 @@ def test_a_sum_created_after_reduce_gives_the_weight_of_the_route_on_the_geograp
         "cost", weighted_sum_of={"minutes": 0.1, "length": 1}
     )
 
-    route = network_with_minutes.get_shortest_path(
+    route = network_with_minutes.get_route(
         WEST_POINT, EAST_POINT, metric="cost"
     )
 
@@ -1518,7 +1512,7 @@ def test_a_sum_keeps_its_weights_on_a_reduced_geograph_when_one_of_its_metrics_i
     )
     network_with_minutes.create_metric("minutes", weight_per_km=1.0)
 
-    route = network_with_minutes.get_shortest_path(
+    route = network_with_minutes.get_route(
         WEST_POINT, EAST_POINT, metric="cost"
     )
 
@@ -1581,7 +1575,7 @@ def test_distance_matrix_gives_the_weight_between_each_pair_of_points(
 
 
 def test_the_legs_of_a_route_are_its_parts_on_one_mode(network_with_minutes):
-    route = network_with_minutes.get_shortest_path(
+    route = network_with_minutes.get_route(
         WEST_POINT,
         EAST_POINT,
         metric="minutes",
@@ -1622,7 +1616,7 @@ def test_a_node_appended_directly_is_a_transfer_in_the_first_node_mode(
     network.add_edge(10, WEST_STATION, 1.2, True, edge_class="rail_connector")
     network.create_metric("minutes", **MINUTES)
 
-    route = network.get_shortest_path(
+    route = network.get_route(
         WEST_POINT, EAST_POINT, metric="minutes", output_legs=True
     )
 
@@ -1639,7 +1633,7 @@ def test_the_legs_of_a_route_add_up_to_its_length_and_to_its_weights(
         "cost", weighted_sum_of={"minutes": 2, "length": 0.5}
     )
 
-    route = network_with_minutes.get_shortest_path(
+    route = network_with_minutes.get_route(
         WEST_POINT,
         EAST_POINT,
         metric="minutes",
@@ -1681,7 +1675,7 @@ DIRECT_ROUTES = {
 def test_a_route_without_an_edge_is_one_leg_off_the_graph(
     network, destination, coordinate_path
 ):
-    route = network.get_shortest_path(
+    route = network.get_route(
         WEST_POINT,
         {"latitude": destination[0], "longitude": destination[1]},
         output_legs=True,
@@ -1701,7 +1695,7 @@ def test_a_route_without_an_edge_is_one_leg_off_the_graph(
 def test_the_edges_of_a_geograph_without_classes_make_one_leg_of_no_mode(
     geograph_without_classes,
 ):
-    route = geograph_without_classes.get_shortest_path(
+    route = geograph_without_classes.get_route(
         {"latitude": 0, "longitude": -0.1},
         {"latitude": 0, "longitude": 1.1},
         output_legs=True,
@@ -1724,7 +1718,7 @@ def test_the_coordinate_paths_of_the_legs_follow_the_one_of_the_route():
         shapes=[{1: [[0.1, 0.25]]}, {}, {}],
     )
 
-    route = road_with_a_bend.get_shortest_path(
+    route = road_with_a_bend.get_route(
         {"latitude": 0.0, "longitude": -0.1},
         {"latitude": 0.0, "longitude": 1.1},
         output_coordinate_path="list_of_dicts",
@@ -1757,7 +1751,7 @@ POINT_NEAR_THE_JUNCTION = {"latitude": 0.0, "longitude": 0.3}
 def test_a_query_point_snaps_only_to_nodes_of_the_node_modes_of_the_query(
     network, node_addition_type
 ):
-    route = network.get_shortest_path(
+    route = network.get_route(
         POINT_NEAR_THE_EAST_TOWN,
         POINT_NEAR_THE_JUNCTION,
         snap_to_node_modes=["rail"],
@@ -1777,7 +1771,7 @@ def test_a_query_point_snaps_to_its_closest_road_node_when_the_geograph_has_road
 
     # The point is 0.01 degree north of the east station, which is a rail node,
     # and 0.03 degree north of the east town.
-    route = network.get_shortest_path(
+    route = network.get_route(
         WEST_POINT, {"latitude": 0.03, "longitude": 0.7}, output_path=True
     )
 
@@ -1787,13 +1781,13 @@ def test_a_query_point_snaps_to_its_closest_road_node_when_the_geograph_has_road
 def test_a_query_point_snaps_to_a_node_that_the_user_added(network):
     # The network has roads. This query builds the snapping index of the road
     # nodes.
-    network.get_shortest_path(WEST_POINT, EAST_POINT)
+    network.get_route(WEST_POINT, EAST_POINT)
 
     # The new node has no node mode. It is at the origin of the next query, 0.1
     # degree west of the west town.
     node_id = network.add_coord_node(WEST_POINT)
 
-    route = network.get_shortest_path(WEST_POINT, EAST_POINT, output_path=True)
+    route = network.get_route(WEST_POINT, EAST_POINT, output_path=True)
     assert route["path"][0] == node_id
 
 
@@ -1802,7 +1796,7 @@ def test_a_query_point_snaps_to_its_closest_node_when_the_geograph_has_no_road_n
 ):
     # The origin is 0.01 degree west of the port, and the destination is 0.05
     # degree east of the open sea node.
-    route = sea_network.get_shortest_path(
+    route = sea_network.get_route(
         {"latitude": -0.025, "longitude": 0.69},
         {"latitude": -0.065, "longitude": 2.5},
     )
@@ -1831,7 +1825,7 @@ def test_a_query_refuses_node_modes_that_its_points_cannot_snap_to(
     sea_network, snap_to_node_modes
 ):
     with pytest.raises(ValueError, match="snap_to_node_modes"):
-        sea_network.get_shortest_path(
+        sea_network.get_route(
             {"latitude": -0.025, "longitude": 0.69},
             {"latitude": -0.065, "longitude": 2.5},
             snap_to_node_modes=snap_to_node_modes,
@@ -1843,7 +1837,7 @@ def test_a_query_refuses_node_modes_on_a_geograph_without_node_modes(
 ):
     # The one node mode of this geograph has no name: a query cannot name it.
     with pytest.raises(ValueError, match="snap_to_node_modes"):
-        geograph_without_classes.get_shortest_path(
+        geograph_without_classes.get_route(
             {"latitude": 0, "longitude": 0},
             {"latitude": 0, "longitude": 1},
             snap_to_node_modes=[None],
@@ -1862,9 +1856,9 @@ def test_a_saved_and_loaded_geograph_keeps_its_metrics(
         network_read_with_minutes.metric_table
         == network_with_minutes.metric_table
     )
-    assert network_read_with_minutes.get_shortest_path(
+    assert network_read_with_minutes.get_route(
         WEST_POINT, EAST_POINT, metric="minutes"
-    ) == network_with_minutes.get_shortest_path(
+    ) == network_with_minutes.get_route(
         WEST_POINT, EAST_POINT, metric="minutes"
     )
 

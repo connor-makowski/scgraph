@@ -1,8 +1,8 @@
-"""The queries of a `GeoGraph`: paths between points, their legs and weights, and matrices.
+"""The queries of a `GeoGraph`: routes between points, their legs and weights, and matrices.
 
 This module is internal. `GeoGraphUtils` and `GeoGraphDistanceCalculations` are mixins of
-release 3.6.0. `GeoGraphRouting` is the mixin of `GeoGraph` that answers `get_shortest_path`,
-`get_pareto_paths` and `distance_matrix`.
+release 3.6.0. `GeoGraphRouting` is the mixin of `GeoGraph` that answers `get_route`,
+`get_pareto_routes` and `distance_matrix`.
 """
 
 from scgraph.geometry.distances import (
@@ -31,7 +31,7 @@ from functools import partial, reduce
 from operator import add, itemgetter, le
 from decimal import ROUND_FLOOR, Context
 from math import inf, isfinite
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NoReturn
 from collections.abc import Callable, Sequence
 from scgraph.search.errors import PathNotFoundError
 from scgraph.search.graph_utils import (
@@ -283,7 +283,7 @@ class GeoGraphUtils:
 
         - `path_result`
             - Type: dict
-            - What: The output from `get_shortest_path` called with `output_path=True`
+            - What: The output from `get_route` called with `output_path=True`
             - Must contain both a `path` key (list of on-graph node ids) and a
               `coordinate_path` key (list of [lat, lon] pairs)
 
@@ -309,7 +309,7 @@ class GeoGraphUtils:
             - Note: The weight in a metric other than 'length' is not converted
               to `output_length_units`. An unknown name raises a ValueError
             - Note: With a metric other than `length`, the result is the weight
-              of the path in this metric, not a length. `get_shortest_path`
+              of the path in this metric, not a length. `get_route`
               returns both: `length` and `metric_weights`
             - Default: None (the `default_metric` of the geograph, which is
               'length' unless a loader or the caller set it)
@@ -327,7 +327,7 @@ class GeoGraphUtils:
         coordinate_path = path_result.get("coordinate_path")
         if not (path is not None):
             raise ValueError(
-                "path_result must contain a 'path' key; call get_shortest_path with output_path=True"
+                "path_result must contain a 'path' key; call get_route with output_path=True"
             )
         if not (coordinate_path is not None):
             raise ValueError("path_result must contain a 'coordinate_path' key")
@@ -367,7 +367,7 @@ class GeoGraphDistanceCalculations:
         Function:
 
         - Calculate the haversine distance between two points on the Earth, in the units of the GeoGraph (`geograph_units`).
-        - Passed as `heuristic_fn` to `get_shortest_path` with `algorithm_fn='a_star'`, the same bound is computed natively (C++ build) from a cache of the node coordinates, rebuilt when nodes are added or removed; edit nodes through the GeoGraph methods rather than in place.
+        - Passed as `heuristic_fn` to `get_route` with `algorithm_fn='a_star'`, the same bound is computed natively (C++ build) from a cache of the node coordinates, rebuilt when nodes are added or removed; edit nodes through the GeoGraph methods rather than in place.
 
         Required Arguments:
 
@@ -425,7 +425,7 @@ class GeoGraphDistanceCalculations:
 
 
 class GeoGraphRouting:
-    """The queries of a `GeoGraph`: paths between points, their legs and weights, and matrices."""
+    """The queries of a `GeoGraph`: routes between points, their legs and weights, and matrices."""
 
     def _get_node_radians(self) -> tuple[array, array]:
         # Also rebuilt when nodes were appended or removed directly; in-place edits of
@@ -526,7 +526,7 @@ class GeoGraphRouting:
         off_graph_circuity: float,
         get_intermediate_nodes: bool,
     ) -> tuple[list[dict], list[dict]]:
-        """Return the legs and the transfers of a route, as `get_shortest_path`
+        """Return the legs and the transfers of a route, as `get_route`
         describes them. `_cut_legs` makes the legs on the network from the edges of
         `path`, whose ids are `edge_ids`. An off-graph leg joins each point of the
         query to its node (`_get_off_graph_legs`). The lengths are in the units of
@@ -617,10 +617,10 @@ class GeoGraphRouting:
             **leg["metric_weights"],
         }
 
-    def get_shortest_path(
+    def get_route(
         self,
-        origin_node: dict[str, float],
-        destination_node: dict[str, float],
+        origin: dict[str, float],
+        destination: dict[str, float],
         *,
         output_length_units: str = "km",
         algorithm_fn: str | Callable = "bidirectional_buckets",
@@ -645,7 +645,7 @@ class GeoGraphRouting:
         """
         Function:
 
-        - Identify the shortest path between two nodes in a sparse network graph
+        - Identify the shortest route between two points in a sparse network graph
 
         - Return a dictionary of various path information including:
             - `path`: With `output_path=True`, a list of node ids in the order they are visited
@@ -667,12 +667,12 @@ class GeoGraphRouting:
 
          Required Arguments:
 
-        - `origin_node`
+        - `origin`
             - Type: dict of int | float
-            - What: A dictionary with the keys 'latitude' and 'longitude'
-        - `destination_node`
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude'
+        - `destination`
             - Type: dict of int | float
-            - What: A dictionary with the keys 'latitude' and 'longitude'
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude'
 
         Optional Arguments:
 
@@ -774,14 +774,14 @@ class GeoGraphRouting:
             - Default: False
         - `node_addition_lat_lon_bound`
             - Type: int | float | Literal["auto"]
-            - What: Forms a bounding box around the origin and destination nodes as they are added to graph
+            - What: Forms a bounding box around the origin and destination points as they are added to graph
                 - The bound filters candidates only when node_addition_type is 'all'
             - Default: 'auto'
-            - If set to 'auto', the bounding box is set based on the distance between the origin and destination nodes capped at `auto_lat_lon_bound_max` for the origin node
-            - Note: This is only used when adding a new node (the specified origin and destination) to the graph
+            - If set to 'auto', the bounding box is set based on the distance between the origin and destination points capped at `auto_lat_lon_bound_max` for the origin
+            - Note: This is only used when adding the specified origin and destination to the graph
         - `auto_lat_lon_bound_max`
             - Type: int | float
-            - What: The maximum value for the automatic latitude/longitude bounding box used only for the origin node when `node_addition_lat_lon_bound` is set to 'auto'
+            - What: The maximum value for the automatic latitude/longitude bounding box used only for the origin when `node_addition_lat_lon_bound` is set to 'auto'
             - Default: 2
             - Note: Only used if `node_addition_lat_lon_bound` is set to 'auto'
         - `node_addition_math`
@@ -789,7 +789,7 @@ class GeoGraphRouting:
             - What: Deprecated but kept for backwards compatibility.
         - `destination_node_addition_type`
             - Type: str
-            - What: The method to use when adding the destination node to the graph
+            - What: The method to use when adding the destination to the graph
             - Default: 'closest'
             - Options:
                 - 'closest' (deprecated alias: 'kdclosest'): Add the closest node with the snapping index (`snap_index`)
@@ -806,7 +806,7 @@ class GeoGraphRouting:
             - What: The name of the metric to minimise, a name of `metrics`: the path is the one with the smallest weight in this metric. `length` in the result stays the length of the path
             - Default: None (the `default_metric` of the geograph, which is 'length' unless a loader or the caller set it)
             - Notes:
-                - EG: `geograph.get_shortest_path(origin_node, destination_node, metric="hours")`
+                - EG: `geograph.get_route(origin, destination, metric="hours")`
                 - The search runs on `get_graph_object(metric)`. An unknown name raises a ValueError
                 - When no route by the metric joins the two points, the PathNotFoundError names the metric: an edge that is closed in the metric cannot be taken
                 - With `algorithm_fn='a_star'`, the bound of `geograph.haversine` or of `geograph.cheap_ruler` is a length: the geograph multiplies it by the smallest weight of 1 km of an edge in the metric. Another `heuristic_fn` is used as it is: it must give a lower bound of the weight in the metric between two nodes
@@ -816,7 +816,7 @@ class GeoGraphRouting:
             - What: The names of the node modes (see `node_modes`) that the origin and the destination may snap to: each one is connected only to nodes of these node modes, for every `node_addition_type`
             - Default: None (the road nodes when the geograph has a node of the node mode `road`, and the nodes that `add_coord_node` added without `node_mode`; every node otherwise)
             - Notes:
-                - EG: `geograph.get_shortest_path(origin_node, destination_node, snap_to_node_modes=["road"])` starts and ends the path on a road, also when a railway or a sea lane is closer
+                - EG: `geograph.get_route(origin, destination, snap_to_node_modes=["road"])` starts and ends the path on a road, also when a railway or a sea lane is closer
                 - An empty list, a name that is not in `node_modes`, or node modes that no node has, raise a ValueError
                 - The first query that snaps to a node mode builds the snapping index of its nodes. The geograph keeps it until its nodes change
         - `output_legs`
@@ -843,7 +843,7 @@ class GeoGraphRouting:
                 # A keyword close to a parameter name is most likely a typo of it
                 close_names = difflib.get_close_matches(
                     name,
-                    inspect.signature(self.get_shortest_path).parameters,
+                    inspect.signature(self.get_route).parameters,
                     n=1,
                 )
                 hint = (
@@ -851,7 +851,7 @@ class GeoGraphRouting:
                 )
                 warn_deprecated(
                     f"The keyword `{name}`",
-                    instead="get_shortest_path ignores it. Release 5.0 will "
+                    instead="get_route ignores it. Release 5.0 will "
                     f"raise a TypeError for it.{hint}",
                 )
         if get_intermediate_nodes is None:
@@ -883,13 +883,13 @@ class GeoGraphRouting:
             )
         snap_index = self._snap_indexes.get_index(self, snap_to_node_modes)
         # Parse origin and destination before any snap or bound calculation
-        origin = _read_query_point(origin_node, "origin_node")
-        destination = _read_query_point(destination_node, "destination_node")
+        origin_coordinates = _read_query_point(origin, "origin")
+        destination_coordinates = _read_query_point(destination, "destination")
         units = self.geograph_units
         # Get the node addition direct distance between origin and destination
         direct_length = haversine(
-            origin,
-            destination,
+            origin_coordinates,
+            destination_coordinates,
             circuity=node_addition_circuity,
             units=units,
         )
@@ -909,16 +909,18 @@ class GeoGraphRouting:
         )
         if use_single_node_int:
             nodes = self.nodes
-            origin_node_id = snap_index.closest_idx(origin)
-            destination_node_id = snap_index.closest_idx(destination)
+            origin_node_id = snap_index.closest_idx(origin_coordinates)
+            destination_node_id = snap_index.closest_idx(
+                destination_coordinates
+            )
             origin_distance = haversine(
-                origin,
+                origin_coordinates,
                 nodes[origin_node_id],
                 circuity=node_addition_circuity,
                 units=units,
             )
             destination_distance = haversine(
-                destination,
+                destination_coordinates,
                 nodes[destination_node_id],
                 circuity=node_addition_circuity,
                 units=units,
@@ -968,8 +970,8 @@ class GeoGraphRouting:
                 self._log_query_values(
                     algorithm_fn,
                     graph_object,
-                    origin,
-                    destination,
+                    origin_coordinates,
+                    destination_coordinates,
                     {origin_node_id: origin_distance},
                     {destination_node_id: destination_distance},
                 )
@@ -981,16 +983,14 @@ class GeoGraphRouting:
             ):
                 if node_addition_lat_lon_bound == "auto":
                     node_addition_lat_lon_bound = min(
-                        get_lat_lon_bound_between_pts(
-                            origin_node, destination_node
-                        )
+                        get_lat_lon_bound_between_pts(origin, destination)
                         * 1.01,
                         auto_lat_lon_bound_max,
                     )
             # Snap the origin and destination to their closest nodes in the graph
             origin_id = get_connected_node_distances(
                 self,
-                origin,
+                origin_coordinates,
                 node_addition_type,
                 node_addition_circuity,
                 node_addition_lat_lon_bound,
@@ -998,7 +998,7 @@ class GeoGraphRouting:
             )
             destination_id = get_connected_node_distances(
                 self,
-                destination,
+                destination_coordinates,
                 destination_node_addition_type,
                 node_addition_circuity,
                 node_addition_lat_lon_bound,
@@ -1064,8 +1064,8 @@ class GeoGraphRouting:
                 self._log_query_values(
                     algorithm_name,
                     graph_object,
-                    origin,
-                    destination,
+                    origin_coordinates,
+                    destination_coordinates,
                     origin_id,
                     destination_id,
                 )
@@ -1081,8 +1081,8 @@ class GeoGraphRouting:
             return {"metric_weights": {metric: metric_weight}}
         return self._build_route_result(
             output,
-            origin,
-            destination,
+            origin_coordinates,
+            destination_coordinates,
             off_graph_circuity=off_graph_circuity,
             output_length_units=output_length_units,
             output_coordinate_path=output_coordinate_path,
@@ -1091,6 +1091,13 @@ class GeoGraphRouting:
             get_intermediate_nodes=get_intermediate_nodes,
             search_metric=metric,
             search_metric_weight=metric_weight,
+        )
+
+    def get_shortest_path(self, *args, **kwargs) -> NoReturn:
+        """Raise an AttributeError: release 4.0 renamed this method `get_route`."""
+        raise AttributeError(
+            "GeoGraph has no method 'get_shortest_path': release 4.0 renamed "
+            "it 'get_route' (MIGRATING.md)"
         )
 
     def _build_route_result(
@@ -1109,7 +1116,7 @@ class GeoGraphRouting:
         search_metric_weight: float | None = None,
         edge_ids: list[int] | None = None,
     ) -> dict:
-        """Return the result of a route, as `get_shortest_path` describes it.
+        """Return the result of a route, as `get_route` describes it.
 
         Args:
             route: A dict with the node ids of the route under `path`, such as the
@@ -1117,7 +1124,7 @@ class GeoGraphRouting:
             origin, destination: The [latitude, longitude] of the query points.
             off_graph_circuity, output_length_units, output_coordinate_path,
                 output_path, output_legs, get_intermediate_nodes: The arguments
-                of `get_shortest_path`.
+                of `get_route`.
             search_metric: The metric that a search minimised, or None. Its
                 weight in `metric_weights` is then `search_metric_weight`, not
                 the sum of the weights along the route.
@@ -1187,13 +1194,13 @@ class GeoGraphRouting:
             del route["path"]
         return route
 
-    def get_pareto_paths(
+    def get_pareto_routes(
         self,
-        origin_node: dict[str, float],
-        destination_node: dict[str, float],
+        origin: dict[str, float],
+        destination: dict[str, float],
         metrics: list[str],
         *,
-        max_paths: int | None = None,
+        max_routes: int | None = None,
         dominance_tolerance: float = 0.0,
         max_search_labels: int | None = 30_000_000,
         output_length_units: str = "km",
@@ -1207,46 +1214,46 @@ class GeoGraphRouting:
         """
         Function:
 
-        - Identify every best trade-off between two points for several metrics, such as hours and euros: every Pareto path
-        - A path dominates another path when its weight is not above the other's in any metric of `metrics`, and below it in one at least. A Pareto path is a path that no other path dominates. The weights of the Pareto paths form the Pareto front
-        - Return a list with one dictionary for each Pareto path.
+        - Identify every best trade-off between two points for several metrics, such as hours and euros: every Pareto route
+        - A route dominates another route when its weight is not above the other's in any metric of `metrics`, and below it in one at least. A Pareto route is a route that no other route dominates. The weights of the Pareto routes form the Pareto front
+        - Return a list with one dictionary for each Pareto route.
           The list is sorted by the weight in the first metric of `metrics`, then in the second, and so on.
-          Each dictionary has the keys of a result of `get_shortest_path`: `length`, `metric_weights`, `coordinate_path`, and `path`, `legs` and `transfers` on request.
-          `metric_weights` gives the weight of the path in every metric of the geograph, also in a metric that `metrics` does not name
-        - EG: `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "euros"])` returns the fastest path, the cheapest path, and every path between them that no other path makes both faster and cheaper
+          Each dictionary has the keys of a result of `get_route`: `length`, `metric_weights`, `coordinate_path`, and `path`, `legs` and `transfers` on request.
+          `metric_weights` gives the weight of the route in every metric of the geograph, also in a metric that `metrics` does not name
+        - EG: `geograph.get_pareto_routes(origin, destination, ["hours", "euros"])` returns the fastest route, the cheapest route, and every route between them that no other route makes both faster and cheaper
         - Notes:
-            - A search by a weighted sum of the metrics finds only the Pareto paths on the convex hull of the front. This call finds them all
-            - Of several paths with the same weights in the metrics of `metrics`, one is returned
+            - A search by a weighted sum of the metrics finds only the Pareto routes on the convex hull of the front. This call finds them all
+            - Of several routes with the same weights in the metrics of `metrics`, one is returned
             - Each query point snaps to its closest node.
               Sometimes the straight line between the two points is not longer than the line from one of the points to its closest node.
-              The result is then this straight line alone, as in `get_shortest_path`
-            - The search keeps several paths at each node, so it takes longer than `get_shortest_path` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the path. `max_paths` and `dominance_tolerance` bound a large front. `max_search_labels` bounds the memory of the search
-            - On a network of roads and of other edge modes, each road node keeps the paths of many combinations of edge modes.
-              A label is a path from the origin to one node that the search keeps.
-              The count of labels grows with the length of the path.
-              When the search reaches `max_search_labels`, it returns the Pareto paths that it found so far, and warns.
+              The result is then this straight line alone, as in `get_route`
+            - The search keeps several routes at each node, so it takes longer than `get_route` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the route. `max_routes` and `dominance_tolerance` bound a large front. `max_search_labels` bounds the memory of the search
+            - On a network of roads and of other edge modes, each road node keeps the routes of many combinations of edge modes.
+              A label is a route from the origin to one node that the search keeps.
+              The count of labels grows with the length of the route.
+              When the search reaches `max_search_labels`, it returns the Pareto routes that it found so far, and warns.
               A loaded network is already reduced, because its loader reduces it.
               A network loaded without the node mode `road` makes fewer labels
-            - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto paths, with fewer labels.
-              Of several paths with the same weights, it may return another one.
+            - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto routes, with fewer labels.
+              Of several routes with the same weights, it may return another one.
               The reduced geograph adds the weights of the edges of a route in another order than the network.
               So a weight can differ in its last digits, by the rounding of a sum.
-              When two weights differ only by this rounding, the reduced geograph and the network can return one path more or less.
-              With `max_paths`, they can also differ in one path whose weight in the first metric equals the weight of another path.
+              When two weights differ only by this rounding, the reduced geograph and the network can return one route more or less.
+              With `max_routes`, they can also differ in one route whose weight in the first metric equals the weight of another route.
               The first search after `create_reduction()`, or after a change of the metrics, builds the graph of the kept nodes once.
               A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
             - A reduction that does not store its routes to the boundary (`routes_to_the_boundary` of `create_reduction()`) makes the search walk the chain of each reduced end.
-              The search then makes more labels than on a reduction with stored routes, so `max_search_labels` can stop it with fewer paths
+              The search then makes more labels than on a reduction with stored routes, so `max_search_labels` can stop it with fewer routes
             - `scgraph/cpp/src/pareto_paths.hpp` explains the algorithm: the label-setting algorithm of Martins, with lower bounds as in A*
 
         Required Arguments:
 
-        - `origin_node`
+        - `origin`
             - Type: dict of int | float
-            - What: A dictionary with the keys 'latitude' and 'longitude'
-        - `destination_node`
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude'
+        - `destination`
             - Type: dict of int | float
-            - What: A dictionary with the keys 'latitude' and 'longitude'
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude'
         - `metrics`
             - Type: list of str
             - What: The names of two metrics or more of the geograph, each one once. 'length' is a metric
@@ -1254,44 +1261,44 @@ class GeoGraphRouting:
 
         Optional Arguments:
 
-        - `max_paths`
+        - `max_routes`
             - Type: int | None
-            - What: The largest count of paths to return, 1 or more. The result then holds the `max_paths` Pareto paths with the smallest weights in the first metric of `metrics`, and the search stops when it has found them
-            - Default: None (every Pareto path)
+            - What: The largest count of routes to return, 1 or more. The result then holds the `max_routes` Pareto routes with the smallest weights in the first metric of `metrics`, and the search stops when it has found them
+            - Default: None (every Pareto route)
         - `dominance_tolerance`
             - Type: float
-            - What: A path is not returned when a returned path has, in every metric of `metrics`, a weight at most `1 + dominance_tolerance` times its own. Each Pareto path then has a returned path within this factor of it in every metric
-            - Default: 0 (every Pareto path)
-            - Note: EG: With 0.01, a path is left out when a returned path is within 1 % of it in every metric
+            - What: A route is not returned when a returned route has, in every metric of `metrics`, a weight at most `1 + dominance_tolerance` times its own. Each Pareto route then has a returned route within this factor of it in every metric
+            - Default: 0 (every Pareto route)
+            - Note: EG: With 0.01, a route is left out when a returned route is within 1 % of it in every metric
         - `max_search_labels`
             - Type: int | None
-            - What: The count of labels at which the search stops, 1 or more. A label is a path from the origin to one node, which the search keeps while no other path to this node is better on every metric
+            - What: The count of labels at which the search stops, 1 or more. A label is a route from the origin to one node, which the search keeps while no other route to this node is better on every metric
             - Default: 30,000,000. None sets no limit
-            - Note: A search that stops returns the Pareto paths that it found, and warns. These paths are every Pareto path below a weight in the first metric of `metrics`, which the warning gives. A search that stops before it finds a path raises a MemoryError
+            - Note: A search that stops returns the Pareto routes that it found, and warns. These routes are every Pareto route below a weight in the first metric of `metrics`, which the warning gives. A search that stops before it finds a route raises a MemoryError
             - Note: With two metrics, one million labels take about 40 MB of memory with the C++ extension, and about 150 MB in pure Python. The default is sized for the C++ extension: its 30 million labels take about 1.2 GB with it, and about 4.5 GB in pure Python
         - `output_length_units`
             - Type: str
-            - What: The units of `length`, as in `get_shortest_path`
+            - What: The units of `length`, as in `get_route`
             - Default: 'km'
         - `off_graph_circuity`
             - Type: int | float | None
-            - What: The multiplier of the length of the two off-graph legs in the weights, as in `get_shortest_path`
+            - What: The multiplier of the length of the two off-graph legs in the weights, as in `get_route`
             - Default: None, which takes `self.default_off_graph_circuity`
         - `snap_to_node_modes`
             - Type: list of str | None
             - What: The names of the node modes that the origin and the destination may snap to
-            - Default: None, with the rule of `get_shortest_path`
+            - Default: None, with the rule of `get_route`
         - `output_coordinate_path`
             - Type: str
-            - What: The format of each coordinate path: 'list_of_lists', 'list_of_lists_long_first' or 'list_of_dicts', as in `get_shortest_path`
+            - What: The format of each coordinate path: 'list_of_lists', 'list_of_lists_long_first' or 'list_of_dicts', as in `get_route`
             - Default: 'list_of_lists'
         - `output_path`
             - Type: bool
-            - What: Whether to output the node ids of each path under the key `path`
+            - What: Whether to output the node ids of each route under the key `path`
             - Default: False
         - `output_legs`
             - Type: bool
-            - What: Whether to output the legs and the transfers of each path, as in `get_shortest_path`
+            - What: Whether to output the legs and the transfers of each route, as in `get_route`
             - Default: False
         - `get_intermediate_nodes`
             - Type: bool
@@ -1302,14 +1309,14 @@ class GeoGraphRouting:
 
         - `TypeError`: `metrics` is a string: give a list of names
         - `ValueError`: An argument is wrong. The message names it
-        - `PathNotFoundError`: No path joins the two points with edges that are open in every metric of `metrics`
-        - `MemoryError`: The search made more than `max_search_labels` labels before it found a path
+        - `PathNotFoundError`: No route joins the two points with edges that are open in every metric of `metrics`
+        - `MemoryError`: The search made more than `max_search_labels` labels before it found a route
         """
-        max_paths, max_search_labels = self._check_pareto_arguments(
-            metrics, max_paths, dominance_tolerance, max_search_labels
+        max_routes, max_search_labels = self._check_pareto_arguments(
+            metrics, max_routes, dominance_tolerance, max_search_labels
         )
-        origin = _read_query_point(origin_node, "origin_node")
-        destination = _read_query_point(destination_node, "destination_node")
+        origin_coordinates = _read_query_point(origin, "origin")
+        destination_coordinates = _read_query_point(destination, "destination")
         if get_intermediate_nodes is None:
             get_intermediate_nodes = self.default_get_intermediate_nodes
         if off_graph_circuity is None:
@@ -1326,10 +1333,14 @@ class GeoGraphRouting:
                 lat_lon_bound=0,
                 snap_index=snap_index,
             )
-            for point in (origin, destination)
+            for point in (origin_coordinates, destination_coordinates)
         )
-        # The test of `get_shortest_path` for the straight line
-        if haversine(origin, destination, units=self.geograph_units) <= min(
+        # The test of `get_route` for the straight line
+        if haversine(
+            origin_coordinates,
+            destination_coordinates,
+            units=self.geograph_units,
+        ) <= min(
             *origin_node_distances.values(),
             *destination_node_distances.values(),
         ):
@@ -1343,7 +1354,7 @@ class GeoGraphRouting:
                 origin_node_ids,
                 destination_node_ids,
                 reduction_with_weights,
-                max_paths=max_paths or 0,
+                max_paths=max_routes or 0,
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels or 0,
             )
@@ -1365,11 +1376,11 @@ class GeoGraphRouting:
                 if not paths:
                     error = MemoryError(
                         "The search made more than max_search_labels="
-                        f"{max_search_labels} labels before it found a path."
+                        f"{max_search_labels} labels before it found a route."
                     )
                     error.add_note(
-                        "A label is a path from the origin to one node that the "
-                        f"search keeps. To find a path, {advice}"
+                        "A label is a route from the origin to one node that "
+                        f"the search keeps. To find a route, {advice}"
                     )
                     raise error
                 # The bound in the units of `metric_weights`. Each path also has
@@ -1379,8 +1390,8 @@ class GeoGraphRouting:
                 first_metric = self._read_metric(metrics[0])
                 off_graph_km = off_graph_circuity * self._get_off_graph_km(
                     [origin_node_ids[0], destination_node_ids[0]],
-                    origin,
-                    destination,
+                    origin_coordinates,
+                    destination_coordinates,
                 )
                 bound = first_metric.convert_weight(
                     first_key_at_stop
@@ -1396,10 +1407,10 @@ class GeoGraphRouting:
                 warnings.warn(
                     "The search stopped at max_search_labels="
                     f"{max_search_labels} labels. The result holds "
-                    f"{len(paths)} path(s): every Pareto path whose weight in "
-                    f"{metrics[0]!r} is below {bound_text}. Paths above it may "
-                    f"be missing. For every Pareto path, {advice} For the "
-                    "first Pareto paths only, give max_paths.",
+                    f"{len(paths)} route(s): every Pareto route whose weight "
+                    f"in {metrics[0]!r} is below {bound_text}. Routes above it "
+                    f"may be missing. For every Pareto route, {advice} For the "
+                    "first Pareto routes only, give max_routes.",
                     stacklevel=2,
                 )
             if not paths:
@@ -1413,8 +1424,8 @@ class GeoGraphRouting:
         return [
             self._build_route_result(
                 {"path": path},
-                origin,
-                destination,
+                origin_coordinates,
+                destination_coordinates,
                 off_graph_circuity=off_graph_circuity,
                 output_length_units=output_length_units,
                 output_coordinate_path=output_coordinate_path,
@@ -1523,11 +1534,11 @@ class GeoGraphRouting:
     def _check_pareto_arguments(
         self,
         metrics: list[str],
-        max_paths: int | None,
+        max_routes: int | None,
         dominance_tolerance: float,
         max_search_labels: int | None,
     ) -> tuple[int | None, int | None]:
-        """Raise the error that names a wrong argument of `get_pareto_paths`."""
+        """Raise the error that names a wrong argument of `get_pareto_routes`."""
         check_is_not_string(metrics, "metrics")
         if len(metrics) < 2 or len(set(metrics)) != len(metrics):
             raise ValueError(
@@ -1539,7 +1550,7 @@ class GeoGraphRouting:
             self._read_metric(metric)
         normalized_limits: list[int | None] = []
         for name, value in (
-            ("max_paths", max_paths),
+            ("max_routes", max_routes),
             ("max_search_labels", max_search_labels),
         ):
             if value is None:
@@ -1582,7 +1593,7 @@ class GeoGraphRouting:
         metric: str,
     ) -> Callable:
         """Return the function that searches a route on `graph_object`, the graph
-        of `metric`, for the argument `algorithm_fn` of `get_shortest_path`. The
+        of `metric`, for the argument `algorithm_fn` of `get_route`. The
         method sets in `algorithm_kwargs` what this function needs: the graph for
         a function of the caller, or the A* bound of the metric."""
         if not isinstance(algorithm_fn, str):
@@ -1754,7 +1765,7 @@ class GeoGraphRouting:
         destination_entries: dict[int, int | float],
     ) -> None:
         """
-        Logs at DEBUG the values of a shortest-path query: what the query did, which
+        Logs at DEBUG the values of a route query: what the query did, which
         its result does not show.
 
         - `algorithm_name`: the name of the search, or "custom" for a search function
@@ -1804,7 +1815,7 @@ class GeoGraphRouting:
 
     def distance_matrix(
         self,
-        nodes: list[dict[str, float]],
+        points: list[dict[str, float]],
         off_graph_circuity: float = 1,
         output_length_units: str = "km",
         silent: bool | None = None,
@@ -1816,23 +1827,23 @@ class GeoGraphRouting:
         """
         Function:
 
-        - Calculate the distance matrix for a list of nodes in a very efficient way using cached shortest path trees and cached node addition distances
-        - This should run in O(((n+m)*log(n)*i) + (i*i)) time where i is the number of nodes in the distance matrix, n is the number of nodes in the graph, and m is the number of edges in the graph
-           - Compare this to a naive matrix implementation time of O(((n+m)*log(n)*(i*i)) where paths are fetched for each pair of nodes in the distance matrix without caching
-        - This is useful for calculating the distance between multiple nodes at the same time
+        - Calculate the distance matrix for a list of points in a very efficient way using cached shortest path trees and cached node addition distances
+        - This should run in O(((n+m)*log(n)*i) + (i*i)) time where i is the number of points in the distance matrix, n is the number of nodes in the graph, and m is the number of edges in the graph
+           - Compare this to a naive matrix implementation time of O(((n+m)*log(n)*(i*i)) where routes are fetched for each pair of points in the distance matrix without caching
+        - This is useful for calculating the distance between multiple points at the same time
 
         Required Arguments:
 
-        - `nodes`
+        - `points`
             - Type: list[dict[str, float | int]]
-            - What: A list of dictionaries with the keys 'latitude' and 'longitude'
+            - What: A list of points: dictionaries with the keys 'latitude' and 'longitude'
             - EG: [{"latitude": 39.2904, "longitude": -76.6122}, {"latitude": 39.2905, "longitude": -76.6123}]
 
         Optional Arguments:
 
         - `off_graph_circuity`
             - Type: float | int
-            - What: The circuity to apply to the distance calculations for nodes that are not in the graph
+            - What: The circuity to apply to the distance calculations for points that are not in the graph
             - Default: 1
         - `output_length_units`
             - Type: str
@@ -1844,26 +1855,26 @@ class GeoGraphRouting:
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `metric`
             - Type: str
-            - What: The name of the metric to minimise, a name of `metrics`: the path between two nodes is the one with the smallest weight in this metric
-            - Note: With a metric other than `length`, a value of the matrix is the weight in this metric, not a length. `get_shortest_path` returns both: `length` and `metric_weights`
+            - What: The name of the metric to minimise, a name of `metrics`: the route between two points is the one with the smallest weight in this metric
+            - Note: With a metric other than `length`, a value of the matrix is the weight in this metric, not a length. `get_route` returns both: `length` and `metric_weights`
             - Default: None (the `default_metric` of the geograph, which is 'length' unless a loader or the caller set it)
         - `output_metric`
             - Type: str | None
-            - What: The name of the metric that the matrix holds: the entry at (i, j) is the weight in this metric of the path between node i and node j
+            - What: The name of the metric that the matrix holds: the entry at (i, j) is the weight in this metric of the route between point i and point j
             - Default: None (the metric of `metric`)
             - Notes:
-                - EG: `geograph.distance_matrix(nodes, metric="hours", output_metric="length")` gives the lengths of the fastest paths
+                - EG: `geograph.distance_matrix(points, metric="hours", output_metric="length")` gives the lengths of the fastest routes
                 - With an `output_metric` other than `metric`, the call is slower: it reads the path of each pair, where it otherwise reads only its weight
         - `snap_to_node_modes`
             - Type: list of str | None
-            - What: The names of the node modes (see `node_modes`) that the nodes of the matrix may snap to, as in `get_shortest_path`
-            - Default: None (as in `get_shortest_path`)
+            - What: The names of the node modes (see `node_modes`) that the points of the matrix may snap to, as in `get_route`
+            - Default: None (as in `get_route`)
 
         Returns:
 
-        - A list of lists representing the distance matrix between the nodes
-        - The distance matrix is a square matrix where the entry at (i, j) is the distance between node i and node j
-        - A pair of nodes without a path has the distance None, and the call warns once with the number of such pairs
+        - A list of lists representing the distance matrix between the points
+        - The distance matrix is a square matrix where the entry at (i, j) is the distance between point i and point j
+        - A pair of points without a route has the distance None, and the call warns once with the number of such pairs
         - The distances are in the units specified by `output_length_units`
         - An unknown `metric` or `output_metric` raises a ValueError
         - EG:
@@ -1876,7 +1887,7 @@ class GeoGraphRouting:
         """
         warn_deprecated_parameter("silent", silent)
         failed_pairs = 0
-        output_matrix = [[None] * len(nodes) for _ in range(len(nodes))]
+        output_matrix = [[None] * len(points) for _ in range(len(points))]
         if metric is None:
             metric = self.default_metric
         graph_object = self.get_graph_object(metric)
@@ -1892,12 +1903,12 @@ class GeoGraphRouting:
         )
         snap_index = self._snap_indexes.get_index(self, snap_to_node_modes)
         follows_turn_restrictions = has_turn_restrictions(self)
-        # Get the entry idx for each node as well as the distance to that node given the off-graph circuity
+        # Get the entry idx for each point as well as the distance to that node given the off-graph circuity
         # [(entry_idx, distance), ...]
         entry_idx_and_distance = []
-        for node in nodes:
+        for point in points:
             node_idx = snap_index.closest_idx(
-                point=[node["latitude"], node["longitude"]]
+                point=[point["latitude"], point["longitude"]]
             )
             if follows_turn_restrictions:
                 # A route starts at the first node of a junction, which has an
@@ -1911,7 +1922,7 @@ class GeoGraphRouting:
                 ).start
             distance = (
                 haversine(
-                    [node["latitude"], node["longitude"]],
+                    [point["latitude"], point["longitude"]],
                     self.nodes[node_idx],
                     circuity=off_graph_circuity,
                 )
@@ -1919,14 +1930,15 @@ class GeoGraphRouting:
             )
             entry_idx_and_distance.append((node_idx, distance))
 
-        for node_idx_start, (entry_idx_start, entry_length_start) in enumerate(
+        for origin_index, (entry_idx_start, entry_length_start) in enumerate(
             entry_idx_and_distance
         ):
-            for node_idx_end, (entry_idx_end, entry_length_end) in enumerate(
-                entry_idx_and_distance
-            ):
+            for destination_index, (
+                entry_idx_end,
+                entry_length_end,
+            ) in enumerate(entry_idx_and_distance):
                 if entry_idx_start == entry_idx_end:
-                    output_matrix[node_idx_start][node_idx_end] = 0.0
+                    output_matrix[origin_index][destination_index] = 0.0
                     continue
                 if follows_turn_restrictions:
                     entry_idx_end = find_route_end_at_junction(
@@ -1947,7 +1959,7 @@ class GeoGraphRouting:
                         weight = self._get_path_weight_in_metric(
                             path, output_metric
                         )
-                    output_matrix[node_idx_start][node_idx_end] = (
+                    output_matrix[origin_index][destination_index] = (
                         (weight * dist_multiplier)
                         + entry_length_start
                         + entry_length_end
@@ -1956,7 +1968,7 @@ class GeoGraphRouting:
                     failed_pairs += 1
         if failed_pairs:
             warnings.warn(
-                f"{failed_pairs} pair(s) of nodes have no path between them:"
+                f"{failed_pairs} pair(s) of points have no route between them:"
                 " their distance is None",
                 stacklevel=2,
             )

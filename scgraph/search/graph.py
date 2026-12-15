@@ -1337,7 +1337,7 @@ class GraphAlgorithms:
 
         - A* with the great-circle (haversine) distance between nodes as its heuristic
         - Same result as `a_star` with `GeoGraph.haversine`; the C++ build computes the heuristic natively
-        - Called by `GeoGraph.get_shortest_path` when `heuristic_fn` is `GeoGraph.haversine`
+        - Called by `GeoGraph.get_route` when `heuristic_fn` is `GeoGraph.haversine`
 
         Required Arguments:
 
@@ -1356,7 +1356,7 @@ class GraphAlgorithms:
         - `radius`
             - Type: float
             - What: The bound of one radian of great circle, in the units of the graph weights
-            - Note: For the metric `length` it is the earth radius. For another metric, `get_shortest_path` passes the earth radius times `min_weight_per_length_unit`
+            - Note: For the metric `length` it is the earth radius. For another metric, `GeoGraph.get_route` passes the earth radius times `min_weight_per_length_unit`
 
         Optional Arguments:
 

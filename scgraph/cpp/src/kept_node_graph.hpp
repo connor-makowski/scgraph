@@ -11,7 +11,7 @@
 // is a GeoGraph whose graph has a reduction (ARCHITECTURE.md, section 4).
 // find_pareto_paths_on_reduction finds every Pareto path between two places of a reduced
 // geograph: the same Pareto paths as find_pareto_paths on the whole network, from a search
-// on the kept nodes of the reduction. GeoGraph.get_pareto_paths calls it when the geograph
+// on the kept nodes of the reduction. GeoGraph.get_pareto_routes calls it when the geograph
 // is reduced. build_kept_node_graph builds, once for a reduction, the graph that each query
 // reads.
 //

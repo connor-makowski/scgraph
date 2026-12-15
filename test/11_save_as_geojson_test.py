@@ -100,9 +100,9 @@ def test_load_from_graphjson_reads_a_shape_with_or_without_its_end_nodes(
 
     loaded = GeoGraph.load_from_graphjson(filename)
 
-    route = loaded.get_shortest_path(
-        origin_node={"latitude": 0.001, "longitude": 0.0},
-        destination_node={"latitude": 0.001, "longitude": 0.02},
+    route = loaded.get_route(
+        origin={"latitude": 0.001, "longitude": 0.0},
+        destination={"latitude": 0.001, "longitude": 0.02},
         output_coordinate_path="list_of_lists",
     )
     assert route["coordinate_path"] == [

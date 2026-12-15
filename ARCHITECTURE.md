@@ -20,8 +20,8 @@ The [README](README.md), the guides of [`guides/`](guides/) and the [API Documen
 
 **Words of a route.**
 
-* **route**: a way through the network between two nodes or two query points, with its weights. A query answers with one route, and `get_pareto_paths` with several.
-* **path**: the list of the node ids of a route, in the order of travel. `coordinate_path` is the list of its points. The names of release 3.6 also say "path" for the route (`get_shortest_path`, `get_pareto_paths`), because "shortest path" is the usual name of the problem.
+* **route**: a way through the network between two nodes or two query points, with its weights. A query answers with one route, and `get_pareto_routes` with several.
+* **path**: the list of the node ids of a route, in the order of travel. `coordinate_path` is the list of its points.
 * **query point**: the origin or the destination of a query.
 * **off-graph leg**: the straight line between a query point and the node that it snaps to.
 * **weight of a route**: the weight of a route in a metric is the sum of the weights of its edges and of its two off-graph legs.
@@ -319,7 +319,7 @@ On a reduced graph, `Graph` builds a hierarchy on the kept nodes only (section 4
 
 ## 3. Answering a Geographic Query
 
-`GeoGraph.get_shortest_path` takes two points and runs five steps:
+`GeoGraph.get_route` takes two points and runs five steps:
 
 ```mermaid
 flowchart TD
@@ -371,9 +371,9 @@ The selected algorithm (default: `bidirectional_buckets`) runs from the origin c
   * For a metric other than `length`, the `GeoGraph` multiplies each of these two bounds by the smallest weight that the metric gives to 1 km of an open edge (`min_weight_per_length_unit`). The weight of a route of `d` km is at least `d` times this value, so the bound stays below the real weight.
   * Another heuristic function is used as it is.
   * The search stops when, for the node taken from the queue, the distance from the origin plus the lower bound reaches the length of the best route found. With more than 4 destination candidates, it computes no lower bound and works as Dijkstra does.
-* A search counts its node scans. A node scan is one pass over the edges of one node. When the search ends, it stores the count for its thread (`guides/routing.md`, *Logging*; `_last_search_in_thread` in Python, `tl_node_scans` in C++). `GeoGraph.get_shortest_path` reads it for its DEBUG record.
+* A search counts its node scans. A node scan is one pass over the edges of one node. When the search ends, it stores the count for its thread (`guides/routing.md`, *Logging*; `_last_search_in_thread` in Python, `tl_node_scans` in C++). `GeoGraph.get_route` reads it for its DEBUG record.
 
-**Pareto paths.** `GeoGraph.get_pareto_paths` runs the steps 1, 2 and 5 with the closest node of each point. Its step 3 is one search for every Pareto path, in the kernel `find_pareto_paths`. [`scgraph/cpp/src/pareto_paths.hpp`](scgraph/cpp/src/pareto_paths.hpp) explains it, and `scgraph/search/pareto_paths.py` is its pure-Python version. On a geograph that is not reduced, the kernel reads the arrays of the edges of the geograph and the weights of the metrics. On a reduced geograph, the search runs on the graph of the kept nodes of the reduction (`find_pareto_paths_on_reduction`, explained in [`scgraph/cpp/src/kept_node_graph.hpp`](scgraph/cpp/src/kept_node_graph.hpp)). It returns the same Pareto paths, with fewer labels. When an origin node and a destination node are in one chain, or when the reduction holds the lengths alone (no metric other than `length` and its plain sums), the search runs on the edges of the geograph.
+**Pareto routes.** `GeoGraph.get_pareto_routes` runs the steps 1, 2 and 5 with the closest node of each point. Its step 3 is one search for every Pareto route, in the kernel `find_pareto_paths`. [`scgraph/cpp/src/pareto_paths.hpp`](scgraph/cpp/src/pareto_paths.hpp) explains it, and `scgraph/search/pareto_paths.py` is its pure-Python version. On a geograph that is not reduced, the kernel reads the arrays of the edges of the geograph and the weights of the metrics. On a reduced geograph, the search runs on the graph of the kept nodes of the reduction (`find_pareto_paths_on_reduction`, explained in [`scgraph/cpp/src/kept_node_graph.hpp`](scgraph/cpp/src/kept_node_graph.hpp)). It returns the same Pareto paths, with fewer labels. When an origin node and a destination node are in one chain, or when the reduction holds the lengths alone (no metric other than `length` and its plain sums), the search runs on the edges of the geograph.
 
 ### 4. Path Expansion
 If the search ran on a reduced graph, `run_with_reduced` replaces each contracted edge of the path by the nodes of its chain.
@@ -598,7 +598,7 @@ flowchart TD
 | The record of `length` | At the first read of `length` | When `graph_object` or `geograph_units` changes |
 | `geokdtree` (`_geokdtree`) | At the first read of `geokdtree` | With `snap_index`, when its setter gets `None` |
 | The `Graph` of each metric other than `length`, with its trees and its hierarchies | At the first query by this metric, at `prepare(["reduction"])` when a reduction is active, or at `prepare(["hierarchy"])` when a hierarchy is configured for that metric | At an edit of the network, at `reset_cache()`, at `remove_metric`, when `create_metric` replaces the metric, or when the shared reduction changes. Per-metric hierarchy settings stay alive across rebuilds until `remove_*_hierarchy()` or `remove_metric()` |
-| The graph of the kept nodes of the reduction (`_kept_node_graph`), which `get_pareto_paths` reads | At the first `get_pareto_paths` on a reduced geograph | With the reduction of the geograph (`_drop_reduction`) |
+| The graph of the kept nodes of the reduction (`_kept_node_graph`), which `get_pareto_routes` reads | At the first `get_pareto_routes` on a reduced geograph | With the reduction of the geograph (`_drop_reduction`) |
 | The reduction of the geograph (`_reduction`), which `graph_object` and the graph of each metric read (section 4) | At `create_reduction()`, at `prepare(["reduction"])`, or at the first query after `create_reduction(lazy=True)`, which every loader calls by default. Again at the first query or `prepare()` after a change of the metrics other than plain sums, after an edit, or after `reset_cache()` | At an edit, at `reset_cache()`, at `graph_object.reset_cache()`, at `remove_reduction()`, or at `create_reduction()` with other settings. A new build replaces it and drops the metric graphs so it leaves memory |
 
 **Of the validation cases.** `_read_all_cases`, in `step4_validation_cases/validation.py`, reads the files `cases/*.csv` once in a process and keeps their cases.

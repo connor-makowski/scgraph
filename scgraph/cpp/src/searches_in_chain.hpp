@@ -30,7 +30,7 @@
 //   - find_routes_to_the_boundary runs in a query. It finds the routes to the boundary of a
 //     reduced origin or destination, when the reduction does not store them.
 //   - find_hidden_nodes_between, in a query: the hidden nodes of a route, to expand a path.
-//   - find_hidden_nodes_of_contracted_edge, in get_pareto_paths: the hidden nodes of a contracted
+//   - find_hidden_nodes_of_contracted_edge, in get_pareto_routes: the hidden nodes of a contracted
 //     edge of a reduction of several metrics. kept_node_graph.hpp explains this search (THE
 //     EXPANSION OF A CONTRACTED EDGE).
 //   The first three searches read one metric, and the sections of this file explain them.

@@ -40,11 +40,11 @@ def test_node_validation(basic_geograph):
     basic_geograph.validate_nodes()
 
 
-def test_shortest_path(basic_geograph):
+def test_route(basic_geograph):
     assert_result(
-        basic_geograph.get_shortest_path(
-            origin_node={"latitude": 0, "longitude": 0},
-            destination_node={"latitude": 2, "longitude": 1},
+        basic_geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 2, "longitude": 1},
         ),
         _EXPECTED,
     )
@@ -60,9 +60,9 @@ def test_coordinate_path_holds_each_node_and_the_shape_of_each_link():
     link_shapes = [{1: [[0.1, 0.5]]}, {0: [[-0.1, 0.5]]}, {}]
     geograph = GeoGraph(nodes=nodes, graph=links, shapes=link_shapes)
 
-    route = geograph.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 2},
+    route = geograph.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 0, "longitude": 2},
     )
 
     assert route["coordinate_path"] == [
@@ -123,9 +123,9 @@ def test_every_coordinate_path_follows_the_links_of_its_path():
     geograph = _geograph_with_link_shapes()
 
     for origin_id, destination_id in permutations(range(6), 2):
-        route = geograph.get_shortest_path(
-            origin_node=_point(_NODES[origin_id]),
-            destination_node=_point(_NODES[destination_id]),
+        route = geograph.get_route(
+            origin=_point(_NODES[origin_id]),
+            destination=_point(_NODES[destination_id]),
             output_path=True,
         )
 
@@ -148,12 +148,12 @@ def test_reduction_changes_no_route_of_a_geograph_with_link_shapes():
 
     for origin, destination in permutations(_NODES, 2):
         query = {
-            "origin_node": _point(origin),
-            "destination_node": _point(destination),
+            "origin": _point(origin),
+            "destination": _point(destination),
             "output_path": True,
         }
-        expected = unreduced.get_shortest_path(**query)
-        assert reduced.get_shortest_path(**query) == expected
+        expected = unreduced.get_route(**query)
+        assert reduced.get_route(**query) == expected
 
 
 def test_network_file_changes_no_route_of_a_geograph_with_link_shapes(
@@ -165,12 +165,12 @@ def test_network_file_changes_no_route_of_a_geograph_with_link_shapes(
 
     for origin, destination in permutations(_NODES, 2):
         query = {
-            "origin_node": _point(origin),
-            "destination_node": _point(destination),
+            "origin": _point(origin),
+            "destination": _point(destination),
             "output_path": True,
         }
-        expected = saved.get_shortest_path(**query)
-        assert read_back.get_shortest_path(**query) == expected
+        expected = saved.get_route(**query)
+        assert read_back.get_route(**query) == expected
 
 
 def test_reduction_changes_no_route_of_a_geograph_read_from_a_network_file(
@@ -185,12 +185,12 @@ def test_reduction_changes_no_route_of_a_geograph_read_from_a_network_file(
 
     for origin, destination in permutations(_NODES, 2):
         query = {
-            "origin_node": _point(origin),
-            "destination_node": _point(destination),
+            "origin": _point(origin),
+            "destination": _point(destination),
             "output_path": True,
         }
-        expected = unreduced.get_shortest_path(**query)
-        assert reduced.get_shortest_path(**query) == expected
+        expected = unreduced.get_route(**query)
+        assert reduced.get_route(**query) == expected
 
 
 def test_route_between_two_points_far_from_the_network_is_a_straight_line():
@@ -198,9 +198,9 @@ def test_route_between_two_points_far_from_the_network_is_a_straight_line():
 
     # The two points are 0.01 degree apart and about 12 degrees away from the
     # closest node: the route does not enter the network.
-    route = geograph.get_shortest_path(
-        origin_node={"latitude": 10, "longitude": 10},
-        destination_node={"latitude": 10, "longitude": 10.01},
+    route = geograph.get_route(
+        origin={"latitude": 10, "longitude": 10},
+        destination={"latitude": 10, "longitude": 10.01},
     )
 
     assert route["coordinate_path"] == [[10, 10], [10, 10.01]]
@@ -215,9 +215,9 @@ def test_route_from_an_added_node_starts_with_that_node():
 
     # node_addition_type="all" joins the requested origin to every node
     # around it, so also to the added node, which is at the same place.
-    route = geograph.get_shortest_path(
-        origin_node=added_point,
-        destination_node={"latitude": 0, "longitude": 1.5},
+    route = geograph.get_route(
+        origin=added_point,
+        destination={"latitude": 0, "longitude": 1.5},
         node_addition_type="all",
     )
 
@@ -237,9 +237,9 @@ def test_route_from_a_node_added_to_a_reduced_geograph_read_from_a_file(
     added_point = {"latitude": 3, "longitude": 1.5}
     geograph.add_coord_node(added_point)
 
-    route = geograph.get_shortest_path(
-        origin_node=added_point,
-        destination_node={"latitude": 0, "longitude": 1.5},
+    route = geograph.get_route(
+        origin=added_point,
+        destination={"latitude": 0, "longitude": 1.5},
         node_addition_type="all",
     )
 
@@ -271,12 +271,12 @@ def test_custom_algorithm_finds_the_same_routes_on_a_reduced_geograph(
 
     for origin, destination in permutations(_NODES, 2):
         query = {
-            "origin_node": _point(origin),
-            "destination_node": _point(destination),
+            "origin": _point(origin),
+            "destination": _point(destination),
             "algorithm_fn": custom_dijkstra,
         }
-        expected = unreduced.get_shortest_path(**query)
-        assert reduced.get_shortest_path(**query) == expected
+        expected = unreduced.get_route(**query)
+        assert reduced.get_route(**query) == expected
 
 
 # 1 mile is exactly 1.609344 km. A route of 1 mile on a geograph in miles,
@@ -288,7 +288,7 @@ def test_one_mile_is_exactly_1_609344_km_in_every_conversion_of_a_length():
         graph=[{1: 1.0}, {0: 1.0}], nodes=points, geograph_units="mi"
     )
 
-    route = geograph_in_miles.get_shortest_path(
+    route = geograph_in_miles.get_route(
         {"latitude": 0, "longitude": 0},
         {"latitude": 0, "longitude": 1},
         output_length_units="km",

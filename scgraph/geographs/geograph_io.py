@@ -65,14 +65,14 @@ def get_line_path(
     """
     Function:
 
-    - Convert a `get_shortest_path` output into a GeoJSON LineString dictionary object
+    - Convert a `get_route` output into a GeoJSON LineString dictionary object
     - Optionally save the output to a file
 
     Required Arguments:
 
     - `output`:
         - Type: list | dict
-        - What: output of `get_shortest_path`
+        - What: output of `get_route`
 
     Optional Arguments:
 
@@ -155,7 +155,7 @@ class GeoGraphIO:
             - Type: list[str] | None
             - What: The names of the metrics whose weights the file holds; `length` is always written as `distance`
             - Default: None, which writes every metric of the geograph
-            - Note: An unknown name raises a ValueError, as in `get_shortest_path`, and a string raises a TypeError
+            - Note: An unknown name raises a ValueError, as in `get_route`, and a string raises a TypeError
             - Note: With `compact=True`, the file holds the lines only, so `metrics` has no effect
 
         """
@@ -952,7 +952,7 @@ class GeoGraphIO:
         - Each edge has the class of its `highway` value (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`. The class table lists the classes in alphabetical order. `scgraph.network_model.edge_classes.build_class_table` gives the edge mode of each class: `road` for a value of `HIGHWAY_VALUES`, and None for another value
         - The geograph has one node mode. When every class has the edge mode `road`, the node mode is `road`, so `GeoGraph.join`, `select` and `snap_to_node_modes` can name it. Otherwise, the node mode has no name. `node_mode` gives the name in place of this rule
         - Of several edges from one node to another, the read keeps the shortest, with its class, its travel time and its shape. It also keeps the shortest edge of each other class, with a new node at its middle. This new node has an id below zero in `external_node_ids`
-        - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one (`add_edge_travel_times` of OSMnx). With this metric, `get_shortest_path(metric="travel_time")` finds the fastest route. In its result, the key `length` gives the kilometers of this route, and `metric_weights["travel_time"]` gives its seconds. Set `geograph.default_metric = "travel_time"` to make it the metric of a query that names no `metric`
+        - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one (`add_edge_travel_times` of OSMnx). With this metric, `get_route(metric="travel_time")` finds the fastest route. In its result, the key `length` gives the kilometers of this route, and `metric_weights["travel_time"]` gives its seconds. Set `geograph.default_metric = "travel_time"` to make it the metric of a query that names no `metric`
         - The read builds its graph with `scgraph.network_assembly.assembly`, as `load_from_osm` does: it keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes along a Hilbert curve. `external_node_ids[i]` is node i's id in OSMnx, its OSM id, when every id is an integer
         - The geograph records the default reduction of `create_reduction`, which the first query builds
         - The `metadata` of the geograph records the credit of OpenStreetMap as its source, "© OpenStreetMap contributors". The credit names the license of the data, the Open Database License (ODbL 1.0). A save writes this credit to the file, and `get_scgraph_info` gives it as the `attribution` of the file
@@ -1078,14 +1078,14 @@ class GeoGraphIO:
         get_intermediate_nodes: bool = True,
     ) -> dict:
         """
-        Creates a GeoJSON file with the shortest path between the origin and destination of each route.
+        Creates a GeoJSON file with the shortest route between the origin and destination of each route.
 
         Required Parameters:
 
         - `routes`: list[dict]
             - List of dictionaries with the following keys:
                 - geograph: GeoGraph
-                    - Geograph object to use for the shortest path calculation.
+                    - Geograph object to use for the shortest route calculation.
                 - origin: dict[float|float]
                     - Origin coordinates
                     - EG: {"latitude":39.2904, "longitude":-76.6122}
@@ -1107,7 +1107,7 @@ class GeoGraphIO:
         - `show_progress`
             - Deprecated and without effect. The progress is logged at INFO, once for each tenth of the routes.
         - `get_intermediate_nodes`: bool
-            - Whether to include intermediate nodes in the shortest path calculation
+            - Whether to include intermediate nodes in the shortest route calculation
             - Default: True
 
         Returns
@@ -1139,9 +1139,9 @@ class GeoGraphIO:
         output = {"type": "FeatureCollection", "features": []}
         len_routes = len(routes)
         for idx, route in enumerate(routes):
-            shortest_path = route["geograph"].get_shortest_path(
-                origin_node=route["origin"],
-                destination_node=route["destination"],
+            shortest_path = route["geograph"].get_route(
+                origin=route["origin"],
+                destination=route["destination"],
                 get_intermediate_nodes=True,
             )
             shortest_line_path = get_line_path(shortest_path)

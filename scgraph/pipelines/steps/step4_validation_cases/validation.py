@@ -77,7 +77,7 @@ def _find_path(
     kept. The next routes from the same origin are read from that tree."""
     options = {"algorithm_fn": "cached_shortest_path"} if from_tree else {}
     try:
-        return network.get_shortest_path(
+        return network.get_route(
             {"latitude": origin[0], "longitude": origin[1]},
             {"latitude": destination[0], "longitude": destination[1]},
             metric="length",
@@ -280,7 +280,7 @@ def _check_hub(network, case) -> str | None:
             first_mode = mode
             _, end = _find_closest_node(network, hub, mode)
         try:
-            path = network.get_shortest_path(
+            path = network.get_route(
                 {"latitude": hub[0], "longitude": hub[1]},
                 {"latitude": end[0], "longitude": end[1]},
                 output_path=True,

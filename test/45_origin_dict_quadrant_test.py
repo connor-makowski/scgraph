@@ -139,7 +139,7 @@ def test_geograph_static_graph_immutability(marnet):
     dest = {"latitude": 30.0, "longitude": -160.0}
 
     for add_type in ["kdquadrant", "quadrant", "kdclosest", "closest"]:
-        res = marnet.get_shortest_path(
+        res = marnet.get_route(
             origin,
             dest,
             node_addition_type=add_type,
@@ -159,13 +159,13 @@ def test_geograph_quadrant_aliases(marnet):
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
-    res_kdclosest = marnet.get_shortest_path(
+    res_kdclosest = marnet.get_route(
         origin,
         dest,
         node_addition_type="kdclosest",
         destination_node_addition_type="kdclosest",
     )
-    res_closest = marnet.get_shortest_path(
+    res_closest = marnet.get_route(
         origin,
         dest,
         node_addition_type="closest",
@@ -174,13 +174,13 @@ def test_geograph_quadrant_aliases(marnet):
     assert abs(res_kdclosest["length"] - res_closest["length"]) < 1e-5
     assert res_kdclosest["coordinate_path"] == res_closest["coordinate_path"]
 
-    res_kdquadrant = marnet.get_shortest_path(
+    res_kdquadrant = marnet.get_route(
         origin,
         dest,
         node_addition_type="kdquadrant",
         destination_node_addition_type="kdquadrant",
     )
-    res_quadrant = marnet.get_shortest_path(
+    res_quadrant = marnet.get_route(
         origin,
         dest,
         node_addition_type="quadrant",
@@ -198,28 +198,28 @@ def test_geograph_quadrant_all_algorithms(us_freeway):
     us_freeway.graph_object.create_contraction_hierarchy()
     us_freeway.graph_object.create_tnr_hierarchy(num_transit_nodes=100)
 
-    dijkstra_res = us_freeway.get_shortest_path(
+    dijkstra_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="dijkstra",
         node_addition_type="kdquadrant",
         destination_node_addition_type="kdquadrant",
     )
-    bidir_res = us_freeway.get_shortest_path(
+    bidir_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="bidirectional_dijkstra",
         node_addition_type="kdquadrant",
         destination_node_addition_type="kdquadrant",
     )
-    ch_res = us_freeway.get_shortest_path(
+    ch_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="contraction_hierarchy",
         node_addition_type="kdquadrant",
         destination_node_addition_type="kdquadrant",
     )
-    tnr_res = us_freeway.get_shortest_path(
+    tnr_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="tnr",
@@ -237,7 +237,7 @@ def test_geograph_quadrant_circuity_adjustment(marnet):
     origin = {"latitude": 30.5, "longitude": 160.5}
     dest = {"latitude": 30.5, "longitude": -160.5}
 
-    res_c1 = marnet.get_shortest_path(
+    res_c1 = marnet.get_route(
         origin,
         dest,
         node_addition_type="kdquadrant",
@@ -245,7 +245,7 @@ def test_geograph_quadrant_circuity_adjustment(marnet):
         node_addition_circuity=4.0,
         off_graph_circuity=1.0,
     )
-    res_c2 = marnet.get_shortest_path(
+    res_c2 = marnet.get_route(
         origin,
         dest,
         node_addition_type="kdquadrant",

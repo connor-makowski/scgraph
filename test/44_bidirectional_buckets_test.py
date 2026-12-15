@@ -193,9 +193,9 @@ def test_geograph_default_algorithm_bibuckets(marnet):
     dest = {"latitude": 30.0, "longitude": -160.0}
 
     # Default call should use bidirectional_buckets
-    res_default = marnet.get_shortest_path(origin, dest)
+    res_default = marnet.get_route(origin, dest)
 
-    res_explicit = marnet.get_shortest_path(
+    res_explicit = marnet.get_route(
         origin, dest, algorithm_fn="bidirectional_buckets"
     )
 

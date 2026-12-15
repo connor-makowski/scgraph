@@ -48,9 +48,9 @@ def _small(external_node_ids=None):
 
 def _route_0_to_1(geograph):
     # Through the edge 0 -> 1, which has a shape
-    return geograph.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 0.01},
+    return geograph.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 0, "longitude": 0.01},
         node_addition_type="closest",
         destination_node_addition_type="closest",
     )["coordinate_path"]
@@ -303,9 +303,9 @@ def test_a_part_of_one_node_mode_routes_on_that_node_mode(road_and_sea_file):
         node_modes=["road"], min_node_count_of_component=0
     )
 
-    route = roads.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0},
-        destination_node={"latitude": 1, "longitude": 1},
+    route = roads.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 1, "longitude": 1},
         node_addition_type="closest",
         destination_node_addition_type="closest",
     )
@@ -493,9 +493,9 @@ def _two_way_road(shapes):
 
 def _route_1_to_0(geograph):
     # Through the edge 1 -> 0, which reads the points of its reverse edge
-    return geograph.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0.01},
-        destination_node={"latitude": 0, "longitude": 0},
+    return geograph.get_route(
+        origin={"latitude": 0, "longitude": 0.01},
+        destination={"latitude": 0, "longitude": 0},
     )["coordinate_path"]
 
 
@@ -677,9 +677,9 @@ SOUTH_LISTED_FIRST = [
 
 
 def _route_west_to_east(geograph):
-    return geograph.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 0.02},
+    return geograph.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 0, "longitude": 0.02},
         node_addition_type="closest",
         destination_node_addition_type="closest",
     )["coordinate_path"]
@@ -1901,9 +1901,9 @@ def test_a_route_refuses_a_flagged_edge_with_shape_points_of_its_own(tmp_path):
     road = GeoGraph.load_from_scgraph(path)
 
     with pytest.raises(ValueError, match="invalid edge_has_reversed_shape"):
-        road.get_shortest_path(
-            origin_node={"latitude": 0, "longitude": 1},
-            destination_node={"latitude": 0, "longitude": 0},
+        road.get_route(
+            origin={"latitude": 0, "longitude": 1},
+            destination={"latitude": 0, "longitude": 0},
         )
 
 

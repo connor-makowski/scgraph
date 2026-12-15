@@ -330,7 +330,7 @@ def test_geograph_immutability_all_node_addition_types(marnet):
     addition_types = ["all", "kdquadrant", "quadrant", "kdclosest", "closest"]
 
     for add_type in addition_types:
-        res = marnet.get_shortest_path(
+        res = marnet.get_route(
             origin,
             dest,
             node_addition_type=add_type,
@@ -375,7 +375,7 @@ def test_geograph_all_node_addition_type_across_algorithms(marnet):
         kwargs = {}
         if algo == "a_star":
             kwargs["heuristic_fn"] = marnet.haversine
-        res = marnet.get_shortest_path(
+        res = marnet.get_route(
             origin,
             dest,
             algorithm_fn=algo,
@@ -434,9 +434,9 @@ def _build_miles_geograph():
 
 def _find_miles_route_length(geograph, algorithm_fn, **algorithm_kwargs):
     # The length of the route between the points of nodes 0 and 3.
-    return geograph.get_shortest_path(
-        origin_node={"latitude": 1.2, "longitude": 0.0},
-        destination_node={"latitude": 0.0, "longitude": 0.0},
+    return geograph.get_route(
+        origin={"latitude": 1.2, "longitude": 0.0},
+        destination={"latitude": 0.0, "longitude": 0.0},
         algorithm_fn=algorithm_fn,
         algorithm_kwargs=algorithm_kwargs,
     )["length"]
@@ -520,18 +520,18 @@ def test_geograph_a_star_haversine_matches_dijkstra(marnet):
             marnet.nodes[rng.randrange(len(marnet.nodes))] for _ in range(2)
         )
         query = dict(
-            origin_node={"latitude": origin[0], "longitude": origin[1]},
-            destination_node={
+            origin={"latitude": origin[0], "longitude": origin[1]},
+            destination={
                 "latitude": destination[0],
                 "longitude": destination[1],
             },
         )
-        a_star = marnet.get_shortest_path(
+        a_star = marnet.get_route(
             **query,
             algorithm_fn="a_star",
             algorithm_kwargs={"heuristic_fn": marnet.haversine},
         )
-        dijkstra = marnet.get_shortest_path(**query, algorithm_fn="dijkstra")
+        dijkstra = marnet.get_route(**query, algorithm_fn="dijkstra")
         assert a_star["length"] == pytest.approx(dijkstra["length"])
 
 
@@ -541,14 +541,14 @@ def test_geograph_cached_shortest_path_multiple_exit_snapping(marnet):
     dest = {"latitude": 30.0, "longitude": -160.0}
 
     # Closest origin (cached) + quadrant destination (multiple exit nodes)
-    res_quad = marnet.get_shortest_path(
+    res_quad = marnet.get_route(
         origin,
         dest,
         algorithm_fn="cached_shortest_path",
         node_addition_type="closest",
         destination_node_addition_type="quadrant",
     )
-    res_dijk_quad = marnet.get_shortest_path(
+    res_dijk_quad = marnet.get_route(
         origin,
         dest,
         algorithm_fn="dijkstra",
@@ -559,7 +559,7 @@ def test_geograph_cached_shortest_path_multiple_exit_snapping(marnet):
     assert res_quad["coordinate_path"] == res_dijk_quad["coordinate_path"]
 
     # Closest origin (cached) + all destination (multiple exit nodes in bounding box)
-    res_all = marnet.get_shortest_path(
+    res_all = marnet.get_route(
         origin,
         dest,
         algorithm_fn="cached_shortest_path",
@@ -567,7 +567,7 @@ def test_geograph_cached_shortest_path_multiple_exit_snapping(marnet):
         destination_node_addition_type="all",
         node_addition_lat_lon_bound=5,
     )
-    res_dijk_all = marnet.get_shortest_path(
+    res_dijk_all = marnet.get_route(
         origin,
         dest,
         algorithm_fn="dijkstra",
@@ -584,7 +584,7 @@ def test_geograph_direct_connection(marnet):
     origin = {"latitude": 30.001, "longitude": 160.001}
     dest = {"latitude": 30.002, "longitude": 160.002}
 
-    res = marnet.get_shortest_path(
+    res = marnet.get_route(
         origin,
         dest,
         node_addition_type="closest",
@@ -605,7 +605,7 @@ def test_geograph_direct_connection_shorter_than_network(marnet):
     dest = {"latitude": 30.002, "longitude": 160.001}
 
     # Off graph circuity 1.2, node_addition_circuity 2.0
-    res = marnet.get_shortest_path(
+    res = marnet.get_route(
         origin,
         dest,
         node_addition_type="quadrant",
@@ -629,7 +629,7 @@ def test_geograph_kdclosest_circuity_handling(marnet):
     dest = {"latitude": 30.0, "longitude": -160.0}
 
     # Query with off_graph_circuity=1.5 and node_addition_circuity=10.0
-    res_kd = marnet.get_shortest_path(
+    res_kd = marnet.get_route(
         origin,
         dest,
         node_addition_type="kdclosest",
@@ -665,7 +665,7 @@ def test_geograph_custom_numeric_bounds(marnet):
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
-    res = marnet.get_shortest_path(
+    res = marnet.get_route(
         origin,
         dest,
         node_addition_type="all",
@@ -685,13 +685,13 @@ def test_geograph_cached_shortest_path_repeated_queries_with_multi_exit(
     dest2 = {"latitude": 35.0, "longitude": -150.0}
 
     # First call: populates cache for origin node
-    res1 = marnet.get_shortest_path(
+    res1 = marnet.get_route(
         origin,
         dest1,
         algorithm_fn="cached_shortest_path",
         destination_node_addition_type="quadrant",
     )
-    dijk1 = marnet.get_shortest_path(
+    dijk1 = marnet.get_route(
         origin,
         dest1,
         algorithm_fn="dijkstra",
@@ -700,13 +700,13 @@ def test_geograph_cached_shortest_path_repeated_queries_with_multi_exit(
     assert abs(res1["length"] - dijk1["length"]) < 1e-3
 
     # Second call from same origin to different destination: reuses cached tree
-    res2 = marnet.get_shortest_path(
+    res2 = marnet.get_route(
         origin,
         dest2,
         algorithm_fn="cached_shortest_path",
         destination_node_addition_type="quadrant",
     )
-    dijk2 = marnet.get_shortest_path(
+    dijk2 = marnet.get_route(
         origin,
         dest2,
         algorithm_fn="dijkstra",

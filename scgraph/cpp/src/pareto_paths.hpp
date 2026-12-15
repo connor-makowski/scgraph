@@ -5,7 +5,7 @@
 #include <vector>
 
 // find_pareto_paths finds every best trade-off between two places of a network, for two
-// metrics or more: hours and euros, for example. GeoGraph.get_pareto_paths calls it.
+// metrics or more: hours and euros, for example. GeoGraph.get_pareto_routes calls it.
 //
 // WHAT IT ANSWERS
 //   The "total" of a path in a metric is its weight in this metric: the sum of the

@@ -85,7 +85,7 @@ def check_search_result_has_weight(search_result: dict) -> None:
     A search algorithm returns a dict with `path`, the node ids of the route,
     and `weight`, the sum of the weights of its edges: `{"path": [0, 2],
     "weight": 7.5}`. A search with `weight_only=True` returns no path, so the
-    check reads `weight` only. `GeoGraph.get_shortest_path` and
+    check reads `weight` only. `GeoGraph.get_route` and
     `GridGraph.get_shortest_path` call it after each search of `algorithm_fn`.
 
     Args:

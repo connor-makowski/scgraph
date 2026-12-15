@@ -54,7 +54,7 @@ def test_a_port_joins_the_road_of_another_geograph_within_20_km():
 
     joined = GeoGraph.join([roads, port_and_sea])
 
-    route = joined.get_shortest_path(
+    route = joined.get_route(
         {"latitude": 0, "longitude": 0},
         {"latitude": 0, "longitude": 1},
         node_addition_type="closest",
@@ -377,7 +377,7 @@ def test_connection_points_join_two_geographs():
     )
 
     # By road to Chicago, through the point of Chicago, then by rail
-    route = joined.get_shortest_path(
+    route = joined.get_route(
         {"latitude": 40.71, "longitude": -74.01},
         {"latitude": 39.75, "longitude": -105.00},
         node_addition_type="closest",

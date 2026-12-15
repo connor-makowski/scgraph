@@ -388,7 +388,7 @@ def test_geograph_snaps_a_query_point_to_its_modes_among_nodes_in_any_order():
     )
     origin, destination = [-5.0, -5.0], [5.0, 5.0]
 
-    route = geograph.get_shortest_path(
+    route = geograph.get_route(
         {"latitude": origin[0], "longitude": origin[1]},
         {"latitude": destination[0], "longitude": destination[1]},
         snap_to_node_modes=["rail"],
