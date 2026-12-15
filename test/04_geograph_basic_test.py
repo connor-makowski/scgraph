@@ -213,12 +213,12 @@ def test_route_from_an_added_node_starts_with_that_node():
     added_point = {"latitude": 3, "longitude": 1.5}
     geograph.add_coord_node(added_point)
 
-    # node_addition_type="all" joins the requested origin to every node
+    # snap_type="all" joins the requested origin to every node
     # around it, so also to the added node, which is at the same place.
     route = geograph.get_route(
         origin=added_point,
         destination={"latitude": 0, "longitude": 1.5},
-        node_addition_type="all",
+        snap_type="all",
     )
 
     # The requested origin, then the added node. The rest of the route follows
@@ -240,7 +240,7 @@ def test_route_from_a_node_added_to_a_reduced_geograph_read_from_a_file(
     route = geograph.get_route(
         origin=added_point,
         destination={"latitude": 0, "longitude": 1.5},
-        node_addition_type="all",
+        snap_type="all",
     )
 
     assert route["coordinate_path"][:2] == [[3, 1.5], [3, 1.5]]

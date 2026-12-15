@@ -86,7 +86,7 @@ def test_a_tnr_file_with_another_suffix_raises(tnr_class, tmp_path):
 @pytest.mark.parametrize(
     "option",
     [
-        {"node_addition_type": "nearest"},
+        {"snap_type": "nearest"},
         {"algorithm_fn": "no_such_algorithm"},
         {"algorithm_fn": 5},
         {"output_coordinate_path": "no_such_format"},
@@ -181,7 +181,15 @@ def test_the_warning_of_a_misspelled_keyword_names_the_parameter(geograph):
 # Each case is a keyword of release 3.6.0, and the name that release 4.0 gave it.
 @pytest.mark.parametrize(
     "keyword_of_3_6, parameter",
-    [("output_units", "output_length_units"), ("length_only", "weight_only")],
+    [
+        ("output_units", "output_length_units"),
+        ("length_only", "weight_only"),
+        ("node_addition_type", "snap_type"),
+        ("destination_node_addition_type", "destination_snap_type"),
+        ("node_addition_circuity", "snap_circuity"),
+        ("node_addition_lat_lon_bound", "snap_lat_lon_bound"),
+        ("auto_lat_lon_bound_max", "max_snap_lat_lon_bound"),
+    ],
 )
 def test_a_keyword_that_release_4_renamed_raises_and_names_the_parameter(
     geograph, keyword_of_3_6, parameter
@@ -201,6 +209,13 @@ def test_get_shortest_path_of_release_3_6_raises_and_names_get_route(geograph):
         )
 
 
+def test_a_write_of_the_snap_circuity_of_release_3_6_raises(geograph):
+    with pytest.raises(
+        AttributeError, match="renamed it 'default_snap_circuity'"
+    ):
+        geograph.default_node_addition_circuity = 10
+
+
 def test_unreduced_graph_is_deprecated(graph_class):
     graph = graph_class(_GRAPH)
 
@@ -208,12 +223,12 @@ def test_unreduced_graph_is_deprecated(graph_class):
         assert graph.unreduced_graph == graph.graph
 
 
-def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
+def test_an_alias_of_a_snap_type_is_deprecated(geograph):
     with pytest.warns(DeprecationWarning, match="Use 'closest'"):
         geograph.get_route(
             origin={"latitude": 0, "longitude": 0},
             destination={"latitude": 0, "longitude": 2},
-            node_addition_type="kdclosest",
+            snap_type="kdclosest",
         )
 
 

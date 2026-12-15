@@ -84,8 +84,8 @@ to each: the closest node, the closest node of each quadrant, or every node in a
 With turn restrictions, a junction has several nodes at one point, and the point joins
 each of them. The distance is in the units of the geograph, times a circuity.
 
-In the geograph above, the point `[0, 0.45]` joins the node 0 when the rule is
-'closest'. Its distance is 50.04 km with a circuity of 1, and 200.15 km with a circuity
+In the geograph above, the point `[0, 0.45]` joins the node 0 when the snap type
+is 'closest'. Its distance is 50.04 km with a circuity of 1, and 200.15 km with a circuity
 of 4 (two decimals shown):
 
     get_connected_node_distances(geograph, [0, 0.45], "closest", 4, 5, index)
@@ -564,8 +564,8 @@ def get_node_distances(
     geograph: "GeoGraph",
     point: Sequence[float],
     circuity: float,
-    node_addition_type: str,
-    lat_lon_bound: float,
+    snap_type: str,
+    snap_lat_lon_bound: float,
     snap_index: "QuerySnapIndex",
 ) -> dict[int, float]:
     """Return the distance from a query point to each node that it may join, by node
@@ -576,18 +576,18 @@ def get_node_distances(
         point: The [latitude, longitude] of the query point.
         circuity: The multiplier of each distance. A high value keeps a search from
             leaving the network on a straight line over land, in a maritime network.
-        node_addition_type: 'closest' or 'kdclosest' joins the closest node.
+        snap_type: 'closest' or 'kdclosest' joins the closest node.
             'quadrant' or 'kdquadrant' joins the closest node of each quadrant.
-            'all' joins every node inside the box of `lat_lon_bound`, or the closest
-            node if the box holds none.
-        lat_lon_bound: The half side of the box around `point`, in degrees. Only
+            'all' joins every node inside the box of `snap_lat_lon_bound`, or the
+            closest node if the box holds none.
+        snap_lat_lon_bound: The half side of the box around `point`, in degrees. Only
             'all' reads it: the snapping index searches the whole network.
         snap_index: The snapping index of the nodes that may be selected.
 
     Raises:
-        ValueError: `node_addition_type` is not one of the five names.
+        ValueError: `snap_type` is not one of the five names.
     """
-    if node_addition_type in ("kdclosest", "closest"):
+    if snap_type in ("kdclosest", "closest"):
         closest_id = snap_index.closest_idx(point=point)
         return {
             closest_id: haversine(
@@ -597,7 +597,7 @@ def get_node_distances(
                 units=geograph.geograph_units,
             )
         }
-    if node_addition_type in ("kdquadrant", "quadrant"):
+    if snap_type in ("kdquadrant", "quadrant"):
         nodes = geograph.nodes
         units = geograph.geograph_units
         return {
@@ -609,14 +609,12 @@ def get_node_distances(
             )
             for node_id in get_quadrant_node_ids(snap_index, point)
         }
-    if not (node_addition_type == "all"):
-        raise ValueError(
-            f"Invalid node addition type provided ({node_addition_type})"
-        )
-    top_lat = point[0] + lat_lon_bound
-    bottom_lat = point[0] - lat_lon_bound
-    top_lon = point[1] + lat_lon_bound
-    bottom_lon = point[1] - lat_lon_bound
+    if not (snap_type == "all"):
+        raise ValueError(f"Invalid snap type provided ({snap_type})")
+    top_lat = point[0] + snap_lat_lon_bound
+    bottom_lat = point[0] - snap_lat_lon_bound
+    top_lon = point[1] + snap_lat_lon_bound
+    bottom_lon = point[1] - snap_lat_lon_bound
     nodes = {
         node_id: node
         for node_id, node in snap_index.list_nodes()
@@ -625,7 +623,7 @@ def get_node_distances(
     if not nodes:
         logger.debug(
             "No node within %s degrees of %s; the closest node is used",
-            lat_lon_bound,
+            snap_lat_lon_bound,
             point,
         )
         closest_id = snap_index.closest_idx(point=point)
@@ -644,9 +642,9 @@ def get_node_distances(
 def get_connected_node_distances(
     geograph: "GeoGraph",
     point: Sequence[float],
-    node_addition_type: str,
+    snap_type: str,
     circuity: float,
-    lat_lon_bound: float,
+    snap_lat_lon_bound: float,
     snap_index: "QuerySnapIndex",
 ) -> dict[int, float]:
     """Return the distance from a query point to each node that it joins, by node id,
@@ -658,8 +656,8 @@ def get_connected_node_distances(
             geograph,
             point,
             circuity,
-            node_addition_type,
-            lat_lon_bound,
+            snap_type,
+            snap_lat_lon_bound,
             snap_index,
         ),
     )

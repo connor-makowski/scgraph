@@ -219,7 +219,7 @@ def _snapped(g, point):
     return g.get_route(
         origin=point,
         destination=_DEST,
-        node_addition_type="closest",
+        snap_type="closest",
         output_path=True,
     )["path"][0]
 
@@ -253,8 +253,8 @@ def test_snapping_finds_a_node_added_in_place_of_a_removed_node():
     g.remove_coord_node()
     g.add_coord_node(
         {"latitude": 1, "longitude": -1},
-        node_addition_type="all",
-        lat_lon_bound=180,
+        snap_type="all",
+        snap_lat_lon_bound=180,
     )
     assert _snapped(g, near_second_node_4) == 4
     assert _snapped(g, near_first_node_4) == 1

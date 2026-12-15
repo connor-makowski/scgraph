@@ -75,6 +75,27 @@ def test_save_load_graphjson(tmp_graph, reduce):
     assert loaded.nodes == _NODES
 
 
+def test_a_graphjson_file_of_release_3_6_keeps_its_snap_circuity(tmp_path):
+    # Release 3.6.0 writes the snap circuity under its old name
+    path = tmp_path / "release_3_6.graphjson"
+    path.write_text(
+        json.dumps(
+            {
+                "type": "GeoGraph",
+                "graph": [{"1": 5}, {"0": 5}],
+                "nodes": [[0, 0], [0, 1]],
+                "default_off_graph_circuity": 1,
+                "default_node_addition_circuity": 7,
+                "geograph_units": "km",
+            }
+        )
+    )
+
+    loaded = GeoGraph.load_from_graphjson(str(path))
+
+    assert loaded.default_snap_circuity == 7
+
+
 def test_load_from_graphjson_reads_a_shape_with_or_without_its_end_nodes(
     tmp_path,
 ):
