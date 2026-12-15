@@ -52,7 +52,7 @@ Subsets (--only) and the changes that need them:
     query      get_shortest_path per algorithm, CH and TNR included, and
                get_pareto_paths on us_freeway, in each state (graph.py, geograph.py
                queries, cpp/src/graph*, cpp/src/pareto_paths.hpp)
-    distance   get_shortest_path per algorithm with totals_only=True, in each
+    distance   get_shortest_path per algorithm with weight_only=True, in each
                state (weight_only in graph.py and cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
     misc       distance matrix, cached shortest path, a metric and a query by it,
@@ -375,16 +375,25 @@ def summarize(out):
     """
     if isinstance(out, list):
         totals = [
-            [round_length(path["metric_totals"][m]) for m in PARETO_METRICS]
+            [round_length(read_metric_weights(path)[m]) for m in PARETO_METRICS]
             for path in (out[0], out[-1])
         ]
         return [len(out), *totals]
     if isinstance(out, dict):
         length = out.get("length")
-        if length is None and "metric_totals" in out:
-            length = out["metric_totals"].get("length")
+        if length is None:
+            length = read_metric_weights(out).get("length")
         return round_length(length)
     return None
+
+
+def read_metric_weights(route):
+    """The weight of a route in each metric. A version before the key
+    `metric_weights` names it `metric_totals`, and a version before both has
+    neither: the route then has no weights."""
+    if "metric_weights" in route:
+        return route["metric_weights"]
+    return route.get("metric_totals", {})
 
 
 def round_length(length):
@@ -546,7 +555,7 @@ def bench_reduction_state(
         + [hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies]
         + [("bmssp", "BMSSP")]
     )
-    for section, totals_only, suffix in (
+    for section, weight_only, suffix in (
         ("query", False, ""),
         ("distance", True, "|distance"),
     ):
@@ -562,7 +571,7 @@ def bench_reduction_state(
                 section,
                 row,
                 label,
-                query_calls(geo, pairs, algorithm, totals_only=totals_only),
+                query_calls(geo, pairs, algorithm, weight_only=weight_only),
                 f"{net}|{name}|{algorithm}{suffix}",
             )
     return True
@@ -699,16 +708,17 @@ def reduced_counts(graph_object):
     return nodes, edges
 
 
-def query_calls(geo, pairs, algorithm, totals_only=False):
+def query_calls(geo, pairs, algorithm, weight_only=False):
     kwargs = {"algorithm_fn": algorithm}
     if algorithm == "a_star":
         kwargs["algorithm_kwargs"] = {"heuristic_fn": geo.haversine}
-    if totals_only:
+    if weight_only:
         params = inspect.signature(geo.get_shortest_path).parameters
-        if "totals_only" in params:
-            kwargs["totals_only"] = True
-        else:
-            kwargs["length_only"] = True
+        # The name of the option in the version under test
+        for name in ("weight_only", "totals_only", "length_only"):
+            if name in params:
+                kwargs[name] = True
+                break
     return [
         lambda u=u, v=v: geo.get_shortest_path(point(u), point(v), **kwargs)
         for u, v in pairs
@@ -910,7 +920,6 @@ def bench_misc(results):
         uf_geo.distance_matrix,
         dm_nodes,
         off_graph_circuity=1,
-        output_units="km",
     )
     results.cell(
         "misc",
@@ -971,7 +980,9 @@ def bench_misc(results):
             ms,
         )
         results.check(
-            "misc", "metric|hours", round_length(out["metric_totals"]["hours"])
+            "misc",
+            "metric|hours",
+            round_length(read_metric_weights(out)["hours"]),
         )
 
     vis_data = [[i, i % 2 + (i / 10000)] for i in range(10000)]
@@ -1323,7 +1334,7 @@ TABLES = {
     "prepare": ("Graph Preparation", ["Network", "State"]),
     "query": ("Shortest Path Queries on GeoGraphs", ["Graph", "State"]),
     "distance": (
-        "Distance-Only Queries on GeoGraphs (totals_only=True)",
+        "Distance-Only Queries on GeoGraphs (weight_only=True)",
         ["Graph", "State"],
     ),
     "grid": ("GridGraph Pathfinding & Obstacles", ["Configuration"]),

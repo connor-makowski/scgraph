@@ -39,11 +39,11 @@ def test_tnr_geograph(graph_class):
     )
     tnr = geo.get_shortest_path(origin, destination, algorithm_fn="tnr")
     tnr_len = geo.get_shortest_path(
-        origin, destination, algorithm_fn="tnr", length_only=True
+        origin, destination, algorithm_fn="tnr", weight_only=True
     )
     assert abs(dijkstra["length"] - tnr["length"]) < 1e-3
     assert abs(dijkstra["length"] - ch["length"]) < 1e-3
-    assert abs(dijkstra["length"] - tnr_len["length"]) < 1e-3
+    assert abs(dijkstra["length"] - tnr_len["metric_weights"]["length"]) < 1e-3
 
 
 def _test_save_load(tnr_class, tmp_path):

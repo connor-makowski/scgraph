@@ -154,27 +154,31 @@ class Metric:
         }
         return {key: value for key, value in info.items() if value is not None}
 
-    def convert_total(self, total: float, output_units: str) -> int | float:
-        """Return a total of this metric in `output_units`. Release 3.6.0 converts a
-        length only, from `geograph_units`: a total of another metric stays in the
-        unit of the metric.
+    def convert_weight(
+        self, weight: float, output_length_units: str
+    ) -> int | float:
+        """Return a weight in this metric in `output_length_units`. Release
+        3.6.0 converts a length only, from `geograph_units`: a weight in another
+        metric stays in the unit of the metric.
 
         Args:
-            total: The total of a route by this metric, in the unit of the metric.
-            output_units: The unit of the result for a length: `km`, `m`, `mi` or
-                `ft`.
+            weight: The weight of a route in this metric, in the unit of the
+                metric.
+            output_length_units: The unit of the result for a length: `km`, `m`,
+                `mi` or `ft`.
 
         Returns:
-            The length in `output_units`, or `total` unchanged for another metric.
+            The length in `output_length_units`, or `weight` unchanged for
+            another metric.
 
         Raises:
-            ValueError: The metric is `length` and `output_units` is not a unit of
-                length.
+            ValueError: The metric is `length` and `output_length_units` is not
+                a unit of length.
         """
         if self.name != "length":
-            return total
+            return weight
         return distance_converter(
-            total, input_units=self.units, output_units=output_units
+            weight, input_units=self.units, output_units=output_length_units
         )
 
     def get_min_weight_per_length_unit(
@@ -182,7 +186,7 @@ class Metric:
     ) -> float:
         """Return the smallest weight of one unit of length: the weight of an edge
         divided by its length, over the open edges longer than zero. Return 0.0
-        without such an edge. The total of a route of length `d` is at least `d`
+        without such an edge. The weight of a route of length `d` is at least `d`
         times this value, so an A* search by the metric multiplies its bound by it.
         `read_lengths` returns the lengths; it is called at the first call only.
         """

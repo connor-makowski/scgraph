@@ -291,7 +291,7 @@ def test_one_mile_is_exactly_1_609344_km_in_every_conversion_of_a_length():
     route = geograph_in_miles.get_shortest_path(
         {"latitude": 0, "longitude": 0},
         {"latitude": 0, "longitude": 1},
-        output_units="km",
+        output_length_units="km",
     )
 
     assert [

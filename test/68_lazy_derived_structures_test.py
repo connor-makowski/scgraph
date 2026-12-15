@@ -754,10 +754,10 @@ def test_geograph_created_metrics_recompute_in_dependency_order_after_edits():
         _GEO_ORIGIN, _GEO_DESTINATION, metric="second_fn", output_path=True
     )
     assert route["path"] == [0, 2]
-    assert route["metric_totals"]["hours"] == pytest.approx(0.2)
-    assert route["metric_totals"]["cost"] == pytest.approx(7.0)
-    assert route["metric_totals"]["first_fn"] == pytest.approx(8.0)
-    assert route["metric_totals"]["second_fn"] == pytest.approx(16.0)
+    assert route["metric_weights"]["hours"] == pytest.approx(0.2)
+    assert route["metric_weights"]["cost"] == pytest.approx(7.0)
+    assert route["metric_weights"]["first_fn"] == pytest.approx(8.0)
+    assert route["metric_weights"]["second_fn"] == pytest.approx(16.0)
 
 
 def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node():
@@ -773,7 +773,7 @@ def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node
     route = geograph.get_shortest_path(
         _GEO_ORIGIN, {"latitude": 0.0, "longitude": 0.5}, metric="cost"
     )
-    assert route["metric_totals"]["cost"] == pytest.approx(
+    assert route["metric_weights"]["cost"] == pytest.approx(
         route["length"] * 2.0
     )
 
@@ -781,7 +781,7 @@ def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node
     route_after_remove = geograph.get_shortest_path(
         _GEO_ORIGIN, _GEO_DESTINATION, metric="cost"
     )
-    assert route_after_remove["metric_totals"]["cost"] == pytest.approx(
+    assert route_after_remove["metric_weights"]["cost"] == pytest.approx(
         route_after_remove["length"] * 2.0
     )
 
@@ -864,7 +864,7 @@ def test_geograph_edit_removes_raw_metric_and_dependent_sum_and_fn_only(
 
     assert loaded.metrics == ["length", "independent_fn"]
     route = loaded.get_shortest_path(_GEO_ORIGIN, _GEO_DESTINATION)
-    assert route["metric_totals"]["independent_fn"] == pytest.approx(
+    assert route["metric_weights"]["independent_fn"] == pytest.approx(
         route["length"] * 5.0
     )
 

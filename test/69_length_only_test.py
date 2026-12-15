@@ -206,7 +206,7 @@ def _reduced_marnet(marnet):
         "tnr",
     ],
 )
-def test_geograph_totals_only_matches_full_query(_reduced_marnet, algorithm):
+def test_geograph_weight_only_matches_full_query(_reduced_marnet, algorithm):
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
 
@@ -215,19 +215,19 @@ def test_geograph_totals_only_matches_full_query(_reduced_marnet, algorithm):
         destination,
         algorithm_fn=algorithm,
     )
-    totals = _reduced_marnet.get_shortest_path(
+    weights = _reduced_marnet.get_shortest_path(
         origin,
         destination,
         algorithm_fn=algorithm,
-        totals_only=True,
+        weight_only=True,
     )
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }
 
 
-def test_geograph_totals_only_a_star_matches_full_query(_reduced_marnet):
+def test_geograph_weight_only_a_star_matches_full_query(_reduced_marnet):
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
     algo_kwargs = {"heuristic_fn": _reduced_marnet.haversine}
@@ -238,20 +238,20 @@ def test_geograph_totals_only_a_star_matches_full_query(_reduced_marnet):
         algorithm_fn="a_star",
         algorithm_kwargs=algo_kwargs,
     )
-    totals = _reduced_marnet.get_shortest_path(
+    weights = _reduced_marnet.get_shortest_path(
         origin,
         destination,
         algorithm_fn="a_star",
         algorithm_kwargs=algo_kwargs,
-        totals_only=True,
+        weight_only=True,
     )
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }
 
 
-def test_geograph_totals_only_with_different_circuity_and_quadrant_snapping(
+def test_geograph_weight_only_with_different_circuity_and_quadrant_snapping(
     marnet,
 ):
     origin = {"latitude": 31.23, "longitude": 121.47}
@@ -265,18 +265,18 @@ def test_geograph_totals_only_with_different_circuity_and_quadrant_snapping(
         node_addition_circuity=1.2,
         off_graph_circuity=1.5,
     )
-    totals = marnet.get_shortest_path(
+    weights = marnet.get_shortest_path(
         origin,
         destination,
         node_addition_type="quadrant",
         destination_node_addition_type="quadrant",
         node_addition_circuity=1.2,
         off_graph_circuity=1.5,
-        totals_only=True,
+        weight_only=True,
     )
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }
 
 
@@ -312,7 +312,7 @@ def test_gridgraph_length_only_refuses_output_path():
         )
 
 
-def test_custom_graph_algorithm_without_weight_only_still_works_with_totals_only():
+def test_custom_graph_algorithm_without_weight_only_still_works_with_weight_only():
     nodes = [[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]]
     graph = [{1: 111.0}, {0: 111.0, 2: 111.0}, {1: 111.0}]
     geo = GeoGraph(graph=graph, nodes=nodes)
@@ -326,40 +326,42 @@ def test_custom_graph_algorithm_without_weight_only_still_works_with_totals_only
         {"latitude": 0.0, "longitude": 2.0},
         algorithm_fn=custom_dijkstra,
     )
-    totals = geo.get_shortest_path(
+    weights = geo.get_shortest_path(
         {"latitude": 0.0, "longitude": 0.0},
         {"latitude": 0.0, "longitude": 2.0},
         algorithm_fn=custom_dijkstra,
-        totals_only=True,
+        weight_only=True,
     )
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }
 
 
-def test_geograph_totals_only_converts_output_units_to_miles(_reduced_marnet):
+def test_geograph_weight_only_converts_output_length_units_to_miles(
+    _reduced_marnet,
+):
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
 
     full = _reduced_marnet.get_shortest_path(
         origin,
         destination,
-        output_units="mi",
+        output_length_units="mi",
     )
-    totals = _reduced_marnet.get_shortest_path(
+    weights = _reduced_marnet.get_shortest_path(
         origin,
         destination,
-        output_units="mi",
-        totals_only=True,
+        output_length_units="mi",
+        weight_only=True,
     )
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }
 
 
-def test_geograph_totals_only_direct_route_matches_full_query():
+def test_geograph_weight_only_direct_route_matches_full_query():
     geo = GeoGraph(
         graph=[{1: 1500.0}, {0: 1500.0}],
         nodes=[[0.0, 0.0], [10.0, 10.0]],
@@ -368,8 +370,8 @@ def test_geograph_totals_only_direct_route_matches_full_query():
     destination = {"latitude": 5.01, "longitude": 5.01}
 
     full = geo.get_shortest_path(origin, destination)
-    totals = geo.get_shortest_path(origin, destination, totals_only=True)
+    weights = geo.get_shortest_path(origin, destination, weight_only=True)
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }

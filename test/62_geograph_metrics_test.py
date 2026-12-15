@@ -979,11 +979,11 @@ def test_a_metric_with_a_name_that_is_not_allowed_is_refused(network, name):
 # Removing a metric
 
 
-def test_a_route_has_no_total_of_a_removed_metric(network_with_minutes):
+def test_a_route_has_no_weight_in_a_removed_metric(network_with_minutes):
     network_with_minutes.remove_metric(name="minutes")
 
     route = network_with_minutes.get_shortest_path(WEST_POINT, EAST_POINT)
-    assert route["metric_totals"] == {"length": route["length"]}
+    assert route["metric_weights"] == {"length": route["length"]}
 
 
 def test_remove_metric_refuses_a_metric_that_the_geograph_does_not_have(
@@ -1106,7 +1106,7 @@ def test_a_raw_metric_created_again_after_an_edit_has_a_weight_for_the_new_edge(
 # Queries by a metric
 
 
-def test_a_route_by_a_metric_has_the_smallest_total_of_this_metric(
+def test_a_route_by_a_metric_has_the_smallest_weight_in_this_metric(
     network_with_minutes,
 ):
     network_with_minutes.create_metric(
@@ -1128,31 +1128,33 @@ def test_a_route_by_a_metric_has_the_smallest_total_of_this_metric(
     off_graph_km = 2 * OFF_GRAPH_LEG_KM * 2
     assert route["path"] == RAILWAY_PATH
     assert route["length"] == pytest.approx(96 + off_graph_km)
-    assert route["metric_totals"] == {
+    assert route["metric_weights"] == {
         "length": route["length"],
         "minutes": pytest.approx(31 + off_graph_km * 4.0),
         "cost": pytest.approx(110 + off_graph_km * 8.5),
     }
 
 
-def test_a_route_by_the_length_has_the_total_of_each_metric(
+def test_a_route_by_the_length_has_its_weight_in_each_metric(
     network_with_minutes,
 ):
     route = network_with_minutes.get_shortest_path(WEST_POINT, EAST_POINT)
 
     # The shortest route takes the primary road: 80 km at 1.5 minutes per km.
-    assert route["metric_totals"] == {
+    assert route["metric_weights"] == {
         "length": pytest.approx(80 + 2 * OFF_GRAPH_LEG_KM),
         "minutes": pytest.approx(120 + 2 * OFF_GRAPH_LEG_KM * 4.0),
     }
 
 
-def test_the_totals_of_a_route_hold_its_length_in_the_unit_of_the_query(
+def test_the_weights_of_a_route_hold_its_length_in_the_unit_of_the_query(
     network,
 ):
-    route = network.get_shortest_path(WEST_POINT, EAST_POINT, output_units="mi")
+    route = network.get_shortest_path(
+        WEST_POINT, EAST_POINT, output_length_units="mi"
+    )
 
-    assert route["metric_totals"] == {"length": route["length"]}
+    assert route["metric_weights"] == {"length": route["length"]}
 
 
 # The metric `minutes` closes the railway. The metric `cost` is a sum of the
@@ -1236,12 +1238,12 @@ def test_a_metric_of_a_geograph_in_miles_counts_the_miles_of_an_off_graph_leg():
         {"latitude": 0, "longitude": -0.1},
         {"latitude": 0, "longitude": 1.1},
         metric="cost",
-        output_units="mi",
+        output_length_units="mi",
     )
 
     # The length of the route is in miles, with its two off-graph legs.
     two_per_mile = pytest.approx(2 * route["length"])
-    assert route["metric_totals"] == {
+    assert route["metric_weights"] == {
         "length": route["length"],
         "cost": two_per_mile,
         "toll": two_per_mile,
@@ -1275,7 +1277,7 @@ def _get_no_bound(origin_id, destination_id):
 
 
 # Each name that `algorithm_fn` accepts. A* needs a bound: zero never exceeds
-# the real total.
+# the real weight.
 @pytest.mark.parametrize(
     "algorithm_fn, algorithm_kwargs",
     [
@@ -1291,7 +1293,7 @@ def _get_no_bound(origin_id, destination_id):
         ("contraction_hierarchy", {}),
     ],
 )
-def test_every_algorithm_finds_the_total_of_a_metric_that_closes_a_class(
+def test_every_algorithm_finds_the_weight_in_a_metric_that_closes_a_class(
     network, algorithm_fn, algorithm_kwargs
 ):
     network.create_metric(
@@ -1310,43 +1312,34 @@ def test_every_algorithm_finds_the_total_of_a_metric_that_closes_a_class(
     )
 
     # The railway is closed: the motorway takes 100 km at 0.5 minute per km.
-    assert route["metric_totals"]["minutes"] == pytest.approx(
+    assert route["metric_weights"]["minutes"] == pytest.approx(
         50 + 2 * OFF_GRAPH_LEG_KM * 4.0
     )
 
 
-def test_totals_only_gives_the_total_of_the_metric_of_the_query_alone(
+def test_weight_only_gives_the_weight_in_the_metric_of_the_query_alone(
     network_with_minutes,
 ):
     result = network_with_minutes.get_shortest_path(
-        WEST_POINT, EAST_POINT, metric="minutes", totals_only=True
+        WEST_POINT, EAST_POINT, metric="minutes", weight_only=True
     )
 
     assert result == {
-        "metric_totals": {
+        "metric_weights": {
             "minutes": pytest.approx(31 + 2 * OFF_GRAPH_LEG_KM * 4.0)
         }
     }
 
 
-# totals_only returns no path, and length_only gives a length only
-@pytest.mark.parametrize(
-    "arguments, words",
-    [
-        ({"totals_only": True, "output_legs": True}, "output_legs"),
-        ({"length_only": True, "metric": "minutes"}, "totals_only"),
-    ],
-)
-def test_a_query_refuses_totals_that_it_cannot_give(
-    network_with_minutes, arguments, words
-):
-    with pytest.raises(ValueError, match=words):
+# weight_only returns no path
+def test_a_query_refuses_weights_that_it_cannot_give(network_with_minutes):
+    with pytest.raises(ValueError, match="output_legs"):
         network_with_minutes.get_shortest_path(
-            WEST_POINT, EAST_POINT, **arguments
+            WEST_POINT, EAST_POINT, weight_only=True, output_legs=True
         )
 
 
-def test_get_path_weight_gives_the_total_of_a_metric_along_a_route(
+def test_get_path_weight_gives_the_weight_of_a_route_in_a_metric(
     network_with_minutes,
 ):
     shortest_route = network_with_minutes.get_shortest_path(
@@ -1413,7 +1406,7 @@ def test_reduce_reduces_the_graph_of_each_metric_and_keeps_its_routes(
     [{}, {"level_count": 2, "max_node_count_of_chain": 1}],
     ids=["one level", "two levels"],
 )
-def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
+def test_a_metric_that_exists_before_reduce_gives_the_weight_of_the_geograph_that_is_not_reduced(
     settings,
 ):
     # Two hubs on the equator, one degree apart, each with two more neighbors.
@@ -1450,7 +1443,7 @@ def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that
     )
 
     # The motorway: 80 minutes, against 120 for the road
-    assert route["metric_totals"]["minutes"] == pytest.approx(80.0)
+    assert route["metric_weights"]["minutes"] == pytest.approx(80.0)
 
 
 # The reduction rule of release 3.6 keeps the east town alone, and hides the
@@ -1460,7 +1453,7 @@ def test_a_metric_that_exists_before_reduce_gives_the_total_of_the_geograph_that
 # motorway (100 km, 50 minutes). A query from the west point reads this row.
 
 
-def test_a_metric_created_after_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
+def test_a_metric_created_after_reduce_gives_the_weight_of_the_geograph_that_is_not_reduced(
     network,
 ):
     network.create_reduction(reduction_rule="pass_through")
@@ -1470,12 +1463,12 @@ def test_a_metric_created_after_reduce_gives_the_total_of_the_geograph_that_is_n
 
     # The railway, the fastest route: 31 minutes, and 4 minutes for each km of
     # the two off-graph legs
-    assert route["metric_totals"]["minutes"] == pytest.approx(
+    assert route["metric_weights"]["minutes"] == pytest.approx(
         31 + 2 * OFF_GRAPH_LEG_KM * 4.0
     )
 
 
-def test_a_metric_created_again_after_reduce_gives_the_total_of_its_new_weights(
+def test_a_metric_created_again_after_reduce_gives_the_sum_of_its_new_weights(
     network_with_minutes,
 ):
     network_with_minutes.create_reduction(reduction_rule="pass_through")
@@ -1491,12 +1484,12 @@ def test_a_metric_created_again_after_reduce_gives_the_total_of_its_new_weights(
 
     # 1 minute for each km: the primary road, the shortest route, takes 80
     # minutes, and each km of the two off-graph legs takes 1 minute
-    assert route["metric_totals"]["minutes"] == pytest.approx(
+    assert route["metric_weights"]["minutes"] == pytest.approx(
         80 + 2 * OFF_GRAPH_LEG_KM
     )
 
 
-def test_a_sum_created_after_reduce_gives_the_total_of_the_geograph_that_is_not_reduced(
+def test_a_sum_created_after_reduce_gives_the_weight_of_the_geograph_that_is_not_reduced(
     network_with_minutes,
 ):
     network_with_minutes.create_reduction(reduction_rule="pass_through")
@@ -1511,7 +1504,7 @@ def test_a_sum_created_after_reduce_gives_the_total_of_the_geograph_that_is_not_
     # The primary road is the cheapest route: 0.1 × 120 + 80 = 92, against
     # 0.1 × 31 + 96 = 99.1 for the railway. 1 km of an off-graph leg costs
     # 0.1 × 4 + 1 = 1.4.
-    assert route["metric_totals"]["cost"] == pytest.approx(
+    assert route["metric_weights"]["cost"] == pytest.approx(
         92 + 2 * OFF_GRAPH_LEG_KM * 1.4
     )
 
@@ -1531,7 +1524,7 @@ def test_a_sum_keeps_its_weights_on_a_reduced_geograph_when_one_of_its_metrics_i
 
     # The cost keeps the minutes of its creation: the railway stays the
     # cheapest route, with a cost of 110
-    assert route["metric_totals"]["cost"] == pytest.approx(
+    assert route["metric_weights"]["cost"] == pytest.approx(
         110 + 2 * OFF_GRAPH_LEG_KM * 8.5
     )
 
@@ -1540,11 +1533,11 @@ def test_a_sum_keeps_its_weights_on_a_reduced_geograph_when_one_of_its_metrics_i
 
 
 # Each case gives the arguments of a matrix between the west point and the
-# east point, and the total that it holds from one point to the other. 1 km
+# east point, and the weight that it holds from one point to the other. 1 km
 # of an off-graph leg takes 4 minutes.
-TOTALS_OF_A_MATRIX = {
+WEIGHTS_OF_A_MATRIX = {
     # The fastest route is the railway: 31 minutes.
-    "the totals of the metric of the routes": (
+    "the weights of the routes in the metric": (
         {"metric": "minutes"},
         31 + 2 * OFF_GRAPH_LEG_KM * 4.0,
     ),
@@ -1569,16 +1562,19 @@ TOTALS_OF_A_MATRIX = {
 
 
 @pytest.mark.parametrize(
-    "arguments, total", TOTALS_OF_A_MATRIX.values(), ids=TOTALS_OF_A_MATRIX
+    "arguments, weight", WEIGHTS_OF_A_MATRIX.values(), ids=WEIGHTS_OF_A_MATRIX
 )
-def test_distance_matrix_gives_the_total_between_each_pair_of_points(
-    network_with_minutes, arguments, total
+def test_distance_matrix_gives_the_weight_between_each_pair_of_points(
+    network_with_minutes, arguments, weight
 ):
     matrix = network_with_minutes.distance_matrix(
         [WEST_POINT, EAST_POINT], **arguments
     )
 
-    assert matrix == [[0.0, pytest.approx(total)], [pytest.approx(total), 0.0]]
+    assert matrix == [
+        [0.0, pytest.approx(weight)],
+        [pytest.approx(weight), 0.0],
+    ]
 
 
 # The legs of a route
@@ -1589,7 +1585,7 @@ def test_the_legs_of_a_route_are_its_parts_on_one_mode(network_with_minutes):
         WEST_POINT,
         EAST_POINT,
         metric="minutes",
-        output_units="m",
+        output_length_units="m",
         output_legs=True,
     )
 
@@ -1636,7 +1632,7 @@ def test_a_node_appended_directly_is_a_transfer_in_the_first_node_mode(
     ]
 
 
-def test_the_legs_of_a_route_add_up_to_its_length_and_to_its_totals(
+def test_the_legs_of_a_route_add_up_to_its_length_and_to_its_weights(
     network_with_minutes,
 ):
     network_with_minutes.create_metric(
@@ -1654,9 +1650,9 @@ def test_the_legs_of_a_route_add_up_to_its_length_and_to_its_totals(
     legs = route["legs"]
     assert sum(leg["length"] for leg in legs) == pytest.approx(route["length"])
     assert {
-        name: sum(leg["metric_totals"][name] for leg in legs)
-        for name in route["metric_totals"]
-    } == pytest.approx(route["metric_totals"])
+        name: sum(leg["metric_weights"][name] for leg in legs)
+        for name in route["metric_weights"]
+    } == pytest.approx(route["metric_weights"])
 
 
 # Each case gives a destination whose route from the west point is direct, and
@@ -1695,7 +1691,7 @@ def test_a_route_without_an_edge_is_one_leg_off_the_graph(
         {
             "edge_mode": "off_graph",
             "length": pytest.approx(route["length"]),
-            "metric_totals": {"length": pytest.approx(route["length"])},
+            "metric_weights": {"length": pytest.approx(route["length"])},
             "class_lengths": {},
             "coordinate_path": coordinate_path,
         }

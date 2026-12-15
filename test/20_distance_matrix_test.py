@@ -26,7 +26,7 @@ def test_distance_matrix_matches_shortest_path(us_freeway):
         for coord in _CITIES.values()
     ]
     dm = us_freeway.distance_matrix(
-        city_nodes, off_graph_circuity=1, output_units="km"
+        city_nodes, off_graph_circuity=1, output_length_units="km"
     )
     for i, origin in enumerate(city_nodes):
         for j, destination in enumerate(city_nodes):

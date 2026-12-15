@@ -330,7 +330,7 @@ origin = {"latitude": 42.2808, "longitude": -83.7430}
 destination = {"latitude": 42.2622, "longitude": -83.7482}
 shortest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination)
 fastest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination, metric="travel_time")
-print(fastest["length"], fastest["metric_totals"]["travel_time"])  # its km, then its seconds
+print(fastest["length"], fastest["metric_weights"]["travel_time"])  # its km, then its seconds
 ```
 
 The `length` of an edge is its distance, in km. When every edge has a `travel_time`, the geograph keeps it as the metric `travel_time`, in seconds. One geograph then gives the shortest route and the fastest route. `off_graph_speed_in_km_per_hour` is the speed from the origin or the destination to its node.
@@ -345,7 +345,7 @@ The node mode of the geograph is `road` when each class has the edge mode `road`
 # A query that names no metric now finds the fastest route
 ann_arbor.default_metric = "travel_time"
 fastest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination)
-print(fastest["length"], fastest["metric_totals"]["travel_time"])  # still its km, then its seconds
+print(fastest["length"], fastest["metric_weights"]["travel_time"])  # still its km, then its seconds
 shortest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination, metric="length")
 ```
 

@@ -159,7 +159,9 @@ def test_get_shortest_path_warns_for_a_keyword_that_it_does_not_take(geograph):
 
 
 def test_the_warning_of_a_misspelled_keyword_names_the_parameter(geograph):
-    with pytest.warns(DeprecationWarning, match="Did you mean 'output_units'"):
+    with pytest.warns(
+        DeprecationWarning, match="Did you mean 'output_length_units'"
+    ):
         geograph.get_shortest_path(
             origin_node={"latitude": 0, "longitude": 0},
             destination_node={"latitude": 0, "longitude": 2},
@@ -167,12 +169,20 @@ def test_the_warning_of_a_misspelled_keyword_names_the_parameter(geograph):
         )
 
 
-def test_length_only_is_deprecated(geograph):
-    with pytest.warns(DeprecationWarning, match="totals_only"):
+# Each case is a keyword of release 3.6.0, and the name that release 4.0 gave it.
+# The call must not ignore it: the result would have another unit or another form.
+@pytest.mark.parametrize(
+    "keyword_of_3_6, parameter",
+    [("output_units", "output_length_units"), ("length_only", "weight_only")],
+)
+def test_a_keyword_that_release_4_renamed_raises_and_names_the_parameter(
+    geograph, keyword_of_3_6, parameter
+):
+    with pytest.raises(TypeError, match=f"renamed it '{parameter}'"):
         geograph.get_shortest_path(
             origin_node={"latitude": 0, "longitude": 0},
             destination_node={"latitude": 0, "longitude": 2},
-            length_only=True,
+            **{keyword_of_3_6: True},
         )
 
 
