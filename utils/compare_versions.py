@@ -6,12 +6,15 @@ Compare the speed of two versions of scgraph on this machine, with utils/bench.p
     python3 utils/compare_versions.py main origin/dev
     # a PR against dev, on the sections it touches
     python3 utils/compare_versions.py origin/dev my-branch --only query
+    # uncommitted staged + unstaged working tree changes against dev
+    python3 utils/compare_versions.py origin/dev WORKTREE --only misc
     # the same, and the report written into the description of PR 123
     python3 utils/compare_versions.py origin/dev my-branch --only query --post 123
 
 BASE and HEAD are git refs of this repository (tag, branch, remote branch such as
-origin/dev, SHA): committed code only, uncommitted changes are not measured. Both
-versions run the utils/bench.py of the current checkout, so their rows are the same.
+origin/dev, SHA), or the literal WORKTREE to measure the current working tree
+(committed, staged, unstaged, and untracked non-ignored files). Both versions run
+the utils/bench.py of the current checkout, so their rows are the same.
 
 What it does, printing each step:
   1. builds one environment per version and backend in bench-results/envs/, from the
@@ -50,6 +53,7 @@ uv (https://docs.astral.sh/uv/), a C++ compiler for the cpp backend, and gh
 """
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -78,6 +82,8 @@ BACKENDS = {
 }
 # Not needed to build or run scgraph: keeps each source copy about 1 MB
 NOT_BUILT = ["docs", "geographs", "static", "examples", "test", "doc_template"]
+NOT_BUILT_SET = set(NOT_BUILT)
+WORKTREE_REF = "WORKTREE"
 START, END = "<!-- scgraph-bench:start -->", "<!-- scgraph-bench:end -->"
 GITHUB_LIMIT = 65536
 PYTHON = f"{sys.version_info.major}.{sys.version_info.minor}"
@@ -104,15 +110,75 @@ def slug(text):
     return re.sub(r"[^A-Za-z0-9._+-]+", "-", text).strip("-")
 
 
+def list_worktree_files():
+    """Return sorted relative paths of tracked + untracked non-ignored files on disk,
+    excluding NOT_BUILT directories (matching git archive in build())."""
+    done = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
+        capture_output=True,
+    )
+    if done.returncode:
+        raise Stop(
+            done.stderr.decode(errors="replace").strip()
+            or "git ls-files failed"
+        )
+    paths = []
+    for raw in done.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", errors="surrogateescape")
+        top = rel.split("/", 1)[0]
+        if top in NOT_BUILT_SET:
+            continue
+        full = ROOT / rel
+        if full.is_file():
+            paths.append(rel)
+    paths.sort()
+    return paths
+
+
 class Version:
     def __init__(self, ref):
         self.ref = ref
+        self.is_worktree = ref == WORKTREE_REF
+        self.worktree_files = None
+        if self.is_worktree:
+            head_short = git("rev-parse", "--short", "HEAD")
+            self.worktree_files = list_worktree_files()
+            digest = hashlib.sha256()
+            for rel in self.worktree_files:
+                digest.update(rel.encode("utf-8", errors="surrogateescape"))
+                digest.update(b"\0")
+                digest.update((ROOT / rel).read_bytes())
+                digest.update(b"\0")
+            self.sha = "wt-" + digest.hexdigest()[:37]
+            self.short = f"{head_short}+{self.sha[3:10]}"
+            status_lines = [
+                line
+                for line in git("status", "--porcelain").splitlines()
+                if line.strip()
+            ]
+            self.about = (
+                f"working tree on {head_short}"
+                f" ({len(status_lines)} changed/untracked)"
+            )
+            return
         try:
             self.sha = git("rev-parse", "--verify", f"{ref}^{{commit}}")
         except Stop:
             raise Stop(
                 f"{ref!r} is not a commit of this repository"
-                " (a remote branch is origin/NAME; git fetch?)"
+                " (a remote branch is origin/NAME; git fetch? Use WORKTREE"
+                " for uncommitted changes)"
             )
         self.short = self.sha[:7]
         self.about = git("log", "-1", "--format=%cs %s", self.sha)
@@ -142,11 +208,15 @@ def preflight(base, head, args):
             ["gh", "auth", "status"], capture_output=True
         ).returncode:
             raise Stop("--post: gh is not logged in (run: gh auth login)")
-    if git("rev-parse", "HEAD") in (base.sha, head.sha) and git(
-        "status", "--porcelain", "--untracked-files=no"
+    if (
+        not base.is_worktree
+        and not head.is_worktree
+        and git("rev-parse", "HEAD") in (base.sha, head.sha)
+        and git("status", "--porcelain", "--untracked-files=no")
     ):
         print(
             "Note: the checkout has uncommitted changes; they are not measured."
+            " Pass WORKTREE as HEAD to measure them."
         )
 
 
@@ -170,26 +240,32 @@ def build(version, backend):
     try:
         shutil.rmtree(src, ignore_errors=True)
         src.mkdir(parents=True)
-        excludes = [f":(exclude){d}" for d in NOT_BUILT]
-        archive = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(ROOT),
-                "archive",
-                version.sha,
-                "--",
-                ".",
-                *excludes,
-            ],
-            capture_output=True,
-            check=True,
-        ).stdout
-        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            try:
-                tar.extractall(src, filter="data")
-            except TypeError:  # Python 3.11 before 3.11.4
-                tar.extractall(src)
+        if version.is_worktree:
+            for rel in version.worktree_files:
+                target = src / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel, target)
+        else:
+            excludes = [f":(exclude){d}" for d in NOT_BUILT]
+            archive = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(ROOT),
+                    "archive",
+                    version.sha,
+                    "--",
+                    ".",
+                    *excludes,
+                ],
+                capture_output=True,
+                check=True,
+            ).stdout
+            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+                try:
+                    tar.extractall(src, filter="data")
+                except TypeError:  # Python 3.11 before 3.11.4
+                    tar.extractall(src)
         if not (src / "uv.lock").exists():
             raise Stop(
                 f"{version.ref} has no uv.lock: only 3.6.0 and later can be compared"
@@ -446,7 +522,7 @@ def main():
     parser.add_argument(
         "head",
         metavar="HEAD",
-        help="git ref compared with it (e.g. a PR branch)",
+        help="git ref compared with it (e.g. a PR branch, or WORKTREE for uncommitted changes)",
     )
     parser.add_argument(
         "--backends",

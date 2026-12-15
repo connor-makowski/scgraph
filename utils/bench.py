@@ -16,6 +16,7 @@ Two uses of one script:
    several times alternating the versions, then compares and writes a report.
 
        python3 utils/compare_versions.py origin/dev my-branch --only prepare
+       python3 utils/compare_versions.py origin/dev WORKTREE --only prepare  # uncommitted changes
 
    By hand, give each version its own environment and its own SCGRAPH_CACHE_DIR.
    Install the version from its checkout with the versions of the lockfile
@@ -906,7 +907,7 @@ def bench_misc(results):
     lats = [34.0 + i * 8.0 / n for i in range(n)]
     lons = [-118.0 + i * 33.0 / n for i in range(n)]
     dm_nodes = [{"latitude": a, "longitude": o} for a in lats for o in lons]
-    ms, _ = timed(
+    ms, dm = timed(
         uf_geo.distance_matrix,
         dm_nodes,
         off_graph_circuity=1,
@@ -918,6 +919,69 @@ def bench_misc(results):
         "Time",
         ms,
     )
+    results.check(
+        "misc",
+        "distance_matrix|us_freeway",
+        round_length(sum(d for row in dm for d in row if d is not None)),
+    )
+
+    uf_red = load_network("us_freeway", 0)
+    if time_geograph_reduction(uf_red, -1, "star_mesh", "auto") is not None:
+        # Warm up snap index before timing distance_matrix
+        uf_red.get_shortest_path(*map(point, QUERY_PAIRS["us_freeway"][0]))
+        ms, dm_red = timed(
+            uf_red.distance_matrix,
+            dm_nodes,
+            off_graph_circuity=1,
+            output_units="km",
+        )
+        results.cell(
+            "misc",
+            [
+                "Distance Matrix (10x10 = 100 points, Auto Levels)",
+                "us_freeway",
+            ],
+            "Time",
+            ms,
+        )
+        results.check(
+            "misc",
+            "distance_matrix_reduced|us_freeway",
+            round_length(
+                sum(d for row in dm_red for d in row if d is not None)
+            ),
+        )
+
+    wh_red = load_network("world_highways_and_marnet", 0)
+    if time_geograph_reduction(wh_red, -1, "star_mesh", "auto") is not None:
+        wh_red.get_shortest_path(
+            *map(point, QUERY_PAIRS["world_highways_and_marnet"][0])
+        )
+        wh_lats = [36.0 + i * 22.0 / n for i in range(n)]
+        wh_lons = [-8.0 + i * 38.0 / n for i in range(n)]
+        wh_dm_nodes = [
+            {"latitude": a, "longitude": o} for a in wh_lats for o in wh_lons
+        ]
+        ms, wh_dm = timed(
+            wh_red.distance_matrix,
+            wh_dm_nodes,
+            off_graph_circuity=1,
+            output_units="km",
+        )
+        results.cell(
+            "misc",
+            [
+                "Distance Matrix (10x10 = 100 points, Auto Levels)",
+                "world_highways_and_marnet",
+            ],
+            "Time",
+            ms,
+        )
+        results.check(
+            "misc",
+            "distance_matrix_reduced|world_highways_and_marnet",
+            round_length(sum(d for row in wh_dm for d in row if d is not None)),
+        )
 
     orig = {"latitude": 34.0522, "longitude": -118.2437}
     dest = {"latitude": 40.7128, "longitude": -74.0060}
@@ -946,6 +1010,68 @@ def bench_misc(results):
             ms / calls,
         )
         results.check("misc", f"cached|{label}", round_length(out["length"]))
+
+    if uf_red.graph_object.is_reduced is not None:
+        uf_red.graph_object.reset_cache(targets=["shortest_path_trees"])
+
+        def cached_red():
+            return uf_red.get_shortest_path(
+                orig, dest, algorithm_fn="cached_shortest_path"
+            )
+
+        def hits_red():
+            for _ in range(HITS):
+                out = cached_red()
+            return out
+
+        for label, call, calls in [
+            ("Tree Build, Auto Levels", cached_red, 1),
+            ("Tree Hit, Auto Levels", hits_red, HITS),
+        ]:
+            ms, out = timed(call)
+            results.cell(
+                "misc",
+                [f"Cached Shortest Path ({label})", "us_freeway"],
+                "Time",
+                ms / calls,
+            )
+            results.check(
+                "misc", f"cached_red|{label}", round_length(out["length"])
+            )
+
+    if wh_red.graph_object.is_reduced is not None:
+        wh_red.graph_object.reset_cache(targets=["shortest_path_trees"])
+        wh_orig, wh_dest = map(
+            point, QUERY_PAIRS["world_highways_and_marnet"][0]
+        )
+
+        def cached_wh():
+            return wh_red.get_shortest_path(
+                wh_orig, wh_dest, algorithm_fn="cached_shortest_path"
+            )
+
+        def hits_wh():
+            for _ in range(HITS):
+                out = cached_wh()
+            return out
+
+        for label, call, calls in [
+            ("Tree Build, Auto Levels", cached_wh, 1),
+            ("Tree Hit, Auto Levels", hits_wh, HITS),
+        ]:
+            ms, out = timed(call)
+            results.cell(
+                "misc",
+                [
+                    f"Cached Shortest Path ({label})",
+                    "world_highways_and_marnet",
+                ],
+                "Time",
+                ms / calls,
+            )
+            results.check(
+                "misc", f"cached_wh|{label}", round_length(out["length"])
+            )
 
     # A version without metrics has no `create_metric`: its two rows stay empty
     if hasattr(type(uf_geo), "create_metric"):
