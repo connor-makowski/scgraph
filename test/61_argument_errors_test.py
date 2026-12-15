@@ -222,6 +222,9 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.create_reduction(
             routes_to_the_boundary=["searched", "stored"]
         ),
+        # An empty string names no node mode. The loader checks node_mode
+        # before it reads the file, so the file "missing" need not exist.
+        lambda geograph: GeoGraph.load_from_geojson("missing", node_mode=""),
     ],
 )
 def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
@@ -276,6 +279,8 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             "length",
         ),
         lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
+        # The name of a node mode is a string
+        lambda geograph: GeoGraph.load_from_osmnx_graph(None, node_mode=1),
         lambda geograph: GeoGraph.build_geograph(
             "osm_region_multimodal", regions="europe/monaco"
         ),

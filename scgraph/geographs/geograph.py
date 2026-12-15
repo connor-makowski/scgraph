@@ -521,7 +521,7 @@ class GeoGraph(
 
         Returns:
 
-        - A new `GeoGraph` with the default reduction, built at its first query (see `create_reduction`). A warning says when the join adds no connector
+        - A new `GeoGraph` with the default reduction, built at its first query (see `create_reduction`). A warning says when the join adds no connector. Another warning gives the position of each geograph whose node modes all lack a name, such as `geographs[1]`: without a connection point, such a geograph gets no connector. The argument `node_mode` of the loaders gives the name
 
         Raises:
 

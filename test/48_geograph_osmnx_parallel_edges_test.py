@@ -291,6 +291,17 @@ def test_the_streets_of_an_osmnx_graph_have_the_node_mode_road():
     assert town.node_modes == ["road"]
 
 
+# The edges of a graph of railway lines have no `highway` value, so the graph
+# has no class. `node_mode` gives the name of its node mode.
+def test_node_mode_names_the_node_mode_of_an_osmnx_graph_of_railway_lines():
+    track = {"length": 1112}
+    railway = _OSMnxGraph(PLACES, [(WEST, EAST, track), (EAST, WEST, track)])
+
+    network = GeoGraph.load_from_osmnx_graph(railway, node_mode="rail")
+
+    assert network.node_modes == ["rail"]
+
+
 # A custom filter of OSMnx may keep a way whose `highway` value is not a road,
 # such as a platform. Its class has no edge mode, as in every reader.
 def test_an_osmnx_class_that_is_not_a_highway_value_has_no_edge_mode():

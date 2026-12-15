@@ -26,6 +26,7 @@ from scgraph.geometry.coordinates import check_query_point
 from scgraph.network_distribution.cache_directory import check_save_path
 from scgraph.network_model.node_modes import (
     build_node_mode_table_from_classes,
+    check_node_mode_name,
     get_default_node_mode_table,
 )
 from scgraph.network_model.turn_restrictions import has_turn_restrictions
@@ -381,6 +382,7 @@ class GeoGraphIO:
         decimal_places_of_coordinates: int = 5,
         min_node_count_of_component: int | None = None,
         load_shapes: bool = True,
+        node_mode: str | None = None,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
@@ -432,6 +434,10 @@ class GeoGraphIO:
             - Type: bool
             - What: Whether to keep the shape of each edge, to draw routes
             - Default: True
+        - `node_mode`
+            - Type: str | None
+            - What: The name of the node mode of every node, such as `"rail"` for railway lines. `GeoGraph.join` joins a hub only to a node of the node mode `road` or `rail`
+            - Default: None: the node mode has no name. The read does not guess the name from the classes
 
         Optional Arguments, when the read happens:
 
@@ -446,12 +452,14 @@ class GeoGraphIO:
         - `ValueError` if `decimal_places_of_coordinates` is outside 0 to 7
         - `ValueError` if the file is not a FeatureCollection or a GeometryCollection, a latitude is outside [-90, 90], or `class_property` gives more than 255 classes
         - `ValueError` if no line of the file joins two points
+        - `TypeError` if `node_mode` is not a string or None, and `ValueError` if it is an empty string
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
         _check_max_km_between_nodes(max_km_between_nodes)
         _check_decimal_places_of_coordinates(decimal_places_of_coordinates)
         check_is_bool(load_shapes, "load_shapes")
+        check_node_mode_name(node_mode)
         check_is_bool(lazy, "lazy")
         if lazy:
             return LazyGeoGraph(
@@ -462,6 +470,7 @@ class GeoGraphIO:
                     decimal_places_of_coordinates=decimal_places_of_coordinates,
                     min_node_count_of_component=min_node_count_of_component,
                     load_shapes=load_shapes,
+                    node_mode=node_mode,
                     lazy=False,
                 )
             )
@@ -474,7 +483,11 @@ class GeoGraphIO:
         return _build_geograph_of_pieces(
             pieces,
             sources=[{"name": os.path.basename(os.fspath(filename))}],
-            node_mode_table=get_default_node_mode_table(),
+            node_mode_table=(
+                get_default_node_mode_table()
+                if node_mode is None
+                else [{"name": node_mode}]
+            ),
             class_table=build_class_table(class_names) or None,
             metric_table=None,
             min_node_count_of_component=min_node_count_of_component,
@@ -495,6 +508,7 @@ class GeoGraphIO:
         max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
         min_node_count_of_component: int | None = None,
         load_shapes: bool = True,
+        node_mode: str | None = None,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
@@ -515,7 +529,7 @@ class GeoGraphIO:
         - A route makes no turn that a turn restriction of the file forbids for the travel profile
         - Because of the turn restrictions, some junctions have more than one node. These nodes have the same point and the same external id. `scgraph/network_model/turn_restrictions.py` explains these nodes
         - Conditional turn restrictions and a turn restriction on a ferry are not read
-        - The read builds its graph as the OpenStreetMap pipelines do, with `scgraph.sources.osm.reader` and `scgraph.network_assembly.assembly`. The graph has one node mode: `road` for roads, paths and ferries, `rail` for railway lines, and no name for the classes of a `way_filter_fn` that scgraph does not know (`scgraph.network_model.node_modes.build_node_mode_table_from_classes`). The read cuts the ways, builds the graph, keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes. It neither contracts chains nor simplifies shapes
+        - The read builds its graph as the OpenStreetMap pipelines do, with `scgraph.sources.osm.reader` and `scgraph.network_assembly.assembly`. The graph has one node mode: `road` for roads, paths and ferries, `rail` for railway lines, and no name for the classes of a `way_filter_fn` that scgraph does not know (`scgraph.network_model.node_modes.build_node_mode_table_from_classes`). `node_mode` gives the name in place of these rules. The read cuts the ways, builds the graph, keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes. It neither contracts chains nor simplifies shapes
         - The geograph records the default reduction of `create_reduction`, which the first query builds
         - The `metadata` of the geograph records the file as its source, with the credit of OpenStreetMap, "© OpenStreetMap contributors". The credit names the license of the data, the Open Database License (ODbL 1.0). A save writes this credit to the file, and `get_scgraph_info` gives it as the `attribution` of the file
         - Memory: about 24 bytes for each node of the kept ways, and at most 64 MiB to read the file, whatever its size (`scgraph.sources.osm.id_filter`)
@@ -589,6 +603,10 @@ class GeoGraphIO:
             - Type: bool
             - What: Whether to keep the shape of each edge, to draw routes
             - Default: True
+        - `node_mode`
+            - Type: str | None
+            - What: The name of the node mode of every node, such as `"road"` for the ways of a `way_filter_fn`. `GeoGraph.join` joins a hub only to a node of the node mode `road` or `rail`
+            - Default: None: the loader names the node mode by the edge mode of the classes (see Function)
 
         Optional Arguments, when the read happens:
 
@@ -610,6 +628,7 @@ class GeoGraphIO:
         - `ValueError` if `way_filter_fn` returns a value that is not 1, -1, 0, None, or a pair of a direction and the name of a class. `True` and `False` are refused too
         - `ValueError` if `way_filter_fn` gives more than 255 classes
         - `ValueError` if `way_filter_fn` gives a class to some of the kept ways only
+        - `TypeError` if `node_mode` is not a string or None, and `ValueError` if it is an empty string
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
@@ -631,6 +650,7 @@ class GeoGraphIO:
                 "not with way_filter_fn"
             )
         check_is_bool(load_shapes, "load_shapes")
+        check_node_mode_name(node_mode)
         check_is_bool(lazy, "lazy")
         if lazy:
             # A wrong name is refused now, and not at the first use. The names
@@ -648,6 +668,7 @@ class GeoGraphIO:
                     max_km_between_nodes=max_km_between_nodes,
                     min_node_count_of_component=min_node_count_of_component,
                     load_shapes=load_shapes,
+                    node_mode=node_mode,
                     lazy=False,
                 )
             )
@@ -660,6 +681,9 @@ class GeoGraphIO:
             max_km_between_nodes=max_km_between_nodes,
             min_node_count_of_component=min_node_count_of_component,
         )
+        if node_mode is not None:
+            # The row keeps `has_turn_restrictions`: only its name changes.
+            node_mode_table[0]["name"] = node_mode
         metadata = network_file.build_header_metadata(
             {
                 "sources": [
@@ -912,6 +936,7 @@ class GeoGraphIO:
         min_node_count_of_component: int | None = None,
         load_shapes: bool = True,
         off_graph_speed_in_km_per_hour: float | None = None,
+        node_mode: str | None = None,
         lazy: bool = False,
     ) -> "GeoGraph":
         """
@@ -922,7 +947,7 @@ class GeoGraphIO:
         - The edges of OSMnx keep their directions. Each edge has the `length` of OSMnx, in kilometers. The edges of a street that goes both ways are cut at the same points
         - An edge is cut at the first point of its geometry where the edge since the previous node reaches `max_km_between_nodes`. A cut point becomes a node with an id below zero in `external_node_ids`. The parts of a cut edge share its length and its travel time in proportion to their great-circle lengths. `scgraph.sources.osmnx` explains the read
         - Each edge has the class of its `highway` value (see `class_table` and `get_edges`): the first value when `highway` is a list, and no class for an edge without `highway`. The class table lists the classes in alphabetical order. `scgraph.network_model.edge_classes.build_class_table` gives the edge mode of each class: `road` for a value of `HIGHWAY_VALUES`, and None for another value
-        - The geograph has one node mode. When every class has the edge mode `road`, the node mode is `road`, so `GeoGraph.join`, `select` and `snap_to_node_modes` can name it. Otherwise, the node mode has no name
+        - The geograph has one node mode. When every class has the edge mode `road`, the node mode is `road`, so `GeoGraph.join`, `select` and `snap_to_node_modes` can name it. Otherwise, the node mode has no name. `node_mode` gives the name in place of this rule
         - Of several edges from one node to another, the read keeps the shortest, with its class, its travel time and its shape. It also keeps the shortest edge of each other class, with a new node at its middle. This new node has an id below zero in `external_node_ids`
         - Keeps the `travel_time` of each edge as the metric `travel_time`, in seconds, when every edge has one (`add_edge_travel_times` of OSMnx). With this metric, `get_shortest_path(metric="travel_time")` finds the fastest route. In its result, the key `length` gives the kilometers of this route, and `metric_totals["travel_time"]` gives its seconds. Set `geograph.default_metric = "travel_time"` to make it the metric of a query that names no `metric`
         - The read builds its graph with `scgraph.network_assembly.assembly`, as `load_from_osm` does: it keeps the strongly connected components (`min_node_count_of_component`) and orders the nodes along a Hilbert curve. `external_node_ids[i]` is node i's id in OSMnx, its OSM id, when every id is an integer
@@ -967,6 +992,10 @@ class GeoGraphIO:
             - What: The speed from a query point to its node, in the metric `travel_time`. The weight of 1 km off the graph is 3600 / speed seconds (`off_graph_weight_per_km`)
             - Default: None: 240 seconds for 1 km, 15 km/h
             - Note: The speed does not change the lengths: an off-graph leg counts its kilometers in `length`
+        - `node_mode`
+            - Type: str | None
+            - What: The name of the node mode of every node, such as `"rail"` for a graph of railway lines. `GeoGraph.join` joins a hub only to a node of the node mode `road` or `rail`
+            - Default: None: the loader names the node mode by the edge mode of the classes (see Function)
 
         Optional Arguments, when the read happens:
 
@@ -980,12 +1009,14 @@ class GeoGraphIO:
         - `TypeError` if `max_km_between_nodes` is not a number, or `decimal_places_of_coordinates` is not an integer
         - `ValueError` if `decimal_places_of_coordinates` is outside 0 to 7
         - `ValueError` if a travel time is below zero
+        - `TypeError` if `node_mode` is not a string or None, and `ValueError` if it is an empty string
         """
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
         _check_max_km_between_nodes(max_km_between_nodes)
         _check_decimal_places_of_coordinates(decimal_places_of_coordinates)
         check_is_bool(load_shapes, "load_shapes")
+        check_node_mode_name(node_mode)
         check_is_bool(lazy, "lazy")
         if lazy:
             return LazyGeoGraph(
@@ -997,6 +1028,7 @@ class GeoGraphIO:
                     min_node_count_of_component=min_node_count_of_component,
                     load_shapes=load_shapes,
                     off_graph_speed_in_km_per_hour=off_graph_speed_in_km_per_hour,
+                    node_mode=node_mode,
                     lazy=False,
                 )
             )
@@ -1024,7 +1056,11 @@ class GeoGraphIO:
         return _build_geograph_of_pieces(
             pieces,
             sources=[{"name": "osmnx_graph", **OPENSTREETMAP_CREDIT}],
-            node_mode_table=build_node_mode_table_from_classes(class_table),
+            node_mode_table=(
+                build_node_mode_table_from_classes(class_table)
+                if node_mode is None
+                else [{"name": node_mode}]
+            ),
             class_table=class_table,
             metric_table=metric_table,
             min_node_count_of_component=min_node_count_of_component,

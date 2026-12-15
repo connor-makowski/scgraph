@@ -59,6 +59,26 @@ def build_node_mode_table_from_classes(
     return [{"name": edge_modes.pop() if len(edge_modes) == 1 else None}]
 
 
+def check_node_mode_name(node_mode: object) -> None:
+    """Refuse a `node_mode` argument that cannot name a node mode.
+
+    Args:
+        node_mode: The value of the argument `node_mode` of a loader. None is
+            accepted: the loader then names the node mode by its own rule.
+
+    Raises:
+        TypeError: `node_mode` is not a string or None.
+        ValueError: `node_mode` is an empty string.
+    """
+    if node_mode is not None and not isinstance(node_mode, str):
+        raise TypeError(f"node_mode must be a str or None, not {node_mode!r}")
+    if node_mode == "":
+        raise ValueError(
+            "node_mode must be the name of a node mode, such as 'rail', not an "
+            "empty string"
+        )
+
+
 def check_node_mode_count(node_mode_count: int) -> None:
     """Refuse more node modes than a network holds.
 
