@@ -11,7 +11,7 @@ from scgraph.snapping.node_snapping import (
     LazyEveryNodeSnapIndex,
     get_connected_node_distances,
 )
-from scgraph.search.graph_utils import check_node_id
+from scgraph.search.graph_utils import check_node_id, check_number
 from scgraph.network_model.node_modes import check_node_mode_count
 
 
@@ -50,6 +50,8 @@ class GeoGraphModifiers:
         - `TypeError`: A node id is not an integer, or the length is not a number
         - `ValueError`: The origin id or the destination id is not in the geograph, the length is NaN, or `edge_class` is not a name of `classes`
         """
+        # The graph would name this argument `weight` in its error.
+        check_number(length, "length")
         self._edge_classes.check_class(edge_class)
         edit_count_before = self.graph_object._edit_count
         self.graph_object.add_edge(
