@@ -76,6 +76,24 @@ def test_a_port_beyond_20_km_joins_no_road_and_the_join_warns():
     assert _get_edge_classes_of_node_mode(joined, "port") == [None]
 
 
+# A hub joins only a node of the node mode `road` or `rail`. So lines whose
+# node mode has no name get no connector, even when the hub joins a road. A
+# warning gives the position of these lines, and says how to give the name.
+def test_a_join_warns_which_geograph_has_no_name_for_its_node_mode():
+    terminal = GeoGraph(
+        graph=[{}],
+        nodes=[[0.005, 0.1]],
+        node_mode_table=[{"name": "rail_terminal"}],
+    )
+    # A road and lines, both 0.6 km from the terminal. The node mode of the
+    # lines has no name.
+    roads = _two_way_line([(0, 0), (0, 0.1)], "road")
+    lines = _two_way_line([(0.01, 0), (0.01, 0.1)])
+
+    with pytest.warns(UserWarning, match=r"geographs\[2\], .* node_mode"):
+        GeoGraph.join([terminal, roads, lines])
+
+
 def test_a_rail_terminal_joins_the_roads_and_the_railways_and_a_port_the_roads():
     roads = _two_way_line([(0, 0), (0, 0.1)], "road")
     railways = _two_way_line([(0.01, 0), (0.01, 0.1)], "rail")
@@ -138,6 +156,31 @@ def test_a_rail_terminal_joins_the_way_of_an_openstreetmap_file(
 
     assert _get_edge_classes_of_node_mode(joined, "rail_terminal") == [
         connector_class
+    ]
+
+
+def test_a_rail_terminal_joins_geojson_lines_loaded_with_the_node_mode_rail(
+    tmp_path,
+):
+    # One railway line on the equator, from longitude 0 to longitude 0.1.
+    # GeoJSON gives a point as [longitude, latitude].
+    railway_file = tmp_path / "railway.geojson"
+    railway_file.write_text(
+        '{"type": "GeometryCollection", "geometries": [{"type": "LineString", '
+        '"coordinates": [[0, 0], [0.1, 0]]}]}'
+    )
+    railway = GeoGraph.load_from_geojson(railway_file, node_mode="rail")
+    # The terminal is 0.6 km from the end of the line at longitude 0.1
+    terminal = GeoGraph(
+        graph=[{}],
+        nodes=[[0.005, 0.1]],
+        node_mode_table=[{"name": "rail_terminal"}],
+    )
+
+    joined = GeoGraph.join([railway, terminal])
+
+    assert _get_edge_classes_of_node_mode(joined, "rail_terminal") == [
+        "rail_connector"
     ]
 
 

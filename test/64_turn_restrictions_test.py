@@ -402,6 +402,18 @@ def test_a_profile_that_follows_no_turn_restriction_makes_every_turn(tmp_path):
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
 
+# `node_mode` gives the name of the node mode in place of the name that the
+# classes give. The row of the node mode keeps `has_turn_restrictions`.
+def test_node_mode_names_the_node_mode_of_streets_with_turn_restrictions(
+    tmp_path,
+):
+    streets = _load(tmp_path, NO_LEFT_TURN_AT_B, node_mode="rail")
+
+    assert streets.node_mode_table == [
+        {"name": "rail", "has_turn_restrictions": True}
+    ]
+
+
 def test_distance_matrix_follows_the_turn_restrictions(tmp_path):
     streets = _load(tmp_path, NO_LEFT_TURN_AT_B)
     places = [

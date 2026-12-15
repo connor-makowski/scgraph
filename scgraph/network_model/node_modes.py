@@ -9,6 +9,12 @@ A `GeoGraph` holds this table in its attribute `node_mode_table`, and a network 
 stores it in its header. A network with one node mode without a name has the table
 of `get_default_node_mode_table`. The header of its file holds no table.
 
+A loader of lines (`load_from_osm`, `load_from_osmnx_graph`, `load_from_geojson`)
+gives every node one node mode. `build_node_mode_table_from_classes` names this
+node mode by the classes of the network. The argument `node_mode` of the loader
+gives another name: `check_node_mode_name` checks it before the read, and
+`set_node_mode_name` writes it into the table.
+
 This module is internal.
 
 Example: the table `[{"name": "road"}, {"name": "port"}]` gives the node mode id 0
@@ -57,6 +63,30 @@ def build_node_mode_table_from_classes(
     """
     edge_modes = {row["edge_mode"] for row in class_table or ()}
     return [{"name": edge_modes.pop() if len(edge_modes) == 1 else None}]
+
+
+def check_node_mode_name(node_mode: object) -> None:
+    """Refuse a `node_mode` argument that cannot name a node mode.
+
+    Example: `"rail"` and None pass. `1` raises a TypeError, and `""` raises a
+    ValueError.
+
+    Args:
+        node_mode: The value of the argument `node_mode` of a loader or of
+            `add_coord_node`. None is accepted: it is the node mode without a
+            name, or the request that a loader names the node mode by its rule.
+
+    Raises:
+        TypeError: `node_mode` is not a string or None.
+        ValueError: `node_mode` is an empty string.
+    """
+    if node_mode is not None and not isinstance(node_mode, str):
+        raise TypeError(f"node_mode must be a str or None, not {node_mode!r}")
+    if node_mode == "":
+        raise ValueError(
+            "node_mode must be the name of a node mode, such as 'rail', not an "
+            "empty string"
+        )
 
 
 def check_node_mode_count(node_mode_count: int) -> None:
@@ -121,3 +151,26 @@ def build_node_mode_ids(node_mode_table: list[dict]) -> array:
             for node_mode_id, row in enumerate(node_mode_table)
         ),
     )
+
+
+def set_node_mode_name(
+    node_mode_table: list[dict], node_mode: str | None
+) -> None:
+    """Write the name that a caller gave into the table of one node mode.
+
+    A loader of lines builds a table of one row, then calls this function with
+    its argument `node_mode`. The name replaces the name of the row. The other
+    keys of the row stay, such as `has_turn_restrictions`.
+
+    Example: the table `[{"name": None, "has_turn_restrictions": True}]` and the
+    name `"road"` give `[{"name": "road", "has_turn_restrictions": True}]`.
+
+    Args:
+        node_mode_table: The table of one row that the loader has just built. The
+            function changes it in place.
+        node_mode: The name, already checked by `check_node_mode_name`. With
+            None, the table does not change.
+    """
+    if node_mode is not None:
+        (row,) = node_mode_table
+        row["name"] = node_mode
