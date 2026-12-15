@@ -14,8 +14,8 @@ constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr int kWitnessHopLimit = 6;
 
 // Throws std::invalid_argument (ValueError in Python) for a negative or NaN weight, with a
-// message that names the edge. The query does not queue a node at the best length or more,
-// and it stops when both queue heads reach the best length. This is right only when no weight
+// message that names the edge. The query does not queue a node at the best weight or more,
+// and it stops when both queue heads reach the best weight. This is right only when no weight
 // is negative: a route never gets shorter as it goes on. The pure-Python twin is
 // _check_hierarchy_weight in contraction_hierarchies.py.
 void check_hierarchy_weight(int origin_id, int destination_id, double weight) {
@@ -495,7 +495,7 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
         }
         ++settled_count;
         // Dijkstra pops nodes in non-decreasing distance order, so settling a target
-        // determines whether a witness reaches it within its shortcut length.
+        // determines whether a witness reaches it within its shortcut weight.
         if (witness_target_stamp_[current_id] == tgen && !witness_resolved_[current_id]) {
             witness_resolved_[current_id] = 1;
             if (++resolved_count >= num_targets) {

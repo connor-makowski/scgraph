@@ -27,7 +27,7 @@
 //     3 -> 4   0.5
 //   The sorted finite edge weights are 0.5, 0.5, 0.5, 2.5 and 10. Their median is 0.5, and
 //   the largest weight is 10. From node 0 to node 4, the shortest path is 0-1-2-3-4 with
-//   length 4.0.
+//   weight 4.0.
 //
 // HOW THE DATA IS STORED
 //   - Distance: the lowest known sum of edge weights from an origin to a node, plus that
@@ -43,7 +43,7 @@
 //     bucket of number `b` holds nodes whose distance is in `[b * bucket_width, (b + 1) *
 //     bucket_width)`.
 //   - Max edge weight (`max_edge_weight`): the larger of the caller's value and the largest
-//     finite weight of the searched graph. On a reduced graph, contracted edges can be longer
+//     finite weight of the searched graph. On a reduced graph, a contracted edge can weigh more
 //     than any edge of the original graph, so a lower caller value is raised to that largest
 //     weight.
 //   - Ring: a fixed list of buckets that the search reuses in turn. While the search reads
@@ -91,7 +91,7 @@
 //   - Bucket 1, batch 2 (`[3]`): node 4 gets distance 4.0 (bucket 2, slot 2). `best_dist`
 //     becomes 4.0.
 //   - Bucket 2 (`[4]`): no outgoing edges. Advance `current_bucket_number` to 3: `best_dist`
-//     (4.0) is below `3 * 2 = 6.0`, so the search stops and returns `0-1-2-3-4` (length 4.0).
+//     (4.0) is below `3 * 2 = 6.0`, so the search stops and returns `0-1-2-3-4` (weight 4.0).
 //     The old entry for node 3 in slot 5 is never scanned.
 //
 // WHY THE RESULT IS RIGHT
@@ -107,8 +107,8 @@
 //   - Multiple origins more than a ring apart: all origins enter the ring at start. If two
 //     start distances differ by `ring_size * bucket_width` or more, the farther origin goes
 //     to an earlier slot. The search then pops it before its real bucket number, with its
-//     real distance. That never changes the shortest path length, because distances and the
-//     stop bound use real values. Among paths of equal length, a different ring size can
+//     real distance. That never changes the weight of the shortest path, because distances and
+//     the stop bound use real values. Among paths of equal weight, a different ring size can
 //     change which path the search returns.
 //
 // THE PURE-PYTHON VERSION

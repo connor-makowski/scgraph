@@ -30,7 +30,7 @@ The result is a dictionary. It always has three keys:
 - `coordinate_path`: the points of the route, as `[latitude, longitude]` pairs. `output_coordinate_path` chooses another form.
 - `metric_totals`: the **total** of each metric, `length` among them. A **metric** gives each edge a weight under a name, such as its hours. Its total is the sum of these weights along the route.
 
-`totals_only=True` returns only `{"metric_totals": {metric: total}}`. It replaces the deprecated `length_only` of `get_shortest_path`. The searches of `Graph` have a `weight_only`, which builds no path and returns the weight of the route ([Choosing an Algorithm](#choosing-an-algorithm)).
+`totals_only=True` returns only `{"metric_totals": {metric: total}}`. It replaces the deprecated `length_only` of `get_shortest_path`. The searches of `Graph` have a `weight_only` ([Choosing an Algorithm](#choosing-an-algorithm)).
 
 A query can add these keys:
 

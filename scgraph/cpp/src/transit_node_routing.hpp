@@ -8,8 +8,8 @@
 //   empty path. When no route exists, search throws PathNotFoundException.
 //   Example: a ring of four nodes has edges both ways 0-1: 2, 0-3: 3, 1-2: 6 and 2-3: 7.
 //   A heuristic_fn that returns the node id gives the ranks 0, 1, 2, 3, and the shortcuts
-//   1-3 and 3-1, of length 5. Take 2 transit nodes. From node 0 to node 1, search gives
-//   [0, 1], of length 2. From node 0 to node 2, it gives [0, 1, 2], of length 8.
+//   1-3 and 3-1, of weight 5. Take 2 transit nodes. From node 0 to node 1, search gives
+//   [0, 1], of weight 2. From node 0 to node 2, it gives [0, 1, 2], of weight 8.
 //
 // TERMS
 //   A "transit node" is one of the num_transit_nodes nodes of highest rank.
@@ -35,7 +35,7 @@
 //   row by row, by position of the transit node in transit_nodes_vec_.
 //   A cone entry is a pair (internal id of the node in the CH, upward distance), 16 bytes.
 //   The upward search settles the nodes in order of distance, so a cone is sorted by
-//   distance. The distance lets a query compute a local length from two cones alone.
+//   distance. The distance lets a query compute a local weight from two cones alone.
 //   A cone holds at most kMaxStoredConeSize (256) entries, so at most 4 KiB. A cone with
 //   more nodes is stored as one entry (-1, 0), and a query then runs a local CH search.
 //   Each node also has a 128-bit "mask" for each direction. Each node of the cone sets one
@@ -60,33 +60,33 @@
 // HOW A QUERY RUNS
 //   For one origin s and one destination t:
 //   1. Table lookup. Each forward access node a of s and backward access node b of t give
-//      d(s, a) + table(a, b) + d(b, t). The smallest sum is the "table length".
+//      d(s, a) + table(a, b) + d(b, t). The smallest sum is the "table weight".
 //   2. Masks. If the forward mask of s and the backward mask of t share no bit, no local
-//      route exists, and the table length is the answer.
-//   3. Cap. If a cone is above the cap, a local CH search runs, with the table length as
-//      its first best length.
+//      route exists, and the table weight is the answer.
+//   3. Cap. If a cone is above the cap, a local CH search runs, with the table weight as
+//      its first best weight.
 //   4. Cones. The query marks each node of the forward cone of s with its distance. It
-//      then reads the backward cone of t. A marked node gives a local length, the sum of
+//      then reads the backward cone of t. A marked node gives a local weight, the sum of
 //      its two distances. Each scan stops at the first distance that is not below the best
-//      length, because the next distances are not lower.
-//   5. With weight_only, the smallest length of steps 1 and 4 is the answer. Without it,
-//      a local length below the table length starts a local CH search, which gives the
+//      weight, because the next distances are not lower.
+//   5. With weight_only, the smallest weight of steps 1 and 4 is the answer. Without it,
+//      a local weight below the table weight starts a local CH search, which gives the
 //      path. Otherwise, the path goes through the best pair of access nodes.
 //   With several origins or destinations, or start and exit distances, the steps are the
 //   same. Each distance then includes the start or exit distance of its node.
 //   Example on the ring, from 0 to 1. Step 1 gives 3 + 0 + 5 = 8 through node 3, the
 //   smallest of 8, 14, 16 and 20. In step 4, node 1 is in both cones, at 2 and at 0, so
-//   the local length is 2. From 0 to 2, node 2 is a transit node: its mask is empty, and
+//   the local weight is 2. From 0 to 2, node 2 is a transit node: its mask is empty, and
 //   step 2 gives 8 + 0 + 0 = 8 through node 2.
 //
 // WHY THE RESULT IS RIGHT
-//   Each length of steps 1 and 4 is the length of a real route, so no answer is too short.
+//   Each weight of steps 1 and 4 is the weight of a real route, so no answer is too short.
 //   The hierarchy has a shortest route that goes up in rank, then down. Its highest node
 //   is m.
 //   - m is a transit node. The route meets a first transit node a and a last one b. The
-//     access nodes and the table give a sum that is not above the length of this route.
+//     access nodes and the table give a sum that is not above the weight of this route.
 //   - m is not a transit node. Every node of the route ranks below m, so no transit node
-//     is on it. m is in both cones, and the sum of its distances is the shortest length.
+//     is on it. m is in both cones, and the sum of its distances is the smallest weight.
 //     A scan stops before m only if one distance of m is already not below the best.
 //   A node of both cones sets the same bit in both masks. So masks with no common bit
 //   prove that no local route exists. Above the cap, the local CH search replaces step 4.
@@ -95,8 +95,8 @@
 //   scgraph/search/transit_node_routing.py stores each cone as a set of node ids, without
 //   distances, without a cap and without masks. When a forward cone and a backward cone
 //   share a node, it runs the local search, also with weight_only. Both builds give the
-//   same lengths. With weight_only and start or exit distances, the C++ cones add the same
-//   numbers in another order, so a length may differ in its last bit.
+//   same weights. With weight_only and start or exit distances, the C++ cones add the same
+//   numbers in another order, so a weight may differ in its last bit.
 #pragma once
 #include <cstdint>
 #include <functional>

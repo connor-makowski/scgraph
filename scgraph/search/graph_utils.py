@@ -16,7 +16,7 @@ hold saved reduction and hierarchy settings.
 `reset_cache()`. `list_graph_algorithms` lists the public search algorithms of
 a `Graph`. `BUILTIN_WEIGHT_ONLY_ALGORITHMS` lists the built-in searches that
 accept `weight_only`, and `supports_weight_only` checks whether an algorithm
-accepts it.
+accepts it. `check_search_result_has_weight` checks the result of an algorithm.
 """
 
 import inspect
@@ -77,6 +77,29 @@ def supports_weight_only(
         return "weight_only" in inspect.signature(search_function).parameters
     except (TypeError, ValueError):
         return False
+
+
+def check_search_result_has_weight(search_result: dict) -> None:
+    """Check that a search algorithm returned the weight of the route.
+
+    A search algorithm returns a dict with `path`, the node ids of the route,
+    and `weight`, the sum of the weights of its edges: `{"path": [0, 2],
+    "weight": 7.5}`. A search with `weight_only=True` returns no path, so the
+    check reads `weight` only. `GeoGraph.get_shortest_path` and
+    `GridGraph.get_shortest_path` call it after each search of `algorithm_fn`.
+
+    Args:
+        search_result: The dict that the search algorithm returned.
+
+    Raises:
+        TypeError: The result has no key `weight`.
+    """
+    if "weight" not in search_result:
+        raise TypeError(
+            "algorithm_fn must return a dict with the keys 'path' and "
+            f"'weight', not one with the keys {list(search_result)!r}. "
+            "Release 4.0 renamed the key 'length' to 'weight'."
+        )
 
 
 def list_graph_algorithms(graph_object: object) -> list[str]:
