@@ -5,7 +5,7 @@ import threading
 from array import array
 from copy import deepcopy
 import pytest
-from scgraph import NegativeCycleError, PathNotFoundError
+from scgraph import GeoGraph, NegativeCycleError, PathNotFoundError
 from scgraph.search.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
@@ -946,6 +946,30 @@ def test_cached_tree_on_two_levels_holds_the_distances_of_the_graph(
     reached = {v: d for v, d in enumerate(tree) if d < float("inf")}
     assert len(reached) == 6
     assert reached == pytest.approx({v: full[v] for v in reached})
+
+
+# distance_matrix on a geograph with several levels gives the matrix of the
+# geograph without reduction. Each node is a point, so some pairs are in one
+# chain. In the second grid, an edge is one-way with the probability 0.3, so
+# some pairs have no route: their distance is None.
+@pytest.mark.filterwarnings("ignore:.*have no path between them")
+@pytest.mark.parametrize("level_count", [2, 3])
+@pytest.mark.parametrize("graph", GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:])
+def test_distance_matrix_on_levels_matches_the_unreduced_matrix(
+    graph, level_count
+):
+    nodes = [[(i // 4) * 0.1, (i % 4) * 0.1] for i in range(len(graph))]
+    points = [{"latitude": a, "longitude": b} for a, b in nodes]
+    unreduced = GeoGraph(graph=deepcopy(graph), nodes=nodes)
+    unreduced.remove_reduction()
+    reduced = GeoGraph(graph=deepcopy(graph), nodes=nodes)
+    reduced.create_reduction(level_count=level_count, max_node_count_of_chain=2)
+
+    matrix = reduced.distance_matrix(points)
+
+    assert matrix == [
+        pytest.approx(row) for row in unreduced.distance_matrix(points)
+    ]
 
 
 # The cached tree of a reduced origin holds the distance 0 for this origin, in

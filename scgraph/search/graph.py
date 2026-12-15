@@ -1589,6 +1589,34 @@ class GraphAlgorithms:
 
     cached_shortest_path._is_graph_algorithm = True
 
+    def _find_route_lengths(
+        self, origin_ids: list[int], destination_ids: list[int]
+    ) -> list[list[float]]:
+        """Return the length of `cached_shortest_path` from each origin to each
+        destination, or infinity where no route joins them.
+
+        `GeoGraph.distance_matrix` calls this method. Example: on the graph
+        `[{1: 2}, {2: 3}, {}]`, `_find_route_lengths([0, 2], [2])` gives
+        `[[5], [0]]`. The C++ `Graph` replaces each end once by its entries on
+        the last level (`find_route_lengths` in `scgraph/cpp/src/graph.cpp`).
+        This version calls `cached_shortest_path` for each pair, and gives the
+        same lengths.
+        """
+        lengths = []
+        for origin_id in origin_ids:
+            row = []
+            for destination_id in destination_ids:
+                try:
+                    row.append(
+                        self.cached_shortest_path(
+                            origin_id, destination_id, length_only=True
+                        )["length"]
+                    )
+                except PathNotFoundError:
+                    row.append(float("inf"))
+            lengths.append(row)
+        return lengths
+
     def _validate_non_negative_weights_for_hierarchy(self) -> None:
         for origin_id, row in enumerate(self.graph):
             for destination_id, weight in row.items():

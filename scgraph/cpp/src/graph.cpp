@@ -1330,6 +1330,103 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     return run_on_reduced_graph(origin_id, destination_id, opts, run_cached);
 }
 
+// find_route_lengths gives the length of the shortest route from each origin to each
+// destination, as cached_shortest_path(origin_id, destination_id, true) gives it, or infinity
+// when no route joins them. GeoGraph.distance_matrix calls it. It answers N origins and M
+// destinations with N trees, where N * M calls of cached_shortest_path would each replace the
+// two ends again at every level.
+//
+// HOW A RUN GOES
+//   1. find_entries_on_each_level replaces each end once by its entries on each level, as step 4
+//      of run_reduced_entries (reduced_query.hpp) does, without a search. The entries of one
+//      level are the ends of the next level. The entries of the last level are kept ids of its
+//      kept graph.
+//   2. The tree of each origin on the last level is the tree of cached_shortest_path: the call
+//      builds it from the entries of the origin, or reads it from kept_cache_.
+//   3. The length of a pair is the smallest sum of a tree distance and the distance of a
+//      destination entry with the same kept id.
+//   4. At each level, search_same_chain_intra (step 3 of run_reduced_entries) searches each chain
+//      that holds an entry of each end, for a route shorter than the length of step 3. It skips
+//      a chain where the smallest distances of the two ends already reach this length.
+//   Example: the path of 7 nodes of reduced_query.hpp, with one level. Node 1 has the entries
+//   {0: 2, 1: 7} on the last level, and node 5 has {1: 3, 2: 5}. The tree of node 1 gives kept
+//   id 1 the distance 7, and kept id 2 the distance 7 + 8 = 15. Step 3 gives
+//   min(7 + 3, 15 + 5) = 10. In step 4, node 1 is in chain 0 and node 5 in chain 1, so no chain
+//   holds both ends, and the length is 10.
+//
+// WHY THE RESULT IS RIGHT
+//   These are the reasons of run_reduced_entries, for every pair at once. A route that passes
+//   through a kept node of the last level enters its kept graph at an entry of the origin, and
+//   leaves it at an entry of the destination: step 3 gives the shortest such route. A route
+//   that passes through no kept node of some level stays inside one chain of this level,
+//   between an entry of each end, and step 4 gives the shortest such route.
+Graph::EntriesOnEachLevel Graph::find_entries_on_each_level(int node_id, bool is_destination) const {
+    EntriesOnEachLevel end{{this}, {{{node_id, 0.0}}}};
+    StampedBoundaryMap boundary_map;
+    while (true) {
+        const Graph& level = *end.levels.back();
+        level.ensure_kept_graph();
+        populate_kept_boundary_map(
+            level, level.edges(),
+            is_destination ? level.get_reduced_inverse_graph_csr() : level.get_reduced_graph_csr(),
+            end.entries_on_each_level.back(), is_destination, true, boundary_map);
+        end.entries_on_each_level.push_back(boundary_map.entries);
+        const auto& next_level = level.get_second_level_graph();
+        if (!next_level || !next_level->get_reduction()) {
+            return end;
+        }
+        end.levels.push_back(next_level.get());
+    }
+}
+
+std::vector<std::vector<double>> Graph::find_route_lengths(const std::vector<int>& origin_ids,
+                                                           const std::vector<int>& destination_ids) {
+    ensure_reduction();
+    const double inf = std::numeric_limits<double>::infinity();
+    std::vector<std::vector<double>> lengths(origin_ids.size(), std::vector<double>(destination_ids.size(), inf));
+    if (!reduction_) {
+        for (size_t i = 0; i < origin_ids.size(); ++i) {
+            for (size_t j = 0; j < destination_ids.size(); ++j) {
+                try {
+                    lengths[i][j] = cached_shortest_path(origin_ids[i], destination_ids[j], true).length;
+                } catch (const PathNotFoundException&) {
+                }
+            }
+        }
+        return lengths;
+    }
+    std::vector<EntriesOnEachLevel> destinations;
+    for (const int destination_id : destination_ids) {
+        input_check(destination_id, destination_id);
+        destinations.push_back(find_entries_on_each_level(destination_id, true));
+    }
+    for (size_t i = 0; i < origin_ids.size(); ++i) {
+        input_check(origin_ids[i], origin_ids[i]);
+        const EntriesOnEachLevel origin = find_entries_on_each_level(origin_ids[i], false);
+        auto tree = kept_cache_.find(origin_ids[i]);
+        if (tree == kept_cache_.end()) {
+            tree = kept_cache_.emplace(origin_ids[i], kept_shortest_path_tree(origin.levels.back()->get_kept_graph(),
+                                                                              origin.entries_on_each_level.back(), 0.0))
+                       .first;
+        }
+        for (size_t j = 0; j < destination_ids.size(); ++j) {
+            double& length = lengths[i][j];
+            for (const auto& [kept_id, distance] : destinations[j].entries_on_each_level.back()) {
+                length = std::min(length, tree->second.distances[kept_id] + distance);
+            }
+            for (size_t level_id = 0; level_id < origin.levels.size(); ++level_id) {
+                const auto route_in_a_chain = search_same_chain_intra(
+                    *origin.levels[level_id], origin.entries_on_each_level[level_id],
+                    destinations[j].entries_on_each_level[level_id], true, tl_reduced_scratch, length);
+                if (route_in_a_chain.has_value()) {
+                    length = std::min(length, route_in_a_chain->length);
+                }
+            }
+        }
+    }
+    return lengths;
+}
+
 std::pair<const Graph*, int> Graph::select_hierarchy_owner() {
     if (!reduction_) {
         return {nullptr, 0};

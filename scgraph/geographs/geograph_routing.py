@@ -1920,6 +1920,28 @@ class GeoGraphRouting:
             )
             entry_idx_and_distance.append((node_idx, distance))
 
+        if output_metric == metric:
+            # The nodes where a route can end: each node of the junction of a
+            # point with turn restrictions, and the point's node otherwise.
+            # One call gives the length of every pair at once.
+            ends_of_each_point = [
+                (
+                    find_nodes_of_junction(
+                        self.node_mode_table,
+                        self._read_node_mode_ids(),
+                        self.external_node_ids,
+                        node_idx,
+                    )
+                    if follows_turn_restrictions
+                    else [node_idx]
+                )
+                for node_idx, _ in entry_idx_and_distance
+            ]
+            end_ids = sorted({i for ends in ends_of_each_point for i in ends})
+            column_of_end = {end_id: j for j, end_id in enumerate(end_ids)}
+            route_lengths = graph_object._find_route_lengths(
+                [node_idx for node_idx, _ in entry_idx_and_distance], end_ids
+            )
         for node_idx_start, (entry_idx_start, entry_length_start) in enumerate(
             entry_idx_and_distance
         ):
@@ -1929,23 +1951,30 @@ class GeoGraphRouting:
                 if entry_idx_start == entry_idx_end:
                     output_matrix[node_idx_start][node_idx_end] = 0.0
                     continue
+                if output_metric == metric:
+                    length = min(
+                        route_lengths[node_idx_start][column_of_end[end_id]]
+                        for end_id in ends_of_each_point[node_idx_end]
+                    )
+                    if length == float("inf"):
+                        failed_pairs += 1
+                    else:
+                        output_matrix[node_idx_start][node_idx_end] = (
+                            (length * dist_multiplier)
+                            + entry_length_start
+                            + entry_length_end
+                        )
+                    continue
                 if follows_turn_restrictions:
                     entry_idx_end = find_route_end_at_junction(
                         self, graph_object, entry_idx_start, entry_idx_end
                     )
                 try:
-                    if output_metric == metric:
-                        length = graph_object.cached_shortest_path(
-                            origin_id=entry_idx_start,
-                            destination_id=entry_idx_end,
-                            length_only=True,
-                        )["length"]
-                    else:
-                        path = graph_object.cached_shortest_path(
-                            origin_id=entry_idx_start,
-                            destination_id=entry_idx_end,
-                        )["path"]
-                        length = self._get_path_total(path, output_metric)
+                    path = graph_object.cached_shortest_path(
+                        origin_id=entry_idx_start,
+                        destination_id=entry_idx_end,
+                    )["path"]
+                    length = self._get_path_total(path, output_metric)
                     output_matrix[node_idx_start][node_idx_end] = (
                         (length * dist_multiplier)
                         + entry_length_start
