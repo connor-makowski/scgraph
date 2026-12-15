@@ -1406,7 +1406,7 @@ def test_reduce_reduces_the_graph_of_each_metric_and_keeps_its_routes(
     [{}, {"level_count": 2, "max_node_count_of_chain": 1}],
     ids=["one level", "two levels"],
 )
-def test_a_metric_that_exists_before_reduce_gives_the_weight_of_the_geograph_that_is_not_reduced(
+def test_a_metric_that_exists_before_reduce_gives_the_weight_of_the_route_on_the_geograph_that_is_not_reduced(
     settings,
 ):
     # Two hubs on the equator, one degree apart, each with two more neighbors.
@@ -1453,7 +1453,7 @@ def test_a_metric_that_exists_before_reduce_gives_the_weight_of_the_geograph_tha
 # motorway (100 km, 50 minutes). A query from the west point reads this row.
 
 
-def test_a_metric_created_after_reduce_gives_the_weight_of_the_geograph_that_is_not_reduced(
+def test_a_metric_created_after_reduce_gives_the_weight_of_the_route_on_the_geograph_that_is_not_reduced(
     network,
 ):
     network.create_reduction(reduction_rule="pass_through")
@@ -1489,7 +1489,7 @@ def test_a_metric_created_again_after_reduce_gives_the_sum_of_its_new_weights(
     )
 
 
-def test_a_sum_created_after_reduce_gives_the_weight_of_the_geograph_that_is_not_reduced(
+def test_a_sum_created_after_reduce_gives_the_weight_of_the_route_on_the_geograph_that_is_not_reduced(
     network_with_minutes,
 ):
     network_with_minutes.create_reduction(reduction_rule="pass_through")

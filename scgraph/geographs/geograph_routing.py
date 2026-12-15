@@ -58,13 +58,13 @@ if TYPE_CHECKING:  # Only for annotations.
 
 logger = logging.getLogger(__name__)
 
-# The keywords of `get_shortest_path` that release 4.0 renamed, each with its new
-# name. The method ignores a keyword that it does not take. It must not ignore one
-# of these: a caller of release 3.6.0 would get a result in another unit or of
+# What to write in place of each keyword of the route query that release 4.0
+# renamed. The query ignores a keyword that it does not take. It must not ignore
+# one of these: a caller of release 3.6.0 would get a result in another unit or of
 # another form, without an error.
-_RENAMED_KEYWORDS_OF_GET_SHORTEST_PATH = {
+_REPLACEMENT_OF_EACH_RENAMED_KEYWORD = {
     "output_units": "output_length_units",
-    "length_only": "weight_only",
+    "length_only": "weight_only, and read the weight in result['metric_weights']",
 }
 
 
@@ -271,7 +271,7 @@ class GeoGraphUtils:
         """
         Function:
 
-        - Compute the weight of a pre-computed path in this geograph's units
+        - Compute the weight of a pre-computed path in a metric. A length is in `output_length_units`. A weight in another metric stays in the unit of its metric
         - With `metric`, compute the weight of the path in this metric: `geograph.get_path_weight(result, metric="hours")`
 
         - This allows computing the weight of a path optimized for one metric
@@ -297,7 +297,7 @@ class GeoGraphUtils:
 
         - `output_length_units`
             - Type: str
-            - What: Units for the returned weight value
+            - What: The unit of a returned length: 'km', 'm', 'mi' or 'ft'. A weight in another metric stays in the unit of its metric
             - Default: 'km'
 
         - `metric`
@@ -316,8 +316,8 @@ class GeoGraphUtils:
 
         Returns:
 
-        - The weight of the path in this geograph's edge units, converted
-          to `output_length_units`
+        - The weight of the path in the metric: a length in
+          `output_length_units`, or a weight in the unit of another metric
         """
         if off_graph_circuity is None:
             off_graph_circuity = self.default_off_graph_circuity
@@ -651,7 +651,7 @@ class GeoGraphRouting:
             - `path`: With `output_path=True`, a list of node ids in the order they are visited
             - `coordinate_path`: A list of coordinates (latitude then longitude) in the order they are visited, in the format of `output_coordinate_path`
             - `length`: The length of the path, in `output_length_units`
-            - `metric_weights`: A dictionary `{name: weight}` with the weight of the path in each metric of `metrics`. `metric_weights["length"]` is `length`. The weight in another metric is in the unit of this metric
+            - `metric_weights`: A dictionary `{name: weight}` with the weight of the path in each metric of `metrics`. The weight of a path in a metric is the sum of the weights of its edges and of its two off-graph legs. `metric_weights["length"]` is `length`. The weight in another metric is in the unit of this metric
             - `legs`: With `output_legs=True`, the legs of the path in their order. A leg is a part of the path on one mode, as a dictionary `{"edge_mode", "length", "metric_weights", "class_lengths", "coordinate_path"}`
                 - `edge_mode` is the edge mode of the edges of the leg (see `class_table` in the docstring of the `GeoGraph` constructor). A new leg starts where this edge mode changes. The edges of a geograph without classes make one leg of the mode None
                 - The first and the last leg are the off-graph legs, of the mode 'off_graph'
@@ -828,19 +828,17 @@ class GeoGraphRouting:
             - What: If True, only returns the weight of the path in the metric of the search: `{"metric_weights": {metric: weight}}`. With `output_path` or `output_legs`, it raises a ValueError
             - Default: False
         - `**kwargs`
-            - Additional keyword arguments. A keyword that release 4.0 renamed (`output_units`, `length_only`) raises a `TypeError` that gives the new name. The call ignores the others, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
+            - Additional keyword arguments. A keyword that release 4.0 renamed raises a `TypeError` that gives the new name (`MIGRATING.md` lists them). The call ignores the others, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
             - When a keyword is close to the name of a parameter, the warning also names this parameter.
         """
         if silent is not None:
             warn_deprecated_parameter("silent", silent)
         if kwargs:
             for name in kwargs:
-                if name in _RENAMED_KEYWORDS_OF_GET_SHORTEST_PATH:
+                if name in _REPLACEMENT_OF_EACH_RENAMED_KEYWORD:
                     raise TypeError(
-                        f"get_shortest_path() takes no keyword {name!r}: "
-                        "release 4.0 renamed it "
-                        f"{_RENAMED_KEYWORDS_OF_GET_SHORTEST_PATH[name]!r} "
-                        "(MIGRATING.md)"
+                        f"Release 4.0 renamed the keyword {name!r}: write "
+                        f"{_REPLACEMENT_OF_EACH_RENAMED_KEYWORD[name]}"
                     )
                 # A keyword close to a parameter name is most likely a typo of it
                 close_names = difflib.get_close_matches(
