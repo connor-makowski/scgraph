@@ -58,7 +58,7 @@ class GeoGraphModifiers:
         self.graph_object.add_edge(
             origin_id=origin_id,
             destination_id=destination_id,
-            distance=distance,
+            weight=distance,
             symmetric=symmetric,
         )
         if self.graph_object._edit_count != edit_count_before:

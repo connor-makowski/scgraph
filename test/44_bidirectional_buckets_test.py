@@ -24,7 +24,7 @@ _DISCONNECTED_DATA = [
     {6: 1},
 ]
 
-_EXPECTED = {"path": [0, 2, 1, 3, 5], "length": 10}
+_EXPECTED = {"path": [0, 2, 1, 3, 5], "weight": 10}
 
 
 def _make_int_grid(size, seed=42):
@@ -66,12 +66,12 @@ def test_basic_bidirectional_buckets(graph_class):
 
     # Origin == Destination
     res_same = g.bidirectional_buckets(origin_id=3, destination_id=3)
-    assert res_same["length"] == 0
+    assert res_same["weight"] == 0
     assert res_same["path"] == [3]
 
     # Multi-origin
     res_multi = g.bidirectional_buckets(origin_id={0, 4}, destination_id=5)
-    assert res_multi["length"] == 9  # 4 -> 3 (3) + 3 -> 5 (6) = 9
+    assert res_multi["weight"] == 9  # 4 -> 3 (3) + 3 -> 5 (6) = 9
     assert res_multi["path"] == [4, 3, 5]
 
     # Explicit max_edge_weight
@@ -88,21 +88,21 @@ def test_basic_bidirectional_buckets(graph_class):
             for width in (None, 0.5, 3, 100):
                 for algorithm in (g.bidirectional_buckets, g.dijkstra_buckets):
                     res = algorithm(u, v, bucket_width=width)
-                    assert abs(d_res["length"] - res["length"]) < 1e-6
+                    assert abs(d_res["weight"] - res["weight"]) < 1e-6
                     assert (
-                        abs(g.get_path_weight(res["path"]) - d_res["length"])
+                        abs(g.get_path_weight(res["path"]) - d_res["weight"])
                         < 1e-6
                     )
                     # Start and end offsets are distances, whatever the width
                     res = algorithm({u: 7.5}, {v: 100.0}, bucket_width=width)
-                    assert abs(res["length"] - d_res["length"] - 107.5) < 1e-6
+                    assert abs(res["weight"] - d_res["weight"] - 107.5) < 1e-6
 
     # All weights zero (median and maximum 0): the default width still works
     z = graph_class([{1: 0, 2: 0}, {2: 0}, {0: 0}])
     for u in range(3):
         for v in range(3):
             for algorithm in (z.bidirectional_buckets, z.dijkstra_buckets):
-                assert algorithm(u, v)["length"] == 0
+                assert algorithm(u, v)["weight"] == 0
 
     for algorithm in (g.bidirectional_buckets, g.dijkstra_buckets):
         for width in (0, float("inf")):
@@ -121,7 +121,7 @@ def test_a_bucket_search_gives_the_shortest_path_when_max_edge_weight_is_below_t
 
     assert getattr(graph, search)(
         0, 2, max_edge_weight=1.0, bucket_width=0.1
-    ) == {"path": [0, 1, 2], "length": 1e18}
+    ) == {"path": [0, 1, 2], "weight": 1e18}
 
 
 def test_disconnected_bidirectional_buckets(graph_class):
@@ -140,11 +140,11 @@ def test_directed_asymmetric_bidirectional_buckets(graph_class):
     g = graph_class(data)
 
     res = g.bidirectional_buckets(0, 3)
-    assert res["length"] == 6.0
+    assert res["weight"] == 6.0
     assert res["path"] == [0, 1, 2, 3]
 
     res_back = g.bidirectional_buckets(3, 1)
-    assert res_back["length"] == 101.0
+    assert res_back["weight"] == 101.0
     assert res_back["path"] == [3, 0, 1]
 
 
@@ -163,12 +163,12 @@ def test_reduced_bidirectional_buckets(graph_class):
 
     # Same-chain query
     res_same_chain = g.bidirectional_buckets(1, 3)
-    assert abs(res_same_chain["length"] - 4.5) < 1e-6
+    assert abs(res_same_chain["weight"] - 4.5) < 1e-6
     assert res_same_chain["path"] == [1, 2, 3]
 
     # End-to-end query
     res_full = g.bidirectional_buckets(0, 5)
-    assert abs(res_full["length"] - 13.0) < 1e-6
+    assert abs(res_full["weight"] - 13.0) < 1e-6
     assert res_full["path"] == [0, 1, 2, 3, 4, 5]
 
 
@@ -177,7 +177,7 @@ def test_buckets_grid_int(graph_class):
     g = graph_class(data)
     dijkstra = g.dijkstra(0, len(data) - 1)
     buckets = g.bidirectional_buckets(0, len(data) - 1)
-    assert round(buckets["length"], 6) == round(dijkstra["length"], 6)
+    assert round(buckets["weight"], 6) == round(dijkstra["weight"], 6)
 
 
 def test_buckets_grid_float(graph_class):
@@ -185,7 +185,7 @@ def test_buckets_grid_float(graph_class):
     g = graph_class(data)
     dijkstra = g.dijkstra(0, len(data) - 1)
     buckets = g.bidirectional_buckets(0, len(data) - 1)
-    assert round(buckets["length"], 6) == round(dijkstra["length"], 6)
+    assert round(buckets["weight"], 6) == round(dijkstra["weight"], 6)
 
 
 def test_geograph_default_algorithm_bibuckets(marnet):

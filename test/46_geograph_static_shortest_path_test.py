@@ -31,17 +31,17 @@ def test_get_tree_path_dict_inputs(sample_graph, graph_class):
         tree_data=tree,
     )
     assert res["path"] == [0, 1, 2, 3]
-    assert abs(res["length"] - 15.0) < 1e-6
+    assert abs(res["weight"] - 15.0) < 1e-6
 
-    # length_only mode
+    # weight_only mode
     res_len = g.get_tree_path(
         origin_id={0: 5.0},
         destination_id={3: 1.0, 5: 10.0},
         tree_data=tree,
-        length_only=True,
+        weight_only=True,
     )
     assert res_len["path"] == []
-    assert abs(res_len["length"] - 15.0) < 1e-6
+    assert abs(res_len["weight"] - 15.0) < 1e-6
 
     # Single int origin with set destinations -> node 5 is closer (7.0 < 9.0)
     res_set = g.get_tree_path(
@@ -50,7 +50,7 @@ def test_get_tree_path_dict_inputs(sample_graph, graph_class):
         tree_data=tree,
     )
     assert res_set["path"] == [0, 1, 2, 5]
-    assert abs(res_set["length"] - 7.0) < 1e-6
+    assert abs(res_set["weight"] - 7.0) < 1e-6
 
     # The tree was built from another origin
     with pytest.raises(RuntimeError, match="spanning node"):
@@ -93,7 +93,7 @@ def test_all_graph_algorithms_dict_origins_and_destinations(
         fn = getattr(g, algo)
         res = fn(origin_id=origin_dict_1, destination_id=dest_dict_1)
         assert res["path"] == [4, 1, 2, 5], f"{algo} failed path check"
-        assert abs(res["length"] - 9.0) < 1e-6, f"{algo} failed length check"
+        assert abs(res["weight"] - 9.0) < 1e-6, f"{algo} failed length check"
 
     # Scenario 2:
     # 0 with start 10.0, 4 with start 2.0 -> destinations: 3 with exit 1.0, 5 with exit 10.0
@@ -104,7 +104,7 @@ def test_all_graph_algorithms_dict_origins_and_destinations(
         fn = getattr(g, algo)
         res = fn(origin_id=origin_dict_1, destination_id=dest_dict_2)
         assert res["path"] == [4, 1, 2, 3], f"{algo} failed path check"
-        assert abs(res["length"] - 11.0) < 1e-6, f"{algo} failed length check"
+        assert abs(res["weight"] - 11.0) < 1e-6, f"{algo} failed length check"
 
     # Scenario 3:
     # 0 with start 0.0, 4 with start 20.0 -> destinations: 3 with exit 1.0, 5 with exit 10.0
@@ -115,7 +115,7 @@ def test_all_graph_algorithms_dict_origins_and_destinations(
         fn = getattr(g, algo)
         res = fn(origin_id=origin_dict_3, destination_id=dest_dict_2)
         assert res["path"] == [0, 1, 2, 3], f"{algo} failed path check"
-        assert abs(res["length"] - 10.0) < 1e-6, f"{algo} failed length check"
+        assert abs(res["weight"] - 10.0) < 1e-6, f"{algo} failed length check"
 
 
 def test_all_graph_algorithms_dict_inputs_on_reduced_graph(
@@ -149,7 +149,7 @@ def test_all_graph_algorithms_dict_inputs_on_reduced_graph(
             5,
         ], f"{algo} on reduced graph failed path"
         assert (
-            abs(res["length"] - 9.0) < 1e-6
+            abs(res["weight"] - 9.0) < 1e-6
         ), f"{algo} on reduced graph failed length"
 
 
@@ -163,14 +163,14 @@ def test_cached_shortest_path_dict_inputs(sample_graph, graph_class):
         origin_id=origin_dict, destination_id=destination_dict
     )
     assert res["path"] == [4, 1, 2, 3]
-    assert abs(res["length"] - 13.0) < 1e-6
+    assert abs(res["weight"] - 13.0) < 1e-6
 
-    # Test with length_only
+    # Test with weight_only
     res_len = g.cached_shortest_path(
-        origin_id=origin_dict, destination_id=destination_dict, length_only=True
+        origin_id=origin_dict, destination_id=destination_dict, weight_only=True
     )
     assert res_len["path"] == []
-    assert abs(res_len["length"] - 13.0) < 1e-6
+    assert abs(res_len["weight"] - 13.0) < 1e-6
 
 
 def test_cached_shortest_path_single_key_dict_and_set(
@@ -183,36 +183,36 @@ def test_cached_shortest_path_single_key_dict_and_set(
     # 0 -> 1(2) -> 2(3) -> 3(4) = 9.0 + 10.0 = 19.0
     res_dict = g.cached_shortest_path(origin_id={0: 10.0}, destination_id=3)
     assert res_dict["path"] == [0, 1, 2, 3]
-    assert abs(res_dict["length"] - 19.0) < 1e-6
+    assert abs(res_dict["weight"] - 19.0) < 1e-6
 
-    # 1-key dict with length_only
+    # 1-key dict with weight_only
     res_dict_len = g.cached_shortest_path(
-        origin_id={0: 10.0}, destination_id=3, length_only=True
+        origin_id={0: 10.0}, destination_id=3, weight_only=True
     )
     assert res_dict_len["path"] == []
-    assert abs(res_dict_len["length"] - 19.0) < 1e-6
+    assert abs(res_dict_len["weight"] - 19.0) < 1e-6
 
     # 1-element set from node 0 to destination 3 -> length 9.0
     res_set = g.cached_shortest_path(origin_id={0}, destination_id=3)
     assert res_set["path"] == [0, 1, 2, 3]
-    assert abs(res_set["length"] - 9.0) < 1e-6
+    assert abs(res_set["weight"] - 9.0) < 1e-6
 
-    # 1-element set with length_only
+    # 1-element set with weight_only
     res_set_len = g.cached_shortest_path(
-        origin_id={0}, destination_id=3, length_only=True
+        origin_id={0}, destination_id=3, weight_only=True
     )
     assert res_set_len["path"] == []
-    assert abs(res_set_len["length"] - 9.0) < 1e-6
+    assert abs(res_set_len["weight"] - 9.0) < 1e-6
 
     # Verify cache reuse: different starting distance on the same cached node 0
     res_dict2 = g.cached_shortest_path(origin_id={0: 50.0}, destination_id=3)
     assert res_dict2["path"] == [0, 1, 2, 3]
-    assert abs(res_dict2["length"] - 59.0) < 1e-6
+    assert abs(res_dict2["weight"] - 59.0) < 1e-6
 
     # Plain int query also reuses the same cached tree
     res_int = g.cached_shortest_path(origin_id=0, destination_id=3)
     assert res_int["path"] == [0, 1, 2, 3]
-    assert abs(res_int["length"] - 9.0) < 1e-6
+    assert abs(res_int["weight"] - 9.0) < 1e-6
 
 
 def test_set_cache_loads_what_get_cache_returned(sample_graph, graph_class):
@@ -248,14 +248,14 @@ def test_cached_shortest_path_multiple_exit_nodes(sample_graph, graph_class):
     # 1. Multiple exit nodes as a set {3, 5} -> destination 5 is closer (7.0 vs 9.0)
     res_set = g.cached_shortest_path(origin_id=0, destination_id={3, 5})
     assert res_set["path"] == [0, 1, 2, 5]
-    assert abs(res_set["length"] - 7.0) < 1e-6
+    assert abs(res_set["weight"] - 7.0) < 1e-6
 
-    # With length_only
+    # With weight_only
     res_set_len = g.cached_shortest_path(
-        origin_id=0, destination_id={3, 5}, length_only=True
+        origin_id=0, destination_id={3, 5}, weight_only=True
     )
     assert res_set_len["path"] == []
-    assert abs(res_set_len["length"] - 7.0) < 1e-6
+    assert abs(res_set_len["weight"] - 7.0) < 1e-6
 
     # 2. Multiple exit nodes as a dict with exit penalties:
     # 3 with exit cost 1.0 (9 + 1 = 10.0), 5 with exit cost 10.0 (7 + 10 = 17.0) -> 3 is better
@@ -263,7 +263,7 @@ def test_cached_shortest_path_multiple_exit_nodes(sample_graph, graph_class):
         origin_id=0, destination_id={3: 1.0, 5: 10.0}
     )
     assert res_dict["path"] == [0, 1, 2, 3]
-    assert abs(res_dict["length"] - 10.0) < 1e-6
+    assert abs(res_dict["weight"] - 10.0) < 1e-6
 
     # 3. Multiple exit nodes combined with single-key dict origin {0: 5.0}:
     # 3: 5.0 (origin) + 9 (path) + 1.0 (exit) = 15.0
@@ -272,7 +272,7 @@ def test_cached_shortest_path_multiple_exit_nodes(sample_graph, graph_class):
         origin_id={0: 5.0}, destination_id={3: 1.0, 5: 10.0}
     )
     assert res_both["path"] == [0, 1, 2, 3]
-    assert abs(res_both["length"] - 15.0) < 1e-6
+    assert abs(res_both["weight"] - 15.0) < 1e-6
 
 
 def test_cached_shortest_path_multiple_exit_nodes_all_origin_types(
@@ -288,26 +288,26 @@ def test_cached_shortest_path_multiple_exit_nodes_all_origin_types(
     # Int origin 0
     res_int = g.cached_shortest_path(origin_id=0, destination_id=destinations)
     assert res_int["path"] == [0, 1, 2, 5]
-    assert abs(res_int["length"] - 8.0) < 1e-6
+    assert abs(res_int["weight"] - 8.0) < 1e-6
 
     # 1-element set origin {0}
     res_set = g.cached_shortest_path(origin_id={0}, destination_id=destinations)
     assert res_set["path"] == [0, 1, 2, 5]
-    assert abs(res_set["length"] - 8.0) < 1e-6
+    assert abs(res_set["weight"] - 8.0) < 1e-6
 
     # 1-key dict origin {0: 10.0}
     res_1dict = g.cached_shortest_path(
         origin_id={0: 10.0}, destination_id=destinations
     )
     assert res_1dict["path"] == [0, 1, 2, 5]
-    assert abs(res_1dict["length"] - 18.0) < 1e-6
+    assert abs(res_1dict["weight"] - 18.0) < 1e-6
 
     # Multi-key dict origin {0: 10.0, 4: 2.0} (from 4: 4->1(1)->2(3)->5(2)=6 + 2 = 8 + 1 = 9)
     res_mdict = g.cached_shortest_path(
         origin_id={0: 10.0, 4: 2.0}, destination_id=destinations
     )
     assert res_mdict["path"] == [4, 1, 2, 5]
-    assert abs(res_mdict["length"] - 9.0) < 1e-6
+    assert abs(res_mdict["weight"] - 9.0) < 1e-6
 
 
 def test_cached_shortest_path_same_node_overlap(sample_graph, graph_class):
@@ -317,7 +317,7 @@ def test_cached_shortest_path_same_node_overlap(sample_graph, graph_class):
         origin_id={1: 5.0}, destination_id={1: 2.0, 3: 10.0}
     )
     assert res["path"] == [1]
-    assert abs(res["length"] - 7.0) < 1e-6
+    assert abs(res["weight"] - 7.0) < 1e-6
 
 
 def test_geograph_immutability_all_node_addition_types(marnet):
@@ -421,7 +421,7 @@ def test_geograph_heuristics_follow_geograph_units(heuristic, graph_class):
         destination_id=3,
         heuristic_fn=getattr(geograph, heuristic),
     )
-    assert result == {"path": [0, 1, 3], "length": 100}
+    assert result == {"path": [0, 1, 3], "weight": 100}
 
 
 def _build_miles_geograph():
@@ -655,7 +655,7 @@ def test_geograph_kdclosest_circuity_handling(marnet):
         circuity=1.5,
         units=marnet.geograph_units,
     )
-    expected_len = graph_res["length"] + entry_len + exit_len
+    expected_len = graph_res["weight"] + entry_len + exit_len
 
     assert abs(res_kd["length"] - expected_len) < 1e-3
 

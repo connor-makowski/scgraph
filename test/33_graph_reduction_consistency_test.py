@@ -61,9 +61,9 @@ def run_network_test(geograph_name, geograph):
         for i in range(len(pairs)):
             orig_p = orig_results[algo][i]
             red_p = red_results[algo][i]
-            assert abs(orig_p["length"] - red_p["length"]) < 1e-5
+            assert abs(orig_p["weight"] - red_p["weight"]) < 1e-5
             assert (
-                abs(g_large.get_path_weight(red_p["path"]) - orig_p["length"])
+                abs(g_large.get_path_weight(red_p["path"]) - orig_p["weight"])
                 < 1e-5
             )
 
@@ -733,11 +733,11 @@ def test_reduced_graph_matches_unreduced_graph(
                         else 0
                     )
                     weight = sum(graph[u][v] for u, v in zip(path, path[1:]))
-                    assert result["length"] == pytest.approx(
-                        expected["length"]
+                    assert result["weight"] == pytest.approx(
+                        expected["weight"]
                     ), case
                     assert weight + offsets == pytest.approx(
-                        expected["length"]
+                        expected["weight"]
                     ), case
 
 
@@ -764,8 +764,8 @@ def test_a_hierarchy_on_the_second_level_finds_the_shortest_paths(
             assert (path[0], path[-1]) == (o, d)
             assert (
                 sum(graph[u][v] for u, v in zip(path, path[1:]))
-                == result["length"]
-                == reference.dijkstra(o, d)["length"]
+                == result["weight"]
+                == reference.dijkstra(o, d)["weight"]
             )
 
 
@@ -857,10 +857,10 @@ def test_a_cycle_of_negative_length_through_kept_nodes_stays_after_a_reduction(
         g.bellman_ford(3, 0)
 
 
-# With length_only=True, tnr reads its table of distances and builds no path.
+# With weight_only=True, tnr reads its table of distances and builds no path.
 @pytest.mark.parametrize("iterations", _ITERATIONS)
 @_fail_instead_of_looping(seconds=20)
-def test_tnr_length_only_on_a_reduced_graph_gives_the_shortest_length(
+def test_tnr_weight_only_on_a_reduced_graph_gives_the_shortest_weight(
     graph_class, iterations
 ):
     for graph in CHECKED_GRAPHS:
@@ -879,11 +879,11 @@ def test_tnr_length_only_on_a_reduced_graph_gives_the_shortest_length(
                         expected = reference.dijkstra(origin, destination)
                     except PathNotFoundError:
                         with pytest.raises(PathNotFoundError):
-                            g.tnr(origin, destination, length_only=True)
+                            g.tnr(origin, destination, weight_only=True)
                         continue
-                    result = g.tnr(origin, destination, length_only=True)
-                    assert result["length"] == pytest.approx(
-                        expected["length"]
+                    result = g.tnr(origin, destination, weight_only=True)
+                    assert result["weight"] == pytest.approx(
+                        expected["weight"]
                     ), (graph, origin, destination)
 
 
@@ -961,7 +961,7 @@ def test_reduced_cached_shortest_path_ignores_the_trees_that_set_cache_gives(
 
     g.set_cache(saved_cache)
 
-    assert g.cached_shortest_path(0, 2)["length"] == pytest.approx(20.0)
+    assert g.cached_shortest_path(0, 2)["weight"] == pytest.approx(20.0)
 
 
 if __name__ == "__main__":

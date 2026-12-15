@@ -10,7 +10,7 @@
 //   stands for, so an input edge is 1 hop.
 //
 // WHAT IT ANSWERS
-//   search returns the shortest route between an origin and a destination, and its length.
+//   search returns the shortest route between an origin and a destination, and its weight.
 //   An origin or a destination is a node id, a set of node ids, or start or exit distances.
 //   On a reduced graph, Graph builds the hierarchy on the kept nodes only (ARCHITECTURE.md,
 //   section 4). The hierarchy numbers them from 0 in the order of their node ids, and Graph
@@ -30,11 +30,11 @@
 //      gives level + shortcuts / (1 + arcs) + hops of the shortcuts / (1 + hops of the arcs),
 //      for the arcs into and from the node.
 //   2. Contraction. To contract a node v is to remove it from the graph that is left. For arcs
-//      u-v and v-w, the build adds a shortcut u-w with the length of the route u, v, w. It adds
+//      u-v and v-w, the build adds a shortcut u-w with the weight of the route u, v, w. It adds
 //      no shortcut when a "witness" exists: another route from u to w that is not longer. The
 //      arcs of v to the nodes that are left become the upward arcs of v.
 //   3. Witness search. A Dijkstra search from u avoids v and the contracted nodes. It stops
-//      when each w has a witness, at the length of the longest route u, v, w, or after it
+//      when each w has a witness, at the weight of the longest route u, v, w, or after it
 //      settles settled_limit nodes. It follows no route of more than 6 arcs (kWitnessHopLimit
 //      counts arcs, not hops). An early stop can only add a shortcut that is not needed.
 //   4. Beaten arcs, in the C++ build only, when settled_limit is 5 or more. An upward arc u-v
@@ -45,8 +45,8 @@
 //   Example: all nodes start at 0.05 * 4 = 0.2. Each node needs 2 shortcuts and gets
 //   0 + 2 / 5 + 4 / 5 = 1.2. Nodes 0 to 3 return to the queue, because 1.2 is above 0.2.
 //   Node 4 gets rank 0, because its 1.2 is not above the 1.2 of node 0. Its witness search
-//   from node 3 stops at the length 4, before the route 3, 2, 1, 0 of length 5. So the build
-//   adds the shortcuts 3-0 and 0-3, of length 4. Then the route 1, 2, 3 (4) is a witness for
+//   from node 3 stops at the weight 4, before the route 3, 2, 1, 0 of weight 5. So the build
+//   adds the shortcuts 3-0 and 0-3, of weight 4. Then the route 1, 2, 3 (4) is a witness for
 //   1, 0, 3 (5). Nodes 0, 1, 2 and 3 need no shortcut and get ranks 1 to 4. No arc is beaten.
 //
 // HOW THE DATA IS STORED
@@ -66,11 +66,11 @@
 // HOW A QUERY GOES
 //   1. Two searches. The forward search starts at the origin and follows forward arcs. The
 //      backward search starts at the destination and follows backward arcs. Each side keeps
-//      a 4-ary heap of nodes by distance, and queues a node only below the best length.
+//      a 4-ary heap of nodes by distance, and queues a node only below the best weight.
 //   2. Turns. The two sides take turns. A side stops when its heap is empty, or when its head
-//      is at the best length or more. The query ends when both sides stop.
+//      is at the best weight or more. The query ends when both sides stop.
 //   3. Meeting. When a side takes a node that the other side has reached, the sum of the two
-//      distances is a candidate. The best length is the smallest candidate.
+//      distances is a candidate. The best weight is the smallest candidate.
 //   4. Stall test. A side holds the node u at d(u). It reads each arc that its search would
 //      follow from a higher node x to u. If d(x) < d(u), and d(x) plus the weight is not
 //      above d(u), then u is "stalled": the side does not follow the arcs of u.
@@ -78,30 +78,30 @@
 //      each shortcut into its two arcs. On a reduced graph, run_reduced_entries then adds the
 //      hidden nodes of each edge of the path (reduced_query.hpp, step 8).
 //   Example: from node 0 to node 3. The forward search takes node 0. It reaches node 1 at 1,
-//   and node 3 at 4 through the shortcut. The backward search takes node 3: the best length
+//   and node 3 at 4 through the shortcut. The backward search takes node 3: the best weight
 //   is 4. The forward search takes node 1, and reaches node 2 at 3. At node 2, the arc 3-2
 //   gives 4 + 2 = 6, above 3: node 2 is not stalled. Its arc to node 3 gives 5, not below 4.
 //   Both sides stop, and the path [0, 3] unpacks to [0, 4, 3].
 //
 // WHY THE RESULT IS RIGHT
-//   Each arc stands for a route of the input graph with the same length. So no candidate is
-//   below the shortest length. Each contraction gives each route u, v, w a shortcut or a
+//   Each arc stands for a route of the input graph with the same weight. So no candidate is
+//   below the smallest weight. Each contraction gives each route u, v, w a shortcut or a
 //   witness, and so keeps the distances between the nodes that are left. So each pair of
 //   nodes joined by a route has a shortest route that goes up in rank, then down. The forward
 //   search finds its upward part, and the backward search finds its downward part. No weight
 //   is negative, so a side takes its nodes by increasing distance and can stop at the best
-//   length.
+//   weight.
 //   A beaten arc is on no shortest route, because a shorter route joins its two ends.
 //   If d(x) + weight < d(u), d(u) is not the shortest distance to u. A side holds each node of
 //   the upward part of a shortest route at its shortest distance. So u is not on this part.
 //   If d(x) + weight = d(u), the route through x, a node of higher rank, is as short.
 //   A witness can be longer than the route through v by the ratio kMaxRatioOfEqualLengths.
-//   So a length can differ from the length of a Dijkstra search in its last digits.
+//   So a weight can differ from the weight of a Dijkstra search in its last digits.
 //
 // THE PURE-PYTHON VERSION
 //   scgraph/search/contraction_hierarchies.py follows steps 1 to 3 of HOW A BUILD GOES. It has no
 //   internal ids, and it removes no beaten arc. Its query takes the side with the smaller heap
-//   head, in place of turns. So the two builds can hold other arcs, but give the same lengths.
+//   head, in place of turns. So the two builds can hold other arcs, but give the same weights.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -122,7 +122,7 @@ inline constexpr double kMaxRatioOfEqualLengths = 1.0 + 1e-12;
 
 class CHGraph {
 protected:
-    // Packed 8-byte unpacking record stored cold (never read during length-only searches).
+    // Packed 8-byte unpacking record stored cold (never read during weight-only searches).
     // When `first >= 0`: shortcut splitting into backward arc `first` and forward arc `second`.
     // When `first <= -2`: original base arc with CSR edge id `-2 - first` and external head `second`.
     // When `first == -1`: original base arc with unknown CSR edge id and external head `second`.
@@ -412,19 +412,19 @@ public:
             int settled_limit = DEFAULT_SETTLED_LIMIT);
 
     // Search
-    GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;
+    GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false) const;
     GraphResult search_entries(const std::vector<std::pair<int, double>>& origin_entries,
                                const std::vector<std::pair<int, double>>& dest_entries,
-                               bool length_only = false) const;
+                               bool weight_only = false) const;
     double search_entries_edges(const std::vector<std::pair<int, double>>& origin_entries,
                                 const std::vector<std::pair<int, double>>& dest_entries,
-                                bool length_only,
+                                bool weight_only,
                                 int& out_first,
                                 int& out_last,
                                 std::vector<int32_t>& out_edges,
                                 std::vector<int>& out_nodes) const;
-    GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const {
-        return search(origin_id, destination_id, length_only);
+    GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false) const {
+        return search(origin_id, destination_id, weight_only);
     }
 
     // Accessors for serialization and Python properties

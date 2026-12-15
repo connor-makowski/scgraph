@@ -113,7 +113,7 @@ private:
         const NodeIdVariant& destination_id,
         size_t destination_node_count,
         EstimateFn&& estimate_to_destination,
-        bool length_only = false
+        bool weight_only = false
     );
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,
@@ -148,38 +148,38 @@ public:
 
     // Tree algorithms
     TreeData get_shortest_path_tree(const NodeIdVariant& origin_id);
-    GraphResult get_tree_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, const TreeData& tree_data, bool length_only = false);
+    GraphResult get_tree_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, const TreeData& tree_data, bool weight_only = false);
 
     // Shortest path algorithms
-    GraphResult dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
+    GraphResult dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false);
     GraphResult bidirectional_dijkstra(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                       bool length_only = false);
+                                       bool weight_only = false);
     GraphResult dijkstra_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                  std::optional<double> max_edge_weight = std::nullopt,
                                  std::optional<double> bucket_width = std::nullopt,
-                                 bool length_only = false);
+                                 bool weight_only = false);
     GraphResult bidirectional_buckets(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                       std::optional<double> max_edge_weight = std::nullopt,
                                       std::optional<double> bucket_width = std::nullopt,
-                                      bool length_only = false);
+                                      bool weight_only = false);
     GraphResult dijkstra_negative(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                   std::optional<int> cycle_check_iterations = std::nullopt,
-                                  bool length_only = false);
+                                  bool weight_only = false);
     GraphResult a_star(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                       std::function<double(int, int)> heuristic_fn = nullptr,
-                      bool length_only = false);
+                      bool weight_only = false);
     // A* with the great-circle distance as its heuristic, for
     // GeoGraph.haversine. The compiler inlines the formula, so the search does
     // not call a std::function for each node. The template run_a_star is
     // defined in graph.cpp, which holds its thread-local buffers.
     GraphResult a_star_great_circle(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                     const double* latitudes, const double* longitudes, double radius,
-                                    bool length_only = false);
+                                    bool weight_only = false);
     GraphResult bellman_ford(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                             bool length_only = false);
+                             bool weight_only = false);
 
     // Cached shortest path
-    GraphResult cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
+    GraphResult cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false);
 
     // Build configured derived structures that are not yet built.
     void prepare(bool prepare_reduction = true, bool prepare_hierarchy = true);
@@ -192,7 +192,7 @@ public:
     std::shared_ptr<CHGraph> get_ch_graph() const { return ch_graph_; }
     bool has_ch_settings() const { return ch_settings_.has_value(); }
     void* get_ch_heuristic_handle() const { return ch_settings_ ? ch_settings_->heuristic_fn.handle : nullptr; }
-    GraphResult contraction_hierarchy(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
+    GraphResult contraction_hierarchy(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false);
 
     // Transit Node Routing
     std::shared_ptr<TNRGraph> create_tnr_hierarchy(int num_transit_nodes = 100,
@@ -203,5 +203,5 @@ public:
     std::shared_ptr<TNRGraph> get_tnr_graph() const { return tnr_graph_; }
     bool has_tnr_settings() const { return tnr_settings_.has_value(); }
     void* get_tnr_heuristic_handle() const { return tnr_settings_ ? tnr_settings_->heuristic_fn.handle : nullptr; }
-    GraphResult tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false);
+    GraphResult tnr(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false);
 };

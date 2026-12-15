@@ -56,9 +56,9 @@ def test_settled_limit(graph_class):
     res_low = g_low.contraction_hierarchy(1, 3)
     res_dijkstra = g_high.dijkstra(1, 3)
 
-    assert abs(res_high["length"] - 3.0) < 1e-9
-    assert abs(res_low["length"] - 3.0) < 1e-9
-    assert abs(res_dijkstra["length"] - 3.0) < 1e-9
+    assert abs(res_high["weight"] - 3.0) < 1e-9
+    assert abs(res_low["weight"] - 3.0) < 1e-9
+    assert abs(res_dijkstra["weight"] - 3.0) < 1e-9
 
 
 # --- Disconnected Graphs / Unreachable Target Test ---
@@ -74,12 +74,12 @@ def test_disconnected_graph(graph_class, tnr_class):
 
     # 1. Same-node queries (0 -> 0)
     res_ch = g.contraction_hierarchy(0, 0)
-    assert res_ch["length"] == 0.0
+    assert res_ch["weight"] == 0.0
     assert res_ch["path"] == [0]
 
     # 2. Connected query (0 -> 1)
     res_ch = g.contraction_hierarchy(0, 1)
-    assert res_ch["length"] == 1.0
+    assert res_ch["weight"] == 1.0
     assert res_ch["path"] == [0, 1]
 
     # 3. Unreachable query (0 -> 2)
@@ -91,7 +91,7 @@ def test_disconnected_graph(graph_class, tnr_class):
 
     # Connected
     res_tnr = tnr.get_shortest_path(0, 1)
-    assert res_tnr["length"] == 1.0
+    assert res_tnr["weight"] == 1.0
     assert res_tnr["path"] == [0, 1]
 
     # Unreachable
@@ -99,13 +99,13 @@ def test_disconnected_graph(graph_class, tnr_class):
         tnr.get_shortest_path(0, 2)
 
 
-# No path joins node 0 to node 2. A search for the length alone raises the
+# No path joins node 0 to node 2. A search for the weight alone raises the
 # error of a search for the path.
-def test_tnr_length_only_raises_when_no_path_exists(tnr_class):
+def test_tnr_weight_only_raises_when_no_path_exists(tnr_class):
     tnr = tnr_class([{1: 1}, {}, {}], num_transit_nodes=1)
 
     with pytest.raises(PathNotFoundError):
-        tnr.search(0, 2, length_only=True)
+        tnr.search(0, 2, weight_only=True)
 
 
 # --- Very Small Graphs Test ---
@@ -113,13 +113,13 @@ def test_very_small_graph(graph_class, tnr_class):
     # Single node graph
     g1 = graph_class([{}])
     res_ch1 = g1.contraction_hierarchy(0, 0)
-    assert res_ch1["length"] == 0.0
+    assert res_ch1["weight"] == 0.0
     assert res_ch1["path"] == [0]
 
     # Single node TNR
     tnr1 = tnr_class(graph=[{}], num_transit_nodes=1)
     res_tnr1 = tnr1.get_shortest_path(0, 0)
-    assert res_tnr1["length"] == 0.0
+    assert res_tnr1["weight"] == 0.0
     assert res_tnr1["path"] == [0]
 
     # Two nodes, disconnected
@@ -145,13 +145,13 @@ def test_tnr_transit_count_edge_cases(tnr_class):
     # Case A: Request more transit nodes than exists in graph
     tnr_large = tnr_class(graph=data, num_transit_nodes=10)
     res_large = tnr_large.get_shortest_path(0, 3)
-    assert res_large["length"] == 3.0
+    assert res_large["weight"] == 3.0
     assert res_large["path"] == [0, 1, 2, 3]
 
     # Case B: Request 0 transit nodes
     tnr_zero = tnr_class(graph=data, num_transit_nodes=0)
     res_zero = tnr_zero.get_shortest_path(0, 3)
-    assert res_zero["length"] == 3.0
+    assert res_zero["weight"] == 3.0
     assert res_zero["path"] == [0, 1, 2, 3]
 
 
@@ -182,8 +182,8 @@ def test_dynamic_node_addition(graph_class):
     # Dijkstra baseline for verification (should include the new node)
     res_dijkstra = g.dijkstra(6, 3)
 
-    assert abs(res_ch_to["length"] - res_dijkstra["length"]) < 1e-9
-    assert abs(res_ch_from["length"] - res_dijkstra["length"]) < 1e-9
+    assert abs(res_ch_to["weight"] - res_dijkstra["weight"]) < 1e-9
+    assert abs(res_ch_from["weight"] - res_dijkstra["weight"]) < 1e-9
     assert res_ch_to["path"] == res_dijkstra["path"]
 
     # TNR dynamic node addition via Graph (rebuilds hierarchy lazily)
@@ -196,8 +196,8 @@ def test_dynamic_node_addition(graph_class):
     res_tnr_to = g_tnr.tnr(6, 3)
     res_tnr_from = g_tnr.tnr(3, 6)
 
-    assert abs(res_tnr_to["length"] - res_dijkstra["length"]) < 1e-9
-    assert abs(res_tnr_from["length"] - res_dijkstra["length"]) < 1e-9
+    assert abs(res_tnr_to["weight"] - res_dijkstra["weight"]) < 1e-9
+    assert abs(res_tnr_from["weight"] - res_dijkstra["weight"]) < 1e-9
     assert res_tnr_to["path"] == res_dijkstra["path"]
 
 
@@ -266,11 +266,11 @@ def _assert_ch_matches_dijkstra(graph_class, data, g):
             if origin == destination:
                 continue
             try:
-                expected = reference.dijkstra(origin, destination)["length"]
+                expected = reference.dijkstra(origin, destination)["weight"]
             except PathNotFoundError:
                 continue  # not connected
             result = g.contraction_hierarchy(origin, destination)
-            assert result["length"] == expected, (origin, destination)
+            assert result["weight"] == expected, (origin, destination)
 
 
 def test_contraction_order(graph_class):
@@ -328,7 +328,7 @@ def test_tnr_path_to_a_node_added_next_to_an_added_node(graph_class):
     g.create_tnr_hierarchy(num_transit_nodes=1)
     g.add_node({0: 1}, symmetric=True)
     g.add_node({3: 1}, symmetric=True)
-    assert g.tnr(2, 4) == {"path": [2, 1, 0, 3, 4], "length": 4}
+    assert g.tnr(2, 4) == {"path": [2, 1, 0, 3, 4], "weight": 4}
 
 
 # A hierarchy of two nodes, as a load reads it: one upward edge from node 0 to node 1
@@ -465,7 +465,7 @@ def test_hierarchies_give_the_shortest_length_with_tiny_weights(
         [{v: w * 1e-12 for v, w in row.items()} for row in graph_of_test_23]
     )
     getattr(g, create_method)(**create_kwargs)
-    assert getattr(g, search_method)(0, 5)["length"] == pytest.approx(
+    assert getattr(g, search_method)(0, 5)["weight"] == pytest.approx(
         10e-12, rel=1e-6
     )
 
@@ -517,7 +517,7 @@ def test_ch_heuristic_can_keep_and_read_its_argument_after_build(ch_class):
     ch = ch_class(graph_data, heuristic_fn=keep_then_rank)
     assert kept[0] is ch
     assert kept[0].ranks == ch.ranks
-    assert kept[0].search(0, 3)["length"] == pytest.approx(3.0)
+    assert kept[0].search(0, 3)["weight"] == pytest.approx(3.0)
 
 
 def test_tnr_heuristic_can_keep_and_read_its_argument_after_build(tnr_class):
@@ -538,7 +538,7 @@ def test_tnr_heuristic_can_keep_and_read_its_argument_after_build(tnr_class):
     )
     assert kept[0] is tnr
     assert kept[0].ranks == tnr.ranks
-    assert kept[0].search(0, 3)["length"] == pytest.approx(3.0)
+    assert kept[0].search(0, 3)["weight"] == pytest.approx(3.0)
 
 
 # A heuristic may keep the hierarchy that it gets, while the graph builds it.
@@ -577,7 +577,7 @@ def test_a_heuristic_can_read_its_argument_after_the_graph_removes_it(
     ranks_before_the_removal = kept[0].ranks
     getattr(g, remove_method)()
     assert kept[0].ranks == ranks_before_the_removal
-    assert kept[0].search(0, 3)["length"] == pytest.approx(3.0)
+    assert kept[0].search(0, 3)["weight"] == pytest.approx(3.0)
 
 
 @needs_the_cpp_extension

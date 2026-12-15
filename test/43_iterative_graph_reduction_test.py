@@ -69,7 +69,7 @@ def test_reduce_iterations_python():
     # Query works across multi-iteration reduction
     res = g.dijkstra(5, 1)
     assert res["path"] == [5, 2, 1]
-    assert abs(res["length"] - 2.0) < 1e-6
+    assert abs(res["weight"] - 2.0) < 1e-6
 
 
 @needs_the_cpp_extension
@@ -441,8 +441,8 @@ def test_the_removal_of_the_beaten_edges_keeps_the_lengths(graph_class):
         < with_beaten_edges.reduction_level_statistics[1]["stored_edge_count"]
     )
     assert (
-        without_beaten_edges.dijkstra(0, 15)["length"]
-        == with_beaten_edges.dijkstra(0, 15)["length"]
+        without_beaten_edges.dijkstra(0, 15)["weight"]
+        == with_beaten_edges.dijkstra(0, 15)["weight"]
     )
 
 

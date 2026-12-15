@@ -53,7 +53,7 @@ Subsets (--only) and the changes that need them:
                get_pareto_paths on us_freeway, in each state (graph.py, geograph.py
                queries, cpp/src/graph*, cpp/src/pareto_paths.hpp)
     distance   get_shortest_path per algorithm with totals_only=True, in each
-               state (length_only in graph.py and cpp/src/graph*)
+               state (weight_only in graph.py and cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
     misc       distance matrix, cached shortest path, a metric and a query by it,
                Visvalingam
@@ -1190,11 +1190,16 @@ def bench_synthetic(results):
                     pairs = [
                         (draw(size), draw(size)) for _ in range(SEARCH_COUNT)
                     ]
-                    ms, lengths = timed(
-                        list, (graph.dijkstra(u, v)["length"] for u, v in pairs)
+                    ms, routes = timed(
+                        list, (graph.dijkstra(u, v) for u, v in pairs)
                     )
+                    # A version before 4.0 names the weight of a route `length`
+                    weights = [
+                        route.get("weight", route.get("length"))
+                        for route in routes
+                    ]
                     key = f"{name}|{operation}"
-                    results.check("synthetic", key, round_length(sum(lengths)))
+                    results.check("synthetic", key, round_length(sum(weights)))
             else:
                 ms = time_reduce(graph, *states[operation])
             if ms is None:

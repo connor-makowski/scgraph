@@ -22,7 +22,7 @@ How a search goes. bmsspy starts every origin node at the distance 0, and takes
 one destination node or none. A search of scgraph can give each origin node a
 start distance and each destination node an exit distance. With one origin
 node, the kept solver searches from it, and the search adds its start distance
-back to the length. With several origin nodes, the search builds a solver for
+back to the weight. With several origin nodes, the search builds a solver for
 this search only, because the pure-Python solver of bmsspy does not handle
 several origin nodes. This solver reads a new copy of the graph with one more
 node, the source. The source has an edge to each origin node, and the
@@ -39,7 +39,7 @@ The shortest distance from the node 4 to the node 7 is 10 km, and from the node
 the node 100, with the edges {4: 2, 9: 5}. The search runs `solve({100}, 7)`.
 The route through the node 4 measures 2 + 10 = 12 km and the route through the
 node 9 measures 5 + 6 = 11 km. So bmsspy returns the path [100, 9, ..., 7] with
-the length 11 km, and the search removes the source from the path.
+the weight 11 km, and the search removes the source from the path.
 
 Why the result is right. Every route from the source starts with the edge to
 one origin node, whose weight is the start distance of this node. So the
@@ -161,7 +161,7 @@ def _search_with_bmsspy(
     origin_id: int | set[int] | dict[int, int | float],
     destination_id: int | set[int] | dict[int, int | float],
     use_constant_degree_graph: bool,
-    length_only: bool,
+    weight_only: bool,
     caller_graph: object,
 ) -> dict:
     # The module docstring gives the steps. `run_with_reduced` sets
@@ -210,15 +210,15 @@ def _search_with_bmsspy(
         key=lambda node_id: float(distances[node_id]) + exit_distances[node_id],
     )
     # `float` for the same reason: a Decimal and a float do not add.
-    best_length = (
+    best_weight = (
         start_distance
         + float(distances[best_destination_id])
         + exit_distances[best_destination_id]
     )
-    if best_length == inf:
+    if best_weight == inf:
         raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
-    if length_only:
-        return {"path": [], "length": best_length}
+    if weight_only:
+        return {"path": [], "weight": best_weight}
     path = output["path"]
     if path is None:
         predecessor_ids = output["predecessor"]
@@ -226,7 +226,7 @@ def _search_with_bmsspy(
         while predecessor_ids[path[-1]] != -1:
             path.append(predecessor_ids[path[-1]])
         path.reverse()
-    return {"path": path[1:] if has_source else path, "length": best_length}
+    return {"path": path[1:] if has_source else path, "weight": best_weight}
 
 
 def bmssp(
@@ -234,7 +234,7 @@ def bmssp(
     origin_id: int | set[int] | dict[int, int | float],
     destination_id: int | set[int] | dict[int, int | float],
     use_constant_degree_graph: bool = False,
-    length_only: bool = False,
+    weight_only: bool = False,
 ) -> dict:
     """
     Function:
@@ -246,12 +246,12 @@ def bmssp(
         - bmsspy is an optional dependency: `pip install "scgraph[bmssp]"`. Without it, this method raises `ImportError`
         - Both builds of scgraph use the compiled solver of bmsspy (`BmsspC`) when bmsspy has its C++ extension, and its pure-Python solver (`Bmssp`) otherwise
         - The first call builds a solver, which holds its own copy of the graph (of the kept graph on a reduced graph). The graph keeps the solver, and its memory, until the next call after a change of the graph, or until the graph is deleted. `reset_cache()` drops it in the pure-Python build, but not in the C++ build
-        - bmsspy rounds each weight and each distance to 6 decimals. So a length can differ from the length of `dijkstra` by up to 5e-7 for each edge of the path, and a weight below 5e-7 counts as 0
+        - bmsspy rounds each weight and each distance to 6 decimals. So a weight of a path can differ from the weight that `dijkstra` gives by up to 5e-7 for each edge of the path, and a weight below 5e-7 counts as 0
         - With several origin nodes, the call builds one more solver for itself only, from a copy of the graph, because the pure-Python solver of bmsspy does not handle several origin nodes
 
     - Return a dictionary of various path information including:
         - `path`: A list of node ids in the order they are visited
-        - `length`: The length of the path
+        - `weight`: The weight of the path: the sum of the weights of its edges
 
     Required Arguments:
 
@@ -269,9 +269,9 @@ def bmssp(
         - What: Whether to convert the graph to a constant degree 2 graph prior to running the bmsspy algorithm
         - Note: The search is slower with the conversion. With the conversion, bmsspy 2.4 can return a path with a step that is not an edge of the graph, with the right length
         - Default: False
-    - `length_only`
+    - `weight_only`
         - Type: bool
-        - What: If True, the search builds no path. The result holds the length and an empty `path`.
+        - What: If True, the search builds no path. The result holds the weight and an empty `path`.
         - Default: False
     """
     # The import comes first: a query inside one chain of a reduced graph runs
@@ -282,7 +282,7 @@ def bmssp(
         origin_id,
         destination_id,
         use_constant_degree_graph=use_constant_degree_graph,
-        length_only=length_only,
+        weight_only=weight_only,
         caller_graph=self,
     )
 

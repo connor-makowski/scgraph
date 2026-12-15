@@ -198,13 +198,13 @@ def test_graph_ch_and_tnr_match_dijkstra_after_add_node(
 
     edit_graph(graph)
 
-    expected = {"path": expected_path, "length": expected_length}
+    expected = {"path": expected_path, "weight": expected_length}
     assert graph.dijkstra(origin, destination) == expected
     assert graph.contraction_hierarchy(origin, destination) == expected
     assert graph.tnr(origin, destination) == expected
-    assert graph.tnr(origin, destination, length_only=True) == {
+    assert graph.tnr(origin, destination, weight_only=True) == {
         "path": [],
-        "length": expected_length,
+        "weight": expected_length,
     }
 
 
@@ -235,7 +235,7 @@ def test_graph_create_reduction_lazy_builds_on_first_search(graph_class):
 
     result = graph.dijkstra(0, 5)
     assert graph.reduced_graph is not None
-    assert result == {"path": [0, 1, 2, 3, 4, 5], "length": 5.0}
+    assert result == {"path": [0, 1, 2, 3, 4, 5], "weight": 5.0}
 
 
 # reduction_level_statistics describes what the graph has built. A read builds
@@ -273,7 +273,7 @@ def test_graph_reduction_rebuilds_lazily_after_edit_and_reset_cache(
 
     graph.add_edge(0, 5, 2.0, symmetric=True)
     assert graph.reduced_graph is None
-    assert graph.dijkstra(0, 5) == {"path": [0, 5], "length": 2.0}
+    assert graph.dijkstra(0, 5) == {"path": [0, 5], "weight": 2.0}
     assert graph.reduced_graph is not None
 
     graph.reset_cache()
@@ -382,7 +382,7 @@ def test_graph_hierarchy_rebuilds_lazily_after_edit_and_reset_cache(
     graph.add_edge(0, 5, 2.0, symmetric=True)
     assert getattr(graph, hierarchy["search"])(0, 5) == {
         "path": [0, 5],
-        "length": 2.0,
+        "weight": 2.0,
     }
     after_edit = len(counter.calls)
     assert after_edit > after_build
@@ -629,7 +629,7 @@ def test_custom_graph_algorithm_triggers_lazy_reduction():
 
     result = graph.custom_dijkstra(0, 5)
     assert graph.reduced_graph is not None
-    assert result == {"path": [0, 1, 2, 3, 4, 5], "length": 5.0}
+    assert result == {"path": [0, 1, 2, 3, 4, 5], "weight": 5.0}
 
 
 def test_registered_graph_algorithm_triggers_lazy_reduction_on_active_graph():
@@ -646,7 +646,7 @@ def test_registered_graph_algorithm_triggers_lazy_reduction_on_active_graph():
 
         result = getattr(graph, algo_name)(0, 5)
         assert graph.reduced_graph is not None
-        assert result == {"path": [0, 1, 2, 3, 4, 5], "length": 5.0}
+        assert result == {"path": [0, 1, 2, 3, 4, 5], "weight": 5.0}
     finally:
         for graph_cls in {Graph, PythonGraph}:
             if hasattr(graph_cls, algo_name):
@@ -910,7 +910,7 @@ def test_replacing_metric_with_self_referencing_sum_detaches_cleanly(lazy):
     assert geograph.get_path_edges([0, 1])[0]["metric_weights"][
         "a"
     ] == pytest.approx(40.0)
-    assert geograph.get_graph_object("a").dijkstra(0, 1)["length"] == (
+    assert geograph.get_graph_object("a").dijkstra(0, 1)["weight"] == (
         pytest.approx(40.0)
     )
 
