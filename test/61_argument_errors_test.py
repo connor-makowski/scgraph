@@ -56,6 +56,15 @@ def test_a_geograph_file_with_another_suffix_raises(
         getattr(geograph, method)(str(tmp_path / filename))
 
 
+# A geograph built in memory has no file: its scgraph_file is None.
+@pytest.mark.parametrize(
+    "read", [GeoGraph.get_scgraph_info, GeoGraph.load_from_scgraph]
+)
+def test_reading_the_file_of_a_geograph_without_a_file_raises(geograph, read):
+    with pytest.raises(TypeError, match="has no file"):
+        read(geograph.scgraph_file)
+
+
 def test_a_ch_file_with_another_suffix_raises(ch_class, tmp_path):
     hierarchy = ch_class(_GRAPH)
 
@@ -319,8 +328,11 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             "length",
         ),
         lambda geograph: GeoGraph.load_from_osm("a.osm.pbf", classes="primary"),
-        # The name of a node mode is a string
+        # The name of a node mode is a string, in a loader and in an edit
         lambda geograph: GeoGraph.load_from_osmnx_graph(None, node_mode=1),
+        lambda geograph: geograph.add_coord_node(
+            coord_dict={"latitude": 0, "longitude": 0}, node_mode=1
+        ),
         lambda geograph: GeoGraph.build_geograph(
             "osm_region_multimodal", regions="europe/monaco"
         ),
