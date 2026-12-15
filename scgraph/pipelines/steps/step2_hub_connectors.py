@@ -52,6 +52,7 @@ from scgraph.network_assembly.network_joining import (
     NODE_MODES_JOINED_BY_HUB,
     MAX_KM_OF_LAND_CONNECTOR,
     LandConnectorSearch,
+    append_edges_with_connectors,
 )
 from scgraph.geometry.distances import haversine
 
@@ -364,16 +365,14 @@ def join_networks_at_hubs(
         "node_mode_ids": array("B"),
     }
     for mode, layer in layers.items():
-        end = first[mode] + len(layer)
-        _append_layer(
+        joined["node_points"] += array("i", layer.network["node_points"])
+        append_edges_with_connectors(
             joined,
             layer.network,
             first[mode],
-            {
-                u - first[mode]: added[u]
-                for u in added
-                if first[mode] <= u < end
-            },
+            added,
+            None,  # the edges of a layer already have the class ids of `class_table`
+            lambda joined, origin_id, edges: _append_edges(joined, edges),
         )
         joined["external_node_ids"] += layer.ids
         node_mode_id = node_modes.index(mode)
@@ -390,56 +389,6 @@ def join_networks_at_hubs(
         "B", (node_modes.index(kind) for kind in kinds)
     )
     return joined, {kind: kinds.count(kind) for kind in dict.fromkeys(kinds)}
-
-
-def _append_layer(joined, network, first_node_id, added):
-    """Append the nodes and the edges of one layer to the joined arrays. The node ids
-    of the layer grow by `first_node_id`. `added[u]` holds the connectors of node
-    `u` of the layer, which come after its own edges.
-    """
-    node_first_edge_ids = network["node_first_edge_ids"]
-    edge_first_shape_point_ids = network["edge_first_shape_point_ids"]
-    node_count = len(node_first_edge_ids) - 1
-    # A layer without the flags, such as the sea lanes, has no bridge
-    flags = network.get("edge_is_bridge_or_tunnel") or bytes(
-        len(network["edge_destination_node_ids"])
-    )
-    joined["node_points"] += array("i", network["node_points"])
-    u = 0  # the first node of the layer that is not yet appended
-    # Each step appends the nodes u to v - 1, and the edges of node v
-    for v in [*sorted(added), node_count]:
-        a, b = (
-            node_first_edge_ids[u],
-            node_first_edge_ids[min(v + 1, node_count)],
-        )
-        edge_shift = len(joined["edge_destination_node_ids"]) - a
-        point_shift = (
-            len(joined["shape_points"]) // 2 - edge_first_shape_point_ids[a]
-        )
-        joined["node_first_edge_ids"].extend(
-            edge_id + edge_shift
-            for edge_id in node_first_edge_ids[u + 1 : v + 1]
-        )
-        joined["edge_destination_node_ids"].extend(
-            node_id + first_node_id
-            for node_id in network["edge_destination_node_ids"][a:b]
-        )
-        joined["metric_length"].extend(network["metric_length"][a:b])
-        joined["edge_class_ids"].extend(network["edge_class_ids"][a:b])
-        joined["edge_is_bridge_or_tunnel"].extend(flags[a:b])
-        # The shape points of the edges a to b - 1: two values for each point
-        start, stop = (
-            2 * edge_first_shape_point_ids[a],
-            2 * edge_first_shape_point_ids[b],
-        )
-        joined["shape_points"].extend(network["shape_points"][start:stop])
-        joined["edge_first_shape_point_ids"].extend(
-            point_id + point_shift
-            for point_id in edge_first_shape_point_ids[a + 1 : b + 1]
-        )
-        if v < node_count:
-            _append_edges(joined, added[v])
-        u = v + 1
 
 
 def _append_edges(joined, edges):

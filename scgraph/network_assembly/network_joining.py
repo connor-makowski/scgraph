@@ -366,23 +366,23 @@ def join_network_arrays(
         joined["edge_first_shape_point_ids"] = array("i", [0])
         joined["shape_points"] = array(typecode)
     # What a connector needs: the names of the classes, and 1 km in the units
-    connector_units = (
-        [row["name"] for row in class_table],
-        get_units_per_km(geograph_units),
-    )
+    class_names = [row["name"] for row in class_table]
+    units_per_km = get_units_per_km(geograph_units)
+
+    def append_connectors(joined, origin_id, edges):
+        _append_connectors(joined, origin_id, edges, class_names, units_per_km)
+
     for network_id, (arrays, _) in enumerate(networks):
-        _append_edges_of_network(
+        append_edges_with_connectors(
             joined,
             arrays,
             first_node_ids[network_id],
             connectors,
             joined_class_ids[network_id],
-            connector_units,
+            append_connectors,
         )
     for point_id in range(first_node_ids[-1], len(joined["node_mode_ids"])):
-        _append_connectors(
-            joined, point_id, connectors.get(point_id, {}), *connector_units
-        )
+        append_connectors(joined, point_id, connectors.get(point_id, {}))
     # 5. Number the nodes as in a network file
     joined = assembly.order_nodes(joined, keeps_edge_order=True)
     node_mode_ids = joined.pop("node_mode_ids")
@@ -748,12 +748,37 @@ def _append_connection_points(
             )
 
 
-def _append_edges_of_network(
-    joined, arrays, first_node_id, connectors, joined_class_ids, connector_units
-):
-    """Append the edges of one network to the joined arrays. The node ids of the
-    network grow by `first_node_id`. The connectors of a node come after its own
-    edges."""
+def append_edges_with_connectors(
+    joined: dict[str, array],
+    arrays: dict[str, array | memoryview],
+    first_node_id: int,
+    connectors: dict[int, dict],
+    joined_class_ids: bytes | None,
+    append_connectors_fn: Callable,
+) -> None:
+    """Append the edges of one network to the joined arrays, and the connectors of
+    each node right after its own edges.
+
+    A network file keeps the edges of a node one after the other. A connector of node
+    7 then comes after the last edge of node 7, and the later edges move. `GeoGraph.join`
+    and the hub step of the pipelines both call this function, so they copy the same
+    arrays of the edges.
+
+    Args:
+        joined: The joined arrays, which the function extends. The function fills each
+            array of the edges that `joined` holds, such as `metric_length`. An array
+            that the network does not have gets zeros.
+        arrays: The arrays of the network.
+        first_node_id: The id in `joined` of the first node of the network. Each node
+            id of the network grows by this number.
+        connectors: The connectors of each node, by the id of the node in `joined`. The
+            function reads the nodes of this network only.
+        joined_class_ids: The table of `bytes.translate` that gives the class id in
+            `joined` of each class id of the network. None keeps the class ids.
+        append_connectors_fn: The function that appends the connectors of one node, as
+            `append_connectors_fn(joined, origin_id, connectors[origin_id])`. It also
+            ends the edges of the node in `node_first_edge_ids`.
+    """
     node_first_edge_ids = arrays["node_first_edge_ids"]
     node_count = len(node_first_edge_ids) - 1
     edge_count = len(arrays["edge_destination_node_ids"])
@@ -763,10 +788,17 @@ def _append_edges_of_network(
         if name != "edge_class_ids"
     }
     if "edge_class_ids" in joined:
-        values_by_edge["edge_class_ids"] = bytes(
+        class_ids = (
             arrays.get("edge_class_ids")
             or bytes([network_file.NO_CLASS_ID]) * edge_count
-        ).translate(joined_class_ids)
+        )
+        # Without a translation, the class ids of the network serve as they are. A
+        # copy would hold them twice, which costs memory for a world network.
+        values_by_edge["edge_class_ids"] = (
+            class_ids
+            if joined_class_ids is None
+            else bytes(class_ids).translate(joined_class_ids)
+        )
     has_shapes = "edge_first_shape_point_ids" in arrays
     if has_shapes:
         starts = arrays["edge_first_shape_point_ids"]
@@ -818,9 +850,7 @@ def _append_edges_of_network(
                 )
         if last_node_id < node_count:
             origin_id = first_node_id + last_node_id
-            _append_connectors(
-                joined, origin_id, connectors[origin_id], *connector_units
-            )
+            append_connectors_fn(joined, origin_id, connectors[origin_id])
         node_id = last_node_id + 1
 
 
