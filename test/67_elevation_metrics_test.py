@@ -148,6 +148,19 @@ def test_a_metric_created_before_add_elevations_reads_them_after(tmp_path):
     assert route["path"] == [0, 2, 1]
 
 
+# A function that reads an elevation on a network without elevations fails.
+# The message says how to add the elevations.
+def test_a_metric_that_reads_a_missing_elevation_names_add_elevations():
+    roads = GeoGraph(graph=[{1: 30}, {0: 30}], nodes=[[0.5, 0.1], [0.5, 0.3]])
+
+    with pytest.raises(KeyError, match="add_elevations"):
+        roads.create_metric(
+            "climb",
+            edge_weight_fn=lambda edge: edge["elevation_gain"],
+            off_graph_weight_per_km=0,
+        )
+
+
 def test_has_elevations_is_true_after_add_elevations(tmp_path):
     write_elevation_tile(tmp_path, "N00E000", VALLEY)
     road = _two_way_road([0.5, 0.2], [0.5, 0.5])
