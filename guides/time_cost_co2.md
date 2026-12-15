@@ -21,17 +21,17 @@ paris = {"latitude": 48.8566, "longitude": 2.3522}
 berlin = {"latitude": 52.52, "longitude": 13.405}
 route = europe.get_shortest_path(origin_node=paris, destination_node=berlin, metric="hours")
 route["length"]         # the km of the fastest route
-route["metric_totals"]  # {'length': ..., 'hours': ...}: its km and its hours
+route["metric_weights"]  # {'length': ..., 'hours': ...}: its km and its hours
 ```
 
-A **metric** gives each edge a weight under a name, such as its hours. The **total** of a metric along a route is the sum of the weights of its edges. A query with `metric="hours"` returns the route with the smallest total of hours.
+A **metric** gives each edge a weight under a name, such as its hours. The **weight** of a route in a metric is the sum of the weights of its edges. A query with `metric="hours"` returns the route with the smallest weight in hours.
 
 - A **geograph** is a `GeoGraph` object, such as `europe`.
 - A **weight per km** is the weight of 1 km of an edge. One number as `weight_per_km` gives this weight to every edge and to the off-graph legs. The numbers above are examples: scgraph gives no speed, no cost and no emission factor.
 - The **edge mode** of an edge is its kind of transport: `road`, `rail`, `sea` or `air`.
 - The **class** of an edge is its category in the source, such as `motorway`, `suez` or `flight`. Each class has one edge mode.
 - The **node mode** of a node is the kind of place where the node is. A **hub** is a node of the node mode `port`, `airport` or `rail_terminal`.
-- A **query point** is the origin or the destination of a query. An **off-graph leg** is the straight line from a query point to its node. The total of a route includes its two off-graph legs.
+- A **query point** is the origin or the destination of a query. An **off-graph leg** is the straight line from a query point to its node. The weight of a route includes its two off-graph legs.
 
 The call above gives the weights in four arguments:
 
@@ -42,7 +42,7 @@ The call above gives the weights in four arguments:
 | `class_weight_per_km` | Classes | The weight of 1 km, in place of the weight of the edge mode | `1 / 90`: 90 km/h on a motorway |
 | `weight_at_hub` | The node mode of a hub, then an edge mode | A weight, added to each edge of this edge mode that enters or leaves the hub | 3 hours at each end of a flight |
 
-**The result.** `length` is the length of the route, in `output_units`. `metric_totals` holds the total of each metric, each in its own unit.
+**The result.** `length` is the length of the route, in `output_length_units`. `metric_weights` holds the weight of the route in each metric, each in its own unit.
 
 **The default metric.** A query that names no metric uses the **default metric** of the geograph: `geograph.default_metric`. It is `length` after a load, and you can set it: `europe.default_metric = "hours"`. `get_shortest_path`, `distance_matrix`, `get_path_weight` and `get_graph_object` apply this rule.
 
@@ -55,7 +55,7 @@ A **leg** is a part of a route on one edge mode. The `edge_mode` of the leg is t
 ```py
 route = europe.get_shortest_path(origin_node=paris, destination_node=berlin, metric="hours", output_legs=True)
 for leg in route["legs"]:
-    print(leg["edge_mode"], round(leg["length"]), "km", round(leg["metric_totals"]["hours"], 1), "h")
+    print(leg["edge_mode"], round(leg["length"]), "km", round(leg["metric_weights"]["hours"], 1), "h")
 # One line for each leg: mode, km, hours
 route["transfers"]  # [{'node_id': ..., 'node_mode': 'airport'}, ...]: each transfer with its node mode
 ```
@@ -142,7 +142,7 @@ city.create_metric("litres", edge_weight_fn=get_litres, off_graph_weight_per_km=
 market = {"latitude": 19.3724, "longitude": -99.0907}  # in the east of the city, on flat ground
 customer = {"latitude": 19.4462, "longitude": -99.2669}  # on the hills of the west
 route = city.get_shortest_path(origin_node=market, destination_node=customer, metric="litres")
-route["metric_totals"]  # {'length': ..., 'litres': ...}
+route["metric_weights"]  # {'length': ..., 'litres': ...}
 ```
 
 After `add_elevations`, the dict of each edge has three more keys. `get_edges` gives them too.
@@ -179,27 +179,27 @@ The docstring of [`add_elevations`](https://connor-makowski.github.io/scgraph/sc
 
 ## Every Best Trade-Off: Pareto Paths
 
-A path **dominates** another path when its total is not above the other's in any metric, and below it in one. A **Pareto path** is a path that no other path dominates: a best trade-off. The totals of the Pareto paths form the **Pareto front**. `get_pareto_paths` returns every Pareto path between two points, for two metrics or more:
+A path **dominates** another path when its weight is not above the other's in any metric, and below it in one. A **Pareto path** is a path that no other path dominates: a best trade-off. The weights of the Pareto paths form the **Pareto front**. `get_pareto_paths` returns every Pareto path between two points, for two metrics or more:
 
 ```py
 london = {"latitude": 51.5074, "longitude": -0.1278}
 routes = europe.get_pareto_paths(london, paris, ["hours", "co2"], output_legs=True)
 for route in routes:
-    print(round(route["metric_totals"]["hours"]), "h", round(route["metric_totals"]["co2"]), "kg")
+    print(round(route["metric_weights"]["hours"]), "h", round(route["metric_weights"]["co2"]), "kg")
 # One line for each route, from the fastest to the one with the least CO2
 ```
 
-Each route has the keys of a result of `get_shortest_path`. The routes are sorted by the total of the first metric, then of the next ones.
+Each route has the keys of a result of `get_shortest_path`. The routes are sorted by the weight in the first metric, then in the next ones.
 
-A weighted sum such as `weighted_sum_of={"hours": 10, "co2": 1}` finds one route of the front, and several coefficients find more. But draw the front on a chart of the two totals. Its **convex hull** is the line of straight segments that joins some of its points and has every other point above it. A weighted sum finds only the routes on the convex hull, whatever its coefficient. `get_pareto_paths` also finds the routes above it. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb) draws the two results side by side.
+A weighted sum such as `weighted_sum_of={"hours": 10, "co2": 1}` finds one route of the front, and several coefficients find more. But draw the front on a chart of the two weights. Its **convex hull** is the line of straight segments that joins some of its points and has every other point above it. A weighted sum finds only the routes on the convex hull, whatever its coefficient. `get_pareto_paths` also finds the routes above it. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb) draws the two results side by side.
 
 The search keeps several paths at each node, so it takes longer than `get_shortest_path` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the route. Three arguments bound the search:
 
 | Argument | What it does | Default |
 |---|---|---|
-| `max_paths` | The result holds the `max_paths` Pareto paths with the smallest totals of the first metric. The search stops when it has found them | Every Pareto path |
+| `max_paths` | The result holds the `max_paths` Pareto paths with the smallest weights in the first metric. The search stops when it has found them | Every Pareto path |
 | `dominance_tolerance` | The result leaves out a route when a returned route is within this tolerance of it in every metric. With `0.01`, each Pareto path has a returned route within 1 % of it in every metric | `0`: every Pareto path |
-| `max_search_labels` | A **label** is a path from the origin to one node that the search keeps. The search stops when it has made `max_search_labels` labels. It returns the Pareto paths that it found, and warns. The warning gives the total of the first metric below which the result holds every Pareto path. A search that stops before it finds a path raises a `MemoryError` | 30,000,000 labels |
+| `max_search_labels` | A **label** is a path from the origin to one node that the search keeps. The search stops when it has made `max_search_labels` labels. It returns the Pareto paths that it found, and warns. The warning gives the weight in the first metric below which the result holds every Pareto path. A search that stops before it finds a path raises a `MemoryError` | 30,000,000 labels |
 
 On `europe`, each road node keeps the paths of many combinations of road, rail, sea and air. So the search makes many labels at each road node. The count of labels grows with the length of the route. When the search reaches `max_search_labels`, it returns the Pareto paths that it found so far, and warns. A loaded network is already reduced, because its loader reduces it ([Graph Reduction](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#graph-reduction)). To make fewer labels, load the network without the roads: `GeoGraph.load_geograph("europe").select(node_modes=["rail", "sea", "port", "airport", "rail_terminal"])`. In `europe`, an airport joins the rest of the network by road only, so a network without the roads has no flight.
 

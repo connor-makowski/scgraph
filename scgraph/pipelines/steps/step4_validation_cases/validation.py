@@ -81,7 +81,7 @@ def _find_path(
             {"latitude": origin[0], "longitude": origin[1]},
             {"latitude": destination[0], "longitude": destination[1]},
             metric="length",
-            totals_only=not with_path,
+            weight_only=not with_path,
             snap_to_node_modes=_list_snap_to_node_modes(network, case),
             **options,
         )
@@ -93,7 +93,7 @@ def _find_path_km(
     network, case, origin, destination, **options
 ) -> float | None:
     route = _find_path(network, case, origin, destination, **options)
-    return None if route is None else route["metric_totals"]["length"]
+    return None if route is None else route["metric_weights"]["length"]
 
 
 def _find_closest_node(network, point, node_mode=None) -> tuple:

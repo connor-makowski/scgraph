@@ -1,4 +1,4 @@
-"""The queries of a `GeoGraph`: paths between points, their legs and totals, and matrices.
+"""The queries of a `GeoGraph`: paths between points, their legs and weights, and matrices.
 
 This module is internal. `GeoGraphUtils` and `GeoGraphDistanceCalculations` are mixins of
 release 3.6.0. `GeoGraphRouting` is the mixin of `GeoGraph` that answers `get_shortest_path`,
@@ -58,20 +58,29 @@ if TYPE_CHECKING:  # Only for annotations.
 
 logger = logging.getLogger(__name__)
 
+# What to write in place of each keyword of the route query that release 4.0
+# renamed. The query ignores a keyword that it does not take. It must not ignore
+# one of these: a caller of release 3.6.0 would get a result in another unit or of
+# another form, without an error.
+_REPLACEMENT_OF_EACH_RENAMED_KEYWORD = {
+    "output_units": "output_length_units",
+    "length_only": "weight_only, and read the weight in result['metric_weights']",
+}
+
 
 def _add_path_weights(
     weights: array | memoryview, edge_ids: list[int]
 ) -> float:
-    # The total of the weights of the edges of a path, added one after the other in
-    # the order of the path, as a search adds them. sum() of floats rounds otherwise
-    # since Python 3.12.
+    # The weight of a path: the weights of its edges, added one after the other
+    # in the order of the path, as a search adds them. sum() of floats rounds
+    # otherwise since Python 3.12.
     return reduce(add, map(weights.__getitem__, edge_ids), 0.0)
 
 
 def _cut_legs(edges: list[dict]) -> list[dict]:
-    """Cut the edges of a path into legs, and total each leg. A "leg" is a part of
-    a route on one edge mode: consecutive edges whose classes have the same edge
-    mode.
+    """Cut the edges of a path into legs, and give each leg its length and its
+    weights. A "leg" is a part of a route on one edge mode: consecutive edges
+    whose classes have the same edge mode.
 
     Example, a path of four edges: a road of 2 km, two railways of 1 km and 90 km,
     and a road of 2 km. Its legs are a road leg of 2 km, a rail leg of 91 km and a
@@ -82,9 +91,10 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
             `GeoGraph.get_path_edges`).
 
     Returns:
-        One dict for each leg: its `edge_mode`, its total `length`, its totals
-        `metric_totals` by name, its lengths by class `class_lengths` and its node
-        ids `path`. A leg starts at the node where the leg before it ends.
+        One dict for each leg: its `edge_mode`, its `length`, its weights
+        `metric_weights` by metric name, its lengths by class `class_lengths`
+        and its node ids `path`. A leg starts at the node where the leg before
+        it ends.
     """
     legs = []
     for edge in edges:
@@ -93,7 +103,9 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
                 {
                     "edge_mode": edge["edge_mode"],
                     "length": 0.0,
-                    "metric_totals": dict.fromkeys(edge["metric_weights"], 0.0),
+                    "metric_weights": dict.fromkeys(
+                        edge["metric_weights"], 0.0
+                    ),
                     "class_lengths": {},
                     "path": [edge["origin_id"]],
                 }
@@ -101,7 +113,7 @@ def _cut_legs(edges: list[dict]) -> list[dict]:
         leg = legs[-1]
         leg["length"] += edge["length"]
         for name, weight in edge["metric_weights"].items():
-            leg["metric_totals"][name] += weight
+            leg["metric_weights"][name] += weight
         class_lengths = leg["class_lengths"]
         class_lengths[edge["edge_class"]] = (
             class_lengths.get(edge["edge_class"], 0.0) + edge["length"]
@@ -252,15 +264,15 @@ class GeoGraphUtils:
         self,
         path_result: dict,
         off_graph_circuity: float | None = None,
-        output_units: str = "km",
+        output_length_units: str = "km",
         *,
         metric: str | None = None,
     ) -> float:
         """
         Function:
 
-        - Compute the total weight of a pre-computed path in this geograph's units
-        - With `metric`, compute the total of this metric along the path: `geograph.get_path_weight(result, metric="hours")`
+        - Compute the weight of a pre-computed path in a metric. A length is in `output_length_units`. A weight in another metric stays in the unit of its metric
+        - With `metric`, compute the weight of the path in this metric: `geograph.get_path_weight(result, metric="hours")`
 
         - This allows computing the weight of a path optimized for one metric
           (e.g., time) using a different geograph's weights (e.g., distance),
@@ -283,29 +295,29 @@ class GeoGraphUtils:
               distances. Defaults to `self.default_off_graph_circuity`.
             - Default: None
 
-        - `output_units`
+        - `output_length_units`
             - Type: str
-            - What: Units for the returned weight value
+            - What: The unit of a returned length: 'km', 'm', 'mi' or 'ft'. A weight in another metric stays in the unit of its metric
             - Default: 'km'
 
         - `metric`
             - Type: str
-            - What: The name of a metric of `metrics`. The total is the weight in
-              this metric of the edges of the path, plus the weight of the two
+            - What: The name of a metric of `metrics`. The result is the weight
+              in this metric of the edges of the path, plus the weight of the two
               off-graph legs: their km times `off_graph_circuity` times the
               weight of 1 km of an off-graph leg in the metric
-            - Note: The total of a metric other than 'length' is not converted to
-              `output_units`. An unknown name raises a ValueError
-            - Note: With a metric other than `length`, the result is the total of
-              this metric, not a length. `get_shortest_path` returns both: `length`
-              and `metric_totals`
+            - Note: The weight in a metric other than 'length' is not converted
+              to `output_length_units`. An unknown name raises a ValueError
+            - Note: With a metric other than `length`, the result is the weight
+              of the path in this metric, not a length. `get_shortest_path`
+              returns both: `length` and `metric_weights`
             - Default: None (the `default_metric` of the geograph, which is
               'length' unless a loader or the caller set it)
 
         Returns:
 
-        - The total weight of the path in this geograph's edge units, converted
-          to `output_units`
+        - The weight of the path in the metric: a length in
+          `output_length_units`, or a weight in the unit of another metric
         """
         if off_graph_circuity is None:
             off_graph_circuity = self.default_off_graph_circuity
@@ -326,11 +338,13 @@ class GeoGraphUtils:
         off_graph_km = off_graph_circuity * self._get_off_graph_km(
             path, origin, destination
         )
-        total = (
+        weight = (
             self.get_graph_object(metric).get_path_weight(path)
             + off_graph_km * self._read_metric(metric).off_graph_weight_per_km
         )
-        return self._read_metric(metric).convert_total(total, output_units)
+        return self._read_metric(metric).convert_weight(
+            weight, output_length_units
+        )
 
     def validate(
         self,
@@ -411,7 +425,7 @@ class GeoGraphDistanceCalculations:
 
 
 class GeoGraphRouting:
-    """The queries of a `GeoGraph`: paths between points, their legs and totals, and matrices."""
+    """The queries of a `GeoGraph`: paths between points, their legs and weights, and matrices."""
 
     def _get_node_radians(self) -> tuple[array, array]:
         # Also rebuilt when nodes were appended or removed directly; in-place edits of
@@ -429,13 +443,13 @@ class GeoGraphRouting:
             )
         return self._node_radians
 
-    def _get_path_total(self, path: list[int], metric: str) -> float:
-        # The total of a metric along the edges of a path
+    def _get_path_weight_in_metric(self, path: list[int], metric: str) -> float:
+        # The weight of a path in a metric: the sum of the weights of its edges
         return _add_path_weights(
             self._read_metric_weights(metric), self._find_edge_ids_of_path(path)
         )
 
-    def _get_metric_totals(
+    def _get_metric_weights_of_route(
         self,
         path: list[int],
         edge_ids: list[int],
@@ -443,7 +457,7 @@ class GeoGraphRouting:
         destination: Sequence[float],
         off_graph_circuity: float,
     ) -> dict[str, float]:
-        """Return the total of each metric other than `length` along a route: the
+        """Return the weight of a route in each metric other than `length`: the
         weight of each edge of `path`, plus the off-graph legs from the points
         `origin` and `destination` of the query. `edge_ids` gives the id of each
         edge of `path`. The weight of an off-graph leg is its km, times
@@ -478,7 +492,7 @@ class GeoGraphRouting:
         of a route. A route with an edge has two: from `origin` to the first node
         of `path`, and from its last node to `destination`. A route without an
         edge has one, through the node of its path if it has one. The legs and
-        the totals of a route read their km here."""
+        the weights of a route read their km here."""
         if len(path) > 1:
             off_graph_paths = [
                 [origin, self.nodes[path[0]]],
@@ -553,8 +567,8 @@ class GeoGraphRouting:
     ) -> list[dict]:
         """Return the off-graph legs of a route (`_list_off_graph_legs`), with
         the keys of a leg of `_cut_legs` and a `coordinate_path` in place of
-        `path`. An off-graph leg has the weight that `_get_metric_totals` gives
-        it in the totals of the route."""
+        `path`. An off-graph leg has the weight that
+        `_get_metric_weights_of_route` gives it in the weights of the route."""
         units_per_km = get_units_per_km(self.geograph_units)
         off_graph_legs = []
         for points, km in self._list_off_graph_legs(path, origin, destination):
@@ -563,7 +577,7 @@ class GeoGraphRouting:
                 {
                     "edge_mode": "off_graph",
                     "length": off_graph_km * units_per_km,
-                    "metric_totals": {
+                    "metric_weights": {
                         name: off_graph_km
                         * metric_record.off_graph_weight_per_km
                         for name, metric_record in self._read_metrics().items()
@@ -575,22 +589,22 @@ class GeoGraphRouting:
         return off_graph_legs
 
     def _format_leg(
-        self, leg: dict, output_units: str, output_coordinate_path: str
+        self, leg: dict, output_length_units: str, output_coordinate_path: str
     ) -> None:
         """Give a leg of `_get_legs` the form that a query asks for: its lengths in
-        `output_units`, and its coordinate path in the format
-        `output_coordinate_path`. Its `metric_totals` get its length. The leg is
-        changed in place."""
+        `output_length_units`, and its coordinate path in the format
+        `output_coordinate_path`. Its `metric_weights` get its length. The leg
+        is changed in place."""
         leg["length"] = distance_converter(
             leg["length"],
             input_units=self.geograph_units,
-            output_units=output_units,
+            output_units=output_length_units,
         )
         leg["class_lengths"] = {
             name: distance_converter(
                 length,
                 input_units=self.geograph_units,
-                output_units=output_units,
+                output_units=output_length_units,
             )
             for name, length in leg["class_lengths"].items()
         }
@@ -598,14 +612,17 @@ class GeoGraphRouting:
             coordinate_path=leg["coordinate_path"],
             output_format=output_coordinate_path,
         )
-        leg["metric_totals"] = {"length": leg["length"], **leg["metric_totals"]}
+        leg["metric_weights"] = {
+            "length": leg["length"],
+            **leg["metric_weights"],
+        }
 
     def get_shortest_path(
         self,
         origin_node: dict[str, float],
         destination_node: dict[str, float],
         *,
-        output_units: str = "km",
+        output_length_units: str = "km",
         algorithm_fn: str | Callable = "bidirectional_buckets",
         algorithm_kwargs: dict | None = None,
         off_graph_circuity: float = 1,
@@ -618,12 +635,11 @@ class GeoGraphRouting:
         destination_node_addition_type: str = "closest",
         auto_lat_lon_bound_max: float = 2,
         silent: bool | None = None,
-        length_only: bool = False,
         get_intermediate_nodes: bool | None = None,
         metric: str | None = None,
         snap_to_node_modes: list[str] | None = None,
         output_legs: bool = False,
-        totals_only: bool = False,
+        weight_only: bool = False,
         **kwargs,
     ) -> dict:
         """
@@ -634,15 +650,15 @@ class GeoGraphRouting:
         - Return a dictionary of various path information including:
             - `path`: With `output_path=True`, a list of node ids in the order they are visited
             - `coordinate_path`: A list of coordinates (latitude then longitude) in the order they are visited, in the format of `output_coordinate_path`
-            - `length`: The length of the path, in `output_units`
-            - `metric_totals`: A dictionary `{name: total}` with the total of each metric of `metrics` along the path. `metric_totals["length"]` is `length`. The total of another metric is in the unit of this metric
-            - `legs`: With `output_legs=True`, the legs of the path in their order. A leg is a part of the path on one mode, as a dictionary `{"edge_mode", "length", "metric_totals", "class_lengths", "coordinate_path"}`
+            - `length`: The length of the path, in `output_length_units`
+            - `metric_weights`: A dictionary `{name: weight}` with the weight of the path in each metric of `metrics`. The weight of a path in a metric is the sum of the weights of its edges and of its two off-graph legs. `metric_weights["length"]` is `length`. The weight in another metric is in the unit of this metric
+            - `legs`: With `output_legs=True`, the legs of the path in their order. A leg is a part of the path on one mode, as a dictionary `{"edge_mode", "length", "metric_weights", "class_lengths", "coordinate_path"}`
                 - `edge_mode` is the edge mode of the edges of the leg (see `class_table` in the docstring of the `GeoGraph` constructor). A new leg starts where this edge mode changes. The edges of a geograph without classes make one leg of the mode None
                 - The first and the last leg are the off-graph legs, of the mode 'off_graph'
                 - An off-graph leg is the straight line from the origin to the first node of the path, or from the last node of the path to the destination
                 - A path without an edge is one leg of the mode 'off_graph'
-                - `length` and `metric_totals` are the totals of the leg, as those of the path. The length of the path is the sum of the lengths of its legs, and so is each total of `metric_totals`
-                - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_units`. It is empty for an off-graph leg
+                - `length` and `metric_weights` are the length and the weights of the leg, as those of the path. The length of the path is the sum of the lengths of its legs, and so is each weight of `metric_weights`
+                - `class_lengths` is a dictionary `{class name: length}`: the length of the leg on each class of edges, in `output_length_units`. It is empty for an off-graph leg
                 - `coordinate_path` holds the coordinates of the leg, in the format of `output_coordinate_path`
             - `transfers`: With `output_legs=True`, a list of dictionaries `{"node_id", "node_mode"}`
                 - Each dictionary gives a node where the path goes from a leg of one edge mode to a leg of another
@@ -660,7 +676,7 @@ class GeoGraphRouting:
 
         Optional Arguments:
 
-        - `output_units`
+        - `output_length_units`
             - Type: str
             - What: The units in which to return the length of the path
             - Default: 'km'
@@ -781,24 +797,20 @@ class GeoGraphRouting:
                 - 'all': Add the node to all points in the graph within the bounding box
         - `silent`
             - Deprecated and without effect. scgraph reports its messages through `logging`.
-        - `length_only`
-            - Deprecated: use `totals_only`. If True, only returns the length of a path by length: `{"length": length}`
-            - Note: With a `metric` other than 'length', it raises a ValueError
-            - Default: False
         - `get_intermediate_nodes`
             - Type: bool
             - What: If True, returns the intermediate nodes in the path (if they exist for each edge)
             - Default: self.default_get_intermediate_nodes
         - `metric`
             - Type: str
-            - What: The name of the metric to minimise, a name of `metrics`: the path is the one with the smallest total of this metric. `length` in the result stays the length of the path
+            - What: The name of the metric to minimise, a name of `metrics`: the path is the one with the smallest weight in this metric. `length` in the result stays the length of the path
             - Default: None (the `default_metric` of the geograph, which is 'length' unless a loader or the caller set it)
             - Notes:
                 - EG: `geograph.get_shortest_path(origin_node, destination_node, metric="hours")`
                 - The search runs on `get_graph_object(metric)`. An unknown name raises a ValueError
                 - When no route by the metric joins the two points, the PathNotFoundError names the metric: an edge that is closed in the metric cannot be taken
-                - With `algorithm_fn='a_star'`, the bound of `geograph.haversine` or of `geograph.cheap_ruler` is a length: the geograph multiplies it by the smallest weight of 1 km of an edge in the metric. Another `heuristic_fn` is used as it is: it must give a lower bound of the total of the metric between two nodes
-                - The weight of an off-graph leg is its km times the weight of 1 km in the metric (`off_graph_weight_per_km` in `metric_table`), with `node_addition_circuity` during pathfinding and with `off_graph_circuity` in the reported totals
+                - With `algorithm_fn='a_star'`, the bound of `geograph.haversine` or of `geograph.cheap_ruler` is a length: the geograph multiplies it by the smallest weight of 1 km of an edge in the metric. Another `heuristic_fn` is used as it is: it must give a lower bound of the weight in the metric between two nodes
+                - The weight of an off-graph leg is its km times the weight of 1 km in the metric (`off_graph_weight_per_km` in `metric_table`), with `node_addition_circuity` during pathfinding and with `off_graph_circuity` in the reported weights
         - `snap_to_node_modes`
             - Type: list of str | None
             - What: The names of the node modes (see `node_modes`) that the origin and the destination may snap to: each one is connected only to nodes of these node modes, for every `node_addition_type`
@@ -811,18 +823,23 @@ class GeoGraphRouting:
             - Type: bool
             - What: Whether to output the legs of the path and its transfers, under the keys `legs` and `transfers` described above
             - Default: False
-        - `totals_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, only returns the total of the metric of the search: `{"metric_totals": {metric: total}}`. With `output_path` or `output_legs`, it raises a ValueError
+            - What: If True, only returns the weight of the path in the metric of the search: `{"metric_weights": {metric: weight}}`. With `output_path` or `output_legs`, it raises a ValueError
             - Default: False
         - `**kwargs`
-            - Additional keyword arguments. The call ignores them, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
+            - Additional keyword arguments. A keyword that release 4.0 renamed raises a `TypeError` that gives the new name (`MIGRATING.md` lists them). The call ignores the others, and gives a `DeprecationWarning` that names each one. Release 5.0 will raise a `TypeError` for them.
             - When a keyword is close to the name of a parameter, the warning also names this parameter.
         """
         if silent is not None:
             warn_deprecated_parameter("silent", silent)
         if kwargs:
             for name in kwargs:
+                if name in _REPLACEMENT_OF_EACH_RENAMED_KEYWORD:
+                    raise TypeError(
+                        f"Release 4.0 renamed the keyword {name!r}: write "
+                        f"{_REPLACEMENT_OF_EACH_RENAMED_KEYWORD[name]}"
+                    )
                 # A keyword close to a parameter name is most likely a typo of it
                 close_names = difflib.get_close_matches(
                     name,
@@ -846,9 +863,10 @@ class GeoGraphRouting:
         algorithm_kwargs = dict(algorithm_kwargs) if algorithm_kwargs else None
         if metric is None:
             metric = self.default_metric
-        if length_only or totals_only:
-            self._check_totals_arguments(
-                metric, length_only, totals_only, output_path, output_legs
+        if weight_only and (output_path or output_legs):
+            raise ValueError(
+                "weight_only=True returns no path: it cannot be used with "
+                f"{'output_path' if output_path else 'output_legs'}=True"
             )
         # The graph whose weights are those of the metric
         graph_object = self.get_graph_object(metric)
@@ -925,7 +943,7 @@ class GeoGraphRouting:
             else:
                 had_ch_settings = graph_object._has_ch_settings
                 had_tnr_settings = graph_object._has_tnr_settings
-                pass_weight_only = (totals_only or length_only) and (
+                pass_weight_only = weight_only and (
                     algorithm_kwargs is None
                     or "weight_only" not in algorithm_kwargs
                 )
@@ -1007,7 +1025,7 @@ class GeoGraphRouting:
                 had_ch_settings = graph_object._has_ch_settings
                 had_tnr_settings = graph_object._has_tnr_settings
                 pass_weight_only = (
-                    (totals_only or length_only)
+                    weight_only
                     and (
                         algorithm_kwargs is None
                         or "weight_only" not in algorithm_kwargs
@@ -1053,28 +1071,26 @@ class GeoGraphRouting:
                 )
         # The search returned the weight of the route in the metric
         search_weight = output.pop("weight")
-        if metric == "length" and output_units == units:
-            metric_total = search_weight
+        if metric == "length" and output_length_units == units:
+            metric_weight = search_weight
         else:
-            metric_total = self._read_metric(metric).convert_total(
-                search_weight, output_units
+            metric_weight = self._read_metric(metric).convert_weight(
+                search_weight, output_length_units
             )
-        if totals_only:
-            return {"metric_totals": {metric: metric_total}}
-        if length_only:
-            return {"length": metric_total}
+        if weight_only:
+            return {"metric_weights": {metric: metric_weight}}
         return self._build_route_result(
             output,
             origin,
             destination,
             off_graph_circuity=off_graph_circuity,
-            output_units=output_units,
+            output_length_units=output_length_units,
             output_coordinate_path=output_coordinate_path,
             output_path=output_path,
             output_legs=output_legs,
             get_intermediate_nodes=get_intermediate_nodes,
             search_metric=metric,
-            search_total=metric_total,
+            search_metric_weight=metric_weight,
         )
 
     def _build_route_result(
@@ -1084,13 +1100,13 @@ class GeoGraphRouting:
         destination: Sequence[float],
         *,
         off_graph_circuity: float,
-        output_units: str,
+        output_length_units: str,
         output_coordinate_path: str,
         output_path: bool,
         output_legs: bool,
         get_intermediate_nodes: bool,
         search_metric: str | None = None,
-        search_total: float | None = None,
+        search_metric_weight: float | None = None,
         edge_ids: list[int] | None = None,
     ) -> dict:
         """Return the result of a route, as `get_shortest_path` describes it.
@@ -1099,19 +1115,19 @@ class GeoGraphRouting:
             route: A dict with the node ids of the route under `path`, such as the
                 result of a search. The method adds the other keys to it.
             origin, destination: The [latitude, longitude] of the query points.
-            off_graph_circuity, output_units, output_coordinate_path, output_path,
-                output_legs, get_intermediate_nodes: The arguments of
-                `get_shortest_path`.
-            search_metric: The metric that a search minimised, or None. Its total
-                in `metric_totals` is then `search_total`, not the sum of the
-                weights along the route.
-            search_total: The total of `search_metric` that the search returned,
-                converted by `convert_total`.
+            off_graph_circuity, output_length_units, output_coordinate_path,
+                output_path, output_legs, get_intermediate_nodes: The arguments
+                of `get_shortest_path`.
+            search_metric: The metric that a search minimised, or None. Its
+                weight in `metric_weights` is then `search_metric_weight`, not
+                the sum of the weights along the route.
+            search_metric_weight: The weight in `search_metric` that the search
+                returned, converted by `convert_weight`.
             edge_ids: The id of each edge of the route, or None. The method then
                 finds them when the result needs them.
 
         Returns:
-            `route`, with `length`, `metric_totals`, `coordinate_path`, and
+            `route`, with `length`, `metric_weights`, `coordinate_path`, and
             `long_first`, `legs` and `transfers` on request. `path` stays only with
             `output_path`.
         """
@@ -1119,27 +1135,27 @@ class GeoGraphRouting:
         # The key `length` of release 3.6.0 holds the length of the route, which
         # `get_path_weight` computes for a search by another metric
         if search_metric == "length":
-            length = search_total
+            length = search_metric_weight
         else:
             length = self.get_path_weight(
                 {"path": path, "coordinate_path": [origin, destination]},
                 off_graph_circuity=off_graph_circuity,
-                output_units=output_units,
+                output_length_units=output_length_units,
                 metric="length",
             )
         route["length"] = length
-        route["metric_totals"] = {"length": length}
+        route["metric_weights"] = {"length": length}
         has_metrics = bool(self._read_metrics())
         if edge_ids is None and (has_metrics or output_legs):
             edge_ids = self._find_edge_ids_of_path(path)
         if has_metrics:
-            route["metric_totals"].update(
-                self._get_metric_totals(
+            route["metric_weights"].update(
+                self._get_metric_weights_of_route(
                     path, edge_ids, origin, destination, off_graph_circuity
                 )
             )
         if search_metric is not None:
-            route["metric_totals"][search_metric] = search_total
+            route["metric_weights"][search_metric] = search_metric_weight
         route["coordinate_path"] = (
             [origin]
             + self._get_coordinate_path(
@@ -1164,7 +1180,9 @@ class GeoGraphRouting:
                 get_intermediate_nodes,
             )
             for leg in route["legs"]:
-                self._format_leg(leg, output_units, output_coordinate_path)
+                self._format_leg(
+                    leg, output_length_units, output_coordinate_path
+                )
         if not output_path:
             del route["path"]
         return route
@@ -1178,7 +1196,7 @@ class GeoGraphRouting:
         max_paths: int | None = None,
         dominance_tolerance: float = 0.0,
         max_search_labels: int | None = 30_000_000,
-        output_units: str = "km",
+        output_length_units: str = "km",
         off_graph_circuity: float | None = None,
         snap_to_node_modes: list[str] | None = None,
         output_coordinate_path: str = "list_of_lists",
@@ -1190,15 +1208,15 @@ class GeoGraphRouting:
         Function:
 
         - Identify every best trade-off between two points for several metrics, such as hours and euros: every Pareto path
-        - A path dominates another path when its total is not above the other's in any metric of `metrics`, and below it in one at least. A Pareto path is a path that no other path dominates. The totals of the Pareto paths form the Pareto front
+        - A path dominates another path when its weight is not above the other's in any metric of `metrics`, and below it in one at least. A Pareto path is a path that no other path dominates. The weights of the Pareto paths form the Pareto front
         - Return a list with one dictionary for each Pareto path.
-          The list is sorted by the total of the first metric of `metrics`, then of the second, and so on.
-          Each dictionary has the keys of a result of `get_shortest_path`: `length`, `metric_totals`, `coordinate_path`, and `path`, `legs` and `transfers` on request.
-          `metric_totals` gives the total of every metric of the geograph, also of a metric that `metrics` does not name
+          The list is sorted by the weight in the first metric of `metrics`, then in the second, and so on.
+          Each dictionary has the keys of a result of `get_shortest_path`: `length`, `metric_weights`, `coordinate_path`, and `path`, `legs` and `transfers` on request.
+          `metric_weights` gives the weight of the path in every metric of the geograph, also in a metric that `metrics` does not name
         - EG: `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "euros"])` returns the fastest path, the cheapest path, and every path between them that no other path makes both faster and cheaper
         - Notes:
             - A search by a weighted sum of the metrics finds only the Pareto paths on the convex hull of the front. This call finds them all
-            - Of several paths with the same totals in the metrics of `metrics`, one is returned
+            - Of several paths with the same weights in the metrics of `metrics`, one is returned
             - Each query point snaps to its closest node.
               Sometimes the straight line between the two points is not longer than the line from one of the points to its closest node.
               The result is then this straight line alone, as in `get_shortest_path`
@@ -1210,11 +1228,11 @@ class GeoGraphRouting:
               A loaded network is already reduced, because its loader reduces it.
               A network loaded without the node mode `road` makes fewer labels
             - On a reduced geograph (`create_reduction()`), the search runs on the kept nodes of the reduction and returns the same Pareto paths, with fewer labels.
-              Of several paths with the same totals, it may return another one.
+              Of several paths with the same weights, it may return another one.
               The reduced geograph adds the weights of the edges of a route in another order than the network.
-              So a total can differ in its last digits, by the rounding of a sum.
-              When two totals differ only by this rounding, the reduced geograph and the network can return one path more or less.
-              With `max_paths`, they can also differ in one path whose total of the first metric equals the total of another path.
+              So a weight can differ in its last digits, by the rounding of a sum.
+              When two weights differ only by this rounding, the reduced geograph and the network can return one path more or less.
+              With `max_paths`, they can also differ in one path whose weight in the first metric equals the weight of another path.
               The first search after `create_reduction()`, or after a change of the metrics, builds the graph of the kept nodes once.
               A geograph whose metrics are `length` and sums of `length` alone searches the network, because its reduction holds the lengths alone
             - A reduction that does not store its routes to the boundary (`routes_to_the_boundary` of `create_reduction()`) makes the search walk the chain of each reduced end.
@@ -1238,26 +1256,26 @@ class GeoGraphRouting:
 
         - `max_paths`
             - Type: int | None
-            - What: The largest count of paths to return, 1 or more. The result then holds the `max_paths` Pareto paths with the smallest totals of the first metric of `metrics`, and the search stops when it has found them
+            - What: The largest count of paths to return, 1 or more. The result then holds the `max_paths` Pareto paths with the smallest weights in the first metric of `metrics`, and the search stops when it has found them
             - Default: None (every Pareto path)
         - `dominance_tolerance`
             - Type: float
-            - What: A path is not returned when a returned path has, in every metric of `metrics`, a total at most `1 + dominance_tolerance` times its own. Each Pareto path then has a returned path within this factor of it in every metric
+            - What: A path is not returned when a returned path has, in every metric of `metrics`, a weight at most `1 + dominance_tolerance` times its own. Each Pareto path then has a returned path within this factor of it in every metric
             - Default: 0 (every Pareto path)
             - Note: EG: With 0.01, a path is left out when a returned path is within 1 % of it in every metric
         - `max_search_labels`
             - Type: int | None
             - What: The count of labels at which the search stops, 1 or more. A label is a path from the origin to one node, which the search keeps while no other path to this node is better on every metric
             - Default: 30,000,000. None sets no limit
-            - Note: A search that stops returns the Pareto paths that it found, and warns. These paths are every Pareto path below a total of the first metric of `metrics`, which the warning gives. A search that stops before it finds a path raises a MemoryError
+            - Note: A search that stops returns the Pareto paths that it found, and warns. These paths are every Pareto path below a weight in the first metric of `metrics`, which the warning gives. A search that stops before it finds a path raises a MemoryError
             - Note: With two metrics, one million labels take about 40 MB of memory with the C++ extension, and about 150 MB in pure Python. The default is sized for the C++ extension: its 30 million labels take about 1.2 GB with it, and about 4.5 GB in pure Python
-        - `output_units`
+        - `output_length_units`
             - Type: str
             - What: The units of `length`, as in `get_shortest_path`
             - Default: 'km'
         - `off_graph_circuity`
             - Type: int | float | None
-            - What: The multiplier of the length of the two off-graph legs in the totals, as in `get_shortest_path`
+            - What: The multiplier of the length of the two off-graph legs in the weights, as in `get_shortest_path`
             - Default: None, which takes `self.default_off_graph_circuity`
         - `snap_to_node_modes`
             - Type: list of str | None
@@ -1330,7 +1348,8 @@ class GeoGraphRouting:
                 max_search_labels=max_search_labels or 0,
             )
             # The search stopped at max_search_labels: the paths found are the
-            # Pareto paths whose first total is below first_key_at_stop
+            # Pareto paths whose weight in the first metric is below
+            # first_key_at_stop
             if first_key_at_stop < inf:
                 advice = (
                     "give a larger max_search_labels, or load the network with "
@@ -1353,7 +1372,7 @@ class GeoGraphRouting:
                         f"search keeps. To find a path, {advice}"
                     )
                     raise error
-                # The bound in the units of `metric_totals`. Each path also has
+                # The bound in the units of `metric_weights`. Each path also has
                 # two off-graph legs. The nodes of one junction share one point,
                 # so every pair of an origin node and a destination node gives
                 # the same legs.
@@ -1363,10 +1382,10 @@ class GeoGraphRouting:
                     origin,
                     destination,
                 )
-                bound = first_metric.convert_total(
+                bound = first_metric.convert_weight(
                     first_key_at_stop
                     + off_graph_km * first_metric.off_graph_weight_per_km,
-                    output_units,
+                    output_length_units,
                 )
                 # Six digits, rounded down: the printed bound is never above
                 # the true one
@@ -1377,7 +1396,7 @@ class GeoGraphRouting:
                 warnings.warn(
                     "The search stopped at max_search_labels="
                     f"{max_search_labels} labels. The result holds "
-                    f"{len(paths)} path(s): every Pareto path whose total of "
+                    f"{len(paths)} path(s): every Pareto path whose weight in "
                     f"{metrics[0]!r} is below {bound_text}. Paths above it may "
                     f"be missing. For every Pareto path, {advice} For the "
                     "first Pareto paths only, give max_paths.",
@@ -1397,7 +1416,7 @@ class GeoGraphRouting:
                 origin,
                 destination,
                 off_graph_circuity=off_graph_circuity,
-                output_units=output_units,
+                output_length_units=output_length_units,
                 output_coordinate_path=output_coordinate_path,
                 output_path=output_path,
                 output_legs=output_legs,
@@ -1467,33 +1486,33 @@ class GeoGraphRouting:
             dominance_tolerance=dominance_tolerance,
             max_search_labels=max_search_labels,
         )
-        # The totals of each path along the edges of the network, as the
-        # search on the network adds them. The totals of the reduction add the
+        # The weights of each path along the edges of the network, as the
+        # search on the network adds them. The weights of the reduction add the
         # weights of a route from its kept node, so they can differ in the last
         # bit, and two paths can then both stay. A path is dropped when another
         # path is not above it in any metric: of two paths with the same
-        # totals, the first one stays.
+        # weights, the first one stays.
         edge_ids_of_paths = []
-        totals_of_paths = []
+        weights_of_paths = []
         for path in found_paths:
             edge_ids = self._find_edge_ids_of_path(path)
             edge_ids_of_paths.append(edge_ids)
-            totals_of_paths.append(
+            weights_of_paths.append(
                 tuple(
                     _add_path_weights(weights, edge_ids)
                     for weights in metric_weights
                 )
             )
         kept_paths = [
-            (totals, path, edge_ids)
-            for path_id, (path, edge_ids, totals) in enumerate(
-                zip(found_paths, edge_ids_of_paths, totals_of_paths)
+            (path_weights, path, edge_ids)
+            for path_id, (path, edge_ids, path_weights) in enumerate(
+                zip(found_paths, edge_ids_of_paths, weights_of_paths)
             )
             if not any(
                 other_id != path_id
-                and all(map(le, other_totals, totals))
-                and (other_totals != totals or other_id < path_id)
-                for other_id, other_totals in enumerate(totals_of_paths)
+                and all(map(le, other_path_weights, path_weights))
+                and (other_path_weights != path_weights or other_id < path_id)
+                for other_id, other_path_weights in enumerate(weights_of_paths)
             )
         ]
         kept_paths.sort(key=itemgetter(0))
@@ -1594,7 +1613,7 @@ class GeoGraphRouting:
                     # The built-in haversine heuristic is computed natively in the C++ build
                     latitudes, longitudes = self._get_node_radians()
                     algorithm_kwargs.pop("heuristic_fn")
-                    # The total of a route of the length d is at least d times
+                    # The weight of a route of the length d is at least d times
                     # `min_weight_per_length_unit`: the radius times it is the bound.
                     radius = earth_radius[
                         self.geograph_units
@@ -1663,36 +1682,6 @@ class GeoGraphRouting:
                 for node_id, length in destination_id.items()
             },
         )
-
-    def _check_totals_arguments(
-        self,
-        metric: str,
-        length_only: bool,
-        totals_only: bool,
-        output_path: bool,
-        output_legs: bool,
-    ) -> None:
-        """Raise a ValueError when `totals_only` comes with an argument that needs
-        the path, or when `length_only` comes with a metric other than `length`.
-        Warn that `length_only` is deprecated."""
-        if totals_only and (output_path or output_legs):
-            raise ValueError(
-                "totals_only=True returns no path: it cannot be used with "
-                f"{'output_path' if output_path else 'output_legs'}=True"
-            )
-        if length_only:
-            # `length_only` of release 3.6.0 gives a length, and no other total
-            if metric != "length":
-                raise ValueError(
-                    "length_only=True gives the length of a route by length. "
-                    f"For the metric {metric!r}, use totals_only=True"
-                )
-            warn_deprecated(
-                "The parameter `length_only`",
-                stacklevel=4,
-                instead="Use `totals_only=True`: it returns "
-                "{'metric_totals': {metric: total}}",
-            )
 
     def _find_route(
         self,
@@ -1817,7 +1806,7 @@ class GeoGraphRouting:
         self,
         nodes: list[dict[str, float]],
         off_graph_circuity: float = 1,
-        output_units: str = "km",
+        output_length_units: str = "km",
         silent: bool | None = None,
         *,
         metric: str | None = None,
@@ -1845,26 +1834,26 @@ class GeoGraphRouting:
             - Type: float | int
             - What: The circuity to apply to the distance calculations for nodes that are not in the graph
             - Default: 1
-        - `output_units`
+        - `output_length_units`
             - Type: str
             - What: The units of the output distance matrix
             - Default: 'km'
             - Options: 'km', 'm', 'mi', 'ft'
-            - Note: Ignored when the matrix holds the totals of a metric other than 'length'
+            - Note: Ignored when the matrix holds the weights in a metric other than 'length'
         - `silent`
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `metric`
             - Type: str
-            - What: The name of the metric to minimise, a name of `metrics`: the path between two nodes is the one with the smallest total of this metric
-            - Note: With a metric other than `length`, a value of the matrix is the total of this metric, not a length. `get_shortest_path` returns both: `length` and `metric_totals`
+            - What: The name of the metric to minimise, a name of `metrics`: the path between two nodes is the one with the smallest weight in this metric
+            - Note: With a metric other than `length`, a value of the matrix is the weight in this metric, not a length. `get_shortest_path` returns both: `length` and `metric_weights`
             - Default: None (the `default_metric` of the geograph, which is 'length' unless a loader or the caller set it)
         - `output_metric`
             - Type: str | None
-            - What: The name of the metric that the matrix holds: the entry at (i, j) is the total of this metric along the path between node i and node j
+            - What: The name of the metric that the matrix holds: the entry at (i, j) is the weight in this metric of the path between node i and node j
             - Default: None (the metric of `metric`)
             - Notes:
                 - EG: `geograph.distance_matrix(nodes, metric="hours", output_metric="length")` gives the lengths of the fastest paths
-                - With an `output_metric` other than `metric`, the call is slower: it reads the path of each pair, where it otherwise reads only its total
+                - With an `output_metric` other than `metric`, the call is slower: it reads the path of each pair, where it otherwise reads only its weight
         - `snap_to_node_modes`
             - Type: list of str | None
             - What: The names of the node modes (see `node_modes`) that the nodes of the matrix may snap to, as in `get_shortest_path`
@@ -1875,7 +1864,7 @@ class GeoGraphRouting:
         - A list of lists representing the distance matrix between the nodes
         - The distance matrix is a square matrix where the entry at (i, j) is the distance between node i and node j
         - A pair of nodes without a path has the distance None, and the call warns once with the number of such pairs
-        - The distances are in the units specified by `output_units`
+        - The distances are in the units specified by `output_length_units`
         - An unknown `metric` or `output_metric` raises a ValueError
         - EG:
         ```
@@ -1894,7 +1883,9 @@ class GeoGraphRouting:
         if output_metric is None:
             output_metric = metric
         output_metric_record = self._read_metric(output_metric)
-        dist_multiplier = output_metric_record.convert_total(1, output_units)
+        dist_multiplier = output_metric_record.convert_weight(
+            1, output_length_units
+        )
         # The weight of an off-graph leg is its km times the weight of 1 km
         off_graph_weight_per_km = (
             output_metric_record.off_graph_weight_per_km * dist_multiplier
@@ -1953,7 +1944,9 @@ class GeoGraphRouting:
                             origin_id=entry_idx_start,
                             destination_id=entry_idx_end,
                         )["path"]
-                        weight = self._get_path_total(path, output_metric)
+                        weight = self._get_path_weight_in_metric(
+                            path, output_metric
+                        )
                     output_matrix[node_idx_start][node_idx_end] = (
                         (weight * dist_multiplier)
                         + entry_length_start

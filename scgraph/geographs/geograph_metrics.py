@@ -367,7 +367,7 @@ class GeoGraphMetrics:
         """
         Function:
 
-        - Create a metric: one weight for each edge, under a name. `get_shortest_path(metric=name)` then finds the route with the smallest total of these weights
+        - Create a metric: one weight for each edge, under a name. `get_shortest_path(metric=name)` then finds the route with the smallest weight in this metric: the sum of the weights of its edges
         - Every optional argument is None by default. A call gives exactly one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`. A weight is a number of zero or more. None in place of a weight closes its edges: no route by this metric takes them. An edge mode is the kind of transport of an edge: `road`, `rail`, `sea` or `air`
         - By default (`lazy=False`), the call computes the weights at once. With `lazy=True`, the call checks argument types, metric names, class and mode keys, and `off_graph_weight_per_km`, and defers edge checks and weight computation until `prepare()` or the next read. A metric of the same name is replaced, and no other metric changes
         - The geograph keeps the definition of the metric across edits and `reset_cache()`. After an edit, the geograph drops the weights in O(1) and computes them again lazily at `prepare()` or the next read. If an edge named in `edge_weights` was removed, recomputation raises `ValueError`.

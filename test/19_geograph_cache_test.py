@@ -34,8 +34,8 @@ def test_cached_results_match_uncached(us_freeway):
                 origin,
                 dest,
                 algorithm_fn="cached_shortest_path",
-                length_only=True,
-            )["length"]
+                weight_only=True,
+            )["metric_weights"]["length"]
             assert (
                 abs(length - cached) + abs(length - cached_len_only) <= 0.001
             ), (

@@ -131,12 +131,12 @@ def _grid_geograph():
     }
 
 
-def _paths_and_totals(results):
+def _paths_and_weights(results):
     return [
         (
             result["path"],
-            result["metric_totals"]["hours"],
-            result["metric_totals"]["euros"],
+            result["metric_weights"]["hours"],
+            result["metric_weights"]["euros"],
         )
         for result in results
     ]
@@ -155,19 +155,22 @@ def test_pareto_paths_include_the_path_that_no_weighted_sum_finds(
         ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
     )
 
-    assert _paths_and_totals(results) == [
+    assert _paths_and_weights(results) == [
         ([0, 1, 3], 1, 10),
         ([0, 2, 3], 6, 6),
         ([0, 3], 10, 1),
     ]
 
 
-def test_max_paths_keeps_the_paths_with_the_smallest_first_total():
+def test_max_paths_keeps_the_paths_with_the_smallest_first_weight():
     results = _example_geograph().get_pareto_paths(
         ORIGIN, DESTINATION, ["hours", "euros"], max_paths=2, output_path=True
     )
 
-    assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 2, 3], 6, 6)]
+    assert _paths_and_weights(results) == [
+        ([0, 1, 3], 1, 10),
+        ([0, 2, 3], 6, 6),
+    ]
 
 
 def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
@@ -180,10 +183,10 @@ def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
         output_path=True,
     )
 
-    assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
+    assert _paths_and_weights(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
 
 
-def test_a_path_is_not_returned_when_another_has_the_same_first_total_and_a_smaller_second_total():
+def test_a_path_is_not_returned_when_another_has_the_same_first_weight_and_a_smaller_second_weight():
     # The paths 0-1 and 0-2-1 both reach node 1 in 1 hour. The path 0-1 has
     # 5 euros. The path 0-2-1 has 2 euros, so it dominates the path 0-1. The two
     # paths have the same hours, so only their euros decide which path the search
@@ -195,7 +198,7 @@ def test_a_path_is_not_returned_when_another_has_the_same_first_total_and_a_smal
         ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
     )
 
-    assert _paths_and_totals(results) == [([0, 2, 1, 3], 2, 3)]
+    assert _paths_and_weights(results) == [([0, 2, 1, 3], 2, 3)]
 
 
 def _example_search():
@@ -245,7 +248,7 @@ def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths(
             output_path=True,
         )
 
-    assert _paths_and_totals(results) == expected
+    assert _paths_and_weights(results) == expected
 
 
 def test_a_search_stopped_before_its_first_path_raises_a_memory_error():
@@ -264,7 +267,10 @@ def test_pareto_paths_take_no_edge_that_a_metric_closes():
         ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
     )
 
-    assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 2, 3], 6, 6)]
+    assert _paths_and_weights(results) == [
+        ([0, 1, 3], 1, 10),
+        ([0, 2, 3], 6, 6),
+    ]
 
 
 @REDUCTIONS
@@ -285,7 +291,7 @@ def test_no_path_with_open_edges_raises_path_not_found(
         geograph.get_pareto_paths(*points, ["hours", "euros"])
 
 
-def test_the_bound_of_a_stopped_search_is_the_total_of_the_next_pareto_path():
+def test_the_bound_of_a_stopped_search_is_the_weight_of_the_next_pareto_path():
     # Each edge is as many km long as it has hours, so the length orders the
     # paths as the hours do. Each point is 0.01 degree from its node: each path
     # has two off-graph legs. With 6 labels, the search stops before it takes
@@ -305,7 +311,7 @@ def test_the_bound_of_a_stopped_search_is_the_total_of_the_next_pareto_path():
             destination,
             ["length", "euros"],
             max_search_labels=6,
-            output_units="m",
+            output_length_units="m",
         )
 
     bound = float(
@@ -322,7 +328,7 @@ def test_length_is_a_metric_of_the_pareto_paths():
     )
 
     assert [
-        (result["path"], result["length"], result["metric_totals"]["euros"])
+        (result["path"], result["length"], result["metric_weights"]["euros"])
         for result in results
     ] == [([0, 3], 1, 1)]
 
@@ -377,7 +383,7 @@ def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
         output_path=True,
     )
 
-    assert _paths_and_totals(results) == _paths_and_totals(expected)
+    assert _paths_and_weights(results) == _paths_and_weights(expected)
 
 
 def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
@@ -405,8 +411,8 @@ def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
     assert [
         (
             result["path"],
-            result["metric_totals"]["hours"],
-            result["metric_totals"]["tolls"],
+            result["metric_weights"]["hours"],
+            result["metric_weights"]["tolls"],
         )
         for result in results
     ] == [([0, 1, 3], 1, 11), ([0, 1, 2, 3], 6, 3)]

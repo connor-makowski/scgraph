@@ -22,7 +22,7 @@ def _fresh():
 
 def test_add_edge():
     g = _fresh()
-    g.add_edge(origin_id=0, destination_id=3, distance=50, symmetric=True)
+    g.add_edge(origin_id=0, destination_id=3, length=50, symmetric=True)
     assert_result(
         g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
         {"coordinate_path": [[0, 0], [0, 0], [1, 1], [1, 1]], "length": 50},
@@ -46,7 +46,7 @@ def test_add_coord_edge():
     g.add_coord_edge(
         origin_coord_dict={"latitude": 0.1, "longitude": 0.1},
         destination_coord_dict={"latitude": 0.9, "longitude": 0.9},
-        distance=50,
+        length=50,
         symmetric=True,
     )
     assert_result(
@@ -76,7 +76,7 @@ def test_graph_shows_a_node_and_an_edge_added_to_the_geograph():
     new_id = g.add_coord_node(
         coord_dict={"latitude": 0.5, "longitude": 0.5}, auto_edge=False
     )
-    g.add_edge(origin_id=0, destination_id=new_id, distance=7)
+    g.add_edge(origin_id=0, destination_id=new_id, length=7)
 
     assert g.graph[0] == {1: 100, 2: 200, new_id: 7}
     assert g.graph[new_id] == {}

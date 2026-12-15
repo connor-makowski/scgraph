@@ -99,9 +99,9 @@ euros_per_km = {"road": 1.2, "rail": 0.4, "sea": 0.1, "air": 5}
 europe.create_metric("euros", weight_per_km=euros_per_km, off_graph_weight_per_km=1.2, weight_at_hub={"port": {"sea": 300}, "airport": {"air": 200}})
 
 route = europe.get_shortest_path(origin_node=paris, destination_node=berlin, metric="euros", output_legs=True)
-print(route["length"], route["metric_totals"]["euros"])  # the km and the euros of the cheapest route
+print(route["length"], route["metric_weights"]["euros"])  # the km and the euros of the cheapest route
 for leg in route["legs"]:
-    print(leg["edge_mode"], round(leg["metric_totals"]["euros"]), "euros")
+    print(leg["edge_mode"], round(leg["metric_weights"]["euros"]), "euros")
 ```
 
 The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md) adds weighted sums, functions of an edge and closed canals.

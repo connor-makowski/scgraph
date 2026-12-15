@@ -11,7 +11,7 @@ from scgraph.snapping.node_snapping import (
     LazyEveryNodeSnapIndex,
     get_connected_node_distances,
 )
-from scgraph.search.graph_utils import check_node_id
+from scgraph.search.graph_utils import check_node_id, check_number
 from scgraph.network_model.node_modes import (
     check_node_mode_count,
     check_node_mode_name,
@@ -23,7 +23,7 @@ class GeoGraphModifiers:
         self,
         origin_id: int,
         destination_id: int,
-        distance: float,
+        length: float,
         symmetric: bool = False,
         *,
         edge_class: str | None = None,
@@ -41,7 +41,7 @@ class GeoGraphModifiers:
         Required Arguments:
 
         - `origin_id`, `destination_id`: The ids of the two nodes of the edge
-        - `distance`: The length of the edge, in `geograph_units`
+        - `length`: The length of the edge, in `geograph_units`
 
         Optional Arguments:
 
@@ -50,15 +50,17 @@ class GeoGraphModifiers:
 
         Raises:
 
-        - `TypeError`: A node id is not an integer, or the distance is not a number
-        - `ValueError`: The origin id or the destination id is not in the geograph, the distance is NaN, or `edge_class` is not a name of `classes`
+        - `TypeError`: A node id is not an integer, or the length is not a number
+        - `ValueError`: The origin id or the destination id is not in the geograph, the length is NaN, or `edge_class` is not a name of `classes`
         """
+        # The graph would name this argument `weight` in its error.
+        check_number(length, "length")
         self._edge_classes.check_class(edge_class)
         edit_count_before = self.graph_object._edit_count
         self.graph_object.add_edge(
             origin_id=origin_id,
             destination_id=destination_id,
-            weight=distance,
+            weight=length,
             symmetric=symmetric,
         )
         if self.graph_object._edit_count != edit_count_before:
@@ -144,7 +146,7 @@ class GeoGraphModifiers:
         origin_coord_dict: dict[str, float],
         destination_coord_dict: dict[str, float],
         symmetric: bool = True,
-        distance: float | None = None,
+        length: float | None = None,
         circuity: float = 1,
         *,
         edge_class: str | None = None,
@@ -173,13 +175,13 @@ class GeoGraphModifiers:
             - Type: bool
             - What: Whether to add the edge in both directions
             - Default: True
-        - `distance`
+        - `length`
             - Type: int | float | None
-            - What: The distance to use for the edge. If None, the haversine distance between the origin and destination nodes (the closest nodes to the provided ones) will be used (with circuity applied)
+            - What: The length to use for the edge. If None, the haversine distance between the origin and destination nodes (the closest nodes to the provided ones) will be used (with circuity applied)
             - Default: None
         - `circuity`
             - Type: int | float
-            - What: The circuity to apply to the distance calculation if distance is None
+            - What: The circuity to apply to the distance calculation if length is None
             - Default: 1
         - `edge_class`
             - Type: str | None
@@ -200,8 +202,8 @@ class GeoGraphModifiers:
         closest_destination_idx = self.snap_index.closest_idx(
             point=destination_node
         )
-        if distance is None:
-            distance = (
+        if length is None:
+            length = (
                 haversine(
                     self.nodes[closest_origin_idx],
                     self.nodes[closest_destination_idx],
@@ -211,7 +213,7 @@ class GeoGraphModifiers:
         self.add_edge(
             origin_id=closest_origin_idx,
             destination_id=closest_destination_idx,
-            distance=distance,
+            length=length,
             symmetric=symmetric,
             edge_class=edge_class,
         )
@@ -410,7 +412,7 @@ class GeoGraphModifiers:
         self.add_edge(
             origin_id=origin_idx,
             destination_id=destination_idx,
-            distance=haversine(
+            length=haversine(
                 self.nodes[origin_idx], self.nodes[destination_idx]
             ),
             symmetric=symmetric,

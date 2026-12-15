@@ -16,7 +16,7 @@ world_sea = GeoGraph.load_geograph("world_sea")
 route = world_sea.get_shortest_path(
     origin_node={"latitude": 31.23, "longitude": 121.47},       # Shanghai
     destination_node={"latitude": 32.08, "longitude": -81.09},  # Savannah, GA
-    output_units="mi",  # km (the default), m, mi or ft
+    output_length_units="mi",  # km (the default), m, mi or ft
     output_path=True,
 )
 route["length"]           # the miles of the route
@@ -26,11 +26,11 @@ route["path"]             # the node ids of the route
 
 The result is a dictionary. It always has three keys:
 
-- `length`: the length of the route, in `output_units`.
+- `length`: the length of the route, in `output_length_units`.
 - `coordinate_path`: the points of the route, as `[latitude, longitude]` pairs. `output_coordinate_path` chooses another form.
-- `metric_totals`: the **total** of each metric, `length` among them. A **metric** gives each edge a weight under a name, such as its hours. Its total is the sum of these weights along the route.
+- `metric_weights`: the **weight** of the route in each metric, `length` among them. A **metric** gives each edge a weight under a name, such as its hours. The weight of the route is the sum of these weights along the route.
 
-`totals_only=True` returns only `{"metric_totals": {metric: total}}`. It replaces the deprecated `length_only` of `get_shortest_path`. The searches of `Graph` have a `weight_only` ([Choosing an Algorithm](#choosing-an-algorithm)).
+`weight_only=True` returns only `{"metric_weights": {metric: weight}}`. The searches of `Graph` have a `weight_only` too ([Choosing an Algorithm](#choosing-an-algorithm)).
 
 A query can add these keys:
 
@@ -155,13 +155,13 @@ cities = [
     {"latitude": 29.7604, "longitude": -95.3698},   # Houston
 ]
 
-matrix = north_america.distance_matrix(cities, output_units="km")
+matrix = north_america.distance_matrix(cities, output_length_units="km")
 matrix[0][1]  # the km from Los Angeles to New York City
 ```
 
 The two directions of a pair can differ a little: a one-way road is followed in its direction. A pair without a route has the distance `None`.
 
-With a metric, the matrix holds the totals of this metric. `output_metric` names another metric, and the matrix holds its totals on the same routes:
+With a metric, the matrix holds the weights in this metric. `output_metric` names another metric, and the matrix holds the weights in it on the same routes:
 
 ```py
 north_america.create_metric("hours", weight_per_km={"road": 1 / 80}, off_graph_weight_per_km=1 / 30)
@@ -371,7 +371,7 @@ route = world_sea.get_shortest_path(
 - `geograph.haversine`: the great-circle distance. It is exact, and the C++ build computes it inside the search.
 - `geograph.cheap_ruler`: a fast approximate distance (the method of Mapbox).
 
-With any metric, scgraph scales its two heuristics to the weights of the metric. It does not scale a function of your own. Such a function must never exceed the total of the metric left to the destination.
+With any metric, scgraph scales its two heuristics to the weights of the metric. It does not scale a function of your own. Such a function must never exceed the weight in the metric that is left to the destination.
 
 A function of your own receives two node ids: a node that the search reaches, and one of the destination nodes of the query, also on a reduced graph. The search calls it once for each such pair.
 
