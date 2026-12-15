@@ -420,7 +420,7 @@ def test_a_node_added_with_a_class_gives_it_to_its_edges(network):
     # The west town is the closest node: 0.01 degree north of the new node.
     node_id = network.add_coord_node(
         {"latitude": -0.01, "longitude": 0.0},
-        node_addition_type="closest",
+        snap_type="closest",
         edge_class="road_connector",
     )
 
@@ -680,8 +680,8 @@ def test_an_a_star_search_by_length_finds_the_shortest_path(heuristic_name):
     route = geograph.get_route(
         origin={"latitude": 0, "longitude": 0},
         destination={"latitude": 0, "longitude": 2},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        snap_type="closest",
+        destination_snap_type="closest",
         algorithm_fn="a_star",
         algorithm_kwargs={"heuristic_fn": getattr(geograph, heuristic_name)},
     )
@@ -1123,7 +1123,7 @@ def test_a_route_by_a_metric_has_the_smallest_weight_in_this_metric(
 
     # The railway: 31 minutes and 96 km, so a cost of 2 × 31 + 0.5 × 96 = 110.
     # An off-graph leg counts its km times the off-graph circuity, and not
-    # times the node addition circuity of the search, which is 4. 1 km of it
+    # times the snap circuity of the search, which is 4. 1 km of it
     # takes 4 minutes and costs 2 × 4 + 0.5 = 8.5.
     off_graph_km = 2 * OFF_GRAPH_LEG_KM * 2
     assert route["path"] == RAILWAY_PATH
@@ -1747,15 +1747,15 @@ POINT_NEAR_THE_JUNCTION = {"latitude": 0.0, "longitude": 0.3}
 
 
 # The other tests snap with the default type, 'closest'.
-@pytest.mark.parametrize("node_addition_type", ["quadrant", "all"])
+@pytest.mark.parametrize("snap_type", ["quadrant", "all"])
 def test_a_query_point_snaps_only_to_nodes_of_the_node_modes_of_the_query(
-    network, node_addition_type
+    network, snap_type
 ):
     route = network.get_route(
         POINT_NEAR_THE_EAST_TOWN,
         POINT_NEAR_THE_JUNCTION,
         snap_to_node_modes=["rail"],
-        node_addition_type=node_addition_type,
+        snap_type=snap_type,
         output_path=True,
     )
 

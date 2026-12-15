@@ -448,7 +448,7 @@ def test_an_added_node_is_reached_from_each_street_of_a_junction(tmp_path):
     streets = _load(tmp_path, NO_LEFT_TURN_AT_B)
     # A depot 0.001 degree north of B, joined to the closest junction
     depot = {"latitude": 0.001, "longitude": 0.01}
-    streets.add_coord_node(depot, node_addition_type="closest")
+    streets.add_coord_node(depot, snap_type="closest")
     depot_km = great_circle_km(_POINTS[B], (0.001, 0.01))
     lengths = {
         origin: streets.get_route(

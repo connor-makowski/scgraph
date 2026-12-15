@@ -320,8 +320,8 @@ def test_cached_shortest_path_same_node_overlap(sample_graph, graph_class):
     assert abs(res["weight"] - 7.0) < 1e-6
 
 
-def test_geograph_immutability_all_node_addition_types(marnet):
-    """Test that all node_addition_types do not mutate the underlying graph or nodes."""
+def test_geograph_immutability_all_snap_types(marnet):
+    """Test that all snap_types do not mutate the underlying graph or nodes."""
     orig_graph_len = len(marnet.graph_object.graph)
     orig_nodes_len = len(marnet.nodes)
     origin = {"latitude": 30.0, "longitude": 160.0}
@@ -333,8 +333,8 @@ def test_geograph_immutability_all_node_addition_types(marnet):
         res = marnet.get_route(
             origin,
             dest,
-            node_addition_type=add_type,
-            destination_node_addition_type=add_type,
+            snap_type=add_type,
+            destination_snap_type=add_type,
             output_path=True,
         )
         assert (
@@ -348,8 +348,8 @@ def test_geograph_immutability_all_node_addition_types(marnet):
         assert res["length"] > 0
 
 
-def test_geograph_all_node_addition_type_across_algorithms(marnet):
-    """Test GeoGraph with node_addition_type='all' across all algorithms on marnet."""
+def test_geograph_all_snap_type_across_algorithms(marnet):
+    """Test GeoGraph with snap_type='all' across all algorithms on marnet."""
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
@@ -380,9 +380,9 @@ def test_geograph_all_node_addition_type_across_algorithms(marnet):
             dest,
             algorithm_fn=algo,
             algorithm_kwargs=kwargs,
-            node_addition_type="all",
-            destination_node_addition_type="all",
-            node_addition_lat_lon_bound=5,
+            snap_type="all",
+            destination_snap_type="all",
+            snap_lat_lon_bound=5,
         )
         results[algo] = res["length"]
 
@@ -545,15 +545,15 @@ def test_geograph_cached_shortest_path_multiple_exit_snapping(marnet):
         origin,
         dest,
         algorithm_fn="cached_shortest_path",
-        node_addition_type="closest",
-        destination_node_addition_type="quadrant",
+        snap_type="closest",
+        destination_snap_type="quadrant",
     )
     res_dijk_quad = marnet.get_route(
         origin,
         dest,
         algorithm_fn="dijkstra",
-        node_addition_type="closest",
-        destination_node_addition_type="quadrant",
+        snap_type="closest",
+        destination_snap_type="quadrant",
     )
     assert abs(res_quad["length"] - res_dijk_quad["length"]) < 1e-3
     assert res_quad["coordinate_path"] == res_dijk_quad["coordinate_path"]
@@ -563,17 +563,17 @@ def test_geograph_cached_shortest_path_multiple_exit_snapping(marnet):
         origin,
         dest,
         algorithm_fn="cached_shortest_path",
-        node_addition_type="closest",
-        destination_node_addition_type="all",
-        node_addition_lat_lon_bound=5,
+        snap_type="closest",
+        destination_snap_type="all",
+        snap_lat_lon_bound=5,
     )
     res_dijk_all = marnet.get_route(
         origin,
         dest,
         algorithm_fn="dijkstra",
-        node_addition_type="closest",
-        destination_node_addition_type="all",
-        node_addition_lat_lon_bound=5,
+        snap_type="closest",
+        destination_snap_type="all",
+        snap_lat_lon_bound=5,
     )
     assert abs(res_all["length"] - res_dijk_all["length"]) < 1e-3
     assert res_all["coordinate_path"] == res_dijk_all["coordinate_path"]
@@ -587,8 +587,8 @@ def test_geograph_direct_connection(marnet):
     res = marnet.get_route(
         origin,
         dest,
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        snap_type="closest",
+        destination_snap_type="closest",
     )
     assert len(res["coordinate_path"]) == 2
     assert res["coordinate_path"][0] == [30.001, 160.001]
@@ -599,19 +599,19 @@ def test_geograph_direct_connection(marnet):
 def test_geograph_direct_connection_shorter_than_network(marnet):
     """Test that two off-graph points close to each other take the direct connection
 
-    when direct haversine * node_addition_circuity is shorter than the network route.
+    when direct haversine * snap_circuity is shorter than the network route.
     """
     origin = {"latitude": 30.001, "longitude": 160.001}
     dest = {"latitude": 30.002, "longitude": 160.001}
 
-    # Off graph circuity 1.2, node_addition_circuity 2.0
+    # Off graph circuity 1.2, snap_circuity 2.0
     res = marnet.get_route(
         origin,
         dest,
-        node_addition_type="quadrant",
-        destination_node_addition_type="quadrant",
+        snap_type="quadrant",
+        destination_snap_type="quadrant",
         off_graph_circuity=1.2,
-        node_addition_circuity=2.0,
+        snap_circuity=2.0,
     )
     assert len(res["coordinate_path"]) == 2
     expected_direct = haversine(
@@ -624,18 +624,18 @@ def test_geograph_direct_connection_shorter_than_network(marnet):
 
 
 def test_geograph_kdclosest_circuity_handling(marnet):
-    """Test that kdclosest does not undo node_addition_circuity and applies off_graph_circuity."""
+    """Test that kdclosest does not undo snap_circuity and applies off_graph_circuity."""
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
-    # Query with off_graph_circuity=1.5 and node_addition_circuity=10.0
+    # Query with off_graph_circuity=1.5 and snap_circuity=10.0
     res_kd = marnet.get_route(
         origin,
         dest,
-        node_addition_type="kdclosest",
-        destination_node_addition_type="kdclosest",
+        snap_type="kdclosest",
+        destination_snap_type="kdclosest",
         off_graph_circuity=1.5,
-        node_addition_circuity=10.0,
+        snap_circuity=10.0,
         output_path=True,
     )
 
@@ -661,16 +661,16 @@ def test_geograph_kdclosest_circuity_handling(marnet):
 
 
 def test_geograph_custom_numeric_bounds(marnet):
-    """Test custom numeric lat_lon_bounds with node_addition_type='all'."""
+    """Test custom numeric lat_lon_bounds with snap_type='all'."""
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
     res = marnet.get_route(
         origin,
         dest,
-        node_addition_type="all",
-        destination_node_addition_type="all",
-        node_addition_lat_lon_bound=5,
+        snap_type="all",
+        destination_snap_type="all",
+        snap_lat_lon_bound=5,
     )
     assert res["length"] > 0
     assert len(res["coordinate_path"]) > 2
@@ -689,13 +689,13 @@ def test_geograph_cached_shortest_path_repeated_queries_with_multi_exit(
         origin,
         dest1,
         algorithm_fn="cached_shortest_path",
-        destination_node_addition_type="quadrant",
+        destination_snap_type="quadrant",
     )
     dijk1 = marnet.get_route(
         origin,
         dest1,
         algorithm_fn="dijkstra",
-        destination_node_addition_type="quadrant",
+        destination_snap_type="quadrant",
     )
     assert abs(res1["length"] - dijk1["length"]) < 1e-3
 
@@ -704,12 +704,12 @@ def test_geograph_cached_shortest_path_repeated_queries_with_multi_exit(
         origin,
         dest2,
         algorithm_fn="cached_shortest_path",
-        destination_node_addition_type="quadrant",
+        destination_snap_type="quadrant",
     )
     dijk2 = marnet.get_route(
         origin,
         dest2,
         algorithm_fn="dijkstra",
-        destination_node_addition_type="quadrant",
+        destination_snap_type="quadrant",
     )
     assert abs(res2["length"] - dijk2["length"]) < 1e-3

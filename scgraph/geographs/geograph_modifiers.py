@@ -220,9 +220,9 @@ class GeoGraphModifiers:
         coord_dict: dict[str, float],
         auto_edge: bool = True,
         circuity: float = 1,
-        node_addition_type: str = "quadrant",
+        snap_type: str = "quadrant",
         node_addition_math: str = "euclidean",
-        lat_lon_bound: float = 5,
+        snap_lat_lon_bound: float = 5,
         silent: bool | None = None,
         temp_node: bool = False,
         *,
@@ -234,6 +234,7 @@ class GeoGraphModifiers:
 
         - Add a node to the network
         - Returns the id of the new node
+        - With `auto_edge=True`, scgraph connects the new node to one or more nearby nodes, with straight edges: this step is snapping. `snap_type` and `snap_lat_lon_bound` set it
         - Automatically updates the distance matrix to include distances to/from the new node (symmetric)
         - As each edit of the network, it invalidates cached weights, reductions, and hierarchies, and removes raw metrics without a definition (see `add_edge`)
 
@@ -253,22 +254,23 @@ class GeoGraphModifiers:
             - Type: int | float
             - What: The circuity to apply to any auto edge distance calculations
             - Default: 1
-        - `node_addition_type`
+        - `snap_type`
             - Type: str
-            - What: The type of edge creation to use
+            - What: The nodes that snapping connects the new node to, with an edge to each
             - Default: 'quadrant'
             - Options:
-                - 'quadrant' / 'kdquadrant': Add the closest node in each quadrant with the snapping index (`snap_index`)
-                - 'closest' / 'kdclosest': Add only the closest node with the snapping index (`snap_index`)
-                - 'all': Add all nodes to the distance matrix for this node
+                - 'quadrant' (deprecated alias: 'kdquadrant'): the closest node in each quadrant around the point (north-east, north-west, south-east, south-west), so up to 4 nodes
+                - 'closest' (deprecated alias: 'kdclosest'): the closest node
+                - 'all': every node within `snap_lat_lon_bound` degrees of the point, or the closest node if there is none
         - `node_addition_math`
             - Type: str
             - What: Retained for compatibility; ignored by the snapping index
             - Default: 'euclidean'
-        - `lat_lon_bound`
+        - `snap_lat_lon_bound`
             - Type: int | float
-            - What: Forms a bounding box around the node that is to be added to graph. Only selects graph nodes to consider joining that are within this bounding box.
+            - What: The half side of the box around the point, in degrees of latitude and of longitude, in which snapping of the type 'all' takes the nodes
             - Default: 5
+            - Note: Only `snap_type='all'` reads it. It must be a number above 0
         - `silent`
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `temp_node`
@@ -297,20 +299,18 @@ class GeoGraphModifiers:
         if auto_edge:
             if not (circuity >= 1):
                 raise ValueError("Circuity must be greater than or equal to 1")
-            node_addition_type = self._get_node_addition_type(
-                node_addition_type
-            )
-            if not (isinstance(lat_lon_bound, (int, float))):
-                raise ValueError("Lat_lon_bound must be a number")
-            if not (lat_lon_bound > 0):
-                raise ValueError("Lat_lon_bound must be greater than 0")
+            snap_type = self._get_snap_type(snap_type)
+            if not (isinstance(snap_lat_lon_bound, (int, float))):
+                raise ValueError("snap_lat_lon_bound must be a number")
+            if not (snap_lat_lon_bound > 0):
+                raise ValueError("snap_lat_lon_bound must be greater than 0")
             # Get the distances to all relevant nodes
             node_dict = get_connected_node_distances(
                 self,
                 node,
-                node_addition_type=node_addition_type,
+                snap_type=snap_type,
                 circuity=circuity,
-                lat_lon_bound=lat_lon_bound,
+                snap_lat_lon_bound=snap_lat_lon_bound,
                 snap_index=LazyEveryNodeSnapIndex(self),
             )
         else:

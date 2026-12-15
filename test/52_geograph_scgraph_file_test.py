@@ -51,8 +51,8 @@ def _route_0_to_1(geograph):
     return geograph.get_route(
         origin={"latitude": 0, "longitude": 0},
         destination={"latitude": 0, "longitude": 0.01},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        snap_type="closest",
+        destination_snap_type="closest",
     )["coordinate_path"]
 
 
@@ -306,8 +306,8 @@ def test_a_part_of_one_node_mode_routes_on_that_node_mode(road_and_sea_file):
     route = roads.get_route(
         origin={"latitude": 0, "longitude": 0},
         destination={"latitude": 1, "longitude": 1},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        snap_type="closest",
+        destination_snap_type="closest",
     )
 
     assert route["coordinate_path"] == [[0, 0], [0, 0], [0, 1], [1, 1]]
@@ -400,13 +400,13 @@ def test_a_loaded_file_keeps_the_circuity_defaults_of_the_saved_geograph(
     path = str(tmp_path / "small.scgraph")
     geograph = _small()
     geograph.default_off_graph_circuity = 2
-    geograph.default_node_addition_circuity = 3
+    geograph.default_snap_circuity = 3
     geograph.save_as_scgraph(path)
 
     loaded = GeoGraph.load_from_scgraph(path)
 
     assert loaded.default_off_graph_circuity == 2
-    assert loaded.default_node_addition_circuity == 3
+    assert loaded.default_snap_circuity == 3
 
 
 # A file stores its coordinates as the geograph does, unless `save_as_scgraph`
@@ -678,8 +678,8 @@ def _route_west_to_east(geograph):
     return geograph.get_route(
         origin={"latitude": 0, "longitude": 0},
         destination={"latitude": 0, "longitude": 0.02},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        snap_type="closest",
+        destination_snap_type="closest",
     )["coordinate_path"]
 
 

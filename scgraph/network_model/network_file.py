@@ -214,7 +214,7 @@ def get_coordinate_dtype(arrays: dict[str, array | memoryview]) -> str:
 # them (a file of a pipeline) gives the defaults of the constructor.
 GEOGRAPH_DEFAULT_KEYS = (
     "default_off_graph_circuity",
-    "default_node_addition_circuity",
+    "default_snap_circuity",
 )
 
 # Header keys that scgraph writes or computes itself, which build metadata cannot set
