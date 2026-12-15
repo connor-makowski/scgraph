@@ -262,7 +262,7 @@ def test_snapping_finds_a_node_added_in_place_of_a_removed_node():
 
 def test_add_haversine_edge():
     g = _fresh()
-    g.add_haversine_edge(origin_idx=0, destination_idx=3, symmetric=True)
+    g.add_haversine_edge(origin_id=0, destination_id=3, symmetric=True)
     expected_dist = haversine(_NODES[0], _NODES[3])
     assert_result(
         g.get_route(origin=_ORIGIN, destination=_DEST),

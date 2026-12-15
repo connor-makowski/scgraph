@@ -161,26 +161,27 @@ class NodeIdSnapIndex:
 class SnapIndex:
     """
     The snapping index of a list of points. It finds the point closest to a query
-    point, by great-circle distance. The id of a point is its position in the list.
+    point, by great-circle distance, and answers with the position of this point in
+    the list.
 
     The index is made for points in an order that keeps nearby points together, as
     the order along a Hilbert curve does. It reads such points in the order given.
 
     The index also takes points in a scattered order. For such points, it warns, and
     it indexes a copy of the points that it sorts along a Hilbert curve. It still
-    answers with the ids of the order given. The sort takes most of the build time.
-    Each query also reads the id of its answer in a table. To avoid both, sort the
-    points once before the call, and keep them in this order:
+    answers with the positions of the order given. The sort takes most of the build
+    time. Each query also reads the position of its answer in a table. To avoid
+    both, sort the points once before the call, and keep them in this order:
 
         order = scgraph.geometry.hilbert.get_hilbert_order(points)
         points = [points[i] for i in order]
 
-    The ids are then the positions in the sorted list.
+    The answers are then the positions in the sorted list.
 
-    When two points have the same coordinates, a query answers with the lowest id.
-    When two places are at the same distance, it answers with the lowest id for
-    points in the order given. For points that the index sorted, it answers with the
-    first point along the Hilbert curve.
+    When two points have the same coordinates, a query answers with the lowest
+    position. When two places are at the same distance, it answers with the lowest
+    position for points in the order given. For points that the index sorted, it
+    answers with the first point along the Hilbert curve.
 
     Args:
         points: The points, as a sequence of `[latitude, longitude]` in degrees.
@@ -224,14 +225,14 @@ class SnapIndex:
         return index
 
     def closest_idx(self, point: Sequence[float]) -> int:
-        """Return the id of the point closest to `point`, a `[latitude, longitude]`
-        pair in degrees."""
+        """Return the position of the point closest to `point`, a
+        `[latitude, longitude]` pair in degrees."""
         return self._index.closest_idx(point)
 
     def closest_idx_per_quadrant(
         self, point: Sequence[float]
     ) -> dict[str, int | None]:
-        """Return the id of the closest point in each quadrant around `point`.
+        """Return the position of the closest point in each quadrant around `point`.
 
         A point is north of `point` if its latitude is the same or higher, and south
         if it is the same or lower. It is east if it lies within 180 degrees of
@@ -250,11 +251,11 @@ def _warn_of_scattered_points():
     warnings.warn(
         "The points are scattered in the order given. SnapIndex indexed "
         "a copy that it sorted along a Hilbert curve, and it answers with the "
-        "ids of the order given. Sort the points once before the call to avoid "
+        "positions of the order given. Sort the points once before the call to avoid "
         "the sort and the copy at each build: "
         "order = scgraph.geometry.hilbert.get_hilbert_order(points); "
         "points = [points[i] for i in order]. "
-        "The ids are then the positions in the sorted list.",
+        "The answers are then the positions in the sorted list.",
         # The warning names the line that called `SnapIndex` or `from_array`
         stacklevel=3,
     )
@@ -360,7 +361,10 @@ class SnapIndexes:
         return self._index_of_every_node
 
     def get_index(
-        self, geograph: "GeoGraph", snap_to_node_modes: list[str] | None
+        self,
+        geograph: "GeoGraph",
+        snap_to_node_modes: list[str] | None,
+        argument: str = "snap_to_node_modes",
     ) -> QuerySnapIndex:
         """
         Return the snapping index of the nodes that a query point may snap to.
@@ -370,6 +374,8 @@ class SnapIndexes:
             snap_to_node_modes: The argument of the query: names of
                 `geograph.node_modes`, or None for the default rule (see the
                 module docstring).
+            argument: The name of this argument in the public method, for the
+                messages of the errors.
 
         Raises:
             ValueError: A name of the list is not in `node_modes`, or no node has a
@@ -404,12 +410,12 @@ class SnapIndexes:
                     if row.get("name") is not None
                 ],
                 snap_to_node_modes,
-                "snap_to_node_modes",
+                argument,
             )
             indexes = self._list_indexes(geograph, snap_to_node_modes)
             if not indexes:
                 raise ValueError(
-                    "snap_to_node_modes names no node mode that a node of this geograph "
+                    f"{argument} names no node mode that a node of this geograph "
                     f"has: got {snap_to_node_modes!r}"
                 )
         if len(indexes) == 1:

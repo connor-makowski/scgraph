@@ -182,6 +182,8 @@ def test_the_warning_of_a_misspelled_keyword_names_the_parameter(geograph):
 @pytest.mark.parametrize(
     "keyword_of_3_6, parameter",
     [
+        ("origin_node", "origin"),
+        ("destination_node", "destination"),
         ("output_units", "output_length_units"),
         ("length_only", "weight_only"),
         ("node_addition_type", "snap_type"),
@@ -238,7 +240,7 @@ def test_an_alias_of_a_snap_type_is_deprecated(geograph):
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 91}),
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 0}),
         lambda geograph: geograph.add_haversine_edge(
-            origin_idx=0, destination_idx=9
+            origin_id=0, destination_id=9
         ),
         # The south of this bounding box is above its north
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),

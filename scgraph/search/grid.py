@@ -151,10 +151,10 @@ class GridGraph:
         """
         return self.graph_object.graph
 
-    def get_idx(self, x: int, y: int) -> int:
+    def get_node_id(self, x: int, y: int) -> int:
         """
         Function:
-        - Get the index of a cell in a 2D grid given its x and y coordinates
+        - Get the id of the node of a cell in a 2D grid given its x and y coordinates
 
         Required Arguments:
         - `x`
@@ -166,9 +166,9 @@ class GridGraph:
 
         Returns:
 
-        - `idx`
+        - `node_id`
             - Type: int
-            - What: The index of the cell in the grid
+            - What: The id of the node of the cell: `x + y * x_size`
         """
         if not (x >= 0 and x < self.x_size):
             raise ValueError("x coordinate is out of bounds")
@@ -176,16 +176,16 @@ class GridGraph:
             raise ValueError("y coordinate is out of bounds")
         return x + y * self.x_size
 
-    def get_x_y(self, idx: int) -> tuple[int, int]:
+    def get_x_y(self, node_id: int) -> tuple[int, int]:
         """
         Function:
-        - Get the x and y coordinates of a cell in a 2D grid given its index
+        - Get the x and y coordinates of a cell in a 2D grid given the id of its node
 
         Required Arguments:
 
-        - `idx`
+        - `node_id`
             - Type: int
-            - What: The index of the cell
+            - What: The id of the node of the cell
 
         Returns:
         - `x`
@@ -195,9 +195,9 @@ class GridGraph:
             - Type: int
             - What: The y coordinate of the cell
         """
-        if not (idx >= 0 and idx < len(self.graph)):
-            raise ValueError("idx is out of bounds")
-        return idx % self.x_size, idx // self.x_size
+        if not (node_id >= 0 and node_id < len(self.graph)):
+            raise ValueError("node_id is out of bounds")
+        return node_id % self.x_size, node_id // self.x_size
 
     def _get_relative_shape_offsets(
         self,
@@ -432,14 +432,14 @@ class GridGraph:
         x = int(x) if int(x) == x else x
         y = int(y) if int(y) == y else y
         if isinstance(x, int) and isinstance(y, int):
-            return self.get_idx(x, y), 0.0
+            return self.get_node_id(x, y), 0.0
         closest_node_id = None
         closest_distance = float("inf")
         for x_off, y_off in [(0, 0), (1, 0), (0, 1), (1, 1)]:
             node_x = int(x) + x_off
             node_y = int(y) + y_off
             try:
-                node_id = self.get_idx(node_x, node_y)
+                node_id = self.get_node_id(node_x, node_y)
             except ValueError:
                 continue
             if self.graph[node_id] == {}:
@@ -529,7 +529,7 @@ class GridGraph:
                 - 'list_of_lists': A list of lists with the first value being x and the second being y
         - `output_path`
             - Type: bool
-            - What: Whether to output the path as a list of graph idxs (mostly for debugging purposes)
+            - What: Whether to output the path as a list of node ids (mostly for debugging purposes)
             - Default: False
         - `algorithm_fn`
             - Type: str | callable
@@ -783,7 +783,7 @@ class GridGraph:
 
         - Save the grid as a GeoJSON file, to draw it with another tool
         - The file holds one line for each edge of `graph`, from the cell of its origin to the cell of its destination: a blocked cell has no edge, so it shows as a hole
-        - The properties of each line are `origin_idx` and `destination_idx` (the ids of `get_idx`) and `distance`, as in the file of `GeoGraph.save_as_geojson`
+        - The properties of each line are `origin_idx` and `destination_idx` (the ids of `get_node_id`) and `distance`, as in the file of `GeoGraph.save_as_geojson`
         - The points are `[x, y]`, in the units of the grid, not longitudes and latitudes
             - GeoJSON assumes longitudes and latitudes, and allows other points only by an agreement between the people who use the file
             - A web map such as geojson.io reads these points as degrees, and puts the grid at a wrong place on the Earth

@@ -728,14 +728,14 @@ def query_calls(geo, pairs, algorithm, weight_only=False):
     kwargs = {"algorithm_fn": algorithm}
     if algorithm == "a_star":
         kwargs["algorithm_kwargs"] = {"heuristic_fn": geo.haversine}
+    get_route = get_route_method(geo)
     if weight_only:
-        params = inspect.signature(get_route_method(geo)).parameters
+        params = inspect.signature(get_route).parameters
         # The name of the option in the version under test
         for name in ("weight_only", "totals_only", "length_only"):
             if name in params:
                 kwargs[name] = True
                 break
-    get_route = get_route_method(geo)
     return [
         lambda u=u, v=v: get_route(point(u), point(v), **kwargs)
         for u, v in pairs

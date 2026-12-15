@@ -73,6 +73,14 @@ route = oceania.get_route(
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#3-answering-a-geographic-query) explains the weight of the off-graph legs in a search, when a point has several nodes.
 
+`get_closest_node_id` gives the id of the node that a point snaps to with the default `snap_type`, `'closest'`. It takes the same node modes as `snap_to_node_modes`. With this id, you can read the data of the node, or search `get_graph_object()` from it:
+
+```py
+# The road node closest to the port of Wellington, and its elevation in metres
+node_id = oceania.get_closest_node_id({"latitude": -41.28, "longitude": 174.78}, node_modes=["road"])
+elevation_m = oceania.get_node_elevations([node_id])[0]
+```
+
 ## Choosing an Algorithm
 
 `algorithm_fn` names the algorithm of a query. The default, `'bidirectional_buckets'`, is adapted to a single query on a geographic network.
@@ -106,7 +114,7 @@ Each algorithm minimises one metric. `get_pareto_routes` finds every best trade-
 
 A search of `Graph` returns `{"path": [...], "weight": ...}`. The weight is the sum of the weights of the edges of the route. With `weight_only=True`, each search of `Graph` builds no path, and returns the weight with an empty `path`. Use it when you need the weight alone, as in `world_sea.graph_object.dijkstra(origin_id=0, destination_id=5, weight_only=True)`. `graph_object` is the `Graph` of a geograph.
 
-In every algorithm, a weight of infinity (`float("inf")`) closes its edge: no path takes this edge. When every path between two nodes needs a closed edge, the query raises `PathNotFoundError`.
+In every algorithm, a weight of infinity (`float("inf")`) closes its edge: no route takes this edge. When every route between two nodes needs a closed edge, the query raises `PathNotFoundError`.
 
 ## Making Many Queries Fast
 
@@ -314,7 +322,7 @@ tnr.save_as_tnrjson("oceania_roads.tnrjson")
 tnr = TNRGraph.load_from_tnrjson("oceania_roads.tnrjson")
 ```
 
-On a reduced graph, such as a loaded network, the returned hierarchy holds the kept nodes only, numbered from 0 in the order of their node ids. To query with the node ids of the graph, use `get_route` with `algorithm_fn`, or call `remove_reduction()` before you create the hierarchy.
+On a reduced graph, such as a loaded network, the returned hierarchy holds the kept nodes only, numbered from 0 in the order of their node ids. To query between two points, use `get_route(..., algorithm_fn="contraction_hierarchy")`. To query the hierarchy with the node ids of the graph, call `remove_reduction()` before you create the hierarchy.
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#trees-and-hierarchies) explains how a tree and a hierarchy answer a query.
 

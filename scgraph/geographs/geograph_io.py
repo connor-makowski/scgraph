@@ -759,7 +759,9 @@ class GeoGraphIO:
                 "JSON file is not a valid GeoGraph. Ensure it was saved using the save_as_graphjson method."
             )
         if _GRAPHJSON_SNAP_CIRCUITY_KEY in data:
-            data["default_snap_circuity"] = data.pop(_GRAPHJSON_SNAP_CIRCUITY_KEY)
+            data["default_snap_circuity"] = data.pop(
+                _GRAPHJSON_SNAP_CIRCUITY_KEY
+            )
         # JSON gives the keys of a dict as strings
         graph = [{int(k): v for k, v in row.items()} for row in data["graph"]]
         nodes = data["nodes"]
@@ -1085,7 +1087,7 @@ class GeoGraphIO:
         get_intermediate_nodes: bool = True,
     ) -> dict:
         """
-        Creates a GeoJSON file with the shortest route between the origin and destination of each route.
+        Creates a GeoJSON file with one feature for each item of `routes`: the shortest route from its origin to its destination.
 
         Required Parameters:
 

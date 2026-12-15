@@ -90,6 +90,10 @@ def get_units_per_degree(values: array | memoryview) -> float:
 def check_query_point(point: object, role: str) -> None:
     """Refuse a query point that is not a dict with a valid latitude and longitude.
 
+    The methods that add a node or an edge at a point call it. `read_query_point` is
+    the other rule of this module: the methods that snap a query point call it, and it
+    accepts any mapping and checks only that each coordinate is a finite number.
+
     Args:
         point: The value to check. A valid point is a dict with a number `latitude`
             from -90 to 90 and a number `longitude` from -180 to 180, in degrees.
@@ -112,6 +116,63 @@ def check_query_point(point: object, role: str) -> None:
             raise ValueError(
                 f"The {role} {key} must be between {-limit} and {limit}"
             )
+
+
+def read_query_point(point: object, argument: str) -> list[float]:
+    """Return the `[latitude, longitude]` of a query point, after its checks.
+
+    Each public method that takes a query point to snap it calls this function, so
+    they raise the same errors. `check_query_point` is the other rule of this module:
+    the methods that add a node or an edge at a point call it, and it also checks the
+    range of each coordinate. This function accepts any mapping, and checks only that
+    each coordinate is a finite number.
+
+    Args:
+        point: A mapping with the keys 'latitude' and 'longitude', in degrees.
+        argument: The name of the argument, such as 'origin', for the messages.
+
+    Raises:
+        TypeError: `point` is not a mapping.
+        ValueError: `point` has no 'latitude' or no 'longitude' key.
+        ValueError: The latitude or the longitude is not a finite number.
+    """
+    # Read `latitude` and `longitude` via `.get` so any mapping accepted in
+    # 3.6.0 works, while raising a clear TypeError or ValueError on bad inputs.
+    try:
+        latitude = point.get("latitude")  # type: ignore[attr-defined]
+        longitude = point.get("longitude")  # type: ignore[attr-defined]
+    except AttributeError:
+        raise TypeError(
+            f"{argument} must be a mapping with 'latitude' and 'longitude' keys, "
+            f"not {type(point).__name__} ({point!r})."
+        ) from None
+    if latitude is None or longitude is None:
+        raise ValueError(
+            f"{argument} must contain 'latitude' and 'longitude' keys: "
+            f"got {point!r}."
+        )
+    lat_type = type(latitude)
+    lon_type = type(longitude)
+    if (
+        (lat_type is float or lat_type is int)
+        and (lon_type is float or lon_type is int)
+        and math.isfinite(latitude)
+        and math.isfinite(longitude)
+    ):
+        return [float(latitude), float(longitude)]
+    if (
+        isinstance(latitude, bool)
+        or isinstance(longitude, bool)
+        or not isinstance(latitude, Real)
+        or not isinstance(longitude, Real)
+        or not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+    ):
+        raise ValueError(
+            f"{argument} latitude and longitude must be finite numbers: "
+            f"got latitude={latitude!r}, longitude={longitude!r}."
+        )
+    return [float(latitude), float(longitude)]
 
 
 def hard_round(decimal_places: int, a: float) -> float:

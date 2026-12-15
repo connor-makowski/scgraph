@@ -221,6 +221,7 @@ GEOGRAPH_DEFAULT_KEYS = (
 RESERVED_METADATA_KEYS = frozenset(
     {
         *GEOGRAPH_DEFAULT_KEYS,
+        "default_node_addition_circuity",
         "crs",
         "metrics",
         "node_modes",
@@ -353,11 +354,19 @@ def get_geograph_defaults(header_or_attributes: dict) -> dict:
         header_or_attributes: A header, the attributes of a geograph, or the content
             of a graphjson file.
     """
-    return {
+    defaults = {
         key: header_or_attributes[key]
         for key in GEOGRAPH_DEFAULT_KEYS
         if key in header_or_attributes
     }
+    # The conversions of the built-in networks in the cache of a user, written before
+    # the rename of this key, name `default_snap_circuity` by its name of 3.6.0.
+    if "default_node_addition_circuity" in header_or_attributes:
+        defaults.setdefault(
+            "default_snap_circuity",
+            header_or_attributes["default_node_addition_circuity"],
+        )
+    return defaults
 
 
 def read_node_mode_table_and_ids(

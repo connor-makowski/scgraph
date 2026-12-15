@@ -401,6 +401,21 @@ def test_geograph_snaps_a_query_point_to_its_modes_among_nodes_in_any_order():
     assert _is_closest(nodes, destination, rail_nodes, route["path"][-1])
 
 
+def test_geograph_gives_the_closest_node_of_the_given_node_modes():
+    # The road nodes 0 and 1, and the rail nodes 2 and 3, on the equator. The
+    # point is 11.1 km from the road node 1, its closest node, and 55.6 km from
+    # the rail node 2, the closest rail node.
+    geograph = GeoGraph(
+        graph=[{1: 1.0}, {0: 1.0}, {3: 1.0}, {2: 1.0}],
+        nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 0.4], [0.0, 3.0]],
+        node_mode_ids=[0, 0, 1, 1],
+        node_mode_table=[{"name": "road"}, {"name": "rail"}],
+    )
+    point = {"latitude": 0.0, "longitude": 0.9}
+
+    assert geograph.get_closest_node_id(point, node_modes=["rail"]) == 2
+
+
 @both_snap_index_classes
 @pytest.mark.parametrize(
     "point_that_is_not_finite", [[float("nan"), 0.0], [0.0, float("inf")]]

@@ -375,8 +375,8 @@ class GeoGraphModifiers:
 
     def add_haversine_edge(
         self,
-        origin_idx: int,
-        destination_idx: int,
+        origin_id: int,
+        destination_id: int,
         symmetric: bool = True,
         *,
         edge_class: str | None = None,
@@ -389,12 +389,12 @@ class GeoGraphModifiers:
 
         Required Arguments:
 
-        - `origin_idx`
+        - `origin_id`
             - Type: int
-            - What: The index of the origin node
-        - `destination_idx`
+            - What: The id of the origin node
+        - `destination_id`
             - Type: int
-            - What: The index of the destination node
+            - What: The id of the destination node
 
         Optional Arguments:
 
@@ -407,14 +407,12 @@ class GeoGraphModifiers:
             - What: The name of the class of the new edge (see `add_edge`)
             - Default: None (no class: a metric made from weights per km gives the new edge the weight per km of the edge mode None, see `create_metric`)
         """
-        check_node_id(origin_idx, len(self.nodes), "Origin node")
-        check_node_id(destination_idx, len(self.nodes), "Destination node")
+        check_node_id(origin_id, len(self.nodes), "Origin node")
+        check_node_id(destination_id, len(self.nodes), "Destination node")
         self.add_edge(
-            origin_id=origin_idx,
-            destination_id=destination_idx,
-            length=haversine(
-                self.nodes[origin_idx], self.nodes[destination_idx]
-            ),
+            origin_id=origin_id,
+            destination_id=destination_id,
+            length=haversine(self.nodes[origin_id], self.nodes[destination_id]),
             symmetric=symmetric,
             edge_class=edge_class,
         )
