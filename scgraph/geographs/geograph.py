@@ -31,7 +31,7 @@ holds the seven networks of scgraph 3.6.0.
 import os
 
 from scgraph.network_model.edge_classes import EdgeClasses
-from scgraph.snapping.node_snapping import SnapIndexes
+from scgraph.snapping.node_snapping import SnapIndexes, read_query_point
 from scgraph.geometry.coordinates import (
     COORDINATE_DTYPES,
 )
@@ -591,6 +591,53 @@ class GeoGraph(
     def geokdtree(self, geokdtree: "GeoKDTree | None") -> None:
         self._geokdtree = geokdtree
         self.snap_index = geokdtree
+
+    def get_closest_node_id(
+        self,
+        point: dict[str, float],
+        node_modes: list[str] | None = None,
+    ) -> int:
+        """
+        Function:
+
+        - Return the id of the node closest to a point, among the nodes of some node modes
+        - The closest node is the node at the smallest great-circle distance from the point
+        - `get_route` snaps a point to this node by default, with the same node modes
+        - Use it to read the data of the node near a place, such as its elevation with `get_node_elevations([node_id])`, or to search the graph of `get_graph_object()` from this node
+        - `snap_index.closest_idx` answers among every node, without the rule of the node modes: it can give a sea node for a point in a town
+        - Example: a geograph has the road nodes 0 at `[0, 0]` and 1 at `[0, 1]`, and the rail nodes 2 at `[0, 0.4]` and 3 at `[0, 3]`. The point `{"latitude": 0, "longitude": 0.45}` is 50.0 km from the node 0 and 5.6 km from the node 2:
+            - `geograph.get_closest_node_id(point)` gives 0, the closest road node
+            - `geograph.get_closest_node_id(point, node_modes=["rail"])` gives 2
+
+        Required Arguments:
+
+        - `point`
+            - Type: dict of int | float
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude', as the `origin` of `get_route`
+
+        Optional Arguments:
+
+        - `node_modes`
+            - Type: list of str | None
+            - What: The names of the node modes (see `node_modes`) that the node may have, as `snap_to_node_modes` of `get_route`
+            - Default: None (the road nodes when the geograph has a node of the node mode `road`, and the nodes that `add_coord_node` added without `node_mode`; every node otherwise)
+
+        Returns:
+
+        - The id of the node: `nodes[node_id]` is its point. The id is an id of `nodes`, also on a reduced geograph and on a lazy geograph
+
+        Raises:
+
+        - `TypeError` if `point` is not a dictionary
+        - `ValueError` if `point` has no 'latitude' or no 'longitude' key
+        - `ValueError` if the latitude or the longitude of `point` is not a finite number
+        - `TypeError` if `node_modes` is a string (give a list of names)
+        - `ValueError` if a name of `node_modes` is not a node mode of this geograph
+        - `ValueError` if no node has a node mode of `node_modes`, as for an empty list
+        """
+        coordinates = read_query_point(point, "point")
+        snap_index = self._snap_indexes.get_index(self, node_modes, "node_modes")
+        return snap_index.closest_idx(coordinates)
 
     def prepare(self, targets: Iterable[str] | None = None) -> None:
         """

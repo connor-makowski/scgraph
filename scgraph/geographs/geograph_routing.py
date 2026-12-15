@@ -40,7 +40,10 @@ from scgraph.search.graph_utils import (
     list_graph_algorithms,
     supports_weight_only,
 )
-from scgraph.snapping.node_snapping import get_connected_node_distances
+from scgraph.snapping.node_snapping import (
+    get_connected_node_distances,
+    read_query_point,
+)
 from scgraph.network_model.turn_restrictions import (
     find_route_end_at_junction,
     find_nodes_of_junction,
@@ -148,46 +151,6 @@ def get_lat_lon_bound_between_pts(
         )
         / 111
     )
-
-
-def _read_query_point(point: object, name: str) -> list[float]:
-    # Read `latitude` and `longitude` via `.get` so any mapping accepted in
-    # 3.6.0 works, while raising a clear TypeError or ValueError on bad inputs.
-    try:
-        latitude = point.get("latitude")  # type: ignore[attr-defined]
-        longitude = point.get("longitude")  # type: ignore[attr-defined]
-    except AttributeError:
-        raise TypeError(
-            f"{name} must be a mapping with 'latitude' and 'longitude' keys, "
-            f"not {type(point).__name__} ({point!r})."
-        ) from None
-    if latitude is None or longitude is None:
-        raise ValueError(
-            f"{name} must contain 'latitude' and 'longitude' keys: "
-            f"got {point!r}."
-        )
-    lat_type = type(latitude)
-    lon_type = type(longitude)
-    if (
-        (lat_type is float or lat_type is int)
-        and (lon_type is float or lon_type is int)
-        and isfinite(latitude)
-        and isfinite(longitude)
-    ):
-        return [float(latitude), float(longitude)]
-    if (
-        isinstance(latitude, bool)
-        or isinstance(longitude, bool)
-        or not isinstance(latitude, numbers.Real)
-        or not isinstance(longitude, numbers.Real)
-        or not isfinite(latitude)
-        or not isfinite(longitude)
-    ):
-        raise ValueError(
-            f"{name} latitude and longitude must be finite numbers: "
-            f"got latitude={latitude!r}, longitude={longitude!r}."
-        )
-    return [float(latitude), float(longitude)]
 
 
 class GeoGraphUtils:
@@ -883,8 +846,8 @@ class GeoGraphRouting:
             )
         snap_index = self._snap_indexes.get_index(self, snap_to_node_modes)
         # Parse origin and destination before any snap or bound calculation
-        origin_coordinates = _read_query_point(origin, "origin")
-        destination_coordinates = _read_query_point(destination, "destination")
+        origin_coordinates = read_query_point(origin, "origin")
+        destination_coordinates = read_query_point(destination, "destination")
         units = self.geograph_units
         # Get the node addition direct distance between origin and destination
         direct_length = haversine(
@@ -1315,8 +1278,8 @@ class GeoGraphRouting:
         max_routes, max_search_labels = self._check_pareto_arguments(
             metrics, max_routes, dominance_tolerance, max_search_labels
         )
-        origin_coordinates = _read_query_point(origin, "origin")
-        destination_coordinates = _read_query_point(destination, "destination")
+        origin_coordinates = read_query_point(origin, "origin")
+        destination_coordinates = read_query_point(destination, "destination")
         if get_intermediate_nodes is None:
             get_intermediate_nodes = self.default_get_intermediate_nodes
         if off_graph_circuity is None:

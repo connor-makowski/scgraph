@@ -73,6 +73,14 @@ route = oceania.get_route(
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#3-answering-a-geographic-query) explains the weight of the off-graph legs in a search, when a point has several nodes.
 
+`get_closest_node_id` gives the id of the node that a point snaps to, by the same rule. It takes the same node modes as `snap_to_node_modes`. With this id, you can read the data of the node, or search `get_graph_object()` from it:
+
+```py
+# The road node closest to the port of Wellington, and its elevation in metres
+node_id = oceania.get_closest_node_id({"latitude": -41.28, "longitude": 174.78}, node_modes=["road"])
+elevation_m = oceania.get_node_elevations([node_id])[0]
+```
+
 ## Choosing an Algorithm
 
 `algorithm_fn` names the algorithm of a query. The default, `'bidirectional_buckets'`, is adapted to a single query on a geographic network.

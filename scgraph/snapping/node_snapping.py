@@ -93,10 +93,12 @@ of 4 (two decimals shown):
 """
 
 import logging
+import numbers
 import warnings
 from array import array
 from collections.abc import Iterable, Iterator, Sequence
 from itertools import chain
+from math import isfinite
 from typing import TYPE_CHECKING
 
 from scgraph.network_model import array_views
@@ -360,7 +362,10 @@ class SnapIndexes:
         return self._index_of_every_node
 
     def get_index(
-        self, geograph: "GeoGraph", snap_to_node_modes: list[str] | None
+        self,
+        geograph: "GeoGraph",
+        snap_to_node_modes: list[str] | None,
+        argument: str = "snap_to_node_modes",
     ) -> QuerySnapIndex:
         """
         Return the snapping index of the nodes that a query point may snap to.
@@ -370,6 +375,8 @@ class SnapIndexes:
             snap_to_node_modes: The argument of the query: names of
                 `geograph.node_modes`, or None for the default rule (see the
                 module docstring).
+            argument: The name of this argument in the public method, for the
+                messages of the errors.
 
         Raises:
             ValueError: A name of the list is not in `node_modes`, or no node has a
@@ -404,12 +411,12 @@ class SnapIndexes:
                     if row.get("name") is not None
                 ],
                 snap_to_node_modes,
-                "snap_to_node_modes",
+                argument,
             )
             indexes = self._list_indexes(geograph, snap_to_node_modes)
             if not indexes:
                 raise ValueError(
-                    "snap_to_node_modes names no node mode that a node of this geograph "
+                    f"{argument} names no node mode that a node of this geograph "
                     f"has: got {snap_to_node_modes!r}"
                 )
         if len(indexes) == 1:
@@ -540,6 +547,60 @@ def _find_node_ids(
             if node_mode_id in wanted_node_mode_ids
         ],
     )
+
+
+def read_query_point(point: object, name: str) -> list[float]:
+    """Return the `[latitude, longitude]` of a query point, after its checks.
+
+    `get_route`, `get_pareto_routes` and `get_closest_node_id` of `GeoGraph` call
+    it on each point that they receive, so the three raise the same errors.
+
+    Args:
+        point: A mapping with the keys 'latitude' and 'longitude', in degrees.
+        name: The name of the argument, such as 'origin', for the messages.
+
+    Raises:
+        TypeError: `point` is not a mapping.
+        ValueError: `point` has no 'latitude' or no 'longitude' key.
+        ValueError: The latitude or the longitude is not a finite number.
+    """
+    # Read `latitude` and `longitude` via `.get` so any mapping accepted in
+    # 3.6.0 works, while raising a clear TypeError or ValueError on bad inputs.
+    try:
+        latitude = point.get("latitude")  # type: ignore[attr-defined]
+        longitude = point.get("longitude")  # type: ignore[attr-defined]
+    except AttributeError:
+        raise TypeError(
+            f"{name} must be a mapping with 'latitude' and 'longitude' keys, "
+            f"not {type(point).__name__} ({point!r})."
+        ) from None
+    if latitude is None or longitude is None:
+        raise ValueError(
+            f"{name} must contain 'latitude' and 'longitude' keys: "
+            f"got {point!r}."
+        )
+    lat_type = type(latitude)
+    lon_type = type(longitude)
+    if (
+        (lat_type is float or lat_type is int)
+        and (lon_type is float or lon_type is int)
+        and isfinite(latitude)
+        and isfinite(longitude)
+    ):
+        return [float(latitude), float(longitude)]
+    if (
+        isinstance(latitude, bool)
+        or isinstance(longitude, bool)
+        or not isinstance(latitude, numbers.Real)
+        or not isinstance(longitude, numbers.Real)
+        or not isfinite(latitude)
+        or not isfinite(longitude)
+    ):
+        raise ValueError(
+            f"{name} latitude and longitude must be finite numbers: "
+            f"got latitude={latitude!r}, longitude={longitude!r}."
+        )
+    return [float(latitude), float(longitude)]
 
 
 def get_quadrant_node_ids(

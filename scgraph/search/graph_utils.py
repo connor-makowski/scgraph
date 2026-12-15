@@ -1091,7 +1091,7 @@ class GraphUtils:
             raise ValueError("Cache must be the same length as the graph")
         self._cache = new_cache
 
-    def get(self, idx: int) -> dict[int, int | float]:
+    def get(self, node_id: int) -> dict[int, int | float]:
         """
         Function:
 
@@ -1099,7 +1099,7 @@ class GraphUtils:
 
         Required Arguments:
 
-        - `idx`:
+        - `node_id`:
             - Type: int
             - What: The id of the node to get the adjacency dictionary for
 
@@ -1110,9 +1110,9 @@ class GraphUtils:
 
         Raises:
 
-        - ValueError if `idx` is not the id of a node of the graph
+        - ValueError if `node_id` is not the id of a node of the graph
         """
-        return self._graph[check_node_id(idx, len(self._graph), "Node")]
+        return self._graph[check_node_id(node_id, len(self._graph), "Node")]
 
 
 class GraphModifiers:

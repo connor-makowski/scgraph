@@ -214,7 +214,7 @@ def test_an_alias_of_a_node_addition_type_is_deprecated(geograph):
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 91}),
         lambda geograph: geograph.add_coord_node(coord_dict={"latitude": 0}),
         lambda geograph: geograph.add_haversine_edge(
-            origin_idx=0, destination_idx=9
+            origin_id=0, destination_id=9
         ),
         # The south of this bounding box is above its north
         lambda geograph: geograph.get_nodes(bbox=(1, 0, 0, 1)),

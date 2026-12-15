@@ -77,7 +77,9 @@ def test_import_keeps_cache_and_cached_path_matches_dijkstra(tmp_path):
 
     # Verify that the cache was successfully imported
     cache = imported.graph_object.get_cache()
-    assert cache[imported.get_idx(**_ORIGIN)], "Cache was not imported properly"
+    assert cache[
+        imported.get_node_id(**_ORIGIN)
+    ], "Cache was not imported properly"
 
     dijkstra_output = grid.get_shortest_path(
         origin_node=_ORIGIN,

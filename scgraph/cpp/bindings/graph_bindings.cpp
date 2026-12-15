@@ -718,10 +718,10 @@ NB_MODULE(cpp, m) {
             run_with_heuristic_error_check([&] { self.prepare(prepare_reduction, prepare_hierarchy); });
         }, nb::arg("targets").none() = nb::none(),
            "Build configured derived structures that are not yet built (targets in {'reduction', 'hierarchy'}, or None for all)")
-        .def("get", [](const Graph& self, int idx) {
-            check_node_id(idx, self.size(), "Node");
-            return row_to_dict(self.edges()[idx]);
-        }, nb::arg("idx"),
+        .def("get", [](const Graph& self, int node_id) {
+            check_node_id(node_id, self.size(), "Node");
+            return row_to_dict(self.edges()[node_id]);
+        }, nb::arg("node_id"),
              "Get the adjacency dictionary for a specific node")
         .def("size", &Graph::size,
              "Get the number of nodes in the graph")
