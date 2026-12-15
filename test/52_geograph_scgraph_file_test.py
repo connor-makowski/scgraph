@@ -592,11 +592,13 @@ def test_an_unknown_coordinate_dtype_is_refused(tmp_path):
         )
 
 
-def test_metadata_may_not_set_a_key_that_scgraph_writes(tmp_path):
-    # scgraph writes the metrics of the geograph itself
+# scgraph writes the metrics of the geograph itself, and `get_scgraph_info`
+# computes `has_elevations` from the arrays of the file
+@pytest.mark.parametrize("key", ["metrics", "has_elevations"])
+def test_metadata_may_not_set_a_key_that_scgraph_writes(tmp_path, key):
     with pytest.raises(ValueError, match="may not set"):
         _small().save_as_scgraph(
-            str(tmp_path / "small.scgraph"), metadata={"metrics": []}
+            str(tmp_path / "small.scgraph"), metadata={key: []}
         )
 
 
@@ -629,7 +631,7 @@ def test_scgraph_info_describes_a_file_and_its_sources(dated_file):
     assert (info["nodes"], info["edges"]) == (4, 3)
     assert info["metrics"] == [{"name": "length", "units": "mi"}]
     assert info["coordinate_dtype"] == "int32"
-    assert info["has_intermediate_nodes"] is True
+    assert info["has_shapes"] is True
     # The ids of the small network are the positions: the file stores none.
     assert info["has_external_node_ids"] is False
     assert info["content_sha256"] == digest

@@ -851,11 +851,12 @@ class GeoGraphIO:
         - `filename`
             - Type: str
             - What: The network file (.scgraph) to read
+            - Note: None raises a TypeError. A geograph that was not loaded from a `.scgraph` file, such as a part that `select` returns, has no file, so its `scgraph_file` is None. Save it with `save_as_scgraph`, then pass the path of the saved file
 
         Returns:
 
-        - A dict with the keys of the metadata of the file (`metrics`, `sources`, `node_modes` with the `node_count` of each node mode, `classes`, `pipeline`, ...), then `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`, `has_intermediate_nodes` and `has_external_node_ids`
-            - `nodes` and `edges` are counts. `has_intermediate_nodes`, `has_external_node_ids` and `has_elevations` are True when the file holds these arrays
+        - A dict with the keys of the metadata of the file (`metrics`, `sources`, `node_modes` with the `node_count` of each node mode, `classes`, `pipeline`, ...), then `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`, `has_shapes`, `has_external_node_ids` and `has_elevations`
+            - `nodes` and `edges` are counts. `has_shapes`, `has_external_node_ids` and `has_elevations` are True when the file holds these arrays
             - With `sources`, the dict also has `attribution`, the credit line to cite with results ("credit (license); ..."), and `data_up_to`, the newest `version` of a source that is a date, or None if no source has one
         """
         return network_file.get_scgraph_info(filename)
@@ -900,6 +901,8 @@ class GeoGraphIO:
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
         check_is_bool(lazy, "lazy")
+        # A lazy load reads the file later: the caller gets this error at the call.
+        network_file.check_filename_is_not_none(filename)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_scgraph(

@@ -281,10 +281,7 @@ def test_a_file_without_shapes_holds_the_network_of_the_file_with_shapes(
         min_node_count_of_component=1,
     )
 
-    assert (
-        GeoGraph.get_scgraph_info(no_shapes_file)["has_intermediate_nodes"]
-        is False
-    )
+    assert GeoGraph.get_scgraph_info(no_shapes_file)["has_shapes"] is False
     assert _km_from_node_1_to_node_21(
         no_shapes_file
     ) == _km_from_node_1_to_node_21(bbox_file)
@@ -734,10 +731,10 @@ def test_a_derived_network_has_the_modes_or_the_bbox_of_its_name(
     )
     # The road and the railway of Europe, the port and the sea lane. The
     # roads of the seven other regions are outside the bbox.
-    assert (europe["nodes"], europe["has_intermediate_nodes"]) == (31, True)
+    assert (europe["nodes"], europe["has_shapes"]) == (31, True)
     assert (
         europe_without_shapes["nodes"],
-        europe_without_shapes["has_intermediate_nodes"],
+        europe_without_shapes["has_shapes"],
     ) == (
         31,
         False,
