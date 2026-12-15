@@ -200,9 +200,7 @@ the second level, and calls itself on the graph of the second level, with the sa
 algorithm. This call handles the same four cases on the reduction of the second level,
 and it goes down to the next level in the same way. Each level then gives the path the
 ids of the level below, and expands it with its own hidden nodes. The algorithm gets the
-graph of the deepest level as its argument `self`. `cached_shortest_path` reads the
-trees that the graph of the caller keeps. So it sets `uses_caller_graph=True`, and it
-searches the reduced graph of the first level. `contraction_hierarchy` and `tnr` stop
+graph of the deepest level as its argument `self`. `contraction_hierarchy` and `tnr` stop
 at the level of their hierarchy: the deepest level that keeps 32 nodes or more.
 
 Example: `dijkstra(0, 15)` on the grid. Node 0 is reduced at the first level, so the

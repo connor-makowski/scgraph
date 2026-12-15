@@ -699,9 +699,11 @@ def test_reduced_graph_matches_unreduced_graph(
         n = len(graph)
         for o in range(n):
             for d in range(n):
+                # The first query from each origin has a start distance:
+                # `cached_shortest_path` builds the tree of the origin with it.
                 for origin, destination in (
-                    (o, d),
                     ({o: 0.5}, {d: 0.25}),
+                    (o, d),
                     (o, {d, (d + 1) % n}),
                     ({o: 0.5, (o + 1) % n: 1.5}, d),
                 ):
@@ -923,6 +925,27 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
         g.set_cache(cache)
         after = {pair: g.cached_shortest_path(*pair) for pair in results}
         assert after == results, graph
+
+
+# On a reduction of two levels, the cached tree holds the nodes that the last
+# level keeps. The first grid of GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES keeps 5
+# nodes at its second level, and its node 0 is reduced. So the tree of node 0
+# holds 6 distances, each the distance of the graph without reduction.
+def test_cached_tree_on_two_levels_holds_the_distances_of_the_graph(
+    graph_class,
+):
+    grid = GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2]
+    reference = graph_class(deepcopy(grid))
+    g = graph_class(deepcopy(grid))
+    g.create_reduction(**_TWO_LEVELS)
+
+    g.cached_shortest_path(0, 15)
+
+    tree = g.get_cache()[0]["distance_matrix"]
+    full = reference.get_shortest_path_tree(0)["distance_matrix"]
+    reached = {v: d for v, d in enumerate(tree) if d < float("inf")}
+    assert len(reached) == 6
+    assert reached == pytest.approx({v: full[v] for v in reached})
 
 
 # The cached tree of a reduced origin holds the distance 0 for this origin, in

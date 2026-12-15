@@ -84,7 +84,7 @@
 //   Step 6 goes down one level at each call, and search_fn runs once, on the kept graph of the
 //   last level. On the way back, each level runs step 8 on the path returned by the next level.
 //   ReducedQueryOptions::max_descent_levels stops the descent: -1 goes down to the last level, and
-//   k goes down k levels at most. cached_shortest_path gives 0. A hierarchy on level n gives n - 1.
+//   k goes down k levels at most. A hierarchy on level n gives n - 1.
 //   Example on one level: from node 1 to node 5, step 3 finds no chain with both ends. Step 4
 //   gives the origin map {0: 2, 1: 7} and the destination map {1: 3, 2: 5}. In step 6, kept id 1
 //   is in both maps, at 7 + 3 = 10. Through kept id 0, a route has 2 + 9 + 3 = 14. Step 8 turns
