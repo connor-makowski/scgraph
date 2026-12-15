@@ -178,7 +178,7 @@ static PyType_Slot graph_slots[] = {
 static nb::dict graph_result_to_dict(const GraphResult& r) {
     nb::dict d;
     d["path"] = r.path.empty() ? nb::object(nb::list()) : nb::cast(r.path);
-    d["length"] = r.length;
+    d["weight"] = r.weight;
     return d;
 }
 
@@ -953,7 +953,7 @@ NB_MODULE(cpp, m) {
              "Add a node to the graph")
         .def("add_edge", &Graph::add_edge,
              nb::arg("origin_id"), nb::arg("destination_id"),
-             nb::arg("distance"), nb::arg("symmetric") = false,
+             nb::arg("weight"), nb::arg("symmetric") = false,
              "Add an edge to the graph")
         .def("remove_node", &Graph::remove_node,
              nb::arg("symmetric_node") = false,
@@ -973,29 +973,29 @@ NB_MODULE(cpp, m) {
 
         // get_tree_path: accepts a dict (as returned by get_shortest_path_tree) and returns a dict
         .def("get_tree_path", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                  const nb::dict& tree_data, bool length_only) -> nb::dict {
+                                  const nb::dict& tree_data, bool weight_only) -> nb::dict {
             return graph_result_to_dict(
-                self.get_tree_path(origin_id, destination_id, dict_to_tree_data(tree_data), length_only)
+                self.get_tree_path(origin_id, destination_id, dict_to_tree_data(tree_data), weight_only)
             );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("tree_data"), nb::arg("length_only") = false,
+           nb::arg("tree_data"), nb::arg("weight_only") = false,
            "Get the path from origin to destination using tree data")
 
         // Shortest path algorithms - all return dicts
         .def("dijkstra", [](Graph& self,
                             const NodeIdVariant& origin_id,
                             const NodeIdVariant& destination_id,
-                            bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.dijkstra(origin_id, destination_id, length_only));
-        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
+                            bool weight_only) -> nb::dict {
+            return graph_result_to_dict(self.dijkstra(origin_id, destination_id, weight_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("weight_only") = false,
            "Find shortest path using Dijkstra's algorithm")
 
         .def("bidirectional_dijkstra", [](Graph& self,
                                           const NodeIdVariant& origin_id,
                                           const NodeIdVariant& destination_id,
-                                          bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.bidirectional_dijkstra(origin_id, destination_id, length_only));
-        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
+                                          bool weight_only) -> nb::dict {
+            return graph_result_to_dict(self.bidirectional_dijkstra(origin_id, destination_id, weight_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("weight_only") = false,
            "Find shortest path using bidirectional Dijkstra's algorithm")
 
         .def("dijkstra_buckets", [](Graph& self,
@@ -1003,13 +1003,13 @@ NB_MODULE(cpp, m) {
                                     const NodeIdVariant& destination_id,
                                     std::optional<double> max_edge_weight,
                                     std::optional<double> bucket_width,
-                                    bool length_only) -> nb::dict {
+                                    bool weight_only) -> nb::dict {
             return graph_result_to_dict(
-                self.dijkstra_buckets(origin_id, destination_id, max_edge_weight, bucket_width, length_only)
+                self.dijkstra_buckets(origin_id, destination_id, max_edge_weight, bucket_width, weight_only)
             );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("max_edge_weight") = nb::none(), nb::kw_only(), nb::arg("bucket_width") = nb::none(),
-           nb::arg("length_only") = false,
+           nb::arg("weight_only") = false,
            "Find shortest path using Dijkstra with buckets")
 
         .def("bidirectional_buckets", [](Graph& self,
@@ -1017,35 +1017,35 @@ NB_MODULE(cpp, m) {
                                          const NodeIdVariant& destination_id,
                                          std::optional<double> max_edge_weight,
                                          std::optional<double> bucket_width,
-                                         bool length_only) -> nb::dict {
+                                         bool weight_only) -> nb::dict {
             return graph_result_to_dict(
-                self.bidirectional_buckets(origin_id, destination_id, max_edge_weight, bucket_width, length_only)
+                self.bidirectional_buckets(origin_id, destination_id, max_edge_weight, bucket_width, weight_only)
             );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("max_edge_weight") = nb::none(), nb::kw_only(), nb::arg("bucket_width") = nb::none(),
-           nb::arg("length_only") = false,
+           nb::arg("weight_only") = false,
            "Find shortest path using bidirectional Dijkstra with buckets")
 
         .def("dijkstra_negative", [](Graph& self,
                                      const NodeIdVariant& origin_id,
                                      const NodeIdVariant& destination_id,
                                      std::optional<int> cycle_check_iterations,
-                                     bool length_only) -> nb::dict {
+                                     bool weight_only) -> nb::dict {
             return graph_result_to_dict(
-                self.dijkstra_negative(origin_id, destination_id, cycle_check_iterations, length_only)
+                self.dijkstra_negative(origin_id, destination_id, cycle_check_iterations, weight_only)
             );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("cycle_check_iterations") = nb::none(), nb::arg("length_only") = false,
+           nb::arg("cycle_check_iterations") = nb::none(), nb::arg("weight_only") = false,
            "Find shortest path using Dijkstra with negative cycle detection")
 
         .def("a_star", [](Graph& self,
                           const NodeIdVariant& origin_id,
                           const NodeIdVariant& destination_id,
                           std::function<double(int, int)> heuristic_fn,
-                          bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.a_star(origin_id, destination_id, heuristic_fn, length_only));
+                          bool weight_only) -> nb::dict {
+            return graph_result_to_dict(self.a_star(origin_id, destination_id, heuristic_fn, weight_only));
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("heuristic_fn") = nullptr, nb::arg("length_only") = false,
+           nb::arg("heuristic_fn") = nullptr, nb::arg("weight_only") = false,
            "Find shortest path using A* algorithm with optional heuristic")
 
         .def("_a_star_great_circle", [](Graph& self,
@@ -1054,17 +1054,17 @@ NB_MODULE(cpp, m) {
                                        DoubleArray latitudes,
                                        DoubleArray longitudes,
                                        double radius,
-                                       bool length_only) -> nb::dict {
+                                       bool weight_only) -> nb::dict {
             if (latitudes.shape(0) < (size_t)self.size() || longitudes.shape(0) < (size_t)self.size()) {
                 throw std::invalid_argument("latitudes and longitudes must have an entry for every graph node");
             }
             return graph_result_to_dict(
                 self.a_star_great_circle(
-                    origin_id, destination_id, latitudes.data(), longitudes.data(), radius, length_only
+                    origin_id, destination_id, latitudes.data(), longitudes.data(), radius, weight_only
                 )
             );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("latitudes"), nb::arg("longitudes"), nb::arg("radius"), nb::arg("length_only") = false,
+           nb::arg("latitudes"), nb::arg("longitudes"), nb::arg("radius"), nb::arg("weight_only") = false,
            "A* with the great-circle distance as heuristic, computed natively from node latitudes and longitudes in radians")
 
         .def_static("_from_edge_arrays", &csr_graph,
@@ -1074,21 +1074,21 @@ NB_MODULE(cpp, m) {
         .def("bellman_ford", [](Graph& self,
                                 const NodeIdVariant& origin_id,
                                 const NodeIdVariant& destination_id,
-                                bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.bellman_ford(origin_id, destination_id, length_only));
-        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
+                                bool weight_only) -> nb::dict {
+            return graph_result_to_dict(self.bellman_ford(origin_id, destination_id, weight_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("weight_only") = false,
            "Find shortest path using Bellman-Ford algorithm")
 
         // Cached shortest path
         .def("cached_shortest_path", [](Graph& self,
                                         const NodeIdVariant& origin_id,
                                         const NodeIdVariant& destination_id,
-                                        bool length_only) -> nb::dict {
+                                        bool weight_only) -> nb::dict {
             return graph_result_to_dict(
-                self.cached_shortest_path(origin_id, destination_id, length_only)
+                self.cached_shortest_path(origin_id, destination_id, weight_only)
             );
         }, nb::arg("origin_id"), nb::arg("destination_id"),
-           nb::arg("length_only") = false,
+           nb::arg("weight_only") = false,
            "Get shortest path using cached tree if available")
 
         // Contraction Hierarchies
@@ -1118,11 +1118,11 @@ NB_MODULE(cpp, m) {
              "The built CHGraph, or None when not built")
         .def_prop_ro("_has_ch_settings", &Graph::has_ch_settings,
              "Whether create_contraction_hierarchy() configured CH settings on this graph")
-        .def("contraction_hierarchy", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
+        .def("contraction_hierarchy", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) -> nb::dict {
             return graph_result_to_dict(run_with_heuristic_error_check([&] {
-                return self.contraction_hierarchy(origin_id, destination_id, length_only);
+                return self.contraction_hierarchy(origin_id, destination_id, weight_only);
             }));
-        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("weight_only") = false,
            "Get shortest path using Contraction Hierarchies")
 
         // Transit Node Routing
@@ -1151,11 +1151,11 @@ NB_MODULE(cpp, m) {
              "The built TNRGraph, or None when not built")
         .def_prop_ro("_has_tnr_settings", &Graph::has_tnr_settings,
              "Whether create_tnr_hierarchy() configured TNR settings on this graph")
-        .def("tnr", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
+        .def("tnr", [](Graph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) -> nb::dict {
             return graph_result_to_dict(run_with_heuristic_error_check([&] {
-                return self.tnr(origin_id, destination_id, length_only);
+                return self.tnr(origin_id, destination_id, weight_only);
             }));
-        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("weight_only") = false,
            "Get shortest path using Transit Node Routing");
 
     // CHGraph class
@@ -1207,13 +1207,13 @@ NB_MODULE(cpp, m) {
            "Raises:\n"
            "- RuntimeError: Called outside the build of the hierarchy.\n"
            "- ValueError: node_id is not in the graph.")
-        .def("search", [](CHGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.search(origin_id, destination_id, length_only));
-        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
+        .def("search", [](CHGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) -> nb::dict {
+            return graph_result_to_dict(self.search(origin_id, destination_id, weight_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("weight_only") = false,
            "Perform a bidirectional search on the CH")
-        .def("get_shortest_path", [](CHGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.get_shortest_path(origin_id, destination_id, length_only));
-        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
+        .def("get_shortest_path", [](CHGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) -> nb::dict {
+            return graph_result_to_dict(self.get_shortest_path(origin_id, destination_id, weight_only));
+        }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("weight_only") = false,
            "Wrapper for search to match scgraph naming conventions")
         .def_prop_ro("nodes_count", &CHGraph::get_nodes_count)
         .def_prop_ro("ranks", &CHGraph::get_ranks)
@@ -1356,13 +1356,13 @@ NB_MODULE(cpp, m) {
                       "backward_access_nodes: collections.abc.Sequence[collections.abc.Mapping[int, float]], "
                       "settled_limit: int = 500) -> None"),
               "Initialize a read-only TNRGraph from pre-calculated data")
-            .def("search", [](TNRGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.search(origin_id, destination_id, length_only));
-            }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
+            .def("search", [](TNRGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) -> nb::dict {
+            return graph_result_to_dict(self.search(origin_id, destination_id, weight_only));
+            }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("weight_only") = false,
             "Perform a bidirectional search on the TNR")
-            .def("get_shortest_path", [](TNRGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) -> nb::dict {
-            return graph_result_to_dict(self.get_shortest_path(origin_id, destination_id, length_only));
-            }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("length_only") = false,
+            .def("get_shortest_path", [](TNRGraph& self, const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) -> nb::dict {
+            return graph_result_to_dict(self.get_shortest_path(origin_id, destination_id, weight_only));
+            }, nb::arg("origin_id"), nb::arg("destination_id"), nb::arg("weight_only") = false,
             "Wrapper for search to match scgraph naming conventions")
             .def_prop_ro("transit_nodes", &TNRGraph::get_transit_nodes)
             .def_prop_ro("distance_table", [](const TNRGraph& self) {

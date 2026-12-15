@@ -32,9 +32,9 @@ from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
 from scgraph.search.errors import PathNotFoundError
 from scgraph.search.graph_utils import (
-    BUILTIN_LENGTH_ONLY_ALGORITHMS,
+    BUILTIN_WEIGHT_ONLY_ALGORITHMS,
     list_graph_algorithms,
-    supports_length_only,
+    supports_weight_only,
 )
 from scgraph.snapping.node_snapping import get_connected_node_distances
 from scgraph.network_model.turn_restrictions import (
@@ -881,7 +881,7 @@ class GeoGraphRouting:
             node_addition_type == "closest"
             and destination_node_addition_type == "closest"
             and isinstance(algorithm_fn, str)
-            and algorithm_fn in BUILTIN_LENGTH_ONLY_ALGORITHMS
+            and algorithm_fn in BUILTIN_WEIGHT_ONLY_ALGORITHMS
             and not has_turn_restrictions(self)
         )
         if use_single_node_int:
@@ -916,13 +916,13 @@ class GeoGraphRouting:
             if debug_enabled:
                 graph_object._reset_node_scans()
             if is_direct:
-                output = {"path": [], "length": direct_length * circuity_ratio}
+                output = {"path": [], "weight": direct_length * circuity_ratio}
             else:
                 had_ch_settings = graph_object._has_ch_settings
                 had_tnr_settings = graph_object._has_tnr_settings
-                pass_length_only = (totals_only or length_only) and (
+                pass_weight_only = (totals_only or length_only) and (
                     algorithm_kwargs is None
-                    or "length_only" not in algorithm_kwargs
+                    or "weight_only" not in algorithm_kwargs
                 )
                 try:
                     output = self._find_route(
@@ -931,13 +931,13 @@ class GeoGraphRouting:
                         origin_node_id,
                         destination_node_id,
                         metric,
-                        pass_length_only=pass_length_only,
+                        pass_weight_only=pass_weight_only,
                     )
                 finally:
                     self._store_implicit_hierarchy_settings(
                         metric, graph_object, had_ch_settings, had_tnr_settings
                     )
-                output["length"] += (
+                output["weight"] += (
                     origin_distance + destination_distance
                 ) * circuity_ratio
             if debug_enabled:
@@ -996,21 +996,21 @@ class GeoGraphRouting:
             if debug_enabled:
                 graph_object._reset_node_scans()
             if is_direct:
-                output = {"path": [], "length": direct_length * circuity_ratio}
+                output = {"path": [], "weight": direct_length * circuity_ratio}
             else:
                 had_ch_settings = graph_object._has_ch_settings
                 had_tnr_settings = graph_object._has_tnr_settings
-                pass_length_only = (
+                pass_weight_only = (
                     (totals_only or length_only)
                     and (
                         algorithm_kwargs is None
-                        or "length_only" not in algorithm_kwargs
+                        or "weight_only" not in algorithm_kwargs
                     )
                     and (
                         circuity_ratio == 1.0
                         or (len(origin_id) == 1 and len(destination_id) == 1)
                     )
-                    and supports_length_only(algorithm_fn, search_function)
+                    and supports_weight_only(algorithm_fn, search_function)
                 )
                 try:
                     output = self._find_route(
@@ -1019,7 +1019,7 @@ class GeoGraphRouting:
                         origin_id,
                         destination_id,
                         metric,
-                        pass_length_only=pass_length_only,
+                        pass_weight_only=pass_weight_only,
                     )
                 finally:
                     self._store_implicit_hierarchy_settings(
@@ -1029,7 +1029,7 @@ class GeoGraphRouting:
                     path = output.get("path")
                     entry_node = path[0] if path else next(iter(origin_id))
                     exit_node = path[-1] if path else next(iter(destination_id))
-                    output["length"] += (
+                    output["weight"] += (
                         origin_id[entry_node] + destination_id[exit_node]
                     ) * (circuity_ratio - 1.0)
             if debug_enabled:
@@ -1044,12 +1044,13 @@ class GeoGraphRouting:
                     origin_id,
                     destination_id,
                 )
-        # The search returned the total of the metric
+        # The search returned the weight of the route in the metric
+        search_weight = output.pop("weight")
         if metric == "length" and output_units == units:
-            metric_total = output["length"]
+            metric_total = search_weight
         else:
             metric_total = self._read_metric(metric).convert_total(
-                output["length"], output_units
+                search_weight, output_units
             )
         if totals_only:
             return {"metric_totals": {metric: metric_total}}
@@ -1694,19 +1695,19 @@ class GeoGraphRouting:
         destination_id: int | dict[int, float],
         metric: str,
         *,
-        pass_length_only: bool = False,
+        pass_weight_only: bool = False,
     ) -> dict:
         """Return the result of the search between the nodes of the two query
-        points: `{"path": node ids, "length": total of the metric}`. When no route
-        joins them, the PathNotFoundError names the metric, or gets a note on a
-        disconnected graph."""
+        points: `{"path": node ids, "weight": weight of the route in the
+        metric}`. When no route joins them, the PathNotFoundError names the
+        metric, or gets a note on a disconnected graph."""
         try:
             if algorithm_kwargs:
-                if pass_length_only:
+                if pass_weight_only:
                     return search_function(
                         origin_id=origin_id,
                         destination_id=destination_id,
-                        length_only=True,
+                        weight_only=True,
                         **algorithm_kwargs,
                     )
                 return search_function(
@@ -1715,16 +1716,16 @@ class GeoGraphRouting:
                     **algorithm_kwargs,
                 )
             if isinstance(origin_id, int):
-                if pass_length_only:
+                if pass_weight_only:
                     return search_function(
-                        origin_id, destination_id, length_only=True
+                        origin_id, destination_id, weight_only=True
                     )
                 return search_function(origin_id, destination_id)
-            if pass_length_only:
+            if pass_weight_only:
                 return search_function(
                     origin_id=origin_id,
                     destination_id=destination_id,
-                    length_only=True,
+                    weight_only=True,
                 )
             return search_function(
                 origin_id=origin_id,
@@ -1935,19 +1936,19 @@ class GeoGraphRouting:
                     )
                 try:
                     if output_metric == metric:
-                        length = graph_object.cached_shortest_path(
+                        weight = graph_object.cached_shortest_path(
                             origin_id=entry_idx_start,
                             destination_id=entry_idx_end,
-                            length_only=True,
-                        )["length"]
+                            weight_only=True,
+                        )["weight"]
                     else:
                         path = graph_object.cached_shortest_path(
                             origin_id=entry_idx_start,
                             destination_id=entry_idx_end,
                         )["path"]
-                        length = self._get_path_total(path, output_metric)
+                        weight = self._get_path_total(path, output_metric)
                     output_matrix[node_idx_start][node_idx_end] = (
-                        (length * dist_multiplier)
+                        (weight * dist_multiplier)
                         + entry_length_start
                         + entry_length_end
                     )

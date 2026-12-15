@@ -13,7 +13,7 @@ from typing import Literal
 from scgraph.search.graph_backend import Graph
 from scgraph.search.graph_utils import (
     list_graph_algorithms,
-    supports_length_only,
+    supports_weight_only,
 )
 from math import ceil
 import json
@@ -621,10 +621,10 @@ class GridGraph:
 
         if (
             length_only
-            and "length_only" not in algorithm_kwargs
-            and supports_length_only(raw_algorithm_fn, algorithm_fn)
+            and "weight_only" not in algorithm_kwargs
+            and supports_weight_only(raw_algorithm_fn, algorithm_fn)
         ):
-            algorithm_kwargs["length_only"] = True
+            algorithm_kwargs["weight_only"] = True
 
         origin_id, origin_distance = self._get_closest_node_with_connections(
             **origin_node
@@ -646,6 +646,9 @@ class GridGraph:
             destination_id=destination_id,
             **algorithm_kwargs,
         )
+        # The weights of a grid graph are lengths, so the weight of the route
+        # is its length
+        output["length"] = output.pop("weight")
         if length_only:
             return {
                 "length": output["length"]

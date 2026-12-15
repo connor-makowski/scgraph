@@ -122,7 +122,7 @@ inline constexpr double kMaxRatioOfEqualLengths = 1.0 + 1e-12;
 
 class CHGraph {
 protected:
-    // Packed 8-byte unpacking record stored cold (never read during length-only searches).
+    // Packed 8-byte unpacking record stored cold (never read during weight-only searches).
     // When `first >= 0`: shortcut splitting into backward arc `first` and forward arc `second`.
     // When `first <= -2`: original base arc with CSR edge id `-2 - first` and external head `second`.
     // When `first == -1`: original base arc with unknown CSR edge id and external head `second`.
@@ -412,19 +412,19 @@ public:
             int settled_limit = DEFAULT_SETTLED_LIMIT);
 
     // Search
-    GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;
+    GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false) const;
     GraphResult search_entries(const std::vector<std::pair<int, double>>& origin_entries,
                                const std::vector<std::pair<int, double>>& dest_entries,
-                               bool length_only = false) const;
+                               bool weight_only = false) const;
     double search_entries_edges(const std::vector<std::pair<int, double>>& origin_entries,
                                 const std::vector<std::pair<int, double>>& dest_entries,
-                                bool length_only,
+                                bool weight_only,
                                 int& out_first,
                                 int& out_last,
                                 std::vector<int32_t>& out_edges,
                                 std::vector<int>& out_nodes) const;
-    GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const {
-        return search(origin_id, destination_id, length_only);
+    GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false) const {
+        return search(origin_id, destination_id, weight_only);
     }
 
     // Accessors for serialization and Python properties

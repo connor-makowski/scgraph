@@ -20,7 +20,7 @@ graph = Graph([
 graph.validate()
 
 output = graph.dijkstra(origin_id=0, destination_id=5)
-print(output)  #=> {'path': [0, 2, 1, 3, 5], 'length': 10.0}
+print(output)  #=> {'path': [0, 2, 1, 3, 5], 'weight': 10.0}
 
 # create_reduction() hides the nodes that a search can skip: graph.reduced_graph is this reduced graph, and graph.graph stays the original graph
 graph.create_reduction(iterations=1)
@@ -145,7 +145,7 @@ node_id = my_geograph.add_coord_node(
 )
 
 # Add an edge between two nodes of the graph, in both directions
-my_geograph.graph_object.add_edge(origin_id=0, destination_id=5, distance=1850, symmetric=True)
+my_geograph.graph_object.add_edge(origin_id=0, destination_id=5, weight=1850, symmetric=True)
 
 # Remove the last node that add_coord_node added
 my_geograph.remove_coord_node()

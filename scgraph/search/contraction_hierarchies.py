@@ -3,7 +3,7 @@
 WHAT IT ANSWERS
 
 `CHGraph.search` returns the shortest route between an origin and a destination, as
-`{"path": [...], "length": ...}`. The origin and the destination have the forms that the
+`{"path": [...], "weight": ...}`. The origin and the destination have the forms that the
 searches of `Graph` accept. Each one is a node id, a set of node ids, or a dict of start
 or exit distances. The search raises `PathNotFoundError` when no route exists.
 `Graph.contraction_hierarchy` builds a `CHGraph` at its first query and keeps it. On an
@@ -748,7 +748,7 @@ class CHGraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -766,16 +766,16 @@ class CHGraphAlgorithms:
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - What: If True, the search builds no path. The result holds the weight and an empty path.
             - Default: False
 
         Returns:
 
         - A dictionary with the following keys:
-            - `path`: A list of node ids representing the shortest path (empty if length_only=True)
-            - `length`: The total length of the shortest path
+            - `path`: A list of node ids representing the shortest path (empty if weight_only=True)
+            - `weight`: The weight of the shortest path: the sum of the weights of its edges
 
         Raises:
 
@@ -899,8 +899,8 @@ class CHGraphAlgorithms:
                 "No path found between origin and destination"
             )
 
-        if length_only:
-            return {"path": [], "length": best_dist}
+        if weight_only:
+            return {"path": [], "weight": best_dist}
 
         path = self._reconstruct_ch_path(
             origin_id,
@@ -909,7 +909,7 @@ class CHGraphAlgorithms:
             forward_parent,
             backward_parent,
         )
-        return {"path": path, "length": best_dist}
+        return {"path": path, "weight": best_dist}
 
     def _reconstruct_ch_path(
         self,
@@ -1245,6 +1245,6 @@ class CHGraph(
 
         - A dictionary with the following keys:
             - `path`: A list of node ids representing the shortest path
-            - `length`: The total length of the shortest path
+            - `weight`: The weight of the shortest path: the sum of the weights of its edges
         """
         return self.search(origin_id, destination_id, **kwargs)

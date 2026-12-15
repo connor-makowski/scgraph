@@ -263,7 +263,7 @@ Two docstrings explain this code with an example:
   * A query raises a `ValueError` while the geograph does not have its default metric, for example after an edit removes a raw default metric.
 * **One `Graph` for each metric**: For `length`, `get_graph_object(metric)` returns `graph_object`. For another metric, it builds a `Graph` from `node_first_edge_ids`, `edge_destination_node_ids` and the weights of the metric, at the first query by this metric.
   * In the C++ build, the graphs of all the metrics share `node_first_edge_ids` and `edge_destination_node_ids`.
-  * A search on the graph of a metric returns `{"path", "length"}`, and `length` holds the total of the metric.
+  * A search on the graph of a metric returns `{"path", "weight"}`, and `weight` holds the weight of the route in the metric.
   * On a reduced geograph, the graph of each metric reads the one reduction of the geograph (section 4).
 
 **After an edit.** An edit of the graph changes the ids of the edges, so an array by edge id is out of date. This table gives what scgraph does with each part:
@@ -300,7 +300,7 @@ A node id is an `int`, or an integer with `__index__` such as a numpy integer. T
 
 An algorithm returns a dictionary:
 ```python
-{"path": [node_0, node_1, ...], "length": total_path_weight}
+{"path": [node_0, node_1, ...], "weight": total_path_weight}
 ```
 
 ### Trees and Hierarchies
@@ -526,7 +526,7 @@ def my_search(graph, origin_id, destination_id, **kwargs):
     # origin_id and destination_id take the forms of "What an Algorithm Takes
     # and Returns" (section 2)
     ...
-    return {"path": [origin_id, ..., destination_id], "length": total_weight}
+    return {"path": [origin_id, ..., destination_id], "weight": total_weight}
 ```
 
 ### What the Decorator Does

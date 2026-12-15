@@ -40,7 +40,7 @@ _ALL_NON_NEGATIVE_ALGORITHM_NAMES = [
     name for name, _ in _ALL_NON_NEGATIVE_ALGORITHMS
 ]
 # The tests give "tnr" 4 transit nodes. With a transit node at every node,
-# the TNR table alone would give each length.
+# the TNR table alone would give each weight.
 
 
 @pytest.mark.parametrize(
@@ -48,7 +48,7 @@ _ALL_NON_NEGATIVE_ALGORITHM_NAMES = [
     _ALL_NON_NEGATIVE_ALGORITHMS,
     ids=[name for name, _ in _ALL_NON_NEGATIVE_ALGORITHMS],
 )
-def test_unreduced_graph_length_only_matches_full_search(
+def test_unreduced_graph_weight_only_matches_full_search(
     graph_class, algorithm, kwargs
 ):
     graph = graph_class(_weighted_grid(8))
@@ -56,9 +56,9 @@ def test_unreduced_graph_length_only_matches_full_search(
     method = getattr(graph, algorithm)
 
     full = method(0, 63, **kwargs)
-    short = method(0, 63, length_only=True, **kwargs)
+    short = method(0, 63, weight_only=True, **kwargs)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
 @pytest.mark.parametrize(
@@ -88,7 +88,7 @@ def test_unreduced_graph_length_only_matches_full_search(
         ),
     ],
 )
-def test_reduced_graph_length_only_matches_full_search(
+def test_reduced_graph_weight_only_matches_full_search(
     graph_class, algorithm, kwargs, reduction_kwargs
 ):
     graph = graph_class(_weighted_grid(8))
@@ -97,9 +97,9 @@ def test_reduced_graph_length_only_matches_full_search(
     method = getattr(graph, algorithm)
 
     full = method(0, 63, **kwargs)
-    short = method(0, 63, length_only=True, **kwargs)
+    short = method(0, 63, weight_only=True, **kwargs)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
 @pytest.mark.parametrize(
@@ -107,7 +107,7 @@ def test_reduced_graph_length_only_matches_full_search(
     _ALL_NON_NEGATIVE_ALGORITHMS,
     ids=[name for name, _ in _ALL_NON_NEGATIVE_ALGORITHMS],
 )
-def test_multi_terminal_length_only_matches_full_search(
+def test_multi_terminal_weight_only_matches_full_search(
     graph_class, algorithm, kwargs
 ):
     graph = graph_class(_weighted_grid(8))
@@ -118,13 +118,13 @@ def test_multi_terminal_length_only_matches_full_search(
     destination = {63: 0.3, 62: 0.9, 55: 0.4}
 
     full = method(origin, destination, **kwargs)
-    short = method(origin, destination, length_only=True, **kwargs)
+    short = method(origin, destination, weight_only=True, **kwargs)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
 @pytest.mark.parametrize("algorithm", _ALL_NON_NEGATIVE_ALGORITHM_NAMES)
-def test_same_chain_length_only_matches_full_search(graph_class, algorithm):
+def test_same_chain_weight_only_matches_full_search(graph_class, algorithm):
     # Under star_mesh with max_node_count_of_chain=4, nodes 0, 1, 2, and 3
     # form one reduced chain and node 4 stays kept.
     rows = [
@@ -139,24 +139,24 @@ def test_same_chain_length_only_matches_full_search(graph_class, algorithm):
     method = getattr(graph, algorithm)
 
     full = method(1, 3)
-    short = method(1, 3, length_only=True)
+    short = method(1, 3, weight_only=True)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
 @pytest.mark.parametrize("algorithm", _ALL_NON_NEGATIVE_ALGORITHM_NAMES)
-def test_disconnected_graph_length_only_raises_path_not_found(
+def test_disconnected_graph_weight_only_raises_path_not_found(
     graph_class, algorithm
 ):
     graph = graph_class([{1: 1.0}, {0: 1.0}, {3: 1.0}, {2: 1.0}])
     method = getattr(graph, algorithm)
 
     with pytest.raises(PathNotFoundError):
-        method(0, 3, length_only=True)
+        method(0, 3, weight_only=True)
 
 
 @pytest.mark.parametrize("algorithm", ["dijkstra_negative", "bellman_ford"])
-def test_negative_weight_graph_length_only_matches_full_search(
+def test_negative_weight_graph_weight_only_matches_full_search(
     graph_class, algorithm
 ):
     rows = [
@@ -170,18 +170,18 @@ def test_negative_weight_graph_length_only_matches_full_search(
     method = getattr(graph, algorithm)
 
     full = method(0, 4)
-    short = method(0, 4, length_only=True)
+    short = method(0, 4, weight_only=True)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
-def test_a_star_without_heuristic_length_only(graph_class):
+def test_a_star_without_heuristic_weight_only(graph_class):
     graph = graph_class(_weighted_grid(6))
 
     full = graph.a_star(0, 35)
-    short = graph.a_star(0, 35, length_only=True)
+    short = graph.a_star(0, 35, weight_only=True)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
 @pytest.fixture(scope="module")
@@ -312,7 +312,7 @@ def test_gridgraph_length_only_refuses_output_path():
         )
 
 
-def test_custom_graph_algorithm_without_length_only_still_works_with_totals_only():
+def test_custom_graph_algorithm_without_weight_only_still_works_with_totals_only():
     nodes = [[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]]
     graph = [{1: 111.0}, {0: 111.0, 2: 111.0}, {1: 111.0}]
     geo = GeoGraph(graph=graph, nodes=nodes)

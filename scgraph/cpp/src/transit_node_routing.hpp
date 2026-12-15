@@ -4,7 +4,7 @@
 //
 // WHAT IT ANSWERS
 //   search gives the shortest route from an origin to a destination, with the inputs and
-//   the result of CHGraph::search. With length_only, the result holds the length and an
+//   the result of CHGraph::search. With weight_only, the result holds the weight and an
 //   empty path. When no route exists, search throws PathNotFoundException.
 //   Example: a ring of four nodes has edges both ways 0-1: 2, 0-3: 3, 1-2: 6 and 2-3: 7.
 //   A heuristic_fn that returns the node id gives the ranks 0, 1, 2, 3, and the shortcuts
@@ -69,7 +69,7 @@
 //      then reads the backward cone of t. A marked node gives a local length, the sum of
 //      its two distances. Each scan stops at the first distance that is not below the best
 //      length, because the next distances are not lower.
-//   5. With length_only, the smallest length of steps 1 and 4 is the answer. Without it,
+//   5. With weight_only, the smallest length of steps 1 and 4 is the answer. Without it,
 //      a local length below the table length starts a local CH search, which gives the
 //      path. Otherwise, the path goes through the best pair of access nodes.
 //   With several origins or destinations, or start and exit distances, the steps are the
@@ -94,8 +94,8 @@
 // THE PURE-PYTHON VERSION
 //   scgraph/search/transit_node_routing.py stores each cone as a set of node ids, without
 //   distances, without a cap and without masks. When a forward cone and a backward cone
-//   share a node, it runs the local search, also with length_only. Both builds give the
-//   same lengths. With length_only and start or exit distances, the C++ cones add the same
+//   share a node, it runs the local search, also with weight_only. Both builds give the
+//   same lengths. With weight_only and start or exit distances, the C++ cones add the same
 //   numbers in another order, so a length may differ in its last bit.
 #pragma once
 #include <cstdint>
@@ -189,7 +189,7 @@ private:
     std::pair<double, int> local_search_meeting(const std::vector<std::pair<int, double>>& origin_entries,
                                                 const std::vector<std::pair<int, double>>& dest_entries,
                                                 double upper_bound,
-                                                bool length_only) const;
+                                                bool weight_only) const;
     bool reconstruct_access_leg(int start_node,
                                 int target_transit,
                                 double target_dist,
@@ -219,7 +219,7 @@ private:
                                    std::vector<int>& out_nodes) const;
     double search_entries_core(const std::vector<std::pair<int, double>>& origin_entries,
                                const std::vector<std::pair<int, double>>& dest_entries,
-                               bool length_only,
+                               bool weight_only,
                                bool want_edges,
                                int& out_first,
                                int& out_last,
@@ -262,19 +262,19 @@ public:
              int settled_limit = DEFAULT_SETTLED_LIMIT);
 
     // Search
-    GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const;
+    GraphResult search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false) const;
     GraphResult search_entries(const std::vector<std::pair<int, double>>& origin_entries,
                                const std::vector<std::pair<int, double>>& dest_entries,
-                               bool length_only = false) const;
+                               bool weight_only = false) const;
     double search_entries_edges(const std::vector<std::pair<int, double>>& origin_entries,
                                 const std::vector<std::pair<int, double>>& dest_entries,
-                                bool length_only,
+                                bool weight_only,
                                 int& out_first,
                                 int& out_last,
                                 std::vector<int32_t>& out_edges,
                                 std::vector<int>& out_nodes) const;
-    GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only = false) const {
-        return search(origin_id, destination_id, length_only);
+    GraphResult get_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false) const {
+        return search(origin_id, destination_id, weight_only);
     }
 
     // Accessors for serialization and Python properties

@@ -2,7 +2,7 @@ import pytest
 from scgraph import Graph
 from helpers import assert_result
 
-_EXPECTED = {"path": [0, 1, 5695, 64, 2213, 10152, 6749, 5], "length": 1134.729}
+_EXPECTED = {"path": [0, 1, 5695, 64, 2213, 10152, 6749, 5], "weight": 1134.729}
 
 
 @pytest.fixture(scope="module")

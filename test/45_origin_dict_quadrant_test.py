@@ -39,7 +39,7 @@ def test_all_algorithms_with_origin_dict(sample_graph, graph_class):
         fn = getattr(g, name)
         res = fn(origin_id=origin_dict, destination_id=destination_dict)
         assert res["path"] == [4, 1, 2, 3], f"{name} failed path check"
-        assert abs(res["length"] - 13.0) < 1e-6, f"{name} failed length check"
+        assert abs(res["weight"] - 13.0) < 1e-6, f"{name} failed length check"
 
 
 def test_all_algorithms_with_destination_dict(sample_graph, graph_class):
@@ -64,7 +64,7 @@ def test_all_algorithms_with_destination_dict(sample_graph, graph_class):
         fn = getattr(g, name)
         res = fn(origin_id=origin_dict, destination_id=destination_dict)
         assert res["path"] == [0, 1, 2, 5], f"{name} failed path check"
-        assert abs(res["length"] - 8.0) < 1e-6, f"{name} failed length check"
+        assert abs(res["weight"] - 8.0) < 1e-6, f"{name} failed length check"
 
 
 def test_tree_algorithms_with_dicts(sample_graph, graph_class):
@@ -76,7 +76,7 @@ def test_tree_algorithms_with_dicts(sample_graph, graph_class):
         tree_data=tree,
     )
     assert res["path"] == [4, 1, 2, 5]
-    assert abs(res["length"] - 12.0) < 1e-6
+    assert abs(res["weight"] - 12.0) < 1e-6
 
 
 def test_graph_reducer_with_origin_destination_dicts(graph_class):
@@ -95,7 +95,7 @@ def test_graph_reducer_with_origin_destination_dicts(graph_class):
     # Route through reduced graph with dict
     res = g.dijkstra(origin_id={1: 5.0}, destination_id={3: 2.0})
     assert res["path"] == [1, 2, 3]
-    assert abs(res["length"] - 14.0) < 1e-6  # 5 + 3 + 4 + 2 = 14
+    assert abs(res["weight"] - 14.0) < 1e-6  # 5 + 3 + 4 + 2 = 14
 
 
 def test_contraction_hierarchies_with_dicts(sample_graph, ch_class):
@@ -104,15 +104,15 @@ def test_contraction_hierarchies_with_dicts(sample_graph, ch_class):
         origin_id={0: 10.0, 4: 5.0}, destination_id={3: 10.0, 5: 1.0}
     )
     assert res["path"] == [4, 1, 2, 5]
-    assert abs(res["length"] - 12.0) < 1e-6
+    assert abs(res["weight"] - 12.0) < 1e-6
 
     res_len = ch.search(
         origin_id={0: 10.0, 4: 5.0},
         destination_id={3: 10.0, 5: 1.0},
-        length_only=True,
+        weight_only=True,
     )
     assert res_len["path"] == []
-    assert abs(res_len["length"] - 12.0) < 1e-6
+    assert abs(res_len["weight"] - 12.0) < 1e-6
 
 
 def test_transit_node_routing_with_dicts(sample_graph, tnr_class):
@@ -121,15 +121,15 @@ def test_transit_node_routing_with_dicts(sample_graph, tnr_class):
         origin_id={0: 10.0, 4: 5.0}, destination_id={3: 10.0, 5: 1.0}
     )
     assert res["path"] == [4, 1, 2, 5]
-    assert abs(res["length"] - 12.0) < 1e-6
+    assert abs(res["weight"] - 12.0) < 1e-6
 
     res_len = tnr.search(
         origin_id={0: 10.0, 4: 5.0},
         destination_id={3: 10.0, 5: 1.0},
-        length_only=True,
+        weight_only=True,
     )
     assert res_len["path"] == []
-    assert abs(res_len["length"] - 12.0) < 1e-6
+    assert abs(res_len["weight"] - 12.0) < 1e-6
 
 
 def test_geograph_static_graph_immutability(marnet):

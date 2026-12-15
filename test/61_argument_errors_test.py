@@ -120,7 +120,7 @@ def test_tnr_class_takes_the_same_options_in_both_builds(tnr_class):
         heuristic_fn=lambda hierarchy, node_id: node_id,
     )
 
-    assert hierarchy.get_shortest_path(0, 2)["length"] == 2.0
+    assert hierarchy.get_shortest_path(0, 2)["weight"] == 2.0
 
 
 @pytest.mark.parametrize(
@@ -690,15 +690,15 @@ def test_create_reduction_refuses_scgraph_max_threads_below_one(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "origin_id, distance", [("a", 1.0), (None, 1.0), (0, "x"), (0, None)]
+    "origin_id, weight", [("a", 1.0), (None, 1.0), (0, "x"), (0, None)]
 )
 def test_add_edge_refuses_a_value_of_the_wrong_type(
-    graph_class, origin_id, distance
+    graph_class, origin_id, weight
 ):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(TypeError):
-        graph.add_edge(origin_id, 2, distance)
+        graph.add_edge(origin_id, 2, weight)
 
 
 def test_add_edge_takes_a_node_id_from_a_numpy_array(graph_class):
@@ -707,7 +707,7 @@ def test_add_edge_takes_a_node_id_from_a_numpy_array(graph_class):
 
     graph.add_edge(_NodeId(0), _NodeId(2), 1.0)
 
-    assert graph.dijkstra(0, 2) == {"path": [0, 2], "length": 1.0}
+    assert graph.dijkstra(0, 2) == {"path": [0, 2], "weight": 1.0}
 
 
 def test_a_search_takes_a_node_id_from_a_numpy_array(graph_class):
@@ -726,11 +726,11 @@ def test_add_node_refuses_a_key_that_is_not_an_integer(graph_class):
     assert graph.graph == _GRAPH
 
 
-def test_add_edge_refuses_a_nan_distance(graph_class):
+def test_add_edge_refuses_a_nan_weight(graph_class):
     graph = graph_class(_GRAPH)
 
     with pytest.raises(ValueError):
-        graph.add_edge(0, 2, float("nan"))
+        graph.add_edge(0, 2, weight=float("nan"))
 
 
 def test_ch_hierarchy_refuses_settled_limit_above_int32_max(ch_class):
@@ -749,8 +749,8 @@ def test_hierarchy_options_accept_index_integers(ch_class, tnr_class):
         _GRAPH, settled_limit=_NodeId(10), num_transit_nodes=_NodeId(2)
     )
 
-    assert ch.get_shortest_path(0, 2)["length"] == 2.0
-    assert tnr.get_shortest_path(0, 2)["length"] == 2.0
+    assert ch.get_shortest_path(0, 2)["weight"] == 2.0
+    assert tnr.get_shortest_path(0, 2)["weight"] == 2.0
 
 
 @pytest.mark.parametrize(
@@ -946,4 +946,4 @@ def test_tnr_hierarchy_refuses_non_numeric_heuristic_return(tnr_class):
 def test_ch_hierarchy_accepts_decimal_heuristic_return(ch_class):
     ch = ch_class(_GRAPH, heuristic_fn=lambda g, n: Decimal(1))
 
-    assert ch.get_shortest_path(0, 2)["length"] == 2.0
+    assert ch.get_shortest_path(0, 2)["weight"] == 2.0

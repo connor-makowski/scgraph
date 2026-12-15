@@ -55,7 +55,7 @@ def _custom(self, origin_id, destination_id):
     dist, pred = _tree(self.search_graph, origin_id)
     targets = normalize_node_input(destination_id)
     end = min(targets, key=lambda t: dist[t] + targets[t])
-    return {"path": _walk(pred, end)[::-1], "length": dist[end] + targets[end]}
+    return {"path": _walk(pred, end)[::-1], "weight": dist[end] + targets[end]}
 
 
 @PyGraph.algorithm(bidirectional=True)
@@ -66,17 +66,17 @@ def _custom_bidirectional(self, origin_id, destination_id):
     return {
         "path": _walk(forward_pred, meet)[::-1]
         + _walk(backward_pred, meet)[1:],
-        "length": forward[meet] + backward[meet],
+        "weight": forward[meet] + backward[meet],
     }
 
 
 @pytest.mark.parametrize("algorithm", [_custom, _custom_bidirectional])
 def test_custom_algorithm_decorator(graph_class, algorithm):
     g = graph_class(_build_test_graph())
-    across = {"path": [1, 2, 3, 4, 5], "length": pytest.approx(11.0)}
+    across = {"path": [1, 2, 3, 4, 5], "weight": pytest.approx(11.0)}
     assert algorithm(g, 1, 5) == across
     g.create_reduction()
-    assert algorithm(g, 1, 2) == {"path": [1, 2], "length": pytest.approx(3.0)}
+    assert algorithm(g, 1, 2) == {"path": [1, 2], "weight": pytest.approx(3.0)}
     assert algorithm(g, 1, 5) == across  # from one chain to another, through 3
 
 
@@ -97,14 +97,14 @@ def test_custom_algorithm_runs_on_three_levels(graph_class, algorithm):
     g = graph_class(grid)
     g.create_reduction(level_count=3, max_node_count_of_chain=2)
 
-    assert algorithm(g, 0, 24)["length"] == 8
+    assert algorithm(g, 0, 24)["weight"] == 8
 
 
 # A user algorithm may take no origin: scgraph passes its arguments on, also
 # after create_reduction().
 @PyGraph.algorithm
 def _count_nodes(self, origin_id=None, destination_id=None):
-    return {"path": [], "length": len(self.search_graph)}
+    return {"path": [], "weight": len(self.search_graph)}
 
 
 def test_custom_algorithm_without_an_origin_runs_on_a_reduced_graph(
@@ -113,7 +113,7 @@ def test_custom_algorithm_without_an_origin_runs_on_a_reduced_graph(
     g = graph_class(_build_test_graph())
     g.create_reduction()
 
-    assert _count_nodes(g)["length"] == 8
+    assert _count_nodes(g)["weight"] == 8
 
 
 def test_registered_algorithm(graph_class):
@@ -124,18 +124,18 @@ def test_registered_algorithm(graph_class):
     g = graph_class(_build_test_graph())
     assert hasattr(g, "my_plugin_algo")
     res = g.my_plugin_algo(0, 6)
-    assert abs(res["length"] - 14.0) < 1e-6
+    assert abs(res["weight"] - 14.0) < 1e-6
     assert res["path"] == [0, 1, 2, 3, 4, 5, 6]
 
     g.create_reduction()
     res_red = g.my_plugin_algo(1, 5)
-    assert abs(res_red["length"] - 11.0) < 1e-6
+    assert abs(res_red["weight"] - 11.0) < 1e-6
     assert res_red["path"] == [1, 2, 3, 4, 5]
 
 
 def test_a_registered_algorithm_cannot_take_a_built_in_name(graph_class):
     def my_dijkstra(self, origin_id, destination_id):
-        return {"path": [], "length": 0.0}
+        return {"path": [], "weight": 0.0}
 
     with pytest.raises(ValueError, match="not 'dijkstra'"):
         graph_class.algorithm(name="dijkstra")(my_dijkstra)
@@ -145,12 +145,12 @@ def test_a_name_registered_again_uses_the_new_function(graph_class):
     # A notebook cell that registers an algorithm can run twice
     @graph_class.algorithm(name="first_then_second")
     def first(self, origin_id, destination_id):
-        return {"path": [], "length": 1.0}
+        return {"path": [], "weight": 1.0}
 
     @graph_class.algorithm(name="first_then_second")
     def second(self, origin_id, destination_id):
-        return {"path": [], "length": 2.0}
+        return {"path": [], "weight": 2.0}
 
     graph = graph_class(_build_test_graph())
 
-    assert graph.first_then_second(0, 6)["length"] == 2.0
+    assert graph.first_then_second(0, 6)["weight"] == 2.0

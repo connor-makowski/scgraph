@@ -24,7 +24,7 @@ _DISCONNECTED_DATA = [
     {8: 1},
     {6: 1},
 ]
-_EXPECTED = {"path": [0, 2, 1, 3, 5], "length": 10}
+_EXPECTED = {"path": [0, 2, 1, 3, 5], "weight": 10}
 
 
 @pytest.fixture(scope="module")
@@ -235,7 +235,7 @@ def test_a_search_never_takes_an_edge_whose_weight_is_infinite(
 
     found = search(origin_id=0, destination_id=3)
 
-    assert_result(found, {"path": [0, 1, 2, 3], "length": 6})
+    assert_result(found, {"path": [0, 1, 2, 3], "weight": 6})
 
 
 @pytest.mark.parametrize("algorithm", _SEARCHES_WITH_CODE_FOR_INFINITY)
@@ -270,7 +270,7 @@ def test_bmssp_takes_the_option_of_the_constant_degree_graph(graph_class):
         origin_id=0, destination_id=5, use_constant_degree_graph=True
     )
 
-    assert found["length"] == 10
+    assert found["weight"] == 10
 
 
 def test_bmssp_after_an_edit_finds_the_new_shorter_path(graph_class):
@@ -282,7 +282,7 @@ def test_bmssp_after_an_edit_finds_the_new_shorter_path(graph_class):
 
     found = line_of_three_nodes.bmssp(0, 2)
 
-    assert_result(found, {"path": [0, 2], "length": 1})
+    assert_result(found, {"path": [0, 2], "weight": 1})
 
 
 @needs_the_cpp_extension

@@ -20,9 +20,9 @@
 // WHAT IT ANSWERS
 //   Each end of a query is a list of "entries": a node id with a start distance, or an exit
 //   distance for the destination. An int end is one entry at distance 0 (get_node_entries).
-//   The result is the length of the shortest route from an origin entry to a destination
-//   entry, with these distances, and the node ids of this route. The length is the length on
-//   the graph without reduction. Of two routes with the same length, the path can be either.
+//   The result is the weight of the shortest route from an origin entry to a destination
+//   entry, with these distances, and the node ids of this route. The weight is the weight on
+//   the graph without reduction. Of two routes with the same weight, the path can be either.
 //
 // TERMS
 //   A reduction hides the "reduced nodes" of a graph. The other nodes are "kept nodes". A
@@ -112,7 +112,7 @@
 //   node and a destination node share a chain, it runs Dijkstra on the graph of the level alone.
 
 struct ReducedQueryOptions {
-    bool length_only = false;
+    bool weight_only = false;
     bool allow_negative_weights = false;
     // Maximum number of higher levels to descend from the caller graph (-1 = all available levels,
     // 0 = stay on level 1, 1 = descend to level 2, k = descend up to level k + 1).
@@ -120,7 +120,7 @@ struct ReducedQueryOptions {
 };
 
 struct SearchOutput {
-    double length = std::numeric_limits<double>::infinity();
+    double weight = std::numeric_limits<double>::infinity();
     int first_node = -1;
     int last_node = -1;
     std::vector<int32_t> edge_ids;
@@ -178,7 +178,7 @@ inline void populate_kept_boundary_map(const GraphReducer& level,
                                        const CsrGraph& reduced_csr,
                                        const std::vector<std::pair<int, double>>& input_entries,
                                        bool inverse,
-                                       bool length_only,
+                                       bool weight_only,
                                        StampedBoundaryMap& out_map) {
     const auto is_red = level.get_is_reduced_internal();
     const auto& reduction = level.get_reduction();
@@ -212,13 +212,13 @@ inline void populate_kept_boundary_map(const GraphReducer& level,
             }
         } else {
             for (RouteToTheBoundary& route :
-                 find_routes_to_the_boundary(base_graph, *reduction, nid, inverse, inverse && !length_only)) {
+                 find_routes_to_the_boundary(base_graph, *reduction, nid, inverse, inverse && !weight_only)) {
                 if (!std::isfinite(route.weight)) {
                     continue;
                 }
                 const int key = node_to_kept[route.kept_node_id];
                 if (key >= 0) {
-                    if (inverse && !length_only) {
+                    if (inverse && !weight_only) {
                         out_map.relax_with_hidden(key, start_d + route.weight, nid, std::move(route.hidden_node_ids));
                     } else {
                         out_map.relax(key, start_d + route.weight, nid, -1);
@@ -275,7 +275,7 @@ inline std::optional<GraphResult> search_same_chain_intra(
     const GraphReducer& level,
     const std::vector<std::pair<int, double>>& orig_entries,
     const std::vector<std::pair<int, double>>& dest_entries,
-    bool length_only,
+    bool weight_only,
     ReducedQueryScratch& scratch,
     double upper_bound = std::numeric_limits<double>::infinity(),
     size_t* out_scans = nullptr
@@ -303,7 +303,7 @@ inline std::optional<GraphResult> search_same_chain_intra(
             return std::nullopt;
         }
         if (s == t) {
-            return GraphResult{length_only ? std::vector<int>{} : std::vector<int>{s}, d_s + d_t};
+            return GraphResult{weight_only ? std::vector<int>{} : std::vector<int>{s}, d_s + d_t};
         }
         scratch.sc_orig.emplace_back(s, d_s);
         scratch.sc_dest.emplace_back(t, d_t);
@@ -469,7 +469,7 @@ inline std::optional<GraphResult> search_same_chain_intra(
     if (best_target == -1 || !std::isfinite(best_dist)) {
         return std::nullopt;
     }
-    if (length_only) {
+    if (weight_only) {
         return GraphResult{{}, best_dist};
     }
     return GraphResult{build_path_from_states(state, stamp, best_target), best_dist};
@@ -489,15 +489,15 @@ GraphResult run_reduced_entries(
 ) {
     const auto& reduction = level.get_reduction();
     if (!reduction) {
-        SearchOutput out = search_fn(level, level.edges(), parent_to_orig, !options.length_only, input_orig, input_dest);
-        return {options.length_only ? std::vector<int>{} : std::move(out.node_path), out.length};
+        SearchOutput out = search_fn(level, level.edges(), parent_to_orig, !options.weight_only, input_orig, input_dest);
+        return {options.weight_only ? std::vector<int>{} : std::move(out.node_path), out.weight};
     }
 
     // Algorithms that accept negative weights cannot prune with same-chain Dijkstra or lower bounds.
     if (options.allow_negative_weights &&
         entries_share_chain(level.get_reduced_node_chain_ids_internal(), input_orig, input_dest)) {
-        SearchOutput out = search_fn(level, level.edges(), parent_to_orig, !options.length_only, input_orig, input_dest);
-        return {options.length_only ? std::vector<int>{} : std::move(out.node_path), out.length};
+        SearchOutput out = search_fn(level, level.edges(), parent_to_orig, !options.weight_only, input_orig, input_dest);
+        return {options.weight_only ? std::vector<int>{} : std::move(out.node_path), out.weight};
     }
 
     level.ensure_kept_graph();
@@ -508,7 +508,7 @@ GraphResult run_reduced_entries(
     const double inf = std::numeric_limits<double>::infinity();
     if (!options.allow_negative_weights && single_pair) {
         intra_res = search_same_chain_intra(
-            level, input_orig, input_dest, options.length_only, scratch, inf, &intra_scans);
+            level, input_orig, input_dest, options.weight_only, scratch, inf, &intra_scans);
     }
 
     // Acquire per-depth reusable boundary maps (handles multi-level recursion and nested A* cleanly).
@@ -521,14 +521,14 @@ GraphResult run_reduced_entries(
     StampedBoundaryMap& dest_map = scratch.boundary_stack[depth].second;
 
     populate_kept_boundary_map(
-        level, level.edges(), level.get_reduced_graph_csr(), input_orig, false, options.length_only, orig_map);
+        level, level.edges(), level.get_reduced_graph_csr(), input_orig, false, options.weight_only, orig_map);
     populate_kept_boundary_map(
-        level, level.edges(), level.get_reduced_inverse_graph_csr(), input_dest, true, options.length_only, dest_map);
+        level, level.edges(), level.get_reduced_inverse_graph_csr(), input_dest, true, options.weight_only, dest_map);
 
     if (orig_map.entries.empty() || dest_map.entries.empty()) {
         if (!options.allow_negative_weights && !single_pair) {
             intra_res = search_same_chain_intra(
-                level, input_orig, input_dest, options.length_only, scratch, inf, &intra_scans);
+                level, input_orig, input_dest, options.weight_only, scratch, inf, &intra_scans);
         }
         if (intra_res.has_value()) {
             node_scans = intra_scans;
@@ -538,7 +538,7 @@ GraphResult run_reduced_entries(
     }
 
     if (!options.allow_negative_weights && intra_res.has_value() &&
-        intra_res->length <= orig_map.min_dist + dest_map.min_dist) {
+        intra_res->weight <= orig_map.min_dist + dest_map.min_dist) {
         node_scans = intra_scans;
         return std::move(*intra_res);
     }
@@ -563,21 +563,21 @@ GraphResult run_reduced_entries(
             GraphResult child_res = run_reduced_entries(
                 *next_level, orig_map.entries, dest_map.entries, options, next_remaining,
                 my_to_orig, scratch, node_scans, search_fn);
-            core_dist = child_res.length;
-            if (!options.length_only && !child_res.path.empty()) {
+            core_dist = child_res.weight;
+            if (!options.weight_only && !child_res.path.empty()) {
                 first_kept = child_res.path.front();
                 last_kept = child_res.path.back();
                 kept_nodes = std::move(child_res.path);
             }
         } else {
             SearchOutput out = search_fn(
-                level, level.get_kept_graph(), my_to_orig, !options.length_only, orig_map.entries, dest_map.entries);
-            core_dist = out.length;
+                level, level.get_kept_graph(), my_to_orig, !options.weight_only, orig_map.entries, dest_map.entries);
+            core_dist = out.weight;
             first_kept = out.first_node;
             last_kept = out.last_node;
             kept_edges = std::move(out.edge_ids);
             kept_nodes = std::move(out.node_path);
-            if (!options.length_only && first_kept < 0 && !kept_nodes.empty()) {
+            if (!options.weight_only && first_kept < 0 && !kept_nodes.empty()) {
                 first_kept = kept_nodes.front();
                 last_kept = kept_nodes.back();
             }
@@ -585,7 +585,7 @@ GraphResult run_reduced_entries(
     } catch (const PathNotFoundException&) {
         if (!options.allow_negative_weights && !single_pair) {
             intra_res = search_same_chain_intra(
-                level, input_orig, input_dest, options.length_only, scratch, inf, &intra_scans);
+                level, input_orig, input_dest, options.weight_only, scratch, inf, &intra_scans);
         }
         if (intra_res.has_value()) {
             node_scans = intra_scans;
@@ -598,18 +598,18 @@ GraphResult run_reduced_entries(
     // whose entry and exit distances already reach core_dist are skipped in O(1).
     if (!options.allow_negative_weights && !single_pair) {
         intra_res = search_same_chain_intra(
-            level, input_orig, input_dest, options.length_only, scratch, core_dist, &intra_scans);
+            level, input_orig, input_dest, options.weight_only, scratch, core_dist, &intra_scans);
     }
 
     if (intra_scans > 0 && node_scans.has_value()) {
         *node_scans += intra_scans;
     }
 
-    if (intra_res.has_value() && intra_res->length <= core_dist) {
+    if (intra_res.has_value() && intra_res->weight <= core_dist) {
         return std::move(*intra_res);
     }
 
-    if (options.length_only) {
+    if (options.weight_only) {
         return {{}, core_dist};
     }
 

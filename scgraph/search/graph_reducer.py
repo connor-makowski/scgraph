@@ -1230,7 +1230,7 @@ class GraphReducer:
 
         Returns:
 
-        - The return value of the wrapped routing algorithm (typically a dict with 'path' and 'length')
+        - The return value of the wrapped routing algorithm (typically a dict with 'path' and 'weight')
         """
         origin_id = kwargs.get("origin_id")
         if origin_id is None and len(args) > 0:
@@ -1268,17 +1268,17 @@ class GraphReducer:
                 return func(
                     scgraph.search.graph.Graph(self.graph), *args, **kwargs
                 )
-            length_only = kwargs.get("length_only", False)
-            if len(args) > 2:  # length_only may also be passed by position
-                length_only = (
+            weight_only = kwargs.get("weight_only", False)
+            if len(args) > 2:  # weight_only may also be passed by position
+                weight_only = (
                     inspect.signature(func)
                     .bind(self, *args, **kwargs)
-                    .arguments.get("length_only", length_only)
+                    .arguments.get("weight_only", weight_only)
                 )
             # A decorated algorithm may get a C++ Graph as `self`: call this
             # method from its class.
             return GraphReducer._dijkstra_on_same_chain(
-                self, origin_id, destination_id, length_only
+                self, origin_id, destination_id, weight_only
             )
 
         effective_max_descent = 0 if uses_caller_graph else _max_descent_levels
@@ -1407,7 +1407,7 @@ class GraphReducer:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool,
+        weight_only: bool,
     ) -> dict:
         """Route between nodes of one chain on the unreduced graph. The reduced
         graph has no route inside a chain. `contraction_hierarchy`, `tnr` and
@@ -1415,7 +1415,7 @@ class GraphReducer:
         res = GraphReducer.dijkstra_on_graph(
             self.graph, origin_id, destination_id
         )
-        if length_only:
+        if weight_only:
             res["path"] = []
         return res
 
@@ -1508,7 +1508,7 @@ class GraphReducer:
 
         return {
             "path": path,
-            "length": best_dist,
+            "weight": best_dist,
         }
 
     def expand_path(self, path: list[int]) -> list[int]:

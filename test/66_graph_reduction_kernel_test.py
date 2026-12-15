@@ -71,4 +71,4 @@ def test_a_graph_reads_a_reduction_with_the_weights_of_a_sum(
         0,
     )
 
-    assert graph.dijkstra(0, 1) == {"path": [0, 3, 1], "length": 5}
+    assert graph.dijkstra(0, 1) == {"path": [0, 3, 1], "weight": 5}

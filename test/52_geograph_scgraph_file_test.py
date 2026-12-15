@@ -1638,7 +1638,7 @@ def test_a_graph_stays_whole_when_another_network_is_saved_over_its_file(
 
     other.save_as_scgraph(path)
 
-    assert opened.graph_object.dijkstra(0, 1)["length"] == 5
+    assert opened.graph_object.dijkstra(0, 1)["weight"] == 5
     assert opened.graph_object.graph == SMALL_GRAPH
     assert GeoGraph.load_from_scgraph(path).graph_object.graph == other.graph
 

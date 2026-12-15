@@ -3,7 +3,7 @@
 WHAT IT ANSWERS
 
 `TNRGraph.search` returns the shortest route between an origin and a destination, as
-`{"path": [...], "length": ...}`, with the same inputs as `CHGraph.search`. `TNRGraph`
+`{"path": [...], "weight": ...}`, with the same inputs as `CHGraph.search`. `TNRGraph`
 extends `CHGraph`. Its preprocessing first builds the hierarchy of
 `contraction_hierarchies.py`, then adds the data of this module. `Graph.tnr` builds a
 `TNRGraph` at its first query (`create_tnr_hierarchy`) and keeps it.
@@ -43,7 +43,7 @@ HOW A RUN GOES
    route can exist and the local search is skipped.
 4. The search returns the path of the local search if there is one. Otherwise the
    table length is the answer. If this length is infinite, no route exists, and the
-   search raises `PathNotFoundError`. With `length_only=True`, the search returns the
+   search raises `PathNotFoundError`. With `weight_only=True`, the search returns the
    length. Otherwise it reconstructs the global path through the winning transit pair
    (using `CHGraph.search` when needed).
 
@@ -396,7 +396,7 @@ class TNRGraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         upper_bound: float,
-        length_only: bool,
+        weight_only: bool,
     ) -> dict | None:
         origin_dict = normalize_node_input(origin_id)
         destination_dict = normalize_node_input(destination_id)
@@ -474,7 +474,7 @@ class TNRGraphAlgorithms:
                     new_dist = current_distance + weight
                     if new_dist < forward_distances.get(neighbor_id, inf):
                         forward_distances[neighbor_id] = new_dist
-                        if not length_only:
+                        if not weight_only:
                             forward_parent[neighbor_id] = current_id
                         b_dist = backward_distances.get(neighbor_id)
                         if b_dist is not None and new_dist + b_dist < best_dist:
@@ -507,7 +507,7 @@ class TNRGraphAlgorithms:
                     new_dist = current_distance + weight
                     if new_dist < backward_distances.get(neighbor_id, inf):
                         backward_distances[neighbor_id] = new_dist
-                        if not length_only:
+                        if not weight_only:
                             backward_parent[neighbor_id] = current_id
                         f_dist = forward_distances.get(neighbor_id)
                         if f_dist is not None and new_dist + f_dist < best_dist:
@@ -521,8 +521,8 @@ class TNRGraphAlgorithms:
 
         if meeting_node == -1:
             return None
-        if length_only:
-            return {"path": [], "length": best_dist}
+        if weight_only:
+            return {"path": [], "weight": best_dist}
         path = self._reconstruct_ch_path(
             origin_id,
             destination_id,
@@ -530,7 +530,7 @@ class TNRGraphAlgorithms:
             forward_parent,
             backward_parent,
         )
-        return {"path": path, "length": best_dist}
+        return {"path": path, "weight": best_dist}
 
     def _reconstruct_access_leg(
         self,
@@ -639,7 +639,7 @@ class TNRGraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -657,22 +657,22 @@ class TNRGraphAlgorithms:
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - What: If True, the search builds no path. The result holds the weight and an empty path.
             - Default: False
 
         Returns:
 
         - A dictionary with the following keys:
-            - `path`: A list of node ids representing the shortest path (empty if `length_only=True`)
-            - `length`: The total length of the shortest path
+            - `path`: A list of node ids representing the shortest path (empty if `weight_only=True`)
+            - `weight`: The weight of the shortest path: the sum of the weights of its edges
 
         Raises:
 
         - `TypeError`: An origin or a destination, a node id or a distance has a wrong type
         - `ValueError`: A node id is not in the graph, a set or a dict is empty, or a distance is negative or NaN
-        - `PathNotFoundError`: No path joins the origin to the destination, also with `length_only=True`
+        - `PathNotFoundError`: No path joins the origin to the destination, also with `weight_only=True`
         """
         origin_dict = check_node_input(origin_id, self.nodes_count, "Origin")
         destination_dict = check_node_input(
@@ -747,7 +747,7 @@ class TNRGraphAlgorithms:
 
         if local_overlap:
             local_res = self._local_search(
-                origin_dict, destination_dict, best_dist, length_only
+                origin_dict, destination_dict, best_dist, weight_only
             )
             if local_res is not None:
                 return local_res
@@ -756,10 +756,10 @@ class TNRGraphAlgorithms:
             raise PathNotFoundError(
                 "No path found between origin and destination"
             )
-        if length_only:
-            return {"path": [], "length": best_dist}
+        if weight_only:
+            return {"path": [], "weight": best_dist}
         if direct_node != -1:
-            return {"path": [direct_node], "length": best_dist}
+            return {"path": [direct_node], "weight": best_dist}
         if best_tf != -1 and best_tb != -1:
             _, orig_node, leg_df = f_access[best_tf]
             _, dest_node, leg_db = b_access[best_tb]
@@ -767,7 +767,7 @@ class TNRGraphAlgorithms:
                 orig_node, best_tf, leg_df, best_tb, leg_db, dest_node
             )
             if path is not None:
-                return {"path": path, "length": best_dist}
+                return {"path": path, "weight": best_dist}
 
         return CHGraph.search(self, origin_dict, destination_dict)
 
