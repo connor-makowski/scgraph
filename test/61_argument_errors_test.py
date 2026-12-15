@@ -56,6 +56,15 @@ def test_a_geograph_file_with_another_suffix_raises(
         getattr(geograph, method)(str(tmp_path / filename))
 
 
+# A geograph built in memory has no file: its scgraph_file is None.
+@pytest.mark.parametrize(
+    "read", [GeoGraph.get_scgraph_info, GeoGraph.load_from_scgraph]
+)
+def test_reading_the_file_of_a_geograph_without_a_file_raises(geograph, read):
+    with pytest.raises(TypeError, match="has no file"):
+        read(geograph.scgraph_file)
+
+
 def test_a_ch_file_with_another_suffix_raises(ch_class, tmp_path):
     hierarchy = ch_class(_GRAPH)
 

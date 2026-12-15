@@ -629,7 +629,7 @@ def test_scgraph_info_describes_a_file_and_its_sources(dated_file):
     assert (info["nodes"], info["edges"]) == (4, 3)
     assert info["metrics"] == [{"name": "length", "units": "mi"}]
     assert info["coordinate_dtype"] == "int32"
-    assert info["has_intermediate_nodes"] is True
+    assert info["has_shapes"] is True
     # The ids of the small network are the positions: the file stores none.
     assert info["has_external_node_ids"] is False
     assert info["content_sha256"] == digest
