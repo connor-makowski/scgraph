@@ -361,6 +361,8 @@ Two arguments choose the ways of the network:
 
 A way is kept when its class is in `classes` and the travel profile may take it.
 
+The network has one node mode: `road` for roads, paths and ferries, or `rail` for railway lines. So `select(node_modes=["road"])`, `snap_to_node_modes=["road"]` and `GeoGraph.join` work on it as on a released network.
+
 ```py
 # Every road and street that a car may take, and the ferries; one-way streets are respected
 michigan_roads = GeoGraph.load_from_osm("michigan-latest.osm.pbf")

@@ -96,6 +96,51 @@ def test_a_rail_terminal_joins_the_roads_and_the_railways_and_a_port_the_roads()
     assert _get_edge_classes_of_node_mode(joined, "port") == ["road_connector"]
 
 
+# A network read from an OpenStreetMap file has the node mode of its ways:
+# `road` for a road, `rail` for a railway line. So a rail terminal joins it with
+# the connector of this node mode.
+@pytest.mark.parametrize(
+    "way_tags, classes, connector_class",
+    [
+        ('<tag k="highway" v="primary"/>', None, "road_connector"),
+        (
+            '<tag k="railway" v="rail"/><tag k="usage" v="main"/>',
+            ["rail_main"],
+            "rail_connector",
+        ),
+    ],
+)
+def test_a_rail_terminal_joins_the_way_of_an_openstreetmap_file(
+    tmp_path, way_tags, classes, connector_class
+):
+    # load_from_osm reads the file with osmium, an optional dependency
+    pytest.importorskip("osmium")
+    # One way on the equator, from longitude 0 to longitude 0.1
+    osm_file = tmp_path / "one_way.osm"
+    osm_file.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?><osm version="0.6">'
+        '<node id="1" version="1" lat="0" lon="0"/>'
+        '<node id="2" version="1" lat="0" lon="0.1"/>'
+        f'<way id="1" version="1"><nd ref="1"/><nd ref="2"/>{way_tags}</way>'
+        "</osm>"
+    )
+    way = GeoGraph.load_from_osm(
+        osm_file, classes=classes, min_node_count_of_component=0
+    )
+    # The terminal is 0.6 km from the end of the way at longitude 0.1
+    terminal = GeoGraph(
+        graph=[{}],
+        nodes=[[0.005, 0.1]],
+        node_mode_table=[{"name": "rail_terminal"}],
+    )
+
+    joined = GeoGraph.join([way, terminal])
+
+    assert _get_edge_classes_of_node_mode(joined, "rail_terminal") == [
+        connector_class
+    ]
+
+
 def test_the_external_ids_of_two_extracts_that_share_a_border_node_stay_apart():
     # Both extracts hold the border node 7 at longitude 0.1. In the second one,
     # node 7 is a junction of two nodes. Each extract added a node of id -1.

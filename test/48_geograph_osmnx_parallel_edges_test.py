@@ -282,6 +282,15 @@ def test_an_osmnx_edge_has_the_class_of_its_highway_value():
     }
 
 
+# The streets of an OSMnx graph have the node mode `road`, as the roads of a
+# released network. So `select`, `snap_to_node_modes` and `GeoGraph.join` can
+# name it.
+def test_the_streets_of_an_osmnx_graph_have_the_node_mode_road():
+    town = GeoGraph.load_from_osmnx_graph(TOWN)
+
+    assert town.node_modes == ["road"]
+
+
 # A custom filter of OSMnx may keep a way whose `highway` value is not a road,
 # such as a platform. Its class has no edge mode, as in every reader.
 def test_an_osmnx_class_that_is_not_a_highway_value_has_no_edge_mode():
