@@ -366,7 +366,7 @@ def test_a_unit_that_is_not_a_unit_of_length_names_output_length_units(
     geograph,
 ):
     with pytest.raises(ValueError, match="output_length_units must be one of"):
-        geograph.get_shortest_path(
+        geograph.get_route(
             {"latitude": 0, "longitude": 0},
             {"latitude": 0, "longitude": 2},
             output_length_units="yd",
