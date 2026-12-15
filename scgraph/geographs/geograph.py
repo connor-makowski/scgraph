@@ -31,7 +31,8 @@ holds the seven networks of scgraph 3.6.0.
 import os
 
 from scgraph.network_model.edge_classes import EdgeClasses
-from scgraph.snapping.node_snapping import SnapIndexes, read_query_point
+from scgraph.snapping.node_snapping import SnapIndexes
+from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.coordinates import (
     COORDINATE_DTYPES,
 )
@@ -62,7 +63,7 @@ from scgraph.geographs.geograph_routing import (
 )
 from array import array
 from math import inf
-from typing import TYPE_CHECKING, Literal, NoReturn
+from typing import TYPE_CHECKING, Literal
 from collections.abc import Iterable, Sequence
 from scgraph.search.graph_backend import Graph
 from scgraph.infrastructure.deprecations import warn_deprecated
@@ -76,10 +77,6 @@ GEOGRAPH_PREPARE_TARGETS = frozenset(
 )
 GEOGRAPH_RESET_CACHE_TARGETS = frozenset(
     {"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}
-)
-_RENAMED_SNAP_CIRCUITY_MESSAGE = (
-    "GeoGraph has no attribute 'default_node_addition_circuity': release 4.0 "
-    "renamed it 'default_snap_circuity' (MIGRATING.md)"
 )
 
 if (
@@ -224,8 +221,8 @@ class GeoGraph(
             - What: The value of `snap_circuity` in a query that passes `snap_circuity=None` (see `get_route`)
             - Notes:
                 - Before the search, scgraph connects each point to one or more nearby nodes, with a straight leg: this step is snapping
-                - `snap_circuity` is the factor that the search applies to the length of each straight leg of snapping, so that a route does not cross land to reach a far node
-                - EG: With 4, a straight leg of 10 km weighs 40 km in the search. In a maritime network, the route then enters the network at a near port rather than at a far one
+                - `snap_circuity` is the factor that multiplies each straight leg of snapping, in the search only. A high factor makes the route enter the network near the point
+                - EG: With 4, a straight leg of 10 km weighs 40 km in the search. In a sea network, the route then enters the sea lanes near the point, not at a far node
                 - The factor changes only the choice of the nodes, when a point has several candidate nodes (`snap_type="quadrant"` or `"all"`). The reported length of an off-graph leg uses `default_off_graph_circuity`
             - Default: 4
         - `geograph_units`
@@ -558,6 +555,7 @@ class GeoGraph(
         The index that snaps coordinates to their closest nodes (`closest_idx(point)`,
         `closest_idx_per_quadrant(point)`), built when a network file is loaded or else at
         the first snap, and again after nodes were added or removed.
+        Its points are the nodes, so the position of a point that it returns is the id of the node.
 
         - Nodes too scattered for the index (a graph built from a list, or many nodes added
           to a network file) are indexed in Hilbert order, sorted in Python at each build:
@@ -606,9 +604,12 @@ class GeoGraph(
         Function:
 
         - Return the id of the node closest to a point, among the nodes of some node modes
+        - `node_modes` has the default of `snap_to_node_modes` of `get_route`, not the default of `select(node_modes=None)`, which means every node
         - The closest node is the node at the smallest great-circle distance from the point
+        - Of several nodes at the same point, the call returns the lowest id. At a junction with turn restrictions, several nodes share one point: the call then returns the first node of the junction, which is the right start for a search
+        - Of several nodes at the same distance at other points, the call returns the lowest id when the nodes are in Hilbert order, as in a network file. Otherwise it returns the first of them along the Hilbert curve
         - `get_route` snaps a point to this node by default, with the same node modes
-        - Use it to read the data of the node near a place, such as its elevation with `get_node_elevations([node_id])`, or to search the graph of `get_graph_object()` from this node
+        - Use it to read the data of the node near a place, such as its elevation with `get_node_elevations([node_id])`. Use it also to search the graph of `get_graph_object()` from this node
         - `snap_index.closest_idx` answers among every node, without the rule of the node modes: it can give a sea node for a point in a town
         - Example: a geograph has the road nodes 0 at `[0, 0]` and 1 at `[0, 1]`, and the rail nodes 2 at `[0, 0.4]` and 3 at `[0, 3]`. The point `{"latitude": 0, "longitude": 0.45}` is 50.0 km from the node 0 and 5.6 km from the node 2:
             - `geograph.get_closest_node_id(point)` gives 0, the closest road node
@@ -625,11 +626,11 @@ class GeoGraph(
         - `node_modes`
             - Type: list of str | None
             - What: The names of the node modes (see `node_modes`) that the node may have, as `snap_to_node_modes` of `get_route`
-            - Default: None (the road nodes when the geograph has a node of the node mode `road`, and the nodes that `add_coord_node` added without `node_mode`; every node otherwise)
+            - Default: None. With road nodes, the road nodes and the nodes that `add_coord_node` added without `node_mode`. Without road nodes, every node
 
         Returns:
 
-        - The id of the node: `nodes[node_id]` is its point. The id is an id of `nodes`, also on a reduced geograph and on a lazy geograph
+        - The id of the node. `nodes[node_id]` is its point. The id is valid in `nodes` and in `get_graph_object()`, also when the geograph is reduced or lazy
 
         Raises:
 
@@ -639,9 +640,12 @@ class GeoGraph(
         - `TypeError` if `node_modes` is a string (give a list of names)
         - `ValueError` if a name of `node_modes` is not a node mode of this geograph
         - `ValueError` if no node has a node mode of `node_modes`, as for an empty list
+        - `ValueError` if the geograph has no node
         """
         coordinates = read_query_point(point, "point")
-        snap_index = self._snap_indexes.get_index(self, node_modes, "node_modes")
+        snap_index = self._snap_indexes.get_index(
+            self, node_modes, "node_modes"
+        )
         return snap_index.closest_idx(coordinates)
 
     def prepare(self, targets: Iterable[str] | None = None) -> None:
@@ -793,7 +797,7 @@ class GeoGraph(
                 "Your nodes must be a list of lists where each sub list has a length of 2 with a latitude [-90,90] and longitude [-180,180] value"
             )
 
-    def _get_snap_type(self, snap_type):
+    def _get_snap_type(self, snap_type, argument_name="snap_type"):
         if snap_type in ("kdclosest", "kdquadrant"):
             current = snap_type.removeprefix("kd")
             warn_deprecated(
@@ -804,25 +808,22 @@ class GeoGraph(
             return current
         if snap_type not in ["closest", "quadrant", "all"]:
             raise ValueError(
-                "snap_type must be one of 'kdclosest', 'kdquadrant', 'closest', 'quadrant', or 'all'"
+                f"{argument_name} must be one of 'kdclosest', 'kdquadrant', 'closest', 'quadrant', or 'all'"
             )
         return snap_type
 
-    # Release 3.6.0 named the attribute `default_snap_circuity` this way. A write of
-    # the old name would add an attribute that no query reads, so a read and a
-    # write both raise.
-    @property
-    def default_node_addition_circuity(self) -> NoReturn:
-        """Raise an AttributeError: release 4.0 renamed this attribute
-        `default_snap_circuity`."""
-        raise AttributeError(_RENAMED_SNAP_CIRCUITY_MESSAGE)
+    # Release 3.6.0 named `default_snap_circuity` `default_node_addition_circuity`.
+    # A write of the old name would add an attribute that no query reads, so a read
+    # and a write both raise.
+    def _raise_renamed_snap_circuity(self, value: object = None):
+        raise AttributeError(
+            "GeoGraph has no attribute 'default_node_addition_circuity': release "
+            "4.0 renamed it 'default_snap_circuity' (MIGRATING.md)"
+        )
 
-    @default_node_addition_circuity.setter
-    def default_node_addition_circuity(self, value: object) -> NoReturn:
-        raise AttributeError(_RENAMED_SNAP_CIRCUITY_MESSAGE)
-
-
-
+    default_node_addition_circuity = property(
+        _raise_renamed_snap_circuity, _raise_renamed_snap_circuity
+    )
 
 
 class LazyGeoGraph(GeoGraph):

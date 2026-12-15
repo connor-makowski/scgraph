@@ -92,8 +92,10 @@ def test_a_graphjson_file_of_release_3_6_keeps_its_snap_circuity(tmp_path):
     )
 
     loaded = GeoGraph.load_from_graphjson(str(path))
+    loaded.save_as_graphjson(str(path))
 
     assert loaded.default_snap_circuity == 7
+    assert json.loads(path.read_text())["default_node_addition_circuity"] == 7
 
 
 def test_load_from_graphjson_reads_a_shape_with_or_without_its_end_nodes(

@@ -661,7 +661,7 @@ def test_geograph_kdclosest_circuity_handling(marnet):
 
 
 def test_geograph_custom_numeric_bounds(marnet):
-    """Test custom numeric lat_lon_bounds with snap_type='all'."""
+    """Test custom numeric snap_lat_lon_bound with snap_type='all'."""
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 

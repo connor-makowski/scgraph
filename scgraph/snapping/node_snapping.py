@@ -93,12 +93,10 @@ of 4 (two decimals shown):
 """
 
 import logging
-import numbers
 import warnings
 from array import array
 from collections.abc import Iterable, Iterator, Sequence
 from itertools import chain
-from math import isfinite
 from typing import TYPE_CHECKING
 
 from scgraph.network_model import array_views
@@ -163,26 +161,27 @@ class NodeIdSnapIndex:
 class SnapIndex:
     """
     The snapping index of a list of points. It finds the point closest to a query
-    point, by great-circle distance. The id of a point is its position in the list.
+    point, by great-circle distance, and answers with the position of this point in
+    the list.
 
     The index is made for points in an order that keeps nearby points together, as
     the order along a Hilbert curve does. It reads such points in the order given.
 
     The index also takes points in a scattered order. For such points, it warns, and
     it indexes a copy of the points that it sorts along a Hilbert curve. It still
-    answers with the ids of the order given. The sort takes most of the build time.
-    Each query also reads the id of its answer in a table. To avoid both, sort the
-    points once before the call, and keep them in this order:
+    answers with the positions of the order given. The sort takes most of the build
+    time. Each query also reads the position of its answer in a table. To avoid
+    both, sort the points once before the call, and keep them in this order:
 
         order = scgraph.geometry.hilbert.get_hilbert_order(points)
         points = [points[i] for i in order]
 
-    The ids are then the positions in the sorted list.
+    The answers are then the positions in the sorted list.
 
-    When two points have the same coordinates, a query answers with the lowest id.
-    When two places are at the same distance, it answers with the lowest id for
-    points in the order given. For points that the index sorted, it answers with the
-    first point along the Hilbert curve.
+    When two points have the same coordinates, a query answers with the lowest
+    position. When two places are at the same distance, it answers with the lowest
+    position for points in the order given. For points that the index sorted, it
+    answers with the first point along the Hilbert curve.
 
     Args:
         points: The points, as a sequence of `[latitude, longitude]` in degrees.
@@ -226,14 +225,14 @@ class SnapIndex:
         return index
 
     def closest_idx(self, point: Sequence[float]) -> int:
-        """Return the id of the point closest to `point`, a `[latitude, longitude]`
-        pair in degrees."""
+        """Return the position of the point closest to `point`, a
+        `[latitude, longitude]` pair in degrees."""
         return self._index.closest_idx(point)
 
     def closest_idx_per_quadrant(
         self, point: Sequence[float]
     ) -> dict[str, int | None]:
-        """Return the id of the closest point in each quadrant around `point`.
+        """Return the position of the closest point in each quadrant around `point`.
 
         A point is north of `point` if its latitude is the same or higher, and south
         if it is the same or lower. It is east if it lies within 180 degrees of
@@ -252,11 +251,11 @@ def _warn_of_scattered_points():
     warnings.warn(
         "The points are scattered in the order given. SnapIndex indexed "
         "a copy that it sorted along a Hilbert curve, and it answers with the "
-        "ids of the order given. Sort the points once before the call to avoid "
+        "positions of the order given. Sort the points once before the call to avoid "
         "the sort and the copy at each build: "
         "order = scgraph.geometry.hilbert.get_hilbert_order(points); "
         "points = [points[i] for i in order]. "
-        "The ids are then the positions in the sorted list.",
+        "The answers are then the positions in the sorted list.",
         # The warning names the line that called `SnapIndex` or `from_array`
         stacklevel=3,
     )
@@ -547,60 +546,6 @@ def _find_node_ids(
             if node_mode_id in wanted_node_mode_ids
         ],
     )
-
-
-def read_query_point(point: object, name: str) -> list[float]:
-    """Return the `[latitude, longitude]` of a query point, after its checks.
-
-    `get_route`, `get_pareto_routes` and `get_closest_node_id` of `GeoGraph` call
-    it on each point that they receive, so the three raise the same errors.
-
-    Args:
-        point: A mapping with the keys 'latitude' and 'longitude', in degrees.
-        name: The name of the argument, such as 'origin', for the messages.
-
-    Raises:
-        TypeError: `point` is not a mapping.
-        ValueError: `point` has no 'latitude' or no 'longitude' key.
-        ValueError: The latitude or the longitude is not a finite number.
-    """
-    # Read `latitude` and `longitude` via `.get` so any mapping accepted in
-    # 3.6.0 works, while raising a clear TypeError or ValueError on bad inputs.
-    try:
-        latitude = point.get("latitude")  # type: ignore[attr-defined]
-        longitude = point.get("longitude")  # type: ignore[attr-defined]
-    except AttributeError:
-        raise TypeError(
-            f"{name} must be a mapping with 'latitude' and 'longitude' keys, "
-            f"not {type(point).__name__} ({point!r})."
-        ) from None
-    if latitude is None or longitude is None:
-        raise ValueError(
-            f"{name} must contain 'latitude' and 'longitude' keys: "
-            f"got {point!r}."
-        )
-    lat_type = type(latitude)
-    lon_type = type(longitude)
-    if (
-        (lat_type is float or lat_type is int)
-        and (lon_type is float or lon_type is int)
-        and isfinite(latitude)
-        and isfinite(longitude)
-    ):
-        return [float(latitude), float(longitude)]
-    if (
-        isinstance(latitude, bool)
-        or isinstance(longitude, bool)
-        or not isinstance(latitude, numbers.Real)
-        or not isinstance(longitude, numbers.Real)
-        or not isfinite(latitude)
-        or not isfinite(longitude)
-    ):
-        raise ValueError(
-            f"{name} latitude and longitude must be finite numbers: "
-            f"got latitude={latitude!r}, longitude={longitude!r}."
-        )
-    return [float(latitude), float(longitude)]
 
 
 def get_quadrant_node_ids(
