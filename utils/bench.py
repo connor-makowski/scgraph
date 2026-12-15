@@ -56,7 +56,8 @@ Subsets (--only) and the changes that need them:
                state (length_only in graph.py and cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
     misc       distance matrix, cached shortest path, a metric and a query by it,
-               Visvalingam
+               Visvalingam; Western Europe with automatic levels: distance matrix and
+               cached shortest path (C++ build only)
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
                and 1,000 queries of three kinds (cpp/src/snap_index.*,
                cpp/src/float4.hpp, snapping/snap_index.py, geometry/hilbert.py)
@@ -985,6 +986,76 @@ def bench_misc(results):
     )
 
 
+def bench_misc_with_automatic_levels(results):
+    """Section misc on WESTERN_EUROPE with automatic levels: the distance matrix
+    and the cached shortest path. A version without automatic levels leaves the
+    rows empty."""
+    geo = build_western_europe()
+    if time_geograph_reduction(geo, -1, "star_mesh", "auto") is None:
+        return
+    # Builds anything made at first use, so that it is not timed below
+    geo.get_shortest_path(*map(point, WESTERN_EUROPE_PAIRS[0]))
+
+    n = 10
+    south, north, west, east = WESTERN_EUROPE_BOX
+    lats = [south + 1 + i * (north - south - 2) / n for i in range(n)]
+    lons = [west + 1 + i * (east - west - 2) / n for i in range(n)]
+    dm_nodes = [{"latitude": a, "longitude": o} for a in lats for o in lons]
+    ms, dm = timed(
+        geo.distance_matrix,
+        dm_nodes,
+        off_graph_circuity=1,
+    )
+    results.cell(
+        "misc",
+        [
+            "Distance Matrix (10x10 = 100 points, Automatic Levels)",
+            WESTERN_EUROPE,
+        ],
+        "Time",
+        ms,
+    )
+    results.check(
+        "misc",
+        "distance_matrix|Automatic Levels",
+        round_length(sum(d for row in dm for d in row if d is not None)),
+    )
+
+    orig, dest = map(point, WESTERN_EUROPE_PAIRS[0])
+    geo.graph_object.reset_cache(["shortest_path_trees"])
+
+    def cached():
+        return geo.get_shortest_path(
+            orig, dest, algorithm_fn="cached_shortest_path"
+        )
+
+    def hits():
+        # A hit takes about 0.1 ms: one garbage collection would decide one call
+        for _ in range(HITS):
+            out = cached()
+        return out
+
+    for label, call, calls in [
+        ("Tree Build", cached, 1),
+        ("Tree Hit", hits, HITS),
+    ]:
+        ms, out = timed(call)
+        results.cell(
+            "misc",
+            [
+                f"Cached Shortest Path ({label}, Automatic Levels)",
+                WESTERN_EUROPE,
+            ],
+            "Time",
+            ms / calls,
+        )
+        results.check(
+            "misc",
+            f"cached|{label}, Automatic Levels",
+            round_length(out["length"]),
+        )
+
+
 def bench_snap(results):
     """OrderedSnapIndex against GeoKDTree on one network: build, memory, three kinds of query."""
     import ctypes
@@ -1468,6 +1539,9 @@ def run(sections, networks, json_path, commit):
     if "misc" in sections:
         print("\nSpecialized features...")
         bench_misc(results)
+    if has_western_europe and "misc" in sections:
+        print("\nWestern Europe, automatic levels (misc)...")
+        bench_misc_with_automatic_levels(results)
     if "snap" in sections:
         print("\nSnapping indexes...")
         bench_snap(results)
