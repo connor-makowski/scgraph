@@ -485,22 +485,39 @@ def compute_weights_from_function(
             `edge["metric_weights"]` during evaluation.
         used_edge_keys: Optional set that receives every key that the function
             reads in the dictionary of an edge. It needs `used_metrics`.
+
+    Raises:
+        KeyError: The function reads a key that an edge lacks. For a key of
+            the elevations, the message says to call `add_elevations`.
     """
-    if used_metrics is None:
-        return array(
-            "d",
-            (parse_weight(edge_weight_fn(edge)) for edge in edges),
-        )
-    weights = array("d")
-    for edge in edges:
-        if edge["metric_weights"]:
-            edge["metric_weights"] = _ReadKeyRecording(
-                edge["metric_weights"], used_metrics
+    try:
+        if used_metrics is None:
+            return array(
+                "d",
+                (parse_weight(edge_weight_fn(edge)) for edge in edges),
             )
-        if used_edge_keys is not None:
-            edge = _ReadKeyRecording(edge, used_edge_keys)
-        weights.append(parse_weight(edge_weight_fn(edge)))
-    return weights
+        weights = array("d")
+        for edge in edges:
+            if edge["metric_weights"]:
+                edge["metric_weights"] = _ReadKeyRecording(
+                    edge["metric_weights"], used_metrics
+                )
+            if used_edge_keys is not None:
+                edge = _ReadKeyRecording(edge, used_edge_keys)
+            weights.append(parse_weight(edge_weight_fn(edge)))
+        return weights
+    except KeyError as error:
+        # The function of the caller runs inside scgraph: when the metric is
+        # created, and again at the first query after an edit. So the message
+        # says what the network lacks, and how to add it.
+        key = error.args[0] if error.args else None
+        if key in ELEVATION_KEYS:
+            raise KeyError(
+                f"The network has no elevations, so an edge has no key {key!r}."
+                " Call add_elevations() before the query, or read the key"
+                f" with edge.get({key!r}, 0)"
+            ) from error
+        raise
 
 
 def _check_weight_per_km_value(label: str, weight: object) -> None:
