@@ -380,26 +380,26 @@ output folder must exist. The command writes two files and prints their paths:
 Without a name, the command writes the files of the ten derived networks, and the world file
 without shapes. The workflow of Part 3 runs the command in this way.
 
-The numbers below come from one derivation of `oceania` on 2026-12-01, on Linux, with the C++
+The numbers below come from one derivation of `oceania` on 2026-12-15, on Linux, with the C++
 extension. The parent file is the `world_multimodal` of the network release
-`networks-2026.12.01-dev.3` (350.9 MB).
+`networks-2026.12.14` (364.5 MB).
 
 | Step | Nodes | Edges |
 |---|---|---|
-| the parent file | 4,142,680 | 7,402,173 |
-| select the nodes and remove the other edges | 147,848 | 367,584 |
-| keep the components of at least 10 nodes | 147,799 | 367,548 |
+| the parent file | 4,127,093 | 7,374,783 |
+| select the nodes and the edges of the part | 147,205 | 366,416 |
 
 - **Select the nodes.** The bbox of `oceania` is `(-50, 110, 0, 180)`. It selects the roads,
   the railways and the rail terminals inside it. The sea lanes, the ports and the airports of
   the world all stay, so a route may leave the bbox by sea or by air.
-- **Keep the components.** The selection leaves 49 nodes apart from the rest, in strongly
-  connected components of fewer than 10 nodes. `derive_network_file` removes them. It does not
+- **Keep the components.** In the same step, the selection finds 49 nodes apart from the
+  rest, in strongly connected components of fewer than 10 nodes, and removes them. It does not
   contract the chains again: a junction that lost a road stays as a node.
 
-The derivation took 2.0 s. The derived file is 17.4 MB, and 9.5 MB without the shapes. Its
-header records the arguments of the selection and the `content_sha256` of the parent file,
-under the key `selection`.
+The derivation of the two files took 2.2 s. The derived file is 18.1 MB, and 10.2 MB without
+the shapes. Each file has the `content_sha256` of the same file in the network release. Its
+header records the arguments of the selection, and the `content_sha256` and the name of the
+parent file, under the key `selection`.
 
 The **`content_sha256`** of a network file is the SHA-256 digest of its bytes from byte 40 to
 the end. The first 40 bytes hold `SCGRAPH1` (8 bytes) and this digest (32 bytes).
@@ -429,7 +429,7 @@ for download.
 The date of the data is in the code, not in the tag. The constant `PLANET` of
 `steps/step1_osm_sources.py` holds the URL of one planet file of OpenStreetMap, and this URL
 holds the date of the file. To take newer data, a PR changes this URL. The network release
-`networks-2026.12.01-dev.3` holds the planet of 2026-11-02.
+`networks-2026.12.14` holds the planet of 2026-11-02.
 
 ### Run Triggers
 
@@ -472,11 +472,11 @@ flowchart TD
 
 | Job | Time |
 |---|---|
-| 1. Check the tag | 3 s |
-| 2. `world_multimodal` | 2 h 8 min |
-| 3. Derive and draft | 6 min 26 s |
+| 1. Check the tag | 6 s |
+| 2. `world_multimodal` | 2 h 6 min |
+| 3. Derive and draft | 5 min 38 s |
 
-The times come from the run of the network release `networks-2026.12.01-dev.3`.
+The times come from the run of the network release `networks-2026.12.14`.
 
 - **Job 2 reads the planet from another server.** The workflow first replaces the planet URL
   of the code by a mirror that is faster from a machine of GitHub. The header of the world
@@ -493,11 +493,11 @@ network of the cache that another `PIPELINE_VERSION` built, or that it cannot re
 
 ### Contents of a Network Release
 
-The network release `networks-2026.12.01-dev.3` holds 23 files.
+The network release `networks-2026.12.14` holds 23 files.
 
 - 22 network files, compressed with gzip: `world_multimodal` and the ten derived networks, each
   with and without the shapes of its edges.
-  - For example `oceania.scgraph.gz` (8.1 MB) and `oceania.no_shapes.scgraph.gz` (4.3 MB).
+  - For example `oceania.scgraph.gz` (8.3 MB) and `oceania.no_shapes.scgraph.gz` (4.5 MB).
   - The shapes are a large part of a file. With `load_shapes=False`,
     `load_geograph` loads the file without shapes, for a user who needs only the route lengths.
 - `networks.json`, the index of the network release. It gives for each file its size, its
@@ -568,8 +568,8 @@ This part follows one load of `oceania` without its edge shapes. The **cache** i
 where scgraph keeps network files on the machine of a user.
 
 1. **Download.** The first call downloads
-   `https://github.com/connor-makowski/scgraph/releases/download/networks-2026.12.01-dev.3/oceania.no_shapes.scgraph.gz`
-   (4.3 MB), and decompresses it (9.5 MB).
+   `https://github.com/connor-makowski/scgraph/releases/download/networks-2026.12.14/oceania.no_shapes.scgraph.gz`
+   (4.5 MB), and decompresses it (10.2 MB).
 2. **Check the content.** `network_file.check_content` computes the `content_sha256` of the
    decompressed file, and compares it with the one in the header of the file. Two files with
    the same `content_sha256` hold the same network. This check finds a download that was cut
@@ -578,21 +578,21 @@ where scgraph keeps network files on the machine of a user.
    that `scgraph/network_distribution/network_release.py` records. This check finds a file that was replaced on the
    server. A file of another network release has the first check only.
 4. **Keep.** The cache keeps the decompressed file as
-   `releases/networks-2026.12.01-dev.3/oceania.no_shapes.scgraph`. A later load makes no
+   `releases/networks-2026.12.14/oceania.no_shapes.scgraph`. A later load makes no
    request, and does not check the file again.
    - The cache is not compressed. With the C++ extension, scgraph maps the file and does not
      copy it into memory.
-5. **Read.** The load reads 147,799 nodes and 367,548 edges. When the caller passes a
+5. **Read.** The load reads 147,205 nodes and 366,416 edges. When the caller passes a
    `content_sha256`, the load fails if the file of the cache has another one.
 
 scgraph deletes a download that fails step 2 or 3. The file does not enter the cache, and the
 load raises a `ValueError`. A file of the cache that has another `content_sha256` than the one
 of the caller (step 5) stays: it is a whole file of the network release.
 
-The numbers come from one first load and one later load on 2026-12-01, on Linux, with the C++
+The numbers come from one first load and one later load on 2026-12-15, on Linux, with the C++
 extension. The first load took 0.6 s, download included, and the later load 0.01 s. The
-shortest route from Sydney (-33.8688, 151.2093) to Perth (-31.9523, 115.8613) is 3312.5 km,
-with a flight. With `select(node_modes=["road"])`, the route is 3931.1 km.
+shortest route from Sydney (-33.8688, 151.2093) to Perth (-31.9523, 115.8613) is 3313.1 km,
+with a flight. With `select(node_modes=["road"])`, the route is 3931.7 km.
 
 Where to read more: the docstring of `fetch_released_file`, in `scgraph/network_distribution/released_files.py`.
 
