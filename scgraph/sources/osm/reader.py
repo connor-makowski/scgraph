@@ -175,7 +175,7 @@ from scgraph.geometry.coordinates import decode_coordinate
 from scgraph.network_assembly import assembly
 from scgraph.network_model.edge_classes import CLASS_IDS, build_class_table
 from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
-from scgraph.network_model.node_modes import get_default_node_mode_table
+from scgraph.network_model.node_modes import build_node_mode_table_from_classes
 from scgraph.geometry.near_nodes import NearNodes
 from scgraph.sources.osm.travel_profiles import get_turn_restriction_kind
 from scgraph.sources.osm.way_filter import (
@@ -995,13 +995,11 @@ def read_network_arrays(
                 names_without_an_edge,
             )
     arrays = assembly.order_nodes(arrays)
+    node_mode_table = build_node_mode_table_from_classes(class_table)
     # A junction has several nodes only when the read added nodes for a forbidden
     # turn
-    node_mode_table = (
-        [{"name": None, "has_turn_restrictions": True}]
-        if forbidden_turns
-        else get_default_node_mode_table()
-    )
+    if forbidden_turns:
+        node_mode_table[0]["has_turn_restrictions"] = True
     return arrays, node_mode_table, class_table
 
 

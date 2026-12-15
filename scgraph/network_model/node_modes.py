@@ -33,6 +33,32 @@ def get_default_node_mode_table() -> list[dict]:
     return [{"name": None}]
 
 
+def build_node_mode_table_from_classes(
+    class_table: list[dict] | None,
+) -> list[dict]:
+    """Return the table of a network of one node mode, named by its classes.
+
+    A reader of lines, such as the reader of OpenStreetMap, gives every node one
+    node mode. When all the classes of the network have the same edge mode, the
+    node mode takes the name of this edge mode, as in the multimodal networks. So
+    `GeoGraph.join`, `select(node_modes=...)` and `snap_to_node_modes` can name
+    the node mode. Otherwise, the node mode has no name.
+
+    Example: the classes `primary` and `ferry`, both of the edge mode `road`,
+    give `[{"name": "road"}]`. The classes `rail_main` and `rail_branch` give
+    `[{"name": "rail"}]`. A network without classes gives `[{"name": None}]`.
+
+    Args:
+        class_table: The class table of the network, or None for a network
+            without classes. Each row has its `edge_mode`.
+
+    Returns:
+        A new table of one row.
+    """
+    edge_modes = {row["edge_mode"] for row in class_table or ()}
+    return [{"name": edge_modes.pop() if len(edge_modes) == 1 else None}]
+
+
 def check_node_mode_count(node_mode_count: int) -> None:
     """Refuse more node modes than a network holds.
 
