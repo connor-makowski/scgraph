@@ -136,17 +136,27 @@ std::unordered_map<int, TreeData> Graph::materialize_cache() const {
     if (kept_cache_.empty() || !reduction_) {
         return cache;
     }
+    const Graph* deepest = this;
+    deepest->ensure_kept_graph();
+    const int32_t* parent_to_orig = nullptr;
+    while (deepest->get_second_level_graph() && deepest->get_second_level_graph()->get_reduction()) {
+        parent_to_orig = deepest->get_kept_to_root_orig(parent_to_orig).data();
+        deepest = deepest->get_second_level_graph().get();
+        deepest->ensure_kept_graph();
+    }
+    const auto& top_kept_node_ids = deepest->get_kept_to_root_orig(parent_to_orig);
+
     std::unordered_map<int, TreeData> out = cache;
     const int n = this->size();
     const double inf = std::numeric_limits<double>::infinity();
     for (const auto& [orig, kt] : kept_cache_) {
         std::vector<double> dists(static_cast<size_t>(n), inf);
         std::vector<int> preds(static_cast<size_t>(n), -1);
-        for (size_t c = 0; c < kept_node_ids_.size(); ++c) {
-            const int v = kept_node_ids_[c];
+        for (size_t c = 0; c < top_kept_node_ids.size(); ++c) {
+            const int v = top_kept_node_ids[c];
             dists[v] = kt.distances[c];
             if (kt.predecessors[c] >= 0) {
-                preds[v] = kept_node_ids_[kt.predecessors[c]];
+                preds[v] = top_kept_node_ids[kt.predecessors[c]];
             } else if (std::isfinite(kt.distances[c]) && v != orig) {
                 preds[v] = orig;
             }
@@ -1317,7 +1327,7 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 
     ReducedQueryOptions opts;
     opts.length_only = length_only;
-    opts.max_descent_levels = 0;
+    opts.max_descent_levels = -1;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_cached);
 }
 

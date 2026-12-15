@@ -1473,7 +1473,6 @@ class GraphAlgorithms:
     # Both builds take this method: `scgraph/bmssp_search.py` explains it.
     bmssp = bmssp_search.bmssp
 
-    @algorithm(uses_caller_graph=True)
     def cached_shortest_path(
         self,
         origin_id: int | set[int] | dict[int, int | float],
@@ -1513,67 +1512,78 @@ class GraphAlgorithms:
         """
         # Input Validation
         self._input_check(origin_id=origin_id, destination_id=destination_id)
+        self._ensure_reduction()
 
         # Main function
         if isinstance(origin_id, int):
             orig_node = origin_id
+            start_dist = 0.0
             is_single_origin = True
         elif isinstance(origin_id, set) and len(origin_id) == 1:
             orig_node = next(iter(origin_id))
+            start_dist = 0.0
             is_single_origin = True
         elif isinstance(origin_id, dict) and len(origin_id) == 1:
-            orig_node = next(iter(origin_id.keys()))
+            orig_node, raw_start_dist = next(iter(origin_id.items()))
+            start_dist = float(raw_start_dist)
             is_single_origin = True
         else:
+            orig_node = -1
+            start_dist = 0.0
             is_single_origin = False
 
         if is_single_origin:
             if self._reduction is not None:
-                self._ensure_kept_graph()
-                kept_tree = self._kept_cache.get(orig_node)
-                if kept_tree is None:
-                    node_to_kept = self._node_to_kept_id
-                    if self.is_reduced[orig_node]:
+
+                def _run_cached(
+                    level: "Graph",
+                    origin_id: int | set[int] | dict[int, int | float],
+                    destination_id: int | set[int] | dict[int, int | float],
+                    length_only: bool = False,
+                ) -> dict:
+                    level._ensure_kept_graph()
+                    kept_tree = self._kept_cache.get(orig_node)
+                    if kept_tree is None:
+                        origin_dict = normalize_node_input(origin_id)
                         seeds = {
-                            node_to_kept[v]: float(w)
-                            for v, w in self.reduced_graph[orig_node].items()
-                            if node_to_kept[v] >= 0
+                            kept_id: float(dist) - start_dist
+                            for kept_id, dist in origin_dict.items()
                         }
-                    else:
-                        seeds = {node_to_kept[orig_node]: 0.0}
-                    kept_tree = self._get_shortest_path_tree(
-                        self._kept_graph, seeds
-                    )
-                    self._kept_cache[orig_node] = kept_tree
-                origin_dict = normalize_node_input(origin_id)
-                start_dist = origin_dict[orig_node]
-                dest_dict = normalize_node_input(destination_id)
-                node_to_kept = self._node_to_kept_id
-                kept_dists = kept_tree["distance_matrix"]
-                best_dist = float("inf")
-                best_kept_dest = -1
-                for did, ddist in dest_dict.items():
-                    kd = node_to_kept[did]
-                    if kd >= 0 and kept_dists[kd] < float("inf"):
-                        tot = start_dist + kept_dists[kd] + ddist
-                        if tot < best_dist:
-                            best_dist = tot
-                            best_kept_dest = kd
-                if best_kept_dest == -1 or best_dist == float("inf"):
-                    raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
-                if length_only:
-                    return {"path": [], "length": best_dist}
-                kept_preds = kept_tree["predecessors"]
-                kept_ids = self._kept_node_ids
-                path = [kept_ids[best_kept_dest]]
-                curr = best_kept_dest
-                while kept_preds[curr] != -1:
-                    curr = kept_preds[curr]
-                    path.append(kept_ids[curr])
-                if self.is_reduced[orig_node] and path[-1] != orig_node:
-                    path.append(orig_node)
-                path.reverse()
-                return {"path": path, "length": best_dist}
+                        kept_tree = self._get_shortest_path_tree(
+                            level._kept_graph, seeds
+                        )
+                        self._kept_cache[orig_node] = kept_tree
+                    dest_dict = normalize_node_input(destination_id)
+                    kept_dists = kept_tree["distance_matrix"]
+                    best_dist = float("inf")
+                    best_kept_dest = -1
+                    for kd, ddist in dest_dict.items():
+                        if kept_dists[kd] < float("inf"):
+                            tot = start_dist + kept_dists[kd] + ddist
+                            if tot < best_dist:
+                                best_dist = tot
+                                best_kept_dest = kd
+                    if best_kept_dest == -1 or best_dist == float("inf"):
+                        raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
+                    if length_only:
+                        return {"path": [], "length": best_dist}
+                    kept_preds = kept_tree["predecessors"]
+                    path = [best_kept_dest]
+                    curr = best_kept_dest
+                    while kept_preds[curr] != -1:
+                        curr = kept_preds[curr]
+                        path.append(curr)
+                    path.reverse()
+                    return {"path": path, "length": best_dist}
+
+                return self.run_with_reduced(
+                    _run_cached,
+                    origin_id=origin_id,
+                    destination_id=destination_id,
+                    length_only=length_only,
+                    _use_kept_graph=True,
+                    _max_descent_levels=-1,
+                )  # type: ignore[return-value]
             if self._cache[orig_node] == 0:
                 self._cache[orig_node] = self._get_shortest_path_tree(
                     self.search_graph, orig_node
@@ -2248,26 +2258,32 @@ class Graph(
         result = list(super().get_cache())
         if self._kept_cache and self._reduction is not None:
             self._ensure_kept_graph()
+            top_kept_ids = list(self._kept_node_ids)
+            current: Graph = self
+            while (
+                current._second_level_graph is not None
+                and current._second_level_graph._reduction is not None
+            ):
+                current = current._second_level_graph
+                current._ensure_kept_graph()
+                top_kept_ids = [top_kept_ids[k] for k in current._kept_node_ids]
             n = len(self._graph)
-            kept_ids = self._kept_node_ids
-            is_reduced = self.is_reduced
-            assert is_reduced is not None
             for orig_node, kept_tree in self._kept_cache.items():
                 full_dist = [float("inf")] * n
                 full_pred = [-1] * n
-                full_dist[orig_node] = 0.0
-                orig_is_reduced = is_reduced[orig_node]
                 kept_dists = kept_tree["distance_matrix"]
                 kept_preds = kept_tree["predecessors"]
-                for k, orig in enumerate(kept_ids):
+                for k, orig in enumerate(top_kept_ids):
                     d = kept_dists[k]
                     full_dist[orig] = d
                     if d < float("inf"):
                         kp = kept_preds[k]
                         if kp >= 0:
-                            full_pred[orig] = kept_ids[kp]
-                        elif orig_is_reduced:
+                            full_pred[orig] = top_kept_ids[kp]
+                        elif orig != orig_node:
                             full_pred[orig] = orig_node
+                full_dist[orig_node] = 0.0
+                full_pred[orig_node] = -1
                 result[orig_node] = {
                     "origin_id": orig_node,
                     "predecessors": full_pred,
