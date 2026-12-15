@@ -12,7 +12,10 @@ from scgraph.snapping.node_snapping import (
     get_connected_node_distances,
 )
 from scgraph.search.graph_utils import check_node_id, check_number
-from scgraph.network_model.node_modes import check_node_mode_count
+from scgraph.network_model.node_modes import (
+    check_node_mode_count,
+    check_node_mode_name,
+)
 
 
 class GeoGraphModifiers:
@@ -294,6 +297,7 @@ class GeoGraphModifiers:
         warn_deprecated_parameter("silent", silent)
         # Validate the inputs
         check_query_point(coord_dict, "node")
+        check_node_mode_name(node_mode)
         self._edge_classes.check_class(edge_class)
         node = [coord_dict["latitude"], coord_dict["longitude"]]
         if auto_edge:
