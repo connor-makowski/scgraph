@@ -24,7 +24,7 @@ def test_add_edge():
     g = _fresh()
     g.add_edge(origin_id=0, destination_id=3, length=50, symmetric=True)
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {"coordinate_path": [[0, 0], [0, 0], [1, 1], [1, 1]], "length": 50},
     )
 
@@ -33,7 +33,7 @@ def test_remove_edge():
     g = _fresh()
     g.remove_edge(origin_id=0, destination_id=1, symmetric=True)
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {
             "coordinate_path": [[0, 0], [0, 0], [1, 0], [1, 1], [1, 1]],
             "length": 300,
@@ -50,7 +50,7 @@ def test_add_coord_edge():
         symmetric=True,
     )
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {"coordinate_path": [[0, 0], [0, 0], [1, 1], [1, 1]], "length": 50},
     )
 
@@ -99,7 +99,7 @@ def test_add_coord_node_isolated_path_unchanged():
         coord_dict={"latitude": 0.5, "longitude": 0.5}, auto_edge=False
     )
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {
             "coordinate_path": [[0, 0], [0, 0], [0, 1], [1, 1], [1, 1]],
             "length": 200,
@@ -124,7 +124,7 @@ def test_add_coord_node_auto_edge_shortens_path():
         auto_edge=True,
         circuity=1.1,
     )
-    result = g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST)
+    result = g.get_route(origin=_ORIGIN, destination=_DEST)
     assert result["length"] < 200
 
 
@@ -144,7 +144,7 @@ def test_remove_coord_node_restores_path():
     )
     g.remove_coord_node()
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {
             "coordinate_path": [[0, 0], [0, 0], [0, 1], [1, 1], [1, 1]],
             "length": 200,
@@ -216,9 +216,9 @@ def test_remove_node_removes_the_point_of_the_node():
 
 def _snapped(g, point):
     # Node a point is connected to when snapping to the closest node only
-    return g.get_shortest_path(
-        origin_node=point,
-        destination_node=_DEST,
+    return g.get_route(
+        origin=point,
+        destination=_DEST,
         node_addition_type="closest",
         output_path=True,
     )["path"][0]
@@ -265,7 +265,7 @@ def test_add_haversine_edge():
     g.add_haversine_edge(origin_idx=0, destination_idx=3, symmetric=True)
     expected_dist = haversine(_NODES[0], _NODES[3])
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {
             "coordinate_path": [[0, 0], [0, 0], [1, 1], [1, 1]],
             "length": expected_dist,

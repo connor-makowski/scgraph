@@ -42,9 +42,9 @@ def test_node_validation(us_freeway):
 
 def test_dijkstra(us_freeway):
     assert_result(
-        us_freeway.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        us_freeway.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="dijkstra",
         ),
         _EXPECTED,
@@ -53,9 +53,9 @@ def test_dijkstra(us_freeway):
 
 def test_a_star_haversine(us_freeway):
     assert_result(
-        us_freeway.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        us_freeway.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="a_star",
             algorithm_kwargs={"heuristic_fn": us_freeway.haversine},
         ),
@@ -65,9 +65,9 @@ def test_a_star_haversine(us_freeway):
 
 def test_a_star_cheap_ruler(us_freeway):
     assert_result(
-        us_freeway.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        us_freeway.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="a_star",
             algorithm_kwargs={"heuristic_fn": us_freeway.cheap_ruler},
         ),
@@ -77,9 +77,9 @@ def test_a_star_cheap_ruler(us_freeway):
 
 def test_bmssp(us_freeway):
     assert_result(
-        us_freeway.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        us_freeway.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="bmssp",
         ),
         _EXPECTED,

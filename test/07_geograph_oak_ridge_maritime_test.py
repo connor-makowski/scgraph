@@ -29,9 +29,9 @@ def test_node_validation(oak_ridge_maritime):
 
 def test_dijkstra(oak_ridge_maritime):
     assert_result(
-        oak_ridge_maritime.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        oak_ridge_maritime.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="dijkstra",
         ),
         _EXPECTED,
@@ -40,9 +40,9 @@ def test_dijkstra(oak_ridge_maritime):
 
 def test_a_star_haversine(oak_ridge_maritime):
     assert_result(
-        oak_ridge_maritime.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        oak_ridge_maritime.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="a_star",
             algorithm_kwargs={"heuristic_fn": oak_ridge_maritime.haversine},
         ),
@@ -52,9 +52,9 @@ def test_a_star_haversine(oak_ridge_maritime):
 
 def test_a_star_cheap_ruler(oak_ridge_maritime):
     assert_result(
-        oak_ridge_maritime.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        oak_ridge_maritime.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="a_star",
             algorithm_kwargs={"heuristic_fn": oak_ridge_maritime.cheap_ruler},
         ),
@@ -64,9 +64,9 @@ def test_a_star_cheap_ruler(oak_ridge_maritime):
 
 def test_bmssp(oak_ridge_maritime):
     assert_result(
-        oak_ridge_maritime.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        oak_ridge_maritime.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="bmssp",
         ),
         _EXPECTED,

@@ -37,9 +37,9 @@ Get the shortest route by sea between Shanghai and Savannah, GA:
 from scgraph import GeoGraph
 
 world_sea = GeoGraph.load_geograph("world_sea")
-route = world_sea.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47},
-    destination_node={"latitude": 32.08, "longitude": -81.09},
+route = world_sea.get_route(
+    origin={"latitude": 31.23, "longitude": 121.47},
+    destination={"latitude": 32.08, "longitude": -81.09},
 )
 print(route["length"])  # the km of the route
 ```
@@ -55,9 +55,9 @@ print(route["length"])  # the km of the route
 | Routes by rail | `world_rail` | `GeoGraph.load_geograph("world_rail")` |
 | Routes by road only | a released network, which the maintainers build and publish in a **network release** (a set of networks under one tag), with `node_modes`. The **node mode** of a node is the kind of place where the node is, such as `road`, `sea` or `port` | `GeoGraph.load_geograph("europe").select(node_modes=["road"])` |
 | Routes by road and by sea | a released network, with `node_modes` and the ports that join them | `GeoGraph.load_geograph("europe").select(node_modes=["road", "sea", "port"])` |
-| Routes by time, by cost or by CO2 | a released network, with a **metric**: a weight for each edge other than its length | `geograph.create_metric("hours", weight_per_km=...)`, then `get_shortest_path(..., metric="hours")` |
-| Routes that climb less, or burn less fuel on slopes | a released network, or any network after `add_elevations()`. Each edge then has its **elevation gain**: the metres that it climbs | `geograph.create_metric("climb", edge_weight_fn=lambda edge: edge["elevation_gain"], off_graph_weight_per_km=0)`, then `get_shortest_path(..., metric="climb")` |
-| Every best trade-off between two metrics, such as time and CO2 | a released network, with two metrics or more | `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "co2"])` |
+| Routes by time, by cost or by CO2 | a released network, with a **metric**: a weight for each edge other than its length | `geograph.create_metric("hours", weight_per_km=...)`, then `get_route(..., metric="hours")` |
+| Routes that climb less, or burn less fuel on slopes | a released network, or any network after `add_elevations()`. Each edge then has its **elevation gain**: the metres that it climbs | `geograph.create_metric("climb", edge_weight_fn=lambda edge: edge["elevation_gain"], off_graph_weight_per_km=0)`, then `get_route(..., metric="climb")` |
+| Every best trade-off between two metrics, such as time and CO2 | a released network, with two metrics or more | `geograph.get_pareto_routes(origin, destination, ["hours", "co2"])` |
 | The same result later, on any machine | a released network, with the tag of its network release and the checksum `content_sha256` of its file (see the guide Networks) | `GeoGraph.load_geograph("europe", network_release=..., content_sha256=...)` |
 | A part of a large network, such as the Iberian Peninsula | a released network, cut by a bounding box `(south, west, north, east)`. The sea lanes, the ports and the airports stay whole | `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` |
 | Current data for one region or several | a network built on your machine (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"])` |
@@ -81,7 +81,7 @@ europe = GeoGraph.load_geograph("europe")
 paris = {"latitude": 48.8566, "longitude": 2.3522}
 berlin = {"latitude": 52.52, "longitude": 13.405}
 
-route = europe.get_shortest_path(origin_node=paris, destination_node=berlin, output_legs=True)
+route = europe.get_route(origin=paris, destination=berlin, output_legs=True)
 for leg in route["legs"]:
     print(leg["edge_mode"], round(leg["length"]), "km")
 ```
@@ -98,7 +98,7 @@ Here the metric gives each edge a cost in euros.
 euros_per_km = {"road": 1.2, "rail": 0.4, "sea": 0.1, "air": 5}
 europe.create_metric("euros", weight_per_km=euros_per_km, off_graph_weight_per_km=1.2, weight_at_hub={"port": {"sea": 300}, "airport": {"air": 200}})
 
-route = europe.get_shortest_path(origin_node=paris, destination_node=berlin, metric="euros", output_legs=True)
+route = europe.get_route(origin=paris, destination=berlin, metric="euros", output_legs=True)
 print(route["length"], route["metric_weights"]["euros"])  # the km and the euros of the cheapest route
 for leg in route["legs"]:
     print(leg["edge_mode"], round(leg["metric_weights"]["euros"]), "euros")
@@ -141,7 +141,7 @@ A loader reduces its network once, and every query is then faster. With `cached_
 
 ```py
 for city in cities[1:]:  # many destinations from one origin
-    roads.get_shortest_path(origin_node=cities[0], destination_node=city, algorithm_fn="cached_shortest_path")
+    roads.get_route(origin=cities[0], destination=city, algorithm_fn="cached_shortest_path")
 ```
 
 The routing guide compares these and other methods in [Making Many Queries Fast](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#making-many-queries-fast).
@@ -171,7 +171,7 @@ These notebooks open in Google Colab:
 - [Creating A Multi-Path GeoJSON](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/multi_path_geojson.ipynb): export several routes as GeoJSON.
 - [Modifying A GeoGraph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/geograph_modifications.ipynb): close the Suez Canal with a metric, fix a sea lane, remove and add nodes and edges.
 - [Routes on a Multimodal Network](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/multimodal_networks.ipynb): read the legs of a route, route by road only and by hours, draw the routes on a map.
-- [Trade-offs between Time, Cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb): try several coefficients of a weighted sum of two metrics, find several of the best trade-offs, then every best trade-off with `get_pareto_paths`, draw them.
+- [Trade-offs between Time, Cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb): try several coefficients of a weighted sum of two metrics, find several of the best trade-offs, then every best trade-off with `get_pareto_routes`, draw them.
 - [Build the Network of a Region](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/build_a_region.ipynb): build Denmark from the newest OpenStreetMap extract, read its sources, check it.
 - [The Main Roads of a Country](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/roads_of_a_country.ipynb): load the roads of a released network, see their classes, compare the shortest route and the fastest route between two cities of Brazil.
 - [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb): build the streets of Boston and Cambridge once from an OpenStreetMap extract, with their classes and their turn restrictions, compare routes from MIT with and without the turn restrictions, find the fastest route, join the streets to the sea lanes of the world.

@@ -750,7 +750,7 @@ def test_geograph_created_metrics_recompute_in_dependency_order_after_edits():
     # Direct 10 km road 0-2: hours=0.2, cost=7.0, first_fn=8.0, second_fn=16.0.
     geograph.add_edge(0, 2, 10.0, symmetric=True, edge_class="primary")
 
-    route = geograph.get_shortest_path(
+    route = geograph.get_route(
         _GEO_ORIGIN, _GEO_DESTINATION, metric="second_fn", output_path=True
     )
     assert route["path"] == [0, 2]
@@ -770,7 +770,7 @@ def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node
         edge_class="primary",
     )
     assert node_id == 4
-    route = geograph.get_shortest_path(
+    route = geograph.get_route(
         _GEO_ORIGIN, {"latitude": 0.0, "longitude": 0.5}, metric="cost"
     )
     assert route["metric_weights"]["cost"] == pytest.approx(
@@ -778,7 +778,7 @@ def test_geograph_created_metrics_recompute_after_add_coord_node_and_remove_node
     )
 
     geograph.remove_node()
-    route_after_remove = geograph.get_shortest_path(
+    route_after_remove = geograph.get_route(
         _GEO_ORIGIN, _GEO_DESTINATION, metric="cost"
     )
     assert route_after_remove["metric_weights"]["cost"] == pytest.approx(
@@ -863,7 +863,7 @@ def test_geograph_edit_removes_raw_metric_and_dependent_sum_and_fn_only(
         loaded.add_edge(0, 3, 15.0, symmetric=True, edge_class="primary")
 
     assert loaded.metrics == ["length", "independent_fn"]
-    route = loaded.get_shortest_path(_GEO_ORIGIN, _GEO_DESTINATION)
+    route = loaded.get_route(_GEO_ORIGIN, _GEO_DESTINATION)
     assert route["metric_weights"]["independent_fn"] == pytest.approx(
         route["length"] * 5.0
     )
@@ -890,9 +890,7 @@ def test_geograph_edit_removes_elevations_and_dependent_fuel_fn(
         geograph.add_edge(0, 3, 15.0, symmetric=True, edge_class="primary")
 
     assert geograph.metrics == ["length"]
-    assert (
-        geograph.get_shortest_path(_GEO_ORIGIN, _GEO_DESTINATION)["length"] > 0
-    )
+    assert geograph.get_route(_GEO_ORIGIN, _GEO_DESTINATION)["length"] > 0
 
 
 @pytest.mark.parametrize("lazy", [False, True])
@@ -1024,12 +1022,12 @@ def test_geograph_per_metric_hierarchy_lazy_build_and_query_reuse(hierarchy):
     geograph.prepare(["hierarchy"])
     after_prepare = len(counter.calls)
     assert after_prepare > 0
-    assert geograph.get_shortest_path(
+    assert geograph.get_route(
         _PRISM_ORIGIN,
         _PRISM_DESTINATION,
         metric="hours",
         algorithm_fn=hierarchy["search"],
-    ) == geograph.get_shortest_path(
+    ) == geograph.get_route(
         _PRISM_ORIGIN,
         _PRISM_DESTINATION,
         metric="hours",
@@ -1058,12 +1056,12 @@ def test_geograph_per_metric_hierarchy_survives_reduction_rebuild_and_edits(
     assert after_reduction > after_build
 
     geograph.add_edge(0, 5, 2.0, symmetric=True)
-    assert geograph.get_shortest_path(
+    assert geograph.get_route(
         _PRISM_ORIGIN,
         _PRISM_DESTINATION,
         metric="hours",
         algorithm_fn=hierarchy["search"],
-    ) == geograph.get_shortest_path(
+    ) == geograph.get_route(
         _PRISM_ORIGIN,
         _PRISM_DESTINATION,
         metric="hours",
@@ -1294,14 +1292,14 @@ def _build_fully_cached_geograph():
         metric="cost", heuristic_fn=cost_ch_counter.score
     )
     geograph.prepare()
-    geograph.get_shortest_path(
+    geograph.get_route(
         _PRISM_ORIGIN,
         _PRISM_DESTINATION,
         metric="length",
         algorithm_fn="cached_shortest_path",
         node_addition_type="closest",
     )
-    geograph.get_shortest_path(
+    geograph.get_route(
         _PRISM_ORIGIN,
         _PRISM_DESTINATION,
         metric="cost",
@@ -1469,7 +1467,7 @@ def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data
         metric="created_metric", heuristic_fn=ch_counter.score
     )
     loaded.prepare()
-    loaded.get_shortest_path(
+    loaded.get_route(
         _PRISM_ORIGIN,
         _PRISM_DESTINATION,
         metric="length",
@@ -1524,7 +1522,7 @@ def test_geograph_implicit_hierarchy_query_on_metric_is_rebuilt_by_prepare():
     # The implicit hierarchy of a reduced geograph is built on its reduced graph
     geograph.remove_reduction()
     geograph.create_metric("cost", weight_per_km=2.0)
-    geograph.get_shortest_path(
+    geograph.get_route(
         _GEO_ORIGIN,
         _GEO_DESTINATION,
         metric="cost",
@@ -1546,7 +1544,7 @@ def test_geograph_callable_hierarchy_query_on_metric_is_rebuilt_by_prepare():
     # The implicit hierarchy of a reduced geograph is built on its reduced graph
     geograph.remove_reduction()
     geograph.create_metric("cost", weight_per_km=2.0)
-    geograph.get_shortest_path(
+    geograph.get_route(
         _GEO_ORIGIN,
         _GEO_DESTINATION,
         metric="cost",
@@ -1565,7 +1563,7 @@ def test_geograph_query_does_not_overwrite_graph_object_ch_settings():
     geograph.graph_object.create_contraction_hierarchy(
         heuristic_fn=counter.score, settled_limit=7
     )
-    geograph.get_shortest_path(
+    geograph.get_route(
         _GEO_ORIGIN, _GEO_DESTINATION, algorithm_fn="contraction_hierarchy"
     )
     geograph.graph_object.remove_contraction_hierarchy()

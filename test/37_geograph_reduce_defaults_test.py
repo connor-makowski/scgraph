@@ -66,7 +66,7 @@ def test_the_first_query_after_a_load_builds_the_reduction_once_for_every_metric
         marnet = GeoGraph.load_geograph("marnet")
         marnet.create_metric("hours", weight_per_km=1 / 30)
         marnet.create_metric("euros", weight_per_km=0.02)
-        marnet.get_shortest_path(SHANGHAI, SAVANNAH, metric="hours")
+        marnet.get_route(SHANGHAI, SAVANNAH, metric="hours")
 
     # The load builds nothing. The query builds one reduction, for `length`,
     # `hours` and `euros`.
@@ -79,7 +79,7 @@ def test_reduce_builds_the_reduction_at_the_call_by_default(caplog):
     with caplog.at_level(logging.INFO, logger="scgraph"):
         marnet.create_reduction()
         builds_of_the_call = _read_builds_of_the_reduction(caplog)
-        marnet.get_shortest_path(SHANGHAI, SAVANNAH, metric="hours")
+        marnet.get_route(SHANGHAI, SAVANNAH, metric="hours")
 
     # The query builds nothing more
     assert (
@@ -101,7 +101,7 @@ def test_a_query_after_a_failed_build_runs_on_the_graph_that_is_not_reduced():
     start = {"latitude": 0, "longitude": 0}
     end = {"latitude": 0, "longitude": 0.7}
     geo.create_reduction()
-    geo.get_shortest_path(start, end)
+    geo.get_route(start, end)
     geo.create_metric(
         "hours",
         edge_weight_fn=lambda edge: abs(edge["length"]),
@@ -109,9 +109,9 @@ def test_a_query_after_a_failed_build_runs_on_the_graph_that_is_not_reduced():
     )
     # A reduction for several metrics refuses a negative length
     with pytest.raises(ValueError):
-        geo.get_shortest_path(start, end, metric="hours")
+        geo.get_route(start, end, metric="hours")
 
-    assert geo.get_shortest_path(start, end)["length"] == pytest.approx(77.7)
+    assert geo.get_route(start, end)["length"] == pytest.approx(77.7)
 
 
 def test_reduce_load_geograph_default_false():

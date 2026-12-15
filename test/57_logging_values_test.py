@@ -38,7 +38,7 @@ def test_a_query_logs_the_work_of_its_search_at_debug(
     caplog, algorithm, algorithm_kwargs
 ):
     with caplog.at_level(logging.DEBUG, logger="scgraph"):
-        route = line.get_shortest_path(
+        route = line.get_route(
             {"latitude": 0.0, "longitude": 0.0},
             {"latitude": 0.0, "longitude": 3.0},
             algorithm_fn=algorithm,
@@ -53,7 +53,7 @@ def test_a_query_logs_the_work_of_its_search_at_debug(
 
 def test_a_query_logs_how_far_its_ends_are_from_the_network(caplog):
     with caplog.at_level(logging.DEBUG, logger="scgraph"):
-        line.get_shortest_path(
+        line.get_route(
             # 0.1 degree north of the first node, 0.2 degree north of the last
             {"latitude": 0.1, "longitude": 0.0},
             {"latitude": 0.2, "longitude": 3.0},
@@ -72,8 +72,8 @@ def test_a_search_that_counts_nothing_logs_no_node_scans(caplog):
     )
     # The Dijkstra search counts its node scans. Bellman-Ford counts nothing:
     # its log must not repeat the count of the search before
-    line.get_shortest_path(*ends, algorithm_fn="dijkstra")
+    line.get_route(*ends, algorithm_fn="dijkstra")
     with caplog.at_level(logging.DEBUG, logger="scgraph"):
-        line.get_shortest_path(*ends, algorithm_fn="bellman_ford")
+        line.get_route(*ends, algorithm_fn="bellman_ford")
     values = _read_values_of_the_query(caplog)
     assert "node_scans" not in values

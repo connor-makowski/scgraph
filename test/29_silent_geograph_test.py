@@ -13,22 +13,20 @@ destination = {"latitude": 50.0, "longitude": 50.0}
 
 def test_a_query_without_a_route_prints_nothing(capsys):
     with pytest.raises(PathNotFoundError):
-        graph_in_two_parts.get_shortest_path(origin, destination)
+        graph_in_two_parts.get_route(origin, destination)
     assert capsys.readouterr().out == ""
 
 
 def test_a_query_without_a_route_explains_in_a_note_of_the_exception():
     with pytest.raises(PathNotFoundError) as raised:
-        graph_in_two_parts.get_shortest_path(origin, destination)
+        graph_in_two_parts.get_route(origin, destination)
     assert "destination_node_addition_type='all'" in str(raised.value.__notes__)
 
 
 def test_the_silent_parameter_is_deprecated():
     with pytest.warns(DeprecationWarning, match="silent"):
         with pytest.raises(PathNotFoundError):
-            graph_in_two_parts.get_shortest_path(
-                origin, destination, silent=True
-            )
+            graph_in_two_parts.get_route(origin, destination, silent=True)
 
 
 def test_distance_matrix_warns_once_with_the_number_of_pairs_without_a_route():

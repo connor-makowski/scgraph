@@ -254,7 +254,7 @@ class GeoGraphEdges:
 
         Required Arguments:
 
-        - `path`: The node ids of a path, as the `path` of `get_shortest_path` with `output_path=True`
+        - `path`: The node ids of a path, as the `path` of `get_route` with `output_path=True`
 
         Returns:
 

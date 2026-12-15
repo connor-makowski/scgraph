@@ -32,7 +32,7 @@ def test_no_recompute(graph_class):
     ch_before = geo.graph_object.create_contraction_hierarchy()
     assert ch_before is not None
 
-    res_ch = geo.get_shortest_path(
+    res_ch = geo.get_route(
         origin, destination, algorithm_fn="contraction_hierarchy"
     )
     # Verify the cached CH hierarchy was reused and not recomputed
@@ -45,7 +45,7 @@ def test_no_recompute(graph_class):
     tnr_before = geo.graph_object.create_tnr_hierarchy(num_transit_nodes=20)
     assert tnr_before is not None
 
-    res_tnr = geo.get_shortest_path(origin, destination, algorithm_fn="tnr")
+    res_tnr = geo.get_route(origin, destination, algorithm_fn="tnr")
     # Verify the cached TNR hierarchy was reused and not recomputed
     tnr_after = geo.graph_object.create_tnr_hierarchy(num_transit_nodes=20)
     if hasattr(geo.graph_object, "_tnr_graph"):
@@ -53,8 +53,6 @@ def test_no_recompute(graph_class):
     assert tnr_after is tnr_before
 
     # Verify correctness
-    dijkstra = geo.get_shortest_path(
-        origin, destination, algorithm_fn="dijkstra"
-    )
+    dijkstra = geo.get_route(origin, destination, algorithm_fn="dijkstra")
     assert abs(res_ch["length"] - dijkstra["length"]) < 1e-3
     assert abs(res_tnr["length"] - dijkstra["length"]) < 1e-3

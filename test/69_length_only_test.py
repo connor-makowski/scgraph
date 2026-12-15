@@ -210,12 +210,12 @@ def test_geograph_weight_only_matches_full_query(_reduced_marnet, algorithm):
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
 
-    full = _reduced_marnet.get_shortest_path(
+    full = _reduced_marnet.get_route(
         origin,
         destination,
         algorithm_fn=algorithm,
     )
-    weights = _reduced_marnet.get_shortest_path(
+    weights = _reduced_marnet.get_route(
         origin,
         destination,
         algorithm_fn=algorithm,
@@ -232,13 +232,13 @@ def test_geograph_weight_only_a_star_matches_full_query(_reduced_marnet):
     destination = {"latitude": 32.08, "longitude": -81.09}
     algo_kwargs = {"heuristic_fn": _reduced_marnet.haversine}
 
-    full = _reduced_marnet.get_shortest_path(
+    full = _reduced_marnet.get_route(
         origin,
         destination,
         algorithm_fn="a_star",
         algorithm_kwargs=algo_kwargs,
     )
-    weights = _reduced_marnet.get_shortest_path(
+    weights = _reduced_marnet.get_route(
         origin,
         destination,
         algorithm_fn="a_star",
@@ -257,7 +257,7 @@ def test_geograph_weight_only_with_different_circuity_and_quadrant_snapping(
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
 
-    full = marnet.get_shortest_path(
+    full = marnet.get_route(
         origin,
         destination,
         node_addition_type="quadrant",
@@ -265,7 +265,7 @@ def test_geograph_weight_only_with_different_circuity_and_quadrant_snapping(
         node_addition_circuity=1.2,
         off_graph_circuity=1.5,
     )
-    weights = marnet.get_shortest_path(
+    weights = marnet.get_route(
         origin,
         destination,
         node_addition_type="quadrant",
@@ -321,12 +321,12 @@ def test_custom_graph_algorithm_without_weight_only_still_works_with_weight_only
     def custom_dijkstra(self, origin_id, destination_id):
         return self.dijkstra(origin_id, destination_id)
 
-    full = geo.get_shortest_path(
+    full = geo.get_route(
         {"latitude": 0.0, "longitude": 0.0},
         {"latitude": 0.0, "longitude": 2.0},
         algorithm_fn=custom_dijkstra,
     )
-    weights = geo.get_shortest_path(
+    weights = geo.get_route(
         {"latitude": 0.0, "longitude": 0.0},
         {"latitude": 0.0, "longitude": 2.0},
         algorithm_fn=custom_dijkstra,
@@ -344,12 +344,12 @@ def test_geograph_weight_only_converts_output_length_units_to_miles(
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
 
-    full = _reduced_marnet.get_shortest_path(
+    full = _reduced_marnet.get_route(
         origin,
         destination,
         output_length_units="mi",
     )
-    weights = _reduced_marnet.get_shortest_path(
+    weights = _reduced_marnet.get_route(
         origin,
         destination,
         output_length_units="mi",
@@ -369,8 +369,8 @@ def test_geograph_weight_only_direct_route_matches_full_query():
     origin = {"latitude": 5.0, "longitude": 5.0}
     destination = {"latitude": 5.01, "longitude": 5.01}
 
-    full = geo.get_shortest_path(origin, destination)
-    weights = geo.get_shortest_path(origin, destination, weight_only=True)
+    full = geo.get_route(origin, destination)
+    weights = geo.get_route(origin, destination, weight_only=True)
 
     assert weights == {
         "metric_weights": {"length": pytest.approx(full["length"])}

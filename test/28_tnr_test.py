@@ -31,14 +31,12 @@ def test_tnr_geograph(graph_class):
     # Boston to NYC
     origin = {"latitude": 42.36, "longitude": -71.06}
     destination = {"latitude": 40.71, "longitude": -74.01}
-    dijkstra = geo.get_shortest_path(
-        origin, destination, algorithm_fn="dijkstra"
-    )
-    ch = geo.get_shortest_path(
+    dijkstra = geo.get_route(origin, destination, algorithm_fn="dijkstra")
+    ch = geo.get_route(
         origin, destination, algorithm_fn="contraction_hierarchy"
     )
-    tnr = geo.get_shortest_path(origin, destination, algorithm_fn="tnr")
-    tnr_len = geo.get_shortest_path(
+    tnr = geo.get_route(origin, destination, algorithm_fn="tnr")
+    tnr_len = geo.get_route(
         origin, destination, algorithm_fn="tnr", weight_only=True
     )
     assert abs(dijkstra["length"] - tnr["length"]) < 1e-3

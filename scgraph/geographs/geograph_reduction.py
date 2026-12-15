@@ -34,7 +34,7 @@ How the data is stored. The geograph owns four attributes:
 - `_reduction_metrics`: the records of the metrics of `_reduction` after `length`. The record
   `_reduction_metrics[k]` has the metric id k + 1.
 - `_kept_node_graph`: the graph of the kept nodes of `_reduction`, or None. The search for
-  several metrics (`get_pareto_paths`) reads it, and `scgraph/cpp/src/kept_node_graph.hpp`
+  several metrics (`get_pareto_routes`) reads it, and `scgraph/cpp/src/kept_node_graph.hpp`
   explains it. The first search after a build of the reduction builds it, and
   `_drop_reduction` drops it with the reduction. Its arrays hold node ids and edge ids only.
 `graph_object` reads `_reduction` with the metric id 0. The graph of a metric of the reduction

@@ -5,7 +5,7 @@
 #include <vector>
 
 // find_pareto_paths finds every best trade-off between two places of a network, for two
-// metrics or more: hours and euros, for example. GeoGraph.get_pareto_paths calls it.
+// metrics or more: hours and euros, for example. GeoGraph.get_pareto_routes calls it.
 //
 // WHAT IT ANSWERS
 //   A path "dominates" another path when its total is not above the other's in any

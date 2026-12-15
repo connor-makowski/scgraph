@@ -209,7 +209,7 @@
 //   node 3 at (1, 1) and node 4 at (1, 2). It then takes node 1 at (1, 5) through node 2, and
 //   at (2, 3) through node 3. These two labels give the two contracted edges. The search drops
 //   the label (3, 4) of node 1 through node 4, because the label (2, 3) dominates it.
-//   A query reads this reduction in GraphReducer (graph_reducer.hpp). get_pareto_paths reads
+//   A query reads this reduction in GraphReducer (graph_reducer.hpp). get_pareto_routes reads
 //   it in kept_node_graph.hpp. searches_in_chain.hpp explains the searches of a query inside a
 //   chain.
 //

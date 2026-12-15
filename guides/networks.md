@@ -48,11 +48,11 @@ europe = GeoGraph.load_geograph("europe")
 
 paris = {"latitude": 48.8566, "longitude": 2.3522}
 berlin = {"latitude": 52.52, "longitude": 13.405}
-route = europe.get_shortest_path(origin_node=paris, destination_node=berlin)
+route = europe.get_route(origin=paris, destination=berlin)
 route["length"]  # the km of the shortest route
 
 roads = europe.select(node_modes=["road"])
-roads.get_shortest_path(origin_node=paris, destination_node=berlin)["length"]  # the km by road
+roads.get_route(origin=paris, destination=berlin)["length"]  # the km by road
 ```
 
 The **node mode** of a node is the kind of place where the node is: `road`, `rail`, `sea`, `port`, `airport` or `rail_terminal`.
@@ -272,7 +272,7 @@ rail.create_metric(
 )
 rotterdam = {"latitude": 51.92, "longitude": 4.48}
 milan = {"latitude": 45.46, "longitude": 9.19}
-route = rail.get_shortest_path(origin_node=rotterdam, destination_node=milan, metric="freight_hours")
+route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hours")
 ```
 
 **A part as a file.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
@@ -328,8 +328,8 @@ ann_arbor = GeoGraph.load_from_osmnx_graph(osmnx_graph, off_graph_speed_in_km_pe
 
 origin = {"latitude": 42.2808, "longitude": -83.7430}
 destination = {"latitude": 42.2622, "longitude": -83.7482}
-shortest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination)
-fastest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination, metric="travel_time")
+shortest = ann_arbor.get_route(origin=origin, destination=destination)
+fastest = ann_arbor.get_route(origin=origin, destination=destination, metric="travel_time")
 print(fastest["length"], fastest["metric_weights"]["travel_time"])  # its km, then its seconds
 ```
 
@@ -344,9 +344,9 @@ The node mode of the geograph is `road` when each class has the edge mode `road`
 ```py
 # A query that names no metric now finds the fastest route
 ann_arbor.default_metric = "travel_time"
-fastest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination)
+fastest = ann_arbor.get_route(origin=origin, destination=destination)
 print(fastest["length"], fastest["metric_weights"]["travel_time"])  # still its km, then its seconds
-shortest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination, metric="length")
+shortest = ann_arbor.get_route(origin=origin, destination=destination, metric="length")
 ```
 
 OSMnx can give several edges from one node to another. The geograph keeps the shortest edge, by length, with its class, its travel time and its shape. It also keeps the shortest edge, by length, of each other class, with a new node at its middle. So the metric `travel_time` holds the travel time of the shortest edge of a class, and another edge of this class may be faster.

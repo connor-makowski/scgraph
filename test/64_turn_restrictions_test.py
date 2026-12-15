@@ -116,7 +116,7 @@ def _load(
 
 def _km(geograph, origin, destination):
     """The length of the route between two of the six places."""
-    return geograph.get_shortest_path(
+    return geograph.get_route(
         dict(zip(("latitude", "longitude"), _POINTS[origin])),
         dict(zip(("latitude", "longitude"), _POINTS[destination])),
     )["length"]
@@ -190,7 +190,7 @@ def test_a_route_from_a_point_at_an_added_node_starts_at_its_junction():
         external_node_ids=[10, 11, 11, 12],
         node_mode_table=[{"name": None, "has_turn_restrictions": True}],
     )
-    route = junction.get_shortest_path(
+    route = junction.get_route(
         dict(zip(("latitude", "longitude"), added_node_point)),
         {"latitude": 0.01, "longitude": 0},
     )
@@ -227,7 +227,7 @@ def test_a_route_through_an_added_node_follows_the_drawing_of_its_street(
     streets = _load(
         tmp_path, NO_LEFT_TURN_AT_B, ways=_WAYS | {MIDDLE_STREET: [A, BEND, B]}
     )
-    route = streets.get_shortest_path(
+    route = streets.get_route(
         dict(zip(("latitude", "longitude"), _POINTS[WEST])),
         dict(zip(("latitude", "longitude"), _POINTS[B])),
     )
@@ -251,7 +251,7 @@ def test_nodes_with_one_external_id_are_one_junction_only_with_turn_restrictions
         ],
         node_mode_ids=[0, 1, 1],
     )
-    route = line.get_shortest_path(
+    route = line.get_route(
         {"latitude": 0, "longitude": 0.02},
         {"latitude": 0, "longitude": 0},
         output_path=True,
@@ -451,7 +451,7 @@ def test_an_added_node_is_reached_from_each_street_of_a_junction(tmp_path):
     streets.add_coord_node(depot, node_addition_type="closest")
     depot_km = great_circle_km(_POINTS[B], (0.001, 0.01))
     lengths = {
-        origin: streets.get_shortest_path(
+        origin: streets.get_route(
             dict(zip(("latitude", "longitude"), _POINTS[origin])), depot
         )["length"]
         for origin in (WEST, EAST)

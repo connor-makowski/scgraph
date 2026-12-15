@@ -120,7 +120,7 @@ def _nodes_by_mode(file):
 def _km_from_node_1_to_node_21(file):
     """The length of the shortest route of a network file from the west end
     of the road to the east end of the sea lane."""
-    return GeoGraph.load_from_scgraph(file).get_shortest_path(
+    return GeoGraph.load_from_scgraph(file).get_route(
         {"latitude": 0, "longitude": 0},
         {"latitude": -0.1, "longitude": 50},
         snap_to_node_modes=["road", "sea"],
@@ -258,7 +258,7 @@ def test_a_query_point_snaps_to_its_closest_node_in_a_derived_file_without_roads
 
     # The origin is 0.001 degree east of the port, node 10. In the parent file,
     # which has roads, it snaps to the road node 3.
-    route = sea_lanes.get_shortest_path(
+    route = sea_lanes.get_route(
         {"latitude": 0, "longitude": 0.071},
         {"latitude": -0.1, "longitude": 50},
         output_path=True,
@@ -360,7 +360,7 @@ def test_a_derived_file_keeps_every_node_of_a_junction(tmp_path):
     )
 
     # A route that starts at J takes the street to B
-    route = GeoGraph.load_from_scgraph(derived_file).get_shortest_path(
+    route = GeoGraph.load_from_scgraph(derived_file).get_route(
         {"latitude": 0, "longitude": 0.01},
         {"latitude": -0.01, "longitude": 0.02},
     )
@@ -400,7 +400,7 @@ def test_a_derivation_with_min_node_count_of_component_0_keeps_every_edge(
     )
 
     # The route from W to D takes the road, then the one-way street
-    route = GeoGraph.load_from_scgraph(derived_file).get_shortest_path(
+    route = GeoGraph.load_from_scgraph(derived_file).get_route(
         {"latitude": 0, "longitude": 0}, {"latitude": 0, "longitude": 0.02}
     )
     assert route["length"] == pytest.approx(2.0)

@@ -1755,12 +1755,12 @@ def test_a_build_of_two_regions_records_each_extract_and_its_regions(
 
 
 def test_a_road_across_the_border_of_two_regions_stays_joined(border_network):
-    route = border_network.get_shortest_path(
-        origin_node={
+    route = border_network.get_route(
+        origin={
             "latitude": 0.01,
             "longitude": -0.02,
         },  # node 1, in the west
-        destination_node={"latitude": -0.01, "longitude": 0.02},  # node 4
+        destination={"latitude": -0.01, "longitude": 0.02},  # node 4
     )
 
     assert route["length"] == pytest.approx(
@@ -1874,9 +1874,9 @@ def test_a_route_from_the_road_to_the_sea_lane_passes_through_a_port(
 ):
     # The destination is at sea. Without the modes, a point of a query snaps to
     # a road node, because the network has roads.
-    route = coast_network.get_shortest_path(
-        origin_node={"latitude": -0.01, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 0.3},
+    route = coast_network.get_route(
+        origin={"latitude": -0.01, "longitude": 0},
+        destination={"latitude": 0, "longitude": 0.3},
         output_coordinate_path="list_of_lists",
         snap_to_node_modes=["road", "sea"],
     )
@@ -1991,9 +1991,9 @@ _FILES["/t-junction.osm"] = b"""<osm version="0.6">
 def test_a_route_makes_no_turn_that_a_turn_restriction_forbids(tmp_path):
     network = _build_coast_network(tmp_path, "t-junction")
 
-    route = network.get_shortest_path(
-        origin_node={"latitude": -0.01, "longitude": 0},  # node 2
-        destination_node={"latitude": 0, "longitude": -0.01},  # node 7
+    route = network.get_route(
+        origin={"latitude": -0.01, "longitude": 0},  # node 2
+        destination={"latitude": 0, "longitude": -0.01},  # node 7
     )
 
     # The route goes on to node 4, turns back there and passes node 1 again:
@@ -2165,9 +2165,9 @@ def test_a_query_point_at_sea_snaps_to_a_road_node_of_a_multimodal_network(
     coast_network,
 ):
     # The destination is on the sea lane, 0.3 degree east of the road.
-    route = coast_network.get_shortest_path(
-        origin_node={"latitude": -0.01, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 0.3},
+    route = coast_network.get_route(
+        origin={"latitude": -0.01, "longitude": 0},
+        destination={"latitude": 0, "longitude": 0.3},
         output_path=True,
     )
 
@@ -2254,9 +2254,9 @@ def test_eurostat_sea_lanes_joins_a_lane_cut_at_the_antimeridian(
 
     geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
 
-    route = geo.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 179},
-        destination_node={"latitude": 0, "longitude": -179},
+    route = geo.get_route(
+        origin={"latitude": 0, "longitude": 179},
+        destination={"latitude": 0, "longitude": -179},
     )
     # Two degrees of the equator
     assert route["length"] == pytest.approx(
@@ -2280,9 +2280,9 @@ def test_eurostat_sea_lanes_leaves_out_the_lanes_of_the_arctic_passages(
 
     geo = GeoGraph.build_geograph("eurostat_sea_lanes", cache_dir=tmp_path)
 
-    route = geo.get_shortest_path(
-        origin_node={"latitude": 75, "longitude": 100},
-        destination_node={"latitude": 75, "longitude": 110},
+    route = geo.get_route(
+        origin={"latitude": 75, "longitude": 100},
+        destination={"latitude": 75, "longitude": 110},
     )
     assert route["length"] == pytest.approx(
         great_circle_km([75, 100], [70, 105])

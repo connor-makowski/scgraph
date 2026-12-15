@@ -20,7 +20,7 @@ _CITIES = {
 }
 
 
-def test_distance_matrix_matches_shortest_path(us_freeway):
+def test_distance_matrix_matches_route(us_freeway):
     city_nodes = [
         {"longitude": coord[1], "latitude": coord[0]}
         for coord in _CITIES.values()
@@ -30,8 +30,8 @@ def test_distance_matrix_matches_shortest_path(us_freeway):
     )
     for i, origin in enumerate(city_nodes):
         for j, destination in enumerate(city_nodes):
-            direct = us_freeway.get_shortest_path(
-                origin_node=origin, destination_node=destination
+            direct = us_freeway.get_route(
+                origin=origin, destination=destination
             )
             assert abs(dm[i][j] - direct["length"]) < 0.001
 
@@ -41,7 +41,7 @@ if __name__ == "__main__":
 
     geograph = GeoGraph.load_geograph("us_freeway")
     now = time.perf_counter()
-    test_distance_matrix_matches_shortest_path(geograph)
+    test_distance_matrix_matches_route(geograph)
     print(f"Time taken: {time.perf_counter() - now:.2f} seconds")
 
     now = time.perf_counter()
@@ -51,7 +51,7 @@ if __name__ == "__main__":
     )
 
     now = time.perf_counter()
-    test_distance_matrix_matches_shortest_path(geograph)
+    test_distance_matrix_matches_route(geograph)
     print(
         f"Time taken after reduction: {time.perf_counter() - now:.2f} seconds"
     )

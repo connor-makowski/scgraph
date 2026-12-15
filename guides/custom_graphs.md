@@ -79,9 +79,9 @@ my_geograph.validate()
 my_geograph.validate_nodes()
 
 # Route Birmingham, England -> Zaragoza, Spain
-output = my_geograph.get_shortest_path(
-    origin_node={'latitude': 52.4862, 'longitude': -1.8904},
-    destination_node={'latitude': 41.6488, 'longitude': -0.8891},
+output = my_geograph.get_route(
+    origin={'latitude': 52.4862, 'longitude': -1.8904},
+    destination={'latitude': 41.6488, 'longitude': -0.8891},
 )
 print(output)
 # {'length': 1799.4323, 'metric_weights': {'length': 1799.4323}, 'coordinate_path': [[52.4862, -1.8904], [51.5074, -0.1278], [48.8566, 2.3522], [40.4168, -3.7038], [41.6488, -0.8891]]}
@@ -95,9 +95,9 @@ print(output)
 def my_search(self, origin_id, destination_id):
     return self.dijkstra(origin_id, destination_id)
 
-output = my_geograph.get_shortest_path(
-    origin_node={'latitude': 52.4862, 'longitude': -1.8904},
-    destination_node={'latitude': 41.6488, 'longitude': -0.8891},
+output = my_geograph.get_route(
+    origin={'latitude': 52.4862, 'longitude': -1.8904},
+    destination={'latitude': 41.6488, 'longitude': -0.8891},
     algorithm_fn=my_search,  # or algorithm_fn="my_search"
 )
 ```
@@ -126,8 +126,8 @@ france = GeoGraph(
 france.create_metric("hours", weight_per_km={"road": 1 / 70}, off_graph_weight_per_km=1 / 30, class_weight_per_km={"motorway": 1 / 110})
 
 paris, lyon = {"latitude": 48.8566, "longitude": 2.3522}, {"latitude": 45.7640, "longitude": 4.8357}
-france.get_shortest_path(origin_node=paris, destination_node=lyon)["length"]  # 438: the main road, through Dijon
-france.get_shortest_path(origin_node=paris, destination_node=lyon, metric="hours")["length"]  # 465: the motorway
+france.get_route(origin=paris, destination=lyon)["length"]  # 438: the main road, through Dijon
+france.get_route(origin=paris, destination=lyon, metric="hours")["length"]  # 465: the motorway
 ```
 
 The guide [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#saving-and-loading-files) explains how to save a geograph to a file.

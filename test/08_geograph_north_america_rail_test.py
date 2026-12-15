@@ -24,9 +24,9 @@ def test_node_validation(north_america_rail):
 
 def test_dijkstra(north_america_rail):
     assert_result(
-        north_america_rail.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        north_america_rail.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="dijkstra",
         ),
         _EXPECTED,
@@ -35,9 +35,9 @@ def test_dijkstra(north_america_rail):
 
 def test_a_star_haversine(north_america_rail):
     assert_result(
-        north_america_rail.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        north_america_rail.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="a_star",
             algorithm_kwargs={"heuristic_fn": north_america_rail.haversine},
         ),
@@ -47,9 +47,9 @@ def test_a_star_haversine(north_america_rail):
 
 def test_a_star_cheap_ruler(north_america_rail):
     assert_result(
-        north_america_rail.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        north_america_rail.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="a_star",
             algorithm_kwargs={"heuristic_fn": north_america_rail.cheap_ruler},
         ),
@@ -59,9 +59,9 @@ def test_a_star_cheap_ruler(north_america_rail):
 
 def test_bmssp(north_america_rail):
     assert_result(
-        north_america_rail.get_shortest_path(
-            origin_node=_ORIGIN,
-            destination_node=_DESTINATION,
+        north_america_rail.get_route(
+            origin=_ORIGIN,
+            destination=_DESTINATION,
             algorithm_fn="bmssp",
         ),
         _EXPECTED,
