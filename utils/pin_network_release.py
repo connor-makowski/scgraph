@@ -106,7 +106,12 @@ def format_module(tag: str, networks: list[dict]) -> str:
 def main(tag: str) -> None:
     response = requests.get(f"{URL}/{tag}/networks.json", timeout=60)
     response.raise_for_status()
-    module = Path(__file__).parent.parent / "scgraph" / "network_release.py"
+    module = (
+        Path(__file__).parent.parent
+        / "scgraph"
+        / "network_distribution"
+        / "network_release.py"
+    )
     module.write_text(format_module(tag, response.json()["networks"]))
     print(f"Wrote {module}")
 
