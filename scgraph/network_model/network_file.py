@@ -232,6 +232,7 @@ RESERVED_METADATA_KEYS = frozenset(
         "edges",
         "coordinate_dtype",
         "has_shapes",
+        "has_elevations",
         "has_external_node_ids",
         "attribution",
         "data_up_to",
@@ -518,6 +519,33 @@ def write(
     return content.hexdigest()
 
 
+def check_filename_is_not_none(filename: object) -> None:
+    """Refuse a `filename` of None, with a message that tells where None comes from.
+
+    A geograph that was not loaded from a `.scgraph` file has no file, so its
+    attribute `scgraph_file` is None. A caller who passes this attribute to a
+    function that reads a file gets this error, not an error about the header.
+    `read` and `check_content` call this function, so every function that opens
+    a network file gives the same message.
+
+    Example: `GeoGraph.get_scgraph_info(part.scgraph_file)`, where `part` is the
+    result of `select`, raises this TypeError.
+
+    Args:
+        filename: The value that the caller gave as the path of the file.
+
+    Raises:
+        TypeError: `filename` is None.
+    """
+    if filename is None:
+        raise TypeError(
+            "filename must be the path of a .scgraph file, not None. A geograph "
+            "that was not loaded from a .scgraph file has no file: its "
+            "scgraph_file is None. Call save_as_scgraph, then pass the path of "
+            "the file that it wrote."
+        )
+
+
 def read(
     filename: str | os.PathLike,
     mapped: bool = False,
@@ -542,7 +570,9 @@ def read(
         ValueError: The header or the layout of the arrays is not valid. `read`
             does not check the digest (see `check_content`).
         FileNotFoundError: The file does not exist.
+        TypeError: `filename` is None.
     """
+    check_filename_is_not_none(filename)
     mapped = mapped and sys.byteorder == "little"
     try:
         with open(filename, "rb") as file:
@@ -567,6 +597,7 @@ def get_scgraph_info(filename: str | os.PathLike) -> dict:
 
     Raises:
         ValueError: The header of the file is not valid.
+        TypeError: `filename` is None.
     """
     arrays, metadata = read(filename, mapped=True)
     info = {
@@ -620,7 +651,9 @@ def check_content(filename: str | os.PathLike) -> str:
     Raises:
         ValueError: The content does not have the recorded digest. A file that is
             not a network file raises it too.
+        TypeError: `filename` is None.
     """
+    check_filename_is_not_none(filename)
     with open(filename, "rb") as file:
         file.seek(len(MAGIC))
         recorded = file.read(32)

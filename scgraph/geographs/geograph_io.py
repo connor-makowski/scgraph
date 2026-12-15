@@ -818,15 +818,14 @@ class GeoGraphIO:
         - `filename`
             - Type: str
             - What: The network file (.scgraph) to read
-            - Note: A filename of None raises a TypeError. A geograph built in memory or returned by `select` has no file: its `scgraph_file` is None
+            - Note: None raises a TypeError. A geograph that was not loaded from a `.scgraph` file, such as a part that `select` returns, has no file, so its `scgraph_file` is None. Save it with `save_as_scgraph`, then pass the path of the saved file
 
         Returns:
 
-        - A dict with the keys of the metadata of the file (`metrics`, `sources`, `node_modes` with the `node_count` of each node mode, `classes`, `pipeline`, ...), then `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`, `has_shapes` and `has_external_node_ids`
+        - A dict with the keys of the metadata of the file (`metrics`, `sources`, `node_modes` with the `node_count` of each node mode, `classes`, `pipeline`, ...), then `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`, `has_shapes`, `has_external_node_ids` and `has_elevations`
             - `nodes` and `edges` are counts. `has_shapes`, `has_external_node_ids` and `has_elevations` are True when the file holds these arrays
             - With `sources`, the dict also has `attribution`, the credit line to cite with results ("credit (license); ..."), and `data_up_to`, the newest `version` of a source that is a date, or None if no source has one
         """
-        _check_filename_is_not_none(filename)
         return network_file.get_scgraph_info(filename)
 
     @staticmethod
@@ -869,7 +868,8 @@ class GeoGraphIO:
         from scgraph.geographs.geograph import GeoGraph, LazyGeoGraph
 
         check_is_bool(lazy, "lazy")
-        _check_filename_is_not_none(filename)
+        # A lazy load reads the file later: the caller gets this error at the call.
+        network_file.check_filename_is_not_none(filename)
         if lazy:
             return LazyGeoGraph(
                 lambda: GeoGraph.load_from_scgraph(
@@ -1151,17 +1151,6 @@ def _check_max_km_between_nodes(max_km_between_nodes: object) -> None:
             f"max_km_between_nodes must be a number of km, not "
             f"{max_km_between_nodes!r}: pass math.inf to cut a line only "
             "where it meets another line or ends"
-        )
-
-
-def _check_filename_is_not_none(filename: object) -> None:
-    """Raise a TypeError when `filename` is None, as the `scgraph_file` of a
-    geograph without a file is."""
-    if filename is None:
-        raise TypeError(
-            "filename must be the path of a .scgraph file, not None. A geograph "
-            "built in memory or returned by select has no file: its scgraph_file "
-            "is None. Call save_as_scgraph to write one"
         )
 
 

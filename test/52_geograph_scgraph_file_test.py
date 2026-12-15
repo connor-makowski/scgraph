@@ -592,11 +592,13 @@ def test_an_unknown_coordinate_dtype_is_refused(tmp_path):
         )
 
 
-def test_metadata_may_not_set_a_key_that_scgraph_writes(tmp_path):
-    # scgraph writes the metrics of the geograph itself
+# scgraph writes the metrics of the geograph itself, and `get_scgraph_info`
+# computes `has_elevations` from the arrays of the file
+@pytest.mark.parametrize("key", ["metrics", "has_elevations"])
+def test_metadata_may_not_set_a_key_that_scgraph_writes(tmp_path, key):
     with pytest.raises(ValueError, match="may not set"):
         _small().save_as_scgraph(
-            str(tmp_path / "small.scgraph"), metadata={"metrics": []}
+            str(tmp_path / "small.scgraph"), metadata={key: []}
         )
 
 
