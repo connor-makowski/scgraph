@@ -10,7 +10,7 @@ extends `CHGraph`. Its preprocessing first builds the hierarchy of
 
 Example: take the ring of `contraction_hierarchies.py`, with edges both ways: 0-1: 2,
 0-3: 3, 1-2: 6, 2-3: 7. The ranks of nodes 0 to 3 are 2, 3, 0 and 1. With
-`num_transit_nodes=2`, the route from node 0 to node 2 is `[0, 1, 2]`, of length 8.
+`num_transit_nodes=2`, the route from node 0 to node 2 is `[0, 1, 2]`, of weight 8.
 
 HOW THE DATA IS STORED
 
@@ -34,39 +34,39 @@ HOW A RUN GOES
    forward access nodes. It adds the exit distance of each destination node to the
    distances of its backward access nodes.
 2. Each pair of a forward access node s and a backward access node t gives a candidate
-   length, the distance to s, plus `distance_table[(s, t)]`, plus the distance from t.
-   The smallest candidate is the table length.
+   weight, the distance to s, plus `distance_table[(s, t)]`, plus the distance from t.
+   The smallest candidate is the table weight.
 3. If the forward and backward search-space cones intersect, the local search runs the
-   bidirectional upward search of `CHGraph`, with the table length as its first best
-   length. It does not scan the edges of a transit node. It gives a path only when it
-   finds a route shorter than the table length. When the cones are disjoint, no local
+   bidirectional upward search of `CHGraph`, with the table weight as its first best
+   weight. It does not scan the edges of a transit node. It gives a path only when it
+   finds a route shorter than the table weight. When the cones are disjoint, no local
    route can exist and the local search is skipped.
 4. The search returns the path of the local search if there is one. Otherwise the
-   table length is the answer. If this length is infinite, no route exists, and the
+   table weight is the answer. If this weight is infinite, no route exists, and the
    search raises `PathNotFoundError`. With `weight_only=True`, the search returns the
-   length. Otherwise it reconstructs the global path through the winning transit pair
+   weight. Otherwise it reconstructs the global path through the winning transit pair
    (using `CHGraph.search` when needed).
 
 Example: from 0 to 2, the forward access node is node 0, at 0. The backward access node
 is node 1, at 6. The only candidate is 0 + `distance_table[(0, 1)]` + 6 = 0 + 2 + 6 = 8.
 The forward cone of node 0 is empty, because node 0 is a transit node. So the cones are
-disjoint, and the local search is skipped. The length is 8, and path reconstruction
+disjoint, and the local search is skipped. The weight is 8, and path reconstruction
 gives `[0, 1, 2]`.
 
 WHY THE RESULT IS RIGHT
 
-Every candidate is the length of a real route, so the answer is never too short. The
+Every candidate is the weight of a real route, so the answer is never too short. The
 hierarchy has a shortest route that goes up in rank, then down. The transit nodes have
 the highest ranks, so two cases cover every such route. If its highest node is not a
 transit node, every node of the route ranks below the transit nodes and belongs to both
 search-space cones. The cones then intersect, and the local search finds the route,
 because it never needs to scan the edges of a transit node. If its highest node is a
 transit node, its upward part meets a first transit node s. Its downward part meets a
-last transit node t. The access nodes give at most the length of the route up to s, and
-of the route from t. The table gives the exact distance from s to t. So the table length
-is not above the shortest length. Example: the shortest route 0, 1, 2 goes up from node
+last transit node t. The access nodes give at most the weight of the route up to s, and
+of the route from t. The table gives the exact distance from s to t. So the table weight
+is not above the smallest weight. Example: the shortest route 0, 1, 2 goes up from node
 0 to node 1, then down to node 2. Here s is node 0 and t is node 1, and the candidate
-0 + 2 + 6 is the shortest length.
+0 + 2 + 6 is the smallest weight.
 """
 
 import json
@@ -794,7 +794,7 @@ class TNRGraph(TNRGraphIO, TNRGraphPreprocessing, TNRGraphAlgorithms, CHGraph):
         - `num_transit_nodes`: Number of top-ranked nodes to use as transit nodes (0 or more)
         - `settled_limit`: Maximum settled nodes per witness search (0 or more)
         - `heuristic_fn`: A function that takes (graph, node_id) and returns a heuristic value for node ordering. It runs during contraction and must not read `forward_graph`, `backward_graph`, `shortcuts`, `forward_access_nodes`, `backward_access_nodes` or `distance_table`, or call `search()`. Default: None (uses `default_heuristic`)
-        - `inverse_graph`: The transpose of `graph`: for each node, its incoming edges with their weights. Another graph gives wrong lengths. When None, the build computes it from `graph`
+        - `inverse_graph`: The transpose of `graph`: for each node, its incoming edges with their weights. Another graph gives wrong weights. When None, the build computes it from `graph`
         - `kwargs`: Used when loading from saved state
 
         Raises:

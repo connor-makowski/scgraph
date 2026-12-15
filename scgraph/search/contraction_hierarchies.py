@@ -11,22 +11,22 @@ unreduced graph, it builds from `graph`. On a reduced graph, it builds from the 
 graph of the level chosen by the rule in the docstring of `Graph.create_reduction`.
 
 Example: four nodes form a ring, with edges both ways: 0-1: 2, 0-3: 3, 1-2: 6, 2-3: 7.
-The shortest route from node 1 to node 3 is `[1, 0, 3]`, of length 5.
+The shortest route from node 1 to node 3 is `[1, 0, 3]`, of weight 5.
 
 HOW THE DATA IS STORED
 
 The preprocessing contracts the nodes one at a time. To contract a node v is to remove
 it from the graph that is left. For two neighbors u and w of v, the contraction adds a
 shortcut when the route u, v, w may be the only shortest route from u to w. A shortcut
-is an edge from u to w with the length of this route. `ranks[v]` is the position of v in
+is an edge from u to w with the weight of this route. `ranks[v]` is the position of v in
 the order of contraction, from 0. `shortcuts[(u, w)]` is the node v that the shortcut
 from u to w skips. `forward_graph[u]` holds the edges from u to the nodes of higher rank,
 shortcuts included. `backward_graph[w]` holds the edges into w from the nodes of higher
 rank, and `backward_graph[w][u]` is the weight of the edge from u to w.
 
 Example: the order is 2, 3, 0, 1, so `ranks` is `[2, 3, 0, 1]`. The contraction of node 2
-adds no shortcut. The route 1, 0, 3, of length 5, is shorter than the route 1, 2, 3, of
-length 13. The later contractions add no shortcut either, so `shortcuts` is `{}`.
+adds no shortcut. The route 1, 0, 3, of weight 5, is shorter than the route 1, 2, 3, of
+weight 13. The later contractions add no shortcut either, so `shortcuts` is `{}`.
 `forward_graph[2]` is `{1: 6, 3: 7}`, and `backward_graph[0]` is `{1: 2}`.
 
 HOW A RUN GOES
@@ -65,32 +65,32 @@ distance that is not longer through a downward edge. To relax an edge, the side 
 the weight of the edge to the distance of the node. It keeps this sum for the neighbor
 when the sum is below the distance that it holds for the neighbor. When one side lowers
 the distance of a node that the other side has reached, the sum of the two distances is
-a candidate length. The smallest candidate is the best length. A side skips an entry of
+a candidate weight. The smallest candidate is the best weight. A side skips an entry of
 its queue whose distance is above the distance that it holds for the node. Such an entry
 is old. The side reached the node again later, at a shorter distance. A side queues a
-node only when its distance is below the best length. The search stops when the head of
-each queue is at or above the best length. `_unpack_shortcut` then replaces each
+node only when its distance is below the best weight. The search stops when the head of
+each queue is at or above the best weight. `_unpack_shortcut` then replaces each
 shortcut from u to w by the edges from u to v and from v to w, with v =
 `shortcuts[(u, w)]`, iteratively until only original edges remain.
 
 Example: every node has the starting importance 0.2, and node 0 comes first by its id.
-Without node 0, the shortest route from 1 to 3 is 1, 2, 3, of length 13. So node 0 needs
-the shortcuts from 1 to 3 and from 3 to 1, of length 5. Its importance is
+Without node 0, the shortest route from 1 to 3 is 1, 2, 3, of weight 13. So node 0 needs
+the shortcuts from 1 to 3 and from 3 to 1, of weight 5. Its importance is
 0 + 2 / 5 + 4 / 5 = 1.2, so node 0 goes back into the queue. Node 1 also gets 1.2 and
 goes back into the queue. Node 2 needs no shortcut, because the witness search from node
-1 finds the route 1, 0, 3, of length 5. Its importance is -1 / (1 + 0) = -1, and node 2
+1 finds the route 1, 0, 3, of weight 5. Its importance is -1 / (1 + 0) = -1, and node 2
 gets rank 0. Node 3 now has node 0 as its only neighbor. Its importance is
 -1 / (1 + 1) = -0.5, and node 3 gets rank 1. Node 0 then gets rank 2, and node 1 rank 3.
 From 1 to 3, the forward search holds node 1 only, because node 1 has the highest rank.
 The backward search reaches node 0 at 3, then node 1 at 3 + 2 = 5. The result is
-`[1, 0, 3]`, of length 5.
+`[1, 0, 3]`, of weight 5.
 From 0 to 2, the forward search reaches node 1 at 2. The backward search reaches node 1
 at 6 and node 3 at 7. The two searches meet at node 1, and the result is `[0, 1, 2]`, of
-length 2 + 6 = 8.
+weight 2 + 6 = 8.
 
 WHY THE RESULT IS RIGHT
 
-A shortcut has the length of a route through a contracted node. So every edge of the
+A shortcut has the weight of a route through a contracted node. So every edge of the
 hierarchy stands for a route of the original graph. The contractions keep the shortest
 distances between the nodes that are left. A witness search that stops early only adds
 shortcuts that are not needed. So for each pair of nodes, a shortest route exists that
@@ -109,13 +109,13 @@ node 2 of the ring is contracted first. Its rows name nodes 1 and 3, so
 `forward_graph[2]` is `{1: 6, 3: 7}`.
 
 The weights are not negative, so each side takes its distances from its queue in
-increasing order. A route through a node that a side holds at the distance d is at least
-d long. So a node at the best length or more cannot give a shorter route, and the side
+increasing order. A route through a node that a side holds at the distance d weighs d
+or more. So a node at the best weight or more cannot give a shorter route, and the side
 does not queue it. For the same reason, the search can stop when both queue heads are at
-or above the best length. A skipped entry loses no route, because the side holds its
+or above the best weight. A skipped entry loses no route, because the side holds its
 node at a shorter distance. Either the node is in the queue at that distance, or that
-distance is not below the best length and the node needs no scan. Example: from 0 to
-2, the best length becomes 8 when the two searches meet at node 1. The backward search
+distance is not below the best weight and the node needs no scan. Example: from 0 to
+2, the best weight becomes 8 when the two searches meet at node 1. The backward search
 then scans node 3, at 7, and reaches node 0 at 7 + 3 = 10. Node 0 is not queued, because
 10 is not below 8. These two searches skip no entry.
 """
@@ -149,8 +149,8 @@ def _check_hierarchy_weight(
 ) -> None:
     """Check that a hierarchy can use an edge weight.
 
-    The query does not queue a node at the best length or more, and it stops
-    when both queue heads reach the best length. This is right only when no
+    The query does not queue a node at the best weight or more, and it stops
+    when both queue heads reach the best weight. This is right only when no
     weight is negative: a route never gets shorter as it goes on. An infinite
     weight is accepted: no route uses its edge.
 
@@ -273,7 +273,7 @@ class CHGraphPreprocessing:
         - A good order adds few shortcuts and keeps hierarchy levels shallow.
           Then the preprocessing and the queries read few edges.
         - A shortcut is an edge that a contraction adds between two neighbors
-          of the contracted node. It has the length of the route through the
+          of the contracted node. It has the weight of the route through the
           contracted node.
         - `level` is the hierarchy depth of the node. It is 0 at the start,
           and contracting a neighbor of depth d raises the node's depth to at
@@ -1050,7 +1050,8 @@ class CHGraph(
             - Default: None (uses `default_heuristic`)
         - `inverse_graph`
             - Type: list[dict[int, int | float]] | None
-            - What: The transpose of `graph`: for each node, its incoming edges with their weights. Another graph gives wrong lengths. When None, the build computes it from `graph`
+                    - What: The transpose of `graph`: for each node, its incoming edges with their weights. Another graph gives wrong weights. When None
+        , the build computes it from `graph`
             - Default: None
         - `ranks`
             - Type: list[int] | None

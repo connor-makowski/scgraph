@@ -278,6 +278,15 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
             {"latitude": 0, "longitude": 2},
             snap_to_node_modes="road",
         ),
+        # A search algorithm returns the weight of the route, not its length
+        lambda geograph: geograph.get_shortest_path(
+            {"latitude": 0, "longitude": 0},
+            {"latitude": 0, "longitude": 2},
+            algorithm_fn=lambda origin_id, destination_id, graph: {
+                "path": [0, 1, 2],
+                "length": 2.0,
+            },
+        ),
         lambda geograph: geograph.save_as_geojson(
             "a.geojson", metrics="length"
         ),

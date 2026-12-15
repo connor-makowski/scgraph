@@ -72,14 +72,14 @@
 //   6. Level search: when remaining_descent is not 0 and the next level has a reduction,
 //      run_reduced_entries runs on the next level, with the entries of the two maps as its ends.
 //      Otherwise search_fn searches the kept graph, between the entries of the two maps.
-//   7. The smaller length of steps 3 and 6 is the answer. For one origin and one destination,
+//   7. The smaller weight of steps 3 and 6 is the answer. For one origin and one destination,
 //      step 3 wins a tie; for multi-entry queries, step 3 requires a strictly shorter route.
 //   8. Path expansion: the path starts with the route from the end to the first kept node, from
 //      its slot. Each kept id becomes its node id, with the hidden nodes of each kept edge
 //      between two of them. The route from the last kept node to the end follows.
 //   With several origin entries or several destination entries, as on a higher level, step 3
 //   runs later, and step 5 compares nothing. Step 3 then runs after step 6, and skips a chain
-//   that cannot give a route shorter than the length of step 6. It also runs when a map is
+//   that cannot give a route shorter than the weight of step 6. It also runs when a map is
 //   empty, or when step 6 finds no route.
 //   Step 6 goes down one level at each call, and search_fn runs once, on the kept graph of the
 //   last level. On the way back, each level runs step 8 on the path returned by the next level.
@@ -88,27 +88,27 @@
 //   Example on one level: from node 1 to node 5, step 3 finds no chain with both ends. Step 4
 //   gives the origin map {0: 2, 1: 7} and the destination map {1: 3, 2: 5}. In step 6, kept id 1
 //   is in both maps, at 7 + 3 = 10. Through kept id 0, a route has 2 + 9 + 3 = 14. Step 8 turns
-//   the path [1] into [1, 2, 3, 4, 5], with the length 10.
+//   the path [1] into [1, 2, 3, 4, 5], with the weight 10.
 //   Example on two levels: suppose that level 2 hides its node 1. Level 2 gets the ends
 //   {0: 2, 1: 7} and {1: 3, 2: 5}, where node 1 is in chain 0. Each end has two entries, so
 //   step 3 waits. Step 4 gives the maps {0: 2, 1: 15} and {0: 12, 1: 5}, and step 6 gives 14.
-//   Step 3 then searches chain 0 for a route below 14, and gives the length 10 and the path
+//   Step 3 then searches chain 0 for a route below 14, and gives the weight 10 and the path
 //   [1]. Step 7 keeps 10, and level 1 expands [1] as above.
 //
 // WHY THE RESULT IS RIGHT
 //   A route between two entries stays in the reduced nodes of one chain, or it passes through a
 //   kept node. Step 3 finds the shortest route of the first kind. A route of the second kind
 //   reaches its first kept node through reduced nodes only, and step 4 gives the shortest such
-//   part. Between two kept nodes, the kept graph gives the shortest length on the graph of the
+//   part. Between two kept nodes, the kept graph gives the smallest weight on the graph of the
 //   level (graph_reduction.hpp). So step 6 finds the shortest route of the second kind. With
 //   weights of 0 or more, such a route is not shorter than the sum of the smallest distances of
 //   the two maps, so step 5 is right. A level reduces the kept graph of the level below, so the
 //   same reasons hold at each level. The hidden nodes of an edge form a route with the weight of
-//   the edge, so the expanded path has the length of the result.
-//   Example: the path 1, 2, 3, 4, 5 has the length 3 + 4 + 1 + 2 = 10 in the graph of the caller.
+//   the edge, so the expanded path has the weight of the result.
+//   Example: the path 1, 2, 3, 4, 5 has the weight 3 + 4 + 1 + 2 = 10 in the graph of the caller.
 //
 // THE PURE-PYTHON VERSION
-//   GraphReducer.run_with_reduced (scgraph/search/graph_reducer.py) gives the same lengths. When an origin
+//   GraphReducer.run_with_reduced (scgraph/search/graph_reducer.py) gives the same weights. When an origin
 //   node and a destination node share a chain, it runs Dijkstra on the graph of the level alone.
 
 struct ReducedQueryOptions {

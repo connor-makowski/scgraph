@@ -14,7 +14,10 @@ from scgraph.geometry.distances import (
     radians_per_degree,
 )
 from scgraph.infrastructure.argument_checks import check_is_not_string
-from scgraph.infrastructure.deprecations import warn_deprecated, warn_deprecated_parameter
+from scgraph.infrastructure.deprecations import (
+    warn_deprecated,
+    warn_deprecated_parameter,
+)
 from scgraph.network_model import array_views
 import difflib
 import inspect
@@ -33,6 +36,7 @@ from collections.abc import Callable, Sequence
 from scgraph.search.errors import PathNotFoundError
 from scgraph.search.graph_utils import (
     BUILTIN_WEIGHT_ONLY_ALGORITHMS,
+    check_search_result_has_weight,
     list_graph_algorithms,
     supports_weight_only,
 )
@@ -686,6 +690,7 @@ class GeoGraphRouting:
             - What: The algorithm to use for shortest path calculation. Can be a string name of a method on the underlying Graph object, or any callable.
             - A function of `@Graph.algorithm`, passed by its name or by itself, gets the graph of the metric as `self`. It searches the reduced graph.
             - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`. `graph` holds the edges of the graph that is not reduced: `graph[u]` is a dict {node id: weight}.
+            - A callable returns a dict with `path`, the list of the node ids of the route, and `weight`, the sum of the weights of its edges.
             - Default: 'bidirectional_buckets'
             - Options:
                 - 'bidirectional_buckets' -> GraphAlgorithms.bidirectional_buckets
@@ -957,6 +962,7 @@ class GeoGraphRouting:
                     self._store_implicit_hierarchy_settings(
                         metric, graph_object, had_ch_settings, had_tnr_settings
                     )
+                check_search_result_has_weight(output)
                 output["weight"] += (
                     origin_distance + destination_distance
                 ) * circuity_ratio
@@ -1045,6 +1051,7 @@ class GeoGraphRouting:
                     self._store_implicit_hierarchy_settings(
                         metric, graph_object, had_ch_settings, had_tnr_settings
                     )
+                check_search_result_has_weight(output)
                 if circuity_ratio != 1.0:
                     path = output.get("path")
                     entry_node = path[0] if path else next(iter(origin_id))

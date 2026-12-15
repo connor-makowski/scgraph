@@ -12,6 +12,7 @@ from functools import partial
 from typing import Literal
 from scgraph.search.graph_backend import Graph
 from scgraph.search.graph_utils import (
+    check_search_result_has_weight,
     list_graph_algorithms,
     supports_weight_only,
 )
@@ -535,6 +536,7 @@ class GridGraph:
             - What: The algorithm to use for pathfinding
             - A function of `@Graph.algorithm`, passed by its name or by itself, gets the attribute `graph_object` of the grid as `self`.
             - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`. Its `graph` is the attribute `graph` of the grid.
+            - A callable returns a dict with `path`, the list of the node ids of the route, and `weight`, the sum of the weights of its edges.
             - Default: 'dijkstra_buckets'
             - Options:
                 - 'bidirectional_buckets' -> GraphAlgorithms.bidirectional_buckets
@@ -646,6 +648,7 @@ class GridGraph:
             destination_id=destination_id,
             **algorithm_kwargs,
         )
+        check_search_result_has_weight(output)
         # The weights of a grid graph are lengths, so the weight of the route
         # is its length
         output["length"] = output.pop("weight")
