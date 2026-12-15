@@ -260,17 +260,17 @@ def test_geograph_weight_only_with_different_circuity_and_quadrant_snapping(
     full = marnet.get_route(
         origin,
         destination,
-        node_addition_type="quadrant",
-        destination_node_addition_type="quadrant",
-        node_addition_circuity=1.2,
+        snap_type="quadrant",
+        destination_snap_type="quadrant",
+        snap_circuity=1.2,
         off_graph_circuity=1.5,
     )
     weights = marnet.get_route(
         origin,
         destination,
-        node_addition_type="quadrant",
-        destination_node_addition_type="quadrant",
-        node_addition_circuity=1.2,
+        snap_type="quadrant",
+        destination_snap_type="quadrant",
+        snap_circuity=1.2,
         off_graph_circuity=1.5,
         weight_only=True,
     )

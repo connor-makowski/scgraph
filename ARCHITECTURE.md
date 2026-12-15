@@ -343,23 +343,23 @@ An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bou
 
 `scgraph/snapping/node_snapping.py` holds these indexes and gives the index of a query. Its docstring gives an example with real values.
 
-**The nodes.** The option `node_addition_type` chooses the nodes that the point is connected to, among the nodes of these node modes:
+**The nodes.** The option `snap_type` chooses the nodes that the point is connected to, among the nodes of these node modes:
 * `'closest'`: the closest node.
 * `'quadrant'`: the closest node in each of the four quadrants around the point.
-* `'all'`: every node within `node_addition_lat_lon_bound` degrees of latitude and of longitude of the point. If there is none, the closest node.
+* `'all'`: every node within `snap_lat_lon_bound` degrees of latitude and of longitude of the point. If there is none, the closest node.
 
 **A junction with several nodes.** A query point that is connected to one node of a junction is connected to each of them, at the same distance (`connect_to_nodes_of_junctions` in `scgraph/network_model/turn_restrictions.py`). So a route may end at any node of the junction. The same module says why this is also right for a route that starts there.
 
-**The off-graph legs.** With `'quadrant'` or `'all'`, a point has several candidate nodes. The search multiplies the km of each off-graph leg by `node_addition_circuity` (default: 4). Without this penalty, a route could reach a distant node in a straight line, for example across land in a sea network, and not enter the network at a nearby node.
+**The off-graph legs.** With `'quadrant'` or `'all'`, a point has several candidate nodes. The search multiplies the km of each off-graph leg by `snap_circuity` (default: 4). Without this penalty, a route could reach a distant node in a straight line, for example across land in a sea network, and not enter the network at a nearby node.
 
 The result multiplies the km of each off-graph leg by `off_graph_circuity` (default: 1), in place of the penalty. A value of `1.2` models winding streets, and `0` leaves the off-graph legs out.
 
-In each metric, the weight of 1 km of an off-graph leg is `off_graph_weight_per_km` of the metric: 1 km in `geograph_units` for `length`. So in the search, the weight of an off-graph leg is its km times `node_addition_circuity` times `off_graph_weight_per_km`. The result counts it as its km times `off_graph_circuity` times `off_graph_weight_per_km`.
+In each metric, the weight of 1 km of an off-graph leg is `off_graph_weight_per_km` of the metric: 1 km in `geograph_units` for `length`. So in the search, the weight of an off-graph leg is its km times `snap_circuity` times `off_graph_weight_per_km`. The result counts it as its km times `off_graph_circuity` times `off_graph_weight_per_km`.
 
 Example: the metric `hours` gives 1 / 30 hour to 1 km of an off-graph leg. The weight of an off-graph leg of 2 km is then 2 × 4 / 30 hour in the search, and 2 × 1 / 30 hour in the result.
 
 ### 3. Shortest Path Search
-If the straight line from origin to destination is not longer than the shortest connection of either point to the network, `scgraph` returns the straight line and runs no search. Both lengths include `node_addition_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
+If the straight line from origin to destination is not longer than the shortest connection of either point to the network, `scgraph` returns the straight line and runs no search. Both lengths include `snap_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
 
 The selected algorithm (default: `bidirectional_buckets`) runs from the origin candidates to the destination candidates:
 * The search runs on the graph of the metric of the query: `get_graph_object(metric)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.
@@ -718,7 +718,7 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 | `metadata.metrics` | `list[dict]` | One row for each metric, `length` first. |
 | `metadata.node_order` | `str` | `"hilbert"`. `read` and `write` refuse another value, and a header without this key. |
 | `metadata.node_modes` | `list[dict]` | One row for each node mode: its `name`, the `source` of its node ids, and its `node_count`. A row has `"has_turn_restrictions": true` when the node mode follows turn restrictions: a junction may then have several nodes (`scgraph/network_model/turn_restrictions.py`). A row has `"edge_source"`, a source name, when the edges of the node mode come from another source than its node ids: the row of `airport` has `"edge_source": "flights"`. |
-| `metadata.default_off_graph_circuity`, `metadata.default_node_addition_circuity` | `float` | The two circuity defaults of the `GeoGraph` that `save_as_scgraph` saved. A file without them (a file of a pipeline) loads with the defaults of the constructor, 1 and 4. |
+| `metadata.default_off_graph_circuity`, `metadata.default_snap_circuity` | `float` | The two circuity defaults of the `GeoGraph` that `save_as_scgraph` saved. A file without them (a file of a pipeline) loads with the defaults of the constructor, 1 and 4. |
 | `metadata.classes` | `list[dict]` | Only with `edge_class_ids`: one row for each class, its `name` and `edge_mode`. 255 rows at most. |
 | `metadata.pipeline` | `dict` | The pipeline that built the file: `name`, `regions` (a sorted list, or null for a pipeline without regions), `PIPELINE_VERSION` as `version`, and `options` when the build has some. |
 | `metadata.software` | `dict` | The `scgraph` version, `backend` (`cpp` or `python`) and `platform` of the build. |

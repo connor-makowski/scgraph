@@ -57,6 +57,11 @@ logger = logging.getLogger(__name__)
 # `scgraph.geographs.geograph` defines. That module imports this one at its top, so each such
 # method imports these names when it runs.
 
+# The key of `default_snap_circuity` in a graphjson file. The graphjson format is the
+# format of release 3.6.0, which named this default `default_node_addition_circuity`.
+# The files of release 3.6.0 hold this key, and release 3.6.0 reads only this key.
+_GRAPHJSON_SNAP_CIRCUITY_KEY = "default_node_addition_circuity"
+
 
 def get_line_path(
     output: list | dict, filename: str | os.PathLike | None = None
@@ -288,7 +293,7 @@ class GeoGraphIO:
                     "graph": list(self.graph_object.graph),
                     "nodes": list(self.nodes),
                     "default_off_graph_circuity": self.default_off_graph_circuity,
-                    "default_node_addition_circuity": self.default_node_addition_circuity,
+                    _GRAPHJSON_SNAP_CIRCUITY_KEY: self.default_snap_circuity,
                     "geograph_units": self.geograph_units,
                     **extra_kwargs,
                 },
@@ -320,7 +325,7 @@ class GeoGraphIO:
             - Type: str
             - What: The filename to save the network file as
             - Note: The filename must end with .scgraph
-            - Note: The file keeps `default_node_addition_circuity` and `default_off_graph_circuity`, and `load_from_scgraph` reads them back. A file without them, such as a file of a pipeline, loads with the defaults of the constructor (4 and 1)
+            - Note: The file keeps `default_snap_circuity` and `default_off_graph_circuity`, and `load_from_scgraph` reads them back. A file without them, such as a file of a pipeline, loads with the defaults of the constructor (4 and 1)
             - Note: A file inside the folder `networks/` of a cache directory raises a ValueError: save it elsewhere
             - Note: On Windows (C++ build), a file that a live GeoGraph (or its `snap_index`) was loaded from raises a PermissionError: save to another name
 
@@ -753,6 +758,8 @@ class GeoGraphIO:
             raise ValueError(
                 "JSON file is not a valid GeoGraph. Ensure it was saved using the save_as_graphjson method."
             )
+        if _GRAPHJSON_SNAP_CIRCUITY_KEY in data:
+            data["default_snap_circuity"] = data.pop(_GRAPHJSON_SNAP_CIRCUITY_KEY)
         # JSON gives the keys of a dict as strings
         graph = [{int(k): v for k, v in row.items()} for row in data["graph"]]
         nodes = data["nodes"]

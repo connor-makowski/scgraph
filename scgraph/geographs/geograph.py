@@ -62,7 +62,7 @@ from scgraph.geographs.geograph_routing import (
 )
 from array import array
 from math import inf
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NoReturn
 from collections.abc import Iterable, Sequence
 from scgraph.search.graph_backend import Graph
 from scgraph.infrastructure.deprecations import warn_deprecated
@@ -76,6 +76,10 @@ GEOGRAPH_PREPARE_TARGETS = frozenset(
 )
 GEOGRAPH_RESET_CACHE_TARGETS = frozenset(
     {"metrics", "reduction", "hierarchy", "snap_index", "shortest_path_trees"}
+)
+_RENAMED_SNAP_CIRCUITY_MESSAGE = (
+    "GeoGraph has no attribute 'default_node_addition_circuity': release 4.0 "
+    "renamed it 'default_snap_circuity' (MIGRATING.md)"
 )
 
 if (
@@ -106,7 +110,7 @@ class GeoGraph(
         validate: bool = False,
         shapes: list[dict[int, list[list[float]]]] | None = None,
         default_off_graph_circuity: float = 1,
-        default_node_addition_circuity: float = 4,
+        default_snap_circuity: float = 4,
         geograph_units: Literal["km", "m", "mi", "ft"] = "km",
         *,
         external_node_ids: list[int] | None = None,
@@ -215,13 +219,14 @@ class GeoGraph(
                 - EG: For travel time in seconds with an assumed off-graph speed of 30 km/h, set circuity to 3600 / 30 = 120
                 - EG: Set to 0 if off-graph travel should not contribute to the reported route length/time
             - Default: 1
-        - `default_node_addition_circuity`
+        - `default_snap_circuity`
             - Type: float | int
-            - What: The algorithmic search penalty applied to candidate off-graph connection legs *during* shortest path finding
-            - Purpose: Prevents the pathfinding algorithm from "flying" off-network across impassable geographic barriers (e.g. crossing land in a maritime graph or crossing water without bridges)
-                - When connecting origins/destinations with multiple candidate entry points (`node_addition_type="quadrant"` or `"all"`), this factor artificially inflates the cost of traveling off-graph during the search
-                - A higher penalty (default: 4) forces the search to enter the graph at a nearby node rather than shortcutting off-graph towards the destination
-                - Once the optimal route sequence is determined, the actual reported path length uses `default_off_graph_circuity` instead of this penalty factor
+            - What: The value of `snap_circuity` in a query that passes `snap_circuity=None` (see `get_route`)
+            - Notes:
+                - Before the search, scgraph connects each point to one or more nearby nodes, with a straight leg: this step is snapping
+                - `snap_circuity` is the factor that the search applies to the length of each straight leg of snapping, so that a route does not cross land to reach a far node
+                - EG: With 4, a straight leg of 10 km weighs 40 km in the search. In a maritime network, the route then enters the network at a near port rather than at a far one
+                - The factor changes only the choice of the nodes, when a point has several candidate nodes (`snap_type="quadrant"` or `"all"`). The reported length of an off-graph leg uses `default_off_graph_circuity`
             - Default: 4
         - `geograph_units`
             - Type: str
@@ -320,7 +325,7 @@ class GeoGraph(
             )
         self.intermediate_nodes = shapes
         self.default_off_graph_circuity = default_off_graph_circuity
-        self.default_node_addition_circuity = default_node_addition_circuity
+        self.default_snap_circuity = default_snap_circuity
         self.default_get_intermediate_nodes = (
             True if shapes is not None else False
         )
@@ -788,20 +793,33 @@ class GeoGraph(
                 "Your nodes must be a list of lists where each sub list has a length of 2 with a latitude [-90,90] and longitude [-180,180] value"
             )
 
-    def _get_node_addition_type(self, node_addition_type):
-        if node_addition_type in ("kdclosest", "kdquadrant"):
-            current = node_addition_type.removeprefix("kd")
+    def _get_snap_type(self, snap_type):
+        if snap_type in ("kdclosest", "kdquadrant"):
+            current = snap_type.removeprefix("kd")
             warn_deprecated(
-                f"The node addition type '{node_addition_type}'",
+                f"The snap type '{snap_type}'",
                 stacklevel=4,
                 instead=f"Use '{current}', which gives the same result.",
             )
             return current
-        if node_addition_type not in ["closest", "quadrant", "all"]:
+        if snap_type not in ["closest", "quadrant", "all"]:
             raise ValueError(
-                "node_addition_type must be one of 'kdclosest', 'kdquadrant', 'closest', 'quadrant', or 'all'"
+                "snap_type must be one of 'kdclosest', 'kdquadrant', 'closest', 'quadrant', or 'all'"
             )
-        return node_addition_type
+        return snap_type
+
+    # Release 3.6.0 named the attribute `default_snap_circuity` this way. A write of
+    # the old name would add an attribute that no query reads, so a read and a
+    # write both raise.
+    @property
+    def default_node_addition_circuity(self) -> NoReturn:
+        """Raise an AttributeError: release 4.0 renamed this attribute
+        `default_snap_circuity`."""
+        raise AttributeError(_RENAMED_SNAP_CIRCUITY_MESSAGE)
+
+    @default_node_addition_circuity.setter
+    def default_node_addition_circuity(self, value: object) -> NoReturn:
+        raise AttributeError(_RENAMED_SNAP_CIRCUITY_MESSAGE)
 
 
 

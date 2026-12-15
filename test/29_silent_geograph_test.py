@@ -20,7 +20,7 @@ def test_a_query_without_a_route_prints_nothing(capsys):
 def test_a_query_without_a_route_explains_in_a_note_of_the_exception():
     with pytest.raises(PathNotFoundError) as raised:
         graph_in_two_parts.get_route(origin, destination)
-    assert "destination_node_addition_type='all'" in str(raised.value.__notes__)
+    assert "destination_snap_type='all'" in str(raised.value.__notes__)
 
 
 def test_the_silent_parameter_is_deprecated():
