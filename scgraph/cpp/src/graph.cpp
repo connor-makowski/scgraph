@@ -1387,7 +1387,12 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 Graph::EntriesOnEachLevel Graph::find_entries_on_each_level(std::vector<std::pair<int, double>> entries_of_the_end,
                                                             bool is_destination) const {
     EntriesOnEachLevel end{{this}, {std::move(entries_of_the_end)}};
-    StampedBoundaryMap boundary_map;
+    // The map of the thread, which no query uses during this call. A new map would allocate one
+    // slot for each kept node of each level, for each end.
+    if (tl_reduced_scratch.boundary_stack.empty()) {
+        tl_reduced_scratch.boundary_stack.resize(1);
+    }
+    StampedBoundaryMap& boundary_map = tl_reduced_scratch.boundary_stack.front().first;
     while (true) {
         const Graph& level = *end.levels.back();
         level.ensure_kept_graph();
