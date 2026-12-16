@@ -950,19 +950,33 @@ def test_cached_tree_on_two_levels_holds_the_distances_of_the_graph(
 
 # distance_matrix on a geograph with several levels gives the matrix of the
 # geograph without reduction. Each node is a point, so some pairs are in one
-# chain. In the second grid, an edge is one-way with the probability 0.3, so
-# some pairs have no route: their distance is None.
-@pytest.mark.filterwarnings("ignore:.*have no path between them")
+# chain, and on a higher level the entries of several points are in one chain.
+# In the second grid, an edge is one-way with the probability 0.3, so some pairs
+# have no route: their distance is None. The nodes follow turn restrictions.
+# With junctions of 2 nodes, nodes 0 and 1 are one junction, nodes 2 and 3 are
+# another, and so on: a route to a point may end at either node of its junction.
+@pytest.mark.filterwarnings("ignore:.*have no route between them")
+@pytest.mark.parametrize("node_count_of_junction", [1, 2])
 @pytest.mark.parametrize("level_count", [2, 3])
 @pytest.mark.parametrize("graph", GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:])
 def test_distance_matrix_on_levels_matches_the_unreduced_matrix(
-    graph, level_count
+    graph, level_count, node_count_of_junction
 ):
     nodes = [[(i // 4) * 0.1, (i % 4) * 0.1] for i in range(len(graph))]
     points = [{"latitude": a, "longitude": b} for a, b in nodes]
-    unreduced = GeoGraph(graph=deepcopy(graph), nodes=nodes)
+    arguments_for_junctions = {
+        "external_node_ids": [
+            i // node_count_of_junction for i in range(len(graph))
+        ],
+        "node_mode_table": [{"name": None, "has_turn_restrictions": True}],
+    }
+    unreduced = GeoGraph(
+        graph=deepcopy(graph), nodes=nodes, **arguments_for_junctions
+    )
     unreduced.remove_reduction()
-    reduced = GeoGraph(graph=deepcopy(graph), nodes=nodes)
+    reduced = GeoGraph(
+        graph=deepcopy(graph), nodes=nodes, **arguments_for_junctions
+    )
     reduced.create_reduction(level_count=level_count, max_node_count_of_chain=2)
 
     matrix = reduced.distance_matrix(points)

@@ -1590,33 +1590,38 @@ class GraphAlgorithms:
 
     cached_shortest_path._is_graph_algorithm = True
 
-    def _find_route_lengths(
-        self, origin_ids: list[int], destination_ids: list[int]
+    def _find_route_weights(
+        self,
+        origin_ids: list[int],
+        node_ids_of_each_destination: list[list[int]],
     ) -> list[list[float]]:
-        """Return the length of `cached_shortest_path` from each origin to each
+        """Return the weight of `cached_shortest_path` from each origin to each
         destination, or infinity where no route joins them.
 
-        `GeoGraph.distance_matrix` calls this method. Example: on the graph
-        `[{1: 2}, {2: 3}, {}]`, `_find_route_lengths([0, 2], [2])` gives
-        `[[5], [0]]`. The C++ `Graph` replaces each end once by its entries on
-        the last level (`find_route_lengths` in `scgraph/cpp/src/graph.cpp`).
-        This version calls `cached_shortest_path` for each pair, and gives the
-        same lengths.
+        A destination is a list of node ids, and a route may end at any of them.
+        `GeoGraph.distance_matrix` calls this method, with the nodes of a
+        junction as one destination. Example: on the graph `[{1: 2}, {2: 3}, {}]`,
+        `_find_route_weights([0, 2], [[2], [1, 2]])` gives `[[5, 2], [0, 0]]`.
+        The C++ `Graph` replaces each end once by its entries on each level
+        (`find_route_weights` in `scgraph/cpp/src/graph.cpp`). This version
+        calls `cached_shortest_path` for each pair, and gives the same weights.
         """
-        lengths = []
+        weights = []
         for origin_id in origin_ids:
             row = []
-            for destination_id in destination_ids:
+            for node_ids in node_ids_of_each_destination:
                 try:
                     row.append(
                         self.cached_shortest_path(
-                            origin_id, destination_id, length_only=True
-                        )["length"]
+                            origin_id,
+                            {node_id: 0 for node_id in node_ids},
+                            weight_only=True,
+                        )["weight"]
                     )
                 except PathNotFoundError:
                     row.append(float("inf"))
-            lengths.append(row)
-        return lengths
+            weights.append(row)
+        return weights
 
     def _validate_non_negative_weights_for_hierarchy(self) -> None:
         for origin_id, row in enumerate(self.graph):

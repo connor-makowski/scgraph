@@ -118,14 +118,15 @@ private:
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,
                                 const NodeIdVariant& origin_id) const;
-    // One end of a query, with its entries on each level (find_route_lengths explains them).
+    // One end of a query, with its entries on each level (find_route_weights explains them).
     // entries_on_each_level[i] holds node ids of levels[i]. Its last item holds the kept ids of
     // the last level, so it has one item more than levels.
     struct EntriesOnEachLevel {
         std::vector<const Graph*> levels;
         std::vector<std::vector<std::pair<int, double>>> entries_on_each_level;
     };
-    EntriesOnEachLevel find_entries_on_each_level(int node_id, bool is_destination) const;
+    EntriesOnEachLevel find_entries_on_each_level(std::vector<std::pair<int, double>> entries_of_the_end,
+                                                  bool is_destination) const;
     static KeptTreeData kept_shortest_path_tree(
         const CsrGraph& g,
         const std::vector<std::pair<int, double>>& origin_entries,
@@ -188,9 +189,10 @@ public:
 
     // Cached shortest path
     GraphResult cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false);
-    // The length of cached_shortest_path from each origin to each destination, or infinity
-    std::vector<std::vector<double>> find_route_lengths(const std::vector<int>& origin_ids,
-                                                        const std::vector<int>& destination_ids);
+    // The weight of cached_shortest_path from each origin to each destination, or infinity. A
+    // route to a destination may end at any of its node ids.
+    std::vector<std::vector<double>> find_route_weights(
+        const std::vector<int>& origin_ids, const std::vector<std::vector<int>>& node_ids_of_each_destination);
 
     // Build configured derived structures that are not yet built.
     void prepare(bool prepare_reduction = true, bool prepare_hierarchy = true);

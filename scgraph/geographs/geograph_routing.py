@@ -1867,18 +1867,23 @@ class GeoGraphRouting:
         # The node that each point snaps to, and the weight of the off-graph
         # leg to it in `output_metric`: [(node_id, off_graph_weight), ...]
         node_id_and_off_graph_weight_of_each_point = []
+        # The nodes where a route to each point may end: the nodes of its junction
+        node_ids_of_each_destination = []
         for coordinates in coordinates_of_each_point:
             node_id = snap_index.closest_idx(point=coordinates)
+            node_ids_of_junction = range(node_id, node_id + 1)
             if follows_turn_restrictions:
                 # A route starts at the first node of a junction, which has an
                 # edge along every street that leaves the junction
                 # (`scgraph/network_model/turn_restrictions.py`)
-                node_id = find_nodes_of_junction(
+                node_ids_of_junction = find_nodes_of_junction(
                     self.node_mode_table,
                     self._read_node_mode_ids(),
                     self.external_node_ids,
                     node_id,
-                ).start
+                )
+                node_id = node_ids_of_junction.start
+            node_ids_of_each_destination.append(list(node_ids_of_junction))
             off_graph_weight = (
                 haversine(
                     coordinates,
@@ -1889,6 +1894,12 @@ class GeoGraphRouting:
             )
             node_id_and_off_graph_weight_of_each_point.append(
                 (node_id, off_graph_weight)
+            )
+        if output_metric == metric:
+            # One call gives the weight of every pair
+            route_weights = graph_object._find_route_weights(
+                [node_id for node_id, _ in node_id_and_off_graph_weight_of_each_point],
+                node_ids_of_each_destination,
             )
 
         for origin_index_in_points, (
@@ -1904,18 +1915,19 @@ class GeoGraphRouting:
                         destination_index_in_points
                     ] = 0.0
                     continue
-                if follows_turn_restrictions:
-                    destination_node_id = find_route_end_at_junction(
-                        self, graph_object, origin_node_id, destination_node_id
-                    )
-                try:
-                    if output_metric == metric:
-                        weight = graph_object.cached_shortest_path(
-                            origin_id=origin_node_id,
-                            destination_id=destination_node_id,
-                            weight_only=True,
-                        )["weight"]
-                    else:
+                if output_metric == metric:
+                    weight = route_weights[origin_index_in_points][
+                        destination_index_in_points
+                    ]
+                    if weight == float("inf"):
+                        failed_pairs += 1
+                        continue
+                else:
+                    if follows_turn_restrictions:
+                        destination_node_id = find_route_end_at_junction(
+                            self, graph_object, origin_node_id, destination_node_id
+                        )
+                    try:
                         path = graph_object.cached_shortest_path(
                             origin_id=origin_node_id,
                             destination_id=destination_node_id,
@@ -1923,15 +1935,16 @@ class GeoGraphRouting:
                         weight = self._get_path_weight_in_metric(
                             path, output_metric
                         )
-                    output_matrix[origin_index_in_points][
-                        destination_index_in_points
-                    ] = (
-                        (weight * dist_multiplier)
-                        + origin_off_graph_weight
-                        + destination_off_graph_weight
-                    )
-                except PathNotFoundError:
-                    failed_pairs += 1
+                    except PathNotFoundError:
+                        failed_pairs += 1
+                        continue
+                output_matrix[origin_index_in_points][
+                    destination_index_in_points
+                ] = (
+                    (weight * dist_multiplier)
+                    + origin_off_graph_weight
+                    + destination_off_graph_weight
+                )
         if failed_pairs:
             warnings.warn(
                 f"{failed_pairs} pair(s) of points have no route between them:"
