@@ -343,16 +343,16 @@ An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bou
 
 `scgraph/snapping/node_snapping.py` holds these indexes and gives the index of a query. Its docstring gives an example with real values.
 
-**The nodes.** The option `snap_type` chooses the nodes that the point is connected to, among the nodes of these node modes:
+**The nodes.** The options `origin_snap_type` and `destination_snap_type` choose the nodes that each point is connected to, among the nodes of these node modes:
 * `'closest'`: the closest node.
 * `'quadrant'`: the closest node in each of the four quadrants around the point.
 * `'all'`: every node within `snap_lat_lon_bound` degrees of latitude and of longitude of the point. If there is none, the closest node.
 
 **A junction with several nodes.** A query point that is connected to one node of a junction is connected to each of them, at the same distance (`connect_to_nodes_of_junctions` in `scgraph/network_model/turn_restrictions.py`). So a route may end at any node of the junction. The same module says why this is also right for a route that starts there.
 
-**The off-graph legs.** With `'quadrant'` or `'all'`, a point has several candidate nodes. The search multiplies the km of each off-graph leg by `snap_circuity` (default: 4). Without this penalty, a route could reach a distant node in a straight line, for example across land in a sea network, and not enter the network at a nearby node.
+**The off-graph legs.** With `'quadrant'` or `'all'`, a point has several candidate nodes. The search multiplies the km of each off-graph leg by `snap_circuity` (by default, the `default_snap_circuity` of the geograph). Without this penalty, a route could reach a distant node in a straight line, for example across land in a sea network, and not enter the network at a nearby node.
 
-The result multiplies the km of each off-graph leg by `off_graph_circuity` (default: 1), in place of the penalty. A value of `1.2` models winding streets, and `0` leaves the off-graph legs out.
+The result multiplies the km of each off-graph leg by `off_graph_circuity` (by default, the `default_off_graph_circuity` of the geograph), in place of the penalty. A value of `1.2` models winding streets, and `0` leaves the off-graph legs out.
 
 In each metric, the weight of 1 km of an off-graph leg is `off_graph_weight_per_km` of the metric: 1 km in `geograph_units` for `length`. So in the search, the weight of an off-graph leg is its km times `snap_circuity` times `off_graph_weight_per_km`. The result counts it as its km times `off_graph_circuity` times `off_graph_weight_per_km`.
 

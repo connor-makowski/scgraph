@@ -22,7 +22,7 @@ from scgraph.sources.osm.travel_profiles import (
     read_travel_profile,
 )
 from scgraph.sources.osm.way_filter import resolve_classes
-from scgraph.geometry.coordinates import check_query_point
+from scgraph.geometry.coordinates import read_query_point
 from scgraph.network_distribution.cache_directory import check_save_path
 from scgraph.network_model.node_modes import (
     build_node_mode_table_from_classes,
@@ -1133,7 +1133,7 @@ class GeoGraphIO:
             raise ValueError("Routes must be a list")
         if not (all([isinstance(i, dict) for i in routes])):
             raise ValueError("Routes must be a list of dictionaries")
-        for route in routes:
+        for index_in_routes, route in enumerate(routes):
             if not isinstance(route.get("geograph"), GeoGraph):
                 raise ValueError(
                     "All routes must have a 'geograph' key with a GeoGraph object"
@@ -1142,8 +1142,10 @@ class GeoGraphIO:
                 raise ValueError(
                     "All routes must have a 'properties' key with a dictionary"
                 )
-            check_query_point(route.get("origin"), "origin")
-            check_query_point(route.get("destination"), "destination")
+            for key in ("origin", "destination"):
+                read_query_point(
+                    route.get(key), f"routes[{index_in_routes}][{key!r}]"
+                )
 
         output = {"type": "FeatureCollection", "features": []}
         len_routes = len(routes)

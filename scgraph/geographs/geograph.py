@@ -218,12 +218,12 @@ class GeoGraph(
             - Default: 1
         - `default_snap_circuity`
             - Type: float | int
-            - What: The value of `snap_circuity` in a query that passes `snap_circuity=None` (see `get_route`)
+            - What: The value of `snap_circuity` in a query that does not give it (see `get_route`)
             - Notes:
                 - Before the search, scgraph connects each point to one or more nearby nodes, with a straight leg: this step is snapping
                 - `snap_circuity` is the factor that multiplies each straight leg of snapping, in the search only. A high factor makes the route enter the network near the point
                 - EG: With 4, a straight leg of 10 km weighs 40 km in the search. In a sea network, the route then enters the sea lanes near the point, not at a far node
-                - The factor changes only the choice of the nodes, when a point has several candidate nodes (`snap_type="quadrant"` or `"all"`). The reported length of an off-graph leg uses `default_off_graph_circuity`
+                - The factor changes only the choice of the nodes, when a point has several candidate nodes (`origin_snap_type` or `destination_snap_type` is 'quadrant' or 'all'). The reported length of an off-graph leg uses `default_off_graph_circuity`
             - Default: 4
         - `geograph_units`
             - Type: str

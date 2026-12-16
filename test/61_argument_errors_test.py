@@ -86,7 +86,7 @@ def test_a_tnr_file_with_another_suffix_raises(tnr_class, tmp_path):
 @pytest.mark.parametrize(
     "option",
     [
-        {"snap_type": "nearest"},
+        {"origin_snap_type": "nearest"},
         {"algorithm_fn": "no_such_algorithm"},
         {"algorithm_fn": 5},
         {"output_coordinate_path": "no_such_format"},
@@ -186,11 +186,11 @@ def test_the_warning_of_a_misspelled_keyword_names_the_parameter(geograph):
         ("destination_node", "destination"),
         ("output_units", "output_length_units"),
         ("length_only", "weight_only"),
-        ("node_addition_type", "snap_type"),
+        ("node_addition_type", "origin_snap_type"),
         ("destination_node_addition_type", "destination_snap_type"),
         ("node_addition_circuity", "snap_circuity"),
         ("node_addition_lat_lon_bound", "snap_lat_lon_bound"),
-        ("auto_lat_lon_bound_max", "max_snap_lat_lon_bound"),
+        ("auto_lat_lon_bound_max", "max_auto_snap_lat_lon_bound"),
     ],
 )
 def test_a_keyword_that_release_4_renamed_raises_and_names_the_parameter(
@@ -209,6 +209,13 @@ def test_get_shortest_path_of_release_3_6_raises_and_names_get_route(geograph):
         geograph.get_shortest_path(
             {"latitude": 0, "longitude": 0}, {"latitude": 0, "longitude": 2}
         )
+
+
+def test_get_shortest_path_of_a_grid_raises_and_names_get_route():
+    grid = GridGraph(x_size=4, y_size=4, blocks=[])
+
+    with pytest.raises(AttributeError, match="renamed it 'get_route'"):
+        grid.get_shortest_path((1, 1), (2, 2))
 
 
 def test_a_write_of_the_snap_circuity_of_release_3_6_raises(geograph):
@@ -230,7 +237,7 @@ def test_an_alias_of_a_snap_type_is_deprecated(geograph):
         geograph.get_route(
             origin={"latitude": 0, "longitude": 0},
             destination={"latitude": 0, "longitude": 2},
-            snap_type="kdclosest",
+            origin_snap_type="kdclosest",
         )
 
 
@@ -289,14 +296,8 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         lambda geograph: geograph.load_from_scgraph(
             "missing.scgraph", lazy="yes"
         ),
-        # A point is a dict, and a coordinate is a number
+        # A point is a dict
         lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
-        lambda geograph: geograph.add_coord_node(
-            coord_dict={"latitude": "0", "longitude": 0}
-        ),
-        lambda geograph: geograph.add_coord_edge(
-            {"latitude": 0, "longitude": "0"}, {"latitude": 0, "longitude": 1}
-        ),
         # A set has no order: it is not a path
         lambda geograph: geograph.get_path_edges({0, 1}),
         lambda geograph: geograph.get_path_edges(bytearray([0, 1])),
@@ -364,7 +365,7 @@ def test_a_reduction_rule_is_passed_by_keyword(graph_class):
 
 
 def test_add_coord_edge_names_the_wrong_point(geograph):
-    with pytest.raises(ValueError, match="destination node latitude"):
+    with pytest.raises(ValueError, match="destination_coord_dict latitude"):
         geograph.add_coord_edge(
             {"latitude": 0, "longitude": 0}, {"latitude": 91, "longitude": 0}
         )
@@ -427,6 +428,17 @@ def test_a_tnr_search_refuses_a_keyword_that_it_does_not_take(tnr_class):
 def test_graph_tnr_refuses_a_keyword_that_it_does_not_take(graph_class):
     with pytest.raises(TypeError):
         graph_class(_GRAPH).tnr(0, 2, lenght_only=True)
+
+
+def test_a_search_in_one_chain_refuses_a_keyword_that_it_does_not_take(
+    graph_class,
+):
+    graph = graph_class(_GRAPH)
+    # The reduction hides nodes 0 and 1 of the line, in one chain
+    graph.create_reduction()
+
+    with pytest.raises(TypeError):
+        graph.dijkstra(origin_id=0, destination_id=1, unknown=1)
 
 
 # An origin is a node id, a set of node ids, or a dict of node ids and start
@@ -869,9 +881,9 @@ def test_grid_unknown_algorithm_fn_lists_valid_names():
     grid = GridGraph(x_size=4, y_size=4, blocks=[])
 
     with pytest.raises(ValueError, match="dijkstra"):
-        grid.get_shortest_path(
-            origin_node=(1, 1),
-            destination_node=(2, 2),
+        grid.get_route(
+            origin=(1, 1),
+            destination=(2, 2),
             algorithm_fn="no_such_algo",
         )
 
@@ -883,6 +895,7 @@ def test_grid_unknown_algorithm_fn_lists_valid_names():
         ({"lat": 0, "lon": 0}, ValueError),
         ({"latitude": "0", "longitude": 0}, ValueError),
         ({"latitude": float("nan"), "longitude": 0}, ValueError),
+        ({"latitude": 91, "longitude": 0}, ValueError),
     ],
 )
 def test_get_route_refuses_bad_origin(geograph, point, error_type):

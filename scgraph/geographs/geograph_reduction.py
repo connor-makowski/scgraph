@@ -246,7 +246,7 @@ class GeoGraphReduction:
 
         - `TypeError`: An argument has the wrong type. The message names the argument and the value.
         - `ValueError`: An argument has a value that it does not accept, or a length is negative with other metrics (when `lazy=False`).
-        - `NegativeCycleError`: A search of the reduction met a cycle of negative length (when `lazy=False`).
+        - `NegativeCycleError`: A search of the reduction met a cycle of negative weight (when `lazy=False`).
         """
         # Check the arguments before any change of the geograph.
         new_settings = read_reduction_settings(

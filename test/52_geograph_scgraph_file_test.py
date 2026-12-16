@@ -51,7 +51,7 @@ def _route_0_to_1(geograph):
     return geograph.get_route(
         origin={"latitude": 0, "longitude": 0},
         destination={"latitude": 0, "longitude": 0.01},
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="closest",
     )["coordinate_path"]
 
@@ -306,7 +306,7 @@ def test_a_part_of_one_node_mode_routes_on_that_node_mode(road_and_sea_file):
     route = roads.get_route(
         origin={"latitude": 0, "longitude": 0},
         destination={"latitude": 1, "longitude": 1},
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="closest",
     )
 
@@ -680,7 +680,7 @@ def _route_west_to_east(geograph):
     return geograph.get_route(
         origin={"latitude": 0, "longitude": 0},
         destination={"latitude": 0, "longitude": 0.02},
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="closest",
     )["coordinate_path"]
 

@@ -2,14 +2,14 @@
 
 `GridGraph` turns a grid into a `Graph`. A node is a cell, and an edge is an allowed move
 to a nearby cell (`conn_data`, by default the 8 neighbours). A move is refused when the
-moving `shape` would cross a blocked cell. `get_shortest_path` connects each end point
+moving `shape` would cross a blocked cell. `get_route` connects each end point
 to a nearby cell that has moves, and runs a search of `Graph` (`dijkstra_buckets` by
 default). Users reach it through `scgraph.GridGraph`.
 """
 
 from collections.abc import Callable, Sequence
 from functools import partial
-from typing import Literal
+from typing import Literal, NoReturn
 from scgraph.search.graph_backend import Graph
 from scgraph.search.graph_utils import (
     check_search_result_has_weight,
@@ -472,14 +472,14 @@ class GridGraph:
         else:
             raise ValueError("Invalid output_coordinate_path format")
 
-    def get_shortest_path(
+    def get_route(
         self,
-        origin_node: (
+        origin: (
             dict[Literal["x", "y"], int | float]
             | tuple[int | float, int | float]
             | list[int | float]
         ),
-        destination_node: (
+        destination: (
             dict[Literal["x", "y"], int | float]
             | tuple[int | float, int | float]
             | list[int | float]
@@ -494,9 +494,8 @@ class GridGraph:
         """
         Function:
 
-        - Identify the shortest path between two nodes in a sparse network graph
-        - If an off graph origin and/or destination node is provided, it will find the closest adjacent node with connections
-          as the origin and/or destination node
+        - Find the shortest route between two points of the grid
+        - The search starts at the closest node with connections to the origin, and ends at the closest node with connections to the destination
             - This is done to increase the likelihood that the pathfinding algorithm can find a valid path
             - If no valid adjacent node is found, an error will be raised
 
@@ -508,11 +507,11 @@ class GridGraph:
 
          Required Arguments:
 
-        - `origin_node`
+        - `origin`
             - Type: dict of int | float
             - What: A dictionary with the keys 'x' and 'y'
             - Alternatively, a tuple or list of two values (x, y) can be used
-        - `destination_node`
+        - `destination`
             - Type: dict of int | float
             - What: A dictionary with the keys 'x' and 'y'
             - Alternatively, a tuple or list of two values (x, y) can be used
@@ -590,12 +589,12 @@ class GridGraph:
                 "length_only=True returns no path: it cannot be used with "
                 "output_path=True"
             )
-        if isinstance(origin_node, (tuple, list)):
-            origin_node = {"x": origin_node[0], "y": origin_node[1]}
-        if isinstance(destination_node, (tuple, list)):
-            destination_node = {
-                "x": destination_node[0],
-                "y": destination_node[1],
+        if isinstance(origin, (tuple, list)):
+            origin = {"x": origin[0], "y": origin[1]}
+        if isinstance(destination, (tuple, list)):
+            destination = {
+                "x": destination[0],
+                "y": destination[1],
             }
         algorithm_kwargs = (
             dict(algorithm_kwargs) if algorithm_kwargs is not None else dict()
@@ -629,10 +628,10 @@ class GridGraph:
             algorithm_kwargs["weight_only"] = True
 
         origin_id, origin_distance = self._get_closest_node_with_connections(
-            **origin_node
+            **origin
         )
         destination_id, destination_distance = (
-            self._get_closest_node_with_connections(**destination_node)
+            self._get_closest_node_with_connections(**destination)
         )
 
         if self.graph[origin_id] == {}:
@@ -663,19 +662,26 @@ class GridGraph:
         )
         if origin_distance > 0:
             output["coordinate_path"] = [
-                self.format_coordinate(origin_node, output_coordinate_path)
+                self.format_coordinate(origin, output_coordinate_path)
             ] + output["coordinate_path"]
             output["path"] = [-1] + output["path"]
             output["length"] += origin_distance
         if destination_distance > 0:
             output["coordinate_path"].append(
-                self.format_coordinate(destination_node, output_coordinate_path)
+                self.format_coordinate(destination, output_coordinate_path)
             )
             output["path"].append(-1)
             output["length"] += destination_distance
         if not output_path:
             del output["path"]
         return output
+
+    def get_shortest_path(self, *args, **kwargs) -> NoReturn:
+        """Raise an AttributeError: release 4.0 renamed this method `get_route`."""
+        raise AttributeError(
+            "GridGraph has no method 'get_shortest_path': release 4.0 renamed "
+            "it 'get_route' (MIGRATING.md)"
+        )
 
     def _get_coordinate_path(
         self, path: list[int], output_coordinate_path: str = "list_of_dicts"

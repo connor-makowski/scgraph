@@ -68,11 +68,11 @@ _REPLACEMENT_OF_EACH_RENAMED_KEYWORD = {
     "destination_node": "destination",
     "output_units": "output_length_units",
     "length_only": "weight_only, and read the weight in result['metric_weights']",
-    "node_addition_type": "snap_type",
+    "node_addition_type": "origin_snap_type",
     "destination_node_addition_type": "destination_snap_type",
     "node_addition_circuity": "snap_circuity",
     "node_addition_lat_lon_bound": "snap_lat_lon_bound",
-    "auto_lat_lon_bound_max": "max_snap_lat_lon_bound",
+    "auto_lat_lon_bound_max": "max_auto_snap_lat_lon_bound",
 }
 
 
@@ -258,10 +258,12 @@ class GeoGraphUtils:
         Optional Arguments:
 
         - `off_graph_circuity`
-            - Type: float | int | None
-            - What: Circuity to apply to the off-graph entry and exit haversine
-              distances. Defaults to `self.default_off_graph_circuity`.
-            - Default: None
+            - Type: int | float | None
+            - What: The factor that multiplies the straight-line length of
+              each off-graph leg in the returned lengths and weights. An
+              off-graph leg joins a query point to the node where the route
+              enters or leaves the network
+            - Default: None (the `default_off_graph_circuity` of the geograph)
 
         - `output_length_units`
             - Type: str
@@ -593,15 +595,14 @@ class GeoGraphRouting:
         output_length_units: str = "km",
         algorithm_fn: str | Callable = "bidirectional_buckets",
         algorithm_kwargs: dict | None = None,
-        off_graph_circuity: float = 1,
-        snap_type: str = "closest",
-        snap_circuity: float = 4,
+        off_graph_circuity: float | None = None,
+        origin_snap_type: str = "closest",
+        destination_snap_type: str = "closest",
+        snap_circuity: float | None = None,
         output_coordinate_path: str = "list_of_lists",
         output_path: bool = False,
         snap_lat_lon_bound: float | Literal["auto"] = "auto",
-        node_addition_math: str = "euclidean",
-        destination_snap_type: str = "closest",
-        max_snap_lat_lon_bound: float = 2,
+        max_auto_snap_lat_lon_bound: float = 2,
         silent: bool | None = None,
         get_intermediate_nodes: bool | None = None,
         metric: str | None = None,
@@ -614,7 +615,7 @@ class GeoGraphRouting:
         Function:
 
         - Find the shortest route between two points. A route is the way through the network from the origin to the destination, with its length and its weights. `path` lists the node ids of the route
-        - Before the search, scgraph connects each point to one or more nearby nodes, with a straight leg: this step is snapping. The parameters `snap_type`, `destination_snap_type`, `snap_circuity`, `snap_lat_lon_bound`, `max_snap_lat_lon_bound` and `snap_to_node_modes` set it
+        - Before the search, scgraph connects each point to one or more nearby nodes, with a straight leg: this step is snapping. The parameters `origin_snap_type`, `destination_snap_type`, `snap_circuity`, `snap_lat_lon_bound`, `max_auto_snap_lat_lon_bound` and `snap_to_node_modes` set it
 
         - Return a dictionary that describes the route, with the keys:
             - `path`: With `output_path=True`, the list of the node ids of the route, in the order that the route visits them
@@ -683,18 +684,18 @@ class GeoGraphRouting:
                     - Computes and caches the full shortest path tree from the origin on the first call;
                       subsequent calls from the same origin node are near-instant
                     - Only the origin graph node is cached (not the off-graph origin point)
-                    - Note: Requires that both snap_type and destination_snap_type are 'closest'
+                    - Note: Requires that both origin_snap_type and destination_snap_type are 'closest'
                 - 'contraction_hierarchy' -> GraphAlgorithms.contraction_hierarchy
                     - Bidirectional Dijkstra on a preprocessed Contraction Hierarchy graph
                     - Uses one-time preprocessing per metric via `create_contraction_hierarchy()`
                       (called automatically on first use if not already configured)
                     - Very fast for arbitrary origin-destination queries on large graphs
-                    - Note: Requires that both snap_type and destination_snap_type are 'closest'
+                    - Note: Requires that both origin_snap_type and destination_snap_type are 'closest'
                 - 'tnr' -> TNRGraph.search
                     - Transit Node Routing; extremely fast for global queries on large graphs
                     - Uses one-time preprocessing per metric via `create_tnr_hierarchy()`
                       (called automatically on first use if not already configured)
-                    - Note: Requires that both snap_type and destination_snap_type are 'closest'
+                    - Note: Requires that both origin_snap_type and destination_snap_type are 'closest'
                 - Any callable that accepts:
                     - `graph`: The graph (list[dict[int, int | float]]) to perform the shortest path on
                     - `origin_id`: The id of the origin node
@@ -704,29 +705,33 @@ class GeoGraphRouting:
             - Type: dict
             - What: Additional keyword arguments to pass to the algorithm function assuming it accepts them
         - `off_graph_circuity`
-            - Type: int | float
-            - What: The physical distance multiplier applied to final off-graph access legs (origin -> entrance node and exit node -> destination) after the route is solved
-            - Default: 1. With None, the query uses `self.default_off_graph_circuity`
+            - Type: int | float | None
+            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network
+            - Default: None (the `default_off_graph_circuity` of the geograph)
             - Notes:
                 - A circuity is a factor that multiplies the straight-line distance of an off-graph leg
                 - During the search, `snap_circuity` multiplies the straight legs of snapping, to choose the nodes where the route enters and leaves the network
                 - Once the optimal route sequence is determined, the actual reported `length` scales the access distance by `off_graph_circuity`
                 - Set to 0 if access legs should not contribute to total route length/time
-        - `snap_type`
+        - `origin_snap_type`
             - Type: str
-            - What: The nodes that snapping connects the origin to, and not the destination: `destination_snap_type` sets the nodes of the destination. The search then starts at one of them
+            - What: The nodes that snapping connects the origin to. The search then starts at one of them
             - Default: 'closest'
             - Options:
                 - 'closest' (deprecated alias: 'kdclosest'): the closest node
                 - 'quadrant' (deprecated alias: 'kdquadrant'): the closest node in each quadrant around the point (north-east, north-west, south-east, south-west), so up to 4 nodes
                 - 'all': every node within `snap_lat_lon_bound` degrees of the point, or the closest node if there is none
+        - `destination_snap_type`
+            - Type: str
+            - What: The nodes that snapping connects the destination to, with the options of `origin_snap_type`. The search then ends at one of them
+            - Default: 'closest'
         - `snap_circuity`
-            - Type: int | float
+            - Type: int | float | None
             - What: The factor that multiplies each straight leg of snapping, in the search only. A high factor makes the route enter the network near the point
-            - Default: 4. With None, the query uses `self.default_snap_circuity`
+            - Default: None (the `default_snap_circuity` of the geograph)
             - Notes:
                 - EG: With 4, a straight leg of 10 km weighs 40 km in the search. In a sea network, the route then enters the sea lanes near the point, not at a far node
-                - The factor changes only the choice of the nodes, when a point has several candidate nodes (`snap_type` or `destination_snap_type` is 'quadrant' or 'all'). The reported `length` uses `off_graph_circuity`
+                - The factor changes only the choice of the nodes, when a point has several candidate nodes (`origin_snap_type` or `destination_snap_type` is 'quadrant' or 'all'). The reported `length` uses `off_graph_circuity`
         - `output_coordinate_path`
             - Type: str
             - What: The format of the output coordinate path
@@ -744,21 +749,13 @@ class GeoGraphRouting:
             - What: The half side of the box around a point, in degrees of latitude and of longitude, in which snapping of the type 'all' takes the nodes
             - Default: 'auto'
             - Notes:
-                - Only `snap_type='all'` and `destination_snap_type='all'` read it. The origin and the destination get the same box size
-                - With 'auto', the half side is the distance between the two points in km, divided by 111 km for each degree, plus 1 %. `max_snap_lat_lon_bound` limits it
+                - Only `origin_snap_type='all'` and `destination_snap_type='all'` read it. The origin and the destination get the same box size
+                - With 'auto', the half side is the distance between the two points in km, divided by 111 km for each degree, plus 1 %. `max_auto_snap_lat_lon_bound` limits it
                 - EG: For two points 333 km apart, 'auto' gives a box of 333 / 111 * 1.01 = 3.03 degrees, cut to 2 degrees by default
-        - `max_snap_lat_lon_bound`
+        - `max_auto_snap_lat_lon_bound`
             - Type: int | float
-            - What: The largest half side of the automatic box, in degrees: it limits `snap_lat_lon_bound='auto'` only, and not a `snap_lat_lon_bound` given as a number
+            - What: The largest half side of the box that `snap_lat_lon_bound='auto'` gives, in degrees
             - Default: 2
-            - Note: `get_route` reads it only when `snap_lat_lon_bound` is 'auto' and `snap_type` or `destination_snap_type` is 'all'
-        - `node_addition_math`
-            - Type: str
-            - What: Deprecated but kept for backwards compatibility.
-        - `destination_snap_type`
-            - Type: str
-            - What: The nodes that snapping connects the destination to, with the options of `snap_type`. The search then ends at one of them
-            - Default: 'closest'
         - `silent`
             - Deprecated and without effect. scgraph reports its messages through `logging`.
         - `get_intermediate_nodes`
@@ -777,7 +774,7 @@ class GeoGraphRouting:
                 - The weight of an off-graph leg is its km times the weight of 1 km in the metric (`off_graph_weight_per_km` in `metric_table`), with `snap_circuity` during pathfinding and with `off_graph_circuity` in the reported weights
         - `snap_to_node_modes`
             - Type: list of str | None
-            - What: The names of the node modes (see `node_modes`) that the origin and the destination may snap to: each one is connected only to nodes of these node modes, for every `snap_type`
+            - What: The names of the node modes (see `node_modes`) that the origin and the destination may snap to: each one is connected only to nodes of these node modes, for every snap type
             - Default: None (the road nodes when the geograph has a node of the node mode `road`, and the nodes that `add_coord_node` added without `node_mode`; every node otherwise)
             - Notes:
                 - EG: `geograph.get_route(origin, destination, snap_to_node_modes=["road"])` starts and ends the route on a road, also when a railway or a sea lane is closer
@@ -837,8 +834,10 @@ class GeoGraphRouting:
         search_function = self._build_search_function(
             algorithm_fn, algorithm_kwargs, graph_object, metric
         )
-        if snap_type != "closest":
-            snap_type = self._get_snap_type(snap_type)
+        if origin_snap_type != "closest":
+            origin_snap_type = self._get_snap_type(
+                origin_snap_type, "origin_snap_type"
+            )
         if destination_snap_type != "closest":
             destination_snap_type = self._get_snap_type(
                 destination_snap_type, "destination_snap_type"
@@ -861,7 +860,7 @@ class GeoGraphRouting:
         )
         debug_enabled = logger.isEnabledFor(logging.DEBUG)
         use_single_node_int = (
-            snap_type == "closest"
+            origin_snap_type == "closest"
             and destination_snap_type == "closest"
             and isinstance(algorithm_fn, str)
             and algorithm_fn in BUILTIN_WEIGHT_ONLY_ALGORITHMS
@@ -937,19 +936,19 @@ class GeoGraphRouting:
                 )
         else:
             # If auto lat lon bounds are needed, then calculate them.
-            if snap_type == "all" or destination_snap_type == "all":
+            if origin_snap_type == "all" or destination_snap_type == "all":
                 if snap_lat_lon_bound == "auto":
                     snap_lat_lon_bound = min(
                         get_lat_lon_bound_between_pts(origin, destination)
                         * 1.01,
-                        max_snap_lat_lon_bound,
+                        max_auto_snap_lat_lon_bound,
                     )
             # Connect the origin and the destination to their candidate nodes,
-            # as `snap_type` and `destination_snap_type` choose them
+            # as `origin_snap_type` and `destination_snap_type` choose them
             origin_id = get_connected_node_distances(
                 self,
                 origin_coordinates,
-                snap_type,
+                origin_snap_type,
                 snap_circuity,
                 snap_lat_lon_bound,
                 snap_index,
@@ -1240,8 +1239,8 @@ class GeoGraphRouting:
             - Default: 'km'
         - `off_graph_circuity`
             - Type: int | float | None
-            - What: The multiplier of the length of the two off-graph legs in the weights, as in `get_route`
-            - Default: None, which takes `self.default_off_graph_circuity`
+            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network
+            - Default: None (the `default_off_graph_circuity` of the geograph)
         - `snap_to_node_modes`
             - Type: list of str | None
             - What: The names of the node modes that the origin and the destination may snap to
@@ -1774,7 +1773,7 @@ class GeoGraphRouting:
     def distance_matrix(
         self,
         points: list[dict[str, float]],
-        off_graph_circuity: float = 1,
+        off_graph_circuity: float | None = None,
         output_length_units: str = "km",
         silent: bool | None = None,
         *,
@@ -1802,9 +1801,9 @@ class GeoGraphRouting:
         Optional Arguments:
 
         - `off_graph_circuity`
-            - Type: float | int
-            - What: The factor that multiplies the straight line from each point to its closest node
-            - Default: 1
+            - Type: int | float | None
+            - What: The factor that multiplies the straight-line length of each off-graph leg in the returned lengths and weights. An off-graph leg joins a query point to the node where the route enters or leaves the network
+            - Default: None (the `default_off_graph_circuity` of the geograph)
         - `output_length_units`
             - Type: str
             - What: The units of the output distance matrix
@@ -1846,6 +1845,12 @@ class GeoGraphRouting:
         ]
         """
         warn_deprecated_parameter("silent", silent)
+        coordinates_of_each_point = [
+            read_query_point(point, f"points[{index_in_points}]")
+            for index_in_points, point in enumerate(points)
+        ]
+        if off_graph_circuity is None:
+            off_graph_circuity = self.default_off_graph_circuity
         failed_pairs = 0
         output_matrix = [[None] * len(points) for _ in range(len(points))]
         if metric is None:
@@ -1866,10 +1871,8 @@ class GeoGraphRouting:
         # The node that each point snaps to, and the weight of the off-graph
         # leg to it in `output_metric`: [(node_id, off_graph_weight), ...]
         node_id_and_off_graph_weight_of_each_point = []
-        for point in points:
-            node_id = snap_index.closest_idx(
-                point=[point["latitude"], point["longitude"]]
-            )
+        for coordinates in coordinates_of_each_point:
+            node_id = snap_index.closest_idx(point=coordinates)
             if follows_turn_restrictions:
                 # A route starts at the first node of a junction, which has an
                 # edge along every street that leaves the junction
@@ -1882,7 +1885,7 @@ class GeoGraphRouting:
                 ).start
             off_graph_weight = (
                 haversine(
-                    [point["latitude"], point["longitude"]],
+                    coordinates,
                     self.nodes[node_id],
                     circuity=off_graph_circuity,
                 )

@@ -4,9 +4,12 @@ This module is internal. `GeoGraphModifiers` is the mixin of `GeoGraph` that add
 nodes and edges, by id or by coordinates.
 """
 
-from scgraph.geometry.coordinates import check_query_point
+from scgraph.geometry.coordinates import read_query_point
 from scgraph.geometry.distances import haversine
-from scgraph.infrastructure.deprecations import warn_deprecated_parameter
+from scgraph.infrastructure.deprecations import (
+    warn_deprecated,
+    warn_deprecated_parameter,
+)
 from scgraph.snapping.node_snapping import (
     LazyEveryNodeSnapIndex,
     get_connected_node_distances,
@@ -188,16 +191,10 @@ class GeoGraphModifiers:
             - What: The name of the class of the new edge (see `add_edge`)
             - Default: None (no class: a metric made from weights per km gives the new edge the weight per km of the edge mode None, see `create_metric`)
         """
-        check_query_point(origin_coord_dict, "origin node")
-        check_query_point(destination_coord_dict, "destination node")
-        origin_node = [
-            origin_coord_dict["latitude"],
-            origin_coord_dict["longitude"],
-        ]
-        destination_node = [
-            destination_coord_dict["latitude"],
-            destination_coord_dict["longitude"],
-        ]
+        origin_node = read_query_point(origin_coord_dict, "origin_coord_dict")
+        destination_node = read_query_point(
+            destination_coord_dict, "destination_coord_dict"
+        )
         closest_origin_idx = self.snap_index.closest_idx(point=origin_node)
         closest_destination_idx = self.snap_index.closest_idx(
             point=destination_node
@@ -224,7 +221,7 @@ class GeoGraphModifiers:
         auto_edge: bool = True,
         circuity: float = 1,
         snap_type: str = "quadrant",
-        node_addition_math: str = "euclidean",
+        node_addition_math: str | None = None,
         snap_lat_lon_bound: float = 5,
         silent: bool | None = None,
         temp_node: bool = False,
@@ -266,9 +263,7 @@ class GeoGraphModifiers:
                 - 'closest' (deprecated alias: 'kdclosest'): the closest node
                 - 'all': every node within `snap_lat_lon_bound` degrees of the point, or the closest node if there is none
         - `node_addition_math`
-            - Type: str
-            - What: Retained for compatibility; ignored by the snapping index
-            - Default: 'euclidean'
+            - Deprecated and without effect.
         - `snap_lat_lon_bound`
             - Type: int | float
             - What: The half side of the box around the point, in degrees of latitude and of longitude, in which snapping of the type 'all' takes the nodes
@@ -295,11 +290,15 @@ class GeoGraphModifiers:
 
         """
         warn_deprecated_parameter("silent", silent)
+        if node_addition_math is not None:
+            warn_deprecated(
+                "The parameter `node_addition_math`",
+                instead="It has no effect.",
+            )
         # Validate the inputs
-        check_query_point(coord_dict, "node")
+        node = read_query_point(coord_dict, "coord_dict")
         check_node_mode_name(node_mode)
         self._edge_classes.check_class(edge_class)
-        node = [coord_dict["latitude"], coord_dict["longitude"]]
         if auto_edge:
             if not (circuity >= 1):
                 raise ValueError("Circuity must be greater than or equal to 1")

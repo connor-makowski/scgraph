@@ -333,7 +333,7 @@ def test_geograph_immutability_all_snap_types(marnet):
         res = marnet.get_route(
             origin,
             dest,
-            snap_type=add_type,
+            origin_snap_type=add_type,
             destination_snap_type=add_type,
             output_path=True,
         )
@@ -349,7 +349,7 @@ def test_geograph_immutability_all_snap_types(marnet):
 
 
 def test_geograph_all_snap_type_across_algorithms(marnet):
-    """Test GeoGraph with snap_type='all' across all algorithms on marnet."""
+    """Test GeoGraph with origin_snap_type='all' across all algorithms on marnet."""
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
@@ -380,7 +380,7 @@ def test_geograph_all_snap_type_across_algorithms(marnet):
             dest,
             algorithm_fn=algo,
             algorithm_kwargs=kwargs,
-            snap_type="all",
+            origin_snap_type="all",
             destination_snap_type="all",
             snap_lat_lon_bound=5,
         )
@@ -545,14 +545,14 @@ def test_geograph_cached_shortest_path_multiple_exit_snapping(marnet):
         origin,
         dest,
         algorithm_fn="cached_shortest_path",
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="quadrant",
     )
     res_dijk_quad = marnet.get_route(
         origin,
         dest,
         algorithm_fn="dijkstra",
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="quadrant",
     )
     assert abs(res_quad["length"] - res_dijk_quad["length"]) < 1e-3
@@ -563,7 +563,7 @@ def test_geograph_cached_shortest_path_multiple_exit_snapping(marnet):
         origin,
         dest,
         algorithm_fn="cached_shortest_path",
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="all",
         snap_lat_lon_bound=5,
     )
@@ -571,7 +571,7 @@ def test_geograph_cached_shortest_path_multiple_exit_snapping(marnet):
         origin,
         dest,
         algorithm_fn="dijkstra",
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="all",
         snap_lat_lon_bound=5,
     )
@@ -587,7 +587,7 @@ def test_geograph_direct_connection(marnet):
     res = marnet.get_route(
         origin,
         dest,
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="closest",
     )
     assert len(res["coordinate_path"]) == 2
@@ -608,7 +608,7 @@ def test_geograph_direct_connection_shorter_than_network(marnet):
     res = marnet.get_route(
         origin,
         dest,
-        snap_type="quadrant",
+        origin_snap_type="quadrant",
         destination_snap_type="quadrant",
         off_graph_circuity=1.2,
         snap_circuity=2.0,
@@ -632,7 +632,7 @@ def test_geograph_kdclosest_circuity_handling(marnet):
     res_kd = marnet.get_route(
         origin,
         dest,
-        snap_type="kdclosest",
+        origin_snap_type="kdclosest",
         destination_snap_type="kdclosest",
         off_graph_circuity=1.5,
         snap_circuity=10.0,
@@ -660,15 +660,32 @@ def test_geograph_kdclosest_circuity_handling(marnet):
     assert abs(res_kd["length"] - expected_len) < 1e-3
 
 
+def test_get_route_uses_the_default_off_graph_circuity_of_the_geograph():
+    # Three nodes on the equator, 1 degree apart, joined by edges of 111.2 km
+    geograph = GeoGraph(
+        graph=[{1: 111.2}, {0: 111.2, 2: 111.2}, {1: 111.2}],
+        nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]],
+        default_off_graph_circuity=0,
+    )
+
+    # The origin is 111.2 km north of node 0, and the destination is on node 2
+    route = geograph.get_route(
+        {"latitude": 1.0, "longitude": 0.0}, {"latitude": 0.0, "longitude": 2.0}
+    )
+
+    # Two edges of 111.2 km. The off-graph leg of the origin counts for 0 km.
+    assert route["length"] == pytest.approx(222.4)
+
+
 def test_geograph_custom_numeric_bounds(marnet):
-    """Test custom numeric snap_lat_lon_bound with snap_type='all'."""
+    """Test custom numeric snap_lat_lon_bound with origin_snap_type='all'."""
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
     res = marnet.get_route(
         origin,
         dest,
-        snap_type="all",
+        origin_snap_type="all",
         destination_snap_type="all",
         snap_lat_lon_bound=5,
     )

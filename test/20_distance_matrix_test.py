@@ -1,5 +1,9 @@
 import time
 
+import pytest
+
+from scgraph import GeoGraph
+
 _CITIES = {
     "Los Angeles": (34.0522, -118.2437),
     "New York City": (40.7128, -74.0060),
@@ -36,9 +40,27 @@ def test_distance_matrix_matches_route(us_freeway):
             assert abs(dm[i][j] - direct["length"]) < 0.001
 
 
-if __name__ == "__main__":
-    from scgraph import GeoGraph
+def test_distance_matrix_uses_the_default_off_graph_circuity_of_the_geograph():
+    # Three nodes on the equator, 1 degree apart, joined by edges of 111.2 km
+    geograph = GeoGraph(
+        graph=[{1: 111.2}, {0: 111.2, 2: 111.2}, {1: 111.2}],
+        nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]],
+        default_off_graph_circuity=0,
+    )
 
+    # The first point is 111.2 km north of node 0, and the second is on node 2
+    matrix = geograph.distance_matrix(
+        [
+            {"latitude": 1.0, "longitude": 0.0},
+            {"latitude": 0.0, "longitude": 2.0},
+        ]
+    )
+
+    # Two edges of 111.2 km. The off-graph leg of the first point counts for 0 km.
+    assert matrix[0][1] == pytest.approx(222.4)
+
+
+if __name__ == "__main__":
     geograph = GeoGraph.load_geograph("us_freeway")
     now = time.perf_counter()
     test_distance_matrix_matches_route(geograph)

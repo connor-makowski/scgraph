@@ -260,7 +260,7 @@ def test_geograph_weight_only_with_different_circuity_and_quadrant_snapping(
     full = marnet.get_route(
         origin,
         destination,
-        snap_type="quadrant",
+        origin_snap_type="quadrant",
         destination_snap_type="quadrant",
         snap_circuity=1.2,
         off_graph_circuity=1.5,
@@ -268,7 +268,7 @@ def test_geograph_weight_only_with_different_circuity_and_quadrant_snapping(
     weights = marnet.get_route(
         origin,
         destination,
-        snap_type="quadrant",
+        origin_snap_type="quadrant",
         destination_snap_type="quadrant",
         snap_circuity=1.2,
         off_graph_circuity=1.5,
@@ -288,14 +288,14 @@ def test_gridgraph_length_only_matches_full_search():
         add_exterior_walls=True,
     )
 
-    full = grid.get_shortest_path(
-        origin_node=(0.5, 1),
-        destination_node=(18, 18),
+    full = grid.get_route(
+        origin=(0.5, 1),
+        destination=(18, 18),
         algorithm_fn="bidirectional_buckets",
     )
-    short = grid.get_shortest_path(
-        origin_node=(0.5, 1),
-        destination_node=(18, 18),
+    short = grid.get_route(
+        origin=(0.5, 1),
+        destination=(18, 18),
         algorithm_fn="bidirectional_buckets",
         length_only=True,
     )
@@ -307,9 +307,7 @@ def test_gridgraph_length_only_refuses_output_path():
     grid = GridGraph(x_size=5, y_size=5, blocks=[], add_exterior_walls=True)
 
     with pytest.raises(ValueError, match="output_path"):
-        grid.get_shortest_path(
-            (1, 1), (3, 3), output_path=True, length_only=True
-        )
+        grid.get_route((1, 1), (3, 3), output_path=True, length_only=True)
 
 
 def test_weight_only_works_with_a_custom_algorithm_that_has_no_weight_only():
