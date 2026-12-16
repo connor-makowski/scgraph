@@ -680,7 +680,7 @@ def test_an_a_star_search_by_length_finds_the_shortest_path(heuristic_name):
     route = geograph.get_route(
         origin={"latitude": 0, "longitude": 0},
         destination={"latitude": 0, "longitude": 2},
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="closest",
         algorithm_fn="a_star",
         algorithm_kwargs={"heuristic_fn": getattr(geograph, heuristic_name)},
@@ -1755,7 +1755,7 @@ def test_a_query_point_snaps_only_to_nodes_of_the_node_modes_of_the_query(
         POINT_NEAR_THE_EAST_TOWN,
         POINT_NEAR_THE_JUNCTION,
         snap_to_node_modes=["rail"],
-        snap_type=snap_type,
+        origin_snap_type=snap_type,
         output_path=True,
     )
 

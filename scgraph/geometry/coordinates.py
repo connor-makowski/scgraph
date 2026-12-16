@@ -87,45 +87,14 @@ def get_units_per_degree(values: array | memoryview) -> float:
     return UNITS_PER_DEGREE if memoryview(values).format == "i" else 1.0
 
 
-def check_query_point(point: object, role: str) -> None:
-    """Refuse a query point that is not a dict with a valid latitude and longitude.
-
-    The methods that add a node or an edge at a point call it. `read_query_point` is
-    the other rule of this module: the methods that snap a query point call it, and it
-    accepts any mapping and checks only that each coordinate is a finite number.
-
-    Args:
-        point: The value to check. A valid point is a dict with a number `latitude`
-            from -90 to 90 and a number `longitude` from -180 to 180, in degrees.
-        role: What the point is for, such as "origin". The error message names it.
-
-    Raises:
-        TypeError: `point` is not a dict, or a coordinate of `point` is not a
-            number.
-        ValueError: `point` lacks a coordinate, or has a coordinate out of range.
-    """
-    if not isinstance(point, dict):
-        raise TypeError(f"The {role} must be a dictionary, not {point!r}")
-    for key, limit in (("latitude", 90), ("longitude", 180)):
-        if key not in point:
-            raise ValueError(f"The {role} must have a {key}")
-        value = point[key]
-        if not isinstance(value, Real):
-            raise TypeError(f"The {role} {key} must be a number, not {value!r}")
-        if not -limit <= value <= limit:
-            raise ValueError(
-                f"The {role} {key} must be between {-limit} and {limit}"
-            )
-
-
 def read_query_point(point: object, argument: str) -> list[float]:
     """Return the `[latitude, longitude]` of a query point, after its checks.
 
-    Each public method that takes a query point to snap it calls this function, so
-    they raise the same errors. `check_query_point` is the other rule of this module:
-    the methods that add a node or an edge at a point call it, and it also checks the
-    range of each coordinate. This function accepts any mapping, and checks only that
-    each coordinate is a finite number.
+    `get_route`, `get_pareto_routes`, `get_closest_node_id`, `distance_matrix`,
+    `add_coord_node`, `add_coord_edge` and `get_multi_path_geojson` call this
+    function, so they raise the same errors. Example: `{"latitude": 48.85,
+    "longitude": 2.35}` gives `[48.85, 2.35]`, and a latitude of 91 raises a
+    ValueError.
 
     Args:
         point: A mapping with the keys 'latitude' and 'longitude', in degrees.
@@ -134,7 +103,10 @@ def read_query_point(point: object, argument: str) -> list[float]:
     Raises:
         TypeError: `point` is not a mapping.
         ValueError: `point` has no 'latitude' or no 'longitude' key.
-        ValueError: The latitude or the longitude is not a finite number.
+        TypeError: The latitude or the longitude is not a number, such as a
+            string or a bool.
+        ValueError: The latitude is not from -90 to 90, or is NaN.
+        ValueError: The longitude is not from -180 to 180, or is NaN.
     """
     # Read `latitude` and `longitude` via `.get` so any mapping accepted in
     # 3.6.0 works, while raising a clear TypeError or ValueError on bad inputs.
@@ -153,25 +125,28 @@ def read_query_point(point: object, argument: str) -> list[float]:
         )
     lat_type = type(latitude)
     lon_type = type(longitude)
+    # A comparison with NaN is false and an infinity is out of range, so the
+    # range check also refuses a number that is not finite.
     if (
         (lat_type is float or lat_type is int)
         and (lon_type is float or lon_type is int)
-        and math.isfinite(latitude)
-        and math.isfinite(longitude)
+        and -90 <= latitude <= 90
+        and -180 <= longitude <= 180
     ):
         return [float(latitude), float(longitude)]
-    if (
-        isinstance(latitude, bool)
-        or isinstance(longitude, bool)
-        or not isinstance(latitude, Real)
-        or not isinstance(longitude, Real)
-        or not math.isfinite(latitude)
-        or not math.isfinite(longitude)
+    for name, value, limit in (
+        ("latitude", latitude, 90),
+        ("longitude", longitude, 180),
     ):
-        raise ValueError(
-            f"{argument} latitude and longitude must be finite numbers: "
-            f"got latitude={latitude!r}, longitude={longitude!r}."
-        )
+        if isinstance(value, bool) or not isinstance(value, Real):
+            raise TypeError(
+                f"{argument} {name} must be a number, not {value!r}"
+            )
+        if not -limit <= value <= limit:
+            raise ValueError(
+                f"{argument} {name} must be from {-limit} to {limit}, "
+                f"not {value!r}"
+            )
     return [float(latitude), float(longitude)]
 
 

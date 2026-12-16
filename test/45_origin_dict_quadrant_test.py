@@ -142,7 +142,7 @@ def test_geograph_static_graph_immutability(marnet):
         res = marnet.get_route(
             origin,
             dest,
-            snap_type=add_type,
+            origin_snap_type=add_type,
             destination_snap_type=add_type,
             output_path=True,
         )
@@ -162,13 +162,13 @@ def test_geograph_quadrant_aliases(marnet):
     res_kdclosest = marnet.get_route(
         origin,
         dest,
-        snap_type="kdclosest",
+        origin_snap_type="kdclosest",
         destination_snap_type="kdclosest",
     )
     res_closest = marnet.get_route(
         origin,
         dest,
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="closest",
     )
     assert abs(res_kdclosest["length"] - res_closest["length"]) < 1e-5
@@ -177,13 +177,13 @@ def test_geograph_quadrant_aliases(marnet):
     res_kdquadrant = marnet.get_route(
         origin,
         dest,
-        snap_type="kdquadrant",
+        origin_snap_type="kdquadrant",
         destination_snap_type="kdquadrant",
     )
     res_quadrant = marnet.get_route(
         origin,
         dest,
-        snap_type="quadrant",
+        origin_snap_type="quadrant",
         destination_snap_type="quadrant",
     )
     assert abs(res_kdquadrant["length"] - res_quadrant["length"]) < 1e-5
@@ -202,28 +202,28 @@ def test_geograph_quadrant_all_algorithms(us_freeway):
         origin,
         dest,
         algorithm_fn="dijkstra",
-        snap_type="kdquadrant",
+        origin_snap_type="kdquadrant",
         destination_snap_type="kdquadrant",
     )
     bidir_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="bidirectional_dijkstra",
-        snap_type="kdquadrant",
+        origin_snap_type="kdquadrant",
         destination_snap_type="kdquadrant",
     )
     ch_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="contraction_hierarchy",
-        snap_type="kdquadrant",
+        origin_snap_type="kdquadrant",
         destination_snap_type="kdquadrant",
     )
     tnr_res = us_freeway.get_route(
         origin,
         dest,
         algorithm_fn="tnr",
-        snap_type="kdquadrant",
+        origin_snap_type="kdquadrant",
         destination_snap_type="kdquadrant",
     )
 
@@ -240,7 +240,7 @@ def test_geograph_quadrant_circuity_adjustment(marnet):
     res_c1 = marnet.get_route(
         origin,
         dest,
-        snap_type="kdquadrant",
+        origin_snap_type="kdquadrant",
         destination_snap_type="kdquadrant",
         snap_circuity=4.0,
         off_graph_circuity=1.0,
@@ -248,7 +248,7 @@ def test_geograph_quadrant_circuity_adjustment(marnet):
     res_c2 = marnet.get_route(
         origin,
         dest,
-        snap_type="kdquadrant",
+        origin_snap_type="kdquadrant",
         destination_snap_type="kdquadrant",
         snap_circuity=4.0,
         off_graph_circuity=2.0,

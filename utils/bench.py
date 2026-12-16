@@ -414,9 +414,10 @@ def get_reduction_method(graph_object):
 
 
 def get_route_method(geo):
-    """The method that finds the route between two points in the version:
-    get_route(), or get_shortest_path() in a version without get_route(), such
-    as 3.6.0. Both take the origin and the destination first."""
+    """The method of a geograph or of a grid that finds the route between two
+    points in the version: get_route(), or get_shortest_path() in a version
+    without get_route(), such as 3.6.0. Both take the origin and the destination
+    first."""
     return getattr(geo, "get_route", None) or geo.get_shortest_path
 
 
@@ -913,10 +914,9 @@ def bench_gridgraphs(results):
         results.cell("grid", [name], "Nodes", len(grid.nodes), unit="count")
         results.cell("grid", [name], "Creation", ms)
         orig, dest = {"x": 1, "y": 1}, {"x": size - 2, "y": size - 2}
+        get_route = get_route_method(grid)
         for label, kwargs in algorithms:
-            call = lambda kw=kwargs: grid.get_shortest_path(
-                orig, dest, cache=False, **kw
-            )
+            call = lambda kw=kwargs: get_route(orig, dest, cache=False, **kw)
             mean_time(results, "grid", [name], label, [call], f"{name}|{label}")
 
 

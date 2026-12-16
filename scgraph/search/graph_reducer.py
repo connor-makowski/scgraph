@@ -305,6 +305,8 @@ def algorithm(
     """
 
     def decorator(fn):
+        signature = inspect.signature(fn)
+
         @wraps(fn)
         def wrapper(self, *args, **kwargs):
             ensure_reduction = getattr(self, "_ensure_reduction", None)
@@ -322,6 +324,7 @@ def algorithm(
                 uses_caller_graph=uses_caller_graph,
                 _use_kept_graph=_use_kept_graph,
                 _accepts_negative_weights=_accepts_negative_weights,
+                _signature_of_func=signature,
                 **kwargs,
             )
 
@@ -1211,6 +1214,7 @@ class GraphReducer:
         _accepts_negative_weights: bool = False,
         _max_descent_levels: int = -1,
         _parent_to_orig: list[int] | None = None,
+        _signature_of_func: inspect.Signature | None = None,
         **kwargs,
     ) -> object:
         """
@@ -1268,13 +1272,15 @@ class GraphReducer:
                 return func(
                     scgraph.search.graph.Graph(self.graph), *args, **kwargs
                 )
-            weight_only = kwargs.get("weight_only", False)
-            if len(args) > 2:  # weight_only may also be passed by position
-                weight_only = (
-                    inspect.signature(func)
-                    .bind(self, *args, **kwargs)
-                    .arguments.get("weight_only", weight_only)
-                )
+            # The binding raises a TypeError for an argument that the algorithm
+            # does not take, as the search itself would. The decorator computes
+            # the signature once. For the function of `contraction_hierarchy`
+            # and of `tnr`, this line computes it. A function with `**kwargs`
+            # holds `weight_only` in `kwargs`, not in the bound arguments.
+            signature = _signature_of_func or inspect.signature(func)
+            weight_only = signature.bind(self, *args, **kwargs).arguments.get(
+                "weight_only", kwargs.get("weight_only", False)
+            )
             # A decorated algorithm may get a C++ Graph as `self`: call this
             # method from its class.
             return GraphReducer._dijkstra_on_same_chain(
@@ -1361,6 +1367,7 @@ class GraphReducer:
                     _use_kept_graph=_use_kept_graph,
                     _max_descent_levels=next_descent,
                     _parent_to_orig=to_orig,
+                    _signature_of_func=_signature_of_func,
                     **call_kwargs,
                 )
             else:

@@ -65,15 +65,15 @@ route = oceania.get_route(
 
 `snap_to_node_modes` chooses only the two nodes where the route starts and ends. Between them, the route can take any edge: here it takes a flight.
 
-`snap_type` chooses the candidate nodes of the origin, among the nodes of these node modes. The search links the origin to each candidate by an off-graph leg, and the route starts at one of them. `destination_snap_type` does the same for the destination:
+`origin_snap_type` chooses the candidate nodes of the origin, among the nodes of these node modes. The search links the origin to each candidate by an off-graph leg, and the route starts at one of them. `destination_snap_type` does the same for the destination:
 
 - `'closest'`, the default: the closest node.
 - `'quadrant'`: the closest node in each of the four quadrants around the point (NE, NW, SE, SW).
-- `'all'`: every node within `snap_lat_lon_bound` degrees of the point. The default, `'auto'`, is about the distance between the two query points in degrees, and at most `max_snap_lat_lon_bound` (2).
+- `'all'`: every node within `snap_lat_lon_bound` degrees of the point. The default, `'auto'`, is about the distance between the two query points in degrees, and at most `max_auto_snap_lat_lon_bound` (2).
 
 [ARCHITECTURE.md](https://github.com/connor-makowski/scgraph/blob/main/ARCHITECTURE.md#3-answering-a-geographic-query) explains the weight of the off-graph legs in a search, when a point has several nodes.
 
-`get_closest_node_id` gives the id of the node that a point snaps to with the default `snap_type`, `'closest'`. It takes the same node modes as `snap_to_node_modes`. With this id, you can read the data of the node, or search `get_graph_object()` from it:
+`get_closest_node_id` gives the id of the node that a point snaps to with the default `origin_snap_type`, `'closest'`. It takes the same node modes as `snap_to_node_modes`. With this id, you can read the data of the node, or search `get_graph_object()` from it:
 
 ```py
 # The road node closest to the port of Wellington, and its elevation in metres

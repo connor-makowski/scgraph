@@ -219,7 +219,7 @@ def _snapped(g, point):
     return g.get_route(
         origin=point,
         destination=_DEST,
-        snap_type="closest",
+        origin_snap_type="closest",
         output_path=True,
     )["path"][0]
 
@@ -361,5 +361,5 @@ def test_get_multi_path_geojson_refuses_a_wrong_point():
         "destination": _DEST,
         "properties": {},
     }
-    with pytest.raises(ValueError, match="origin longitude"):
+    with pytest.raises(ValueError, match=r"\['origin'\] longitude"):
         GeoGraph.get_multi_path_geojson([route])

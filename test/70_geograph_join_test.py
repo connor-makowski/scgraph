@@ -57,7 +57,7 @@ def test_a_port_joins_the_road_of_another_geograph_within_20_km():
     route = joined.get_route(
         {"latitude": 0, "longitude": 0},
         {"latitude": 0, "longitude": 1},
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="closest",
         snap_to_node_modes=["road", "sea"],
     )
@@ -380,7 +380,7 @@ def test_connection_points_join_two_geographs():
     route = joined.get_route(
         {"latitude": 40.71, "longitude": -74.01},
         {"latitude": 39.75, "longitude": -105.00},
-        snap_type="closest",
+        origin_snap_type="closest",
         destination_snap_type="closest",
     )
     chicago_km = 1.2 * haversine([41.88, -87.63], [41.88, -87.64])

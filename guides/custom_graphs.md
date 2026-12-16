@@ -210,9 +210,9 @@ blocks = [(10, i) for i in range(5, 20)]  # a wall from (10, 5) to (10, 19)
 # By default, a cell has 8 neighbors: 4 cardinal and 4 diagonal
 gridGraph = GridGraph(x_size=20, y_size=20, blocks=blocks, add_exterior_walls=True)
 
-output = gridGraph.get_shortest_path(
-    origin_node={"x": 2, "y": 10},
-    destination_node={"x": 18, "y": 10},
+output = gridGraph.get_route(
+    origin={"x": 2, "y": 10},
+    destination={"x": 18, "y": 10},
     output_coordinate_path="list_of_lists",  # or 'list_of_dicts' (default)
     cache=True,  # Cache the origin tree for fast repeated queries
 )

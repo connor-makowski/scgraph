@@ -1297,14 +1297,14 @@ def _build_fully_cached_geograph():
         _PRISM_DESTINATION,
         metric="length",
         algorithm_fn="cached_shortest_path",
-        snap_type="closest",
+        origin_snap_type="closest",
     )
     geograph.get_route(
         _PRISM_ORIGIN,
         _PRISM_DESTINATION,
         metric="cost",
         algorithm_fn="cached_shortest_path",
-        snap_type="closest",
+        origin_snap_type="closest",
     )
     assert geograph.graph_object.get_cache()[0] != 0
     assert geograph.get_graph_object("cost").get_cache()[0] != 0
@@ -1472,7 +1472,7 @@ def test_geograph_reset_cache_metrics_cascades_but_keeps_snap_index_and_raw_data
         _PRISM_DESTINATION,
         metric="length",
         algorithm_fn="cached_shortest_path",
-        snap_type="closest",
+        origin_snap_type="closest",
     )
     assert any(entry != 0 for entry in loaded.graph_object.get_cache())
     calls_before = (len(metric_calls), len(ch_counter.calls))
