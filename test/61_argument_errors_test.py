@@ -204,20 +204,6 @@ def test_a_keyword_that_release_4_renamed_raises_and_names_the_parameter(
         )
 
 
-def test_get_shortest_path_of_release_3_6_raises_and_names_get_route(geograph):
-    with pytest.raises(AttributeError, match="renamed it 'get_route'"):
-        geograph.get_shortest_path(
-            {"latitude": 0, "longitude": 0}, {"latitude": 0, "longitude": 2}
-        )
-
-
-def test_get_shortest_path_of_a_grid_raises_and_names_get_route():
-    grid = GridGraph(x_size=4, y_size=4, blocks=[])
-
-    with pytest.raises(AttributeError, match="renamed it 'get_route'"):
-        grid.get_shortest_path((1, 1), (2, 2))
-
-
 def test_a_write_of_the_snap_circuity_of_release_3_6_raises(geograph):
     with pytest.raises(
         AttributeError, match="renamed it 'default_snap_circuity'"

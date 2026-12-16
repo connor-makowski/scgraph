@@ -9,7 +9,7 @@ default). Users reach it through `scgraph.GridGraph`.
 
 from collections.abc import Callable, Sequence
 from functools import partial
-from typing import Literal, NoReturn
+from typing import Literal
 from scgraph.search.graph_backend import Graph
 from scgraph.search.graph_utils import (
     check_search_result_has_weight,
@@ -675,13 +675,6 @@ class GridGraph:
         if not output_path:
             del output["path"]
         return output
-
-    def get_shortest_path(self, *args, **kwargs) -> NoReturn:
-        """Raise an AttributeError: release 4.0 renamed this method `get_route`."""
-        raise AttributeError(
-            "GridGraph has no method 'get_shortest_path': release 4.0 renamed "
-            "it 'get_route' (MIGRATING.md)"
-        )
 
     def _get_coordinate_path(
         self, path: list[int], output_coordinate_path: str = "list_of_dicts"

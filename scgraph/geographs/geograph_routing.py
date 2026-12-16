@@ -31,7 +31,7 @@ from functools import partial, reduce
 from operator import add, itemgetter, le
 from decimal import ROUND_FLOOR, Context
 from math import inf, isfinite
-from typing import TYPE_CHECKING, Literal, NoReturn
+from typing import TYPE_CHECKING, Literal
 from collections.abc import Callable, Sequence
 from scgraph.search.errors import PathNotFoundError
 from scgraph.search.graph_utils import (
@@ -1051,13 +1051,6 @@ class GeoGraphRouting:
             get_intermediate_nodes=get_intermediate_nodes,
             search_metric=metric,
             search_metric_weight=metric_weight,
-        )
-
-    def get_shortest_path(self, *args, **kwargs) -> NoReturn:
-        """Raise an AttributeError: release 4.0 renamed this method `get_route`."""
-        raise AttributeError(
-            "GeoGraph has no method 'get_shortest_path': release 4.0 renamed "
-            "it 'get_route' (MIGRATING.md)"
         )
 
     def _build_route_result(
