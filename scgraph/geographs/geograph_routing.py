@@ -1898,34 +1898,58 @@ class GeoGraphRouting:
         if output_metric == metric:
             # One call gives the weight of every pair
             route_weights = graph_object._find_route_weights(
-                [node_id for node_id, _ in node_id_and_off_graph_weight_of_each_point],
+                [
+                    node_id
+                    for node_id, _ in node_id_and_off_graph_weight_of_each_point
+                ],
                 node_ids_of_each_destination,
             )
-
-        for origin_index_in_points, (
-            origin_node_id,
-            origin_off_graph_weight,
-        ) in enumerate(node_id_and_off_graph_weight_of_each_point):
-            for destination_index_in_points, (
-                destination_node_id,
-                destination_off_graph_weight,
+            for point_id, (
+                origin_node_id,
+                origin_off_graph_weight,
             ) in enumerate(node_id_and_off_graph_weight_of_each_point):
-                if origin_node_id == destination_node_id:
-                    output_matrix[origin_index_in_points][
-                        destination_index_in_points
-                    ] = 0.0
-                    continue
-                if output_metric == metric:
-                    weight = route_weights[origin_index_in_points][
-                        destination_index_in_points
-                    ]
-                    if weight == float("inf"):
-                        failed_pairs += 1
+                output_matrix[point_id] = [
+                    (
+                        0.0
+                        if destination_node_id == origin_node_id
+                        else (
+                            None
+                            if weight == float("inf")
+                            else (weight * dist_multiplier)
+                            + origin_off_graph_weight
+                            + destination_off_graph_weight
+                        )
+                    )
+                    for weight, (
+                        destination_node_id,
+                        destination_off_graph_weight,
+                    ) in zip(
+                        route_weights[point_id],
+                        node_id_and_off_graph_weight_of_each_point,
+                    )
+                ]
+            failed_pairs = sum(row.count(None) for row in output_matrix)
+        else:
+            # With another output metric, each pair needs the path of its route
+            for origin_index_in_points, (
+                origin_node_id,
+                origin_off_graph_weight,
+            ) in enumerate(node_id_and_off_graph_weight_of_each_point):
+                for destination_index_in_points, (
+                    destination_node_id,
+                    destination_off_graph_weight,
+                ) in enumerate(node_id_and_off_graph_weight_of_each_point):
+                    if origin_node_id == destination_node_id:
+                        output_matrix[origin_index_in_points][
+                            destination_index_in_points
+                        ] = 0.0
                         continue
-                else:
                     if follows_turn_restrictions:
                         destination_node_id = find_route_end_at_junction(
-                            self, graph_object, origin_node_id, destination_node_id
+                            self,
+                            graph_object,
+                            origin_node_id,
+                            destination_node_id,
                         )
                     try:
                         path = graph_object.cached_shortest_path(
@@ -1935,16 +1959,15 @@ class GeoGraphRouting:
                         weight = self._get_path_weight_in_metric(
                             path, output_metric
                         )
+                        output_matrix[origin_index_in_points][
+                            destination_index_in_points
+                        ] = (
+                            (weight * dist_multiplier)
+                            + origin_off_graph_weight
+                            + destination_off_graph_weight
+                        )
                     except PathNotFoundError:
                         failed_pairs += 1
-                        continue
-                output_matrix[origin_index_in_points][
-                    destination_index_in_points
-                ] = (
-                    (weight * dist_multiplier)
-                    + origin_off_graph_weight
-                    + destination_off_graph_weight
-                )
         if failed_pairs:
             warnings.warn(
                 f"{failed_pairs} pair(s) of points have no route between them:"

@@ -9,6 +9,7 @@
 #include "bucket_ring.hpp"
 #include "search_buffers.hpp"
 #include "reduced_query.hpp"
+#include "tasks_on_threads.hpp"
 
 namespace {
 
@@ -1366,6 +1367,9 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 //      (weight of the pair - smallest distance of the destination) among the destinations left.
 //      The weight of each pair is then the smallest sum of a reached distance and the distance
 //      of a destination entry, when this sum is smaller.
+//   Steps 2 and 3 of two origins do not depend on each other. So each origin is one task of
+//   run_tasks_on_threads (tasks_on_threads.hpp), and the result does not depend on the count
+//   of threads.
 //   Example: the path of 7 nodes of reduced_query.hpp, with one level. The origin is node 4.
 //   Its entries on the last level are {1: 1, 2: 7}, so its tree gives kept ids 0, 1 and 2 the
 //   distances 10, 1 and 7. Destination A is node 5, with the entries {1: 3, 2: 5}: step 2 gives
@@ -1561,24 +1565,39 @@ std::vector<std::vector<double>> Graph::find_route_weights(
                    std::tie(b.chain_id, b.destination_index, b.distance);
         });
     }
-    for (size_t i = 0; i < origin_ids.size(); ++i) {
-        input_check(origin_ids[i], origin_ids[i]);
+    for (const int origin_id : origin_ids) {
+        input_check(origin_id, origin_id);
+    }
+    // The origins do not depend on each other, so each origin is one task. A task reads the
+    // trees of kept_cache_ and writes its row of weights, and its thread has its own buffers. A
+    // tree that kept_cache_ does not hold goes to new_trees, and joins kept_cache_ after the
+    // tasks. One origin takes about as long as the start of one thread, so the call starts one
+    // thread for each 4 origins.
+    const int64_t origin_count = static_cast<int64_t>(origin_ids.size());
+    const int thread_count = count_threads_for_tasks(std::max<int64_t>(1, origin_count / 4));
+    std::vector<std::optional<KeptTreeData>> new_trees(origin_ids.size());
+    run_tasks_on_threads(origin_count, thread_count, [&](int64_t i, int) {
         const EndOnEachLevel origin = find_entries_on_each_level({{origin_ids[i], 0.0}}, false);
-        auto tree = kept_cache_.find(origin_ids[i]);
-        if (tree == kept_cache_.end()) {
-            tree = kept_cache_.emplace(origin_ids[i], kept_shortest_path_tree(origin.levels.back()->get_kept_graph(),
-                                                                              origin.entries_on_each_level.back(), 0.0))
-                       .first;
+        const auto cached_tree = kept_cache_.find(origin_ids[i]);
+        if (cached_tree == kept_cache_.end()) {
+            new_trees[i] = kept_shortest_path_tree(origin.levels.back()->get_kept_graph(),
+                                                   origin.entries_on_each_level.back(), 0.0);
         }
+        const KeptTreeData& tree = new_trees[i] ? *new_trees[i] : cached_tree->second;
         for (size_t j = 0; j < destinations.size(); ++j) {
             for (const auto& [kept_id, distance] : destinations[j].entries_on_each_level.back()) {
-                weights[i][j] = std::min(weights[i][j], tree->second.distances[kept_id] + distance);
+                weights[i][j] = std::min(weights[i][j], tree.distances[kept_id] + distance);
             }
         }
         for (size_t level_index = 0; level_index < levels.size(); ++level_index) {
             lower_weights_with_routes_in_chains(*levels[level_index], origin.entries_on_each_level[level_index],
-                                          destination_entries_of_each_level[level_index], weights[i],
-                                          tl_reduced_scratch);
+                                                destination_entries_of_each_level[level_index], weights[i],
+                                                tl_reduced_scratch);
+        }
+    });
+    for (size_t i = 0; i < origin_ids.size(); ++i) {
+        if (new_trees[i]) {
+            kept_cache_.emplace(origin_ids[i], std::move(*new_trees[i]));
         }
     }
     return weights;
