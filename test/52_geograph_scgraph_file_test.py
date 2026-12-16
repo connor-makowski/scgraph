@@ -48,11 +48,11 @@ def _small(external_node_ids=None):
 
 def _route_0_to_1(geograph):
     # Through the edge 0 -> 1, which has a shape
-    return geograph.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 0.01},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+    return geograph.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 0, "longitude": 0.01},
+        origin_snap_type="closest",
+        destination_snap_type="closest",
     )["coordinate_path"]
 
 
@@ -303,11 +303,11 @@ def test_a_part_of_one_node_mode_routes_on_that_node_mode(road_and_sea_file):
         node_modes=["road"], min_node_count_of_component=0
     )
 
-    route = roads.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0},
-        destination_node={"latitude": 1, "longitude": 1},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+    route = roads.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 1, "longitude": 1},
+        origin_snap_type="closest",
+        destination_snap_type="closest",
     )
 
     assert route["coordinate_path"] == [[0, 0], [0, 0], [0, 1], [1, 1]]
@@ -400,13 +400,13 @@ def test_a_loaded_file_keeps_the_circuity_defaults_of_the_saved_geograph(
     path = str(tmp_path / "small.scgraph")
     geograph = _small()
     geograph.default_off_graph_circuity = 2
-    geograph.default_node_addition_circuity = 3
+    geograph.default_snap_circuity = 3
     geograph.save_as_scgraph(path)
 
     loaded = GeoGraph.load_from_scgraph(path)
 
     assert loaded.default_off_graph_circuity == 2
-    assert loaded.default_node_addition_circuity == 3
+    assert loaded.default_snap_circuity == 3
 
 
 # A file stores its coordinates as the geograph does, unless `save_as_scgraph`
@@ -493,9 +493,9 @@ def _two_way_road(shapes):
 
 def _route_1_to_0(geograph):
     # Through the edge 1 -> 0, which reads the points of its reverse edge
-    return geograph.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0.01},
-        destination_node={"latitude": 0, "longitude": 0},
+    return geograph.get_route(
+        origin={"latitude": 0, "longitude": 0.01},
+        destination={"latitude": 0, "longitude": 0},
     )["coordinate_path"]
 
 
@@ -592,11 +592,13 @@ def test_an_unknown_coordinate_dtype_is_refused(tmp_path):
         )
 
 
-def test_metadata_may_not_set_a_key_that_scgraph_writes(tmp_path):
-    # scgraph writes the metrics of the geograph itself
+# scgraph writes the metrics of the geograph itself, and `get_scgraph_info`
+# computes `has_elevations` from the arrays of the file
+@pytest.mark.parametrize("key", ["metrics", "has_elevations"])
+def test_metadata_may_not_set_a_key_that_scgraph_writes(tmp_path, key):
     with pytest.raises(ValueError, match="may not set"):
         _small().save_as_scgraph(
-            str(tmp_path / "small.scgraph"), metadata={"metrics": []}
+            str(tmp_path / "small.scgraph"), metadata={key: []}
         )
 
 
@@ -629,7 +631,7 @@ def test_scgraph_info_describes_a_file_and_its_sources(dated_file):
     assert (info["nodes"], info["edges"]) == (4, 3)
     assert info["metrics"] == [{"name": "length", "units": "mi"}]
     assert info["coordinate_dtype"] == "int32"
-    assert info["has_intermediate_nodes"] is True
+    assert info["has_shapes"] is True
     # The ids of the small network are the positions: the file stores none.
     assert info["has_external_node_ids"] is False
     assert info["content_sha256"] == digest
@@ -675,11 +677,11 @@ SOUTH_LISTED_FIRST = [
 
 
 def _route_west_to_east(geograph):
-    return geograph.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 0.02},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+    return geograph.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 0, "longitude": 0.02},
+        origin_snap_type="closest",
+        destination_snap_type="closest",
     )["coordinate_path"]
 
 
@@ -1638,7 +1640,7 @@ def test_a_graph_stays_whole_when_another_network_is_saved_over_its_file(
 
     other.save_as_scgraph(path)
 
-    assert opened.graph_object.dijkstra(0, 1)["length"] == 5
+    assert opened.graph_object.dijkstra(0, 1)["weight"] == 5
     assert opened.graph_object.graph == SMALL_GRAPH
     assert GeoGraph.load_from_scgraph(path).graph_object.graph == other.graph
 
@@ -1899,9 +1901,9 @@ def test_a_route_refuses_a_flagged_edge_with_shape_points_of_its_own(tmp_path):
     road = GeoGraph.load_from_scgraph(path)
 
     with pytest.raises(ValueError, match="invalid edge_has_reversed_shape"):
-        road.get_shortest_path(
-            origin_node={"latitude": 0, "longitude": 1},
-            destination_node={"latitude": 0, "longitude": 0},
+        road.get_route(
+            origin={"latitude": 0, "longitude": 1},
+            destination={"latitude": 0, "longitude": 0},
         )
 
 

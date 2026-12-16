@@ -46,9 +46,9 @@ def _compress_small_network(folder, shapes=True):
 
 
 def _road_route(network):
-    return network.get_shortest_path(
-        origin_node={"latitude": 0, "longitude": 0},
-        destination_node={"latitude": 0, "longitude": 1},
+    return network.get_route(
+        origin={"latitude": 0, "longitude": 0},
+        destination={"latitude": 0, "longitude": 1},
     )["coordinate_path"]
 
 
@@ -130,9 +130,9 @@ def test_a_cached_file_of_one_network_release_does_not_serve_another(
 
 def test_the_default_network_release_is_the_pinned_one(world_sea):
     # Shanghai to Savannah
-    route = world_sea.get_shortest_path(
-        origin_node={"latitude": 31.23, "longitude": 121.47},
-        destination_node={"latitude": 32.08, "longitude": -81.09},
+    route = world_sea.get_route(
+        origin={"latitude": 31.23, "longitude": 121.47},
+        destination={"latitude": 32.08, "longitude": -81.09},
     )
 
     assert round(route["length"], 3) == 19264.189

@@ -31,17 +31,17 @@ def test_get_tree_path_dict_inputs(sample_graph, graph_class):
         tree_data=tree,
     )
     assert res["path"] == [0, 1, 2, 3]
-    assert abs(res["length"] - 15.0) < 1e-6
+    assert abs(res["weight"] - 15.0) < 1e-6
 
-    # length_only mode
+    # weight_only mode
     res_len = g.get_tree_path(
         origin_id={0: 5.0},
         destination_id={3: 1.0, 5: 10.0},
         tree_data=tree,
-        length_only=True,
+        weight_only=True,
     )
     assert res_len["path"] == []
-    assert abs(res_len["length"] - 15.0) < 1e-6
+    assert abs(res_len["weight"] - 15.0) < 1e-6
 
     # Single int origin with set destinations -> node 5 is closer (7.0 < 9.0)
     res_set = g.get_tree_path(
@@ -50,7 +50,7 @@ def test_get_tree_path_dict_inputs(sample_graph, graph_class):
         tree_data=tree,
     )
     assert res_set["path"] == [0, 1, 2, 5]
-    assert abs(res_set["length"] - 7.0) < 1e-6
+    assert abs(res_set["weight"] - 7.0) < 1e-6
 
     # The tree was built from another origin
     with pytest.raises(RuntimeError, match="spanning node"):
@@ -93,7 +93,7 @@ def test_all_graph_algorithms_dict_origins_and_destinations(
         fn = getattr(g, algo)
         res = fn(origin_id=origin_dict_1, destination_id=dest_dict_1)
         assert res["path"] == [4, 1, 2, 5], f"{algo} failed path check"
-        assert abs(res["length"] - 9.0) < 1e-6, f"{algo} failed length check"
+        assert abs(res["weight"] - 9.0) < 1e-6, f"{algo} failed length check"
 
     # Scenario 2:
     # 0 with start 10.0, 4 with start 2.0 -> destinations: 3 with exit 1.0, 5 with exit 10.0
@@ -104,7 +104,7 @@ def test_all_graph_algorithms_dict_origins_and_destinations(
         fn = getattr(g, algo)
         res = fn(origin_id=origin_dict_1, destination_id=dest_dict_2)
         assert res["path"] == [4, 1, 2, 3], f"{algo} failed path check"
-        assert abs(res["length"] - 11.0) < 1e-6, f"{algo} failed length check"
+        assert abs(res["weight"] - 11.0) < 1e-6, f"{algo} failed length check"
 
     # Scenario 3:
     # 0 with start 0.0, 4 with start 20.0 -> destinations: 3 with exit 1.0, 5 with exit 10.0
@@ -115,7 +115,7 @@ def test_all_graph_algorithms_dict_origins_and_destinations(
         fn = getattr(g, algo)
         res = fn(origin_id=origin_dict_3, destination_id=dest_dict_2)
         assert res["path"] == [0, 1, 2, 3], f"{algo} failed path check"
-        assert abs(res["length"] - 10.0) < 1e-6, f"{algo} failed length check"
+        assert abs(res["weight"] - 10.0) < 1e-6, f"{algo} failed length check"
 
 
 def test_all_graph_algorithms_dict_inputs_on_reduced_graph(
@@ -149,7 +149,7 @@ def test_all_graph_algorithms_dict_inputs_on_reduced_graph(
             5,
         ], f"{algo} on reduced graph failed path"
         assert (
-            abs(res["length"] - 9.0) < 1e-6
+            abs(res["weight"] - 9.0) < 1e-6
         ), f"{algo} on reduced graph failed length"
 
 
@@ -163,14 +163,14 @@ def test_cached_shortest_path_dict_inputs(sample_graph, graph_class):
         origin_id=origin_dict, destination_id=destination_dict
     )
     assert res["path"] == [4, 1, 2, 3]
-    assert abs(res["length"] - 13.0) < 1e-6
+    assert abs(res["weight"] - 13.0) < 1e-6
 
-    # Test with length_only
+    # Test with weight_only
     res_len = g.cached_shortest_path(
-        origin_id=origin_dict, destination_id=destination_dict, length_only=True
+        origin_id=origin_dict, destination_id=destination_dict, weight_only=True
     )
     assert res_len["path"] == []
-    assert abs(res_len["length"] - 13.0) < 1e-6
+    assert abs(res_len["weight"] - 13.0) < 1e-6
 
 
 def test_cached_shortest_path_single_key_dict_and_set(
@@ -183,36 +183,36 @@ def test_cached_shortest_path_single_key_dict_and_set(
     # 0 -> 1(2) -> 2(3) -> 3(4) = 9.0 + 10.0 = 19.0
     res_dict = g.cached_shortest_path(origin_id={0: 10.0}, destination_id=3)
     assert res_dict["path"] == [0, 1, 2, 3]
-    assert abs(res_dict["length"] - 19.0) < 1e-6
+    assert abs(res_dict["weight"] - 19.0) < 1e-6
 
-    # 1-key dict with length_only
+    # 1-key dict with weight_only
     res_dict_len = g.cached_shortest_path(
-        origin_id={0: 10.0}, destination_id=3, length_only=True
+        origin_id={0: 10.0}, destination_id=3, weight_only=True
     )
     assert res_dict_len["path"] == []
-    assert abs(res_dict_len["length"] - 19.0) < 1e-6
+    assert abs(res_dict_len["weight"] - 19.0) < 1e-6
 
     # 1-element set from node 0 to destination 3 -> length 9.0
     res_set = g.cached_shortest_path(origin_id={0}, destination_id=3)
     assert res_set["path"] == [0, 1, 2, 3]
-    assert abs(res_set["length"] - 9.0) < 1e-6
+    assert abs(res_set["weight"] - 9.0) < 1e-6
 
-    # 1-element set with length_only
+    # 1-element set with weight_only
     res_set_len = g.cached_shortest_path(
-        origin_id={0}, destination_id=3, length_only=True
+        origin_id={0}, destination_id=3, weight_only=True
     )
     assert res_set_len["path"] == []
-    assert abs(res_set_len["length"] - 9.0) < 1e-6
+    assert abs(res_set_len["weight"] - 9.0) < 1e-6
 
     # Verify cache reuse: different starting distance on the same cached node 0
     res_dict2 = g.cached_shortest_path(origin_id={0: 50.0}, destination_id=3)
     assert res_dict2["path"] == [0, 1, 2, 3]
-    assert abs(res_dict2["length"] - 59.0) < 1e-6
+    assert abs(res_dict2["weight"] - 59.0) < 1e-6
 
     # Plain int query also reuses the same cached tree
     res_int = g.cached_shortest_path(origin_id=0, destination_id=3)
     assert res_int["path"] == [0, 1, 2, 3]
-    assert abs(res_int["length"] - 9.0) < 1e-6
+    assert abs(res_int["weight"] - 9.0) < 1e-6
 
 
 def test_set_cache_loads_what_get_cache_returned(sample_graph, graph_class):
@@ -248,14 +248,14 @@ def test_cached_shortest_path_multiple_exit_nodes(sample_graph, graph_class):
     # 1. Multiple exit nodes as a set {3, 5} -> destination 5 is closer (7.0 vs 9.0)
     res_set = g.cached_shortest_path(origin_id=0, destination_id={3, 5})
     assert res_set["path"] == [0, 1, 2, 5]
-    assert abs(res_set["length"] - 7.0) < 1e-6
+    assert abs(res_set["weight"] - 7.0) < 1e-6
 
-    # With length_only
+    # With weight_only
     res_set_len = g.cached_shortest_path(
-        origin_id=0, destination_id={3, 5}, length_only=True
+        origin_id=0, destination_id={3, 5}, weight_only=True
     )
     assert res_set_len["path"] == []
-    assert abs(res_set_len["length"] - 7.0) < 1e-6
+    assert abs(res_set_len["weight"] - 7.0) < 1e-6
 
     # 2. Multiple exit nodes as a dict with exit penalties:
     # 3 with exit cost 1.0 (9 + 1 = 10.0), 5 with exit cost 10.0 (7 + 10 = 17.0) -> 3 is better
@@ -263,7 +263,7 @@ def test_cached_shortest_path_multiple_exit_nodes(sample_graph, graph_class):
         origin_id=0, destination_id={3: 1.0, 5: 10.0}
     )
     assert res_dict["path"] == [0, 1, 2, 3]
-    assert abs(res_dict["length"] - 10.0) < 1e-6
+    assert abs(res_dict["weight"] - 10.0) < 1e-6
 
     # 3. Multiple exit nodes combined with single-key dict origin {0: 5.0}:
     # 3: 5.0 (origin) + 9 (path) + 1.0 (exit) = 15.0
@@ -272,7 +272,7 @@ def test_cached_shortest_path_multiple_exit_nodes(sample_graph, graph_class):
         origin_id={0: 5.0}, destination_id={3: 1.0, 5: 10.0}
     )
     assert res_both["path"] == [0, 1, 2, 3]
-    assert abs(res_both["length"] - 15.0) < 1e-6
+    assert abs(res_both["weight"] - 15.0) < 1e-6
 
 
 def test_cached_shortest_path_multiple_exit_nodes_all_origin_types(
@@ -288,26 +288,26 @@ def test_cached_shortest_path_multiple_exit_nodes_all_origin_types(
     # Int origin 0
     res_int = g.cached_shortest_path(origin_id=0, destination_id=destinations)
     assert res_int["path"] == [0, 1, 2, 5]
-    assert abs(res_int["length"] - 8.0) < 1e-6
+    assert abs(res_int["weight"] - 8.0) < 1e-6
 
     # 1-element set origin {0}
     res_set = g.cached_shortest_path(origin_id={0}, destination_id=destinations)
     assert res_set["path"] == [0, 1, 2, 5]
-    assert abs(res_set["length"] - 8.0) < 1e-6
+    assert abs(res_set["weight"] - 8.0) < 1e-6
 
     # 1-key dict origin {0: 10.0}
     res_1dict = g.cached_shortest_path(
         origin_id={0: 10.0}, destination_id=destinations
     )
     assert res_1dict["path"] == [0, 1, 2, 5]
-    assert abs(res_1dict["length"] - 18.0) < 1e-6
+    assert abs(res_1dict["weight"] - 18.0) < 1e-6
 
     # Multi-key dict origin {0: 10.0, 4: 2.0} (from 4: 4->1(1)->2(3)->5(2)=6 + 2 = 8 + 1 = 9)
     res_mdict = g.cached_shortest_path(
         origin_id={0: 10.0, 4: 2.0}, destination_id=destinations
     )
     assert res_mdict["path"] == [4, 1, 2, 5]
-    assert abs(res_mdict["length"] - 9.0) < 1e-6
+    assert abs(res_mdict["weight"] - 9.0) < 1e-6
 
 
 def test_cached_shortest_path_same_node_overlap(sample_graph, graph_class):
@@ -317,11 +317,11 @@ def test_cached_shortest_path_same_node_overlap(sample_graph, graph_class):
         origin_id={1: 5.0}, destination_id={1: 2.0, 3: 10.0}
     )
     assert res["path"] == [1]
-    assert abs(res["length"] - 7.0) < 1e-6
+    assert abs(res["weight"] - 7.0) < 1e-6
 
 
-def test_geograph_immutability_all_node_addition_types(marnet):
-    """Test that all node_addition_types do not mutate the underlying graph or nodes."""
+def test_geograph_immutability_all_snap_types(marnet):
+    """Test that all snap_types do not mutate the underlying graph or nodes."""
     orig_graph_len = len(marnet.graph_object.graph)
     orig_nodes_len = len(marnet.nodes)
     origin = {"latitude": 30.0, "longitude": 160.0}
@@ -330,11 +330,11 @@ def test_geograph_immutability_all_node_addition_types(marnet):
     addition_types = ["all", "kdquadrant", "quadrant", "kdclosest", "closest"]
 
     for add_type in addition_types:
-        res = marnet.get_shortest_path(
+        res = marnet.get_route(
             origin,
             dest,
-            node_addition_type=add_type,
-            destination_node_addition_type=add_type,
+            origin_snap_type=add_type,
+            destination_snap_type=add_type,
             output_path=True,
         )
         assert (
@@ -348,8 +348,8 @@ def test_geograph_immutability_all_node_addition_types(marnet):
         assert res["length"] > 0
 
 
-def test_geograph_all_node_addition_type_across_algorithms(marnet):
-    """Test GeoGraph with node_addition_type='all' across all algorithms on marnet."""
+def test_geograph_all_snap_type_across_algorithms(marnet):
+    """Test GeoGraph with origin_snap_type='all' across all algorithms on marnet."""
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
@@ -375,14 +375,14 @@ def test_geograph_all_node_addition_type_across_algorithms(marnet):
         kwargs = {}
         if algo == "a_star":
             kwargs["heuristic_fn"] = marnet.haversine
-        res = marnet.get_shortest_path(
+        res = marnet.get_route(
             origin,
             dest,
             algorithm_fn=algo,
             algorithm_kwargs=kwargs,
-            node_addition_type="all",
-            destination_node_addition_type="all",
-            node_addition_lat_lon_bound=5,
+            origin_snap_type="all",
+            destination_snap_type="all",
+            snap_lat_lon_bound=5,
         )
         results[algo] = res["length"]
 
@@ -421,7 +421,7 @@ def test_geograph_heuristics_follow_geograph_units(heuristic, graph_class):
         destination_id=3,
         heuristic_fn=getattr(geograph, heuristic),
     )
-    assert result == {"path": [0, 1, 3], "length": 100}
+    assert result == {"path": [0, 1, 3], "weight": 100}
 
 
 def _build_miles_geograph():
@@ -434,9 +434,9 @@ def _build_miles_geograph():
 
 def _find_miles_route_length(geograph, algorithm_fn, **algorithm_kwargs):
     # The length of the route between the points of nodes 0 and 3.
-    return geograph.get_shortest_path(
-        origin_node={"latitude": 1.2, "longitude": 0.0},
-        destination_node={"latitude": 0.0, "longitude": 0.0},
+    return geograph.get_route(
+        origin={"latitude": 1.2, "longitude": 0.0},
+        destination={"latitude": 0.0, "longitude": 0.0},
         algorithm_fn=algorithm_fn,
         algorithm_kwargs=algorithm_kwargs,
     )["length"]
@@ -520,18 +520,18 @@ def test_geograph_a_star_haversine_matches_dijkstra(marnet):
             marnet.nodes[rng.randrange(len(marnet.nodes))] for _ in range(2)
         )
         query = dict(
-            origin_node={"latitude": origin[0], "longitude": origin[1]},
-            destination_node={
+            origin={"latitude": origin[0], "longitude": origin[1]},
+            destination={
                 "latitude": destination[0],
                 "longitude": destination[1],
             },
         )
-        a_star = marnet.get_shortest_path(
+        a_star = marnet.get_route(
             **query,
             algorithm_fn="a_star",
             algorithm_kwargs={"heuristic_fn": marnet.haversine},
         )
-        dijkstra = marnet.get_shortest_path(**query, algorithm_fn="dijkstra")
+        dijkstra = marnet.get_route(**query, algorithm_fn="dijkstra")
         assert a_star["length"] == pytest.approx(dijkstra["length"])
 
 
@@ -541,39 +541,39 @@ def test_geograph_cached_shortest_path_multiple_exit_snapping(marnet):
     dest = {"latitude": 30.0, "longitude": -160.0}
 
     # Closest origin (cached) + quadrant destination (multiple exit nodes)
-    res_quad = marnet.get_shortest_path(
+    res_quad = marnet.get_route(
         origin,
         dest,
         algorithm_fn="cached_shortest_path",
-        node_addition_type="closest",
-        destination_node_addition_type="quadrant",
+        origin_snap_type="closest",
+        destination_snap_type="quadrant",
     )
-    res_dijk_quad = marnet.get_shortest_path(
+    res_dijk_quad = marnet.get_route(
         origin,
         dest,
         algorithm_fn="dijkstra",
-        node_addition_type="closest",
-        destination_node_addition_type="quadrant",
+        origin_snap_type="closest",
+        destination_snap_type="quadrant",
     )
     assert abs(res_quad["length"] - res_dijk_quad["length"]) < 1e-3
     assert res_quad["coordinate_path"] == res_dijk_quad["coordinate_path"]
 
     # Closest origin (cached) + all destination (multiple exit nodes in bounding box)
-    res_all = marnet.get_shortest_path(
+    res_all = marnet.get_route(
         origin,
         dest,
         algorithm_fn="cached_shortest_path",
-        node_addition_type="closest",
-        destination_node_addition_type="all",
-        node_addition_lat_lon_bound=5,
+        origin_snap_type="closest",
+        destination_snap_type="all",
+        snap_lat_lon_bound=5,
     )
-    res_dijk_all = marnet.get_shortest_path(
+    res_dijk_all = marnet.get_route(
         origin,
         dest,
         algorithm_fn="dijkstra",
-        node_addition_type="closest",
-        destination_node_addition_type="all",
-        node_addition_lat_lon_bound=5,
+        origin_snap_type="closest",
+        destination_snap_type="all",
+        snap_lat_lon_bound=5,
     )
     assert abs(res_all["length"] - res_dijk_all["length"]) < 1e-3
     assert res_all["coordinate_path"] == res_dijk_all["coordinate_path"]
@@ -584,11 +584,11 @@ def test_geograph_direct_connection(marnet):
     origin = {"latitude": 30.001, "longitude": 160.001}
     dest = {"latitude": 30.002, "longitude": 160.002}
 
-    res = marnet.get_shortest_path(
+    res = marnet.get_route(
         origin,
         dest,
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        origin_snap_type="closest",
+        destination_snap_type="closest",
     )
     assert len(res["coordinate_path"]) == 2
     assert res["coordinate_path"][0] == [30.001, 160.001]
@@ -599,19 +599,19 @@ def test_geograph_direct_connection(marnet):
 def test_geograph_direct_connection_shorter_than_network(marnet):
     """Test that two off-graph points close to each other take the direct connection
 
-    when direct haversine * node_addition_circuity is shorter than the network route.
+    when direct haversine * snap_circuity is shorter than the network route.
     """
     origin = {"latitude": 30.001, "longitude": 160.001}
     dest = {"latitude": 30.002, "longitude": 160.001}
 
-    # Off graph circuity 1.2, node_addition_circuity 2.0
-    res = marnet.get_shortest_path(
+    # Off graph circuity 1.2, snap_circuity 2.0
+    res = marnet.get_route(
         origin,
         dest,
-        node_addition_type="quadrant",
-        destination_node_addition_type="quadrant",
+        origin_snap_type="quadrant",
+        destination_snap_type="quadrant",
         off_graph_circuity=1.2,
-        node_addition_circuity=2.0,
+        snap_circuity=2.0,
     )
     assert len(res["coordinate_path"]) == 2
     expected_direct = haversine(
@@ -624,18 +624,18 @@ def test_geograph_direct_connection_shorter_than_network(marnet):
 
 
 def test_geograph_kdclosest_circuity_handling(marnet):
-    """Test that kdclosest does not undo node_addition_circuity and applies off_graph_circuity."""
+    """Test that kdclosest does not undo snap_circuity and applies off_graph_circuity."""
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
-    # Query with off_graph_circuity=1.5 and node_addition_circuity=10.0
-    res_kd = marnet.get_shortest_path(
+    # Query with off_graph_circuity=1.5 and snap_circuity=10.0
+    res_kd = marnet.get_route(
         origin,
         dest,
-        node_addition_type="kdclosest",
-        destination_node_addition_type="kdclosest",
+        origin_snap_type="kdclosest",
+        destination_snap_type="kdclosest",
         off_graph_circuity=1.5,
-        node_addition_circuity=10.0,
+        snap_circuity=10.0,
         output_path=True,
     )
 
@@ -655,22 +655,39 @@ def test_geograph_kdclosest_circuity_handling(marnet):
         circuity=1.5,
         units=marnet.geograph_units,
     )
-    expected_len = graph_res["length"] + entry_len + exit_len
+    expected_len = graph_res["weight"] + entry_len + exit_len
 
     assert abs(res_kd["length"] - expected_len) < 1e-3
 
 
+def test_get_route_uses_the_default_off_graph_circuity_of_the_geograph():
+    # Three nodes on the equator, 1 degree apart, joined by edges of 111.2 km
+    geograph = GeoGraph(
+        graph=[{1: 111.2}, {0: 111.2, 2: 111.2}, {1: 111.2}],
+        nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]],
+        default_off_graph_circuity=0,
+    )
+
+    # The origin is 111.2 km north of node 0, and the destination is on node 2
+    route = geograph.get_route(
+        {"latitude": 1.0, "longitude": 0.0}, {"latitude": 0.0, "longitude": 2.0}
+    )
+
+    # Two edges of 111.2 km. The off-graph leg of the origin counts for 0 km.
+    assert route["length"] == pytest.approx(222.4)
+
+
 def test_geograph_custom_numeric_bounds(marnet):
-    """Test custom numeric lat_lon_bounds with node_addition_type='all'."""
+    """Test custom numeric snap_lat_lon_bound with origin_snap_type='all'."""
     origin = {"latitude": 30.0, "longitude": 160.0}
     dest = {"latitude": 30.0, "longitude": -160.0}
 
-    res = marnet.get_shortest_path(
+    res = marnet.get_route(
         origin,
         dest,
-        node_addition_type="all",
-        destination_node_addition_type="all",
-        node_addition_lat_lon_bound=5,
+        origin_snap_type="all",
+        destination_snap_type="all",
+        snap_lat_lon_bound=5,
     )
     assert res["length"] > 0
     assert len(res["coordinate_path"]) > 2
@@ -685,31 +702,31 @@ def test_geograph_cached_shortest_path_repeated_queries_with_multi_exit(
     dest2 = {"latitude": 35.0, "longitude": -150.0}
 
     # First call: populates cache for origin node
-    res1 = marnet.get_shortest_path(
+    res1 = marnet.get_route(
         origin,
         dest1,
         algorithm_fn="cached_shortest_path",
-        destination_node_addition_type="quadrant",
+        destination_snap_type="quadrant",
     )
-    dijk1 = marnet.get_shortest_path(
+    dijk1 = marnet.get_route(
         origin,
         dest1,
         algorithm_fn="dijkstra",
-        destination_node_addition_type="quadrant",
+        destination_snap_type="quadrant",
     )
     assert abs(res1["length"] - dijk1["length"]) < 1e-3
 
     # Second call from same origin to different destination: reuses cached tree
-    res2 = marnet.get_shortest_path(
+    res2 = marnet.get_route(
         origin,
         dest2,
         algorithm_fn="cached_shortest_path",
-        destination_node_addition_type="quadrant",
+        destination_snap_type="quadrant",
     )
-    dijk2 = marnet.get_shortest_path(
+    dijk2 = marnet.get_route(
         origin,
         dest2,
         algorithm_fn="dijkstra",
-        destination_node_addition_type="quadrant",
+        destination_snap_type="quadrant",
     )
     assert abs(res2["length"] - dijk2["length"]) < 1e-3

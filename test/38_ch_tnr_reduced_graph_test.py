@@ -21,7 +21,7 @@ def _build_test_graph():
 def test_ch_tnr_reduced_graph(graph_class):
     g_data = _build_test_graph()
     g = graph_class(g_data)
-    # One pass: with convergence only node 3 is left, where TNR length_only fails
+    # One pass: with convergence only node 3 is left, where TNR weight_only fails
     g.create_reduction(1)
     # The queries below must cross reduced nodes
     assert any(g.is_reduced)
@@ -38,7 +38,7 @@ def test_ch_tnr_reduced_graph(graph_class):
 
             # 1. Contraction Hierarchy
             ch_res = g.contraction_hierarchy(u, v)
-            assert abs(ch_res["length"] - dijkstra_res["length"]) < 1e-6, (
+            assert abs(ch_res["weight"] - dijkstra_res["weight"]) < 1e-6, (
                 f"CH length mismatch for {u} -> {v}: "
                 f"got {ch_res['length']}, expected {dijkstra_res['length']}"
             )
@@ -47,14 +47,14 @@ def test_ch_tnr_reduced_graph(graph_class):
                 f"got {ch_res['path']}, expected {dijkstra_res['path']}"
             )
 
-            # CH length_only, passed by position (TNR below: by keyword)
+            # CH weight_only, passed by position (TNR below: by keyword)
             ch_len = g.contraction_hierarchy(u, v, True)
-            assert abs(ch_len["length"] - dijkstra_res["length"]) < 1e-6
+            assert abs(ch_len["weight"] - dijkstra_res["weight"]) < 1e-6
             assert ch_len["path"] == []
 
             # 2. Transit Node Routing
             tnr_res = g.tnr(u, v)
-            assert abs(tnr_res["length"] - dijkstra_res["length"]) < 1e-6, (
+            assert abs(tnr_res["weight"] - dijkstra_res["weight"]) < 1e-6, (
                 f"TNR length mismatch for {u} -> {v}: "
                 f"got {tnr_res['length']}, expected {dijkstra_res['length']}"
             )
@@ -63,7 +63,7 @@ def test_ch_tnr_reduced_graph(graph_class):
                 f"got {tnr_res['path']}, expected {dijkstra_res['path']}"
             )
 
-            # TNR length_only
-            tnr_len = g.tnr(u, v, length_only=True)
-            assert abs(tnr_len["length"] - dijkstra_res["length"]) < 1e-6
+            # TNR weight_only
+            tnr_len = g.tnr(u, v, weight_only=True)
+            assert abs(tnr_len["weight"] - dijkstra_res["weight"]) < 1e-6
             assert tnr_len["path"] == []

@@ -54,11 +54,11 @@ def test_a_port_joins_the_road_of_another_geograph_within_20_km():
 
     joined = GeoGraph.join([roads, port_and_sea])
 
-    route = joined.get_shortest_path(
+    route = joined.get_route(
         {"latitude": 0, "longitude": 0},
         {"latitude": 0, "longitude": 1},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        origin_snap_type="closest",
+        destination_snap_type="closest",
         snap_to_node_modes=["road", "sea"],
     )
     connector_km = 1.2 * haversine([0, 0.1], [0, 0.15])
@@ -74,6 +74,24 @@ def test_a_port_beyond_20_km_joins_no_road_and_the_join_warns():
         joined = GeoGraph.join([roads, port_and_sea])
 
     assert _get_edge_classes_of_node_mode(joined, "port") == [None]
+
+
+# A hub joins only a node of the node mode `road` or `rail`. So lines whose
+# node mode has no name get no connector, even when the hub joins a road. A
+# warning gives the position of these lines, and says how to give the name.
+def test_a_join_warns_which_geograph_has_no_name_for_its_node_mode():
+    terminal = GeoGraph(
+        graph=[{}],
+        nodes=[[0.005, 0.1]],
+        node_mode_table=[{"name": "rail_terminal"}],
+    )
+    # A road and lines, both 0.6 km from the terminal. The node mode of the
+    # lines has no name.
+    roads = _two_way_line([(0, 0), (0, 0.1)], "road")
+    lines = _two_way_line([(0.01, 0), (0.01, 0.1)])
+
+    with pytest.warns(UserWarning, match=r"geographs\[2\], .* node_mode"):
+        GeoGraph.join([terminal, roads, lines])
 
 
 def test_a_rail_terminal_joins_the_roads_and_the_railways_and_a_port_the_roads():
@@ -138,6 +156,31 @@ def test_a_rail_terminal_joins_the_way_of_an_openstreetmap_file(
 
     assert _get_edge_classes_of_node_mode(joined, "rail_terminal") == [
         connector_class
+    ]
+
+
+def test_a_rail_terminal_joins_geojson_lines_loaded_with_the_node_mode_rail(
+    tmp_path,
+):
+    # One railway line on the equator, from longitude 0 to longitude 0.1.
+    # GeoJSON gives a point as [longitude, latitude].
+    railway_file = tmp_path / "railway.geojson"
+    railway_file.write_text(
+        '{"type": "GeometryCollection", "geometries": [{"type": "LineString", '
+        '"coordinates": [[0, 0], [0.1, 0]]}]}'
+    )
+    railway = GeoGraph.load_from_geojson(railway_file, node_mode="rail")
+    # The terminal is 0.6 km from the end of the line at longitude 0.1
+    terminal = GeoGraph(
+        graph=[{}],
+        nodes=[[0.005, 0.1]],
+        node_mode_table=[{"name": "rail_terminal"}],
+    )
+
+    joined = GeoGraph.join([railway, terminal])
+
+    assert _get_edge_classes_of_node_mode(joined, "rail_terminal") == [
+        "rail_connector"
     ]
 
 
@@ -334,11 +377,11 @@ def test_connection_points_join_two_geographs():
     )
 
     # By road to Chicago, through the point of Chicago, then by rail
-    route = joined.get_shortest_path(
+    route = joined.get_route(
         {"latitude": 40.71, "longitude": -74.01},
         {"latitude": 39.75, "longitude": -105.00},
-        node_addition_type="closest",
-        destination_node_addition_type="closest",
+        origin_snap_type="closest",
+        destination_snap_type="closest",
     )
     chicago_km = 1.2 * haversine([41.88, -87.63], [41.88, -87.64])
     assert route["length"] == pytest.approx(1270 + chicago_km + 1670)

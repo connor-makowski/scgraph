@@ -2,7 +2,7 @@
 
 `GridGraph` turns a grid into a `Graph`. A node is a cell, and an edge is an allowed move
 to a nearby cell (`conn_data`, by default the 8 neighbours). A move is refused when the
-moving `shape` would cross a blocked cell. `get_shortest_path` connects each end point
+moving `shape` would cross a blocked cell. `get_route` connects each end point
 to a nearby cell that has moves, and runs a search of `Graph` (`dijkstra_buckets` by
 default). Users reach it through `scgraph.GridGraph`.
 """
@@ -12,8 +12,9 @@ from functools import partial
 from typing import Literal
 from scgraph.search.graph_backend import Graph
 from scgraph.search.graph_utils import (
+    check_search_result_has_weight,
     list_graph_algorithms,
-    supports_length_only,
+    supports_weight_only,
 )
 from math import ceil
 import json
@@ -150,10 +151,10 @@ class GridGraph:
         """
         return self.graph_object.graph
 
-    def get_idx(self, x: int, y: int) -> int:
+    def get_node_id(self, x: int, y: int) -> int:
         """
         Function:
-        - Get the index of a cell in a 2D grid given its x and y coordinates
+        - Get the id of the node of a cell in a 2D grid given its x and y coordinates
 
         Required Arguments:
         - `x`
@@ -165,9 +166,9 @@ class GridGraph:
 
         Returns:
 
-        - `idx`
+        - `node_id`
             - Type: int
-            - What: The index of the cell in the grid
+            - What: The id of the node of the cell: `x + y * x_size`
         """
         if not (x >= 0 and x < self.x_size):
             raise ValueError("x coordinate is out of bounds")
@@ -175,16 +176,16 @@ class GridGraph:
             raise ValueError("y coordinate is out of bounds")
         return x + y * self.x_size
 
-    def get_x_y(self, idx: int) -> tuple[int, int]:
+    def get_x_y(self, node_id: int) -> tuple[int, int]:
         """
         Function:
-        - Get the x and y coordinates of a cell in a 2D grid given its index
+        - Get the x and y coordinates of a cell in a 2D grid given the id of its node
 
         Required Arguments:
 
-        - `idx`
+        - `node_id`
             - Type: int
-            - What: The index of the cell
+            - What: The id of the node of the cell
 
         Returns:
         - `x`
@@ -194,9 +195,9 @@ class GridGraph:
             - Type: int
             - What: The y coordinate of the cell
         """
-        if not (idx >= 0 and idx < len(self.graph)):
-            raise ValueError("idx is out of bounds")
-        return idx % self.x_size, idx // self.x_size
+        if not (node_id >= 0 and node_id < len(self.graph)):
+            raise ValueError("node_id is out of bounds")
+        return node_id % self.x_size, node_id // self.x_size
 
     def _get_relative_shape_offsets(
         self,
@@ -431,14 +432,14 @@ class GridGraph:
         x = int(x) if int(x) == x else x
         y = int(y) if int(y) == y else y
         if isinstance(x, int) and isinstance(y, int):
-            return self.get_idx(x, y), 0.0
+            return self.get_node_id(x, y), 0.0
         closest_node_id = None
         closest_distance = float("inf")
         for x_off, y_off in [(0, 0), (1, 0), (0, 1), (1, 1)]:
             node_x = int(x) + x_off
             node_y = int(y) + y_off
             try:
-                node_id = self.get_idx(node_x, node_y)
+                node_id = self.get_node_id(node_x, node_y)
             except ValueError:
                 continue
             if self.graph[node_id] == {}:
@@ -471,14 +472,14 @@ class GridGraph:
         else:
             raise ValueError("Invalid output_coordinate_path format")
 
-    def get_shortest_path(
+    def get_route(
         self,
-        origin_node: (
+        origin: (
             dict[Literal["x", "y"], int | float]
             | tuple[int | float, int | float]
             | list[int | float]
         ),
-        destination_node: (
+        destination: (
             dict[Literal["x", "y"], int | float]
             | tuple[int | float, int | float]
             | list[int | float]
@@ -493,9 +494,8 @@ class GridGraph:
         """
         Function:
 
-        - Identify the shortest path between two nodes in a sparse network graph
-        - If an off graph origin and/or destination node is provided, it will find the closest adjacent node with connections
-          as the origin and/or destination node
+        - Find the shortest route between two points of the grid
+        - The search starts at the closest node with connections to the origin, and ends at the closest node with connections to the destination
             - This is done to increase the likelihood that the pathfinding algorithm can find a valid path
             - If no valid adjacent node is found, an error will be raised
 
@@ -507,11 +507,11 @@ class GridGraph:
 
          Required Arguments:
 
-        - `origin_node`
+        - `origin`
             - Type: dict of int | float
             - What: A dictionary with the keys 'x' and 'y'
             - Alternatively, a tuple or list of two values (x, y) can be used
-        - `destination_node`
+        - `destination`
             - Type: dict of int | float
             - What: A dictionary with the keys 'x' and 'y'
             - Alternatively, a tuple or list of two values (x, y) can be used
@@ -528,13 +528,14 @@ class GridGraph:
                 - 'list_of_lists': A list of lists with the first value being x and the second being y
         - `output_path`
             - Type: bool
-            - What: Whether to output the path as a list of graph idxs (mostly for debugging purposes)
+            - What: Whether to output the path as a list of node ids (mostly for debugging purposes)
             - Default: False
         - `algorithm_fn`
             - Type: str | callable
             - What: The algorithm to use for pathfinding
             - A function of `@Graph.algorithm`, passed by its name or by itself, gets the attribute `graph_object` of the grid as `self`.
             - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`. Its `graph` is the attribute `graph` of the grid.
+            - A callable returns a dict with `path`, the list of the node ids of the route, and `weight`, the sum of the weights of its edges.
             - Default: 'dijkstra_buckets'
             - Options:
                 - 'bidirectional_buckets' -> GraphAlgorithms.bidirectional_buckets
@@ -588,12 +589,12 @@ class GridGraph:
                 "length_only=True returns no path: it cannot be used with "
                 "output_path=True"
             )
-        if isinstance(origin_node, (tuple, list)):
-            origin_node = {"x": origin_node[0], "y": origin_node[1]}
-        if isinstance(destination_node, (tuple, list)):
-            destination_node = {
-                "x": destination_node[0],
-                "y": destination_node[1],
+        if isinstance(origin, (tuple, list)):
+            origin = {"x": origin[0], "y": origin[1]}
+        if isinstance(destination, (tuple, list)):
+            destination = {
+                "x": destination[0],
+                "y": destination[1],
             }
         algorithm_kwargs = (
             dict(algorithm_kwargs) if algorithm_kwargs is not None else dict()
@@ -621,16 +622,16 @@ class GridGraph:
 
         if (
             length_only
-            and "length_only" not in algorithm_kwargs
-            and supports_length_only(raw_algorithm_fn, algorithm_fn)
+            and "weight_only" not in algorithm_kwargs
+            and supports_weight_only(raw_algorithm_fn, algorithm_fn)
         ):
-            algorithm_kwargs["length_only"] = True
+            algorithm_kwargs["weight_only"] = True
 
         origin_id, origin_distance = self._get_closest_node_with_connections(
-            **origin_node
+            **origin
         )
         destination_id, destination_distance = (
-            self._get_closest_node_with_connections(**destination_node)
+            self._get_closest_node_with_connections(**destination)
         )
 
         if self.graph[origin_id] == {}:
@@ -646,6 +647,10 @@ class GridGraph:
             destination_id=destination_id,
             **algorithm_kwargs,
         )
+        check_search_result_has_weight(output)
+        # The weights of a grid graph are lengths, so the weight of the route
+        # is its length
+        output["length"] = output.pop("weight")
         if length_only:
             return {
                 "length": output["length"]
@@ -657,13 +662,13 @@ class GridGraph:
         )
         if origin_distance > 0:
             output["coordinate_path"] = [
-                self.format_coordinate(origin_node, output_coordinate_path)
+                self.format_coordinate(origin, output_coordinate_path)
             ] + output["coordinate_path"]
             output["path"] = [-1] + output["path"]
             output["length"] += origin_distance
         if destination_distance > 0:
             output["coordinate_path"].append(
-                self.format_coordinate(destination_node, output_coordinate_path)
+                self.format_coordinate(destination, output_coordinate_path)
             )
             output["path"].append(-1)
             output["length"] += destination_distance
@@ -777,7 +782,7 @@ class GridGraph:
 
         - Save the grid as a GeoJSON file, to draw it with another tool
         - The file holds one line for each edge of `graph`, from the cell of its origin to the cell of its destination: a blocked cell has no edge, so it shows as a hole
-        - The properties of each line are `origin_idx` and `destination_idx` (the ids of `get_idx`) and `distance`, as in the file of `GeoGraph.save_as_geojson`
+        - The properties of each line are `origin_idx` and `destination_idx` (the ids of `get_node_id`) and `distance`, as in the file of `GeoGraph.save_as_geojson`
         - The points are `[x, y]`, in the units of the grid, not longitudes and latitudes
             - GeoJSON assumes longitudes and latitudes, and allows other points only by an agreement between the people who use the file
             - A web map such as geojson.io reads these points as degrees, and puts the grid at a wrong place on the Earth

@@ -5,15 +5,15 @@ WHAT IT ANSWERS
 A search of `Graph` finds the shortest route from an origin to a destination. The
 origin is one node id, a set of node ids, or a dict that gives each origin node a start
 distance. The destination takes the same forms, with an exit distance for each node.
-A search returns `{"path": [...], "length": ...}`. The path lists the node ids from an
-origin node to a destination node. The length is the start distance, plus the weights
+A search returns `{"path": [...], "weight": ...}`. The path lists the node ids from an
+origin node to a destination node. The weight is the start distance, plus the weights
 of the edges of the path, plus the exit distance. A search raises `PathNotFoundError`
 when no route exists. This text explains `dijkstra`, `dijkstra_buckets`, the two
 bidirectional searches and `a_star`.
 
 Example: in the graph `[{1: 4, 2: 1}, {3: 1}, {1: 2, 3: 5}, {}]`, node 0 has an edge of
 weight 4 to node 1 and an edge of weight 1 to node 2. `dijkstra(origin_id=0,
-destination_id=3)` returns the path `[0, 2, 1, 3]` and the length 4. With
+destination_id=3)` returns the path `[0, 2, 1, 3]` and the weight 4. With
 `origin_id={0: 0, 2: 0.5}` and `destination_id={3: 0, 1: 2}`, it returns `[2, 1, 3]`
 and 3.5.
 
@@ -33,16 +33,17 @@ Dijkstra (`dijkstra`). A priority queue holds nodes by their distance from the o
 The search takes the closest node from the queue and scans it. A scan reads the edges
 of the node, and lowers the distance of each head that the edge reaches by a shorter
 route. When a destination node gets a lower distance, the search updates the best
-length. The search stops when the node taken from the queue is not nearer than the
-best length. Example: the search scans node 0, node 2 at distance 1, and node 1 at
-distance 3. Node 1 gives node 3 the distance 4, the best length. The next entry of the
-queue is at distance 4, so the search stops before it scans node 3.
+weight, the smallest weight of a route found so far. The search stops when the node
+taken from the queue is not nearer than the best weight. Example: the search scans
+node 0, node 2 at distance 1, and node 1 at distance 3. Node 1 gives node 3 the
+distance 4, the best weight. The next entry of the queue is at distance 4, so the
+search stops before it scans node 3.
 
 Buckets (`dijkstra_buckets`). The queue is a ring of buckets. A bucket holds the nodes
 whose distance falls in one range of width `bucket_width`. By default, the width is 4
 times the median edge weight. The search takes the buckets in order of distance, and
 scans the nodes of one bucket as one batch. These nodes are not sorted, so the search
-can scan a node twice. It stops when the best length is below the lowest distance of
+can scan a node twice. It stops when the best weight is below the lowest distance of
 the current bucket. Example: with `bucket_width=2`, nodes 0 and 2 (distances 0 and 1)
 are in bucket 0, node 1 (distance 3) is in bucket 1, and node 3 (distance 4) is in
 bucket 2. The search stops at bucket 3, whose distances start at 6.
@@ -51,16 +52,16 @@ Bidirectional (`bidirectional_dijkstra`). A forward search runs from the origin 
 `search_graph`. A backward search runs from the destination on `search_inverse_graph`.
 The side whose queue head is nearer scans the next node. When one side lowers the
 distance of a node that the other side has reached, the sum of the two distances is a
-candidate length. The search stops when the two queue heads add up to at least the
-best length. `bidirectional_buckets` applies this rule to its two current buckets.
+candidate weight. The search stops when the two queue heads add up to at least the
+best weight. `bidirectional_buckets` applies this rule to its two current buckets.
 Example: the forward search scans nodes 0 and 2, and the backward search scans node 3.
-Node 1 is at 3 from the origin and at 1 from the destination, so the best length is 4.
+Node 1 is at 3 from the origin and at 1 from the destination, so the best weight is 4.
 The queue heads are then at 4 and 1, and 4 + 1 is at least 4, so the search stops.
 
 A* (`a_star`). The key of a node is its distance from the origin plus its
 "heuristic", a lower bound of the distance that is left. The queue orders the nodes by
 their key. The search stops when the key taken from the queue is not below the best
-length. The heuristic of a node is the larger of two lower bounds:
+weight. The heuristic of a node is the larger of two lower bounds:
 - the smallest exit distance, because every route ends with an exit distance;
 - the smallest `heuristic_fn(node, destination) + exit distance`, over the destination
   nodes of the call.
@@ -70,7 +71,7 @@ into the queue, and can be scanned again. With more than
 `_MAX_DESTINATION_NODES_WITH_HEURISTIC` (4) destination nodes, the search calls no
 `heuristic_fn`, and it scans the nodes in the order of Dijkstra. Example: the estimates
 of nodes 0 to 3 are 3, 1, 2 and 0. The search scans node 0 (key 3), node 2 (key 3) and
-node 1 (key 4). The best length is then 4, and the next key is 5, so the search stops.
+node 1 (key 4). The best weight is then 4, and the next key is 5, so the search stops.
 
 On a reduced graph, a reduced destination node is replaced by boundary nodes with exit
 distances (`graph_reducer.py`). `heuristic_fn` still receives the destination nodes of
@@ -83,20 +84,20 @@ are joined to nodes 0 to 3 by edges of weight 9, so `create_reduction()` hides o
 distance is 2. Node 1 gets the heuristic 2.9, and every other node gets 2.
 1. The search scans node 0 (key 2). Node 1 gets the key 1 + 2.9 = 3.9, and node 2 gets
    1.5 + 2 = 3.5. Nodes 6 and 7 get the key 9 + 2 = 11.
-2. It scans node 2. Node 3 is at 3, and the best length is 3 + 2 = 5. The key of
-   node 3 is 3 + 2 = 5, which is not below the best length, so node 3 is not queued.
-3. It scans node 1. Node 3 is reached again at 2, and the best length is 4. Its key
+2. It scans node 2. Node 3 is at 3, and the best weight is 3 + 2 = 5. The key of
+   node 3 is 3 + 2 = 5, which is not below the best weight, so node 3 is not queued.
+3. It scans node 1. Node 3 is reached again at 2, and the best weight is 4. Its key
    2 + 2 = 4 is not below 4, so node 3 is not queued.
 4. The next key is 11, the key of node 6, so the search stops. The path is
-   `[0, 1, 3, 4, 5]`, of length 4.
+   `[0, 1, 3, 4, 5]`, of weight 4.
 If the search called `heuristic_fn` with the boundary node 3, node 1 would get the
-heuristic 2.9 + 2 = 4.9 and the key 5.9, and the search would return the length 5.
+heuristic 2.9 + 2 = 4.9 and the key 5.9, and the search would return the weight 5.
 
 WHY THE RESULT IS RIGHT
 
 These searches need weights that are not negative. A route then never gets shorter
 when it goes on. So no route through a node in the queue is shorter than the queue
-head, and the search can stop once the head reaches the best length. In a
+head, and the search can stop once the head reaches the best weight. In a
 bidirectional search, every route that the search has not found is at least as long
 as the sum of the two queue heads. A* gives the shortest path when the heuristic never
 exceeds the real distance that is left. Example: the estimate 2 of node 2 is below its
@@ -113,11 +114,11 @@ An edge whose weight is infinite is closed: no search takes it. A distance throu
 closed edge is infinite, and a search keeps a new distance only when it is lower than
 the present one. The bucket searches read the maximum and the median of the finite
 weights only. Example: with the weight `inf` on the edge from node 2 to node 1,
-`dijkstra` returns `[0, 1, 3]` and the length 5.
+`dijkstra` returns `[0, 1, 3]` and the weight 5.
 
 `bellman_ford` and `dijkstra_negative` accept negative weights. They raise
-`NegativeCycleError` when they find a cycle of negative length. Example: with the
-weight -2 on the edge from node 2 to node 1, both return `[0, 2, 1, 3]` and the length 0.
+`NegativeCycleError` when they find a cycle of negative weight. Example: with the
+weight -2 on the edge from node 2 to node 1, both return `[0, 2, 1, 3]` and the weight 0.
 """
 
 from array import array
@@ -305,13 +306,13 @@ class GraphTrees:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int,
         tree_data: dict,
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
 
         - Get the path from the origin node to the destination node using the provided tree_data
-        - Return a list of node ids in the order they are visited as well as the length of the path
+        - Return a list of node ids in the order they are visited as well as the weight of the path
         - If the destination node is not reachable from the origin node, return None
 
         Required Arguments:
@@ -329,16 +330,16 @@ class GraphTrees:
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - What: If True, the search builds no path. The result holds the weight and an empty path.
             - Default: False
 
         Returns:
 
         - A dictionary with the following keys:
             - `path`: A list of node ids in the order they are visited from the origin node to the destination node
-            - `length`: The length of the path from the origin node to the destination node
+            - `weight`: The weight of the path from the origin node to the destination node: the sum of the weights of its edges, plus the start and exit distances
         """
         origin_dict = normalize_node_input(origin_id)
         tree_orig_dict = normalize_node_input(tree_data["origin_id"])
@@ -364,8 +365,8 @@ class GraphTrees:
 
         if best_dest_node == -1 or best_dist == float("inf"):
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
-        if length_only:
-            return {"path": [], "length": best_dist}
+        if weight_only:
+            return {"path": [], "weight": best_dist}
         current_id = best_dest_node
         current_path = [best_dest_node]
         while current_id != -1 and tree_data["predecessors"][current_id] != -1:
@@ -374,7 +375,7 @@ class GraphTrees:
         current_path.reverse()
         return {
             "path": current_path,
-            "length": best_dist,
+            "weight": best_dist,
         }
 
 
@@ -401,17 +402,17 @@ class GraphAlgorithms:
         best_dest_node: int,
         best_dist: float,
         predecessor: list[int],
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
-        """The path and the length that a search gives. Raises
+        """The path and the weight that a search gives. Raises
         `PathNotFoundError` when no destination was reached."""
         if best_dest_node == -1 or best_dist == float("inf"):
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
-        if length_only:
-            return {"path": [], "length": best_dist}
+        if weight_only:
+            return {"path": [], "weight": best_dist}
         return {
             "path": self._reconstruct_path(best_dest_node, predecessor),
-            "length": best_dist,
+            "weight": best_dist,
         }
 
     @algorithm(_use_kept_graph=True)
@@ -419,7 +420,7 @@ class GraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -428,7 +429,7 @@ class GraphAlgorithms:
 
         - Return a dictionary of various path information including:
             - `path`: A list of node ids in the order they are visited
-            - `length`: The length of the path from the origin node to the destination node
+            - `weight`: The weight of the path from the origin node to the destination node: the sum of the weights of its edges, plus the start and exit distances
 
         Required Arguments:
 
@@ -441,9 +442,9 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - What: If True, the search builds no path. The result holds the weight and an empty `path`.
             - Default: False
         """
         # Input Validation
@@ -499,7 +500,7 @@ class GraphAlgorithms:
 
         _last_search_in_thread.node_scans = node_scans
         return self._get_search_result(
-            best_dest_node, best_dist, predecessor, length_only
+            best_dest_node, best_dist, predecessor, weight_only
         )
 
     @algorithm(bidirectional=True, _use_kept_graph=True)
@@ -507,7 +508,7 @@ class GraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -516,7 +517,7 @@ class GraphAlgorithms:
 
         - Return a dictionary of various path information including:
             - `path`: A list of node ids in the order they are visited
-            - `length`: The length of the path from the origin node to the destination node
+            - `weight`: The weight of the path from the origin node to the destination node: the sum of the weights of its edges, plus the start and exit distances
 
         Required Arguments:
 
@@ -529,9 +530,9 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - What: If True, the search builds no path. The result holds the weight and an empty `path`.
             - Default: False
         """
         # Input Validation
@@ -613,8 +614,8 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
-        if length_only:
-            return {"path": [], "length": best_dist}
+        if weight_only:
+            return {"path": [], "weight": best_dist}
 
         forward_path = self._reconstruct_path(meeting_node, forward_pred)
         # The backward predecessors lead from the meeting node to the destination
@@ -624,7 +625,7 @@ class GraphAlgorithms:
 
         return {
             "path": forward_path + backward_path,
-            "length": best_dist,
+            "weight": best_dist,
         }
 
     def _get_largest_and_median_finite_weight(self) -> tuple[float, float]:
@@ -661,7 +662,7 @@ class GraphAlgorithms:
         max_edge_weight: float | None = None,
         *,
         bucket_width: float | None = None,
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -671,7 +672,7 @@ class GraphAlgorithms:
         - This implementation safely supports non-integer weights
         - Return a dictionary of various path information including:
             - `path`: A list of node ids in the order they are visited
-            - `length`: The length of the path from the origin node to the destination node
+            - `weight`: The weight of the path from the origin node to the destination node: the sum of the weights of its edges, plus the start and exit distances
 
         Required Arguments:
 
@@ -692,9 +693,9 @@ class GraphAlgorithms:
             - Type: int | float | None
             - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,536 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - What: If True, the search builds no path. The result holds the weight and an empty `path`.
             - Default: False
         """
         # Input Validation
@@ -809,7 +810,7 @@ class GraphAlgorithms:
 
         _last_search_in_thread.node_scans = node_scans
         return self._get_search_result(
-            best_dest_node, best_dist, predecessor, length_only
+            best_dest_node, best_dist, predecessor, weight_only
         )
 
     @algorithm(bidirectional=True, _use_kept_graph=True)
@@ -820,7 +821,7 @@ class GraphAlgorithms:
         max_edge_weight: float | None = None,
         *,
         bucket_width: float | None = None,
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -830,7 +831,7 @@ class GraphAlgorithms:
         - This implementation safely supports non-integer weights
         - Return a dictionary of various path information including:
             - `path`: A list of node ids in the order they are visited
-            - `length`: The length of the path from the origin node to the destination node
+            - `weight`: The weight of the path from the origin node to the destination node: the sum of the weights of its edges, plus the start and exit distances
 
         Required Arguments:
 
@@ -851,9 +852,9 @@ class GraphAlgorithms:
             - Type: int | float | None
             - What: The range of distances held by one bucket. If None, 4 times the median finite edge weight of the graph (1 if that median is 0). The width is raised when needed, so that the ring (the list of buckets that the search reuses in turn) holds at most 65,536 buckets. Must be a finite number greater than 0, else a ValueError is raised. A start or exit distance must be below 2^61 times the width, else a ValueError is raised.
             - Default: None
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - What: If True, the search builds no path. The result holds the weight and an empty `path`.
             - Default: False
         """
         # Input Validation
@@ -1023,8 +1024,8 @@ class GraphAlgorithms:
         _last_search_in_thread.node_scans = node_scans
         if meeting_node == -1 or best_dist == float("inf"):
             raise PathNotFoundError(NOT_CONNECTED_MESSAGE)
-        if length_only:
-            return {"path": [], "length": best_dist}
+        if weight_only:
+            return {"path": [], "weight": best_dist}
 
         forward_path = self._reconstruct_path(meeting_node, forward_pred)
         # The backward predecessors lead from the meeting node to the destination
@@ -1034,7 +1035,7 @@ class GraphAlgorithms:
 
         return {
             "path": forward_path + backward_path,
-            "length": best_dist,
+            "weight": best_dist,
         }
 
     @algorithm(_use_kept_graph=True, _accepts_negative_weights=True)
@@ -1043,7 +1044,7 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         cycle_check_iterations: int | None = None,
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1074,9 +1075,9 @@ class GraphAlgorithms:
             - Type: int | None
             - What: The number of iterations to loop over before checking for negative cycles
             - Default: None (Then set to the number of nodes in the graph)
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - What: If True, the search builds no path. The result holds the weight and an empty `path`.
             - Default: False
         """
         # Input Validation
@@ -1120,7 +1121,7 @@ class GraphAlgorithms:
             distance_matrix, dest_dict
         )
         return self._get_search_result(
-            best_dest_node, best_dist, predecessor, length_only
+            best_dest_node, best_dist, predecessor, weight_only
         )
 
     def a_star(
@@ -1128,7 +1129,7 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         heuristic_fn: Callable[[int, int], int | float] | None = None,
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1158,16 +1159,16 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - What: If True, the search builds no path. The result holds the weight and an empty `path`.
             - Default: False
         """
         if heuristic_fn is None:
             return self.dijkstra(
                 origin_id=origin_id,
                 destination_id=destination_id,
-                length_only=length_only,
+                weight_only=weight_only,
             )
         _, dest_dict = self._input_check(origin_id, destination_id)
         # The estimate reads the destination nodes of this call. On a reduced
@@ -1188,7 +1189,7 @@ class GraphAlgorithms:
                 if len(dest_dict) <= _MAX_DESTINATION_NODES_WITH_HEURISTIC
                 else None
             ),
-            length_only=length_only,
+            weight_only=weight_only,
         )
 
     @algorithm(_use_kept_graph=True)
@@ -1197,7 +1198,7 @@ class GraphAlgorithms:
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
         estimate_to_destination: Callable[[int], int | float] | None,
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """Run the A* search of `a_star` on the search graph.
 
@@ -1210,11 +1211,11 @@ class GraphAlgorithms:
             estimate_to_destination: A lower bound of the distance from a node
                 to the destination, exit distance included. None calls no
                 heuristic.
-            length_only: If True, the search builds no path. The result holds
-                the length and an empty path.
+            weight_only: If True, the search builds no path. The result holds
+                the weight and an empty path.
 
         Returns:
-            The path and its length, as `a_star` returns them.
+            The path and its weight, as `a_star` returns them.
         """
         # Input Validation
         origin_dict, dest_dict = self._input_check(origin_id, destination_id)
@@ -1315,7 +1316,7 @@ class GraphAlgorithms:
                         )
         _last_search_in_thread.node_scans = node_scans
         return self._get_search_result(
-            best_dest_node, best_dist, predecessor, length_only
+            best_dest_node, best_dist, predecessor, weight_only
         )
 
     # Mark search entry points that handle reduction directly instead of
@@ -1329,14 +1330,14 @@ class GraphAlgorithms:
         latitudes: array | memoryview,
         longitudes: array | memoryview,
         radius: float,
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
 
         - A* with the great-circle (haversine) distance between nodes as its heuristic
         - Same result as `a_star` with `GeoGraph.haversine`; the C++ build computes the heuristic natively
-        - Called by `GeoGraph.get_shortest_path` when `heuristic_fn` is `GeoGraph.haversine`
+        - Called by `GeoGraph.get_route` when `heuristic_fn` is `GeoGraph.haversine`
 
         Required Arguments:
 
@@ -1355,13 +1356,13 @@ class GraphAlgorithms:
         - `radius`
             - Type: float
             - What: The bound of one radian of great circle, in the units of the graph weights
-            - Note: For the metric `length` it is the earth radius. For another metric, `get_shortest_path` passes the earth radius times `min_weight_per_length_unit`
+            - Note: For the metric `length` it is the earth radius. For another metric, `GeoGraph.get_route` passes the earth radius times `min_weight_per_length_unit`
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - What: If True, the search builds no path. The result holds the weight and an empty path.
             - Default: False
         """
         if len(latitudes) < len(self.graph) or len(longitudes) < len(
@@ -1397,7 +1398,7 @@ class GraphAlgorithms:
             origin_id=origin_id,
             destination_id=destination_id,
             heuristic_fn=heuristic_fn,
-            length_only=length_only,
+            weight_only=weight_only,
         )
 
     @algorithm(_use_kept_graph=True, _accepts_negative_weights=True)
@@ -1405,7 +1406,7 @@ class GraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1426,9 +1427,9 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty `path`.
+            - What: If True, the search builds no path. The result holds the weight and an empty `path`.
             - Default: False
         """
         # Input Validation
@@ -1467,7 +1468,7 @@ class GraphAlgorithms:
             distance_matrix, dest_dict
         )
         return self._get_search_result(
-            best_dest_node, best_dist, predecessor, length_only
+            best_dest_node, best_dist, predecessor, weight_only
         )
 
     # Both builds take this method: `scgraph/search/bmssp_search.py` explains it.
@@ -1477,7 +1478,7 @@ class GraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1500,16 +1501,16 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - What: If True, the search builds no path. The result holds the weight and an empty path.
             - Default: False
 
         Returns:
 
         - A dictionary with the following keys:
             - `path`: A list of node ids in the order they are visited from the origin node to the destination node
-            - `length`: The length of the path from the origin node to the destination node
+            - `weight`: The weight of the path from the origin node to the destination node: the sum of the weights of its edges, plus the start and exit distances
         """
         # Input Validation
         self._input_check(origin_id=origin_id, destination_id=destination_id)
@@ -1533,7 +1534,7 @@ class GraphAlgorithms:
                 start_distance = normalize_node_input(origin_id)[orig_node]
 
                 def find_route_in_the_tree_of_the_origin(
-                    level, origin_id, destination_id, length_only=False
+                    level, origin_id, destination_id, weight_only=False
                 ):
                     # `run_with_reduced` gives the ends in the kept ids of the
                     # last level. The first query from the origin builds its
@@ -1560,14 +1561,14 @@ class GraphAlgorithms:
                         best_kept_id,
                         start_distance + best_length,
                         tree["predecessors"],
-                        length_only,
+                        weight_only,
                     )
 
                 return self.run_with_reduced(
                     find_route_in_the_tree_of_the_origin,
                     origin_id=origin_id,
                     destination_id=destination_id,
-                    length_only=length_only,
+                    weight_only=weight_only,
                     _use_kept_graph=True,
                 )
             if self._cache[orig_node] == 0:
@@ -1578,13 +1579,13 @@ class GraphAlgorithms:
                 origin_id=origin_id,
                 destination_id=destination_id,
                 tree_data=self._cache[orig_node],
-                length_only=length_only,
+                weight_only=weight_only,
             )
 
         return self.dijkstra(
             origin_id=origin_id,
             destination_id=destination_id,
-            length_only=length_only,
+            weight_only=weight_only,
         )
 
     cached_shortest_path._is_graph_algorithm = True
@@ -1873,7 +1874,7 @@ class GraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1892,16 +1893,16 @@ class GraphAlgorithms:
 
         Optional Arguments:
 
-        - `length_only`
+        - `weight_only`
             - Type: bool
-            - What: If True, the search builds no path. The result holds the length and an empty path.
+            - What: If True, the search builds no path. The result holds the weight and an empty path.
             - Default: False
         """
         self._input_check(origin_id=origin_id, destination_id=destination_id)
         self._ensure_reduction()
         if self.is_same_chain(origin_id, destination_id):
             return self._dijkstra_on_same_chain(
-                origin_id, destination_id, length_only
+                origin_id, destination_id, weight_only
             )
         if self._tnr_graph is None:
             if self._tnr_settings is None:
@@ -1910,18 +1911,18 @@ class GraphAlgorithms:
         tnr_graph = self._tnr_graph
         if self._tnr_hierarchy_level > 0:
             return self.run_with_reduced(
-                lambda _g, origin_id, destination_id, length_only=False: tnr_graph.search(
-                    origin_id, destination_id, length_only=length_only
+                lambda _g, origin_id, destination_id, weight_only=False: tnr_graph.search(
+                    origin_id, destination_id, weight_only=weight_only
                 ),
                 origin_id=origin_id,
                 destination_id=destination_id,
                 is_bidirectional=True,
                 _max_descent_levels=self._tnr_hierarchy_level - 1,
                 _use_kept_graph=True,
-                length_only=length_only,
+                weight_only=weight_only,
             )
         res = tnr_graph.search(
-            origin_id, destination_id, length_only=length_only
+            origin_id, destination_id, weight_only=weight_only
         )
         res["path"] = self.expand_path(res["path"])
         return res
@@ -1932,7 +1933,7 @@ class GraphAlgorithms:
         self,
         origin_id: int | set[int] | dict[int, int | float],
         destination_id: int | set[int] | dict[int, int | float],
-        length_only: bool = False,
+        weight_only: bool = False,
     ) -> dict:
         """
         Function:
@@ -1947,17 +1948,17 @@ class GraphAlgorithms:
 
         Optional:
 
-        - length_only: If True, the search builds no path. The result holds the length and an empty path.
+        - weight_only: If True, the search builds no path. The result holds the weight and an empty path.
 
         Returns:
 
-        - A dictionary with 'path' and 'length' keys containing the shortest path and its length
+        - A dictionary with 'path' and 'weight' keys containing the shortest path and its weight
         """
         self._input_check(origin_id=origin_id, destination_id=destination_id)
         self._ensure_reduction()
         if self.is_same_chain(origin_id, destination_id):
             return self._dijkstra_on_same_chain(
-                origin_id, destination_id, length_only
+                origin_id, destination_id, weight_only
             )
         if self._ch_graph is None:
             if self._ch_settings is None:
@@ -1966,18 +1967,18 @@ class GraphAlgorithms:
         ch_graph = self._ch_graph
         if self._ch_hierarchy_level > 0:
             return self.run_with_reduced(
-                lambda _g, origin_id, destination_id, length_only=False: ch_graph.search(
-                    origin_id, destination_id, length_only=length_only
+                lambda _g, origin_id, destination_id, weight_only=False: ch_graph.search(
+                    origin_id, destination_id, weight_only=weight_only
                 ),
                 origin_id=origin_id,
                 destination_id=destination_id,
                 is_bidirectional=True,
                 _max_descent_levels=self._ch_hierarchy_level - 1,
                 _use_kept_graph=True,
-                length_only=length_only,
+                weight_only=weight_only,
             )
         res = ch_graph.search(
-            origin_id, destination_id, length_only=length_only
+            origin_id, destination_id, weight_only=weight_only
         )
         res["path"] = self.expand_path(res["path"])
         return res

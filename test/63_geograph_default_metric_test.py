@@ -40,11 +40,11 @@ def towns():
 def test_a_query_without_metric_minimises_the_default_metric(towns):
     towns.default_metric = "hours"
 
-    route = towns.get_shortest_path(POINT_OF_WEST, POINT_OF_EAST)
+    route = towns.get_route(POINT_OF_WEST, POINT_OF_EAST)
 
     # The way through NORTH: 2 km + 2 km, in 0.02 h + 0.02 h.
     assert route["length"] == pytest.approx(4.0)
-    assert route["metric_totals"]["hours"] == pytest.approx(0.04)
+    assert route["metric_weights"]["hours"] == pytest.approx(0.04)
 
 
 # An edit of the network removes its metrics. A query must then not return
@@ -54,4 +54,4 @@ def test_a_query_fails_when_the_geograph_lost_its_default_metric(towns):
     towns.remove_metric("hours")
 
     with pytest.raises(ValueError, match="`default_metric` of this geograph"):
-        towns.get_shortest_path(POINT_OF_WEST, POINT_OF_EAST)
+        towns.get_route(POINT_OF_WEST, POINT_OF_EAST)

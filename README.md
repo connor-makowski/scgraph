@@ -37,9 +37,9 @@ Get the shortest route by sea between Shanghai and Savannah, GA:
 from scgraph import GeoGraph
 
 world_sea = GeoGraph.load_geograph("world_sea")
-route = world_sea.get_shortest_path(
-    origin_node={"latitude": 31.23, "longitude": 121.47},
-    destination_node={"latitude": 32.08, "longitude": -81.09},
+route = world_sea.get_route(
+    origin={"latitude": 31.23, "longitude": 121.47},
+    destination={"latitude": 32.08, "longitude": -81.09},
 )
 print(route["length"])  # the km of the route
 ```
@@ -55,9 +55,9 @@ print(route["length"])  # the km of the route
 | Routes by rail | `world_rail` | `GeoGraph.load_geograph("world_rail")` |
 | Routes by road only | a released network, which the maintainers build and publish in a **network release** (a set of networks under one tag), with `node_modes`. The **node mode** of a node is the kind of place where the node is, such as `road`, `sea` or `port` | `GeoGraph.load_geograph("europe").select(node_modes=["road"])` |
 | Routes by road and by sea | a released network, with `node_modes` and the ports that join them | `GeoGraph.load_geograph("europe").select(node_modes=["road", "sea", "port"])` |
-| Routes by time, by cost or by CO2 | a released network, with a **metric**: a weight for each edge other than its length | `geograph.create_metric("hours", weight_per_km=...)`, then `get_shortest_path(..., metric="hours")` |
-| Routes that climb less, or burn less fuel on slopes | a released network, or any network after `add_elevations()`. Each edge then has its **elevation gain**: the metres that it climbs | `geograph.create_metric("climb", edge_weight_fn=lambda edge: edge["elevation_gain"], off_graph_weight_per_km=0)`, then `get_shortest_path(..., metric="climb")` |
-| Every best trade-off between two metrics, such as time and CO2 | a released network, with two metrics or more | `geograph.get_pareto_paths(origin_node, destination_node, ["hours", "co2"])` |
+| Routes by time, by cost or by CO2 | a released network, with a **metric**: a weight for each edge other than its length | `geograph.create_metric("hours", weight_per_km=...)`, then `get_route(..., metric="hours")` |
+| Routes that climb less, or burn less fuel on slopes | a released network, or any network after `add_elevations()`. Each edge then has its **elevation gain**: the metres that it climbs | `geograph.create_metric("climb", edge_weight_fn=lambda edge: edge["elevation_gain"], off_graph_weight_per_km=0)`, then `get_route(..., metric="climb")` |
+| Every best trade-off between two metrics, such as time and CO2 | a released network, with two metrics or more | `geograph.get_pareto_routes(origin, destination, ["hours", "co2"])` |
 | The same result later, on any machine | a released network, with the tag of its network release and the checksum `content_sha256` of its file (see the guide Networks) | `GeoGraph.load_geograph("europe", network_release=..., content_sha256=...)` |
 | A part of a large network, such as the Iberian Peninsula | a released network, cut by a bounding box `(south, west, north, east)`. The sea lanes, the ports and the airports stay whole | `GeoGraph.load_geograph("europe").select(bbox=(36.0, -9.5, 43.8, 3.3), node_modes_cut_by_bbox=["road", "rail", "rail_terminal"])` |
 | Current data for one region or several | a network built on your machine (needs `pip install scgraph[osm]`) | `GeoGraph.build_geograph("osm_region_multimodal", regions=["europe/denmark"])` |
@@ -81,7 +81,7 @@ europe = GeoGraph.load_geograph("europe")
 paris = {"latitude": 48.8566, "longitude": 2.3522}
 berlin = {"latitude": 52.52, "longitude": 13.405}
 
-route = europe.get_shortest_path(origin_node=paris, destination_node=berlin, output_legs=True)
+route = europe.get_route(origin=paris, destination=berlin, output_legs=True)
 for leg in route["legs"]:
     print(leg["edge_mode"], round(leg["length"]), "km")
 ```
@@ -98,10 +98,10 @@ Here the metric gives each edge a cost in euros.
 euros_per_km = {"road": 1.2, "rail": 0.4, "sea": 0.1, "air": 5}
 europe.create_metric("euros", weight_per_km=euros_per_km, off_graph_weight_per_km=1.2, weight_at_hub={"port": {"sea": 300}, "airport": {"air": 200}})
 
-route = europe.get_shortest_path(origin_node=paris, destination_node=berlin, metric="euros", output_legs=True)
-print(route["length"], route["metric_totals"]["euros"])  # the km and the euros of the cheapest route
+route = europe.get_route(origin=paris, destination=berlin, metric="euros", output_legs=True)
+print(route["length"], route["metric_weights"]["euros"])  # the km and the euros of the cheapest route
 for leg in route["legs"]:
-    print(leg["edge_mode"], round(leg["metric_totals"]["euros"]), "euros")
+    print(leg["edge_mode"], round(leg["metric_weights"]["euros"]), "euros")
 ```
 
 The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md) adds weighted sums, functions of an edge and closed canals.
@@ -141,7 +141,7 @@ A loader reduces its network once, and every query is then faster. With `cached_
 
 ```py
 for city in cities[1:]:  # many destinations from one origin
-    roads.get_shortest_path(origin_node=cities[0], destination_node=city, algorithm_fn="cached_shortest_path")
+    roads.get_route(origin=cities[0], destination=city, algorithm_fn="cached_shortest_path")
 ```
 
 The routing guide compares these and other methods in [Making Many Queries Fast](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#making-many-queries-fast).
@@ -164,21 +164,21 @@ The routing guide compares these and other methods in [Making Many Queries Fast]
 
 These notebooks open in Google Colab:
 
-- [Getting Started](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/getting_started.ipynb): load a released network, compute a route, draw it on a map, choose a network.
-- [One Trip by Sea, by Road and by Rail](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/route_examples.ipynb): keep each route by sea, by road or by rail with a metric, compare three routes.
-- [Shortest Tour of 14 Cities by Road](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/travelling_salesman.ipynb): compute a distance matrix, solve the travelling salesman problem (the shortest tour through all cities) with PuLP, a library for linear programs.
-- [Using OSMNx with SCGraph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/osmnx.ipynb): load OSM data with OSMNx, a library that downloads OpenStreetMap data, then solve for time and distance on bike networks.
-- [Creating A Multi-Path GeoJSON](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/multi_path_geojson.ipynb): export several routes as GeoJSON.
-- [Modifying A GeoGraph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/geograph_modifications.ipynb): close the Suez Canal with a metric, fix a sea lane, remove and add nodes and edges.
-- [Routes on a Multimodal Network](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/multimodal_networks.ipynb): read the legs of a route, route by road only and by hours, draw the routes on a map.
-- [Trade-offs between Time, Cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb): try several coefficients of a weighted sum of two metrics, find several of the best trade-offs, then every best trade-off with `get_pareto_paths`, draw them.
-- [Build the Network of a Region](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/build_a_region.ipynb): build Denmark from the newest OpenStreetMap extract, read its sources, check it.
-- [The Main Roads of a Country](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/roads_of_a_country.ipynb): load the roads of a released network, see their classes, compare the shortest route and the fastest route between two cities of Brazil.
-- [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb): build the streets of Boston and Cambridge once from an OpenStreetMap extract, with their classes and their turn restrictions, compare routes from MIT with and without the turn restrictions, find the fastest route, join the streets to the sea lanes of the world.
+- [Getting started with scgraph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/getting_started.ipynb): load a released network, compute a route, draw it on a map, choose a network.
+- [One trip by sea, by road and by rail](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/route_examples.ipynb): keep each route by sea, by road or by rail with a metric, compare three routes.
+- [Shortest tour of 14 cities by road](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/travelling_salesman.ipynb): compute a distance matrix, solve the travelling salesman problem (the shortest tour through all cities) with PuLP, a library for linear programs.
+- [Bike routes from an OSMnx graph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/osmnx.ipynb): load OSM data with OSMNx, a library that downloads OpenStreetMap data, then solve for time and distance on bike networks.
+- [Save several routes in one GeoJSON file](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/multi_path_geojson.ipynb): export several routes as GeoJSON.
+- [Change a network: close a canal, fix a sea lane](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/geograph_modifications.ipynb): close the Suez Canal with a metric, fix a sea lane, remove and add nodes and edges.
+- [Routes on a multimodal network](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/multimodal_networks.ipynb): read the legs of a route, route by road only and by hours, draw the routes on a map.
+- [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb): try several coefficients of a weighted sum of two metrics, find several of the best trade-offs, then every best trade-off with `get_pareto_routes`, draw them.
+- [Build the network of a region](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/build_a_region.ipynb): build Denmark from the newest OpenStreetMap extract, read its sources, check it.
+- [The main roads of a country](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/roads_of_a_country.ipynb): load the roads of a released network, see their classes, compare the shortest route and the fastest route between two cities of Brazil.
+- [The streets of a city](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb): build the streets of Boston and Cambridge once from an OpenStreetMap extract, with their classes and their turn restrictions, compare routes from MIT with and without the turn restrictions, find the fastest route, join the streets to the sea lanes of the world.
 - [The Streets of Each Traveler](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_for_each_traveler.ipynb): build the streets of a car, of a truck, of a bike and of a person on foot with the travel profile of each, compare the same trip on each network, join named lists, load railway lines, see what the traveler changes on a one-way street and for a truck too high for a tunnel.
 - [Delivery Rounds that Save Fuel on the Slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb): build the streets of Mexico City with the elevation gain and loss of each edge, plan one delivery round with the fewest km and with the fewest litres of a truck that gets lighter at each stop, see where the fuel goes.
-- [Export a Network to GeoJSON](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/export_to_geojson.ipynb): save the railways of a network with their classes and a metric, draw the file on a map, save a warehouse grid in x and y.
-- [Hilbert Order and Snapping Indexes](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/hilbert_and_spatial_indexing.ipynb): order nodes along a Hilbert curve (a line that visits every cell of a square grid), index points in a scattered order, compare `SnapIndex` (the snapping index of scgraph) with `GeoKDTree` (the k-d tree of the library `geokdtree`).
+- [Export a network to GeoJSON](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/export_to_geojson.ipynb): save the railways of a network with their classes and a metric, draw the file on a map, save a warehouse grid in x and y.
+- [Hilbert Sorting, `SnapIndex`, and `GeoKDTree`](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/hilbert_and_spatial_indexing.ipynb): order nodes along a Hilbert curve (a line that visits every cell of a square grid), index points in a scattered order, compare `SnapIndex` (the snapping index of scgraph) with `GeoKDTree` (the k-d tree of the library `geokdtree`).
 
 ## Public API
 
@@ -194,7 +194,7 @@ The public names of scgraph are the names of the table below. They keep working 
 | Lines and GeoJSON | `scgraph.sources.geojson`, `scgraph.geometry.visvalingam`, `scgraph.geometry.douglas_peucker` |
 | Building a network | `scgraph.pipelines` (`BUILDABLE_NETWORKS`, `CLASS_TABLE`, `download_file`) and its four pipeline modules, each with its `SOURCE_TABLE`, the command `python -m scgraph.pipelines`, `pipelines.derived_networks.derive_network_file`, `pipelines.steps.step1_osm_sources`, `pipelines.steps.step4_validation_cases` |
 | Reading OpenStreetMap | `scgraph.sources.osm`: the named lists of classes, such as `MAIN_ROADS` and `LOCAL_STREETS`, `HIGHWAY_VALUES` and `TRAVEL_PROFILE_TABLE`, for `GeoGraph.load_from_osm` and the OpenStreetMap pipelines |
-| Snapping and node order | `scgraph.snapping.SnapIndex`, `scgraph.geometry.get_hilbert_order` |
+| Snapping and node order | The method `get_closest_node_id` of `scgraph.GeoGraph`, `scgraph.snapping.SnapIndex`, `scgraph.geometry.get_hilbert_order` |
 
 In these modules, `__all__` lists the public names. Every other module and name is internal: it can change in any release.
 

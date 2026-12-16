@@ -30,7 +30,7 @@
 //   - find_routes_to_the_boundary runs in a query. It finds the routes to the boundary of a
 //     reduced origin or destination, when the reduction does not store them.
 //   - find_hidden_nodes_between, in a query: the hidden nodes of a route, to expand a path.
-//   - find_hidden_nodes_of_contracted_edge, in get_pareto_paths: the hidden nodes of a contracted
+//   - find_hidden_nodes_of_contracted_edge, in get_pareto_routes: the hidden nodes of a contracted
 //     edge of a reduction of several metrics. kept_node_graph.hpp explains this search (THE
 //     EXPANSION OF A CONTRACTED EDGE).
 //   The first three searches read one metric, and the sections of this file explain them.
@@ -162,7 +162,7 @@ void find_contracted_edges_of_the_chain(
 // the kept nodes. If `inverse` is true, it gives the routes to the boundary of
 // reduced_inverse_graph: one shortest route from each inbound node that reaches the node. When
 // `need_hidden` is true and `inverse` is true, each route also holds its hidden nodes; when
-// `need_hidden` is false (for example on a length-only query), hidden nodes are skipped. The
+// `need_hidden` is false (for example on a weight-only query), hidden nodes are skipped. The
 // routes of reduced_graph hold no hidden node, because no caller reads them.
 std::vector<RouteToTheBoundary> find_routes_to_the_boundary(
     const CsrGraph& edges, const GraphReduction& reduction, int node_id, bool inverse, bool need_hidden = true);

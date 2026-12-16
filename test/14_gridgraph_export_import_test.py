@@ -20,9 +20,9 @@ def exported_grid(tmp_path_factory):
         shape=_SHAPE,
         add_exterior_walls=True,
     )
-    grid.get_shortest_path(
-        origin_node=_ORIGIN,
-        destination_node=_DEST,
+    grid.get_route(
+        origin=_ORIGIN,
+        destination=_DEST,
         output_coordinate_path="list_of_lists",
         algorithm_fn="cached_shortest_path",
     )
@@ -39,14 +39,14 @@ def test_import_cached_path_matches(exported_grid):
         shape=_SHAPE,
         add_exterior_walls=True,
     )
-    original_output = original.get_shortest_path(
-        origin_node=_ORIGIN,
-        destination_node=_DEST,
+    original_output = original.get_route(
+        origin=_ORIGIN,
+        destination=_DEST,
         output_coordinate_path="list_of_lists",
     )
-    imported_output = exported_grid.get_shortest_path(
-        origin_node=_ORIGIN,
-        destination_node=_DEST,
+    imported_output = exported_grid.get_route(
+        origin=_ORIGIN,
+        destination=_DEST,
         output_coordinate_path="list_of_lists",
         algorithm_fn="cached_shortest_path",
     )
@@ -65,9 +65,9 @@ def test_import_keeps_cache_and_cached_path_matches_dijkstra(tmp_path):
         add_exterior_walls=True,
     )
     # This cached query stores the shortest path tree of the origin
-    grid.get_shortest_path(
-        origin_node=_ORIGIN,
-        destination_node=_DEST,
+    grid.get_route(
+        origin=_ORIGIN,
+        destination=_DEST,
         output_coordinate_path="list_of_lists",
         algorithm_fn="cached_shortest_path",
     )
@@ -77,17 +77,19 @@ def test_import_keeps_cache_and_cached_path_matches_dijkstra(tmp_path):
 
     # Verify that the cache was successfully imported
     cache = imported.graph_object.get_cache()
-    assert cache[imported.get_idx(**_ORIGIN)], "Cache was not imported properly"
+    assert cache[
+        imported.get_node_id(**_ORIGIN)
+    ], "Cache was not imported properly"
 
-    dijkstra_output = grid.get_shortest_path(
-        origin_node=_ORIGIN,
-        destination_node=_DEST,
+    dijkstra_output = grid.get_route(
+        origin=_ORIGIN,
+        destination=_DEST,
         output_coordinate_path="list_of_lists",
         algorithm_fn="dijkstra",
     )
-    imported_output = imported.get_shortest_path(
-        origin_node=_ORIGIN,
-        destination_node=_DEST,
+    imported_output = imported.get_route(
+        origin=_ORIGIN,
+        destination=_DEST,
         output_coordinate_path="list_of_lists",
         algorithm_fn="cached_shortest_path",
     )

@@ -7,7 +7,7 @@ def test_no_negative_cycle():
     output = graph.dijkstra_negative(
         origin_id=0, destination_id=1, cycle_check_iterations=10
     )
-    assert output == {"path": [0, 1], "length": -1}
+    assert output == {"path": [0, 1], "weight": -1}
 
 
 def test_negative_cycle_raises():
@@ -27,7 +27,7 @@ def test_bellman_ford_finds_the_shortest_path_through_a_negative_link(
 
     found = graph.bellman_ford(origin_id=0, destination_id=3)
 
-    assert found == {"path": [0, 2, 1, 3], "length": 0}
+    assert found == {"path": [0, 2, 1, 3], "weight": 0}
 
 
 def test_bellman_ford_goes_on_until_no_distance_changes(graph_class):
@@ -39,7 +39,7 @@ def test_bellman_ford_goes_on_until_no_distance_changes(graph_class):
 
     found = graph.bellman_ford(origin_id=29, destination_id=0)
 
-    assert found == {"path": list(range(29, -1, -1)), "length": 29}
+    assert found == {"path": list(range(29, -1, -1)), "weight": 29}
 
 
 def test_bellman_ford_reports_a_negative_cycle_off_the_path(graph_class):

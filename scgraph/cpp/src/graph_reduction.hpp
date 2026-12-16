@@ -7,9 +7,9 @@
 #include <utility>
 #include <vector>
 
-// build_graph_reduction builds the reduction of a graph: two smaller graphs that give the
-// same shortest lengths, for one metric or for several. Graph.create_reduction calls it with
-// the weights of the graph as its one metric.
+// build_graph_reduction builds the reduction of a graph: two smaller graphs where each
+// shortest route keeps its weight, for one metric or for several. Graph.create_reduction
+// calls it with the weights of the graph as its one metric.
 //
 // WHAT IT ANSWERS
 //   A reduction rule marks some nodes of a graph (node_marking.hpp). A marked node
@@ -98,10 +98,10 @@
 //      algorithm, and it has its own loop. This loop also accepts negative weights. A node
 //      that it takes again, with a smaller weight, keeps one edge, with the new weight and
 //      the new nearest hidden node. The loop throws NegativeCycleException when a search
-//      finds a cycle of negative length. Example: with one more edge from node 1 to node 3
+//      finds a cycle of negative weight. Example: with one more edge from node 1 to node 3
 //      of -4 hours, the search from node 1 takes node 3 at 1 hour, by the edge from node 3
 //      to node 1. The new edge then gives node 1 the distance -3. Node 1 is the kept node
-//      of the search, at 0: the cycle 1, 3, 1 has the length -3.
+//      of the search, at 0: the cycle 1, 3, 1 has the weight -3.
 //   3. Build reduced_inverse_graph in the same way, with searches that follow the edges
 //      forwards.
 //   4. Sort the edges of each reduced graph by row with a counting sort, which keeps the
@@ -129,14 +129,14 @@
 //     first route, or has its weights.
 //   - A shortest route of one metric is never dominated, except by a route with the same
 //     weight in this metric. So a row holds a route with the smallest weight of each metric.
-//     A search by one metric then finds the lengths of the original graph. Example: by the
+//     A search by one metric then finds the weights of the original graph. Example: by the
 //     hours, the best edge from node 0 to node 1 is edge 0, with 1 hour. By the kg, it is
 //     edge 1, with 3 kg.
 //   - Take one metric and a negative weight. A search can give a smaller distance to a node
 //     that it has already taken. It does so only when the route of the node that gives the
 //     smaller distance does not go through this node. Otherwise this route and the improving edge are a cycle of
-//     negative length, and the search throws. So the nodes before each node always form a
-//     route with no node twice. Each distance is at least the length of such a route, so the
+//     negative weight, and the search throws. So the nodes before each node always form a
+//     route with no node twice. Each distance is at least the weight of such a route, so the
 //     search ends. A search does not go through a kept node. So it does not see a cycle
 //     through two kept nodes. Such a cycle stays in the reduced graph, as it is in the
 //     original graph. It does not see a
@@ -209,7 +209,7 @@
 //   node 3 at (1, 1) and node 4 at (1, 2). It then takes node 1 at (1, 5) through node 2, and
 //   at (2, 3) through node 3. These two labels give the two contracted edges. The search drops
 //   the label (3, 4) of node 1 through node 4, because the label (2, 3) dominates it.
-//   A query reads this reduction in GraphReducer (graph_reducer.hpp). get_pareto_paths reads
+//   A query reads this reduction in GraphReducer (graph_reducer.hpp). get_pareto_routes reads
 //   it in kept_node_graph.hpp. searches_in_chain.hpp explains the searches of a query inside a
 //   chain.
 //
@@ -220,7 +220,7 @@
 //   - With several metrics, the search from a kept node keeps every route to each kept node
 //     that no other route dominates. WHY THE RESULT IS RIGHT gives the reasons.
 //   - The search of a query finds the routes to the boundary that the missing rows would hold.
-//     So a query gives the same lengths with both forms, and the same Pareto paths.
+//     So a query gives the same weights with both forms, and the same Pareto paths.
 //   - With one metric, this form adds the weights of a contracted edge from its destination
 //     (same order as reduced_graph with stored routes, opposite of reduced_inverse_graph). With
 //     several metrics, it adds them from its origin (opposite of reduced_graph with stored
@@ -240,8 +240,8 @@
 //   `max_edge_count_of_node_to_remove_beaten_edges`. The step reads a route of two edges only
 //   when the node between its two edges has no more edges out than the limit (part "The limit"
 //   of BEATEN EDGES). The limit 0 removes no edge,
-//   and the limit can keep some beaten edges. Every shortest length stays, up to rounding in
-//   its last digits.
+//   and the limit can keep some beaten edges. The weight of every shortest route stays, up to
+//   rounding in its last digits.
 //   The value comes from the setting of create_reduction(). The rule of its value "auto" is in
 //   scgraph/search/graph_utils.py. The second level reduces most kept nodes of the first level. So the
 //   nodes that it keeps are joined by many contracted edges (ARCHITECTURE.md, section 4), and
@@ -295,16 +295,16 @@
 //   reads 4 routes, one for each edge out of H.
 //
 //   Why the result is right.
-//   - No shortest length changes. With weights that are not negative, each edge of the route
-//     weighs no more than the route: 4 <= 7 and 3 <= 7. The route weighs less than the beaten
-//     edge: 7 < 9. So both edges of the route are lighter than the beaten edge.
+//   - Each shortest route keeps its weight. With weights that are not negative, each edge of
+//     the route weighs no more than the route: 4 <= 7 and 3 <= 7. The route weighs less than
+//     the beaten edge: 7 < 9. So both edges of the route are lighter than the beaten edge.
 //     Take a removed edge from u to v. The claim is that a route of edges that stay joins u to
 //     v, and weighs less than the edge. Take the removed edges from the lightest to the
 //     heaviest. The edge from u to k stays, or it is removed and lighter, so the claim already
 //     holds for it. The same is true of the edge from k to v. So u joins k, and k joins v, by
 //     edges that stay, with no more weight than the two edges. The claim holds for the edge
 //     from u to v.
-//     Example: from A to C, the shortest length is 7 before and after the step.
+//     Example: from A to C, the shortest route has the weight 7 before and after the step.
 //   - The step can remove only a part of the beaten edges, because of the limit. The claim
 //     still holds: each removed edge is beaten by a route of two lighter edges, and the proof by
 //     the order of the weights reads only these removed edges.
@@ -317,14 +317,14 @@
 //     stays. With "<=", the route through C beats the edge from A to B. The route through B
 //     beats the edge from A to C. Both edges go, and A loses every route to C.
 //   - In 64-bit numbers, 0.1 + 0.7 is below 0.8. So a route that ties with an edge in decimal
-//     can remove it, and a length can change in its last digits.
+//     can remove it, and a weight can change in its last digits.
 //   - An edge of infinite weight is closed. A route of two open edges beats it. A route through
 //     a closed edge has an infinite weight, so it beats no edge.
 //   - With one metric, a row holds one edge to each kept node, so the step never sees two edges
 //     between the same two nodes. With several metrics, a row can hold several edges to one
 //     kept node, and the kernel removes no edge.
-//   - The removal of an edge can break a cycle of negative length through kept nodes. A search
-//     then returns a length where it must raise NegativeCycleError. So the kernel removes no
+//   - The removal of an edge can break a cycle of negative weight through kept nodes. A search
+//     then returns a weight where it must raise NegativeCycleError. So the kernel removes no
 //     edge when a weight of reduced_graph is negative.
 //   - A query that starts or ends at a reduced node adds a route to the boundary. The row of
 //     the reduced node holds this route, or a search in the chain finds it in the graph. The
@@ -441,7 +441,7 @@ bool should_store_routes_to_the_boundary(int64_t kept_node_count, int64_t node_c
 // reduced node. Infinity closes an edge. With one metric, a weight can be negative. The caller
 // gives one metric or more, and arrays of a graph. Throws std::invalid_argument for a negative
 // weight with several metrics. Throws
-// NegativeCycleException (graph_utils.hpp) when a search finds a cycle of negative length. The
+// NegativeCycleException (graph_utils.hpp) when a search finds a cycle of negative weight. The
 // nodes of such a cycle are all reduced, or all reduced but one. The overload below describes
 // `routes_to_the_boundary`, `is_higher_level`,
 // `max_edge_count_of_node_to_remove_beaten_edges`, and the error for SEARCHED with a negative

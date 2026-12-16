@@ -66,7 +66,7 @@ def _find_shortest_route_over_water(mask, port, target):
         (great_circle_km(port, mask.get_cell_centre(cell)), cell)
         for cell in water
     )
-    between_cells_km = Graph(graph).dijkstra(first_cell, target_cell)["length"]
+    between_cells_km = Graph(graph).dijkstra(first_cell, target_cell)["weight"]
     return SimpleNamespace(
         first_cell=first_cell,
         leg_km=leg_km,

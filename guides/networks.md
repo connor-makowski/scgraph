@@ -48,11 +48,11 @@ europe = GeoGraph.load_geograph("europe")
 
 paris = {"latitude": 48.8566, "longitude": 2.3522}
 berlin = {"latitude": 52.52, "longitude": 13.405}
-route = europe.get_shortest_path(origin_node=paris, destination_node=berlin)
+route = europe.get_route(origin=paris, destination=berlin)
 route["length"]  # the km of the shortest route
 
 roads = europe.select(node_modes=["road"])
-roads.get_shortest_path(origin_node=paris, destination_node=berlin)["length"]  # the km by road
+roads.get_route(origin=paris, destination=berlin)["length"]  # the km by road
 ```
 
 The **node mode** of a node is the kind of place where the node is: `road`, `rail`, `sea`, `port`, `airport` or `rail_terminal`.
@@ -272,7 +272,7 @@ rail.create_metric(
 )
 rotterdam = {"latitude": 51.92, "longitude": 4.48}
 milan = {"latitude": 45.46, "longitude": 9.19}
-route = rail.get_shortest_path(origin_node=rotterdam, destination_node=milan, metric="freight_hours")
+route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hours")
 ```
 
 **A part as a file.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
@@ -305,6 +305,7 @@ door_to_door = GeoGraph.join([paris, boston, world])
 ```
 
 - A connector joins a port or an airport to a road node within 20 km. It joins a rail terminal to a road node within 20 km, or to a rail node within 10 km. Its length is the straight line times 1.2. `hub_node_modes` chooses the node modes of the hubs that get connectors.
+- A road node is a node of the node mode `road`, and a rail node is a node of the node mode `rail`. A geograph whose node mode has no name gets no connector, and a warning gives its position, such as `geographs[1]`. The argument `node_mode` of `load_from_geojson`, `load_from_osm` and `load_from_osmnx_graph` gives the name.
 - `connection_points` joins two geographs at points that you give. [Joining GeoGraphs](https://github.com/connor-makowski/scgraph/blob/main/guides/custom_graphs.md#joining-geographs) shows it on two graphs of your own.
 - A join adds edges at the hubs and at the connection points only. Two geographs of neighbouring regions are not joined at their border: build them together with `build_geograph(..., regions=[...])`.
 - The node ids change. The joined geograph keeps the metric `length` only. Create the other metrics on it. It keeps the elevations when every geograph has them.
@@ -327,23 +328,25 @@ ann_arbor = GeoGraph.load_from_osmnx_graph(osmnx_graph, off_graph_speed_in_km_pe
 
 origin = {"latitude": 42.2808, "longitude": -83.7430}
 destination = {"latitude": 42.2622, "longitude": -83.7482}
-shortest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination)
-fastest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination, metric="travel_time")
-print(fastest["length"], fastest["metric_totals"]["travel_time"])  # its km, then its seconds
+shortest = ann_arbor.get_route(origin=origin, destination=destination)
+fastest = ann_arbor.get_route(origin=origin, destination=destination, metric="travel_time")
+print(fastest["length"], fastest["metric_weights"]["travel_time"])  # its km, then its seconds
 ```
 
 The `length` of an edge is its distance, in km. When every edge has a `travel_time`, the geograph keeps it as the metric `travel_time`, in seconds. One geograph then gives the shortest route and the fastest route. `off_graph_speed_in_km_per_hour` is the speed from the origin or the destination to its node.
 
 The geograph also keeps the `highway` value of each edge as its class. The **edge mode** of a class is the kind of transport of its edges: here `road`. OSMnx has already chosen the ways and their directions, so `load_from_osmnx_graph` takes no travel profile and no classes.
 
+The node mode of the geograph is `road` when each class has the edge mode `road`. Otherwise, the node mode has no name. The edges of a graph of railway lines have no `highway` value, so the graph has no class. Give `node_mode="rail"` to its load, so that `GeoGraph.join` joins it to a rail terminal.
+
 **The default metric.** The **default metric** of a geograph is the metric of a query that names no metric. `geograph.default_metric` gives its name. It is `length` after the load.
 
 ```py
 # A query that names no metric now finds the fastest route
 ann_arbor.default_metric = "travel_time"
-fastest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination)
-print(fastest["length"], fastest["metric_totals"]["travel_time"])  # still its km, then its seconds
-shortest = ann_arbor.get_shortest_path(origin_node=origin, destination_node=destination, metric="length")
+fastest = ann_arbor.get_route(origin=origin, destination=destination)
+print(fastest["length"], fastest["metric_weights"]["travel_time"])  # still its km, then its seconds
+shortest = ann_arbor.get_route(origin=origin, destination=destination, metric="length")
 ```
 
 OSMnx can give several edges from one node to another. The geograph keeps the shortest edge, by length, with its class, its travel time and its shape. It also keeps the shortest edge, by length, of each other class, with a new node at its middle. So the metric `travel_time` holds the travel time of the shortest edge of a class, and another edge of this class may be faster.
@@ -361,7 +364,7 @@ Two arguments choose the ways of the network:
 
 A way is kept when its class is in `classes` and the travel profile may take it.
 
-The network has one node mode: `road` for roads, paths and ferries, or `rail` for railway lines. So `select(node_modes=["road"])`, `snap_to_node_modes=["road"]` and `GeoGraph.join` work on it as on a released network.
+The network has one node mode: `road` for roads, paths and ferries, or `rail` for railway lines. So `select(node_modes=["road"])`, `snap_to_node_modes=["road"]` and `GeoGraph.join` work on it as on a released network. The classes of a `way_filter_fn` that scgraph does not know give a node mode without a name. `node_mode` gives the name, such as `node_mode="road"`.
 
 ```py
 # Every road and street that a car may take, and the ferries; one-way streets are respected
@@ -379,7 +382,7 @@ michigan_motorways = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=M
 michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWAY_LINES)
 ```
 
-`load_from_osm` reads the file at each call. `build_geograph("osm_extract_ways", pipeline_options=...)` downloads the extract, builds the same network once and keeps it in the cache. The notebook [The Streets of a City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb) shows how.
+`load_from_osm` reads the file at each call. `build_geograph("osm_extract_ways", pipeline_options=...)` downloads the extract, builds the same network once and keeps it in the cache. The notebook [The streets of a city](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb) shows how.
 
 ### The Travel Profiles
 
@@ -550,6 +553,12 @@ rail.save_as_geojson("oceania_rail.geojson")
 lanes = GeoGraph.load_from_geojson("council_cycle_network.geojson", class_property="type")
 lanes.create_metric("hours", weight_per_km=1 / 15, class_weight_per_km={"shared_lane": 1 / 12}, units="h")
 lanes.save_as_scgraph("council_cycle_network.scgraph")
+```
+
+The node mode of the lines has no name, because scgraph cannot know what the lines are. Give the name with `node_mode`, so that `GeoGraph.join` joins the lines to a hub:
+
+```py
+railways = GeoGraph.load_from_geojson("company_railways.geojson", node_mode="rail")
 ```
 
 **The metadata of a network file.** The header of a `.scgraph` file stores the pipeline, the sources with the date of their data, and the software of the build. `get_scgraph_info` reads the header, with the credit line to cite (`attribution`) and the `content_sha256`.

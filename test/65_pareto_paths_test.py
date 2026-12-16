@@ -1,5 +1,5 @@
-"""Tests of `GeoGraph.get_pareto_paths`: every path between two points that no other
-path dominates, for several metrics."""
+"""Tests of `GeoGraph.get_pareto_routes`: every route between two points that no
+other route dominates, for several metrics."""
 
 import random
 import re
@@ -131,19 +131,19 @@ def _grid_geograph():
     }
 
 
-def _paths_and_totals(results):
+def _paths_and_weights(results):
     return [
         (
             result["path"],
-            result["metric_totals"]["hours"],
-            result["metric_totals"]["euros"],
+            result["metric_weights"]["hours"],
+            result["metric_weights"]["euros"],
         )
         for result in results
     ]
 
 
 @REDUCTIONS
-def test_pareto_paths_include_the_path_that_no_weighted_sum_finds(
+def test_pareto_routes_include_the_route_that_no_weighted_sum_finds(
     iterations, reduction_rule
 ):
     geograph = _example_geograph()
@@ -151,28 +151,31 @@ def test_pareto_paths_include_the_path_that_no_weighted_sum_finds(
         iterations=iterations, reduction_rule=reduction_rule
     )
 
-    results = geograph.get_pareto_paths(
+    results = geograph.get_pareto_routes(
         ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
     )
 
-    assert _paths_and_totals(results) == [
+    assert _paths_and_weights(results) == [
         ([0, 1, 3], 1, 10),
         ([0, 2, 3], 6, 6),
         ([0, 3], 10, 1),
     ]
 
 
-def test_max_paths_keeps_the_paths_with_the_smallest_first_total():
-    results = _example_geograph().get_pareto_paths(
-        ORIGIN, DESTINATION, ["hours", "euros"], max_paths=2, output_path=True
+def test_max_routes_keeps_the_routes_with_the_smallest_first_weight():
+    results = _example_geograph().get_pareto_routes(
+        ORIGIN, DESTINATION, ["hours", "euros"], max_routes=2, output_path=True
     )
 
-    assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 2, 3], 6, 6)]
+    assert _paths_and_weights(results) == [
+        ([0, 1, 3], 1, 10),
+        ([0, 2, 3], 6, 6),
+    ]
 
 
-def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
+def test_dominance_tolerance_drops_a_route_close_to_a_returned_route():
     # A (1, 10) is at most twice B (6, 6) in hours and in euros
-    results = _example_geograph().get_pareto_paths(
+    results = _example_geograph().get_pareto_routes(
         ORIGIN,
         DESTINATION,
         ["hours", "euros"],
@@ -180,10 +183,10 @@ def test_dominance_tolerance_drops_a_path_close_to_a_returned_path():
         output_path=True,
     )
 
-    assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
+    assert _paths_and_weights(results) == [([0, 1, 3], 1, 10), ([0, 3], 10, 1)]
 
 
-def test_a_path_is_not_returned_when_another_has_the_same_first_total_and_a_smaller_second_total():
+def test_a_route_is_not_returned_when_another_has_the_same_first_weight_and_a_smaller_second_weight():
     # The paths 0-1 and 0-2-1 both reach node 1 in 1 hour. The path 0-1 has
     # 5 euros. The path 0-2-1 has 2 euros, so it dominates the path 0-1. The two
     # paths have the same hours, so only their euros decide which path the search
@@ -191,11 +194,11 @@ def test_a_path_is_not_returned_when_another_has_the_same_first_total_and_a_smal
     # path 0-2-1-3 (2 hours, 3 euros) dominates it.
     edges = {(0, 1): (1, 5), (0, 2): (0.5, 1), (2, 1): (0.5, 1), (1, 3): (1, 1)}
 
-    results = _example_geograph(edges=edges).get_pareto_paths(
+    results = _example_geograph(edges=edges).get_pareto_routes(
         ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
     )
 
-    assert _paths_and_totals(results) == [([0, 2, 1, 3], 2, 3)]
+    assert _paths_and_weights(results) == [([0, 2, 1, 3], 2, 3)]
 
 
 def _example_search():
@@ -229,7 +232,7 @@ def _reduced_grid_search():
     ],
     ids=["example", "reduced grid"],
 )
-def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths(
+def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_routes(
     build_search, max_search_labels, expected, hours_below
 ):
     geograph, origin, destination = build_search()
@@ -237,7 +240,7 @@ def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths(
     with pytest.warns(
         UserWarning, match=re.escape(f"'hours' is below {hours_below}.")
     ):
-        results = geograph.get_pareto_paths(
+        results = geograph.get_pareto_routes(
             origin,
             destination,
             ["hours", "euros"],
@@ -245,33 +248,36 @@ def test_a_search_stopped_by_max_search_labels_returns_its_first_pareto_paths(
             output_path=True,
         )
 
-    assert _paths_and_totals(results) == expected
+    assert _paths_and_weights(results) == expected
 
 
-def test_a_search_stopped_before_its_first_path_raises_a_memory_error():
+def test_a_search_stopped_before_its_first_route_raises_a_memory_error():
     # With a limit of 5 labels, the search stops before round 3, which finds A
     with pytest.raises(MemoryError, match="max_search_labels=5"):
-        _example_geograph().get_pareto_paths(
+        _example_geograph().get_pareto_routes(
             ORIGIN, DESTINATION, ["hours", "euros"], max_search_labels=5
         )
 
 
-def test_pareto_paths_take_no_edge_that_a_metric_closes():
+def test_pareto_routes_take_no_edge_that_a_metric_closes():
     # Without the edge 0 -> 3, C = 0-3 is no longer a path
     results = _example_geograph(
         edges_closed_in_euros=[(0, 3)]
-    ).get_pareto_paths(
+    ).get_pareto_routes(
         ORIGIN, DESTINATION, ["hours", "euros"], output_path=True
     )
 
-    assert _paths_and_totals(results) == [([0, 1, 3], 1, 10), ([0, 2, 3], 6, 6)]
+    assert _paths_and_weights(results) == [
+        ([0, 1, 3], 1, 10),
+        ([0, 2, 3], 6, 6),
+    ]
 
 
 @REDUCTIONS
 @pytest.mark.parametrize(
     "points", [(ORIGIN, DESTINATION), (DESTINATION, ORIGIN)], ids=["0-3", "3-0"]
 )
-def test_no_path_with_open_edges_raises_path_not_found(
+def test_no_route_with_open_edges_raises_path_not_found(
     iterations, reduction_rule, points
 ):
     # The edges into node 3 are closed in euros, and no edge enters node 0. The
@@ -282,10 +288,10 @@ def test_no_path_with_open_edges_raises_path_not_found(
     )
 
     with pytest.raises(PathNotFoundError):
-        geograph.get_pareto_paths(*points, ["hours", "euros"])
+        geograph.get_pareto_routes(*points, ["hours", "euros"])
 
 
-def test_the_bound_of_a_stopped_search_is_the_total_of_the_next_pareto_path():
+def test_the_bound_of_a_stopped_search_is_the_weight_of_the_next_pareto_route():
     # Each edge is as many km long as it has hours, so the length orders the
     # paths as the hours do. Each point is 0.01 degree from its node: each path
     # has two off-graph legs. With 6 labels, the search stops before it takes
@@ -300,12 +306,12 @@ def test_the_bound_of_a_stopped_search_is_the_total_of_the_next_pareto_path():
     )
 
     with pytest.warns(UserWarning) as warning:
-        geograph.get_pareto_paths(
+        geograph.get_pareto_routes(
             origin,
             destination,
             ["length", "euros"],
             max_search_labels=6,
-            output_units="m",
+            output_length_units="m",
         )
 
     bound = float(
@@ -315,14 +321,14 @@ def test_the_bound_of_a_stopped_search_is_the_total_of_the_next_pareto_path():
     assert length_of_b * (1 - 1e-5) < bound <= length_of_b
 
 
-def test_length_is_a_metric_of_the_pareto_paths():
+def test_length_is_a_metric_of_the_pareto_routes():
     # Each edge is 1 km long: C = 0-3 is the shortest path and the cheapest
-    results = _example_geograph().get_pareto_paths(
+    results = _example_geograph().get_pareto_routes(
         ORIGIN, DESTINATION, ["length", "euros"], output_path=True
     )
 
     assert [
-        (result["path"], result["length"], result["metric_totals"]["euros"])
+        (result["path"], result["length"], result["metric_weights"]["euros"])
         for result in results
     ] == [([0, 3], 1, 1)]
 
@@ -342,13 +348,13 @@ def test_length_is_a_metric_of_the_pareto_paths():
         ),
     ],
 )
-def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
+def test_a_reduced_geograph_returns_the_pareto_routes_of_the_network(
     reduction_rule, ends, routes_to_the_boundary
 ):
     # Both reduction rules reduce the four named nodes. "origin" and "middle"
     # are in two chains: the search reads the reduction. The route into
     # "middle" passes a hidden node, which reduced_inverse_graph gives. One
-    # Pareto path takes the second road from hub 8 to hub 14. In the reduction,
+    # Pareto route takes the second road from hub 8 to hub 14. In the reduction,
     # this road is a parallel edge. A parallel edge joins the same two nodes as
     # another edge. "first" and "last" are in one chain: the search runs on the
     # network. The search from "origin" to "middle" on the network makes 66
@@ -361,7 +367,7 @@ def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
     # runs on the network, so this case has no form with searched routes.
     geograph, points = _grid_geograph()
     origin, destination = (points[name] for name in ends)
-    expected = geograph.get_pareto_paths(
+    expected = geograph.get_pareto_routes(
         origin, destination, ["hours", "euros"], output_path=True
     )
     geograph.create_reduction(
@@ -369,7 +375,7 @@ def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
         routes_to_the_boundary=routes_to_the_boundary,
     )
 
-    results = geograph.get_pareto_paths(
+    results = geograph.get_pareto_routes(
         origin,
         destination,
         ["hours", "euros"],
@@ -377,18 +383,18 @@ def test_a_reduced_geograph_returns_the_pareto_paths_of_the_network(
         output_path=True,
     )
 
-    assert _paths_and_totals(results) == _paths_and_totals(expected)
+    assert _paths_and_weights(results) == _paths_and_weights(expected)
 
 
 def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
     # The pass through keeps the nodes 0 and 3, and the row of node 0 holds A, B
     # and C: A dominates D = 0-1-2-3. The metric "tolls" has 1 euro on the edges
-    # of D and 10 on the other edges, so D becomes a Pareto path. The geograph
+    # of D and 10 on the other edges, so D becomes a Pareto route. The geograph
     # builds its reduction again, and the search must read the graph of the
     # kept nodes of the new reduction, not the one of the first search.
     geograph = _example_geograph()
     geograph.create_reduction(reduction_rule="pass_through")
-    geograph.get_pareto_paths(ORIGIN, DESTINATION, ["hours", "euros"])
+    geograph.get_pareto_routes(ORIGIN, DESTINATION, ["hours", "euros"])
     geograph.create_metric(
         "tolls",
         weight_per_km=1,
@@ -398,15 +404,15 @@ def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
         },
     )
 
-    results = geograph.get_pareto_paths(
+    results = geograph.get_pareto_routes(
         ORIGIN, DESTINATION, ["hours", "tolls"], output_path=True
     )
 
     assert [
         (
             result["path"],
-            result["metric_totals"]["hours"],
-            result["metric_totals"]["tolls"],
+            result["metric_weights"]["hours"],
+            result["metric_weights"]["tolls"],
         )
         for result in results
     ] == [([0, 1, 3], 1, 11), ([0, 1, 2, 3], 6, 3)]
@@ -417,7 +423,7 @@ def test_a_reduced_geograph_follows_a_metric_created_after_a_search():
     [
         {"metrics": ["hours"]},
         {"metrics": ["hours", "hours"]},
-        {"max_paths": 0},
+        {"max_routes": 0},
         {"dominance_tolerance": -1},
         {"max_search_labels": 0},
     ],
@@ -427,7 +433,7 @@ def test_a_wrong_argument_raises_a_value_error_that_names_it(wrong_argument):
     (name,) = wrong_argument
 
     with pytest.raises(ValueError, match=name):
-        _example_geograph().get_pareto_paths(ORIGIN, DESTINATION, **arguments)
+        _example_geograph().get_pareto_routes(ORIGIN, DESTINATION, **arguments)
 
 
 @needs_the_cpp_extension

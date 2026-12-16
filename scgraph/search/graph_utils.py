@@ -14,9 +14,9 @@ for both builds. `ReductionSettings`, `CHSettings`, and `TNRSettings`
 hold saved reduction and hierarchy settings.
 `read_target_names` checks the `targets` argument of `prepare()` and
 `reset_cache()`. `list_graph_algorithms` lists the public search algorithms of
-a `Graph`. `BUILTIN_LENGTH_ONLY_ALGORITHMS` lists the built-in searches that
-accept `length_only`, and `supports_length_only` checks whether an algorithm
-accepts it.
+a `Graph`. `BUILTIN_WEIGHT_ONLY_ALGORITHMS` lists the built-in searches that
+accept `weight_only`, and `supports_weight_only` checks whether an algorithm
+accepts it. `check_search_result_has_weight` checks the result of an algorithm.
 """
 
 import inspect
@@ -48,7 +48,7 @@ GRAPH_RESET_CACHE_TARGETS = frozenset(
 )
 
 
-BUILTIN_LENGTH_ONLY_ALGORITHMS: frozenset[str] = frozenset(
+BUILTIN_WEIGHT_ONLY_ALGORITHMS: frozenset[str] = frozenset(
     {
         "dijkstra",
         "bidirectional_dijkstra",
@@ -65,18 +65,41 @@ BUILTIN_LENGTH_ONLY_ALGORITHMS: frozenset[str] = frozenset(
 )
 
 
-def supports_length_only(
+def supports_weight_only(
     algorithm_fn: str | Callable, search_function: Callable
 ) -> bool:
-    """Return True when `search_function` accepts a `length_only` keyword."""
+    """Return True when `search_function` accepts a `weight_only` keyword."""
     if isinstance(algorithm_fn, str) and (
-        algorithm_fn in BUILTIN_LENGTH_ONLY_ALGORITHMS
+        algorithm_fn in BUILTIN_WEIGHT_ONLY_ALGORITHMS
     ):
         return True
     try:
-        return "length_only" in inspect.signature(search_function).parameters
+        return "weight_only" in inspect.signature(search_function).parameters
     except (TypeError, ValueError):
         return False
+
+
+def check_search_result_has_weight(search_result: dict) -> None:
+    """Check that a search algorithm returned the weight of the route.
+
+    A search algorithm returns a dict with `path`, the node ids of the route,
+    and `weight`, the sum of the weights of its edges: `{"path": [0, 2],
+    "weight": 7.5}`. A search with `weight_only=True` returns no path, so the
+    check reads `weight` only. `GeoGraph.get_route` and
+    `GridGraph.get_route` call it after each search of `algorithm_fn`.
+
+    Args:
+        search_result: The dict that the search algorithm returned.
+
+    Raises:
+        TypeError: The result has no key `weight`.
+    """
+    if "weight" not in search_result:
+        raise TypeError(
+            "algorithm_fn must return a dict with the keys 'path' and "
+            f"'weight', not one with the keys {list(search_result)!r}. "
+            "Release 4.0 renamed the key 'length' to 'weight'."
+        )
 
 
 def list_graph_algorithms(graph_object: object) -> list[str]:
@@ -635,7 +658,7 @@ def check_number(value: object, name: str) -> None:
 
     Args:
         value: The value to check.
-        name: The name of the value in the message, such as "distance".
+        name: The name of the value in the message, such as "weight".
 
     Raises:
         TypeError: `value` is not a real number.
@@ -1068,7 +1091,7 @@ class GraphUtils:
             raise ValueError("Cache must be the same length as the graph")
         self._cache = new_cache
 
-    def get(self, idx: int) -> dict[int, int | float]:
+    def get(self, node_id: int) -> dict[int, int | float]:
         """
         Function:
 
@@ -1076,7 +1099,7 @@ class GraphUtils:
 
         Required Arguments:
 
-        - `idx`:
+        - `node_id`:
             - Type: int
             - What: The id of the node to get the adjacency dictionary for
 
@@ -1087,9 +1110,9 @@ class GraphUtils:
 
         Raises:
 
-        - ValueError if `idx` is not the id of a node of the graph
+        - ValueError if `node_id` is not the id of a node of the graph
         """
-        return self._graph[check_node_id(idx, len(self._graph), "Node")]
+        return self._graph[check_node_id(node_id, len(self._graph), "Node")]
 
 
 class GraphModifiers:
@@ -1151,7 +1174,7 @@ class GraphModifiers:
         self,
         origin_id: int,
         destination_id: int,
-        distance: float,
+        weight: float,
         symmetric: bool = False,
     ) -> None:
         """
@@ -1167,9 +1190,9 @@ class GraphModifiers:
         - `destination_id`:
             - Type: int
             - What: The id of the destination node
-        - `distance`:
+        - `weight`:
             - Type: int | float
-            - What: The distance between the origin and destination nodes
+            - What: The weight of the edge from the origin node to the destination node
         - `symmetric`:
             - Type: bool
             - What: Whether to add the edge symmetrically (i.e., add an edge from destination to origin as well)
@@ -1177,19 +1200,19 @@ class GraphModifiers:
 
         Raises:
 
-        - `TypeError`: A node id is not an integer, or the distance is not a number
-        - `ValueError`: The origin id or the destination id is not in the graph, or the distance is NaN
+        - `TypeError`: A node id is not an integer, or the weight is not a number
+        - `ValueError`: The origin id or the destination id is not in the graph, or the weight is NaN
         """
         origin_id = check_node_id(origin_id, len(self._graph), "Origin node")
         destination_id = check_node_id(
             destination_id, len(self._graph), "Destination node"
         )
-        check_number(distance, "distance")
+        check_number(weight, "weight")
         if origin_id == destination_id:
             return
-        self._graph[origin_id][destination_id] = distance
+        self._graph[origin_id][destination_id] = weight
         if symmetric:
-            self._graph[destination_id][origin_id] = distance
+            self._graph[destination_id][origin_id] = weight
         self._record_edit()
 
     def remove_node(

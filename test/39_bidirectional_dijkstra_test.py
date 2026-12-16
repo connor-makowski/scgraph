@@ -24,7 +24,7 @@ _DISCONNECTED_DATA = [
     {6: 1},
 ]
 
-_EXPECTED = {"path": [0, 2, 1, 3, 5], "length": 10}
+_EXPECTED = {"path": [0, 2, 1, 3, 5], "weight": 10}
 
 
 def test_basic_bidirectional(graph_class):
@@ -36,12 +36,12 @@ def test_basic_bidirectional(graph_class):
 
     # Origin == Destination
     res_same = g.bidirectional_dijkstra(origin_id=3, destination_id=3)
-    assert res_same["length"] == 0
+    assert res_same["weight"] == 0
     assert res_same["path"] == [3]
 
     # Multi-origin
     res_multi = g.bidirectional_dijkstra(origin_id={0, 4}, destination_id=5)
-    assert res_multi["length"] == 9  # 4 -> 3 (3) + 3 -> 5 (6) = 9
+    assert res_multi["weight"] == 9  # 4 -> 3 (3) + 3 -> 5 (6) = 9
     assert res_multi["path"] == [4, 3, 5]
 
     # All-pairs equivalence with standard Dijkstra
@@ -49,10 +49,10 @@ def test_basic_bidirectional(graph_class):
         for v in range(len(_GRAPH_DATA)):
             d_res = g.dijkstra(u, v)
             bi_res = g.bidirectional_dijkstra(u, v)
-            assert abs(d_res["length"] - bi_res["length"]) < 1e-6
+            assert abs(d_res["weight"] - bi_res["weight"]) < 1e-6
             # Path weight verification
             assert (
-                abs(g.get_path_weight(bi_res["path"]) - d_res["length"]) < 1e-6
+                abs(g.get_path_weight(bi_res["path"]) - d_res["weight"]) < 1e-6
             )
 
 
@@ -76,11 +76,11 @@ def test_directed_asymmetric(graph_class):
     g = graph_class(data)
 
     res = g.bidirectional_dijkstra(0, 3)
-    assert res["length"] == 6.0
+    assert res["weight"] == 6.0
     assert res["path"] == [0, 1, 2, 3]
 
     res_back = g.bidirectional_dijkstra(3, 1)
-    assert res_back["length"] == 101.0
+    assert res_back["weight"] == 101.0
     assert res_back["path"] == [3, 0, 1]
 
 
@@ -90,8 +90,8 @@ def test_bidirectional_dijkstra_on_marnet(marnet):
     for u, v in test_pairs:
         d_res = g.dijkstra(u, v)
         bi_res = g.bidirectional_dijkstra(u, v)
-        assert abs(d_res["length"] - bi_res["length"]) < 1e-5
-        assert abs(g.get_path_weight(bi_res["path"]) - d_res["length"]) < 1e-5
+        assert abs(d_res["weight"] - bi_res["weight"]) < 1e-5
+        assert abs(g.get_path_weight(bi_res["path"]) - d_res["weight"]) < 1e-5
 
 
 def test_bidirectional_dijkstra_on_us_freeway(built_in):
@@ -100,8 +100,8 @@ def test_bidirectional_dijkstra_on_us_freeway(built_in):
     for u, v in test_pairs:
         d_res = g.dijkstra(u, v)
         bi_res = g.bidirectional_dijkstra(u, v)
-        assert abs(d_res["length"] - bi_res["length"]) < 1e-5
-        assert abs(g.get_path_weight(bi_res["path"]) - d_res["length"]) < 1e-5
+        assert abs(d_res["weight"] - bi_res["weight"]) < 1e-5
+        assert abs(g.get_path_weight(bi_res["path"]) - d_res["weight"]) < 1e-5
 
 
 # A search from both ends, and create_reduction(), read the inverse graph. The
