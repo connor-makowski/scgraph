@@ -928,7 +928,7 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
 
 
 # On a reduction of two levels, the cached tree holds the nodes that the last
-# level keeps. The first grid of GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES keeps 5
+# level keeps. The grid of 4 x 4 nodes of GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES keeps 5
 # nodes at its second level, and its node 0 is reduced. So the tree of node 0
 # holds 6 distances, each the distance of the graph without reduction.
 def test_cached_tree_on_two_levels_holds_the_distances_of_the_graph(

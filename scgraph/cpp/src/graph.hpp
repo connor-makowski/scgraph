@@ -121,11 +121,11 @@ private:
     // One end of a query, with its entries on each level (find_route_weights explains them).
     // entries_on_each_level[i] holds node ids of levels[i]. Its last item holds the kept ids of
     // the last level, so it has one item more than levels.
-    struct EntriesOnEachLevel {
+    struct EndOnEachLevel {
         std::vector<const Graph*> levels;
         std::vector<std::vector<std::pair<int, double>>> entries_on_each_level;
     };
-    EntriesOnEachLevel find_entries_on_each_level(std::vector<std::pair<int, double>> entries_of_the_end,
+    EndOnEachLevel find_entries_on_each_level(std::vector<std::pair<int, double>> entries_of_the_end,
                                                   bool is_destination) const;
     static KeptTreeData kept_shortest_path_tree(
         const CsrGraph& g,
@@ -190,7 +190,8 @@ public:
     // Cached shortest path
     GraphResult cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false);
     // The weight of cached_shortest_path from each origin to each destination, or infinity. A
-    // route to a destination may end at any of its node ids.
+    // route to a destination may end at any of its node ids. Each destination holds one valid
+    // node id or more.
     std::vector<std::vector<double>> find_route_weights(
         const std::vector<int>& origin_ids, const std::vector<std::vector<int>>& node_ids_of_each_destination);
 

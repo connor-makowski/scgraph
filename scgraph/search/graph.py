@@ -1553,13 +1553,13 @@ class GraphAlgorithms:
                             },
                         )
                         self._kept_cache[orig_node] = tree
-                    best_kept_id, best_length = self._find_best_destination(
+                    best_kept_id, best_weight = self._find_best_destination(
                         tree["distance_matrix"],
                         normalize_node_input(destination_id),
                     )
                     return self._get_search_result(
                         best_kept_id,
-                        start_distance + best_length,
+                        start_distance + best_weight,
                         tree["predecessors"],
                         weight_only,
                     )
@@ -1588,6 +1588,10 @@ class GraphAlgorithms:
             weight_only=weight_only,
         )
 
+    # `run_with_reduced` gives the search the graph of the last level, and the
+    # trees belong to the graph of the caller. So the method calls
+    # `run_with_reduced` itself, without the decorator `algorithm`, and this
+    # mark keeps it in the list of the algorithms.
     cached_shortest_path._is_graph_algorithm = True
 
     def _find_route_weights(

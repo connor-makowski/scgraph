@@ -411,9 +411,7 @@ def get_reduction_method(graph_object):
     """The method that reduces a graph or a geograph in the version: create_reduction(),
     or reduce() in a version without create_reduction(), such as 3.6.0. Both take
     `iterations` first."""
-    return (
-        getattr(graph_object, "create_reduction", None) or graph_object.reduce
-    )
+    return getattr(graph_object, "create_reduction", None) or graph_object.reduce
 
 
 def get_route_method(geo):
@@ -572,11 +570,7 @@ def bench_reduction_state(
     # take more time for a while, and each row measures its algorithm alone.
     algorithms = (
         ALGORITHMS
-        + [
-            hierarchy[:2]
-            for hierarchy in HIERARCHIES
-            if should_build_hierarchies
-        ]
+        + [hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies]
         + [("bmssp", "BMSSP")]
     )
     for section, weight_only, suffix in (
@@ -691,8 +685,7 @@ def bench_western_europe(results):
 def load_network(net, reduce_iterations):
     """The geograph of a built-in network, loaded with `reduce_iterations` of 0 (no
     reduction) or -1 (the default reduction). A version without `reduce_iterations`
-    records the default reduction in each load: for 0, the function then drops it.
-    """
+    records the default reduction in each load: for 0, the function then drops it."""
     from scgraph import GeoGraph
 
     try:
@@ -1036,10 +1029,10 @@ def bench_misc_with_automatic_levels(results):
     south, north, west, east = WESTERN_EUROPE_BOX
     lats = [south + 1 + i * (north - south - 2) / n for i in range(n)]
     lons = [west + 1 + i * (east - west - 2) / n for i in range(n)]
-    dm_nodes = [{"latitude": a, "longitude": o} for a in lats for o in lons]
+    points = [{"latitude": a, "longitude": o} for a in lats for o in lons]
     ms, dm = timed(
         geo.distance_matrix,
-        dm_nodes,
+        points,
         off_graph_circuity=1,
     )
     results.cell(
@@ -1518,7 +1511,9 @@ def markdown_tables(cells, geokdtree_version):
                 sorted(
                     columns.items(),
                     key=lambda item: (
-                        order.index(item[0]) if item[0] in order else len(order)
+                        order.index(item[0])
+                        if item[0] in order
+                        else len(order)
                     ),
                 )
             )

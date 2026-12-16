@@ -1334,9 +1334,9 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 
 // find_route_weights gives the weight of the shortest route from each origin to each
 // destination, as cached_shortest_path(origin_id, destination_id, true) gives it, or infinity
-// when no route joins them. GeoGraph.distance_matrix calls it. It answers N origins and M
-// destinations with N trees, where N * M calls of cached_shortest_path would each replace the
-// two ends again at every level. The terms are those of reduced_query.hpp.
+// when no route joins them. GeoGraph.distance_matrix calls it. It builds one tree for each
+// origin, and it replaces each end once. One call of cached_shortest_path for each pair would
+// replace both ends again at every level. The terms are those of reduced_query.hpp.
 //
 // WHAT IT ANSWERS
 //   An origin is one node id. A destination is a list of node ids, where a route may end, such
@@ -1358,7 +1358,7 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 //      builds it from the entries of the origin, or reads it from kept_cache_. The weight of a
 //      pair is the smallest sum of a tree distance and the distance of a destination entry with
 //      the same kept id.
-//   3. On each level, find_shorter_routes_in_chains takes each chain that holds an entry of the
+//   3. On each level, lower_weights_with_routes_in_chains takes each chain that holds an entry of the
 //      origin. It skips a destination when the smallest distance of the origin in the chain,
 //      plus the smallest distance of the destination in the chain, is not below the weight of
 //      the pair. When a destination is left, one Dijkstra runs from the origin entries of the
@@ -1376,7 +1376,7 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 //   and B keeps the weight 1.
 //
 // WHY THE RESULT IS RIGHT
-//   These are the reasons of run_reduced_entries, for every pair at once. A route that passes
+//   The proof of run_reduced_entries holds for each pair. A route that passes
 //   through a kept node of the last level enters its kept graph at an entry of the origin, and
 //   leaves it at an entry of the destination: step 2 gives the shortest such route. A route
 //   that passes through no kept node of some level stays inside one chain of this level,
@@ -1384,15 +1384,18 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 //   or more, so a route in a chain is not shorter than the sum of the two smallest distances,
 //   and the skip of step 3 is right. For the same reason, a node beyond the stop distance gives
 //   no destination a route below the weight of its pair.
-Graph::EntriesOnEachLevel Graph::find_entries_on_each_level(std::vector<std::pair<int, double>> entries_of_the_end,
+Graph::EndOnEachLevel Graph::find_entries_on_each_level(std::vector<std::pair<int, double>> entries_of_the_end,
                                                             bool is_destination) const {
-    EntriesOnEachLevel end{{this}, {std::move(entries_of_the_end)}};
-    // The map of the thread, which no query uses during this call. A new map would allocate one
-    // slot for each kept node of each level, for each end.
-    if (tl_reduced_scratch.boundary_stack.empty()) {
-        tl_reduced_scratch.boundary_stack.resize(1);
+    EndOnEachLevel end{{this}, {std::move(entries_of_the_end)}};
+    // A new map would allocate one slot for each kept node of each level, for each end. The call
+    // takes the map of the thread at the depth that no query uses: a query that runs on this
+    // thread, such as an A* search whose heuristic calls find_route_weights, holds the maps of
+    // the depths below (run_reduced_entries).
+    auto& boundary_stack = tl_reduced_scratch.boundary_stack;
+    if (boundary_stack.size() <= tl_reduced_scratch.depth) {
+        boundary_stack.resize(tl_reduced_scratch.depth + 1);
     }
-    StampedBoundaryMap& boundary_map = tl_reduced_scratch.boundary_stack.front().first;
+    StampedBoundaryMap& boundary_map = boundary_stack[tl_reduced_scratch.depth].first;
     while (true) {
         const Graph& level = *end.levels.back();
         level.ensure_kept_graph();
@@ -1420,10 +1423,12 @@ struct DestinationEntryInChain {
     double distance;
 };
 
-// Step 3 of find_route_weights, for one origin on one level. origin_entries are the entries of
-// the origin on this level. destination_entries are the entries of all the destinations on this
+// Step 3 of find_route_weights, for one origin on one level: it lowers the weights of
+// weight_to_each_destination. search_same_chain_intra (reduced_query.hpp) serves one pair: it
+// keeps one best target and stops at one bound. This search serves every destination of a
+// chain, so it has its own loop. origin_entries are the entries of the origin on this level. destination_entries are the entries of all the destinations on this
 // level, sorted by chain id, then by destination, then by distance.
-void find_shorter_routes_in_chains(const GraphReducer& level,
+void lower_weights_with_routes_in_chains(const GraphReducer& level,
                                    const std::vector<std::pair<int, double>>& origin_entries,
                                    const std::vector<DestinationEntryInChain>& destination_entries,
                                    std::vector<double>& weight_to_each_destination, ReducedQueryScratch& scratch) {
@@ -1493,7 +1498,8 @@ void find_shorter_routes_in_chains(const GraphReducer& level,
                 }
             }
         }
-        // A reached distance is the weight of a route, so a skipped destination gets no smaller sum
+        // Each reached distance is the weight of a real route. So the minimum is right for every
+        // destination of the chain, also for a destination that the test above skipped.
         for (auto entry = chain_begin; entry != chain_end; ++entry) {
             if (state[entry->node_id].stamp == stamp) {
                 double& weight = weight_to_each_destination[entry->destination_index];
@@ -1526,7 +1532,7 @@ std::vector<std::vector<double>> Graph::find_route_weights(
         }
         return weights;
     }
-    std::vector<EntriesOnEachLevel> destinations;
+    std::vector<EndOnEachLevel> destinations;
     for (const auto& node_ids : node_ids_of_each_destination) {
         std::vector<std::pair<int, double>> entries;
         for (const int node_id : node_ids) {
@@ -1557,7 +1563,7 @@ std::vector<std::vector<double>> Graph::find_route_weights(
     }
     for (size_t i = 0; i < origin_ids.size(); ++i) {
         input_check(origin_ids[i], origin_ids[i]);
-        const EntriesOnEachLevel origin = find_entries_on_each_level({{origin_ids[i], 0.0}}, false);
+        const EndOnEachLevel origin = find_entries_on_each_level({{origin_ids[i], 0.0}}, false);
         auto tree = kept_cache_.find(origin_ids[i]);
         if (tree == kept_cache_.end()) {
             tree = kept_cache_.emplace(origin_ids[i], kept_shortest_path_tree(origin.levels.back()->get_kept_graph(),
@@ -1570,7 +1576,7 @@ std::vector<std::vector<double>> Graph::find_route_weights(
             }
         }
         for (size_t level_index = 0; level_index < levels.size(); ++level_index) {
-            find_shorter_routes_in_chains(*levels[level_index], origin.entries_on_each_level[level_index],
+            lower_weights_with_routes_in_chains(*levels[level_index], origin.entries_on_each_level[level_index],
                                           destination_entries_of_each_level[level_index], weights[i],
                                           tl_reduced_scratch);
         }

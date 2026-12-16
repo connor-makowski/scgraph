@@ -534,7 +534,7 @@ def my_search(graph, origin_id, destination_id, **kwargs):
 * **With `bidirectional=True`**: The function can also read `graph.search_inverse_graph`.
 * **On a graph with higher levels** (section 4, step 4): It runs the function on the graph of the last level. The argument `graph` is then that graph, and `graph.search_graph` is its reduced graph. The nodes of this graph are the kept ids of the level below, from 0 to K-1. The decorator gives the origin and the destination in these ids, and returns the path in the node ids of the caller's graph. A function that reads node ids from another argument, such as a list of distances by node id, sets `uses_caller_graph=True`.
 * **The built-in algorithms**: They search the kept graph of the last level, not `search_graph`. `contraction_hierarchy` and `tnr` search the hierarchy of the deepest level that keeps 32 nodes or more.
-* **With `uses_caller_graph=True`**: It runs the function on the caller's graph at the first reduction level, and `graph` is always the caller's graph. A function needs this option when it reads data owned by the caller's graph, such as cached trees or a custom attribute.
+* **With `uses_caller_graph=True`**: It runs the function on the caller's graph at the first reduction level, and `graph` is always the caller's graph. A function needs this option when it reads data owned by the caller's graph, such as a custom attribute.
 * **On a graph that is not reduced**: It calls the function directly.
 
 ---
