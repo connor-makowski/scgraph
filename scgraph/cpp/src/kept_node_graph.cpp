@@ -210,7 +210,7 @@ std::pair<std::vector<std::vector<int32_t>>, double> find_pareto_paths_on_reduct
 
     // 3. The search
     std::vector<std::span<const double>> query_weight_spans(query_weights.begin(), query_weights.end());
-    auto [paths, first_key_at_stop] =
+    auto [paths, first_key_at_stop, label_count] =
         find_pareto_paths(node_first_edge_ids, edge_destination_node_ids, query_weight_spans, query_origin_ids,
                           query_destination_ids, max_paths, dominance_tolerance, max_search_labels);
 

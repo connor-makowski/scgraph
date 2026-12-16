@@ -50,9 +50,15 @@ from scgraph.network_model.turn_restrictions import (
 
 try:
     from scgraph.cpp import find_pareto_paths, find_pareto_paths_on_reduction
+
+    # The split by edge modes of `get_pareto_routes` is an experiment of the C++
+    # kernel alone, and the C++ kernel also returns its count of labels.
+    _HAS_CPP_PARETO_KERNEL = True
 except ImportError:
     from scgraph.search.pareto_paths import find_pareto_paths
     from scgraph.search.kept_node_graph import find_pareto_paths_on_reduction
+
+    _HAS_CPP_PARETO_KERNEL = False
 
 if TYPE_CHECKING:  # Only for annotations.
     from scgraph.search.graph_backend import Graph
@@ -1163,6 +1169,7 @@ class GeoGraphRouting:
         output_path: bool = False,
         output_legs: bool = False,
         get_intermediate_nodes: bool | None = None,
+        bound_split_edge_modes: list[str] | None = None,
     ) -> list[dict]:
         """
         Function:
@@ -1257,6 +1264,11 @@ class GeoGraphRouting:
             - Type: bool
             - What: If True, each coordinate path holds the shape of each edge (if it exists)
             - Default: self.default_get_intermediate_nodes
+        - `bound_split_edge_modes`
+            - Type: list of str | None
+            - What: Experimental. Up to 4 edge modes of the geograph, such as ['air', 'sea']. The search keeps one lower bound for each set of these edge modes that the rest of a route uses (THE SPLIT BY EDGE MODES in `scgraph/cpp/src/pareto_paths.hpp`). The Pareto routes stay the same
+            - Default: None (no split)
+            - Note: Only with the C++ extension, and on a geograph without reduction (`remove_reduction()`). After each search of the network, `_last_pareto_label_count` holds the count of labels of the search
 
         Raises:
 
@@ -1268,6 +1280,8 @@ class GeoGraphRouting:
         max_routes, max_search_labels = self._check_pareto_arguments(
             metrics, max_routes, dominance_tolerance, max_search_labels
         )
+        edge_split_bits = self._build_edge_split_bits(bound_split_edge_modes)
+        self._last_pareto_label_count = None
         origin_coordinates = read_query_point(origin, "origin")
         destination_coordinates = read_query_point(destination, "destination")
         if get_intermediate_nodes is None:
@@ -1310,6 +1324,8 @@ class GeoGraphRouting:
                 max_paths=max_routes or 0,
                 dominance_tolerance=dominance_tolerance,
                 max_search_labels=max_search_labels or 0,
+                edge_split_bits=edge_split_bits,
+                split_count=len(bound_split_edge_modes or ()),
             )
             # The search stopped at max_search_labels: the paths found are the
             # Pareto paths whose weight in the first metric is below
@@ -1400,6 +1416,8 @@ class GeoGraphRouting:
         max_paths: int,
         dominance_tolerance: float,
         max_search_labels: int,
+        edge_split_bits: array | None = None,
+        split_count: int = 0,
     ) -> tuple[list[tuple[list[int], list[int]]], float]:
         """Return (node ids, edge ids) of each Pareto path from a node of
         `origin_node_ids` to a node of `destination_node_ids`, and
@@ -1408,7 +1426,11 @@ class GeoGraphRouting:
         searches the graph of the kept nodes of its reduction. It searches the
         network when an origin node and a destination node are in one chain,
         or when its reduction has the lengths alone: the metrics of the query
-        are then lengths and sums of lengths."""
+        are then lengths and sums of lengths. `edge_split_bits` and
+        `split_count` come from `_build_edge_split_bits`: the search of the
+        network splits its bounds by these edge modes. The search of the network
+        with the C++ kernel stores its count of labels in
+        `_last_pareto_label_count`."""
         if reduction_with_weights is not None:
             reduction, kept_node_graph, weights, inverse_weights = (
                 reduction_with_weights
@@ -1423,15 +1445,33 @@ class GeoGraphRouting:
             node_first_edge_ids, edge_destination_node_ids, _ = (
                 self._read_edge_arrays()
             )
-            found_paths, first_key_at_stop = find_pareto_paths(
-                node_first_edge_ids,
-                edge_destination_node_ids,
-                [self._read_metric_weights(metric) for metric in metrics],
-                origin_node_ids,
-                destination_node_ids,
-                max_paths=max_paths,
-                dominance_tolerance=dominance_tolerance,
-                max_search_labels=max_search_labels,
+            weights_of_metrics = [
+                self._read_metric_weights(metric) for metric in metrics
+            ]
+            if not _HAS_CPP_PARETO_KERNEL:
+                return find_pareto_paths(
+                    node_first_edge_ids,
+                    edge_destination_node_ids,
+                    weights_of_metrics,
+                    origin_node_ids,
+                    destination_node_ids,
+                    max_paths=max_paths,
+                    dominance_tolerance=dominance_tolerance,
+                    max_search_labels=max_search_labels,
+                )
+            found_paths, first_key_at_stop, self._last_pareto_label_count = (
+                find_pareto_paths(
+                    node_first_edge_ids,
+                    edge_destination_node_ids,
+                    weights_of_metrics,
+                    origin_node_ids,
+                    destination_node_ids,
+                    max_paths=max_paths,
+                    dominance_tolerance=dominance_tolerance,
+                    max_search_labels=max_search_labels,
+                    edge_split_bits=edge_split_bits,
+                    split_count=split_count,
+                )
             )
             return found_paths, first_key_at_stop
         metric_weights = [
@@ -1483,6 +1523,58 @@ class GeoGraphRouting:
         return [
             (path, edge_ids) for _, path, edge_ids in kept_paths
         ], first_key_at_stop
+
+    def _build_edge_split_bits(
+        self, bound_split_edge_modes: list[str] | None
+    ) -> array | None:
+        """Return the byte of each edge for the split by edge modes of
+        `get_pareto_routes`, by edge id: bit i is set when the edge mode of the
+        class of the edge is `bound_split_edge_modes[i]`. An edge without a
+        class has no bit. Return None for None or an empty list.
+
+        Raises:
+            NotImplementedError: `bound_split_edge_modes` is given without the
+                C++ extension.
+            ValueError: A name is not an edge mode of the geograph, is given
+                twice, or there are more than 4 names; or the geograph is
+                reduced.
+        """
+        if bound_split_edge_modes is None:
+            return None
+        if not _HAS_CPP_PARETO_KERNEL:
+            raise NotImplementedError(
+                "bound_split_edge_modes needs the C++ extension."
+            )
+        check_is_not_string(bound_split_edge_modes, "bound_split_edge_modes")
+        if not bound_split_edge_modes:
+            return None
+        edge_modes = {class_row["edge_mode"] for class_row in self.class_table}
+        if (
+            len(bound_split_edge_modes) > 4
+            or len(set(bound_split_edge_modes)) != len(bound_split_edge_modes)
+            or not edge_modes.issuperset(bound_split_edge_modes)
+        ):
+            raise ValueError(
+                "bound_split_edge_modes must name up to 4 edge modes of the "
+                f"geograph, each one once: got {bound_split_edge_modes!r}, and "
+                f"the edge modes are {sorted(map(str, edge_modes))!r}."
+            )
+        if self._read_reduction() is not None:
+            raise ValueError(
+                "bound_split_edge_modes needs a geograph without reduction: "
+                "call remove_reduction() first."
+            )
+        # The bits of each class id; the class id 255 (no class) keeps 0
+        split_bits_of_class = bytearray(256)
+        for class_id, class_row in enumerate(self.class_table):
+            if class_row["edge_mode"] in bound_split_edge_modes:
+                split_bits_of_class[class_id] = 1 << (
+                    bound_split_edge_modes.index(class_row["edge_mode"])
+                )
+        return array(
+            "B",
+            bytes(self._read_edge_class_ids()).translate(split_bits_of_class),
+        )
 
     def _check_pareto_arguments(
         self,

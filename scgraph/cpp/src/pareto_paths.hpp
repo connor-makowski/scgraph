@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -43,8 +44,8 @@
 //     kernel copies the weights into one array with the weights of each edge together, one
 //     for each metric, so that the search reads an edge at one place.
 //   - The "lower bound" of a node in a metric: the smallest total of this metric from the
-//     node to a destination node. lower_bounds[node_id * metric_count + metric_id] holds
-//     it, where metric_count is the count of metrics.
+//     node to a destination node. bounds[node_id * metric_count + metric_id] holds it,
+//     where metric_count is the count of metrics (one class, in THE SPLIT BY EDGE MODES).
 //     Example: the lower bounds of node 0 are (1, 1), of node 1 (0.5, 5), of node 2 (3, 3)
 //     and of node 3 (0, 0).
 //   - A "label" is a path from an origin node to a node, with its total in each metric. A
@@ -194,6 +195,48 @@
 //   label is kept, and B is returned. With a dominance_tolerance of 1, 10 euros is not
 //   above 2 * 6 = 12 euros. So the label is dropped, and the result is A and C.
 //
+// THE SPLIT BY EDGE MODES (AN EXPERIMENT)
+//   On a network of several edge modes, one lower bound for each metric can mix two kinds
+//   of rest of route: the hours of a flight with the euros of a ship. The split keeps the
+//   bounds of each kind apart. The caller names up to 4 "split edge modes", such as air
+//   and sea, and gives for each edge one byte, edge_split_bits: bit i is set when the edge
+//   is of split edge mode i. split_count is the count of split edge modes.
+//   - The "class" of a route from a node to a destination is the set of split edge modes
+//     that it uses. With air and sea, a route has one of four classes: none, sea, air, or
+//     both. The class id is the set as bits: bit i for split edge mode i.
+//   - The "bound" of a node in a class and a metric is the smallest total of this metric of
+//     a route of this class from the node to a destination node. Step 1 finds it with
+//     Dijkstra's algorithm on the reversed edges, once for each class and each metric. The
+//     search runs on one "layer" for each set of split edge modes. The layer of a node is
+//     the set of split edge modes of the route from this node to the destination. The
+//     search starts at each destination node in the layer of no mode, at 0. An edge of the
+//     split edge mode i takes the search from a layer S to the layer S with i added. The
+//     search skips each edge of a split edge mode outside the class. The bound of a node is
+//     its distance in the layer of the class itself. The kernel keeps these bounds alone:
+//     bounds[(node_id * class_count + class_id) * metric_count + metric_id], where
+//     class_count is 2 to the power split_count.
+//   - A label has one key in each metric for each class of its node with a finite bound in
+//     every metric: its total plus the bound of the class. The test of step 3 against the
+//     Pareto paths found so far drops the label only when each of these classes has its keys
+//     dominated, with the tolerance. The "queue class" of a node is its class with finite
+//     bounds and the smallest bound in the first metric. Its keys order the queue. A node
+//     with no class of finite bounds gets no label. The test at a node does not change.
+//   - Example: in the example above, the edge 0 -> 3 is of the split edge mode sea (bit 0)
+//     and the edge 1 -> 3 of the split edge mode air (bit 1). Node 0 has the bounds
+//     (6, 6) in the class none (path 0-2-3), (10, 1) in the class sea (path 0-3) and (1, 10)
+//     in the class air (path 0-1-3). It has no route that uses both modes. Without the
+//     split, its lower bounds (1, 1) take the hours of the air route and the euros of the
+//     sea route. Its queue class is air, so the first key of a label at node 0 is the same
+//     as without the split.
+//   - Why the result stays right: each route that continues a label has a class, and its
+//     totals are not below the keys of the label in this class. So a dropped label cannot
+//     start a Pareto path that a found path does not dominate or tie. The smallest bound
+//     in the first metric of the classes of a node is at most the weight of an edge plus
+//     the same bound at the end of the edge, as in step 1 without the split. So the queue
+//     returns the labels as without the split.
+//   - Without the split (split_count 0), there is one class and one layer, and the kernel
+//     makes the same labels as above.
+//
 // THE COST
 //   The search first runs Dijkstra's algorithm once for each metric, to find the lower
 //   bounds. For label_count labels, the queue then takes a time of
@@ -238,16 +281,17 @@
 // edges can join the same two nodes: the edge ids say which one the path takes.
 using ParetoPath = std::pair<std::vector<int32_t>, std::vector<int32_t>>;
 
-// Returns the Pareto paths found, and first_key_at_stop: the first key of the next label
-// when the search stopped at max_search_labels, or infinity when it did not stop there.
-// max_paths is the largest count of paths to return, and the search stops when it has
-// made more than max_search_labels labels; 0 means no limit for each. The caller gives two
-// metrics or more, one weight of each metric for each edge, and origin and destination nodes
-// of the graph, and checks max_paths, dominance_tolerance and max_search_labels.
-std::pair<std::vector<ParetoPath>, double> find_pareto_paths(std::span<const int32_t> node_first_edge_ids,
-                                                             std::span<const int32_t> edge_destination_node_ids,
-                                                             const std::vector<std::span<const double>>& weights_of_metrics,
-                                                             const std::vector<int64_t>& origin_node_ids,
-                                                             const std::vector<int64_t>& destination_node_ids,
-                                                             int64_t max_paths, double dominance_tolerance,
-                                                             int64_t max_search_labels);
+// Returns the Pareto paths found, first_key_at_stop: the first key of the next label
+// when the search stopped at max_search_labels, or infinity when it did not stop there, and
+// the count of labels that the search made. max_paths is the largest count of paths to
+// return, and the search stops when it has made more than max_search_labels labels; 0 means
+// no limit for each. The caller gives two metrics or more, one weight of each metric for
+// each edge, and origin and destination nodes of the graph, and checks max_paths,
+// dominance_tolerance and max_search_labels. edge_split_bits is empty, or holds one byte for
+// each edge; split_count is from 0 to 4, and 0 when edge_split_bits is empty (THE SPLIT BY
+// EDGE MODES).
+std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
+    std::span<const int32_t> node_first_edge_ids, std::span<const int32_t> edge_destination_node_ids,
+    const std::vector<std::span<const double>>& weights_of_metrics, const std::vector<int64_t>& origin_node_ids,
+    const std::vector<int64_t>& destination_node_ids, int64_t max_paths, double dominance_tolerance,
+    int64_t max_search_labels, std::span<const uint8_t> edge_split_bits = {}, int split_count = 0);

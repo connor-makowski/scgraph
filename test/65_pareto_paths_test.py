@@ -474,7 +474,7 @@ def test_both_builds_return_the_same_pareto_paths(us_freeway):
     python_paths, python_first_key_at_stop = find_pareto_paths(
         *arguments, **limits
     )
-    cpp_paths, cpp_first_key_at_stop = find_pareto_paths_in_cpp(
+    cpp_paths, cpp_first_key_at_stop, _ = find_pareto_paths_in_cpp(
         *arguments, **limits
     )
 

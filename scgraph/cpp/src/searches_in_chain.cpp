@@ -468,9 +468,8 @@ std::vector<int32_t> find_hidden_nodes_of_contracted_edge(const GraphEdgeArrays&
     }
     node_first_edge_ids.push_back(static_cast<int32_t>(edge_destination_node_ids.size()));
     const std::vector<std::span<const double>> weight_spans(weights_of_metrics.begin(), weights_of_metrics.end());
-    const std::vector<ParetoPath> paths = find_pareto_paths(node_first_edge_ids, edge_destination_node_ids, weight_spans,
-                                                            {origin_index}, {origin_index + 1}, 0, 0.0, 0)
-                                              .first;
+    const std::vector<ParetoPath> paths = std::get<0>(find_pareto_paths(
+        node_first_edge_ids, edge_destination_node_ids, weight_spans, {origin_index}, {origin_index + 1}, 0, 0.0, 0));
     // closest_path is the route with the smallest difference to `weights`. kept_node_graph.hpp
     // defines the difference (THE EXPANSION OF A CONTRACTED EDGE).
     const ParetoPath* closest_path = nullptr;
