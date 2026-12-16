@@ -1170,6 +1170,7 @@ class GeoGraphRouting:
         output_legs: bool = False,
         get_intermediate_nodes: bool | None = None,
         bound_split_edge_modes: list[str] | None = None,
+        bound_witness_routes: bool = False,
     ) -> list[dict]:
         """
         Function:
@@ -1269,6 +1270,11 @@ class GeoGraphRouting:
             - What: Experimental. Up to 4 edge modes of the geograph, such as ['air', 'sea']. The search keeps one lower bound for each set of these edge modes that the rest of a route uses (THE SPLIT BY EDGE MODES in `scgraph/cpp/src/pareto_paths.hpp`). The Pareto routes stay the same
             - Default: None (no split)
             - Note: Only with the C++ extension, and on a geograph without reduction (`remove_reduction()`). After each search of the network, `_last_pareto_label_count` holds the count of labels of the search
+        - `bound_witness_routes`
+            - Type: bool
+            - What: Experimental. If True, the search first finds one witness route for each class of `bound_split_edge_modes` (one class without them) and each metric: the route of the class with the smallest weight in this metric. These routes drop labels, and enter the result (WITNESS ROUTES in `scgraph/cpp/src/pareto_paths.hpp`). The Pareto front stays the same
+            - Default: False
+            - Note: Only with the C++ extension, and on a geograph without reduction
 
         Raises:
 
@@ -1280,7 +1286,9 @@ class GeoGraphRouting:
         max_routes, max_search_labels = self._check_pareto_arguments(
             metrics, max_routes, dominance_tolerance, max_search_labels
         )
-        edge_split_bits = self._build_edge_split_bits(bound_split_edge_modes)
+        edge_split_bits = self._build_edge_split_bits(
+            bound_split_edge_modes, bound_witness_routes
+        )
         self._last_pareto_label_count = None
         origin_coordinates = read_query_point(origin, "origin")
         destination_coordinates = read_query_point(destination, "destination")
@@ -1326,6 +1334,7 @@ class GeoGraphRouting:
                 max_search_labels=max_search_labels or 0,
                 edge_split_bits=edge_split_bits,
                 split_count=len(bound_split_edge_modes or ()),
+                use_witness_routes=bound_witness_routes,
             )
             # The search stopped at max_search_labels: the paths found are the
             # Pareto paths whose weight in the first metric is below
@@ -1418,6 +1427,7 @@ class GeoGraphRouting:
         max_search_labels: int,
         edge_split_bits: array | None = None,
         split_count: int = 0,
+        use_witness_routes: bool = False,
     ) -> tuple[list[tuple[list[int], list[int]]], float]:
         """Return (node ids, edge ids) of each Pareto path from a node of
         `origin_node_ids` to a node of `destination_node_ids`, and
@@ -1428,7 +1438,8 @@ class GeoGraphRouting:
         or when its reduction has the lengths alone: the metrics of the query
         are then lengths and sums of lengths. `edge_split_bits` and
         `split_count` come from `_build_edge_split_bits`: the search of the
-        network splits its bounds by these edge modes. The search of the network
+        network splits its bounds by these edge modes, and with
+        `use_witness_routes` it adds the witness routes. The search of the network
         with the C++ kernel stores its count of labels in
         `_last_pareto_label_count`."""
         if reduction_with_weights is not None:
@@ -1471,6 +1482,7 @@ class GeoGraphRouting:
                     max_search_labels=max_search_labels,
                     edge_split_bits=edge_split_bits,
                     split_count=split_count,
+                    use_witness_routes=use_witness_routes,
                 )
             )
             return found_paths, first_key_at_stop
@@ -1525,26 +1537,42 @@ class GeoGraphRouting:
         ], first_key_at_stop
 
     def _build_edge_split_bits(
-        self, bound_split_edge_modes: list[str] | None
+        self,
+        bound_split_edge_modes: list[str] | None,
+        bound_witness_routes: bool = False,
     ) -> array | None:
         """Return the byte of each edge for the split by edge modes of
         `get_pareto_routes`, by edge id: bit i is set when the edge mode of the
         class of the edge is `bound_split_edge_modes[i]`. An edge without a
-        class has no bit. Return None for None or an empty list.
+        class has no bit. Return None for None or an empty list. Check also
+        `bound_witness_routes`.
 
         Raises:
-            NotImplementedError: `bound_split_edge_modes` is given without the
-                C++ extension.
+            NotImplementedError: `bound_split_edge_modes` is given, or
+                `bound_witness_routes` is True, without the C++ extension.
             ValueError: A name is not an edge mode of the geograph, is given
                 twice, or there are more than 4 names; or the geograph is
-                reduced.
+                reduced and a name is given or `bound_witness_routes` is True.
         """
-        if bound_split_edge_modes is None:
+        if not isinstance(bound_witness_routes, bool):
+            raise TypeError(
+                "bound_witness_routes must be a bool, not "
+                f"{bound_witness_routes!r}"
+            )
+        if bound_split_edge_modes is None and not bound_witness_routes:
             return None
         if not _HAS_CPP_PARETO_KERNEL:
             raise NotImplementedError(
-                "bound_split_edge_modes needs the C++ extension."
+                "bound_split_edge_modes and bound_witness_routes need the C++ "
+                "extension."
             )
+        if bound_witness_routes and self._read_reduction() is not None:
+            raise ValueError(
+                "bound_witness_routes needs a geograph without reduction: "
+                "call remove_reduction() first."
+            )
+        if bound_split_edge_modes is None:
+            return None
         check_is_not_string(bound_split_edge_modes, "bound_split_edge_modes")
         if not bound_split_edge_modes:
             return None

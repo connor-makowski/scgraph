@@ -259,7 +259,8 @@ void bind_geograph(nb::module_& m) {
     m.def("find_pareto_paths", [](Int32Array node_first_edge_ids, Int32Array edge_destination_node_ids,
                                   std::vector<DoubleArray> weights_of_metrics, std::vector<int64_t> origin_node_ids,
                                   std::vector<int64_t> destination_node_ids, int64_t max_paths, double dominance_tolerance,
-                                  int64_t max_search_labels, std::optional<Uint8Array> edge_split_bits, int split_count) {
+                                  int64_t max_search_labels, std::optional<Uint8Array> edge_split_bits, int split_count,
+                                  bool use_witness_routes) {
         std::vector<std::span<const double>> weights;
         for (const auto& metric : weights_of_metrics) weights.emplace_back(metric.data(), metric.shape(0));
         std::span<const uint8_t> split_bits;
@@ -275,15 +276,16 @@ void bind_geograph(nb::module_& m) {
         return find_pareto_paths({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
                                  {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)}, weights,
                                  origin_node_ids, destination_node_ids, max_paths, dominance_tolerance, max_search_labels,
-                                 split_bits, split_count);
+                                 split_bits, split_count, use_witness_routes);
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
        nb::arg("origin_node_ids"), nb::arg("destination_node_ids"), nb::kw_only(), nb::arg("max_paths"), nb::arg("dominance_tolerance"),
        nb::arg("max_search_labels"), nb::arg("edge_split_bits") = nb::none(), nb::arg("split_count") = 0,
+       nb::arg("use_witness_routes") = false,
        "Every Pareto path between two sets of nodes, as a list of (node ids, edge ids), the first key "
        "of the next label when the search stopped at max_search_labels (else infinity), and the count of "
        "labels made; explained in scgraph/cpp/src/pareto_paths.hpp, same paths as "
-       "scgraph.search.pareto_paths.find_pareto_paths. edge_split_bits and split_count are experimental "
-       "(THE SPLIT BY EDGE MODES), without a pure-Python version");
+       "scgraph.search.pareto_paths.find_pareto_paths. edge_split_bits, split_count and use_witness_routes "
+       "are experimental (THE SPLIT BY EDGE MODES), without a pure-Python version");
 
     m.def("build_kept_node_graph", [](const GraphReduction& reduction) {
         auto [kept_node_ids, node_first_edge_ids, edge_destination_node_ids, edge_reduction_edge_ids] =

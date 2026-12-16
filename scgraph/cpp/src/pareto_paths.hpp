@@ -236,6 +236,36 @@
 //     returns the labels as without the split.
 //   - Without the split (split_count 0), there is one class and one layer, and the kernel
 //     makes the same labels as above.
+//   - WITNESS ROUTES. The split alone drops no more labels with two metrics. Each Pareto path
+//     found so far has a first total not above the first key of the label, so the test reads
+//     the second metric only. There, the last path found has the smallest second total, and
+//     the smallest second bound of the classes is the lower bound without the split. So the
+//     kernel needs routes that do not come in the order of the first key. With
+//     use_witness_routes, each search of step 1, for one class and one metric, also writes the
+//     edge of each state toward the destination. The kernel follows these edges from the
+//     origin node with the smallest bound in the layer of the class, to the first destination
+//     node. This route is a "witness route": a real route with the smallest total in this
+//     metric among the routes of the class. Its totals in every metric are the sums of its
+//     edges from 0, as for a label. A route closed in some metric, and a second copy of the
+//     same route, are not kept. With 2 split edge modes and 2 metrics, there are up to 8
+//     witness routes.
+//   - The test of step 3 drops the keys of a class when a found path or a witness route passes
+//     it. A witness route can have any first total, so its test compares every metric. The
+//     label is dropped when the keys of each of its classes are dropped.
+//   - The result is the found paths and the witness routes, without each route that a route
+//     before it in the order of the totals dominates, with the rule and the tolerance of the
+//     found paths. Of two routes with the same totals, the found path stays. A search that
+//     stops early keeps the witness routes whose first total is below the first key of its
+//     next label. max_paths then keeps the first routes.
+//     Example: with the split of the example above, the witness routes are A (the class air,
+//     in both metrics), B (the class none) and C (the class sea). The label of node 0 has the
+//     keys (6, 6), (10, 1) and (1, 10) in these classes: B, C and A have these totals. So the
+//     search drops it at once, with 1 label made, and the result is A, B and C. Without the
+//     split, the witness routes are A (hours) and C (euros), and the search finds B.
+//   - Why the result stays right: a witness route is a real route of the graph. If its totals
+//     are not above the keys of a class of a label, each route that continues the label with
+//     this class has totals not below the keys, so the witness route dominates it or has its
+//     totals. So each Pareto path has a found path or a witness route with its totals.
 //
 // THE COST
 //   The search first runs Dijkstra's algorithm once for each metric, to find the lower
@@ -289,9 +319,10 @@ using ParetoPath = std::pair<std::vector<int32_t>, std::vector<int32_t>>;
 // each edge, and origin and destination nodes of the graph, and checks max_paths,
 // dominance_tolerance and max_search_labels. edge_split_bits is empty, or holds one byte for
 // each edge; split_count is from 0 to 4, and 0 when edge_split_bits is empty (THE SPLIT BY
-// EDGE MODES).
+// EDGE MODES). use_witness_routes adds the witness routes (WITNESS ROUTES).
 std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
     std::span<const int32_t> node_first_edge_ids, std::span<const int32_t> edge_destination_node_ids,
     const std::vector<std::span<const double>>& weights_of_metrics, const std::vector<int64_t>& origin_node_ids,
     const std::vector<int64_t>& destination_node_ids, int64_t max_paths, double dominance_tolerance,
-    int64_t max_search_labels, std::span<const uint8_t> edge_split_bits = {}, int split_count = 0);
+    int64_t max_search_labels, std::span<const uint8_t> edge_split_bits = {}, int split_count = 0,
+    bool use_witness_routes = false);

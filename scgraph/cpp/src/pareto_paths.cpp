@@ -36,14 +36,20 @@ bool is_dominated(const std::vector<double>& kept_totals, const double* totals_a
 // layer_distances holds node_count * layer_count values: the caller gives it to each call,
 // so that the search of each class does not allocate it again. Without the split, there is
 // one layer and no skipped edge: this is Dijkstra's algorithm on the reversed edges.
+// next_edge_ids and next_layers are empty, or hold node_count * layer_count values: then the
+// search writes, for each state that it reaches, the edge of its route toward the destination
+// and the layer at the end of this edge (WITNESS ROUTES). -1 marks a state without such an edge.
 void find_class_bounds(const std::vector<int64_t>& destination_node_ids, std::span<const double> weights,
                        const ReversedEdges& reversed, std::span<const uint8_t> edge_split_bits, int split_count,
                        int64_t class_id, size_t metric_count, size_t metric_id, std::vector<double>& layer_distances,
-                       std::vector<double>& bounds) {
+                       std::vector<double>& bounds, std::vector<int32_t>& next_edge_ids,
+                       std::vector<uint8_t>& next_layers) {
     const int64_t node_count = (int64_t)reversed.node_first_edge_ids.size() - 1;
     // The layers and the classes are both the sets of split edge modes
     const int64_t layer_count = int64_t{1} << split_count, class_count = layer_count;
     std::fill(layer_distances.begin(), layer_distances.end(), INFINITE);
+    std::fill(next_edge_ids.begin(), next_edge_ids.end(), -1);
+    const bool has_next_edges = !next_edge_ids.empty();
     using Entry = std::pair<double, int64_t>;
     std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
     // At a destination node, the route to the destination is empty: it uses no split edge mode
@@ -67,6 +73,10 @@ void find_class_bounds(const std::vector<int64_t>& destination_node_ids, std::sp
             if (next_distance < layer_distances[next_state]) {
                 layer_distances[next_state] = next_distance;
                 queue.emplace(next_distance, next_state);
+                if (has_next_edges) {
+                    next_edge_ids[next_state] = edge_id;
+                    next_layers[next_state] = (uint8_t)layer;
+                }
             }
         }
     }
@@ -83,7 +93,7 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
     std::span<const int32_t> node_first_edge_ids, std::span<const int32_t> edge_destination_node_ids,
     const std::vector<std::span<const double>>& weights_of_metrics, const std::vector<int64_t>& origin_node_ids,
     const std::vector<int64_t>& destination_node_ids, int64_t max_paths, double dominance_tolerance,
-    int64_t max_search_labels, std::span<const uint8_t> edge_split_bits, int split_count) {
+    int64_t max_search_labels, std::span<const uint8_t> edge_split_bits, int split_count, bool use_witness_routes) {
     const int64_t node_count = (int64_t)node_first_edge_ids.size() - 1;
     const size_t edge_count = edge_destination_node_ids.size();
     const size_t metric_count = weights_of_metrics.size();
@@ -94,13 +104,58 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
     // node that they go to, then by edge id. Without the split, the one class gives the lower
     // bounds.
     const ReversedEdges reversed = reverse_edges(node_first_edge_ids, edge_destination_node_ids);
+    std::vector<char> is_destination(node_count, 0);
+    for (int64_t node_id : destination_node_ids) is_destination[node_id] = 1;
     std::vector<double> bounds(node_count * class_count * metric_count);
+    // The witness routes (WITNESS ROUTES): the origin node, the edge ids and the totals in every
+    // metric of each one. witness_totals holds the totals of each route, route after route.
+    std::vector<int64_t> witness_origin_ids;
+    std::vector<std::vector<int32_t>> witness_edge_ids;
+    std::vector<double> witness_totals;
     {
         std::vector<double> layer_distances(node_count * class_count);
+        std::vector<int32_t> next_edge_ids(use_witness_routes ? node_count * class_count : 0);
+        std::vector<uint8_t> next_layers(use_witness_routes ? node_count * class_count : 0);
         for (int64_t class_id = 0; class_id < class_count; ++class_id) {
             for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
                 find_class_bounds(destination_node_ids, weights_of_metrics[metric_id], reversed, edge_split_bits,
-                                  split_count, class_id, metric_count, metric_id, layer_distances, bounds);
+                                  split_count, class_id, metric_count, metric_id, layer_distances, bounds,
+                                  next_edge_ids, next_layers);
+                if (!use_witness_routes) continue;
+                // The witness route of the class and the metric starts at the origin node with the
+                // smallest bound, since each label of an origin node starts at zero totals
+                int64_t origin_id = -1;
+                for (int64_t node_id : origin_node_ids) {
+                    const double distance = layer_distances[node_id * class_count + class_id];
+                    if (distance != INFINITE &&
+                        (origin_id == -1 || distance < layer_distances[origin_id * class_count + class_id])) {
+                        origin_id = node_id;
+                    }
+                }
+                if (origin_id == -1) continue;
+                // Follow the edges of the search to the first destination node. The route may end at
+                // a destination node before the layer of no mode: it is still a route of the graph.
+                std::vector<int32_t> edge_ids;
+                std::vector<double> route_totals(metric_count, 0.0);
+                for (int64_t node_id = origin_id, state = origin_id * class_count + class_id; !is_destination[node_id];) {
+                    const int32_t edge_id = next_edge_ids[state];
+                    edge_ids.push_back(edge_id);
+                    for (size_t total_id = 0; total_id < metric_count; ++total_id) {
+                        route_totals[total_id] += weights_of_metrics[total_id][edge_id];
+                    }
+                    node_id = edge_destination_node_ids[edge_id];
+                    state = node_id * class_count + next_layers[state];
+                }
+                // A route closed in another metric is no route of the search
+                if (std::find(route_totals.begin(), route_totals.end(), INFINITE) != route_totals.end()) continue;
+                bool is_new = true;
+                for (size_t witness_id = 0; witness_id < witness_edge_ids.size(); ++witness_id) {
+                    is_new = is_new && !(witness_origin_ids[witness_id] == origin_id && witness_edge_ids[witness_id] == edge_ids);
+                }
+                if (!is_new) continue;
+                witness_origin_ids.push_back(origin_id);
+                witness_edge_ids.push_back(std::move(edge_ids));
+                witness_totals.insert(witness_totals.end(), route_totals.begin(), route_totals.end());
             }
         }
     }
@@ -170,8 +225,6 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
     }
 
     // 3. to 5. Take the smallest keys, make the label permanent, extend it
-    std::vector<char> is_destination(node_count, 0);
-    for (int64_t node_id : destination_node_ids) is_destination[node_id] = 1;
     const double tolerance_factor = 1.0 + dominance_tolerance;
     // permanent_totals holds the totals of the permanent labels of each node, without their
     // first total. With two metrics, last_second_totals holds only the last second total of each
@@ -187,10 +240,11 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
     // found_totals holds the totals of the Pareto paths found so far, without their first total.
     std::vector<double> found_totals;
     std::vector<int64_t> found_label_ids;
-    // The test against the Pareto paths found so far, for a label with these totals at this node.
-    // Each class of the node with a finite bound in every metric gives the label one key in each
-    // metric. The label is dropped only when the keys of each such class are dominated. A class
-    // with an infinite bound has no open route to a destination, so it keeps no label.
+    // The test against the Pareto paths found so far and the witness routes, for a label with
+    // these totals at this node. Each class of the node with a finite bound in every metric gives
+    // the label one key in each metric. The label is dropped only when the keys of each such class
+    // are dominated. A class with an infinite bound has no open route to a destination, so it
+    // keeps no label. A witness route can have any first total, so its test reads every metric.
     std::vector<double> class_keys(metric_count);
     auto is_dominated_in_every_class = [&](int64_t node_id, const double* label_totals_at_node) {
         for (int64_t class_id = 0; class_id < class_count; ++class_id) {
@@ -200,7 +254,8 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
                 class_keys[metric_id] = label_totals_at_node[metric_id] + class_bounds[metric_id];
                 is_finite = is_finite && class_keys[metric_id] != INFINITE;
             }
-            if (is_finite && !is_dominated(found_totals, &class_keys[1], metric_count - 1, tolerance_factor)) {
+            if (is_finite && !is_dominated(found_totals, &class_keys[1], metric_count - 1, tolerance_factor) &&
+                !is_dominated(witness_totals, class_keys.data(), metric_count, tolerance_factor)) {
                 return false;
             }
         }
@@ -260,6 +315,48 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
         std::reverse(path.first.begin(), path.first.end());
         std::reverse(path.second.begin(), path.second.end());
         paths.push_back(std::move(path));
+    }
+    if (use_witness_routes) {
+        // The found paths and the witness routes, in the order of their totals, a found path
+        // first on equal totals. A route is kept when no route kept before it has a total not
+        // above its total times the tolerance factor in every metric, as the search keeps its
+        // Pareto paths. A search that ended early keeps the witness routes whose first total is
+        // below the first key of its next label: the search has found every Pareto path below
+        // this key, so the test of a witness route there is complete.
+        const double witness_bound = queue.empty() ? INFINITE : queue.top().first;
+        struct Candidate {
+            std::vector<double> totals;
+            bool is_witness;
+            ParetoPath path;
+        };
+        std::vector<Candidate> candidates;
+        for (size_t path_id = 0; path_id < paths.size(); ++path_id) {
+            // The label arrays are deques: the totals of one label can span two blocks
+            std::vector<double> path_totals(metric_count);
+            for (size_t metric_id = 0; metric_id < metric_count; ++metric_id) {
+                path_totals[metric_id] = label_totals[found_label_ids[path_id] * metric_count + metric_id];
+            }
+            candidates.push_back({std::move(path_totals), false, std::move(paths[path_id])});
+        }
+        for (size_t witness_id = 0; witness_id < witness_edge_ids.size(); ++witness_id) {
+            const double* route_totals = &witness_totals[witness_id * metric_count];
+            if (!(route_totals[0] < witness_bound)) continue;
+            ParetoPath path{{(int32_t)witness_origin_ids[witness_id]}, witness_edge_ids[witness_id]};
+            for (int32_t edge_id : path.second) path.first.push_back(edge_destination_node_ids[edge_id]);
+            candidates.push_back({{route_totals, route_totals + metric_count}, true, std::move(path)});
+        }
+        std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+            if (a.totals != b.totals) return a.totals < b.totals;
+            return !a.is_witness && b.is_witness;
+        });
+        paths.clear();
+        std::vector<double> kept_totals;
+        for (Candidate& candidate : candidates) {
+            if (is_dominated(kept_totals, candidate.totals.data(), metric_count, tolerance_factor)) continue;
+            if (max_paths > 0 && (int64_t)paths.size() == max_paths) break;
+            kept_totals.insert(kept_totals.end(), candidate.totals.begin(), candidate.totals.end());
+            paths.push_back(std::move(candidate.path));
+        }
     }
     return {std::move(paths), first_key_at_stop, (int64_t)label_node_ids.size()};
 }
