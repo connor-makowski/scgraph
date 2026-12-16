@@ -93,7 +93,8 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
     std::span<const int32_t> node_first_edge_ids, std::span<const int32_t> edge_destination_node_ids,
     const std::vector<std::span<const double>>& weights_of_metrics, const std::vector<int64_t>& origin_node_ids,
     const std::vector<int64_t>& destination_node_ids, int64_t max_paths, double dominance_tolerance,
-    int64_t max_search_labels, std::span<const uint8_t> edge_split_bits, int split_count, bool use_witness_routes) {
+    int64_t max_search_labels, std::span<const uint8_t> edge_split_bits, int split_count, bool use_witness_routes,
+    ParetoDiagnostics* diagnostics) {
     const int64_t node_count = (int64_t)node_first_edge_ids.size() - 1;
     const size_t edge_count = edge_destination_node_ids.size();
     const size_t metric_count = weights_of_metrics.size();
@@ -156,6 +157,12 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
                 witness_origin_ids.push_back(origin_id);
                 witness_edge_ids.push_back(std::move(edge_ids));
                 witness_totals.insert(witness_totals.end(), route_totals.begin(), route_totals.end());
+                if (diagnostics != nullptr) {
+                    diagnostics->witness_totals.insert(diagnostics->witness_totals.end(), route_totals.begin(),
+                                                       route_totals.end());
+                    diagnostics->witness_class_ids.push_back((int32_t)class_id);
+                    diagnostics->witness_metric_ids.push_back((int32_t)metric_id);
+                }
             }
         }
     }
@@ -245,8 +252,12 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
     // the label one key in each metric. The label is dropped only when the keys of each such class
     // are dominated. A class with an infinite bound has no open route to a destination, so it
     // keeps no label. A witness route can have any first total, so its test reads every metric.
+    // find_kept_classes returns the classes whose keys are not dominated, as one bit for each
+    // class id. With stop_at_first, it returns at the first such class: the test of a label needs
+    // no more, and only the diagnostics need every class.
     std::vector<double> class_keys(metric_count);
-    auto is_dominated_in_every_class = [&](int64_t node_id, const double* label_totals_at_node) {
+    auto find_kept_classes = [&](int64_t node_id, const double* label_totals_at_node, bool stop_at_first) {
+        uint32_t kept_class_bits = 0;
         for (int64_t class_id = 0; class_id < class_count; ++class_id) {
             const double* class_bounds = get_class_bounds(node_id, class_id);
             bool is_finite = true;
@@ -256,11 +267,18 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
             }
             if (is_finite && !is_dominated(found_totals, &class_keys[1], metric_count - 1, tolerance_factor) &&
                 !is_dominated(witness_totals, class_keys.data(), metric_count, tolerance_factor)) {
-                return false;
+                kept_class_bits |= uint32_t{1} << class_id;
+                if (stop_at_first) break;
             }
         }
-        return true;
+        return kept_class_bits;
     };
+    // The diagnostics of each origin label, at its creation: no path is found yet
+    const bool has_diagnostics = diagnostics != nullptr;
+    for (int64_t label_id = 0; has_diagnostics && label_id < (int64_t)label_node_ids.size(); ++label_id) {
+        diagnostics->label_node_ids.push_back(label_node_ids[label_id]);
+        diagnostics->label_class_bits.push_back((uint8_t)find_kept_classes(label_node_ids[label_id], zero_totals.data(), false));
+    }
     std::vector<double> totals(metric_count), next_totals(metric_count);
     double first_key_at_stop = INFINITE;
     while (!queue.empty()) {
@@ -276,7 +294,7 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
             totals[metric_id] = label_totals[label_id * metric_count + metric_id];
         }
         if (is_dominated_at_node(node_id, &totals[1])) continue;
-        if (is_dominated_in_every_class(node_id, totals.data())) continue;
+        if (find_kept_classes(node_id, totals.data(), true) == 0) continue;
         if (has_two_metrics) {
             last_second_totals[node_id] = totals[1];
         } else {
@@ -299,8 +317,13 @@ std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
             // finite bounds, so the test against the found paths drops its label.
             if (!is_open) continue;
             if (is_dominated_at_node(next_node_id, &next_totals[1])) continue;
-            if (is_dominated_in_every_class(next_node_id, next_totals.data())) continue;
+            const uint32_t kept_class_bits = find_kept_classes(next_node_id, next_totals.data(), !has_diagnostics);
+            if (kept_class_bits == 0) continue;
             add_label(next_node_id, label_id, edge_id, next_totals.data());
+            if (has_diagnostics) {
+                diagnostics->label_node_ids.push_back(next_node_id);
+                diagnostics->label_class_bits.push_back((uint8_t)kept_class_bits);
+            }
         }
     }
 

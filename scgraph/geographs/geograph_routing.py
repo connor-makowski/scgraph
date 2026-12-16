@@ -1171,6 +1171,7 @@ class GeoGraphRouting:
         get_intermediate_nodes: bool | None = None,
         bound_split_edge_modes: list[str] | None = None,
         bound_witness_routes: bool = False,
+        bound_diagnostics: bool = False,
     ) -> list[dict]:
         """
         Function:
@@ -1270,6 +1271,11 @@ class GeoGraphRouting:
             - What: Experimental. Up to 4 edge modes of the geograph, such as ['air', 'sea']. The search keeps one lower bound for each set of these edge modes that the rest of a route uses (THE SPLIT BY EDGE MODES in `scgraph/cpp/src/pareto_paths.hpp`). The Pareto routes stay the same
             - Default: None (no split)
             - Note: Only with the C++ extension, and on a geograph without reduction (`remove_reduction()`). After each search of the network, `_last_pareto_label_count` holds the count of labels of the search
+        - `bound_diagnostics`
+            - Type: bool
+            - What: Experimental. If True, the search of the network stores, for each label made, its node in `_last_pareto_label_node_ids` and the classes whose keys were not dominated at its creation in `_last_pareto_label_class_bits` (bit c for the class id c of `scgraph/cpp/src/pareto_paths.hpp`). `_last_pareto_witness_totals` lists `(totals in the order of metrics, class id, metric id)` of each witness route. The result does not change
+            - Default: False
+            - Note: Only with the C++ extension, on a geograph without reduction, and with 3 names at most in `bound_split_edge_modes`
         - `bound_witness_routes`
             - Type: bool
             - What: Experimental. If True, the search first finds one witness route for each class of `bound_split_edge_modes` (one class without them) and each metric: the route of the class with the smallest weight in this metric. These routes drop labels, and enter the result (WITNESS ROUTES in `scgraph/cpp/src/pareto_paths.hpp`). The Pareto front stays the same
@@ -1287,9 +1293,17 @@ class GeoGraphRouting:
             metrics, max_routes, dominance_tolerance, max_search_labels
         )
         edge_split_bits = self._build_edge_split_bits(
-            bound_split_edge_modes, bound_witness_routes
+            bound_split_edge_modes, bound_witness_routes or bound_diagnostics
         )
+        if bound_diagnostics and len(bound_split_edge_modes or ()) > 3:
+            raise ValueError(
+                "bound_diagnostics needs 3 names at most in "
+                "bound_split_edge_modes."
+            )
         self._last_pareto_label_count = None
+        self._last_pareto_label_node_ids = None
+        self._last_pareto_label_class_bits = None
+        self._last_pareto_witness_totals = None
         origin_coordinates = read_query_point(origin, "origin")
         destination_coordinates = read_query_point(destination, "destination")
         if get_intermediate_nodes is None:
@@ -1335,6 +1349,7 @@ class GeoGraphRouting:
                 edge_split_bits=edge_split_bits,
                 split_count=len(bound_split_edge_modes or ()),
                 use_witness_routes=bound_witness_routes,
+                record_label_classes=bound_diagnostics,
             )
             # The search stopped at max_search_labels: the paths found are the
             # Pareto paths whose weight in the first metric is below
@@ -1428,6 +1443,7 @@ class GeoGraphRouting:
         edge_split_bits: array | None = None,
         split_count: int = 0,
         use_witness_routes: bool = False,
+        record_label_classes: bool = False,
     ) -> tuple[list[tuple[list[int], list[int]]], float]:
         """Return (node ids, edge ids) of each Pareto path from a node of
         `origin_node_ids` to a node of `destination_node_ids`, and
@@ -1439,7 +1455,8 @@ class GeoGraphRouting:
         are then lengths and sums of lengths. `edge_split_bits` and
         `split_count` come from `_build_edge_split_bits`: the search of the
         network splits its bounds by these edge modes, and with
-        `use_witness_routes` it adds the witness routes. The search of the network
+        `use_witness_routes` it adds the witness routes. With
+        `record_label_classes`, it stores the diagnostics of `bound_diagnostics`. The search of the network
         with the C++ kernel stores its count of labels in
         `_last_pareto_label_count`."""
         if reduction_with_weights is not None:
@@ -1470,21 +1487,50 @@ class GeoGraphRouting:
                     dominance_tolerance=dominance_tolerance,
                     max_search_labels=max_search_labels,
                 )
-            found_paths, first_key_at_stop, self._last_pareto_label_count = (
-                find_pareto_paths(
-                    node_first_edge_ids,
-                    edge_destination_node_ids,
-                    weights_of_metrics,
-                    origin_node_ids,
-                    destination_node_ids,
-                    max_paths=max_paths,
-                    dominance_tolerance=dominance_tolerance,
-                    max_search_labels=max_search_labels,
-                    edge_split_bits=edge_split_bits,
-                    split_count=split_count,
-                    use_witness_routes=use_witness_routes,
-                )
+            (
+                found_paths,
+                first_key_at_stop,
+                self._last_pareto_label_count,
+                *rest,
+            ) = find_pareto_paths(
+                node_first_edge_ids,
+                edge_destination_node_ids,
+                weights_of_metrics,
+                origin_node_ids,
+                destination_node_ids,
+                max_paths=max_paths,
+                dominance_tolerance=dominance_tolerance,
+                max_search_labels=max_search_labels,
+                edge_split_bits=edge_split_bits,
+                split_count=split_count,
+                use_witness_routes=use_witness_routes,
+                record_label_classes=record_label_classes,
             )
+            if record_label_classes:
+                (
+                    self._last_pareto_label_node_ids,
+                    self._last_pareto_label_class_bits,
+                    witness_totals,
+                    witness_class_ids,
+                    witness_metric_ids,
+                ) = rest[0]
+                metric_count = len(weights_of_metrics)
+                self._last_pareto_witness_totals = [
+                    (
+                        tuple(
+                            witness_totals[
+                                witness_id
+                                * metric_count : (witness_id + 1)
+                                * metric_count
+                            ]
+                        ),
+                        class_id,
+                        metric_id,
+                    )
+                    for witness_id, (class_id, metric_id) in enumerate(
+                        zip(witness_class_ids, witness_metric_ids)
+                    )
+                ]
             return found_paths, first_key_at_stop
         metric_weights = [
             self._read_metric_weights(metric) for metric in metrics

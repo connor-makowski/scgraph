@@ -260,7 +260,7 @@ void bind_geograph(nb::module_& m) {
                                   std::vector<DoubleArray> weights_of_metrics, std::vector<int64_t> origin_node_ids,
                                   std::vector<int64_t> destination_node_ids, int64_t max_paths, double dominance_tolerance,
                                   int64_t max_search_labels, std::optional<Uint8Array> edge_split_bits, int split_count,
-                                  bool use_witness_routes) {
+                                  bool use_witness_routes, bool record_label_classes) -> nb::object {
         std::vector<std::span<const double>> weights;
         for (const auto& metric : weights_of_metrics) weights.emplace_back(metric.data(), metric.shape(0));
         std::span<const uint8_t> split_bits;
@@ -271,21 +271,38 @@ void bind_geograph(nb::module_& m) {
         }
         if (split_count < 0 || split_count > 4 || (split_count > 0 && !edge_split_bits))
             throw std::invalid_argument("split_count must be from 0 to 4, and above 0 only with edge_split_bits");
-        // The search reads the arrays only: other Python threads may run
-        nb::gil_scoped_release release;
-        return find_pareto_paths({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
-                                 {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)}, weights,
-                                 origin_node_ids, destination_node_ids, max_paths, dominance_tolerance, max_search_labels,
-                                 split_bits, split_count, use_witness_routes);
+        if (record_label_classes && split_count > 3)
+            throw std::invalid_argument("record_label_classes needs a split_count of 3 at most");
+        std::tuple<std::vector<ParetoPath>, double, int64_t> result;
+        ParetoDiagnostics diagnostics;
+        {
+            // The search reads the arrays only: other Python threads may run
+            nb::gil_scoped_release release;
+            result = find_pareto_paths({node_first_edge_ids.data(), node_first_edge_ids.shape(0)},
+                                       {edge_destination_node_ids.data(), edge_destination_node_ids.shape(0)}, weights,
+                                       origin_node_ids, destination_node_ids, max_paths, dominance_tolerance,
+                                       max_search_labels, split_bits, split_count, use_witness_routes,
+                                       record_label_classes ? &diagnostics : nullptr);
+        }
+        auto& [paths, first_key_at_stop, label_count] = result;
+        if (!record_label_classes) return nb::make_tuple(std::move(paths), first_key_at_stop, label_count);
+        return nb::make_tuple(std::move(paths), first_key_at_stop, label_count,
+                              nb::make_tuple(owned_view(std::move(diagnostics.label_node_ids)),
+                                             owned_view(std::move(diagnostics.label_class_bits)),
+                                             owned_view(std::move(diagnostics.witness_totals)),
+                                             std::move(diagnostics.witness_class_ids),
+                                             std::move(diagnostics.witness_metric_ids)));
     }, nb::arg("node_first_edge_ids"), nb::arg("edge_destination_node_ids"), nb::arg("weights_of_metrics"),
        nb::arg("origin_node_ids"), nb::arg("destination_node_ids"), nb::kw_only(), nb::arg("max_paths"), nb::arg("dominance_tolerance"),
        nb::arg("max_search_labels"), nb::arg("edge_split_bits") = nb::none(), nb::arg("split_count") = 0,
-       nb::arg("use_witness_routes") = false,
+       nb::arg("use_witness_routes") = false, nb::arg("record_label_classes") = false,
        "Every Pareto path between two sets of nodes, as a list of (node ids, edge ids), the first key "
        "of the next label when the search stopped at max_search_labels (else infinity), and the count of "
        "labels made; explained in scgraph/cpp/src/pareto_paths.hpp, same paths as "
        "scgraph.search.pareto_paths.find_pareto_paths. edge_split_bits, split_count and use_witness_routes "
-       "are experimental (THE SPLIT BY EDGE MODES), without a pure-Python version");
+       "are experimental (THE SPLIT BY EDGE MODES), without a pure-Python version. With "
+       "record_label_classes, a fourth item gives the diagnostics of ParetoDiagnostics: (label node ids, "
+       "label class bits, witness totals, witness class ids, witness metric ids)");
 
     m.def("build_kept_node_graph", [](const GraphReduction& reduction) {
         auto [kept_node_ids, node_first_edge_ids, edge_destination_node_ids, edge_reduction_edge_ids] =

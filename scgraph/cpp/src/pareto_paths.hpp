@@ -311,6 +311,17 @@
 // edges can join the same two nodes: the edge ids say which one the path takes.
 using ParetoPath = std::pair<std::vector<int32_t>, std::vector<int32_t>>;
 
+// The diagnostics of a search, for the experiments (E87): for each label made, in the order of
+// the label ids, its node and the classes whose keys no found path and no witness route
+// dominated at its creation, one bit for each class id. Then the totals of each witness route,
+// metric after metric, with the class and the metric of its search.
+struct ParetoDiagnostics {
+    std::vector<int32_t> label_node_ids;
+    std::vector<uint8_t> label_class_bits;
+    std::vector<double> witness_totals;
+    std::vector<int32_t> witness_class_ids, witness_metric_ids;
+};
+
 // Returns the Pareto paths found, first_key_at_stop: the first key of the next label
 // when the search stopped at max_search_labels, or infinity when it did not stop there, and
 // the count of labels that the search made. max_paths is the largest count of paths to
@@ -319,10 +330,12 @@ using ParetoPath = std::pair<std::vector<int32_t>, std::vector<int32_t>>;
 // each edge, and origin and destination nodes of the graph, and checks max_paths,
 // dominance_tolerance and max_search_labels. edge_split_bits is empty, or holds one byte for
 // each edge; split_count is from 0 to 4, and 0 when edge_split_bits is empty (THE SPLIT BY
-// EDGE MODES). use_witness_routes adds the witness routes (WITNESS ROUTES).
+// EDGE MODES). use_witness_routes adds the witness routes (WITNESS ROUTES). A non-null
+// diagnostics gets the diagnostics of the search; it needs split_count of 3 at most, so that
+// the classes fit in one byte. The diagnostics change no result.
 std::tuple<std::vector<ParetoPath>, double, int64_t> find_pareto_paths(
     std::span<const int32_t> node_first_edge_ids, std::span<const int32_t> edge_destination_node_ids,
     const std::vector<std::span<const double>>& weights_of_metrics, const std::vector<int64_t>& origin_node_ids,
     const std::vector<int64_t>& destination_node_ids, int64_t max_paths, double dominance_tolerance,
     int64_t max_search_labels, std::span<const uint8_t> edge_split_bits = {}, int split_count = 0,
-    bool use_witness_routes = false);
+    bool use_witness_routes = false, ParetoDiagnostics* diagnostics = nullptr);
