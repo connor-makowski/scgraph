@@ -18,7 +18,7 @@
   `remove_reduction()`, and builds, keeps and drops the reduction that the graph of each
   metric reads.
 - `GeoGraphRouting`, `GeoGraphUtils` and `GeoGraphDistanceCalculations`, in
-  `scgraph/geographs/geograph_routing.py`, answer `get_route` and `distance_matrix`, connect a
+  `scgraph/geographs/geograph_routing.py`, answer `get_route` and `get_weight_matrix`, connect a
   point to nearby nodes, build the coordinates of a path, and give the haversine and
   cheap-ruler distances.
 - `GeoGraph` joins these classes.
@@ -126,7 +126,7 @@ class GeoGraph(
         - Change the edges only with the methods `add_edge`, `remove_edge`, `add_node` and `remove_node` of the geograph or of `graph_object`
         - If the count of the edges changes in another way, `create_metric` and `save_as_scgraph` raise a ValueError
         - Read `graph_object.graph` and `graph`, and do not write into them. ARCHITECTURE.md (section 2, *How a Graph Is Stored in Memory*) says what a write does with the C++ extension and in pure Python
-        - The attribute `default_metric` is the name of the metric that a call uses when it gets no `metric`. `get_route`, `distance_matrix`, `get_path_weight` and `get_graph_object` use it
+        - The attribute `default_metric` is the name of the metric that a call uses when it gets no `metric`. `get_route`, `get_weight_matrix`, `get_path_weight` and `get_graph_object` use it
         - `default_metric` is 'length', until a loader or the caller sets it to another name in `metrics`
         - A call fails with a ValueError while `default_metric` names a metric that the geograph does not have. This happens, for example, after an edit removes a raw metric
         - A raw metric has weights and no definition, such as a metric loaded from a file or from OSMnx

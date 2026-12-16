@@ -42,6 +42,6 @@ def test_the_node_addition_math_parameter_of_add_coord_node_is_deprecated():
 
 def test_distance_matrix_warns_once_with_the_number_of_pairs_without_a_route():
     with pytest.warns(UserWarning, match="^2 pair"):
-        matrix = graph_in_two_parts.distance_matrix([origin, destination])
+        matrix = graph_in_two_parts.get_weight_matrix([origin, destination])
     # The pairs (origin, destination) and (destination, origin) have no route
     assert matrix == [[0.0, None], [None, 0.0]]

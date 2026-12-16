@@ -422,7 +422,7 @@ def test_distance_matrix_follows_the_turn_restrictions(tmp_path):
     ]
     # In streets: WEST to NORTH makes the detour by EAST. The other routes are
     # direct, and a route that starts or ends at B makes no turn there.
-    assert streets.distance_matrix(places) == [
+    assert streets.get_weight_matrix(places) == [
         pytest.approx([0, 5 * STREET_KM, 2 * STREET_KM]),
         pytest.approx([3 * STREET_KM, 0, STREET_KM]),
         pytest.approx([2 * STREET_KM, STREET_KM, 0]),

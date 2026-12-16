@@ -1603,15 +1603,20 @@ class GraphAlgorithms:
         destination, or infinity where no route joins them.
 
         A destination is a list of node ids, and a route may end at any of them.
-        `GeoGraph.distance_matrix` calls this method, with the nodes of a
+        `GeoGraph.get_weight_matrix` calls this method, with the nodes of a
         junction as one destination. Example: on the graph `[{1: 2}, {2: 3}, {}]`,
         `_find_route_weights([0, 2], [[2], [1, 2]])` gives `[[5, 2], [0, 0]]`.
+        The call keeps no tree: the trees that it builds leave with it.
         The C++ `Graph` replaces each end once by its entries on each level
         (`find_route_weights` in `scgraph/cpp/src/graph.cpp`). This version
         calls `cached_shortest_path` for each pair, and gives the same weights.
         """
         weights = []
         for origin_id in origin_ids:
+            self._input_check(origin_id=origin_id, destination_id=origin_id)
+            has_tree = (
+                self._cache[origin_id] != 0 or origin_id in self._kept_cache
+            )
             row = []
             for node_ids in node_ids_of_each_destination:
                 try:
@@ -1624,6 +1629,9 @@ class GraphAlgorithms:
                     )
                 except PathNotFoundError:
                     row.append(float("inf"))
+            if not has_tree:
+                self._cache[origin_id] = 0
+                self._kept_cache.pop(origin_id, None)
             weights.append(row)
         return weights
 

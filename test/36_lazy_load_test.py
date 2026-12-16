@@ -74,7 +74,7 @@ def test_lazy_load_attribute_access():
 def test_lazy_load_distance_matrix():
     with tempfile.TemporaryDirectory() as tmp:
         geo = GeoGraph.load_geograph("marnet", cache_dir=tmp, lazy=True)
-        matrix = geo.distance_matrix(
+        matrix = geo.get_weight_matrix(
             [
                 {"latitude": 30, "longitude": 160},
                 {"latitude": 30, "longitude": -160},

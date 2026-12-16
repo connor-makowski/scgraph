@@ -1335,7 +1335,7 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 
 // find_route_weights gives the weight of the shortest route from each origin to each
 // destination, as cached_shortest_path(origin_id, destination_id, true) gives it, or infinity
-// when no route joins them. GeoGraph.distance_matrix calls it. It builds one tree for each
+// when no route joins them. GeoGraph.get_weight_matrix calls it. It builds one tree for each
 // origin, and it replaces each end once. One call of cached_shortest_path for each pair would
 // replace both ends again at every level. The terms are those of reduced_query.hpp.
 //
@@ -1355,8 +1355,9 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 //   1. find_entries_on_each_level replaces each end once by its entries on each level, as step 4
 //      of run_reduced_entries does, without a search. The entries of one level are the ends of
 //      the next level. The entries of the last level are kept ids of its kept graph.
-//   2. The tree of each origin on the last level is the tree of cached_shortest_path: the call
-//      builds it from the entries of the origin, or reads it from kept_cache_. The weight of a
+//   2. The call builds the tree of each origin on the last level from the entries of the origin,
+//      as cached_shortest_path does. The tree lives until the row of the origin is written: the
+//      call reads no tree of kept_cache_ and adds none. The weight of a
 //      pair is the smallest sum of a tree distance and the distance of a destination entry with
 //      the same kept id.
 //   3. On each level, lower_weights_with_routes_in_chains takes each chain that holds an entry of the
@@ -1521,16 +1522,20 @@ std::vector<std::vector<double>> Graph::find_route_weights(
     const double inf = std::numeric_limits<double>::infinity();
     std::vector<std::vector<double>> weights(origin_ids.size(),
                                              std::vector<double>(node_ids_of_each_destination.size(), inf));
-    if (!reduction_) {
-        std::vector<NodeIdVariant> destinations;
-        for (const auto& node_ids : node_ids_of_each_destination) {
-            destinations.emplace_back(std::set<int>(node_ids.begin(), node_ids.end()));
+    for (const int origin_id : origin_ids) {
+        input_check(origin_id, origin_id);
+    }
+    for (const auto& node_ids : node_ids_of_each_destination) {
+        for (const int node_id : node_ids) {
+            input_check(node_id, node_id);
         }
+    }
+    if (!reduction_) {
         for (size_t i = 0; i < origin_ids.size(); ++i) {
-            for (size_t j = 0; j < destinations.size(); ++j) {
-                try {
-                    weights[i][j] = cached_shortest_path(origin_ids[i], destinations[j], true).weight;
-                } catch (const PathNotFoundException&) {
+            const TreeData tree = shortest_path_tree(this->graph(), origin_ids[i]);
+            for (size_t j = 0; j < node_ids_of_each_destination.size(); ++j) {
+                for (const int node_id : node_ids_of_each_destination[j]) {
+                    weights[i][j] = std::min(weights[i][j], tree.distance_matrix[node_id]);
                 }
             }
         }
@@ -1540,7 +1545,6 @@ std::vector<std::vector<double>> Graph::find_route_weights(
     for (const auto& node_ids : node_ids_of_each_destination) {
         std::vector<std::pair<int, double>> entries;
         for (const int node_id : node_ids) {
-            input_check(node_id, node_id);
             entries.emplace_back(node_id, 0.0);
         }
         destinations.push_back(find_entries_on_each_level(std::move(entries), true));
@@ -1565,25 +1569,16 @@ std::vector<std::vector<double>> Graph::find_route_weights(
                    std::tie(b.chain_id, b.destination_index, b.distance);
         });
     }
-    for (const int origin_id : origin_ids) {
-        input_check(origin_id, origin_id);
-    }
-    // The origins do not depend on each other, so each origin is one task. A task reads the
-    // trees of kept_cache_ and writes its row of weights, and its thread has its own buffers. A
-    // tree that kept_cache_ does not hold goes to new_trees, and joins kept_cache_ after the
-    // tasks. One origin takes about as long as the start of one thread, so the call starts one
-    // thread for each 4 origins.
+    // The origins do not depend on each other, so each origin is one task. A task builds the
+    // tree of its origin and writes its row of weights, and its thread has its own buffers. One
+    // origin takes about as long as the start of one thread, so the call starts one thread for
+    // each 4 origins.
     const int64_t origin_count = static_cast<int64_t>(origin_ids.size());
     const int thread_count = count_threads_for_tasks(std::max<int64_t>(1, origin_count / 4));
-    std::vector<std::optional<KeptTreeData>> new_trees(origin_ids.size());
     run_tasks_on_threads(origin_count, thread_count, [&](int64_t i, int) {
         const EndOnEachLevel origin = find_entries_on_each_level({{origin_ids[i], 0.0}}, false);
-        const auto cached_tree = kept_cache_.find(origin_ids[i]);
-        if (cached_tree == kept_cache_.end()) {
-            new_trees[i] = kept_shortest_path_tree(origin.levels.back()->get_kept_graph(),
-                                                   origin.entries_on_each_level.back(), 0.0);
-        }
-        const KeptTreeData& tree = new_trees[i] ? *new_trees[i] : cached_tree->second;
+        const KeptTreeData tree = kept_shortest_path_tree(origin.levels.back()->get_kept_graph(),
+                                                          origin.entries_on_each_level.back(), 0.0);
         for (size_t j = 0; j < destinations.size(); ++j) {
             for (const auto& [kept_id, distance] : destinations[j].entries_on_each_level.back()) {
                 weights[i][j] = std::min(weights[i][j], tree.distances[kept_id] + distance);
@@ -1595,11 +1590,6 @@ std::vector<std::vector<double>> Graph::find_route_weights(
                                                 tl_reduced_scratch);
         }
     });
-    for (size_t i = 0; i < origin_ids.size(); ++i) {
-        if (new_trees[i]) {
-            kept_cache_.emplace(origin_ids[i], std::move(*new_trees[i]));
-        }
-    }
     return weights;
 }
 

@@ -884,7 +884,7 @@ class GraphReducer:
             - What: The form of the routes to the boundary of a level. A route to the boundary joins a reduced node to a kept node next to its chain.
               - Give one value for every level, or a list with one value for each level, such as `["searched", "stored"]`.
               - `"stored"`: The level stores the routes. Choose it when the time of a search matters more than the memory.
-              - Choose `"stored"` also for `distance_matrix` and for many calls of `cached_shortest_path` from the same origins. Such a query reads a tree, and it searches only inside the chains that hold both ends. With `"searched"`, the searches inside the chains take most of its time.
+              - Choose `"stored"` also for `get_weight_matrix` and for many calls of `cached_shortest_path` from the same origins. Such a query reads a tree, and it searches only inside the chains that hold both ends. With `"searched"`, the searches inside the chains take most of its time.
               - `"searched"`: A search finds the routes inside the chain. The level uses less memory and builds faster, and each search takes more time.
               - `"auto"`: scgraph chooses, by the rule of `"auto"` below.
               - The rule of `"auto"`. Level 1 stores its routes when it keeps fewer nodes than 140 times the node count of its largest chain, and searches them otherwise. The count includes only the kept nodes with an edge.

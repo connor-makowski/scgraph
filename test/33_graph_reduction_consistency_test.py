@@ -76,10 +76,10 @@ def run_network_test(geograph_name, geograph):
     ][:10]
 
     geograph.graph_object.reset_cache()
-    dm_orig = geograph.distance_matrix(dm_nodes)
+    dm_orig = geograph.get_weight_matrix(dm_nodes)
 
     geograph.graph_object.create_reduction()
-    dm_red = geograph.distance_matrix(dm_nodes)
+    dm_red = geograph.get_weight_matrix(dm_nodes)
 
     # Assert matrix equivalence
     for r in range(len(dm_nodes)):
@@ -948,7 +948,7 @@ def test_cached_tree_on_two_levels_holds_the_distances_of_the_graph(
     assert reached == pytest.approx({v: full[v] for v in reached})
 
 
-# distance_matrix on a geograph with several levels gives the matrix of the
+# get_weight_matrix on a geograph with several levels gives the matrix of the
 # geograph without reduction. Each node is a point, so some pairs are in one
 # chain, and on a higher level the entries of several points are in one chain.
 # In the second grid, an edge is one-way with the probability 0.3, so some pairs
@@ -979,10 +979,10 @@ def test_distance_matrix_on_levels_matches_the_unreduced_matrix(
     )
     reduced.create_reduction(level_count=level_count, max_node_count_of_chain=2)
 
-    matrix = reduced.distance_matrix(points)
+    matrix = reduced.get_weight_matrix(points)
 
     assert matrix == [
-        pytest.approx(row) for row in unreduced.distance_matrix(points)
+        pytest.approx(row) for row in unreduced.get_weight_matrix(points)
     ]
 
 

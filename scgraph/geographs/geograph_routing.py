@@ -2,7 +2,7 @@
 
 This module is internal. `GeoGraphUtils` and `GeoGraphDistanceCalculations` are mixins of
 release 3.6.0. `GeoGraphRouting` is the mixin of `GeoGraph` that answers `get_route`,
-`get_pareto_routes` and `distance_matrix`.
+`get_pareto_routes` and `get_weight_matrix`.
 """
 
 from scgraph.geometry.distances import (
@@ -1766,7 +1766,7 @@ class GeoGraphRouting:
             extra={"scgraph": {"step": step, **values}},
         )
 
-    def distance_matrix(
+    def get_weight_matrix(
         self,
         points: list[dict[str, float]],
         off_graph_circuity: float | None = None,
@@ -1780,9 +1780,9 @@ class GeoGraphRouting:
         """
         Function:
 
-        - Calculate the distance matrix of a list of points: the weight of the shortest route between each pair of points
+        - Calculate the weight matrix of a list of points: the weight of the shortest route between each pair of points. With the metric `length`, a weight is a distance
         - Before the search, scgraph connects each point to its closest node, with a straight leg: this step is snapping
-        - The call keeps the shortest path tree of each origin node, and the distance from each point to the closest node, where the point snaps. So it searches each origin node once
+        - The call builds the shortest path tree of each origin node once, and uses it for every destination. It keeps no tree when it returns, unless `output_metric` differs from `metric`: the call then reads the path of each pair with `cached_shortest_path`, which keeps its trees
         - This should run in O(((n+m)*log(n)*i) + (i*i)) time. i is the number of points of the matrix, n is the number of nodes of the graph, and m is the number of its edges
            - Compare this to a naive matrix implementation time of O(((n+m)*log(n)*(i*i)) where routes are fetched for each pair of points in the distance matrix without caching
         - This is useful for calculating the distance between multiple points at the same time
@@ -1818,7 +1818,7 @@ class GeoGraphRouting:
             - What: The name of the metric that the matrix holds: the entry at (i, j) is the weight in this metric of the route between point i and point j
             - Default: None (the metric of `metric`)
             - Notes:
-                - EG: `geograph.distance_matrix(points, metric="hours", output_metric="length")` gives the lengths of the fastest routes
+                - EG: `geograph.get_weight_matrix(points, metric="hours", output_metric="length")` gives the lengths of the fastest routes
                 - With an `output_metric` other than `metric`, the call is slower: it reads the path of each pair, where it otherwise reads only its weight
         - `snap_to_node_modes`
             - Type: list of str | None
@@ -1827,10 +1827,10 @@ class GeoGraphRouting:
 
         Returns:
 
-        - A list of lists representing the distance matrix between the points
-        - The distance matrix is a square matrix where the entry at (i, j) is the distance between point i and point j
-        - A pair of points without a route has the distance None, and the call warns once with the number of such pairs
-        - The distances are in the units specified by `output_length_units`
+        - A list of lists: the weight matrix of the points
+        - The matrix is square. The entry at (i, j) is the weight of the shortest route from point i to point j, in `output_metric`
+        - A pair of points without a route has the weight None, and the call warns once with the number of such pairs
+        - With the metric `length`, the weights are distances in the units specified by `output_length_units`
         - An unknown `metric` or `output_metric` raises a ValueError
         - EG:
         ```
@@ -1971,7 +1971,7 @@ class GeoGraphRouting:
         if failed_pairs:
             warnings.warn(
                 f"{failed_pairs} pair(s) of points have no route between them:"
-                " their distance is None",
+                " their weight is None",
                 stacklevel=2,
             )
         return output_matrix

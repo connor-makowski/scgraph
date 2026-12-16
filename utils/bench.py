@@ -422,6 +422,13 @@ def get_route_method(geo):
     return getattr(geo, "get_route", None) or geo.get_shortest_path
 
 
+def get_weight_matrix_method(geo):
+    """The method of a geograph that gives the weight of the route of each pair
+    of points in the version: get_weight_matrix(), or distance_matrix() in a
+    version without it, such as 3.6.0."""
+    return getattr(geo, "get_weight_matrix", None) or geo.distance_matrix
+
+
 def get_pareto_method(geo):
     """The method that finds the Pareto routes in the version:
     get_pareto_routes(), or get_pareto_paths() in a version before 4.0. None in
@@ -936,7 +943,7 @@ def bench_misc(results):
     lons = [-118.0 + i * 33.0 / n for i in range(n)]
     dm_nodes = [{"latitude": a, "longitude": o} for a in lats for o in lons]
     ms, _ = timed(
-        uf_geo.distance_matrix,
+        get_weight_matrix_method(uf_geo),
         dm_nodes,
         off_graph_circuity=1,
     )
@@ -1031,7 +1038,7 @@ def bench_misc_with_automatic_levels(results):
     lons = [west + 1 + i * (east - west - 2) / n for i in range(n)]
     points = [{"latitude": a, "longitude": o} for a in lats for o in lons]
     ms, dm = timed(
-        geo.distance_matrix,
+        get_weight_matrix_method(geo),
         points,
         off_graph_circuity=1,
     )

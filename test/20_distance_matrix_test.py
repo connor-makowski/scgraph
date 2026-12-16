@@ -29,7 +29,7 @@ def test_distance_matrix_matches_route(us_freeway):
         {"longitude": coord[1], "latitude": coord[0]}
         for coord in _CITIES.values()
     ]
-    dm = us_freeway.distance_matrix(
+    dm = us_freeway.get_weight_matrix(
         city_nodes, off_graph_circuity=1, output_length_units="km"
     )
     for i, origin in enumerate(city_nodes):
@@ -49,7 +49,7 @@ def test_distance_matrix_uses_the_default_off_graph_circuity_of_the_geograph():
     )
 
     # The first point is 111.2 km north of node 0, and the second is on node 2
-    matrix = geograph.distance_matrix(
+    matrix = geograph.get_weight_matrix(
         [
             {"latitude": 1.0, "longitude": 0.0},
             {"latitude": 0.0, "longitude": 2.0},
@@ -58,6 +58,33 @@ def test_distance_matrix_uses_the_default_off_graph_circuity_of_the_geograph():
 
     # Two edges of 111.2 km. The off-graph leg of the first point counts for 0 km.
     assert matrix[0][1] == pytest.approx(222.4)
+
+
+def test_weight_matrix_keeps_no_shortest_path_tree():
+    # Five nodes on the equator, 1 degree apart, joined by edges of 111.2 km.
+    # The reduction keeps the two ends and reduces the three nodes between them.
+    geograph = GeoGraph(
+        graph=[
+            {1: 111.2},
+            {0: 111.2, 2: 111.2},
+            {1: 111.2, 3: 111.2},
+            {2: 111.2, 4: 111.2},
+            {3: 111.2},
+        ],
+        nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 2.0], [0.0, 3.0], [0.0, 4.0]],
+    )
+    geograph.graph_object.create_reduction()
+
+    # The two points are on the two ends
+    geograph.get_weight_matrix(
+        [
+            {"latitude": 0.0, "longitude": 0.0},
+            {"latitude": 0.0, "longitude": 4.0},
+        ]
+    )
+
+    # The cache holds 0 for a node without a tree
+    assert geograph.graph_object.get_cache() == [0, 0, 0, 0, 0]
 
 
 if __name__ == "__main__":

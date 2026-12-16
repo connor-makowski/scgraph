@@ -123,7 +123,7 @@ One query needs no preparation. For many queries, choose a way by the form of yo
 | Your queries | Way | The work that it needs |
 |---|---|---|
 | Many destinations from one origin | `algorithm_fn='cached_shortest_path'` | The first query from an origin computes the tree of this origin |
-| Every pair of a list of places | `distance_matrix` | One tree for each place |
+| Every pair of a list of places | `get_weight_matrix` | One tree for each place |
 | Any queries on a sparse network: roads, railways, sea lanes | The reduction of the network | Nothing for a loaded network: its loader reduces it. Call `create_reduction()` once on a geograph that you create. An edit rebuilds it lazily. The lengths stay exact |
 | Very many queries between any points of a large network | A hierarchy: `'contraction_hierarchy'` or `'tnr'` | A preprocessing of seconds to minutes. An edit drops the built hierarchy and rebuilds it lazily with the same settings |
 | A program that names several networks and uses only some of them | `lazy=True` at the load | Nothing before the first use |
@@ -151,7 +151,7 @@ to_london = world_sea.get_route(
 
 ### Distance Matrix
 
-Use `distance_matrix` for the distances between every pair of a list of places. It computes one shortest path tree for each place:
+Use `get_weight_matrix` for the weight of the shortest route between every pair of a list of places. The weight is the km of the route, unless the call names a metric. The call computes one shortest path tree for each place, and keeps no tree when it returns:
 
 ```py
 north_america = GeoGraph.load_geograph("north_america").select(node_modes=["road"])
@@ -163,7 +163,7 @@ cities = [
     {"latitude": 29.7604, "longitude": -95.3698},   # Houston
 ]
 
-matrix = north_america.distance_matrix(cities, output_length_units="km")
+matrix = north_america.get_weight_matrix(cities, output_length_units="km")
 matrix[0][1]  # the km from Los Angeles to New York City
 ```
 
@@ -173,8 +173,8 @@ With a metric, the matrix holds the weights in this metric. `output_metric` name
 
 ```py
 north_america.create_metric("hours", weight_per_km={"road": 1 / 80}, off_graph_weight_per_km=1 / 30)
-hours = north_america.distance_matrix(cities, metric="hours")
-km_of_the_fastest_routes = north_america.distance_matrix(cities, metric="hours", output_metric="length")
+hours = north_america.get_weight_matrix(cities, metric="hours")
+km_of_the_fastest_routes = north_america.get_weight_matrix(cities, metric="hours", output_metric="length")
 ```
 
 ### Graph Reduction
@@ -241,7 +241,7 @@ Of these reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass
 
 A higher level needs a chain limit, so `max_node_count_of_chain=None` raises a `ValueError` for any level after the first. At a higher level, the first test runs in two stages (stage 1 on several threads with the C++ extension), and each later test runs on one thread. `iterations` counts the passes of each stage and of each later test.
 
-Choose more levels when the searches between two edits save more time than `create_reduction()` adds. Example: `create_reduction()` takes 3 s more and each search takes 1 ms less, so the levels pay back after 3,000 searches. After a load, call `geograph.create_reduction(level_count="auto")`. Give an integer in place of `"auto"` to limit the build time and the memory of the reduction. `cached_shortest_path` and `distance_matrix` build their trees on the last level, so their first query from each origin takes less time. A later `cached_shortest_path` query from the same origin replaces its destination on every level, so it takes a little more time with each level. `get_pareto_routes` searches the first level, so its time does not change. `contraction_hierarchy` and `tnr` build their hierarchy on the deepest level that keeps 32 nodes or more. When the first level keeps about `max_node_count_of_chain` nodes, more levels make no search faster.
+Choose more levels when the searches between two edits save more time than `create_reduction()` adds. Example: `create_reduction()` takes 3 s more and each search takes 1 ms less, so the levels pay back after 3,000 searches. After a load, call `geograph.create_reduction(level_count="auto")`. Give an integer in place of `"auto"` to limit the build time and the memory of the reduction. `cached_shortest_path` and `get_weight_matrix` build their trees on the last level, so their first query from each origin takes less time. A later `cached_shortest_path` query from the same origin replaces its destination on every level, so it takes a little more time with each level. `get_pareto_routes` searches the first level, so its time does not change. `contraction_hierarchy` and `tnr` build their hierarchy on the deepest level that keeps 32 nodes or more. When the first level keeps about `max_node_count_of_chain` nodes, more levels make no search faster.
 
 `max_node_count_of_chain="auto"` gives each level a chain limit from the count of levels:
 
