@@ -20,7 +20,7 @@ graph = Graph([
 graph.validate()
 
 output = graph.dijkstra(origin_id=0, destination_id=5)
-print(output)  #=> {'path': [0, 2, 1, 3, 5], 'length': 10.0}
+print(output)  #=> {'path': [0, 2, 1, 3, 5], 'weight': 10.0}
 
 # create_reduction() hides the nodes that a search can skip: graph.reduced_graph is this reduced graph, and graph.graph stays the original graph
 graph.create_reduction(iterations=1)
@@ -79,12 +79,12 @@ my_geograph.validate()
 my_geograph.validate_nodes()
 
 # Route Birmingham, England -> Zaragoza, Spain
-output = my_geograph.get_shortest_path(
-    origin_node={'latitude': 52.4862, 'longitude': -1.8904},
-    destination_node={'latitude': 41.6488, 'longitude': -0.8891},
+output = my_geograph.get_route(
+    origin={'latitude': 52.4862, 'longitude': -1.8904},
+    destination={'latitude': 41.6488, 'longitude': -0.8891},
 )
 print(output)
-# {'length': 1799.4323, 'metric_totals': {'length': 1799.4323}, 'coordinate_path': [[52.4862, -1.8904], [51.5074, -0.1278], [48.8566, 2.3522], [40.4168, -3.7038], [41.6488, -0.8891]]}
+# {'length': 1799.4323, 'metric_weights': {'length': 1799.4323}, 'coordinate_path': [[52.4862, -1.8904], [51.5074, -0.1278], [48.8566, 2.3522], [40.4168, -3.7038], [41.6488, -0.8891]]}
 # Birmingham and Zaragoza are off the graph. They snap to London and to Madrid, their closest nodes
 ```
 
@@ -95,9 +95,9 @@ print(output)
 def my_search(self, origin_id, destination_id):
     return self.dijkstra(origin_id, destination_id)
 
-output = my_geograph.get_shortest_path(
-    origin_node={'latitude': 52.4862, 'longitude': -1.8904},
-    destination_node={'latitude': 41.6488, 'longitude': -0.8891},
+output = my_geograph.get_route(
+    origin={'latitude': 52.4862, 'longitude': -1.8904},
+    destination={'latitude': 41.6488, 'longitude': -0.8891},
     algorithm_fn=my_search,  # or algorithm_fn="my_search"
 )
 ```
@@ -126,8 +126,8 @@ france = GeoGraph(
 france.create_metric("hours", weight_per_km={"road": 1 / 70}, off_graph_weight_per_km=1 / 30, class_weight_per_km={"motorway": 1 / 110})
 
 paris, lyon = {"latitude": 48.8566, "longitude": 2.3522}, {"latitude": 45.7640, "longitude": 4.8357}
-france.get_shortest_path(origin_node=paris, destination_node=lyon)["length"]  # 438: the main road, through Dijon
-france.get_shortest_path(origin_node=paris, destination_node=lyon, metric="hours")["length"]  # 465: the motorway
+france.get_route(origin=paris, destination=lyon)["length"]  # 438: the main road, through Dijon
+france.get_route(origin=paris, destination=lyon, metric="hours")["length"]  # 465: the motorway
 ```
 
 The guide [Networks](https://github.com/connor-makowski/scgraph/blob/main/guides/networks.md#saving-and-loading-files) explains how to save a geograph to a file.
@@ -145,7 +145,7 @@ node_id = my_geograph.add_coord_node(
 )
 
 # Add an edge between two nodes of the graph, in both directions
-my_geograph.graph_object.add_edge(origin_id=0, destination_id=5, distance=1850, symmetric=True)
+my_geograph.graph_object.add_edge(origin_id=0, destination_id=5, weight=1850, symmetric=True)
 
 # Remove the last node that add_coord_node added
 my_geograph.remove_coord_node()
@@ -210,9 +210,9 @@ blocks = [(10, i) for i in range(5, 20)]  # a wall from (10, 5) to (10, 19)
 # By default, a cell has 8 neighbors: 4 cardinal and 4 diagonal
 gridGraph = GridGraph(x_size=20, y_size=20, blocks=blocks, add_exterior_walls=True)
 
-output = gridGraph.get_shortest_path(
-    origin_node={"x": 2, "y": 10},
-    destination_node={"x": 18, "y": 10},
+output = gridGraph.get_route(
+    origin={"x": 2, "y": 10},
+    destination={"x": 18, "y": 10},
     output_coordinate_path="list_of_lists",  # or 'list_of_dicts' (default)
     cache=True,  # Cache the origin tree for fast repeated queries
 )

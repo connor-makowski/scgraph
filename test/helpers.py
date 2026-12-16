@@ -26,18 +26,20 @@ needs_the_cpp_extension = pytest.mark.skipif(
 
 
 def assert_result(realized, expected):
-    # Every route has `metric_totals`, and the expected results of release
+    # Every route has `metric_weights`, and the expected results of release
     # 3.6.0 do not have it: the comparison ignores it when they do not.
-    if isinstance(realized, dict) and "metric_totals" not in expected:
+    if isinstance(realized, dict) and "metric_weights" not in expected:
         realized = {
             key: value
             for key, value in realized.items()
-            if key != "metric_totals"
+            if key != "metric_weights"
         }
-    if isinstance(realized, dict) and "length" in realized:
-        realized = {**realized, "length": hard_round(3, realized["length"])}
-    if isinstance(expected, dict) and "length" in expected:
-        expected = {**expected, "length": hard_round(3, expected["length"])}
+    # A route of a geograph has a `length`, and a route of a graph a `weight`
+    for key in ("length", "weight"):
+        if isinstance(realized, dict) and key in realized:
+            realized = {**realized, key: hard_round(3, realized[key])}
+        if isinstance(expected, dict) and key in expected:
+            expected = {**expected, key: hard_round(3, expected[key])}
     assert realized == expected
 
 

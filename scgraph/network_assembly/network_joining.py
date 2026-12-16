@@ -331,6 +331,22 @@ def join_network_arrays(
             ],
         ]
     )
+    # A hub joins only a node of the node mode road or rail. So a geograph whose
+    # node modes all lack a name gets a connector only at a connection point.
+    geographs_without_node_mode_name = ", ".join(
+        f"geographs[{network_id}]"
+        for network_id, table in enumerate(node_mode_tables)
+        if all(row.get("name") is None for row in table)
+    )
+    if geographs_without_node_mode_name and not connection_points:
+        warnings.warn(
+            f"The join adds no connector to {geographs_without_node_mode_name}, "
+            "because no node mode has a name there. A hub joins only a node of "
+            "the node mode 'road' or 'rail'. Give the name with the argument "
+            "node_mode of the loader, such as node_mode='rail', or in the "
+            "node_mode_table of the geograph",
+            stacklevel=3,
+        )
     if not connectors:
         warnings.warn(
             "The join adds no connector: no hub is within reach of a road or a "

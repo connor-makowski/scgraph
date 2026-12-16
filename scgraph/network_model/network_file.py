@@ -214,13 +214,14 @@ def get_coordinate_dtype(arrays: dict[str, array | memoryview]) -> str:
 # them (a file of a pipeline) gives the defaults of the constructor.
 GEOGRAPH_DEFAULT_KEYS = (
     "default_off_graph_circuity",
-    "default_node_addition_circuity",
+    "default_snap_circuity",
 )
 
 # Header keys that scgraph writes or computes itself, which build metadata cannot set
 RESERVED_METADATA_KEYS = frozenset(
     {
         *GEOGRAPH_DEFAULT_KEYS,
+        "default_node_addition_circuity",
         "crs",
         "metrics",
         "node_modes",
@@ -231,7 +232,8 @@ RESERVED_METADATA_KEYS = frozenset(
         "nodes",
         "edges",
         "coordinate_dtype",
-        "has_intermediate_nodes",
+        "has_shapes",
+        "has_elevations",
         "has_external_node_ids",
         "attribution",
         "data_up_to",
@@ -352,11 +354,19 @@ def get_geograph_defaults(header_or_attributes: dict) -> dict:
         header_or_attributes: A header, the attributes of a geograph, or the content
             of a graphjson file.
     """
-    return {
+    defaults = {
         key: header_or_attributes[key]
         for key in GEOGRAPH_DEFAULT_KEYS
         if key in header_or_attributes
     }
+    # The conversions of the built-in networks in the cache of a user, written before
+    # the rename of this key, name `default_snap_circuity` by its name of 3.6.0.
+    if "default_node_addition_circuity" in header_or_attributes:
+        defaults.setdefault(
+            "default_snap_circuity",
+            header_or_attributes["default_node_addition_circuity"],
+        )
+    return defaults
 
 
 def read_node_mode_table_and_ids(
@@ -518,6 +528,33 @@ def write(
     return content.hexdigest()
 
 
+def check_filename_is_not_none(filename: object) -> None:
+    """Refuse a `filename` of None, with a message that tells where None comes from.
+
+    A geograph that was not loaded from a `.scgraph` file has no file, so its
+    attribute `scgraph_file` is None. A caller who passes this attribute to a
+    function that reads a file gets this error, not an error about the header.
+    `read` and `check_content` call this function, so every function that opens
+    a network file gives the same message.
+
+    Example: `GeoGraph.get_scgraph_info(part.scgraph_file)`, where `part` is the
+    result of `select`, raises this TypeError.
+
+    Args:
+        filename: The value that the caller gave as the path of the file.
+
+    Raises:
+        TypeError: `filename` is None.
+    """
+    if filename is None:
+        raise TypeError(
+            "filename must be the path of a .scgraph file, not None. A geograph "
+            "that was not loaded from a .scgraph file has no file: its "
+            "scgraph_file is None. Call save_as_scgraph, then pass the path of "
+            "the file that it wrote."
+        )
+
+
 def read(
     filename: str | os.PathLike,
     mapped: bool = False,
@@ -542,7 +579,9 @@ def read(
         ValueError: The header or the layout of the arrays is not valid. `read`
             does not check the digest (see `check_content`).
         FileNotFoundError: The file does not exist.
+        TypeError: `filename` is None.
     """
+    check_filename_is_not_none(filename)
     mapped = mapped and sys.byteorder == "little"
     try:
         with open(filename, "rb") as file:
@@ -567,6 +606,7 @@ def get_scgraph_info(filename: str | os.PathLike) -> dict:
 
     Raises:
         ValueError: The header of the file is not valid.
+        TypeError: `filename` is None.
     """
     arrays, metadata = read(filename, mapped=True)
     info = {
@@ -575,7 +615,7 @@ def get_scgraph_info(filename: str | os.PathLike) -> dict:
         "nodes": len(arrays["node_points"]) // 2,
         "edges": len(arrays["edge_destination_node_ids"]),
         "coordinate_dtype": get_coordinate_dtype(arrays),
-        "has_intermediate_nodes": "shape_points" in arrays,
+        "has_shapes": "shape_points" in arrays,
         "has_elevations": ELEVATION_ARRAYS[0] in arrays,
         "has_external_node_ids": "external_node_ids" in arrays,
     }
@@ -620,7 +660,9 @@ def check_content(filename: str | os.PathLike) -> str:
     Raises:
         ValueError: The content does not have the recorded digest. A file that is
             not a network file raises it too.
+        TypeError: `filename` is None.
     """
+    check_filename_is_not_none(filename)
     with open(filename, "rb") as file:
         file.seek(len(MAGIC))
         recorded = file.read(32)

@@ -367,7 +367,7 @@ class GeoGraphMetrics:
         """
         Function:
 
-        - Create a metric: one weight for each edge, under a name. `get_shortest_path(metric=name)` then finds the route with the smallest total of these weights
+        - Create a metric: one weight for each edge, under a name. `get_route(metric=name)` then finds the route with the smallest weight in this metric: the sum of the weights of its edges
         - Every optional argument is None by default. A call gives exactly one of `weight_per_km`, `weighted_sum_of` and `edge_weight_fn`. A weight is a number of zero or more. None in place of a weight closes its edges: no route by this metric takes them. An edge mode is the kind of transport of an edge: `road`, `rail`, `sea` or `air`
         - By default (`lazy=False`), the call computes the weights at once. With `lazy=True`, the call checks argument types, metric names, class and mode keys, and `off_graph_weight_per_km`, and defers edge checks and weight computation until `prepare()` or the next read. A metric of the same name is replaced, and no other metric changes
         - The geograph keeps the definition of the metric across edits and `reset_cache()`. After an edit, the geograph drops the weights in O(1) and computes them again lazily at `prepare()` or the next read. If an edge named in `edge_weights` was removed, recomputation raises `ValueError`.
@@ -706,7 +706,7 @@ class GeoGraphMetrics:
 
         - Add the elevation of each node, and the elevation gain, the elevation loss and the steepest grade of each edge, from the elevation of the ground. The call creates no metric
         - `get_node_elevations` gives the elevations of the nodes. In the dictionary of an edge (see `get_edges`), `elevation_gain` and `elevation_loss` give the metres that the edge climbs and descends along its line. `steepest_grade_percent` gives its steepest grade. The `edge_weight_fn` of a metric can read these keys (see `create_metric`)
-        - Example: `city.add_elevations()`, then `city.create_metric("climb", edge_weight_fn=lambda edge: edge["elevation_gain"], off_graph_weight_per_km=0, units="m")`. `city.get_shortest_path(origin_node, destination_node, metric="climb")` then finds the route that climbs the fewest metres
+        - Example: `city.add_elevations()`, then `city.create_metric("climb", edge_weight_fn=lambda edge: edge["elevation_gain"], off_graph_weight_per_km=0, units="m")`. `city.get_route(origin, destination, metric="climb")` then finds the route that climbs the fewest metres
         - The line of an edge goes from its origin node through its shape points to its destination node. The call reads the elevation every 30 m along this line, so a climb between two nodes counts. Each edge reads its own line in its own direction. So on a two-way street, the gain of one edge is the loss of the other
         - Take a route without a ferry, a sea lane, a flight or a node on a void. Along it, the gains minus the losses equal the difference of the elevations of its two end nodes. The error is at most 1 m plus 0.1 m for each edge. It comes from two roundings. `get_node_elevations` rounds each elevation to the metre, and the geograph keeps each gain and loss in decimetres
         - The steepest grade of an edge is the largest rise over run between two consecutive points of its line, in the direction of the edge. The points are 30 m apart or less. The grade is 0 for an edge that never climbs. The dictionary of an edge gives the grade in percent. The geograph keeps it, and the file stores it, in permille
@@ -851,7 +851,7 @@ class GeoGraphMetrics:
         """
         Function:
 
-        - Get the `Graph` that a search by a metric runs on: the edges of the geograph, with the weights of the metric. A search called on it returns the total of the metric under the key `length`
+        - Get the `Graph` that a search by a metric runs on: the edges of the geograph, with the weights of the metric. A search called on it returns the weight of the route in the metric under the key `weight`
         - For `length`, it is `graph_object`. For another metric, the graph is built at the first call and kept until the metric is created again or removed
         - On a reduced geograph (see `create_reduction`), the graph reads the reduction of the geograph. The first call after `create_reduction(lazy=True)` builds the reduction for the metrics of the geograph. When a metric was created, created again or removed since the build, the call builds the reduction again. A build takes about the time of `create_reduction()` with these metrics.
         - The graph of a metric is also replaced when the reduction is built again or dropped: at `create_reduction()`, at `remove_reduction()`, at an edit, at `reset_cache()`, at `graph_object.reset_cache()`, and when another metric changes. A graph that the caller kept still reads the replaced reduction and keeps it in memory: call `get_graph_object` again after such a change. A new metric made with `weighted_sum_of` needs no new reduction, unless it has `edge_weights` or a metric that it names was created again or removed

@@ -159,9 +159,9 @@ def test_an_edge_has_the_length_of_its_drawing(edges):
 
 def test_a_route_passes_each_shape_point_of_its_ways(whole_network):
     # Node 42 is 11 m away from the straight line between the nodes 40 and 41.
-    route = whole_network.get_shortest_path(
-        origin_node={"latitude": 4.0, "longitude": 0.0},
-        destination_node={"latitude": 4.0, "longitude": 0.01},
+    route = whole_network.get_route(
+        origin={"latitude": 4.0, "longitude": 0.0},
+        destination={"latitude": 4.0, "longitude": 0.01},
     )
 
     assert [4.0001, 0.005] in route["coordinate_path"]
@@ -271,14 +271,14 @@ def test_class_weight_per_km_may_name_a_class_that_the_loaded_roads_do_not_have(
     )
 
     # From the point of node 1 to the point of node 4, without an off-graph leg
-    route = network.get_shortest_path(
+    route = network.get_route(
         dict(zip(("latitude", "longitude"), _NODES[1])),
         dict(zip(("latitude", "longitude"), _NODES[4])),
         metric="minutes",
     )
 
     # The route goes through node 2.
-    assert route["metric_totals"]["minutes"] == pytest.approx(
+    assert route["metric_weights"]["minutes"] == pytest.approx(
         2.0 * (_km(1, 2) + _km(2, 4))
     )
 

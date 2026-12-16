@@ -104,7 +104,7 @@ class GraphReduction(NamedTuple):
         Return the same reduction with other weights as its one metric. The new
         reduction reads the arrays of this one in place.
 
-        A search on the new reduction finds the lengths of the graph when the
+        A search on the new reduction finds the weights of the graph when the
         weight of each edge is a sum of its weights in the metrics of this
         reduction, with coefficients above zero.
 
@@ -242,7 +242,7 @@ def build_graph_reduction(
 
     Raises:
         ValueError: A weight is negative with several metrics.
-        NegativeCycleError: A search met a cycle of negative length. The nodes
+        NegativeCycleError: A search met a cycle of negative weight. The nodes
             of such a cycle are all reduced, or all reduced but one.
     """
     node_count = len(node_is_reduced)
@@ -322,9 +322,9 @@ def build_graph_reduction_from_rows(
     reduced_inverse_graph = _build_reduced_graph(
         rows, node_is_reduced, metric_count
     )
-    # The removal of the beaten edges keeps every shortest length only with one
-    # metric and no negative weight (`scgraph/cpp/src/graph_reduction.hpp`,
-    # BEATEN EDGES).
+    # The removal of the beaten edges keeps the weight of every shortest route
+    # only with one metric and no negative weight
+    # (`scgraph/cpp/src/graph_reduction.hpp`, BEATEN EDGES).
     if (
         max_edge_count_of_node_to_remove_beaten_edges != 0
         and metric_count == 1
@@ -553,7 +553,7 @@ def _search_with_one_metric(
     # reaches gets one record in its row: the kept node of the search, the
     # nearest hidden node or -1, and the weight. Before the search gives a
     # smaller distance to a node that it has taken, it checks that this does
-    # not close a cycle of negative length.
+    # not close a cycle of negative weight.
     for kept_node_id, is_reduced in enumerate(node_is_reduced):
         if is_reduced:
             continue
@@ -608,12 +608,12 @@ def _check_route_has_no_negative_cycle(
 ) -> None:
     # Raises NegativeCycleError when the route of `node_id` in the current
     # search goes through `improved_node_id`: this route and the edge that
-    # improves the node are then a cycle of negative length. The C++ kernel
+    # improves the node are then a cycle of negative weight. The C++ kernel
     # explains it with an example (check_route_has_no_negative_cycle).
     while True:
         if node_id == improved_node_id:
             raise NegativeCycleError(
-                "create_reduction() found a cycle of negative length at node"
+                "create_reduction() found a cycle of negative weight at node"
                 f" {improved_node_id}"
             )
         if node_id == kept_node_id:

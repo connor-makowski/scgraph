@@ -87,31 +87,67 @@ def get_units_per_degree(values: array | memoryview) -> float:
     return UNITS_PER_DEGREE if memoryview(values).format == "i" else 1.0
 
 
-def check_query_point(point: object, role: str) -> None:
-    """Refuse a query point that is not a dict with a valid latitude and longitude.
+def read_query_point(point: object, argument: str) -> list[float]:
+    """Return the `[latitude, longitude]` of a query point, after its checks.
+
+    `get_route`, `get_pareto_routes`, `get_closest_node_id`, `distance_matrix`,
+    `add_coord_node`, `add_coord_edge` and `get_multi_path_geojson` call this
+    function, so they raise the same errors. Example: `{"latitude": 48.85,
+    "longitude": 2.35}` gives `[48.85, 2.35]`, and a latitude of 91 raises a
+    ValueError.
 
     Args:
-        point: The value to check. A valid point is a dict with a number `latitude`
-            from -90 to 90 and a number `longitude` from -180 to 180, in degrees.
-        role: What the point is for, such as "origin". The error message names it.
+        point: A mapping with the keys 'latitude' and 'longitude', in degrees.
+        argument: The name of the argument, such as 'origin', for the messages.
 
     Raises:
-        TypeError: `point` is not a dict, or a coordinate of `point` is not a
-            number.
-        ValueError: `point` lacks a coordinate, or has a coordinate out of range.
+        TypeError: `point` is not a mapping.
+        ValueError: `point` has no 'latitude' or no 'longitude' key.
+        TypeError: The latitude or the longitude is not a number, such as a
+            string or a bool.
+        ValueError: The latitude is not from -90 to 90, or is NaN.
+        ValueError: The longitude is not from -180 to 180, or is NaN.
     """
-    if not isinstance(point, dict):
-        raise TypeError(f"The {role} must be a dictionary, not {point!r}")
-    for key, limit in (("latitude", 90), ("longitude", 180)):
-        if key not in point:
-            raise ValueError(f"The {role} must have a {key}")
-        value = point[key]
-        if not isinstance(value, Real):
-            raise TypeError(f"The {role} {key} must be a number, not {value!r}")
+    # Read `latitude` and `longitude` via `.get` so any mapping accepted in
+    # 3.6.0 works, while raising a clear TypeError or ValueError on bad inputs.
+    try:
+        latitude = point.get("latitude")  # type: ignore[attr-defined]
+        longitude = point.get("longitude")  # type: ignore[attr-defined]
+    except AttributeError:
+        raise TypeError(
+            f"{argument} must be a mapping with 'latitude' and 'longitude' keys, "
+            f"not {type(point).__name__} ({point!r})."
+        ) from None
+    if latitude is None or longitude is None:
+        raise ValueError(
+            f"{argument} must contain 'latitude' and 'longitude' keys: "
+            f"got {point!r}."
+        )
+    lat_type = type(latitude)
+    lon_type = type(longitude)
+    # A comparison with NaN is false and an infinity is out of range, so the
+    # range check also refuses a number that is not finite.
+    if (
+        (lat_type is float or lat_type is int)
+        and (lon_type is float or lon_type is int)
+        and -90 <= latitude <= 90
+        and -180 <= longitude <= 180
+    ):
+        return [float(latitude), float(longitude)]
+    for name, value, limit in (
+        ("latitude", latitude, 90),
+        ("longitude", longitude, 180),
+    ):
+        if isinstance(value, bool) or not isinstance(value, Real):
+            raise TypeError(
+                f"{argument} {name} must be a number, not {value!r}"
+            )
         if not -limit <= value <= limit:
             raise ValueError(
-                f"The {role} {key} must be between {-limit} and {limit}"
+                f"{argument} {name} must be from {-limit} to {limit}, "
+                f"not {value!r}"
             )
+    return [float(latitude), float(longitude)]
 
 
 def hard_round(decimal_places: int, a: float) -> float:

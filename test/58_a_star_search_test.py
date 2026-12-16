@@ -92,7 +92,7 @@ def test_a_star_returns_the_shortest_path_when_the_heuristic_is_not_consistent(
 
     assert two_routes.a_star(0, 5, heuristic_fn=high_at_node_1) == {
         "path": [0, 1, 3, 4, 5],
-        "length": 4.0,
+        "weight": 4.0,
     }
 
 
@@ -113,7 +113,7 @@ def test_a_star_on_a_reduced_graph_returns_the_shortest_path_with_a_heuristic_to
         0, 5, heuristic_fn=high_at_node_1
     ) == {
         "path": [0, 1, 3, 4, 5],
-        "length": 4.0,
+        "weight": 4.0,
     }
 
 
@@ -131,7 +131,7 @@ def test_a_star_gives_the_heuristic_the_node_ids_of_a_graph_of_three_levels(
         columns = node % SIDE - destination % SIDE
         return (rows**2 + columns**2) ** 0.5
 
-    assert lattice.a_star(78, 70, heuristic_fn=straight_line)["length"] == 5.0
+    assert lattice.a_star(78, 70, heuristic_fn=straight_line)["weight"] == 5.0
 
 
 def test_a_star_returns_the_shortest_path_when_its_heuristic_calls_a_star(
@@ -150,5 +150,5 @@ def test_a_star_returns_the_shortest_path_when_its_heuristic_calls_a_star(
         0, 5, heuristic_fn=heuristic_that_searches_the_chain
     ) == {
         "path": [0, 1, 3, 4, 5],
-        "length": 4.0,
+        "weight": 4.0,
     }

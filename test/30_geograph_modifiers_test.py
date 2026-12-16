@@ -22,9 +22,9 @@ def _fresh():
 
 def test_add_edge():
     g = _fresh()
-    g.add_edge(origin_id=0, destination_id=3, distance=50, symmetric=True)
+    g.add_edge(origin_id=0, destination_id=3, length=50, symmetric=True)
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {"coordinate_path": [[0, 0], [0, 0], [1, 1], [1, 1]], "length": 50},
     )
 
@@ -33,7 +33,7 @@ def test_remove_edge():
     g = _fresh()
     g.remove_edge(origin_id=0, destination_id=1, symmetric=True)
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {
             "coordinate_path": [[0, 0], [0, 0], [1, 0], [1, 1], [1, 1]],
             "length": 300,
@@ -46,11 +46,11 @@ def test_add_coord_edge():
     g.add_coord_edge(
         origin_coord_dict={"latitude": 0.1, "longitude": 0.1},
         destination_coord_dict={"latitude": 0.9, "longitude": 0.9},
-        distance=50,
+        length=50,
         symmetric=True,
     )
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {"coordinate_path": [[0, 0], [0, 0], [1, 1], [1, 1]], "length": 50},
     )
 
@@ -76,7 +76,7 @@ def test_graph_shows_a_node_and_an_edge_added_to_the_geograph():
     new_id = g.add_coord_node(
         coord_dict={"latitude": 0.5, "longitude": 0.5}, auto_edge=False
     )
-    g.add_edge(origin_id=0, destination_id=new_id, distance=7)
+    g.add_edge(origin_id=0, destination_id=new_id, length=7)
 
     assert g.graph[0] == {1: 100, 2: 200, new_id: 7}
     assert g.graph[new_id] == {}
@@ -99,7 +99,7 @@ def test_add_coord_node_isolated_path_unchanged():
         coord_dict={"latitude": 0.5, "longitude": 0.5}, auto_edge=False
     )
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {
             "coordinate_path": [[0, 0], [0, 0], [0, 1], [1, 1], [1, 1]],
             "length": 200,
@@ -124,7 +124,7 @@ def test_add_coord_node_auto_edge_shortens_path():
         auto_edge=True,
         circuity=1.1,
     )
-    result = g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST)
+    result = g.get_route(origin=_ORIGIN, destination=_DEST)
     assert result["length"] < 200
 
 
@@ -144,7 +144,7 @@ def test_remove_coord_node_restores_path():
     )
     g.remove_coord_node()
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {
             "coordinate_path": [[0, 0], [0, 0], [0, 1], [1, 1], [1, 1]],
             "length": 200,
@@ -216,10 +216,10 @@ def test_remove_node_removes_the_point_of_the_node():
 
 def _snapped(g, point):
     # Node a point is connected to when snapping to the closest node only
-    return g.get_shortest_path(
-        origin_node=point,
-        destination_node=_DEST,
-        node_addition_type="closest",
+    return g.get_route(
+        origin=point,
+        destination=_DEST,
+        origin_snap_type="closest",
         output_path=True,
     )["path"][0]
 
@@ -253,8 +253,8 @@ def test_snapping_finds_a_node_added_in_place_of_a_removed_node():
     g.remove_coord_node()
     g.add_coord_node(
         {"latitude": 1, "longitude": -1},
-        node_addition_type="all",
-        lat_lon_bound=180,
+        snap_type="all",
+        snap_lat_lon_bound=180,
     )
     assert _snapped(g, near_second_node_4) == 4
     assert _snapped(g, near_first_node_4) == 1
@@ -262,10 +262,10 @@ def test_snapping_finds_a_node_added_in_place_of_a_removed_node():
 
 def test_add_haversine_edge():
     g = _fresh()
-    g.add_haversine_edge(origin_idx=0, destination_idx=3, symmetric=True)
+    g.add_haversine_edge(origin_id=0, destination_id=3, symmetric=True)
     expected_dist = haversine(_NODES[0], _NODES[3])
     assert_result(
-        g.get_shortest_path(origin_node=_ORIGIN, destination_node=_DEST),
+        g.get_route(origin=_ORIGIN, destination=_DEST),
         {
             "coordinate_path": [[0, 0], [0, 0], [1, 1], [1, 1]],
             "length": expected_dist,
@@ -361,5 +361,5 @@ def test_get_multi_path_geojson_refuses_a_wrong_point():
         "destination": _DEST,
         "properties": {},
     }
-    with pytest.raises(ValueError, match="origin longitude"):
+    with pytest.raises(ValueError, match=r"\['origin'\] longitude"):
         GeoGraph.get_multi_path_geojson([route])

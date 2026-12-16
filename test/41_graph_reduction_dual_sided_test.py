@@ -72,7 +72,7 @@ def test_dual_sided_reduction(graph_class):
     for algo in algorithms:
         res = getattr(g, algo)(1, 2)
         assert (
-            abs(res["length"] - 3.0) < 1e-6
+            abs(res["weight"] - 3.0) < 1e-6
         ), f"{algo} same-chain length mismatch"
         assert res["path"] == [1, 2], f"{algo} same-chain path mismatch"
 
@@ -81,7 +81,7 @@ def test_dual_sided_reduction(graph_class):
     for algo in algorithms:
         res = getattr(g, algo)(0, 4)
         assert (
-            abs(res["length"] - 10.5) < 1e-6
+            abs(res["weight"] - 10.5) < 1e-6
         ), f"{algo} 0->4 length mismatch: {res}"
         assert res["path"] == [
             0,
@@ -96,7 +96,7 @@ def test_dual_sided_reduction(graph_class):
     for algo in algorithms:
         res = getattr(g, algo)(1, 5)
         assert (
-            abs(res["length"] - 11.0) < 1e-6
+            abs(res["weight"] - 11.0) < 1e-6
         ), f"{algo} 1->5 length mismatch: {res}"
         assert res["path"] == [
             1,
@@ -111,7 +111,7 @@ def test_dual_sided_reduction(graph_class):
     for algo in algorithms:
         res = getattr(g, algo)(5, 1)
         assert (
-            abs(res["length"] - 11.0) < 1e-6
+            abs(res["weight"] - 11.0) < 1e-6
         ), f"{algo} 5->1 length mismatch: {res}"
         assert res["path"] == [
             5,
@@ -125,7 +125,7 @@ def test_dual_sided_reduction(graph_class):
     for algo in ["dijkstra", "bidirectional_dijkstra"]:
         res = getattr(g, algo)({0, 100}, 5)
         assert (
-            abs(res["length"] - 13.0) < 1e-6
+            abs(res["weight"] - 13.0) < 1e-6
         ), f"{algo} multi-origin length mismatch"
         assert res["path"] == [
             0,
@@ -224,7 +224,7 @@ def test_dual_sided_reduction_parity_marnet(
         ]:
             py_res = getattr(py_g, algo)(org, dest)
             cpp_res = getattr(cpp_g, algo)(org, dest)
-            assert abs(py_res["length"] - cpp_res["length"]) < 1e-5
+            assert abs(py_res["weight"] - cpp_res["weight"]) < 1e-5
             assert py_res["path"] == cpp_res["path"]
 
 

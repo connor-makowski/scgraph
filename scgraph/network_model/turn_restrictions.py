@@ -381,18 +381,18 @@ def find_route_end_at_junction(
         geograph.external_node_ids,
         node_id,
     )
-    closest_id, closest_length = node_ids[0], float("inf")
+    closest_id, closest_weight = node_ids[0], float("inf")
     if len(node_ids) == 1:
         return closest_id
     for candidate_id in node_ids:
         try:
-            length = graph_object.cached_shortest_path(
+            weight = graph_object.cached_shortest_path(
                 origin_id=origin_id,
                 destination_id=candidate_id,
-                length_only=True,
-            )["length"]
+                weight_only=True,
+            )["weight"]
         except PathNotFoundError:
             continue
-        if length < closest_length:
-            closest_id, closest_length = candidate_id, length
+        if weight < closest_weight:
+            closest_id, closest_weight = candidate_id, weight
     return closest_id

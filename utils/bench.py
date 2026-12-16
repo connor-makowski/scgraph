@@ -49,11 +49,11 @@ Subsets (--only) and the changes that need them:
                a hierarchy with transit nodes (TNR) (graph_reducer and its
                reduction rules, contraction_hierarchies.py,
                transit_node_routing.py)
-    query      get_shortest_path per algorithm, CH and TNR included, and
-               get_pareto_paths on us_freeway, in each state (graph.py, geograph.py
+    query      get_route per algorithm, CH and TNR included, and
+               get_pareto_routes on us_freeway, in each state (graph.py, geograph.py
                queries, cpp/src/graph*, cpp/src/pareto_paths.hpp)
-    distance   get_shortest_path per algorithm with totals_only=True, in each
-               state (length_only in graph.py and cpp/src/graph*)
+    distance   get_route per algorithm with weight_only=True, in each
+               state (weight_only in graph.py and cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
     misc       distance matrix, cached shortest path, a metric and a query by it,
                Visvalingam; Western Europe with automatic levels: distance matrix and
@@ -63,7 +63,7 @@ Subsets (--only) and the changes that need them:
                cpp/src/float4.hpp, snapping/snap_index.py, geometry/hilbert.py)
     synthetic  graphs that make large a number that the built-in networks keep
                small, such as the neighbors of a node or the Pareto paths: the
-               reductions, CH Prep, 200 searches and get_pareto_paths (a cost
+               reductions, CH Prep, 200 searches and get_pareto_routes (a cost
                that grows with such a number). It runs only with --only
                synthetic, alone or beside other sections. The run with no
                argument writes benchmark.md and stays short, so it omits this
@@ -95,10 +95,10 @@ on every edge, as in the misc section) and "tolls" (0.1 for each km of an edge w
 two nodes lie in a toll zone). The toll zones are the squares of 4 degrees of
 latitude and longitude of a checkerboard, a rule that reads coordinates and not node
 ids. The pairs are those of the query section. The five fronts hold 3 to 46 paths.
-The row is the mean of get_pareto_paths over the pairs, after one untimed call that
+The row is the mean of get_pareto_routes over the pairs, after one untimed call that
 builds the reduction for the two metrics. Its checks are the count of paths and the
 totals of the first and the last path; they are equal in the three states. A version
-without get_pareto_paths, or whose create_metric has no edge_weight_fn, gets no row.
+without get_pareto_routes, or whose create_metric has no edge_weight_fn, gets no row.
 
 The synthetic section builds each graph in this script, with fixed random seeds.
 The docstring of each builder names the number that the graph makes large. Each
@@ -276,8 +276,8 @@ TOLL_CELL_DEGREES = 4
 TOLL_PER_KM = 0.1
 PARETO_METRICS = ["hours", "tolls"]
 # The query rows of the snap section: name, call, and zone of the queries (south, north,
-# west and east bounds in degrees). Closest node is the default of get_shortest_path.
-# Per quadrant is the default of add_coord_node, and an option of get_shortest_path.
+# west and east bounds in degrees). Closest node is the default of get_route.
+# Per quadrant is the default of add_coord_node, and an option of get_route.
 # Europe is a zone with many nodes. The Antarctic zone is far from every node: its
 # southern quadrants are empty, the worst case of a search
 SNAP_QUERY_ROWS = [
@@ -376,16 +376,25 @@ def summarize(out):
     """
     if isinstance(out, list):
         totals = [
-            [round_length(path["metric_totals"][m]) for m in PARETO_METRICS]
+            [round_length(read_metric_weights(path)[m]) for m in PARETO_METRICS]
             for path in (out[0], out[-1])
         ]
         return [len(out), *totals]
     if isinstance(out, dict):
         length = out.get("length")
-        if length is None and "metric_totals" in out:
-            length = out["metric_totals"].get("length")
+        if length is None:
+            length = read_metric_weights(out).get("length")
         return round_length(length)
     return None
+
+
+def read_metric_weights(route):
+    """The weight of a route in each metric. A version before the key
+    `metric_weights` names it `metric_totals`, and a version before both has
+    neither: the route then has no weights."""
+    if "metric_weights" in route:
+        return route["metric_weights"]
+    return route.get("metric_totals", {})
 
 
 def round_length(length):
@@ -402,7 +411,26 @@ def get_reduction_method(graph_object):
     """The method that reduces a graph or a geograph in the version: create_reduction(),
     or reduce() in a version without create_reduction(), such as 3.6.0. Both take
     `iterations` first."""
-    return getattr(graph_object, "create_reduction", None) or graph_object.reduce
+    return (
+        getattr(graph_object, "create_reduction", None) or graph_object.reduce
+    )
+
+
+def get_route_method(geo):
+    """The method of a geograph or of a grid that finds the route between two
+    points in the version: get_route(), or get_shortest_path() in a version
+    without get_route(), such as 3.6.0. Both take the origin and the destination
+    first."""
+    return getattr(geo, "get_route", None) or geo.get_shortest_path
+
+
+def get_pareto_method(geo):
+    """The method that finds the Pareto routes in the version:
+    get_pareto_routes(), or get_pareto_paths() in a version before 4.0. None in
+    a version without either, such as 3.6.0."""
+    return getattr(geo, "get_pareto_routes", None) or getattr(
+        geo, "get_pareto_paths", None
+    )
 
 
 def time_reduce(graph_object, iterations, reduction_rule, level_count):
@@ -544,10 +572,14 @@ def bench_reduction_state(
     # take more time for a while, and each row measures its algorithm alone.
     algorithms = (
         ALGORITHMS
-        + [hierarchy[:2] for hierarchy in HIERARCHIES if should_build_hierarchies]
+        + [
+            hierarchy[:2]
+            for hierarchy in HIERARCHIES
+            if should_build_hierarchies
+        ]
         + [("bmssp", "BMSSP")]
     )
-    for section, totals_only, suffix in (
+    for section, weight_only, suffix in (
         ("query", False, ""),
         ("distance", True, "|distance"),
     ):
@@ -563,7 +595,7 @@ def bench_reduction_state(
                 section,
                 row,
                 label,
-                query_calls(geo, pairs, algorithm, totals_only=totals_only),
+                query_calls(geo, pairs, algorithm, weight_only=weight_only),
                 f"{net}|{name}|{algorithm}{suffix}",
             )
     return True
@@ -659,7 +691,8 @@ def bench_western_europe(results):
 def load_network(net, reduce_iterations):
     """The geograph of a built-in network, loaded with `reduce_iterations` of 0 (no
     reduction) or -1 (the default reduction). A version without `reduce_iterations`
-    records the default reduction in each load: for 0, the function then drops it."""
+    records the default reduction in each load: for 0, the function then drops it.
+    """
     from scgraph import GeoGraph
 
     try:
@@ -700,18 +733,20 @@ def reduced_counts(graph_object):
     return nodes, edges
 
 
-def query_calls(geo, pairs, algorithm, totals_only=False):
+def query_calls(geo, pairs, algorithm, weight_only=False):
     kwargs = {"algorithm_fn": algorithm}
     if algorithm == "a_star":
         kwargs["algorithm_kwargs"] = {"heuristic_fn": geo.haversine}
-    if totals_only:
-        params = inspect.signature(geo.get_shortest_path).parameters
-        if "totals_only" in params:
-            kwargs["totals_only"] = True
-        else:
-            kwargs["length_only"] = True
+    get_route = get_route_method(geo)
+    if weight_only:
+        params = inspect.signature(get_route).parameters
+        # The name of the option in the version under test
+        for name in ("weight_only", "totals_only", "length_only"):
+            if name in params:
+                kwargs[name] = True
+                break
     return [
-        lambda u=u, v=v: geo.get_shortest_path(point(u), point(v), **kwargs)
+        lambda u=u, v=v: get_route(point(u), point(v), **kwargs)
         for u, v in pairs
     ]
 
@@ -731,7 +766,7 @@ def bench_networks(results, networks):
         first_ms, first_failed = None, 1
         try:
             first_ms, out = timed(
-                geo.get_shortest_path,
+                get_route_method(geo),
                 point(u),
                 point(v),
                 algorithm_fn="dijkstra",
@@ -793,7 +828,7 @@ def bench_networks(results, networks):
 
 
 def bench_pareto_paths(results):
-    """The mean time of get_pareto_paths over the pairs of the scenario, in each
+    """The mean time of get_pareto_routes over the pairs of the scenario, in each
     reduction state. It runs on its own geograph, after every other row. The first
     metric made in a process takes longer, and metrics in memory add to the memory
     of the rows that follow."""
@@ -816,9 +851,10 @@ def bench_pareto_paths(results):
         )
         return TOLL_PER_KM * edge["length"] if is_tolled else 0
 
-    # A version without `get_pareto_paths`, without metrics, or without
+    # A version without `get_pareto_routes`, without metrics, or without
     # `edge_weight_fn` gets no row
-    if not hasattr(type(geo), "get_pareto_paths"):
+    get_pareto_routes = get_pareto_method(geo)
+    if get_pareto_routes is None:
         return
     try:
         geo.create_metric("hours", **HOURS_METRIC)
@@ -840,7 +876,7 @@ def bench_pareto_paths(results):
             get_reduction_method(geo.graph_object)(iterations=0)
         # The call that is not timed builds the reduction for the two metrics
         calls = [
-            lambda u=u, v=v: geo.get_pareto_paths(
+            lambda u=u, v=v: get_pareto_routes(
                 point(u), point(v), PARETO_METRICS
             )
             for u, v in QUERY_PAIRS[PARETO_NETWORK]
@@ -886,10 +922,9 @@ def bench_gridgraphs(results):
         results.cell("grid", [name], "Nodes", len(grid.nodes), unit="count")
         results.cell("grid", [name], "Creation", ms)
         orig, dest = {"x": 1, "y": 1}, {"x": size - 2, "y": size - 2}
+        get_route = get_route_method(grid)
         for label, kwargs in algorithms:
-            call = lambda kw=kwargs: grid.get_shortest_path(
-                orig, dest, cache=False, **kw
-            )
+            call = lambda kw=kwargs: get_route(orig, dest, cache=False, **kw)
             mean_time(results, "grid", [name], label, [call], f"{name}|{label}")
 
 
@@ -901,7 +936,7 @@ def bench_misc(results):
 
     uf_geo = load_network("us_freeway", 0)
     # Builds anything made at first use, so that it is not timed below
-    uf_geo.get_shortest_path(*map(point, QUERY_PAIRS["us_freeway"][0]))
+    get_route_method(uf_geo)(*map(point, QUERY_PAIRS["us_freeway"][0]))
 
     n = 10
     lats = [34.0 + i * 8.0 / n for i in range(n)]
@@ -911,7 +946,6 @@ def bench_misc(results):
         uf_geo.distance_matrix,
         dm_nodes,
         off_graph_circuity=1,
-        output_units="km",
     )
     results.cell(
         "misc",
@@ -925,7 +959,7 @@ def bench_misc(results):
     uf_geo.graph_object.reset_cache()
 
     def cached():
-        return uf_geo.get_shortest_path(
+        return get_route_method(uf_geo)(
             orig, dest, algorithm_fn="cached_shortest_path"
         )
 
@@ -959,12 +993,12 @@ def bench_misc(results):
             ms,
         )
 
-        def get_shortest_path_by_hours():
-            return uf_geo.get_shortest_path(orig, dest, metric="hours")
+        def get_route_by_hours():
+            return get_route_method(uf_geo)(orig, dest, metric="hours")
 
         # This call builds the graph of the metric, which is not timed below
-        get_shortest_path_by_hours()
-        ms, out = timed(get_shortest_path_by_hours)
+        get_route_by_hours()
+        ms, out = timed(get_route_by_hours)
         results.cell(
             "misc",
             ["Shortest Path by a Metric", "us_freeway"],
@@ -972,7 +1006,9 @@ def bench_misc(results):
             ms,
         )
         results.check(
-            "misc", "metric|hours", round_length(out["metric_totals"]["hours"])
+            "misc",
+            "metric|hours",
+            round_length(read_metric_weights(out)["hours"]),
         )
 
     vis_data = [[i, i % 2 + (i / 10000)] for i in range(10000)]
@@ -994,7 +1030,7 @@ def bench_misc_with_automatic_levels(results):
     if time_geograph_reduction(geo, -1, "star_mesh", "auto") is None:
         return
     # Builds anything made at first use, so that it is not timed below
-    geo.get_shortest_path(*map(point, WESTERN_EUROPE_PAIRS[0]))
+    get_route_method(geo)(*map(point, WESTERN_EUROPE_PAIRS[0]))
 
     n = 10
     south, north, west, east = WESTERN_EUROPE_BOX
@@ -1025,7 +1061,7 @@ def bench_misc_with_automatic_levels(results):
     geo.graph_object.reset_cache(["shortest_path_trees"])
 
     def cached():
-        return geo.get_shortest_path(
+        return get_route_method(geo)(
             orig, dest, algorithm_fn="cached_shortest_path"
         )
 
@@ -1241,7 +1277,7 @@ LADDER_LEG_COUNT = 10
 
 def bench_synthetic(results):
     """bench_synthetic times each operation of SYNTHETIC_GRAPHS once, each time
-    on a new graph. Then it times get_pareto_paths on the graph of
+    on a new graph. Then it times get_pareto_routes on the graph of
     build_ladder."""
     from scgraph import GeoGraph, Graph
 
@@ -1261,11 +1297,16 @@ def bench_synthetic(results):
                     pairs = [
                         (draw(size), draw(size)) for _ in range(SEARCH_COUNT)
                     ]
-                    ms, lengths = timed(
-                        list, (graph.dijkstra(u, v)["length"] for u, v in pairs)
+                    ms, routes = timed(
+                        list, (graph.dijkstra(u, v) for u, v in pairs)
                     )
+                    # A version before 4.0 names the weight of a route `length`
+                    weights = [
+                        route.get("weight", route.get("length"))
+                        for route in routes
+                    ]
                     key = f"{name}|{operation}"
-                    results.check("synthetic", key, round_length(sum(lengths)))
+                    results.check("synthetic", key, round_length(sum(weights)))
             else:
                 ms = time_reduce(graph, *states[operation])
             if ms is None:
@@ -1280,8 +1321,9 @@ def bench_synthetic(results):
     print(f"  - {name}")
     graph, hours, euros, nodes = build_ladder(LADDER_LEG_COUNT)
     geograph = GeoGraph(graph=graph, nodes=nodes)
-    # A version without get_pareto_paths, or without `edge_weights`, gets no row
-    if not hasattr(type(geograph), "get_pareto_paths"):
+    # A version without get_pareto_routes, or without `edge_weights`, gets no row
+    get_pareto_routes = get_pareto_method(geograph)
+    if get_pareto_routes is None:
         return
     try:
         geograph.create_metric("hours", weight_per_km=1, edge_weights=hours)
@@ -1291,7 +1333,7 @@ def bench_synthetic(results):
 
     def time_pareto_paths(operation):
         def find_pareto_paths():
-            return geograph.get_pareto_paths(
+            return get_pareto_routes(
                 point(nodes[0]), point(nodes[-1]), ["hours", "euros"]
             )
 
@@ -1389,7 +1431,7 @@ TABLES = {
     "prepare": ("Graph Preparation", ["Network", "State"]),
     "query": ("Shortest Path Queries on GeoGraphs", ["Graph", "State"]),
     "distance": (
-        "Distance-Only Queries on GeoGraphs (totals_only=True)",
+        "Distance-Only Queries on GeoGraphs (weight_only=True)",
         ["Graph", "State"],
     ),
     "grid": ("GridGraph Pathfinding & Obstacles", ["Configuration"]),
@@ -1476,9 +1518,7 @@ def markdown_tables(cells, geokdtree_version):
                 sorted(
                     columns.items(),
                     key=lambda item: (
-                        order.index(item[0])
-                        if item[0] in order
-                        else len(order)
+                        order.index(item[0]) if item[0] in order else len(order)
                     ),
                 )
             )

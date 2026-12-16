@@ -40,7 +40,7 @@ _ALL_NON_NEGATIVE_ALGORITHM_NAMES = [
     name for name, _ in _ALL_NON_NEGATIVE_ALGORITHMS
 ]
 # The tests give "tnr" 4 transit nodes. With a transit node at every node,
-# the TNR table alone would give each length.
+# the TNR table alone would give each weight.
 
 
 @pytest.mark.parametrize(
@@ -48,7 +48,7 @@ _ALL_NON_NEGATIVE_ALGORITHM_NAMES = [
     _ALL_NON_NEGATIVE_ALGORITHMS,
     ids=[name for name, _ in _ALL_NON_NEGATIVE_ALGORITHMS],
 )
-def test_unreduced_graph_length_only_matches_full_search(
+def test_unreduced_graph_weight_only_matches_full_search(
     graph_class, algorithm, kwargs
 ):
     graph = graph_class(_weighted_grid(8))
@@ -56,9 +56,9 @@ def test_unreduced_graph_length_only_matches_full_search(
     method = getattr(graph, algorithm)
 
     full = method(0, 63, **kwargs)
-    short = method(0, 63, length_only=True, **kwargs)
+    short = method(0, 63, weight_only=True, **kwargs)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
 @pytest.mark.parametrize(
@@ -88,7 +88,7 @@ def test_unreduced_graph_length_only_matches_full_search(
         ),
     ],
 )
-def test_reduced_graph_length_only_matches_full_search(
+def test_reduced_graph_weight_only_matches_full_search(
     graph_class, algorithm, kwargs, reduction_kwargs
 ):
     graph = graph_class(_weighted_grid(8))
@@ -97,9 +97,9 @@ def test_reduced_graph_length_only_matches_full_search(
     method = getattr(graph, algorithm)
 
     full = method(0, 63, **kwargs)
-    short = method(0, 63, length_only=True, **kwargs)
+    short = method(0, 63, weight_only=True, **kwargs)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
 @pytest.mark.parametrize(
@@ -107,7 +107,7 @@ def test_reduced_graph_length_only_matches_full_search(
     _ALL_NON_NEGATIVE_ALGORITHMS,
     ids=[name for name, _ in _ALL_NON_NEGATIVE_ALGORITHMS],
 )
-def test_multi_terminal_length_only_matches_full_search(
+def test_multi_terminal_weight_only_matches_full_search(
     graph_class, algorithm, kwargs
 ):
     graph = graph_class(_weighted_grid(8))
@@ -118,13 +118,13 @@ def test_multi_terminal_length_only_matches_full_search(
     destination = {63: 0.3, 62: 0.9, 55: 0.4}
 
     full = method(origin, destination, **kwargs)
-    short = method(origin, destination, length_only=True, **kwargs)
+    short = method(origin, destination, weight_only=True, **kwargs)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
 @pytest.mark.parametrize("algorithm", _ALL_NON_NEGATIVE_ALGORITHM_NAMES)
-def test_same_chain_length_only_matches_full_search(graph_class, algorithm):
+def test_same_chain_weight_only_matches_full_search(graph_class, algorithm):
     # Under star_mesh with max_node_count_of_chain=4, nodes 0, 1, 2, and 3
     # form one reduced chain and node 4 stays kept.
     rows = [
@@ -139,24 +139,24 @@ def test_same_chain_length_only_matches_full_search(graph_class, algorithm):
     method = getattr(graph, algorithm)
 
     full = method(1, 3)
-    short = method(1, 3, length_only=True)
+    short = method(1, 3, weight_only=True)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
 @pytest.mark.parametrize("algorithm", _ALL_NON_NEGATIVE_ALGORITHM_NAMES)
-def test_disconnected_graph_length_only_raises_path_not_found(
+def test_disconnected_graph_weight_only_raises_path_not_found(
     graph_class, algorithm
 ):
     graph = graph_class([{1: 1.0}, {0: 1.0}, {3: 1.0}, {2: 1.0}])
     method = getattr(graph, algorithm)
 
     with pytest.raises(PathNotFoundError):
-        method(0, 3, length_only=True)
+        method(0, 3, weight_only=True)
 
 
 @pytest.mark.parametrize("algorithm", ["dijkstra_negative", "bellman_ford"])
-def test_negative_weight_graph_length_only_matches_full_search(
+def test_negative_weight_graph_weight_only_matches_full_search(
     graph_class, algorithm
 ):
     rows = [
@@ -170,18 +170,18 @@ def test_negative_weight_graph_length_only_matches_full_search(
     method = getattr(graph, algorithm)
 
     full = method(0, 4)
-    short = method(0, 4, length_only=True)
+    short = method(0, 4, weight_only=True)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
-def test_a_star_without_heuristic_length_only(graph_class):
+def test_a_star_without_heuristic_weight_only(graph_class):
     graph = graph_class(_weighted_grid(6))
 
     full = graph.a_star(0, 35)
-    short = graph.a_star(0, 35, length_only=True)
+    short = graph.a_star(0, 35, weight_only=True)
 
-    assert short == {"path": [], "length": pytest.approx(full["length"])}
+    assert short == {"path": [], "weight": pytest.approx(full["weight"])}
 
 
 @pytest.fixture(scope="module")
@@ -206,77 +206,77 @@ def _reduced_marnet(marnet):
         "tnr",
     ],
 )
-def test_geograph_totals_only_matches_full_query(_reduced_marnet, algorithm):
+def test_geograph_weight_only_matches_full_query(_reduced_marnet, algorithm):
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
 
-    full = _reduced_marnet.get_shortest_path(
+    full = _reduced_marnet.get_route(
         origin,
         destination,
         algorithm_fn=algorithm,
     )
-    totals = _reduced_marnet.get_shortest_path(
+    weights = _reduced_marnet.get_route(
         origin,
         destination,
         algorithm_fn=algorithm,
-        totals_only=True,
+        weight_only=True,
     )
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }
 
 
-def test_geograph_totals_only_a_star_matches_full_query(_reduced_marnet):
+def test_geograph_weight_only_a_star_matches_full_query(_reduced_marnet):
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
     algo_kwargs = {"heuristic_fn": _reduced_marnet.haversine}
 
-    full = _reduced_marnet.get_shortest_path(
+    full = _reduced_marnet.get_route(
         origin,
         destination,
         algorithm_fn="a_star",
         algorithm_kwargs=algo_kwargs,
     )
-    totals = _reduced_marnet.get_shortest_path(
+    weights = _reduced_marnet.get_route(
         origin,
         destination,
         algorithm_fn="a_star",
         algorithm_kwargs=algo_kwargs,
-        totals_only=True,
+        weight_only=True,
     )
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }
 
 
-def test_geograph_totals_only_with_different_circuity_and_quadrant_snapping(
+def test_geograph_weight_only_with_different_circuity_and_quadrant_snapping(
     marnet,
 ):
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
 
-    full = marnet.get_shortest_path(
+    full = marnet.get_route(
         origin,
         destination,
-        node_addition_type="quadrant",
-        destination_node_addition_type="quadrant",
-        node_addition_circuity=1.2,
+        origin_snap_type="quadrant",
+        destination_snap_type="quadrant",
+        snap_circuity=1.2,
         off_graph_circuity=1.5,
     )
-    totals = marnet.get_shortest_path(
+    weights = marnet.get_route(
         origin,
         destination,
-        node_addition_type="quadrant",
-        destination_node_addition_type="quadrant",
-        node_addition_circuity=1.2,
+        origin_snap_type="quadrant",
+        destination_snap_type="quadrant",
+        snap_circuity=1.2,
         off_graph_circuity=1.5,
-        totals_only=True,
+        weight_only=True,
     )
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }
 
 
@@ -288,14 +288,14 @@ def test_gridgraph_length_only_matches_full_search():
         add_exterior_walls=True,
     )
 
-    full = grid.get_shortest_path(
-        origin_node=(0.5, 1),
-        destination_node=(18, 18),
+    full = grid.get_route(
+        origin=(0.5, 1),
+        destination=(18, 18),
         algorithm_fn="bidirectional_buckets",
     )
-    short = grid.get_shortest_path(
-        origin_node=(0.5, 1),
-        destination_node=(18, 18),
+    short = grid.get_route(
+        origin=(0.5, 1),
+        destination=(18, 18),
         algorithm_fn="bidirectional_buckets",
         length_only=True,
     )
@@ -307,12 +307,10 @@ def test_gridgraph_length_only_refuses_output_path():
     grid = GridGraph(x_size=5, y_size=5, blocks=[], add_exterior_walls=True)
 
     with pytest.raises(ValueError, match="output_path"):
-        grid.get_shortest_path(
-            (1, 1), (3, 3), output_path=True, length_only=True
-        )
+        grid.get_route((1, 1), (3, 3), output_path=True, length_only=True)
 
 
-def test_custom_graph_algorithm_without_length_only_still_works_with_totals_only():
+def test_weight_only_works_with_a_custom_algorithm_that_has_no_weight_only():
     nodes = [[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]]
     graph = [{1: 111.0}, {0: 111.0, 2: 111.0}, {1: 111.0}]
     geo = GeoGraph(graph=graph, nodes=nodes)
@@ -321,45 +319,47 @@ def test_custom_graph_algorithm_without_length_only_still_works_with_totals_only
     def custom_dijkstra(self, origin_id, destination_id):
         return self.dijkstra(origin_id, destination_id)
 
-    full = geo.get_shortest_path(
+    full = geo.get_route(
         {"latitude": 0.0, "longitude": 0.0},
         {"latitude": 0.0, "longitude": 2.0},
         algorithm_fn=custom_dijkstra,
     )
-    totals = geo.get_shortest_path(
+    weights = geo.get_route(
         {"latitude": 0.0, "longitude": 0.0},
         {"latitude": 0.0, "longitude": 2.0},
         algorithm_fn=custom_dijkstra,
-        totals_only=True,
+        weight_only=True,
     )
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }
 
 
-def test_geograph_totals_only_converts_output_units_to_miles(_reduced_marnet):
+def test_geograph_weight_only_converts_output_length_units_to_miles(
+    _reduced_marnet,
+):
     origin = {"latitude": 31.23, "longitude": 121.47}
     destination = {"latitude": 32.08, "longitude": -81.09}
 
-    full = _reduced_marnet.get_shortest_path(
+    full = _reduced_marnet.get_route(
         origin,
         destination,
-        output_units="mi",
+        output_length_units="mi",
     )
-    totals = _reduced_marnet.get_shortest_path(
+    weights = _reduced_marnet.get_route(
         origin,
         destination,
-        output_units="mi",
-        totals_only=True,
+        output_length_units="mi",
+        weight_only=True,
     )
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }
 
 
-def test_geograph_totals_only_direct_route_matches_full_query():
+def test_geograph_weight_only_direct_route_matches_full_query():
     geo = GeoGraph(
         graph=[{1: 1500.0}, {0: 1500.0}],
         nodes=[[0.0, 0.0], [10.0, 10.0]],
@@ -367,9 +367,9 @@ def test_geograph_totals_only_direct_route_matches_full_query():
     origin = {"latitude": 5.0, "longitude": 5.0}
     destination = {"latitude": 5.01, "longitude": 5.01}
 
-    full = geo.get_shortest_path(origin, destination)
-    totals = geo.get_shortest_path(origin, destination, totals_only=True)
+    full = geo.get_route(origin, destination)
+    weights = geo.get_route(origin, destination, weight_only=True)
 
-    assert totals == {
-        "metric_totals": {"length": pytest.approx(full["length"])}
+    assert weights == {
+        "metric_weights": {"length": pytest.approx(full["length"])}
     }

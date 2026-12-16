@@ -14,8 +14,8 @@ constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr int kWitnessHopLimit = 6;
 
 // Throws std::invalid_argument (ValueError in Python) for a negative or NaN weight, with a
-// message that names the edge. The query does not queue a node at the best length or more,
-// and it stops when both queue heads reach the best length. This is right only when no weight
+// message that names the edge. The query does not queue a node at the best weight or more,
+// and it stops when both queue heads reach the best weight. This is right only when no weight
 // is negative: a route never gets shorter as it goes on. The pure-Python twin is
 // _check_hierarchy_weight in contraction_hierarchies.py.
 void check_hierarchy_weight(int origin_id, int destination_id, double weight) {
@@ -495,7 +495,7 @@ void CHGraph::witness_search(int start_node, int avoid_node, double max_dist, si
         }
         ++settled_count;
         // Dijkstra pops nodes in non-decreasing distance order, so settling a target
-        // determines whether a witness reaches it within its shortcut length.
+        // determines whether a witness reaches it within its shortcut weight.
         if (witness_target_stamp_[current_id] == tgen && !witness_resolved_[current_id]) {
             witness_resolved_[current_id] = 1;
             if (++resolved_count >= num_targets) {
@@ -1552,7 +1552,7 @@ void CHGraph::reconstruct_ch_edges_from_state(int meeting_int,
     }
 }
 
-GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool length_only) const {
+GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) const {
     if (nodes_count > 0 && node_to_int_.size() != static_cast<size_t>(nodes_count)) {
         throw std::runtime_error("The hierarchy is not built yet.");
     }
@@ -1565,13 +1565,13 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
         if (t < 0 || t >= nodes_count) {
             check_node_id(t, nodes_count, "Destination node");
         }
-        const auto [best_dist, meeting_int] = length_only
+        const auto [best_dist, meeting_int] = weight_only
             ? run_single_pair_search<false>(s, t)
             : run_single_pair_search<true>(s, t);
         if (meeting_int == -1 || !std::isfinite(best_dist)) {
             throw PathNotFoundException("No path found between origin and destination");
         }
-        if (length_only) {
+        if (weight_only) {
             return {{}, best_dist};
         }
         return {reconstruct_ch_path_from_state(meeting_int), best_dist};
@@ -1579,23 +1579,23 @@ GraphResult CHGraph::search(const NodeIdVariant& origin_id, const NodeIdVariant&
 
     auto origin_entries = check_node_input(origin_id, nodes_count, "Origin");
     auto dest_entries = check_node_input(destination_id, nodes_count, "Destination");
-    return search_entries(origin_entries, dest_entries, length_only);
+    return search_entries(origin_entries, dest_entries, weight_only);
 }
 
 GraphResult CHGraph::search_entries(const std::vector<std::pair<int, double>>& origin_entries,
                                     const std::vector<std::pair<int, double>>& dest_entries,
-                                    bool length_only) const {
+                                    bool weight_only) const {
     if (nodes_count > 0 && node_to_int_.size() != static_cast<size_t>(nodes_count)) {
         throw std::runtime_error("The hierarchy is not built yet.");
     }
-    const auto [best_dist, meeting_int] = length_only
+    const auto [best_dist, meeting_int] = weight_only
         ? run_bidirectional_search<false>(origin_entries, dest_entries)
         : run_bidirectional_search<true>(origin_entries, dest_entries);
 
     if (meeting_int == -1 || !std::isfinite(best_dist)) {
         throw PathNotFoundException("No path found between origin and destination");
     }
-    if (length_only) {
+    if (weight_only) {
         return {{}, best_dist};
     }
     return {reconstruct_ch_path_from_state(meeting_int), best_dist};
@@ -1603,7 +1603,7 @@ GraphResult CHGraph::search_entries(const std::vector<std::pair<int, double>>& o
 
 double CHGraph::search_entries_edges(const std::vector<std::pair<int, double>>& origin_entries,
                                      const std::vector<std::pair<int, double>>& dest_entries,
-                                     bool length_only,
+                                     bool weight_only,
                                      int& out_first,
                                      int& out_last,
                                      std::vector<int32_t>& out_edges,
@@ -1611,7 +1611,7 @@ double CHGraph::search_entries_edges(const std::vector<std::pair<int, double>>& 
     if (nodes_count > 0 && node_to_int_.size() != static_cast<size_t>(nodes_count)) {
         throw std::runtime_error("The hierarchy is not built yet.");
     }
-    const auto [best_dist, meeting_int] = length_only
+    const auto [best_dist, meeting_int] = weight_only
         ? run_bidirectional_search<false>(origin_entries, dest_entries)
         : run_bidirectional_search<true>(origin_entries, dest_entries);
 
@@ -1620,7 +1620,7 @@ double CHGraph::search_entries_edges(const std::vector<std::pair<int, double>>& 
     }
     out_edges.clear();
     out_nodes.clear();
-    if (length_only) {
+    if (weight_only) {
         out_first = -1;
         out_last = -1;
         return best_dist;

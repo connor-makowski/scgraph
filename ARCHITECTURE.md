@@ -20,11 +20,11 @@ The [README](README.md), the guides of [`guides/`](guides/) and the [API Documen
 
 **Words of a route.**
 
-* **route**: a way through the network between two nodes or two query points, with its weights. A query answers with one route, and `get_pareto_paths` with several.
-* **path**: the list of the node ids of a route, in the order of travel. `coordinate_path` is the list of its points. The names of release 3.6 also say "path" for the route (`get_shortest_path`, `get_pareto_paths`), because "shortest path" is the usual name of the problem.
+* **route**: a way through the network between two nodes or two query points, with its weights. A query answers with one route, and `get_pareto_routes` with several.
+* **path**: the list of the node ids of a route, in the order of travel. `coordinate_path` is the list of its points.
 * **query point**: the origin or the destination of a query.
 * **off-graph leg**: the straight line between a query point and the node that it snaps to.
-* **total**: the total of a metric along a route is the sum of the weights of its edges and of its two off-graph legs.
+* **weight of a route**: the weight of a route in a metric is the sum of the weights of its edges and of its two off-graph legs.
 * **leg**: a part of a route on one edge mode.
 * **transfer**: a node where a route goes from a leg of one edge mode to a leg of another.
 * **circuity**: a factor that multiplies a straight-line distance.
@@ -242,7 +242,7 @@ A `GeoGraph` also holds the class of each edge and the metrics of the network. I
 * `scgraph/geographs/geograph_hierarchies.py` holds the per-metric CH and TNR hierarchy configuration and preparation.
 * `scgraph/geographs/geograph_metrics.py` holds the code that creates and reads the metrics.
 * `scgraph/geographs/geograph_reduction.py` holds `create_reduction()` and `remove_reduction()`, and manages the shared reduction across metrics.
-* `scgraph/geographs/geograph_routing.py` holds the queries, their totals and their legs.
+* `scgraph/geographs/geograph_routing.py` holds the queries, their weights and their legs.
 * `scgraph/geographs/geograph_modifiers.py` holds the edits of the network.
 * `scgraph/geographs/geograph_io.py` holds the loaders and savers.
 * `scgraph/geographs/geograph_networks.py` holds the methods that load, build, list and clear the networks of scgraph.
@@ -263,7 +263,7 @@ Two docstrings explain this code with an example:
   * A query raises a `ValueError` while the geograph does not have its default metric, for example after an edit removes a raw default metric.
 * **One `Graph` for each metric**: For `length`, `get_graph_object(metric)` returns `graph_object`. For another metric, it builds a `Graph` from `node_first_edge_ids`, `edge_destination_node_ids` and the weights of the metric, at the first query by this metric.
   * In the C++ build, the graphs of all the metrics share `node_first_edge_ids` and `edge_destination_node_ids`.
-  * A search on the graph of a metric returns `{"path", "length"}`, and `length` holds the total of the metric.
+  * A search on the graph of a metric returns `{"path", "weight"}`, and `weight` holds the weight of the route in the metric.
   * On a reduced geograph, the graph of each metric reads the one reduction of the geograph (section 4).
 
 **After an edit.** An edit of the graph changes the ids of the edges, so an array by edge id is out of date. This table gives what scgraph does with each part:
@@ -300,7 +300,7 @@ A node id is an `int`, or an integer with `__index__` such as a numpy integer. T
 
 An algorithm returns a dictionary:
 ```python
-{"path": [node_0, node_1, ...], "length": total_path_weight}
+{"path": [node_0, node_1, ...], "weight": total_path_weight}
 ```
 
 ### Trees and Hierarchies
@@ -319,14 +319,14 @@ On a reduced graph, `Graph` builds a hierarchy on the kept nodes only (section 4
 
 ## 3. Answering a Geographic Query
 
-`GeoGraph.get_shortest_path` takes two points and runs five steps:
+`GeoGraph.get_route` takes two points and runs five steps:
 
 ```mermaid
 flowchart TD
     A["1. Input Coordinates<br/>Origin & Destination (lat, lon)"] --> B["2. Network Snapping<br/>Find candidate node(s) of the chosen node modes via OrderedSnapIndex"]
     B --> C["3. Shortest Path Search<br/>Run graph algorithm on the graph of the metric"]
     C --> D["4. Path Expansion<br/>Restore compressed chain nodes if reduced"]
-    D --> E["5. Output Assembly<br/>Length, totals of the metrics, legs, geometry and units"]
+    D --> E["5. Output Assembly<br/>Length, weights in the metrics, legs, geometry and units"]
 ```
 
 ### 1. Input Coordinates
@@ -343,23 +343,23 @@ An `OrderedSnapIndex` finds the nodes that are near a point. It is a tree of bou
 
 `scgraph/snapping/node_snapping.py` holds these indexes and gives the index of a query. Its docstring gives an example with real values.
 
-**The nodes.** The option `node_addition_type` chooses the nodes that the point is connected to, among the nodes of these node modes:
+**The nodes.** The options `origin_snap_type` and `destination_snap_type` choose the nodes that each point is connected to, among the nodes of these node modes:
 * `'closest'`: the closest node.
 * `'quadrant'`: the closest node in each of the four quadrants around the point.
-* `'all'`: every node within `node_addition_lat_lon_bound` degrees of latitude and of longitude of the point. If there is none, the closest node.
+* `'all'`: every node within `snap_lat_lon_bound` degrees of latitude and of longitude of the point. If there is none, the closest node.
 
 **A junction with several nodes.** A query point that is connected to one node of a junction is connected to each of them, at the same distance (`connect_to_nodes_of_junctions` in `scgraph/network_model/turn_restrictions.py`). So a route may end at any node of the junction. The same module says why this is also right for a route that starts there.
 
-**The off-graph legs.** With `'quadrant'` or `'all'`, a point has several candidate nodes. The search multiplies the km of each off-graph leg by `node_addition_circuity` (default: 4). Without this penalty, a route could reach a distant node in a straight line, for example across land in a sea network, and not enter the network at a nearby node.
+**The off-graph legs.** With `'quadrant'` or `'all'`, a point has several candidate nodes. The search multiplies the km of each off-graph leg by `snap_circuity` (by default, the `default_snap_circuity` of the geograph). Without this penalty, a route could reach a distant node in a straight line, for example across land in a sea network, and not enter the network at a nearby node.
 
-The result multiplies the km of each off-graph leg by `off_graph_circuity` (default: 1), in place of the penalty. A value of `1.2` models winding streets, and `0` leaves the off-graph legs out.
+The result multiplies the km of each off-graph leg by `off_graph_circuity` (by default, the `default_off_graph_circuity` of the geograph), in place of the penalty. A value of `1.2` models winding streets, and `0` leaves the off-graph legs out.
 
-In each metric, the weight of 1 km of an off-graph leg is `off_graph_weight_per_km` of the metric: 1 km in `geograph_units` for `length`. So in the search, the weight of an off-graph leg is its km times `node_addition_circuity` times `off_graph_weight_per_km`. The result counts it as its km times `off_graph_circuity` times `off_graph_weight_per_km`.
+In each metric, the weight of 1 km of an off-graph leg is `off_graph_weight_per_km` of the metric: 1 km in `geograph_units` for `length`. So in the search, the weight of an off-graph leg is its km times `snap_circuity` times `off_graph_weight_per_km`. The result counts it as its km times `off_graph_circuity` times `off_graph_weight_per_km`.
 
 Example: the metric `hours` gives 1 / 30 hour to 1 km of an off-graph leg. The weight of an off-graph leg of 2 km is then 2 × 4 / 30 hour in the search, and 2 × 1 / 30 hour in the result.
 
 ### 3. Shortest Path Search
-If the straight line from origin to destination is not longer than the shortest connection of either point to the network, `scgraph` returns the straight line and runs no search. Both lengths include `node_addition_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
+If the straight line from origin to destination is not longer than the shortest connection of either point to the network, `scgraph` returns the straight line and runs no search. Both lengths include `snap_circuity`. This test compares lengths for every metric, so a metric whose off-graph legs have a weight of zero does not make every route direct.
 
 The selected algorithm (default: `bidirectional_buckets`) runs from the origin candidates to the destination candidates:
 * The search runs on the graph of the metric of the query: `get_graph_object(metric)`. It reads the `search_graph` of this graph: the reduced graph if `create_reduction()` is active, the original graph otherwise.
@@ -368,22 +368,22 @@ The selected algorithm (default: `bidirectional_buckets`) runs from the origin c
 * `a_star` uses a distance to the destination as a lower bound. The argument `heuristic_fn` is the function that gives this distance:
   * With `heuristic_fn=geograph.haversine`, the bound is the great-circle distance. The search computes it from the coordinates in radians, which the `GeoGraph` keeps.
   * With `heuristic_fn=geograph.cheap_ruler`, the bound is the distance that `cheap_ruler` returns.
-  * For a metric other than `length`, the `GeoGraph` multiplies each of these two bounds by the smallest weight that the metric gives to 1 km of an open edge (`min_weight_per_length_unit`). The total of a route of `d` km is at least `d` times this value, so the bound stays below the real total.
+  * For a metric other than `length`, the `GeoGraph` multiplies each of these two bounds by the smallest weight that the metric gives to 1 km of an open edge (`min_weight_per_length_unit`). The weight of a route of `d` km is at least `d` times this value, so the bound stays below the real weight.
   * Another heuristic function is used as it is.
   * The search stops when, for the node taken from the queue, the distance from the origin plus the lower bound reaches the length of the best route found. With more than 4 destination candidates, it computes no lower bound and works as Dijkstra does.
-* A search counts its node scans. A node scan is one pass over the edges of one node. When the search ends, it stores the count for its thread (`guides/routing.md`, *Logging*; `_last_search_in_thread` in Python, `tl_node_scans` in C++). `GeoGraph.get_shortest_path` reads it for its DEBUG record.
+* A search counts its node scans. A node scan is one pass over the edges of one node. When the search ends, it stores the count for its thread (`guides/routing.md`, *Logging*; `_last_search_in_thread` in Python, `tl_node_scans` in C++). `GeoGraph.get_route` reads it for its DEBUG record.
 
-**Pareto paths.** `GeoGraph.get_pareto_paths` runs the steps 1, 2 and 5 with the closest node of each point. Its step 3 is one search for every Pareto path, in the kernel `find_pareto_paths`. [`scgraph/cpp/src/pareto_paths.hpp`](scgraph/cpp/src/pareto_paths.hpp) explains it, and `scgraph/search/pareto_paths.py` is its pure-Python version. On a geograph that is not reduced, the kernel reads the arrays of the edges of the geograph and the weights of the metrics. On a reduced geograph, the search runs on the graph of the kept nodes of the reduction (`find_pareto_paths_on_reduction`, explained in [`scgraph/cpp/src/kept_node_graph.hpp`](scgraph/cpp/src/kept_node_graph.hpp)). It returns the same Pareto paths, with fewer labels. When an origin node and a destination node are in one chain, or when the reduction holds the lengths alone (no metric other than `length` and its plain sums), the search runs on the edges of the geograph.
+**Pareto routes.** `GeoGraph.get_pareto_routes` runs the steps 1, 2 and 5 with the closest node of each point. Its step 3 is one search for every Pareto route, in the kernel `find_pareto_paths`. [`scgraph/cpp/src/pareto_paths.hpp`](scgraph/cpp/src/pareto_paths.hpp) explains it, and `scgraph/search/pareto_paths.py` is its pure-Python version. On a geograph that is not reduced, the kernel reads the arrays of the edges of the geograph and the weights of the metrics. On a reduced geograph, the search runs on the graph of the kept nodes of the reduction (`find_pareto_paths_on_reduction`, explained in [`scgraph/cpp/src/kept_node_graph.hpp`](scgraph/cpp/src/kept_node_graph.hpp)). It returns the same Pareto routes, with fewer labels. When an origin node and a destination node are in one chain, or when the reduction holds the lengths alone (no metric other than `length` and its plain sums), the search runs on the edges of the geograph.
 
 ### 4. Path Expansion
 If the search ran on a reduced graph, `run_with_reduced` replaces each contracted edge of the path by the nodes of its chain.
 
-### 5. Length, Totals and Coordinates of the Result
-* **Length**: `length` is the length of the route in `output_units`, for every metric: the lengths of its edges, plus the two off-graph legs times `off_graph_circuity`. For the metric `length`, the search returns this value with the search penalty, and the penalty is removed. For another metric, `get_path_weight` adds the lengths of the edges of the path.
-* **Totals**: `metric_totals` gives the total of each metric along the route, `length` first: the weights of its edges, plus the two off-graph legs. `metric_totals["length"]` is `length`. The total of the metric of the query is the value that the search returned, without the search penalty.
+### 5. Length, Weights and Coordinates of the Result
+* **Length**: `length` is the length of the route in `output_length_units`, for every metric: the lengths of its edges, plus the two off-graph legs times `off_graph_circuity`. For the metric `length`, the search returns this value with the search penalty, and the penalty is removed. For another metric, `get_path_weight` adds the lengths of the edges of the path.
+* **Weights**: `metric_weights` gives the weight of the route in each metric, `length` first: the weights of its edges, plus the two off-graph legs. `metric_weights["length"]` is `length`. The weight in the metric of the query is the value that the search returned, without the search penalty.
 * **Coordinates**: The `coordinate_path` is built from `nodes` and `intermediate_nodes`, in the requested format (`list_of_lists`, `list_of_dicts`, or GeoJSON).
-* **Legs**: With `output_legs=True`, the geograph cuts the edges of the path where the edge mode of their class changes. Each part is a leg, with its length, its totals and its length on each class. Its `edge_mode` is the edge mode of its edges.
-  * One off-graph leg comes before the first leg, and one after the last leg: their `edge_mode` is `off_graph`. The sum of the lengths of the legs is `length`, and the sum of their totals is `metric_totals`.
+* **Legs**: With `output_legs=True`, the geograph cuts the edges of the path where the edge mode of their class changes. Each part is a leg, with its length, its weights and its length on each class. Its `edge_mode` is the edge mode of its edges.
+  * One off-graph leg comes before the first leg, and one after the last leg: their `edge_mode` is `off_graph`. The sum of the lengths of the legs is `length`, and the sum of their weights is `metric_weights`.
   * `transfers` lists the transfers of the route, each with its node id and its node mode. The two nodes where an off-graph leg meets the network are not transfers.
 
 ---
@@ -526,7 +526,7 @@ def my_search(graph, origin_id, destination_id, **kwargs):
     # origin_id and destination_id take the forms of "What an Algorithm Takes
     # and Returns" (section 2)
     ...
-    return {"path": [origin_id, ..., destination_id], "length": total_weight}
+    return {"path": [origin_id, ..., destination_id], "weight": total_weight}
 ```
 
 ### What the Decorator Does
@@ -598,7 +598,7 @@ flowchart TD
 | The record of `length` | At the first read of `length` | When `graph_object` or `geograph_units` changes |
 | `geokdtree` (`_geokdtree`) | At the first read of `geokdtree` | With `snap_index`, when its setter gets `None` |
 | The `Graph` of each metric other than `length`, with its trees and its hierarchies | At the first query by this metric, at `prepare(["reduction"])` when a reduction is active, or at `prepare(["hierarchy"])` when a hierarchy is configured for that metric | At an edit of the network, at `reset_cache()`, at `remove_metric`, when `create_metric` replaces the metric, or when the shared reduction changes. Per-metric hierarchy settings stay alive across rebuilds until `remove_*_hierarchy()` or `remove_metric()` |
-| The graph of the kept nodes of the reduction (`_kept_node_graph`), which `get_pareto_paths` reads | At the first `get_pareto_paths` on a reduced geograph | With the reduction of the geograph (`_drop_reduction`) |
+| The graph of the kept nodes of the reduction (`_kept_node_graph`), which `get_pareto_routes` reads | At the first `get_pareto_routes` on a reduced geograph | With the reduction of the geograph (`_drop_reduction`) |
 | The reduction of the geograph (`_reduction`), which `graph_object` and the graph of each metric read (section 4) | At `create_reduction()`, at `prepare(["reduction"])`, or at the first query after `create_reduction(lazy=True)`, which every loader calls by default. Again at the first query or `prepare()` after a change of the metrics other than plain sums, after an edit, or after `reset_cache()` | At an edit, at `reset_cache()`, at `graph_object.reset_cache()`, at `remove_reduction()`, or at `create_reduction()` with other settings. A new build replaces it and drops the metric graphs so it leaves memory |
 
 **Of the validation cases.** `_read_all_cases`, in `step4_validation_cases/validation.py`, reads the files `cases/*.csv` once in a process and keeps their cases.
@@ -718,7 +718,7 @@ The file sorts the keys by name; this block lists the arrays in the order of the
 | `metadata.metrics` | `list[dict]` | One row for each metric, `length` first. |
 | `metadata.node_order` | `str` | `"hilbert"`. `read` and `write` refuse another value, and a header without this key. |
 | `metadata.node_modes` | `list[dict]` | One row for each node mode: its `name`, the `source` of its node ids, and its `node_count`. A row has `"has_turn_restrictions": true` when the node mode follows turn restrictions: a junction may then have several nodes (`scgraph/network_model/turn_restrictions.py`). A row has `"edge_source"`, a source name, when the edges of the node mode come from another source than its node ids: the row of `airport` has `"edge_source": "flights"`. |
-| `metadata.default_off_graph_circuity`, `metadata.default_node_addition_circuity` | `float` | The two circuity defaults of the `GeoGraph` that `save_as_scgraph` saved. A file without them (a file of a pipeline) loads with the defaults of the constructor, 1 and 4. |
+| `metadata.default_off_graph_circuity`, `metadata.default_snap_circuity` | `float` | The two circuity defaults of the `GeoGraph` that `save_as_scgraph` saved. A file without them (a file of a pipeline) loads with the defaults of the constructor, 1 and 4. |
 | `metadata.classes` | `list[dict]` | Only with `edge_class_ids`: one row for each class, its `name` and `edge_mode`. 255 rows at most. |
 | `metadata.pipeline` | `dict` | The pipeline that built the file: `name`, `regions` (a sorted list, or null for a pipeline without regions), `PIPELINE_VERSION` as `version`, and `options` when the build has some. |
 | `metadata.software` | `dict` | The `scgraph` version, `backend` (`cpp` or `python`) and `platform` of the build. |

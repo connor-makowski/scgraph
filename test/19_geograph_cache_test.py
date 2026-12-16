@@ -26,16 +26,16 @@ def test_cached_results_match_uncached(us_freeway):
                 continue
             origin = {"longitude": coord1[1], "latitude": coord1[0]}
             dest = {"longitude": coord2[1], "latitude": coord2[0]}
-            length = us_freeway.get_shortest_path(origin, dest)["length"]
-            cached = us_freeway.get_shortest_path(
+            length = us_freeway.get_route(origin, dest)["length"]
+            cached = us_freeway.get_route(
                 origin, dest, algorithm_fn="cached_shortest_path"
             )["length"]
-            cached_len_only = us_freeway.get_shortest_path(
+            cached_len_only = us_freeway.get_route(
                 origin,
                 dest,
                 algorithm_fn="cached_shortest_path",
-                length_only=True,
-            )["length"]
+                weight_only=True,
+            )["metric_weights"]["length"]
             assert (
                 abs(length - cached) + abs(length - cached_len_only) <= 0.001
             ), (
