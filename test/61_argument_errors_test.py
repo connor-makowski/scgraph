@@ -296,8 +296,14 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         lambda geograph: geograph.load_from_scgraph(
             "missing.scgraph", lazy="yes"
         ),
-        # A point is a dict
+        # A point is a dict, and a coordinate is a number
         lambda geograph: geograph.add_coord_node(coord_dict=[0, 0]),
+        lambda geograph: geograph.add_coord_node(
+            coord_dict={"latitude": "0", "longitude": 0}
+        ),
+        lambda geograph: geograph.add_coord_edge(
+            {"latitude": 0, "longitude": "0"}, {"latitude": 0, "longitude": 1}
+        ),
         # A set has no order: it is not a path
         lambda geograph: geograph.get_path_edges({0, 1}),
         lambda geograph: geograph.get_path_edges(bytearray([0, 1])),
@@ -893,7 +899,7 @@ def test_grid_unknown_algorithm_fn_lists_valid_names():
     [
         ((0, 0), TypeError),
         ({"lat": 0, "lon": 0}, ValueError),
-        ({"latitude": "0", "longitude": 0}, ValueError),
+        ({"latitude": "0", "longitude": 0}, TypeError),
         ({"latitude": float("nan"), "longitude": 0}, ValueError),
         ({"latitude": 91, "longitude": 0}, ValueError),
     ],
@@ -903,6 +909,26 @@ def test_get_route_refuses_bad_origin(geograph, point, error_type):
         geograph.get_route(
             origin=point,
             destination={"latitude": 0, "longitude": 2},
+        )
+
+
+def test_distance_matrix_names_the_wrong_point(geograph):
+    points = [
+        {"latitude": 0, "longitude": 0},
+        {"latitude": 0, "longitude": 2},
+        {"latitude": 91, "longitude": 0},
+    ]
+
+    with pytest.raises(ValueError, match=r"points\[2\]"):
+        geograph.distance_matrix(points)
+
+
+def test_get_route_refuses_a_snap_circuity_of_0(geograph):
+    with pytest.raises(ValueError, match="snap_circuity must be above 0"):
+        geograph.get_route(
+            {"latitude": 0, "longitude": 0},
+            {"latitude": 0, "longitude": 2},
+            snap_circuity=0,
         )
 
 

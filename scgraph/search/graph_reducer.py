@@ -1273,8 +1273,10 @@ class GraphReducer:
                     scgraph.search.graph.Graph(self.graph), *args, **kwargs
                 )
             # The binding raises a TypeError for an argument that the algorithm
-            # does not take, as the search itself would. The decorator gives
-            # the signature; `contraction_hierarchy` and `tnr` give none.
+            # does not take, as the search itself would. The decorator computes
+            # the signature once. For the function of `contraction_hierarchy`
+            # and of `tnr`, this line computes it. A function with `**kwargs`
+            # holds `weight_only` in `kwargs`, not in the bound arguments.
             signature = _signature_of_func or inspect.signature(func)
             weight_only = signature.bind(self, *args, **kwargs).arguments.get(
                 "weight_only", kwargs.get("weight_only", False)

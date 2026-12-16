@@ -1133,7 +1133,7 @@ class GeoGraphIO:
             raise ValueError("Routes must be a list")
         if not (all([isinstance(i, dict) for i in routes])):
             raise ValueError("Routes must be a list of dictionaries")
-        for index_in_routes, route in enumerate(routes):
+        for route_id, route in enumerate(routes):
             if not isinstance(route.get("geograph"), GeoGraph):
                 raise ValueError(
                     "All routes must have a 'geograph' key with a GeoGraph object"
@@ -1144,7 +1144,7 @@ class GeoGraphIO:
                 )
             for key in ("origin", "destination"):
                 read_query_point(
-                    route.get(key), f"routes[{index_in_routes}][{key!r}]"
+                    route.get(key), f"routes[{route_id}][{key!r}]"
                 )
 
         output = {"type": "FeatureCollection", "features": []}

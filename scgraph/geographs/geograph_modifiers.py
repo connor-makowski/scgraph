@@ -165,11 +165,11 @@ class GeoGraphModifiers:
 
         - `origin_coord_dict`
             - Type: dict
-            - What: A dictionary with the keys 'latitude' and 'longitude' for the origin node
+            - What: A dictionary with the keys 'latitude' and 'longitude' for the origin node. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - Note: The function will find the closest node in the graph to these coordinates and use that as the origin node for the edge
         - `destination_coord_dict`
             - Type: dict
-            - What: A dictionary with the keys 'latitude' and 'longitude' for the destination node
+            - What: A dictionary with the keys 'latitude' and 'longitude' for the destination node. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - Note: The function will find the closest node in the graph to these coordinates and use that as the destination node for the edge
 
         Optional Arguments:
@@ -242,7 +242,7 @@ class GeoGraphModifiers:
 
         - `coord_dict`
             - Type: dict
-            - What: A dictionary with the keys 'latitude' and 'longitude'
+            - What: A dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
 
         Optional Arguments:
 

@@ -619,7 +619,7 @@ class GeoGraph(
 
         - `point`
             - Type: dict of int | float
-            - What: A point: a dictionary with the keys 'latitude' and 'longitude', as the `origin` of `get_route`
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
 
         Optional Arguments:
 
@@ -636,7 +636,9 @@ class GeoGraph(
 
         - `TypeError` if `point` is not a dictionary
         - `ValueError` if `point` has no 'latitude' or no 'longitude' key
-        - `ValueError` if the latitude or the longitude of `point` is not a finite number
+        - `TypeError` if the latitude or the longitude of `point` is not a number
+        - `ValueError` if the latitude of `point` is not from -90 to 90
+        - `ValueError` if the longitude of `point` is not from -180 to 180
         - `TypeError` if `node_modes` is a string (give a list of names)
         - `ValueError` if a name of `node_modes` is not a node mode of this geograph
         - `ValueError` if no node has a node mode of `node_modes`, as for an empty list

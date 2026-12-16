@@ -639,10 +639,10 @@ class GeoGraphRouting:
 
         - `origin`
             - Type: dict of int | float
-            - What: A point: a dictionary with the keys 'latitude' and 'longitude'
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
         - `destination`
             - Type: dict of int | float
-            - What: A point: a dictionary with the keys 'latitude' and 'longitude'
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
 
         Optional Arguments:
 
@@ -711,8 +711,7 @@ class GeoGraphRouting:
             - Notes:
                 - A circuity is a factor that multiplies the straight-line distance of an off-graph leg
                 - During the search, `snap_circuity` multiplies the straight legs of snapping, to choose the nodes where the route enters and leaves the network
-                - Once the optimal route sequence is determined, the actual reported `length` scales the access distance by `off_graph_circuity`
-                - Set to 0 if access legs should not contribute to total route length/time
+                - With 0, the returned length and weights omit the off-graph legs
         - `origin_snap_type`
             - Type: str
             - What: The nodes that snapping connects the origin to. The search then starts at one of them
@@ -727,7 +726,7 @@ class GeoGraphRouting:
             - Default: 'closest'
         - `snap_circuity`
             - Type: int | float | None
-            - What: The factor that multiplies each straight leg of snapping, in the search only. A high factor makes the route enter the network near the point
+            - What: The factor that multiplies each straight leg of snapping, in the search only. A high factor makes the route enter the network near the point. It must be above 0
             - Default: None (the `default_snap_circuity` of the geograph)
             - Notes:
                 - EG: With 4, a straight leg of 10 km weighs 40 km in the search. In a sea network, the route then enters the sea lanes near the point, not at a far node
@@ -821,6 +820,12 @@ class GeoGraphRouting:
             off_graph_circuity = self.default_off_graph_circuity
         if snap_circuity is None:
             snap_circuity = self.default_snap_circuity
+        # A factor of 0 would make every straight leg weigh 0, and every route
+        # the straight line between the two points.
+        if not snap_circuity > 0:
+            raise ValueError(
+                f"snap_circuity must be above 0, not {snap_circuity!r}"
+            )
         algorithm_kwargs = dict(algorithm_kwargs) if algorithm_kwargs else None
         if metric is None:
             metric = self.default_metric
@@ -855,9 +860,7 @@ class GeoGraphRouting:
             units=units,
         )
         # The ratio that turns a length times the snap circuity into the reported length
-        circuity_ratio = (
-            off_graph_circuity / snap_circuity if snap_circuity != 0 else 1.0
-        )
+        circuity_ratio = off_graph_circuity / snap_circuity
         debug_enabled = logger.isEnabledFor(logging.DEBUG)
         use_single_node_int = (
             origin_snap_type == "closest"
@@ -1207,10 +1210,10 @@ class GeoGraphRouting:
 
         - `origin`
             - Type: dict of int | float
-            - What: A point: a dictionary with the keys 'latitude' and 'longitude'
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
         - `destination`
             - Type: dict of int | float
-            - What: A point: a dictionary with the keys 'latitude' and 'longitude'
+            - What: A point: a dictionary with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
         - `metrics`
             - Type: list of str
             - What: The names of two metrics or more of the geograph, each one once. 'length' is a metric
@@ -1795,7 +1798,7 @@ class GeoGraphRouting:
 
         - `points`
             - Type: list[dict[str, float | int]]
-            - What: A list of points: dictionaries with the keys 'latitude' and 'longitude'
+            - What: A list of points: dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - EG: [{"latitude": 39.2904, "longitude": -76.6122}, {"latitude": 39.2905, "longitude": -76.6123}]
 
         Optional Arguments:
@@ -1846,8 +1849,8 @@ class GeoGraphRouting:
         """
         warn_deprecated_parameter("silent", silent)
         coordinates_of_each_point = [
-            read_query_point(point, f"points[{index_in_points}]")
-            for index_in_points, point in enumerate(points)
+            read_query_point(point, f"points[{point_id}]")
+            for point_id, point in enumerate(points)
         ]
         if off_graph_circuity is None:
             off_graph_circuity = self.default_off_graph_circuity
