@@ -28,7 +28,7 @@ request makes a new snapshot with two commits:
 1. Run this script, and commit the tables that changed. A reviewer reads the changed
    rows, as for any change of code.
 2. In a second commit, set `HUB_TABLES_COMMIT` to the id of the first commit
-   (`scgraph/pipelines/steps/step2_hub_connectors.py`). Update the `version` of each
+   (`scgraph/pipelines/steps/step1_hub_tables.py`). Update the `version` of each
    changed table in `HUB_SOURCE_TABLE`, and the counts of `hub_tables/README.md`. Raise
    the `PIPELINE_VERSION` of the pipelines that read the tables, so that a cached
    network is built again.

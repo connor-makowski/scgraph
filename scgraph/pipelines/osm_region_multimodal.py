@@ -133,8 +133,9 @@ SOURCES AND LIMITS
 
 - Sources: the OpenStreetMap extract of Geofabrik, the sea lanes of Eurostat
   SeaRoute, and Natural Earth for the land and the water. The hubs and the flights
-  come from the hub tables, four small files of the scgraph repository
-  (`step2_hub_connectors.HUB_SOURCE_TABLE`, made by `utils/build_hub_tables.py`).
+  come from the four hub tables of the scgraph repository.
+  `utils/build_hub_tables.py` makes the tables, and
+  `step1_hub_tables.HUB_SOURCE_TABLE` gives their URLs.
 - The Geofabrik URL always gives the newest extract, and `PIPELINE_VERSION` does not
   change when a source changes. So a rebuild can give another network.
 - A shortest route in km takes any edge mode. Between two distant places it takes a
@@ -180,7 +181,11 @@ from scgraph.sources.osm.way_filter import (
 )
 from scgraph.pipelines import eurostat_sea_lanes
 from scgraph.pipelines.steps import step1_osm_sources
-from scgraph.pipelines.steps import step2_hub_connectors, step3_elevation
+from scgraph.pipelines.steps import (
+    step1_hub_tables,
+    step2_hub_connectors,
+    step3_elevation,
+)
 from scgraph.pipelines.steps.step2_land_mask import LandMask
 from scgraph.infrastructure.step_logs import log_step
 
@@ -252,7 +257,7 @@ SOURCE_TABLE = [
     _natural_earth("land", "land"),
     _natural_earth("lakes", "lakes"),
     _natural_earth("rivers", "rivers_lake_centerlines"),
-    *step2_hub_connectors.HUB_SOURCE_TABLE,
+    *step1_hub_tables.HUB_SOURCE_TABLE,
     {"name": "osm", **step1_osm_sources.GEOFABRIK},
 ]
 NODE_MODE_TABLE = [
@@ -388,9 +393,9 @@ def build(
     )
     # 5. The hubs inside the raster
     region_hubs = (
-        step2_hub_connectors.read_ports(files["ports"])
-        + step2_hub_connectors.read_airports(files["airports"])
-        + step2_hub_connectors.read_rail_terminals(files["rail_terminals"])
+        step1_hub_tables.read_ports(files["ports"])
+        + step1_hub_tables.read_airports(files["airports"])
+        + step1_hub_tables.read_rail_terminals(files["rail_terminals"])
     )
     region_hubs = [
         hub for hub in region_hubs if mask.get_cell(*hub.point) is not None
@@ -405,7 +410,7 @@ def build(
             mask,
             list_node_mode_names(NODE_MODE_TABLE),
             class_table,
-            flights=step2_hub_connectors.read_flights(files["flights"]),
+            flights=step1_hub_tables.read_flights(files["flights"]),
         )
         counts.update(joined)
     # 7. Forbid the turns. It comes after the hubs: a hub is then joined to
