@@ -149,7 +149,7 @@ to_london = world_sea.get_route(
 )
 ```
 
-### Distance Matrix
+### Weight Matrix
 
 Use `get_weight_matrix` for the weight of the shortest route between every pair of a list of places. The weight is the km of the route, unless the call names a metric. The call computes one shortest path tree for each place, and keeps no tree when it returns:
 
@@ -167,7 +167,15 @@ matrix = north_america.get_weight_matrix(cities, output_length_units="km")
 matrix[0][1]  # the km from Los Angeles to New York City
 ```
 
-The two directions of a pair can differ a little: a one-way road is followed in its direction. A pair without a route has the distance `None`.
+The two directions of a pair can differ a little: a one-way road is followed in its direction. A pair without a route has the weight `None`.
+
+Give `destinations` when the routes start and end at different places. The matrix then has one row for each origin and one value for each destination:
+
+```py
+warehouses = cities[:1]
+km_from_each_warehouse = north_america.get_weight_matrix(warehouses, destinations=cities[1:])
+km_from_each_warehouse[0][2]  # the km from Los Angeles to Houston
+```
 
 With a metric, the matrix holds the weights in this metric. `output_metric` names another metric, and the matrix holds the weights in it on the same routes:
 
@@ -201,7 +209,7 @@ Most users need no option. This table gives the calls to add for each use:
 
 | What you do | What to call |
 |---|---|
-| You load a released network and ask a few routes, or one distance matrix | Nothing. The first query builds a reduction with one level |
+| You load a released network and ask a few routes, or one weight matrix | Nothing. The first query builds a reduction with one level |
 | You ask thousands of routes on one network in one process | `geograph.create_reduction(level_count="auto")` after the load, then `geograph.prepare()` before the first route. Or a hierarchy ([Hierarchies: CH and TNR](#hierarchies-ch-and-tnr)) |
 | You run a server for days with a memory limit | The calls of the line above. When the memory is short, add `routes_to_the_boundary="searched"` for the least memory, and free a structure with `reset_cache(targets)` ([Preparing Upfront and Clearing Caches](#preparing-upfront-and-clearing-caches)) |
 | You create several metrics and ask for Pareto routes | Nothing. One reduction serves every metric |

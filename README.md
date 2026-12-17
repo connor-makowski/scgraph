@@ -106,7 +106,7 @@ for leg in route["legs"]:
 
 The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md) adds weighted sums, functions of an edge and closed canals.
 
-### A Distance Matrix
+### A Weight Matrix
 
 `get_weight_matrix` returns the weight of the shortest route between every pair of a list of places. The weight is the km of the route, unless the call names another metric.
 
@@ -118,7 +118,7 @@ cities = [paris, berlin, rome, madrid]
 matrix = roads.get_weight_matrix(cities)  # matrix[i][j]: the km by road from city i to city j
 ```
 
-The routing guide gives more detail in [Distance Matrix](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#distance-matrix).
+The routing guide gives more detail in [Weight Matrix](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#weight-matrix).
 
 ### A Network of a Region, or of Your Own Data
 

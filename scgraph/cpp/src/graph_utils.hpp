@@ -33,7 +33,8 @@ struct GraphResult {
 struct TreeData {
     NodeIdVariant origin_id;
     std::vector<int> predecessors;
-    std::vector<double> distance_matrix;
+    // The weight of the shortest path from the origin to each node
+    std::vector<double> weights;
 };
 
 // Custom hash for std::pair<int, int> to use in unordered_map

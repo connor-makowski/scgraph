@@ -55,8 +55,8 @@ Subsets (--only) and the changes that need them:
     distance   get_route per algorithm with weight_only=True, in each
                state (weight_only in graph.py and cpp/src/graph*)
     grid       GridGraph (grid.py, bucket algorithms)
-    misc       distance matrix, cached shortest path, a metric and a query by it,
-               Visvalingam; Western Europe with automatic levels: distance matrix and
+    misc       weight matrix, cached shortest path, a metric and a query by it,
+               Visvalingam; Western Europe with automatic levels: weight matrix and
                cached shortest path (C++ build only)
     snap       OrderedSnapIndex against GeoKDTree on world_highways: build, memory,
                and 1,000 queries of three kinds (cpp/src/snap_index.*,
@@ -949,7 +949,7 @@ def bench_misc(results):
     )
     results.cell(
         "misc",
-        ["Distance Matrix (10x10 = 100 points)", "us_freeway"],
+        ["Weight Matrix (10x10 = 100 points)", "us_freeway"],
         "Time",
         ms,
     )
@@ -1023,7 +1023,7 @@ def bench_misc(results):
 
 
 def bench_misc_with_automatic_levels(results):
-    """Section misc on WESTERN_EUROPE with automatic levels: the distance matrix
+    """Section misc on WESTERN_EUROPE with automatic levels: the weight matrix
     and the cached shortest path. A version without automatic levels leaves the
     rows empty."""
     geo = build_western_europe()
@@ -1045,7 +1045,7 @@ def bench_misc_with_automatic_levels(results):
     results.cell(
         "misc",
         [
-            "Distance Matrix (10x10 = 100 points, Automatic Levels)",
+            "Weight Matrix (10x10 = 100 points, Automatic Levels)",
             WESTERN_EUROPE,
         ],
         "Time",
@@ -1053,7 +1053,7 @@ def bench_misc_with_automatic_levels(results):
     )
     results.check(
         "misc",
-        "distance_matrix|Automatic Levels",
+        "weight_matrix|Automatic Levels",
         round_length(sum(d for row in dm for d in row if d is not None)),
     )
 

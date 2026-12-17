@@ -60,31 +60,40 @@ def test_distance_matrix_uses_the_default_off_graph_circuity_of_the_geograph():
     assert matrix[0][1] == pytest.approx(222.4)
 
 
-def test_weight_matrix_keeps_no_shortest_path_tree():
-    # Five nodes on the equator, 1 degree apart, joined by edges of 111.2 km.
-    # The reduction keeps the two ends and reduces the three nodes between them.
+def test_weight_matrix_counts_the_off_graph_legs_of_two_points_on_one_node():
+    # Three nodes on the equator, 1 degree apart, joined by edges of 111.2 km
     geograph = GeoGraph(
-        graph=[
-            {1: 111.2},
-            {0: 111.2, 2: 111.2},
-            {1: 111.2, 3: 111.2},
-            {2: 111.2, 4: 111.2},
-            {3: 111.2},
+        graph=[{1: 111.2}, {0: 111.2, 2: 111.2}, {1: 111.2}],
+        nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]],
+    )
+    # The two points are on each side of node 0, so both snap to it
+    north_of_node = {"latitude": 0.2, "longitude": 0.0}
+    south_of_node = {"latitude": -0.2, "longitude": 0.0}
+
+    matrix = geograph.get_weight_matrix([north_of_node, south_of_node])
+
+    route = geograph.get_route(north_of_node, south_of_node)
+    assert matrix[0][1] == pytest.approx(route["length"])
+
+
+def test_weight_matrix_has_a_row_for_each_origin_and_a_value_for_each_destination():
+    # Three nodes on the equator, 1 degree apart, joined by edges of 111.2 km
+    geograph = GeoGraph(
+        graph=[{1: 111.2}, {0: 111.2, 2: 111.2}, {1: 111.2}],
+        nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]],
+    )
+
+    # The origin is on node 0, and the destinations are on nodes 1 and 2
+    matrix = geograph.get_weight_matrix(
+        [{"latitude": 0.0, "longitude": 0.0}],
+        destinations=[
+            {"latitude": 0.0, "longitude": 1.0},
+            {"latitude": 0.0, "longitude": 2.0},
         ],
-        nodes=[[0.0, 0.0], [0.0, 1.0], [0.0, 2.0], [0.0, 3.0], [0.0, 4.0]],
-    )
-    geograph.graph_object.create_reduction()
-
-    # The two points are on the two ends
-    geograph.get_weight_matrix(
-        [
-            {"latitude": 0.0, "longitude": 0.0},
-            {"latitude": 0.0, "longitude": 4.0},
-        ]
     )
 
-    # The cache holds 0 for a node without a tree
-    assert geograph.graph_object.get_cache() == [0, 0, 0, 0, 0]
+    # One edge of 111.2 km to the first destination, and two to the second
+    assert matrix == [[pytest.approx(111.2), pytest.approx(222.4)]]
 
 
 if __name__ == "__main__":

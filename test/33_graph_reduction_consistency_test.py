@@ -20,7 +20,7 @@ def run_network_test(geograph_name, geograph):
     pairs = []
     for org in origins:
         tree = g_large.get_shortest_path_tree(org)
-        dists = tree["distance_matrix"]
+        dists = tree["weights"]
         valid = [i for i, d in enumerate(dists) if 0 < d < float("inf")]
         assert len(valid) > 0
         dest = valid[len(valid) // 2]
@@ -916,12 +916,12 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
                     searched_origins.add(o)
         cache = g.get_cache()
         for o in searched_origins:
-            full = reference.get_shortest_path_tree(o)["distance_matrix"]
+            full = reference.get_shortest_path_tree(o)["weights"]
             expected = [
                 d if v == o or not g.is_reduced[v] else float("inf")
                 for v, d in enumerate(full)
             ]
-            assert cache[o]["distance_matrix"] == pytest.approx(expected), graph
+            assert cache[o]["weights"] == pytest.approx(expected), graph
         g.set_cache(cache)
         after = {pair: g.cached_shortest_path(*pair) for pair in results}
         assert after == results, graph
@@ -941,8 +941,8 @@ def test_cached_tree_on_two_levels_holds_the_distances_of_the_graph(
 
     g.cached_shortest_path(0, 15)
 
-    tree = g.get_cache()[0]["distance_matrix"]
-    full = reference.get_shortest_path_tree(0)["distance_matrix"]
+    tree = g.get_cache()[0]["weights"]
+    full = reference.get_shortest_path_tree(0)["weights"]
     reached = {v: d for v, d in enumerate(tree) if d < float("inf")}
     assert len(reached) == 6
     assert reached == pytest.approx({v: full[v] for v in reached})
@@ -1002,7 +1002,7 @@ def test_cached_tree_of_a_reduced_origin_holds_the_distance_of_the_origin(
 
     g.cached_shortest_path(2, 3)
 
-    assert g.get_cache()[2]["distance_matrix"] == [float("inf"), 1, 0, 1]
+    assert g.get_cache()[2]["weights"] == [float("inf"), 1, 0, 1]
 
 
 def test_reduced_cached_shortest_path_ignores_the_trees_that_set_cache_gives(
@@ -1014,7 +1014,7 @@ def test_reduced_cached_shortest_path_ignores_the_trees_that_set_cache_gives(
         {
             "origin_id": 0,
             "predecessors": [-1, 0, 1],
-            "distance_matrix": [0.0, 111.0, 222.0],
+            "weights": [0.0, 111.0, 222.0],
         },
         0,
         0,

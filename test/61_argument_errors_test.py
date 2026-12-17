@@ -905,7 +905,7 @@ def test_distance_matrix_names_the_wrong_point(geograph):
         {"latitude": 91, "longitude": 0},
     ]
 
-    with pytest.raises(ValueError, match=r"points\[2\]"):
+    with pytest.raises(ValueError, match=r"origins\[2\]"):
         geograph.get_weight_matrix(points)
 
 

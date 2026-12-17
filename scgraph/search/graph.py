@@ -123,6 +123,7 @@ weight -2 on the edge from node 2 to node 1, both return `[0, 2, 1, 3]` and the 
 
 from array import array
 from collections.abc import Callable, Iterable
+from functools import partial
 from heapq import heappop, heappush
 from math import asin, ceil, cos, isfinite, sin, sqrt
 from scgraph.infrastructure.array_checks import is_sorted_from_zero
@@ -259,7 +260,7 @@ class GraphTrees:
             - `origin_id`: The id of the node from which the shortest path tree was calculated
             - `predecessors`: A list of node ids referring to the predecessor of each node given the shortest path tree
                 - Note: For disconnected graphs, nodes that are not connected to the origin node will have a predecessor of None
-            - `distance_matrix`: A list of distances from the origin node to each node in the graph
+            - `weights`: A list with the weight of the shortest path from the origin node to each node in the graph
                 - Note: For disconnected graphs, nodes that are not connected to the origin node will have a distance of float("inf")
 
         """
@@ -298,7 +299,7 @@ class GraphTrees:
         return {
             "origin_id": origin_id,
             "predecessors": predecessor,
-            "distance_matrix": distance_matrix,
+            "weights": distance_matrix,
         }
 
     def get_tree_path(
@@ -357,8 +358,8 @@ class GraphTrees:
         best_dist = float("inf")
         best_dest_node = -1
         for did, ddist in dest_dict.items():
-            if tree_data["distance_matrix"][did] < float("inf"):
-                tot = start_dist + tree_data["distance_matrix"][did] + ddist
+            if tree_data["weights"][did] < float("inf"):
+                tot = start_dist + tree_data["weights"][did] + ddist
                 if tot < best_dist:
                     best_dist = tot
                     best_dest_node = did
@@ -1531,45 +1532,12 @@ class GraphAlgorithms:
 
         if is_single_origin:
             if self._reduction is not None:
-                start_distance = normalize_node_input(origin_id)[orig_node]
-
-                def find_route_in_the_tree_of_the_origin(
-                    level, origin_id, destination_id, weight_only=False
-                ):
-                    # `run_with_reduced` gives the ends in the kept ids of the
-                    # last level. The first query from the origin builds its
-                    # tree on the kept graph of this level. The tree holds the
-                    # distances without the start distance, so that a later
-                    # query from this origin can give another start distance.
-                    tree = self._kept_cache.get(orig_node)
-                    if tree is None:
-                        tree = self._get_shortest_path_tree(
-                            level.search_graph,
-                            {
-                                kept_id: distance - start_distance
-                                for kept_id, distance in normalize_node_input(
-                                    origin_id
-                                ).items()
-                            },
-                        )
-                        self._kept_cache[orig_node] = tree
-                    best_kept_id, best_weight = self._find_best_destination(
-                        tree["distance_matrix"],
-                        normalize_node_input(destination_id),
-                    )
-                    return self._get_search_result(
-                        best_kept_id,
-                        start_distance + best_weight,
-                        tree["predecessors"],
-                        weight_only,
-                    )
-
-                return self.run_with_reduced(
-                    find_route_in_the_tree_of_the_origin,
-                    origin_id=origin_id,
-                    destination_id=destination_id,
-                    weight_only=weight_only,
-                    _use_kept_graph=True,
+                return self._find_route_with_kept_trees(
+                    self._kept_cache,
+                    orig_node,
+                    origin_id,
+                    destination_id,
+                    weight_only,
                 )
             if self._cache[orig_node] == 0:
                 self._cache[orig_node] = self._get_shortest_path_tree(
@@ -1599,41 +1567,134 @@ class GraphAlgorithms:
         origin_ids: list[int],
         node_ids_of_each_destination: list[list[int]],
     ) -> list[list[float]]:
-        """Return the weight of `cached_shortest_path` from each origin to each
+        """Return the weight of the shortest route from each origin to each
         destination, or infinity where no route joins them.
 
         A destination is a list of node ids, and a route may end at any of them.
         `GeoGraph.get_weight_matrix` calls this method, with the nodes of a
         junction as one destination. Example: on the graph `[{1: 2}, {2: 3}, {}]`,
         `_find_route_weights([0, 2], [[2], [1, 2]])` gives `[[5, 2], [0, 0]]`.
-        The call keeps no tree: the trees that it builds leave with it.
+        The call builds its own trees: it reads no tree of the cache and adds none.
         The C++ `Graph` replaces each end once by its entries on each level
-        (`find_route_weights` in `scgraph/cpp/src/graph.cpp`). This version
-        calls `cached_shortest_path` for each pair, and gives the same weights.
+        (`scgraph/cpp/src/route_weights.cpp`). This version reads the tree of
+        each origin for each pair, and gives the same weights.
         """
-        weights = []
-        for origin_id in origin_ids:
-            self._input_check(origin_id=origin_id, destination_id=origin_id)
-            has_tree = (
-                self._cache[origin_id] != 0 or origin_id in self._kept_cache
+        return [
+            [
+                float("inf") if route is None else route["weight"]
+                for route in self._find_routes_from_origin(
+                    origin_id, node_ids_of_each_destination, weight_only=True
+                )
+            ]
+            for origin_id in origin_ids
+        ]
+
+    def _find_paths_from_origin(
+        self,
+        origin_id: int,
+        node_ids_of_each_destination: list[list[int]],
+    ) -> list[list[int]]:
+        """Return the path of the shortest route from the origin to each
+        destination, or an empty list where no route joins them.
+
+        A destination is a list of node ids, as in `_find_route_weights`. The
+        call builds its own tree: it reads no tree of the cache and adds none.
+        """
+        return [
+            [] if route is None else route["path"]
+            for route in self._find_routes_from_origin(
+                origin_id, node_ids_of_each_destination, weight_only=False
             )
-            row = []
-            for node_ids in node_ids_of_each_destination:
-                try:
-                    row.append(
-                        self.cached_shortest_path(
-                            origin_id,
-                            {node_id: 0 for node_id in node_ids},
-                            weight_only=True,
-                        )["weight"]
+        ]
+
+    def _find_routes_from_origin(
+        self,
+        origin_id: int,
+        node_ids_of_each_destination: list[list[int]],
+        weight_only: bool,
+    ) -> list[dict | None]:
+        # The shortest route from the origin to each destination, as a
+        # dictionary with `path` and `weight`, or None where no route joins them. The call builds its
+        # own tree of the origin: it reads no tree of the cache and adds none.
+        self._input_check(origin_id=origin_id, destination_id=origin_id)
+        self._ensure_reduction()
+        if self._reduction is None:
+            tree = self._get_shortest_path_tree(self.search_graph, origin_id)
+            find_route = partial(self.get_tree_path, tree_data=tree)
+        else:
+            find_route = partial(
+                self._find_route_with_kept_trees, {}, origin_id
+            )
+        routes = []
+        for node_ids in node_ids_of_each_destination:
+            destination_id = {node_id: 0 for node_id in node_ids}
+            self._input_check(
+                origin_id=origin_id, destination_id=destination_id
+            )
+            try:
+                routes.append(
+                    find_route(
+                        origin_id=origin_id,
+                        destination_id=destination_id,
+                        weight_only=weight_only,
                     )
-                except PathNotFoundError:
-                    row.append(float("inf"))
-            if not has_tree:
-                self._cache[origin_id] = 0
-                self._kept_cache.pop(origin_id, None)
-            weights.append(row)
-        return weights
+                )
+            except PathNotFoundError:
+                routes.append(None)
+        return routes
+
+    def _find_route_with_kept_trees(
+        self,
+        kept_trees: dict[int, dict],
+        origin_node_id: int,
+        origin_id: int | set[int] | dict[int, int | float],
+        destination_id: int | set[int] | dict[int, int | float],
+        weight_only: bool,
+    ) -> dict:
+        """The route of `cached_shortest_path` on a reduced graph, with the trees
+        of `kept_trees`: the call reads the tree of the origin there, and adds
+        it when it is missing. `origin_id` holds the one node `origin_node_id`.
+        """
+        start_distance = normalize_node_input(origin_id)[origin_node_id]
+
+        def find_route_in_the_tree_of_the_origin(
+            level, origin_id, destination_id, weight_only=False
+        ):
+            # `run_with_reduced` gives the ends in the kept ids of the last
+            # level. The first query from the origin builds its tree on the
+            # kept graph of this level. The tree holds the distances without
+            # the start distance, so that a later query from this origin can
+            # give another start distance.
+            tree = kept_trees.get(origin_node_id)
+            if tree is None:
+                tree = self._get_shortest_path_tree(
+                    level.search_graph,
+                    {
+                        kept_id: distance - start_distance
+                        for kept_id, distance in normalize_node_input(
+                            origin_id
+                        ).items()
+                    },
+                )
+                kept_trees[origin_node_id] = tree
+            best_kept_id, best_weight = self._find_best_destination(
+                tree["weights"],
+                normalize_node_input(destination_id),
+            )
+            return self._get_search_result(
+                best_kept_id,
+                start_distance + best_weight,
+                tree["predecessors"],
+                weight_only,
+            )
+
+        return self.run_with_reduced(
+            find_route_in_the_tree_of_the_origin,
+            origin_id=origin_id,
+            destination_id=destination_id,
+            weight_only=weight_only,
+            _use_kept_graph=True,
+        )
 
     def _validate_non_negative_weights_for_hierarchy(self) -> None:
         for origin_id, row in enumerate(self.graph):
@@ -2283,7 +2344,7 @@ class Graph(
             for orig_node, kept_tree in self._kept_cache.items():
                 full_dist = [float("inf")] * n
                 full_pred = [-1] * n
-                kept_dists = kept_tree["distance_matrix"]
+                kept_dists = kept_tree["weights"]
                 kept_preds = kept_tree["predecessors"]
                 for k, orig in enumerate(kept_ids):
                     d = kept_dists[k]
@@ -2298,7 +2359,7 @@ class Graph(
                 result[orig_node] = {
                     "origin_id": orig_node,
                     "predecessors": full_pred,
-                    "distance_matrix": full_dist,
+                    "weights": full_dist,
                 }
         return result
 

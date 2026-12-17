@@ -31,7 +31,7 @@ from functools import partial, reduce
 from operator import add, itemgetter, le
 from decimal import ROUND_FLOOR, Context
 from math import inf, isfinite
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 from collections.abc import Callable, Sequence
 from scgraph.search.errors import PathNotFoundError
 from scgraph.search.graph_utils import (
@@ -43,7 +43,6 @@ from scgraph.search.graph_utils import (
 from scgraph.snapping.node_snapping import get_connected_node_distances
 from scgraph.geometry.coordinates import read_query_point
 from scgraph.network_model.turn_restrictions import (
-    find_route_end_at_junction,
     find_nodes_of_junction,
     has_turn_restrictions,
 )
@@ -156,6 +155,21 @@ def get_lat_lon_bound_between_pts(
         )
         / 111
     )
+
+
+class _SnappedPoint(NamedTuple):
+    """A point of a weight matrix, with the node that it snaps to."""
+
+    # The latitude and the longitude of the point
+    coordinates: list[float]
+    # The node where a route from the point starts
+    node_id: int
+    # The nodes where a route to the point may end: `node_id` alone, or the
+    # nodes of its junction on a network with turn restrictions
+    node_ids_of_junction: list[int]
+    # The weight of the off-graph leg between the point and `node_id`, in the
+    # metric and the unit of the matrix
+    off_graph_weight: float
 
 
 class GeoGraphUtils:
@@ -1768,11 +1782,12 @@ class GeoGraphRouting:
 
     def get_weight_matrix(
         self,
-        points: list[dict[str, float]],
+        origins: list[dict[str, float]],
         off_graph_circuity: float | None = None,
         output_length_units: str = "km",
         silent: bool | None = None,
         *,
+        destinations: list[dict[str, float]] | None = None,
         metric: str | None = None,
         output_metric: str | None = None,
         snap_to_node_modes: list[str] | None = None,
@@ -1780,18 +1795,19 @@ class GeoGraphRouting:
         """
         Function:
 
-        - Calculate the weight matrix of a list of points: the weight of the shortest route between each pair of points. With the metric `length`, a weight is a distance
+        - Calculate a weight matrix: the weight of the shortest route from each origin to each destination. With the metric `length`, a weight is a distance
+        - Without `destinations`, the destinations are the origins: the matrix holds every pair of one list of points
         - Before the search, scgraph connects each point to its closest node, with a straight leg: this step is snapping
-        - The call builds the shortest path tree of each origin node once, and uses it for every destination. It keeps no tree when it returns, unless `output_metric` differs from `metric`: the call then reads the path of each pair with `cached_shortest_path`, which keeps its trees
-        - This should run in O(((n+m)*log(n)*i) + (i*i)) time. i is the number of points of the matrix, n is the number of nodes of the graph, and m is the number of its edges
-           - Compare this to a naive matrix implementation time of O(((n+m)*log(n)*(i*i)) where routes are fetched for each pair of points in the distance matrix without caching
-        - This is useful for calculating the distance between multiple points at the same time
+        - The call builds the shortest path tree of each origin node once, and uses it for every destination. It keeps no tree when it returns
+        - This should run in O(((n+m)*log(n)*i) + (i*j)) time. i is the number of origins, j is the number of destinations, n is the number of nodes of the graph, and m is the number of its edges
+           - Compare this to a naive matrix implementation time of O(((n+m)*log(n)*(i*j)) where one search runs for each pair of points
+        - A value of the matrix is the weight that `get_route` gives for the same two points, with its default snapping
 
         Required Arguments:
 
-        - `points`
+        - `origins`
             - Type: list[dict[str, float | int]]
-            - What: A list of points: dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
+            - What: The points where the routes start: dictionaries with the keys 'latitude' and 'longitude'. The latitude is from -90 to 90 degrees, and the longitude from -180 to 180 degrees
             - EG: [{"latitude": 39.2904, "longitude": -76.6122}, {"latitude": 39.2905, "longitude": -76.6123}]
 
         Optional Arguments:
@@ -1802,12 +1818,17 @@ class GeoGraphRouting:
             - Default: None (the `default_off_graph_circuity` of the geograph)
         - `output_length_units`
             - Type: str
-            - What: The units of the output distance matrix
+            - What: The units of the matrix, when it holds lengths
             - Default: 'km'
             - Options: 'km', 'm', 'mi', 'ft'
             - Note: Ignored when the matrix holds the weights in a metric other than 'length'
         - `silent`
             - Deprecated and without effect. scgraph reports its messages through `logging`.
+        - `destinations`
+            - Type: list[dict[str, float | int]] | None
+            - What: The points where the routes end, in the form of `origins`
+            - Default: None (the points of `origins`)
+            - EG: `geograph.get_weight_matrix(warehouses, destinations=customers)` gives one row for each warehouse and one value for each customer
         - `metric`
             - Type: str
             - What: The name of the metric to minimise, a name of `metrics`: the route between two points is the one with the smallest weight in this metric
@@ -1815,20 +1836,20 @@ class GeoGraphRouting:
             - Default: None (the `default_metric` of the geograph, which is 'length' unless a loader or the caller set it)
         - `output_metric`
             - Type: str | None
-            - What: The name of the metric that the matrix holds: the entry at (i, j) is the weight in this metric of the route between point i and point j
+            - What: The name of the metric that the matrix holds: the entry at (i, j) is the weight in this metric of the route from origin i to destination j
             - Default: None (the metric of `metric`)
             - Notes:
                 - EG: `geograph.get_weight_matrix(points, metric="hours", output_metric="length")` gives the lengths of the fastest routes
                 - With an `output_metric` other than `metric`, the call is slower: it reads the path of each pair, where it otherwise reads only its weight
         - `snap_to_node_modes`
             - Type: list of str | None
-            - What: The names of the node modes (see `node_modes`) that the points of the matrix may snap to, as in `get_route`
+            - What: The names of the node modes (see `node_modes`) that the origins and the destinations may snap to, as in `get_route`
             - Default: None (as in `get_route`)
 
         Returns:
 
-        - A list of lists: the weight matrix of the points
-        - The matrix is square. The entry at (i, j) is the weight of the shortest route from point i to point j, in `output_metric`
+        - A list of lists: the weight matrix, with one row for each origin and one value for each destination
+        - The entry at (i, j) is the weight of the shortest route from origin i to destination j, in `output_metric`. It is 0 when the two points are the same point
         - A pair of points without a route has the weight None, and the call warns once with the number of such pairs
         - With the metric `length`, the weights are distances in the units specified by `output_length_units`
         - An unknown `metric` or `output_metric` raises a ValueError
@@ -1841,133 +1862,85 @@ class GeoGraphRouting:
         ]
         """
         warn_deprecated_parameter("silent", silent)
-        coordinates_of_each_point = [
-            read_query_point(point, f"points[{point_id}]")
-            for point_id, point in enumerate(points)
-        ]
         if off_graph_circuity is None:
             off_graph_circuity = self.default_off_graph_circuity
-        failed_pairs = 0
-        output_matrix = [[None] * len(points) for _ in range(len(points))]
         if metric is None:
             metric = self.default_metric
         graph_object = self.get_graph_object(metric)
         if output_metric is None:
             output_metric = metric
         output_metric_record = self._read_metric(output_metric)
-        dist_multiplier = output_metric_record.convert_weight(
+        # A length is converted to `output_length_units`. A weight in another
+        # metric stays in the unit of its metric, and the factor is 1.
+        length_unit_factor = output_metric_record.convert_weight(
             1, output_length_units
         )
-        # The weight of an off-graph leg is its km times the weight of 1 km
         off_graph_weight_per_km = (
-            output_metric_record.off_graph_weight_per_km * dist_multiplier
+            output_metric_record.off_graph_weight_per_km
+            * length_unit_factor
+            * off_graph_circuity
         )
-        snap_index = self._snap_indexes.get_index(self, snap_to_node_modes)
-        follows_turn_restrictions = has_turn_restrictions(self)
-        # The node that each point snaps to, and the weight of the off-graph
-        # leg to it in `output_metric`: [(node_id, off_graph_weight), ...]
-        node_id_and_off_graph_weight_of_each_point = []
-        # The nodes where a route to each point may end: the nodes of its junction
-        node_ids_of_each_destination = []
-        for coordinates in coordinates_of_each_point:
-            node_id = snap_index.closest_idx(point=coordinates)
-            node_ids_of_junction = range(node_id, node_id + 1)
-            if follows_turn_restrictions:
-                # A route starts at the first node of a junction, which has an
-                # edge along every street that leaves the junction
-                # (`scgraph/network_model/turn_restrictions.py`)
-                node_ids_of_junction = find_nodes_of_junction(
-                    self.node_mode_table,
-                    self._read_node_mode_ids(),
-                    self.external_node_ids,
-                    node_id,
-                )
-                node_id = node_ids_of_junction.start
-            node_ids_of_each_destination.append(list(node_ids_of_junction))
-            off_graph_weight = (
-                haversine(
-                    coordinates,
-                    self.nodes[node_id],
-                    circuity=off_graph_circuity,
-                )
-                * off_graph_weight_per_km
+        snapped_origins = self._snap_points_of_matrix(
+            origins, "origins", snap_to_node_modes, off_graph_weight_per_km
+        )
+        snapped_destinations = (
+            snapped_origins
+            if destinations is None
+            else self._snap_points_of_matrix(
+                destinations,
+                "destinations",
+                snap_to_node_modes,
+                off_graph_weight_per_km,
             )
-            node_id_and_off_graph_weight_of_each_point.append(
-                (node_id, off_graph_weight)
-            )
+        )
+        node_ids_of_each_destination = [
+            destination.node_ids_of_junction
+            for destination in snapped_destinations
+        ]
+        # The weight of the route between the two nodes of each pair, in
+        # `output_metric`, or infinity without a route
         if output_metric == metric:
-            # One call gives the weight of every pair
-            route_weights = graph_object._find_route_weights(
-                [
-                    node_id
-                    for node_id, _ in node_id_and_off_graph_weight_of_each_point
-                ],
+            weights_from_each_origin = graph_object._find_route_weights(
+                [origin.node_id for origin in snapped_origins],
                 node_ids_of_each_destination,
             )
-            for point_id, (
-                origin_node_id,
-                origin_off_graph_weight,
-            ) in enumerate(node_id_and_off_graph_weight_of_each_point):
-                output_matrix[point_id] = [
+        else:
+            # The weight in another metric comes from the path of the route.
+            # The paths of one origin are read, then freed, before the next one.
+            weights_from_each_origin = [
+                [
                     (
-                        0.0
-                        if destination_node_id == origin_node_id
-                        else (
-                            None
-                            if weight == float("inf")
-                            else (weight * dist_multiplier)
-                            + origin_off_graph_weight
-                            + destination_off_graph_weight
-                        )
+                        self._get_path_weight_in_metric(path, output_metric)
+                        if path
+                        else float("inf")
                     )
-                    for weight, (
-                        destination_node_id,
-                        destination_off_graph_weight,
-                    ) in zip(
-                        route_weights[point_id],
-                        node_id_and_off_graph_weight_of_each_point,
+                    for path in graph_object._find_paths_from_origin(
+                        origin.node_id, node_ids_of_each_destination
                     )
                 ]
-            failed_pairs = sum(row.count(None) for row in output_matrix)
-        else:
-            # With another output metric, each pair needs the path of its route
-            for origin_index_in_points, (
-                origin_node_id,
-                origin_off_graph_weight,
-            ) in enumerate(node_id_and_off_graph_weight_of_each_point):
-                for destination_index_in_points, (
-                    destination_node_id,
-                    destination_off_graph_weight,
-                ) in enumerate(node_id_and_off_graph_weight_of_each_point):
-                    if origin_node_id == destination_node_id:
-                        output_matrix[origin_index_in_points][
-                            destination_index_in_points
-                        ] = 0.0
-                        continue
-                    if follows_turn_restrictions:
-                        destination_node_id = find_route_end_at_junction(
-                            self,
-                            graph_object,
-                            origin_node_id,
-                            destination_node_id,
-                        )
-                    try:
-                        path = graph_object.cached_shortest_path(
-                            origin_id=origin_node_id,
-                            destination_id=destination_node_id,
-                        )["path"]
-                        weight = self._get_path_weight_in_metric(
-                            path, output_metric
-                        )
-                        output_matrix[origin_index_in_points][
-                            destination_index_in_points
-                        ] = (
-                            (weight * dist_multiplier)
-                            + origin_off_graph_weight
-                            + destination_off_graph_weight
-                        )
-                    except PathNotFoundError:
-                        failed_pairs += 1
+                for origin in snapped_origins
+            ]
+        # A value is the weight that `get_route` gives for the two points: 0 for
+        # one point, and the weight between the two nodes plus the two
+        # off-graph legs for two points, also when they snap to one node.
+        output_matrix = [
+            [
+                (
+                    0.0
+                    if destination.coordinates == origin.coordinates
+                    else (
+                        None
+                        if weight == float("inf")
+                        else weight * length_unit_factor
+                        + origin.off_graph_weight
+                        + destination.off_graph_weight
+                    )
+                )
+                for weight, destination in zip(weights, snapped_destinations)
+            ]
+            for origin, weights in zip(snapped_origins, weights_from_each_origin)
+        ]
+        failed_pairs = sum(row.count(None) for row in output_matrix)
         if failed_pairs:
             warnings.warn(
                 f"{failed_pairs} pair(s) of points have no route between them:"
@@ -1975,3 +1948,55 @@ class GeoGraphRouting:
                 stacklevel=2,
             )
         return output_matrix
+
+    def _snap_points_of_matrix(
+        self,
+        points: list[dict[str, float]],
+        argument: str,
+        snap_to_node_modes: list[str] | None,
+        off_graph_weight_per_km: float,
+    ) -> list[_SnappedPoint]:
+        """Snap each point of a weight matrix to its closest node.
+
+        Args:
+            points: The points, as dictionaries with `latitude` and `longitude`.
+            argument: The name of the argument that holds the points, for the
+                message of an error.
+            snap_to_node_modes: The names of the node modes that a point may
+                snap to, or None for every node mode.
+            off_graph_weight_per_km: The weight of 1 km of an off-graph leg, in
+                the metric and the unit of the matrix, with the circuity.
+
+        Returns:
+            One snapped point for each point, in the order of `points`.
+        """
+        snap_index = self._snap_indexes.get_index(self, snap_to_node_modes)
+        follows_turn_restrictions = has_turn_restrictions(self)
+        snapped_points = []
+        for point_id, point in enumerate(points):
+            coordinates = read_query_point(point, f"{argument}[{point_id}]")
+            node_id = snap_index.closest_idx(point=coordinates)
+            node_ids_of_junction = [node_id]
+            if follows_turn_restrictions:
+                # A route starts at the first node of a junction, which has an
+                # edge along every street that leaves the junction
+                # (`scgraph/network_model/turn_restrictions.py`)
+                node_ids_of_junction = list(
+                    find_nodes_of_junction(
+                        self.node_mode_table,
+                        self._read_node_mode_ids(),
+                        self.external_node_ids,
+                        node_id,
+                    )
+                )
+                node_id = node_ids_of_junction[0]
+            snapped_points.append(
+                _SnappedPoint(
+                    coordinates,
+                    node_id,
+                    node_ids_of_junction,
+                    haversine(coordinates, self.nodes[node_id])
+                    * off_graph_weight_per_km,
+                )
+            )
+        return snapped_points

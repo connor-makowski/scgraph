@@ -603,7 +603,7 @@ def test_the_added_nodes_keep_the_shortest_routes_without_a_forbidden_turn(
             tree = searched.get_shortest_path_tree(
                 given_node_ids.index(origin_id)
             )
-            for node_id, length in enumerate(tree["distance_matrix"]):
+            for node_id, length in enumerate(tree["weights"]):
                 if length != float("inf"):
                     given_id = given_node_ids[node_id]
                     lengths[given_id] = min(
