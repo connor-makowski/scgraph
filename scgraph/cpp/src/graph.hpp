@@ -118,6 +118,22 @@ private:
     // Shortest path tree of get_shortest_path_tree, on the graph g
     TreeData shortest_path_tree(const CsrGraph& g,
                                 const NodeIdVariant& origin_id) const;
+    // One end of a query, with its entries on each level (find_route_weights explains them).
+    // entries_on_each_level[i] holds node ids of levels[i]. Its last item holds the kept ids of
+    // the last level, so it has one item more than levels.
+    struct EndOnEachLevel {
+        std::vector<const Graph*> levels;
+        std::vector<std::vector<std::pair<int, double>>> entries_on_each_level;
+    };
+    EndOnEachLevel find_entries_on_each_level(std::vector<std::pair<int, double>> entries_of_the_end,
+                                                  bool is_destination) const;
+    // The route of cached_shortest_path, with the trees of the two maps given: the call reads
+    // the tree of the origin there, and adds it when it is missing. kept_trees holds the trees
+    // on the kept graph of the last level, and trees holds the trees of a graph without a
+    // reduction.
+    GraphResult find_route_with_trees(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                      bool weight_only, std::unordered_map<int, KeptTreeData>& kept_trees,
+                                      std::unordered_map<int, TreeData>& trees);
     static KeptTreeData kept_shortest_path_tree(
         const CsrGraph& g,
         const std::vector<std::pair<int, double>>& origin_entries,
@@ -180,6 +196,16 @@ public:
 
     // Cached shortest path
     GraphResult cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only = false);
+    // The weight of the shortest route from each origin to each destination, or infinity. A
+    // route to a destination may end at any of its node ids. Each destination holds one valid
+    // node id or more. route_weights.cpp explains the algorithm.
+    std::vector<std::vector<double>> find_route_weights(
+        const std::vector<int>& origin_ids, const std::vector<std::vector<int>>& node_ids_of_each_destination);
+    // The path of the shortest route from the origin to each destination, or an empty path
+    // when no route joins them. The call builds its own tree of the origin: it reads no tree of
+    // the cache and adds none.
+    std::vector<std::vector<int>> find_paths_from_origin(
+        int origin_id, const std::vector<std::vector<int>>& node_ids_of_each_destination);
 
     // Build configured derived structures that are not yet built.
     void prepare(bool prepare_reduction = true, bool prepare_hierarchy = true);

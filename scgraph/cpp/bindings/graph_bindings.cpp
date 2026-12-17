@@ -187,7 +187,7 @@ static nb::dict tree_data_to_dict(const TreeData& t) {
     nb::dict d;
     d["origin_id"] = t.origin_id;
     d["predecessors"] = t.predecessors;
-    d["distance_matrix"] = t.distance_matrix;
+    d["weights"] = t.weights;
     return d;
 }
 
@@ -196,7 +196,7 @@ static TreeData dict_to_tree_data(const nb::dict& d) {
     return TreeData{
         nb::cast<NodeIdVariant>(d["origin_id"]),
         nb::cast<std::vector<int>>(d["predecessors"]),
-        nb::cast<std::vector<double>>(d["distance_matrix"])
+        nb::cast<std::vector<double>>(d["weights"])
     };
 }
 
@@ -1090,6 +1090,10 @@ NB_MODULE(cpp, m) {
         }, nb::arg("origin_id"), nb::arg("destination_id"),
            nb::arg("weight_only") = false,
            "Get shortest path using cached tree if available")
+        .def("_find_route_weights", &Graph::find_route_weights,
+             nb::arg("origin_ids"), nb::arg("node_ids_of_each_destination"))
+        .def("_find_paths_from_origin", &Graph::find_paths_from_origin,
+             nb::arg("origin_id"), nb::arg("node_ids_of_each_destination"))
 
         // Contraction Hierarchies
         // The signatures of the two `create_` methods and of the two hierarchy classes

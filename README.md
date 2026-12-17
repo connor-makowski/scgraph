@@ -106,19 +106,19 @@ for leg in route["legs"]:
 
 The guide [Routes by Time, Cost and CO2](https://github.com/connor-makowski/scgraph/blob/main/guides/time_cost_co2.md) adds weighted sums, functions of an edge and closed canals.
 
-### A Distance Matrix
+### A Weight Matrix
 
-`distance_matrix` returns the distance between every pair of a list of places.
+`get_weight_matrix` returns the weight of the shortest route between every pair of a list of places. The weight is the km of the route, unless the call names another metric.
 
 ```py
 roads = GeoGraph.load_geograph("europe").select(node_modes=["road"])
 rome = {"latitude": 41.9028, "longitude": 12.4964}
 madrid = {"latitude": 40.4168, "longitude": -3.7038}
 cities = [paris, berlin, rome, madrid]
-matrix = roads.distance_matrix(cities)  # matrix[i][j]: the km by road from city i to city j
+matrix = roads.get_weight_matrix(cities)  # matrix[i][j]: the km by road from city i to city j
 ```
 
-The routing guide gives more detail in [Distance Matrix](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#distance-matrix).
+The routing guide gives more detail in [Weight Matrix](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#weight-matrix).
 
 ### A Network of a Region, or of Your Own Data
 

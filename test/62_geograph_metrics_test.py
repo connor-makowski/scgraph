@@ -1561,7 +1561,7 @@ WEIGHTS_OF_A_MATRIX = {
 def test_distance_matrix_gives_the_weight_between_each_pair_of_points(
     network_with_minutes, arguments, weight
 ):
-    matrix = network_with_minutes.distance_matrix(
+    matrix = network_with_minutes.get_weight_matrix(
         [WEST_POINT, EAST_POINT], **arguments
     )
 

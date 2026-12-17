@@ -905,8 +905,8 @@ def test_distance_matrix_names_the_wrong_point(geograph):
         {"latitude": 91, "longitude": 0},
     ]
 
-    with pytest.raises(ValueError, match=r"points\[2\]"):
-        geograph.distance_matrix(points)
+    with pytest.raises(ValueError, match=r"origins\[2\]"):
+        geograph.get_weight_matrix(points)
 
 
 def test_get_route_refuses_a_snap_circuity_of_0(geograph):

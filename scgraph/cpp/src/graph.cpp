@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <stdexcept>
 #include <limits>
+#include <set>
+#include <tuple>
 #include "graph.hpp"
 #include "bucket_ring.hpp"
 #include "search_buffers.hpp"
@@ -136,17 +138,27 @@ std::unordered_map<int, TreeData> Graph::materialize_cache() const {
     if (kept_cache_.empty() || !reduction_) {
         return cache;
     }
+    // The trees hold the kept ids of the last level. kept_ids gives the node id of each of
+    // them, as run_reduced_entries builds it.
+    const Graph* level = this;
+    level->ensure_kept_graph();
+    const std::vector<int32_t>* kept_ids = &kept_node_ids_;
+    while (level->get_second_level_graph() && level->get_second_level_graph()->get_reduction()) {
+        level = level->get_second_level_graph().get();
+        level->ensure_kept_graph();
+        kept_ids = &level->get_kept_to_root_orig(kept_ids->data());
+    }
     std::unordered_map<int, TreeData> out = cache;
     const int n = this->size();
     const double inf = std::numeric_limits<double>::infinity();
     for (const auto& [orig, kt] : kept_cache_) {
         std::vector<double> dists(static_cast<size_t>(n), inf);
         std::vector<int> preds(static_cast<size_t>(n), -1);
-        for (size_t c = 0; c < kept_node_ids_.size(); ++c) {
-            const int v = kept_node_ids_[c];
+        for (size_t c = 0; c < kept_ids->size(); ++c) {
+            const int v = (*kept_ids)[c];
             dists[v] = kt.distances[c];
             if (kt.predecessors[c] >= 0) {
-                preds[v] = kept_node_ids_[kt.predecessors[c]];
+                preds[v] = (*kept_ids)[kt.predecessors[c]];
             } else if (std::isfinite(kt.distances[c]) && v != orig) {
                 preds[v] = orig;
             }
@@ -297,8 +309,8 @@ GraphResult Graph::get_tree_path(const NodeIdVariant& origin_id, const NodeIdVar
     double best_dist = std::numeric_limits<double>::infinity();
     int best_target = -1;
     for (const auto& [did, ddist] : dest_entries) {
-        if (tree_data.distance_matrix[did] != std::numeric_limits<double>::infinity()) {
-            double tot = start_dist + tree_data.distance_matrix[did] + ddist;
+        if (tree_data.weights[did] != std::numeric_limits<double>::infinity()) {
+            double tot = start_dist + tree_data.weights[did] + ddist;
             if (tot < best_dist) {
                 best_dist = tot;
                 best_target = did;
@@ -1241,6 +1253,12 @@ GraphResult Graph::bellman_ford(const NodeIdVariant& origin_id, const NodeIdVari
 }
 
 GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id, bool weight_only) {
+    return find_route_with_trees(origin_id, destination_id, weight_only, kept_cache_, cache);
+}
+
+GraphResult Graph::find_route_with_trees(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
+                                         bool weight_only, std::unordered_map<int, KeptTreeData>& kept_trees,
+                                         std::unordered_map<int, TreeData>& trees) {
     input_check(origin_id, destination_id);
     ensure_reduction();
 
@@ -1270,19 +1288,19 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
     }
 
     if (!reduction_) {
-        if (cache[orig].predecessors.empty()) {
-            cache[orig] = shortest_path_tree(this->graph(), orig);
+        if (trees[orig].predecessors.empty()) {
+            trees[orig] = shortest_path_tree(this->graph(), orig);
         }
-        return get_tree_path(origin_id, destination_id, cache[orig], weight_only);
+        return get_tree_path(origin_id, destination_id, trees[orig], weight_only);
     }
 
-    auto run_cached = [this, orig, orig_offset, weight_only](
+    auto run_cached = [&kept_trees, orig, orig_offset, weight_only](
         const Graph&, const CsrGraph& g, const int32_t*, bool want_edges,
         const std::vector<std::pair<int, double>>& kept_orig,
         const std::vector<std::pair<int, double>>& kept_dest) -> SearchOutput {
-        auto it = kept_cache_.find(orig);
-        if (it == kept_cache_.end()) {
-            it = kept_cache_.emplace(orig, kept_shortest_path_tree(g, kept_orig, orig_offset)).first;
+        auto it = kept_trees.find(orig);
+        if (it == kept_trees.end()) {
+            it = kept_trees.emplace(orig, kept_shortest_path_tree(g, kept_orig, orig_offset)).first;
         }
         const KeptTreeData& tree = it->second;
         double best_dist = std::numeric_limits<double>::infinity();
@@ -1317,8 +1335,33 @@ GraphResult Graph::cached_shortest_path(const NodeIdVariant& origin_id, const No
 
     ReducedQueryOptions opts;
     opts.weight_only = weight_only;
-    opts.max_descent_levels = 0;
     return run_on_reduced_graph(origin_id, destination_id, opts, run_cached);
+}
+
+std::vector<std::vector<int>> Graph::find_paths_from_origin(
+    int origin_id, const std::vector<std::vector<int>>& node_ids_of_each_destination) {
+    ensure_reduction();
+    input_check(origin_id, origin_id);
+    for (const auto& node_ids : node_ids_of_each_destination) {
+        for (const int node_id : node_ids) {
+            input_check(node_id, node_id);
+        }
+    }
+    // The trees of this call live in these two maps, so the call reads no tree of the cache
+    // and adds none.
+    std::unordered_map<int, KeptTreeData> kept_trees;
+    std::unordered_map<int, TreeData> trees;
+    std::vector<std::vector<int>> paths;
+    for (const auto& node_ids : node_ids_of_each_destination) {
+        try {
+            paths.push_back(find_route_with_trees(origin_id, std::set<int>(node_ids.begin(), node_ids.end()), false,
+                                                  kept_trees, trees)
+                                .path);
+        } catch (const PathNotFoundException&) {
+            paths.emplace_back();
+        }
+    }
+    return paths;
 }
 
 std::pair<const Graph*, int> Graph::select_hierarchy_owner() {

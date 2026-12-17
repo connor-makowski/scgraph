@@ -5,7 +5,7 @@ import threading
 from array import array
 from copy import deepcopy
 import pytest
-from scgraph import NegativeCycleError, PathNotFoundError
+from scgraph import GeoGraph, NegativeCycleError, PathNotFoundError
 from scgraph.search.reduction_rules import REDUCTION_RULES
 
 from helpers import CppGraph, needs_the_cpp_extension
@@ -20,7 +20,7 @@ def run_network_test(geograph_name, geograph):
     pairs = []
     for org in origins:
         tree = g_large.get_shortest_path_tree(org)
-        dists = tree["distance_matrix"]
+        dists = tree["weights"]
         valid = [i for i, d in enumerate(dists) if 0 < d < float("inf")]
         assert len(valid) > 0
         dest = valid[len(valid) // 2]
@@ -76,10 +76,10 @@ def run_network_test(geograph_name, geograph):
     ][:10]
 
     geograph.graph_object.reset_cache()
-    dm_orig = geograph.distance_matrix(dm_nodes)
+    dm_orig = geograph.get_weight_matrix(dm_nodes)
 
     geograph.graph_object.create_reduction()
-    dm_red = geograph.distance_matrix(dm_nodes)
+    dm_red = geograph.get_weight_matrix(dm_nodes)
 
     # Assert matrix equivalence
     for r in range(len(dm_nodes)):
@@ -699,9 +699,11 @@ def test_reduced_graph_matches_unreduced_graph(
         n = len(graph)
         for o in range(n):
             for d in range(n):
+                # The first query from each origin has a start distance:
+                # `cached_shortest_path` builds the tree of the origin with it.
                 for origin, destination in (
-                    (o, d),
                     ({o: 0.5}, {d: 0.25}),
+                    (o, d),
                     (o, {d, (d + 1) % n}),
                     ({o: 0.5, (o + 1) % n: 1.5}, d),
                 ):
@@ -914,15 +916,74 @@ def test_cached_shortest_path_keeps_the_tree_of_each_origin_searched(
                     searched_origins.add(o)
         cache = g.get_cache()
         for o in searched_origins:
-            full = reference.get_shortest_path_tree(o)["distance_matrix"]
+            full = reference.get_shortest_path_tree(o)["weights"]
             expected = [
                 d if v == o or not g.is_reduced[v] else float("inf")
                 for v, d in enumerate(full)
             ]
-            assert cache[o]["distance_matrix"] == pytest.approx(expected), graph
+            assert cache[o]["weights"] == pytest.approx(expected), graph
         g.set_cache(cache)
         after = {pair: g.cached_shortest_path(*pair) for pair in results}
         assert after == results, graph
+
+
+# On a reduction of two levels, the cached tree holds the nodes that the last
+# level keeps. The grid of 4 x 4 nodes of GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES keeps 5
+# nodes at its second level, and its node 0 is reduced. So the tree of node 0
+# holds 6 distances, each the distance of the graph without reduction.
+def test_cached_tree_on_two_levels_holds_the_distances_of_the_graph(
+    graph_class,
+):
+    grid = GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2]
+    reference = graph_class(deepcopy(grid))
+    g = graph_class(deepcopy(grid))
+    g.create_reduction(**_TWO_LEVELS)
+
+    g.cached_shortest_path(0, 15)
+
+    tree = g.get_cache()[0]["weights"]
+    full = reference.get_shortest_path_tree(0)["weights"]
+    reached = {v: d for v, d in enumerate(tree) if d < float("inf")}
+    assert len(reached) == 6
+    assert reached == pytest.approx({v: full[v] for v in reached})
+
+
+# get_weight_matrix on a geograph with several levels gives the matrix of the
+# geograph without reduction. Each node is a point, so some pairs are in one
+# chain, and on a higher level the entries of several points are in one chain.
+# In the second grid, an edge is one-way with the probability 0.3, so some pairs
+# have no route: their distance is None. The nodes follow turn restrictions.
+# With junctions of 2 nodes, nodes 0 and 1 are one junction, nodes 2 and 3 are
+# another, and so on: a route to a point may end at either node of its junction.
+@pytest.mark.filterwarnings("ignore:.*have no route between them")
+@pytest.mark.parametrize("node_count_of_junction", [1, 2])
+@pytest.mark.parametrize("level_count", [2, 3])
+@pytest.mark.parametrize("graph", GRAPHS_CHECKED_WITH_CHAINS_OF_2_NODES[-2:])
+def test_distance_matrix_on_levels_matches_the_unreduced_matrix(
+    graph, level_count, node_count_of_junction
+):
+    nodes = [[(i // 4) * 0.1, (i % 4) * 0.1] for i in range(len(graph))]
+    points = [{"latitude": a, "longitude": b} for a, b in nodes]
+    arguments_for_junctions = {
+        "external_node_ids": [
+            i // node_count_of_junction for i in range(len(graph))
+        ],
+        "node_mode_table": [{"name": None, "has_turn_restrictions": True}],
+    }
+    unreduced = GeoGraph(
+        graph=deepcopy(graph), nodes=nodes, **arguments_for_junctions
+    )
+    unreduced.remove_reduction()
+    reduced = GeoGraph(
+        graph=deepcopy(graph), nodes=nodes, **arguments_for_junctions
+    )
+    reduced.create_reduction(level_count=level_count, max_node_count_of_chain=2)
+
+    matrix = reduced.get_weight_matrix(points)
+
+    assert matrix == [
+        pytest.approx(row) for row in unreduced.get_weight_matrix(points)
+    ]
 
 
 # The cached tree of a reduced origin holds the distance 0 for this origin, in
@@ -941,7 +1002,7 @@ def test_cached_tree_of_a_reduced_origin_holds_the_distance_of_the_origin(
 
     g.cached_shortest_path(2, 3)
 
-    assert g.get_cache()[2]["distance_matrix"] == [float("inf"), 1, 0, 1]
+    assert g.get_cache()[2]["weights"] == [float("inf"), 1, 0, 1]
 
 
 def test_reduced_cached_shortest_path_ignores_the_trees_that_set_cache_gives(
@@ -953,7 +1014,7 @@ def test_reduced_cached_shortest_path_ignores_the_trees_that_set_cache_gives(
         {
             "origin_id": 0,
             "predecessors": [-1, 0, 1],
-            "distance_matrix": [0.0, 111.0, 222.0],
+            "weights": [0.0, 111.0, 222.0],
         },
         0,
         0,

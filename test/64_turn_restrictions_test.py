@@ -422,7 +422,7 @@ def test_distance_matrix_follows_the_turn_restrictions(tmp_path):
     ]
     # In streets: WEST to NORTH makes the detour by EAST. The other routes are
     # direct, and a route that starts or ends at B makes no turn there.
-    assert streets.distance_matrix(places) == [
+    assert streets.get_weight_matrix(places) == [
         pytest.approx([0, 5 * STREET_KM, 2 * STREET_KM]),
         pytest.approx([3 * STREET_KM, 0, STREET_KM]),
         pytest.approx([2 * STREET_KM, STREET_KM, 0]),
@@ -603,7 +603,7 @@ def test_the_added_nodes_keep_the_shortest_routes_without_a_forbidden_turn(
             tree = searched.get_shortest_path_tree(
                 given_node_ids.index(origin_id)
             )
-            for node_id, length in enumerate(tree["distance_matrix"]):
+            for node_id, length in enumerate(tree["weights"]):
                 if length != float("inf"):
                     given_id = given_node_ids[node_id]
                     lengths[given_id] = min(

@@ -118,11 +118,8 @@ from array import array
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
-from scgraph.search.errors import PathNotFoundError
-
 if TYPE_CHECKING:  # annotations only
     from scgraph.geographs.geograph import GeoGraph
-    from scgraph.search.graph import Graph
 
 
 def add_junction_nodes(
@@ -359,40 +356,3 @@ def connect_to_nodes_of_junctions(
             connected_node_id,
         )
     }
-
-
-def find_route_end_at_junction(
-    geograph: "GeoGraph", graph_object: "Graph", origin_id: int, node_id: int
-) -> int:
-    """Return the node where the shortest route from a node to a junction ends.
-
-    Args:
-        graph_object: The graph that is searched, with `cached_shortest_path`.
-        origin_id: The node where the route starts.
-        node_id: A node of the junction where the route ends.
-
-    Returns:
-        The id of this node, which is one of the nodes of the junction. When no
-        route reaches the junction, the first node of the junction.
-    """
-    node_ids = find_nodes_of_junction(
-        geograph.node_mode_table,
-        geograph._read_node_mode_ids(),
-        geograph.external_node_ids,
-        node_id,
-    )
-    closest_id, closest_weight = node_ids[0], float("inf")
-    if len(node_ids) == 1:
-        return closest_id
-    for candidate_id in node_ids:
-        try:
-            weight = graph_object.cached_shortest_path(
-                origin_id=origin_id,
-                destination_id=candidate_id,
-                weight_only=True,
-            )["weight"]
-        except PathNotFoundError:
-            continue
-        if weight < closest_weight:
-            closest_id, closest_weight = candidate_id, weight
-    return closest_id

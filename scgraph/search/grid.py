@@ -863,5 +863,18 @@ class GridGraph:
         for key, value in attributes.items():
             grid_graph.__setattr__(key, value)
 
-        grid_graph.graph_object.set_cache(import_data["graph_cache"])
+        # A file of release 3.6 names the weights of a tree `distance_matrix`
+        grid_graph.graph_object.set_cache(
+            [
+                (
+                    {
+                        "weights" if key == "distance_matrix" else key: value
+                        for key, value in tree.items()
+                    }
+                    if isinstance(tree, dict)
+                    else tree
+                )
+                for tree in import_data["graph_cache"]
+            ]
+        )
         return grid_graph

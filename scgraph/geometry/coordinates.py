@@ -90,7 +90,7 @@ def get_units_per_degree(values: array | memoryview) -> float:
 def read_query_point(point: object, argument: str) -> list[float]:
     """Return the `[latitude, longitude]` of a query point, after its checks.
 
-    `get_route`, `get_pareto_routes`, `get_closest_node_id`, `distance_matrix`,
+    `get_route`, `get_pareto_routes`, `get_closest_node_id`, `get_weight_matrix`,
     `add_coord_node`, `add_coord_edge` and `get_multi_path_geojson` call this
     function, so they raise the same errors. Example: `{"latitude": 48.85,
     "longitude": 2.35}` gives `[48.85, 2.35]`, and a latitude of 91 raises a

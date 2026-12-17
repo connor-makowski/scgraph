@@ -95,7 +95,7 @@ def test_a_reduced_graph_returns_the_paths_of_the_graph(us_freeway):
 
     for idx, org in enumerate(origins):
         tree = graph.get_shortest_path_tree(org)
-        dists = tree["distance_matrix"]
+        dists = tree["weights"]
         valid = [i for i, d in enumerate(dists) if 0 < d < float("inf")]
         # Use different fractions to ensure unique destinations
         fraction = [4, 3, 2, 5, 8][idx]
