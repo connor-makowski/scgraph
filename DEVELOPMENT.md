@@ -37,7 +37,7 @@ scgraph/               # One folder for each domain; the map of imports is in AR
   cpp/
     src/               # C++20 graph classes and kernels (mirroring the pure-Python kernels of the domain folders); pipelines/ (land_mask)
     bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp
-hub_tables/            # The hub tables that the multimodal pipelines download, and their data card (README.md)
+hub_tables/            # The hub tables that the multimodal pipelines download
 test/                  # Numbered pytest files NN_module_feature_test.py; conftest.py (fixtures), helpers.py
 utils/                 # bench.py, compare_versions.py, prettify.py, check_domain_imports.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, docs.py (release only)
 noxfile.py, pyproject.toml, CMakeLists.txt  # Test and lint sessions; package, build and lint config; C++20 build
