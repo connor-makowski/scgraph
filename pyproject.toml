@@ -54,7 +54,6 @@ wheel.cmake = false
 exclude = ["*"]
 include = [
     "scgraph/**/*.py",
-    "scgraph/pipelines/data/*.csv",
     "scgraph/pipelines/steps/step4_validation_cases/cases/*.csv",
     "scgraph/cpp/*",
     "pyproject.toml",

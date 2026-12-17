@@ -1,24 +1,25 @@
 # Hub tables
 
-Small tables that the multimodal pipelines read (`step2_hub_connectors.HUB_SOURCE_TABLE`). They are snapshots kept
-with the code, so that a build reads the same hubs on every machine.
-`utils/build_hub_tables.py` makes them again from their sources; a new snapshot is reviewed
-like any change of code. The change that brings a new snapshot also updates the `version`
-of the table in `step2_hub_connectors.HUB_SOURCE_TABLE` and the counts below. It raises the `PIPELINE_VERSION` of
-the pipelines that read the table, so that a cached network is built again.
+The four tables that the multimodal pipelines read: the ports, the airports, the flights
+and the rail terminals. The package does not contain them. A build downloads each table
+from this folder, at the commit that `HUB_TABLES_COMMIT` names
+(`step2_hub_connectors.HUB_SOURCE_TABLE` gives the `url` of each table). So one version
+of scgraph reads the same hubs on every machine.
 
-To build a table again, run `python utils/build_hub_tables.py --opensky-dir DIR [--wpi FILE]`
-(the docstring of the script explains `DIR` and `FILE`). The `version` of a table is a text.
-The header of a network file records it as the version of the source, so it names the snapshot.
-A build copies each table into its work folder. `read_ports`, `read_airports`,
-`read_rail_terminals` and `read_flights` of `step2_hub_connectors` turn the rows into hubs, and
-`join_networks_at_hubs` joins the networks at them. A hub that fewer than two
-networks reach within its distance limit stays out of the network. The flights of an airport count
-as one network (the pipelines README, Step 5, gives the limits). To add a hub, write
-your own table with the same columns, and name it in the `SOURCE_TABLE` of your pipeline. Its `url`
-starts with http, and `copy_table` then downloads it. A `url` that does not start with http names a
-table of this folder. The script would erase a row that you add by hand to a table of this
-folder.
+`utils/build_hub_tables.py` makes the tables again from their sources. Its docstring
+gives the command, and the two commits that bring new tables into scgraph. The script
+writes every row of a table, so it would erase a row that you add by hand.
+
+The `version` of a table is a text. The header of a network file records it as the
+version of the source, so it names the copy of the source that made the table.
+`read_ports`, `read_airports`, `read_rail_terminals` and `read_flights` of
+`step2_hub_connectors` turn the rows into hubs, and `join_networks_at_hubs` joins the
+networks at them. A hub that fewer than two networks reach within its distance limit
+stays out of the network. The flights of an airport count as one network (the pipelines
+README, Step 5, gives the limits).
+
+To add a hub, write your own table with the same columns, and publish it at a URL. Give
+this `url` in the row of the table, in the `SOURCE_TABLE` of your pipeline.
 
 | Table | Rows | Columns | Source | Licence |
 |---|---|---|---|---|

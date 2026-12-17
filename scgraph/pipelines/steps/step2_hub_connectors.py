@@ -32,18 +32,23 @@ rail node and 4.08 km from a road node, and the water path to the closest sea no
 0.99 km long. Its node gets three connectors, each in both directions: 0.91 km to the
 railway (1.2 times 0.76), 4.90 km to the road (1.2 times 4.08) and 0.99 km to the sea.
 
-The hubs come from small tables kept with scgraph (`HUB_SOURCE_TABLE`, in `scgraph/pipelines/data/`),
-each made by `utils/build_hub_tables.py` from its source. A pipeline may name its own
-table instead: a source whose URL starts with http is downloaded.
+The hubs come from the hub tables: four small files of the folder `hub_tables/` of the
+scgraph repository. The package does not contain them. A pipeline puts the rows of
+`HUB_SOURCE_TABLE` in its `SOURCE_TABLE`, and the runner of the pipelines downloads each
+table, as it downloads every other source. The `url` of a row names the file at one
+commit of the repository, `HUB_TABLES_COMMIT`. So one version of scgraph reads the same
+hubs on every machine and at any date. `hub_tables/README.md` gives the columns, the
+source and the licence of each table.
+
+A pipeline can read its hubs from a table of its own. This table has the same columns,
+and a row of the `SOURCE_TABLE` of the pipeline gives its `url`.
 """
 
 import csv
 import math
 import os
-import shutil
 from array import array
 from collections.abc import Iterable, Iterator, Sequence
-from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from scgraph.geometry.coordinates import decode_coordinate, encode_coordinates
@@ -64,18 +69,9 @@ MAX_KM_OF_SEA_CONNECTOR = 2500
 # The most water that the line of a land connector may cross, in km. An open
 # roadstead has no shelter and its ships anchor off the coast, so its limit is higher.
 WATER_KM, ROADSTEAD_WATER_KM = 3, 10
-DATA = Path(__file__).parents[1] / "data"
-
-
-def copy_table(url: str, filename: str | os.PathLike) -> None:
-    """The `download` of a hub table: copy the table kept with scgraph named by the last
-    part of `url`, or download `url` if it starts with http."""
-    if url.startswith(("http://", "https://")):
-        from scgraph.pipelines import download_file
-
-        download_file(url, filename)
-    else:
-        shutil.copyfile(DATA / Path(url).name, filename)
+# The id of the commit of the scgraph repository whose hub tables a build downloads.
+# The docstring of `utils/build_hub_tables.py` says when to change it.
+HUB_TABLES_COMMIT = "4245f949d89c20b85da9f0f76926d2e0f8910e30"
 
 
 def _describe_table(
@@ -83,8 +79,10 @@ def _describe_table(
 ):
     return {
         "name": name,
-        "url": f"scgraph/pipelines/data/{name}.csv",
-        "download": copy_table,
+        "url": (
+            "https://raw.githubusercontent.com/connor-makowski/scgraph/"
+            f"{HUB_TABLES_COMMIT}/hub_tables/{name}.csv"
+        ),
         "credit": credit,
         "license": license,
         "license_url": license_url,

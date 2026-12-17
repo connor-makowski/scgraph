@@ -1,8 +1,7 @@
-"""Build the small tables of hubs that the multimodal pipelines read.
+"""Build the hub tables that the multimodal pipelines read.
 
-The tables are snapshots kept with the code, in `scgraph/pipelines/data/`, so that a
-build reads the same hubs on every machine. This script makes them again from their
-sources. Its output is a new snapshot, to be reviewed like any change of code:
+The tables are files of the folder `hub_tables/` of this repository. This script makes
+them again from their sources:
 
 - `ports.csv`: the ports of the World Port Index, with their number, position, harbour
   type and whether a railway serves them;
@@ -12,7 +11,7 @@ sources. Its output is a new snapshot, to be reviewed like any change of code:
   that touches the United States) and Eurostat (every flight that touches Europe);
 - `rail_terminals.csv`: the freight terminals of Wikidata that are still open.
 
-`data/README.md` gives the sources, their licences and the counts of the last run.
+`hub_tables/README.md` gives the sources, their licences and the counts of the last run.
 
 Usage:
     python utils/build_hub_tables.py --opensky-dir DIR [--wpi FILE]
@@ -20,6 +19,28 @@ Usage:
 DIR holds the 12 monthly files of 2021 of the OpenSky flight list (Zenodo record
 5815448, 2.3 GB); the script downloads the missing ones and checks every md5. FILE is a
 copy of the World Port Index CSV (gzipped or not), for when NGA's server is down.
+
+A NEW SNAPSHOT
+
+A snapshot is the content of the four tables at one commit of the repository. A pull
+request makes a new snapshot with two commits:
+
+1. Run this script, and commit the tables that changed. A reviewer reads the changed
+   rows, as for any change of code.
+2. In a second commit, set `HUB_TABLES_COMMIT` to the id of the first commit
+   (`scgraph/pipelines/steps/step2_hub_connectors.py`). Update the `version` of each
+   changed table in `HUB_SOURCE_TABLE`, and the counts of `hub_tables/README.md`. Raise
+   the `PIPELINE_VERSION` of the pipelines that read the tables, so that a cached
+   network is built again.
+
+A build downloads the tables from GitHub. So push the first commit before you build
+with the second commit. `HUB_TABLES_COMMIT` must name a commit that stays in the history
+of `dev`. So do not rebase or amend the branch after the second commit. To take the
+changes of `dev`, merge `dev` into the branch. Before the merge of the pull request,
+`git merge-base --is-ancestor <HUB_TABLES_COMMIT> HEAD` must succeed.
+
+`test_the_url_of_each_hub_table_gives_the_table_of_the_repository` compares the tables
+of the folder with the tables at the URLs. It fails between the two commits.
 """
 
 import argparse
@@ -35,7 +56,7 @@ from pathlib import Path
 
 import requests
 
-OUT = Path(__file__).parent.parent / "scgraph" / "pipelines" / "data"
+OUT = Path(__file__).parent.parent / "hub_tables"
 AGENT = {"User-Agent": "scgraph-hub-tables"}
 
 WPI_URL = (

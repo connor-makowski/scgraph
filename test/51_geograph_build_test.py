@@ -2015,12 +2015,31 @@ def test_each_source_is_recorded_with_the_version_of_its_data(coast_network):
         "lakes": "5.1.2",
         "rivers": "5.1.2",
         "sea": None,
-        # A table kept with scgraph says which copy of its source made it
+        # The version of a hub table names the copy of its source that the script read
         "ports": "UpdatedPub150.csv, SHA-256 315644f1e7796629",
         "airports": "airports.csv at commit 1cdbf9cbed1e47bed8f115ec173b91aeb999e44f",
         "flights": "flights of 2021: OpenSky v21.12; T-100 and Eurostat read on 2026-11-17",
         "rail_terminals": "query of 2026-11-16",
     }
+
+
+def test_the_url_of_each_hub_table_gives_the_table_of_the_repository():
+    # A checkout may change the line ends of a table, so the test compares lines
+    folder = Path(__file__).parents[1] / "hub_tables"
+    names = ("ports", "airports", "flights", "rail_terminals")
+    in_repository = {
+        name: (folder / f"{name}.csv").read_bytes().splitlines()
+        for name in names
+    }
+
+    downloaded = {
+        name: requests.get(
+            find_source(osm_region_multimodal, name)["url"], timeout=60
+        ).content.splitlines()
+        for name in names
+    }
+
+    assert downloaded == in_repository
 
 
 def _get_node_mode_names(network):

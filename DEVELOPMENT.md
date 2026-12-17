@@ -33,10 +33,11 @@ scgraph/               # One folder for each domain; the map of imports is in AR
   metrics/, snapping/  # metric.py, metric_weights.py; node_snapping.py, snap_index.py
   network_distribution/  # network_release.py (the pinned release), built_in_geographs.py (3.6 networks), cache_directory.py
   geometry/, infrastructure/  # Coordinates, distances, Hilbert order, line simplification; files, step logs, deprecations, checks of arguments
-  pipelines/           # Buildable networks, hub tables (data/), and build steps (steps/); runner: network_builder.py, command line: __main__.py; guide: README.md
+  pipelines/           # Buildable networks and build steps (steps/); runner: network_builder.py, command line: __main__.py; guide: README.md
   cpp/
     src/               # C++20 graph classes and kernels (mirroring the pure-Python kernels of the domain folders); pipelines/ (land_mask)
     bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp
+hub_tables/            # The hub tables that the multimodal pipelines download, and their data card (README.md)
 test/                  # Numbered pytest files NN_module_feature_test.py; conftest.py (fixtures), helpers.py
 utils/                 # bench.py, compare_versions.py, prettify.py, check_domain_imports.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, docs.py (release only)
 noxfile.py, pyproject.toml, CMakeLists.txt  # Test and lint sessions; package, build and lint config; C++20 build

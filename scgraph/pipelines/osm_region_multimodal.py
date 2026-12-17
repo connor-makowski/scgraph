@@ -133,8 +133,8 @@ SOURCES AND LIMITS
 
 - Sources: the OpenStreetMap extract of Geofabrik, the sea lanes of Eurostat
   SeaRoute, and Natural Earth for the land and the water. The hubs and the flights
-  come from small tables kept with scgraph (`step2_hub_connectors.HUB_SOURCE_TABLE`, made by
-  `utils/build_hub_tables.py`).
+  come from the hub tables, four small files of the scgraph repository
+  (`step2_hub_connectors.HUB_SOURCE_TABLE`, made by `utils/build_hub_tables.py`).
 - The Geofabrik URL always gives the newest extract, and `PIPELINE_VERSION` does not
   change when a source changes. So a rebuild can give another network.
 - A shortest route in km takes any edge mode. Between two distant places it takes a
