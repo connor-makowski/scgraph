@@ -533,7 +533,7 @@ class GridGraph:
         - `algorithm_fn`
             - Type: str | callable
             - What: The algorithm to use for pathfinding
-            - A function of `@Graph.algorithm`, passed by its name or by itself, gets the attribute `graph_object` of the grid as `self`.
+            - A function of `@Graph.algorithm`, passed by itself or by the name that `name=` gives it, gets the attribute `graph_object` of the grid as `self`.
             - Another callable gets the keyword arguments `origin_id`, `destination_id` and `graph`. Its `graph` is the attribute `graph` of the grid.
             - A callable returns a dict with `path`, the list of the node ids of the route, and `weight`, the sum of the weights of its edges.
             - Default: 'dijkstra_buckets'
