@@ -129,8 +129,7 @@ private:
                                                   bool is_destination) const;
     // The route of cached_shortest_path, with the trees of the two maps given: the call reads
     // the tree of the origin there, and adds it when it is missing. kept_trees holds the trees
-    // on the kept graph of the last level, and trees holds the trees of a graph without a
-    // reduction.
+    // on the kept graph of level 1, and trees holds the trees of a graph without a reduction.
     GraphResult find_route_with_trees(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
                                       bool weight_only, std::unordered_map<int, KeptTreeData>& kept_trees,
                                       std::unordered_map<int, TreeData>& trees);
