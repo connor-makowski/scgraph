@@ -107,7 +107,7 @@ Each algorithm minimises one metric. `get_pareto_routes` finds every best trade-
 
 | Form | What the function gets |
 |---|---|
-| A function of `@Graph.algorithm`, passed by its name or by itself | The graph of the metric as `self`. It searches the reduced graph, as the algorithms of scgraph do |
+| A function of `@Graph.algorithm`, passed by itself, or by the name that `name=` gives it | The graph of the metric as `self`. It searches the reduced graph, as the algorithms of scgraph do |
 | Another function, with the keyword arguments `origin_id`, `destination_id` and `graph` | The edges of the graph as `graph`: `graph[u]` is a dict {v: weight}. This graph is not reduced |
 
 `algorithm_kwargs` passes keyword arguments to the algorithm. [Your Own Graphs and Grids](https://github.com/connor-makowski/scgraph/blob/main/guides/custom_graphs.md#custom-graph) shows how to write an algorithm of `@Graph.algorithm`.
@@ -123,8 +123,8 @@ One query needs no preparation. For many queries, choose a way by the form of yo
 | Your queries | Way | The work that it needs |
 |---|---|---|
 | Many destinations from one origin | `algorithm_fn='cached_shortest_path'` | The first query from an origin computes the tree of this origin |
-| Every pair of a list of places | `get_weight_matrix` | One tree for each place |
-| Any queries on a sparse network: roads, railways, sea lanes | The reduction of the network | Nothing for a loaded network: its loader reduces it. Call `create_reduction()` once on a geograph that you create. An edit rebuilds it lazily. The lengths stay exact |
+| Every pair of a list of places | `get_weight_matrix` | One tree for each origin |
+| Any queries on a sparse network: roads, railways, sea lanes | The reduction of the network | Nothing: the first query builds it, for a loaded network and for a geograph that you create. An edit rebuilds it lazily. The lengths stay exact |
 | Very many queries between any points of a large network | A hierarchy: `'contraction_hierarchy'` or `'tnr'` | A preprocessing of seconds to minutes. An edit drops the built hierarchy and rebuilds it lazily with the same settings |
 | A program that names several networks and uses only some of them | `lazy=True` at the load | Nothing before the first use |
 
@@ -151,7 +151,7 @@ to_london = world_sea.get_route(
 
 ### Weight Matrix
 
-Use `get_weight_matrix` for the weight of the shortest route between every pair of a list of places. The weight is the km of the route, unless the call names a metric. The call computes one shortest path tree for each place, and keeps no tree when it returns:
+Use `get_weight_matrix` for the weight of the shortest route between every pair of a list of places. The weight is the km of the route, unless the call names a metric. The call computes one shortest path tree for each origin, and keeps no tree when it returns:
 
 ```py
 north_america = GeoGraph.load_geograph("north_america").select(node_modes=["road"])
@@ -199,11 +199,11 @@ route = north_america.get_route(
 )
 ```
 
-Pass `reduce_iterations=0` to a loader to load the network with no reduction. Use it when the reduction costs more time than it saves: for a few queries on a network, or for a large network when time or memory is short, above all with the pure-Python build.
+Call `remove_reduction()` after a load to use the network with no reduction. A load only records the settings of the reduction, and the first query builds it. So this call costs no time. Use it when the reduction costs more time than it saves: for a few queries on a network, or for a large network when time or memory is short, above all with the pure-Python build.
 
-A loader takes `reduce_iterations` only. Call `create_reduction()` after the load to set the other settings of the reduction.
+A loader takes no setting of the reduction. Call `create_reduction()` after the load to choose the settings. This call builds the reduction at once.
 
-Call `create_reduction()` yourself on a geograph that you create with `GeoGraph(...)`: it is not reduced. An edit of a geograph, such as `add_edge`, drops its built reduction in O(1) while keeping its reduction settings, and the next query or `prepare()` builds it again lazily. Before a loop that alternates edits and queries on a large network, call `remove_reduction()`, and call `create_reduction()` after the loop.
+A geograph that you create with `GeoGraph(...)` records the same default settings as a loader, and its first query builds the reduction. An edit of a geograph, such as `add_edge`, drops its built reduction in O(1) while keeping its reduction settings, and the next query or `prepare()` builds it again lazily. Before a loop that alternates edits and queries on a large network, call `remove_reduction()`, and call `create_reduction()` after the loop.
 
 Most users need no option. This table gives the calls to add for each use:
 
@@ -228,7 +228,7 @@ Each option of `create_reduction()` exchanges build time, memory and search time
 | `max_edge_count_of_node_to_remove_beaten_edges` | `"auto"`: `0` at the first level, `256` at every higher level. One value, or a list with one value for each level | A beaten edge joins two kept nodes, and a route of two edges through another kept node is shorter. A larger limit, or `None` for no limit, removes more beaten edges and makes `create_reduction()` take more time | A smaller limit, or `0`, keeps more beaten edges, so each search reads more edges |
 | `lazy` | `False`: builds the reduction at the call, for example at the start of a server | `lazy=True` records the settings and builds nothing, as the loaders do | The first query or `prepare()` that needs the reduction builds it |
 
-One reduction serves every metric of the geograph. For a loaded network, create your metrics before the first query. After `create_reduction()`, a metric that you create makes the next query or `prepare()` build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` needs no new reduction.
+One reduction serves every metric of the geograph. For a loaded network, create your metrics before the first query. After `create_reduction()`, a metric that you create makes the next query or `prepare()` build the reduction again, with the same hidden nodes. A metric made with `weighted_sum_of` and without `edge_weights` needs no new reduction.
 
 A **reduction rule** marks the nodes that `create_reduction()` hides. `reduction_rule` chooses it:
 
@@ -236,7 +236,7 @@ A **reduction rule** marks the nodes that `create_reduction()` hides. `reduction
 |---|---|
 | `"star_mesh"`, the default | A node whose hiding adds no more edges than it removes. An edge that already joins two of its neighbors is not a new edge |
 | `"star_triangle"` | A node whose neighbors can be joined by no more edges than the node has. On a two-way network, it is a node with three neighbors or fewer: the star of its edges becomes at most a triangle between its neighbors. Contraction hierarchies call this test the edge difference |
-| `"pass_through"` | A node that a route can only pass through: a node with one or two neighbors. Release 3.6 hid these nodes, in another order |
+| `"pass_through"` | A node that a route can only pass through. On a two-way network, it is a node with one or two neighbors. Release 3.6 hid these nodes, in another order |
 
 Of these reduction rules, `"star_mesh"` usually hides the most nodes, and `"pass_through"` the fewest. With the C++ extension, each reduction rule runs on several threads ([Threads](#threads)).
 
@@ -367,7 +367,7 @@ Clearing an upstream target also clears caches built on top of it. Clearing `"me
 
 ### Threads
 
-With the C++ extension, `create_reduction()` and the build of a `TNRGraph` use one thread for each processor that the process may use. The result does not depend on the count of threads.
+With the C++ extension, `create_reduction()`, `get_weight_matrix` and the build of a `TNRGraph` use one thread for each processor that the process may use. `get_weight_matrix` uses one thread only when `output_metric` names another metric than `metric`. The result does not depend on the count of threads.
 
 Set the environment variable `SCGRAPH_MAX_THREADS` to a smaller count on a machine that you share, or in a container that limits the processor time. A value that is not a whole number of 1 or more raises a `ValueError`. The pure-Python build runs on one thread and does not read this variable.
 

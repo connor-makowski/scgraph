@@ -80,11 +80,11 @@ The **node mode** of a node is the kind of place where the node is: `road`, `rai
 | The network release does not have the network | Raises `FileNotFoundError` |
 | `offline=True`, and the cache does not have the file | Raises `FileNotFoundError` |
 
-After an error, the cache is as it was before the call. You can make the call again.
+After a failed download, the cache is as it was before the call. You can make the call again.
 
 ### Loading the Same Network Again
 
-Each version of scgraph loads one network release, so the same version loads the same network on every machine. A later version of scgraph may load a newer network release. To load exactly the same network with a later version, record the tag of the network release and the `content_sha256` of the file. The `content_sha256` is the SHA-256 digest of the file, a fingerprint of its content.
+Each version of scgraph loads one network release, so the same version loads the same network on every machine. A later version of scgraph may load a newer network release. To load exactly the same network with a later version, record the tag of the network release and the `content_sha256` of the file. The `content_sha256` is the SHA-256 digest of the file after its first 40 bytes, a fingerprint of its content.
 
 ```py
 from scgraph.network_distribution import network_release
@@ -118,7 +118,7 @@ GeoGraph.list_geographs()
 # [..., {"name": "europe", "cached": True, "kind": "released", "description": "...", "nodes": ..., ...},
 #  {"name": "marnet", "cached": False, "kind": "built-in", "description": "...", "superseded_by": "world_sea"}, ...]
 
-# What the cache holds: one dict per file, with its kind, name, regions, options, file and bytes
+# What the cache holds: one dict per file, with its kind, name, regions, file and bytes
 GeoGraph.list_geograph_cache()
 ```
 
@@ -168,7 +168,7 @@ Each pipeline of scgraph is a module of `scgraph.pipelines`. Its docstring descr
 | `osm_region_multimodal` | Main roads, railways, sea lanes and regular flights of one region or of several regions, joined at ports, airports and rail terminals; each node has its node mode, and each edge has its class | OpenStreetMap extracts from [Geofabrik](https://download.geofabrik.de), Eurostat SeaRoute, Natural Earth; hubs and flights from tables kept with scgraph (NGA World Port Index, OurAirports, flights of 2021 from OpenSky, BTS T-100 and Eurostat, Wikidata) |
 | `osm_world_multimodal` | `osm_region_multimodal` for the world, with the elevations (needs the C++ extension). This pipeline builds the released network `world_multimodal` | The sources of `osm_region_multimodal`, with the OpenStreetMap planet in place of the extracts, and the [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) for the elevations. The planet is read by byte ranges and never stored |
 
-**The regions.** A region of `osm_region_multimodal` is the path of a [Geofabrik extract](https://download.geofabrik.de) in its download URL: `europe/luxembourg`, `europe/france/bretagne`, `north-america/us/texas`. Geofabrik lists [all its extracts](https://download.geofabrik.de/index-v1-nogeom.json) in a JSON file. A region that Geofabrik does not have raises a `ValueError` before the download of the extract.
+**The regions.** A region of `osm_region_multimodal` is the path of a [Geofabrik extract](https://download.geofabrik.de) in its download URL: `europe/luxembourg`, `europe/france/bretagne`, `north-america/us/texas`. Geofabrik lists [all its extracts](https://download.geofabrik.de/index-v1-nogeom.json) in a JSON file. A region that Geofabrik does not have raises a `ValueError` when scgraph requests its extract.
 
 Several regions give one network. The build downloads the extract of each region and merges them into one file, so a road that crosses the border of two regions stays joined. The same regions in another order give the same network.
 
@@ -268,6 +268,7 @@ rail.create_metric(
     "freight_hours",
     weight_per_km={"rail": 1 / 80},
     class_weight_per_km={"rail_branch": None, "rail_other": None},
+    off_graph_weight_per_km=1 / 30,
     units="h",
 )
 rotterdam = {"latitude": 51.92, "longitude": 4.48}
