@@ -22,14 +22,15 @@ rail terminals: `osm_region_multimodal` for the OpenStreetMap planet.
   between two points of a river.
 """
 
+from collections.abc import Sequence
 import os
 
 from scgraph.pipelines import osm_region_multimodal as regional
 from scgraph.pipelines.steps import step1_osm_sources
 from scgraph.search.graph_backend import has_cpp
-from scgraph.sources.osm.travel_profiles import DEFAULT_TRAVEL_PROFILE
+from scgraph.sources.osm.travel_profiles import DEFAULT_TRAVEL_PROFILES
 
-PIPELINE_VERSION = 3
+PIPELINE_VERSION = 4
 
 # The sources of the regional pipeline, with the planet in place of the extract
 SOURCE_TABLE = [
@@ -56,7 +57,7 @@ resolve_options = regional.resolve_options
 def build(
     files: dict[str, str],
     *,
-    travel_profile: str = DEFAULT_TRAVEL_PROFILE,
+    travel_profiles: Sequence[str] = DEFAULT_TRAVEL_PROFILES,
     travel_profile_rules: dict | None = None,
     classes: list[str] = regional.MAIN_ROADS_AND_FERRIES,
     max_km_between_nodes: float = MAX_KM_BETWEEN_NODES,
@@ -64,7 +65,7 @@ def build(
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
     offline: bool | None = None,
-) -> tuple[dict, list[dict], list[dict], None]:
+) -> tuple[dict, list[dict], list[dict], list[dict]]:
     """Build the multimodal network of the world: `osm_region_multimodal.build`, with
     the defaults of this module, and the option `add_elevations`: the released
     networks have the elevations of their nodes and edges. The disk holds one elevation tile
@@ -77,7 +78,7 @@ def build(
         )
     return regional.build(
         files,
-        travel_profile=travel_profile,
+        travel_profiles=travel_profiles,
         travel_profile_rules=travel_profile_rules,
         classes=classes,
         max_km_between_nodes=max_km_between_nodes,

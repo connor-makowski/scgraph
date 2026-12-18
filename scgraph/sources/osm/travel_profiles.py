@@ -19,8 +19,9 @@ functions of this module:
 - `get_way_direction` gives the directions of a way for a profile (rule 2).
 - `get_turn_restriction_kind` says what a relation forbids to a profile (rule 4).
 
-`read_travel_profile` gives the row of a profile. The rules of the caller replace
-the fields of this row.
+`read_travel_profile_table` gives the rows of the profiles of a read. The rules of
+the caller replace some fields of these rows. One read keeps the ways of several
+profiles: a way is kept when one profile may take it.
 
 THE FIELDS OF A ROW
 
@@ -144,9 +145,11 @@ person on foot follows `restriction:foot=no_left_turn`, and ignores
 import difflib
 import re
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from numbers import Real
 from typing import TYPE_CHECKING
+
+from scgraph.infrastructure.argument_checks import check_is_not_string
 
 if TYPE_CHECKING:  # annotations only: osmium stays optional at run time
     import osmium
@@ -238,9 +241,9 @@ TRAVEL_PROFILE_TABLE = [
         "vehicle": {},
     },
 ]
-# The travel profile of a read that names none: `load_from_osm` and the pipelines of
-# OpenStreetMap read the roads for a car by default
-DEFAULT_TRAVEL_PROFILE = "car"
+# The travel profiles of a read that names none: `load_from_osm` and the pipelines
+# of OpenStreetMap read the roads for a car by default
+DEFAULT_TRAVEL_PROFILES = ("car",)
 
 _ONE_WAY = {"yes": 1, "true": 1, "1": 1, "-1": -1, "reverse": -1}
 # The values of `oneway` for a way whose direction changes with the time
@@ -253,49 +256,79 @@ _METERS_IN_UNIT = {"": 1, "m": 1}
 _TONNES_IN_UNIT = {"": 1, "t": 1, "st": 0.90718474, "lbs": 0.00045359237}
 
 
-def read_travel_profile(
-    travel_profile: str, travel_profile_rules: dict | None = None
-) -> dict:
-    """Return the row of a travel profile. The rules of the caller replace the
-    fields of this row.
+def read_travel_profile_table(
+    travel_profiles: Sequence[str], travel_profile_rules: dict | None = None
+) -> list[dict]:
+    """Return the rows of some travel profiles, in the order of
+    `TRAVEL_PROFILE_TABLE`. The rules of the caller replace some fields of these
+    rows.
 
-    Example: `read_travel_profile("truck", {"vehicle": {"height_in_meters": 4.2}})`
-    gives the row of `truck` in `TRAVEL_PROFILE_TABLE`, with a vehicle 4.2 m high.
-    The function warns when a value of `vehicle` has no key in `limit_tag_keys`,
-    because a load of an OpenStreetMap file then applies no limit for this value.
+    Example: `read_travel_profile_table(["truck", "car"], {"truck": {"vehicle":
+    {"height_in_meters": 4.2}}})` gives the row of `car`, then the row of `truck`
+    with a vehicle 4.2 m high. The function warns when a value of `vehicle` has
+    no key in `limit_tag_keys`, because a read then applies no limit for this
+    value.
 
     Args:
-        travel_profile: The name of a row of `TRAVEL_PROFILE_TABLE`.
-        travel_profile_rules: The fields that replace the fields of the row, or
-            None. The function converts a list to a tuple, so the JSON form of
-            a field works.
+        travel_profiles: The names of rows of `TRAVEL_PROFILE_TABLE`, each once.
+        travel_profile_rules: For the name of a travel profile of
+            `travel_profiles`, the fields that replace the fields of its row. None
+            replaces no field. The function converts a list to a tuple, so the
+            JSON form of a field works.
 
     Returns:
-        A new row. Its lists of names are tuples.
+        New rows. Their lists of names are tuples.
 
     Raises:
-        TypeError: The name is not a string, the rules are not a dict, or a field
-            has another type than in `TRAVEL_PROFILE_TABLE`.
-        ValueError: The profile, a field or a value of a vehicle is unknown. The
-            message gives the closest name. A value of `vehicle` is not above 0.
+        TypeError: `travel_profiles` is a string, or holds a value that is not a
+            string. The rules are not a dict of dicts, or a field has another type
+            than in `TRAVEL_PROFILE_TABLE`.
+        ValueError: `travel_profiles` is empty or names a profile twice. A profile,
+            a field or a value of a vehicle is unknown: the message gives the
+            closest name. The rules name a profile that is not in
+            `travel_profiles`. A value of `vehicle` is not above 0.
     """
-    if not isinstance(travel_profile, str):
-        raise TypeError(
-            f"travel_profile must be a name, not {travel_profile!r}"
-        )
+    check_is_not_string(travel_profiles, "travel_profiles")
+    travel_profiles = list(travel_profiles)
     rows = {row["name"]: row for row in TRAVEL_PROFILE_TABLE}
-    _check_is_known(travel_profile, rows, "travel_profile")
+    for name in travel_profiles:
+        if not isinstance(name, str):
+            raise TypeError(f"travel_profiles must hold names, not {name!r}")
+        _check_is_known(name, rows, "travel_profiles")
+    if not travel_profiles or len(set(travel_profiles)) < len(travel_profiles):
+        raise ValueError(
+            "travel_profiles must name one travel profile or more, each once: "
+            f"got {travel_profiles}"
+        )
     if travel_profile_rules is None:
         travel_profile_rules = {}
     if not isinstance(travel_profile_rules, dict):
         raise TypeError(
-            "travel_profile_rules must be a dict of fields of "
-            f"TRAVEL_PROFILE_TABLE, not {travel_profile_rules!r}"
+            "travel_profile_rules must be a dict of rules by the name of a "
+            f"travel profile, not {travel_profile_rules!r}"
         )
-    row = rows[travel_profile]
-    for field in travel_profile_rules:
+    for name in travel_profile_rules:
+        _check_is_known(name, travel_profiles, "travel_profile_rules")
+    return [
+        _replace_fields(rows[name], travel_profile_rules.get(name, {}))
+        for name in rows
+        if name in travel_profiles
+    ]
+
+
+def _replace_fields(row: dict, new_fields: object) -> dict:
+    """Return a row of `TRAVEL_PROFILE_TABLE` with `new_fields`, the rules of the
+    caller for its travel profile, in place of its own fields, after checking them.
+    """
+    name = row["name"]
+    if not isinstance(new_fields, dict):
+        raise TypeError(
+            f"travel_profile_rules[{name!r}] must be a dict of fields of "
+            f"TRAVEL_PROFILE_TABLE, not {new_fields!r}"
+        )
+    for field in new_fields:
         _check_is_known(field, set(row) - {"name"}, "travel_profile_rules")
-    row = {**row, **travel_profile_rules}
+    row = {**row, **new_fields}
     for field in ("access_tag_keys", "classes_closed_by_default"):
         row[field] = _read_names(row[field], field)
     for field in ("follows_one_way", "follows_turn_restrictions"):
@@ -318,10 +351,10 @@ def read_travel_profile(
     )
     if names_without_tag_keys:
         warnings.warn(
-            f"The travel profile '{travel_profile}' reads no limit tag for "
+            f"The travel profile '{name}' reads no limit tag for "
             f"{names_without_tag_keys}: these values of vehicle have no effect. "
             "Give their tag keys in limit_tag_keys",
-            stacklevel=3,
+            stacklevel=4,
         )
     return row
 
@@ -336,7 +369,7 @@ def is_closed_to(
         tags: The tags of the way.
         class_name: The class of the way: its `highway` value, or its `route`
             value for a ferry.
-        travel_profile: A row, as `read_travel_profile` returns it.
+        travel_profile: A row, as `read_travel_profile_table` returns it.
     """
     deciding_key = next(
         (key for key in travel_profile["access_tag_keys"] if key in tags), None
@@ -373,7 +406,7 @@ def get_way_direction(
 
     Args:
         tags: The tags of the way.
-        travel_profile: A row, as `read_travel_profile` returns it.
+        travel_profile: A row, as `read_travel_profile_table` returns it.
     """
     access_tag_keys = travel_profile["access_tag_keys"]
     # 1. A tag `oneway:<key>`
@@ -417,7 +450,7 @@ def get_turn_restriction_kind(
 
     Args:
         tags: The tags of the relation.
-        travel_profile: A row, as `read_travel_profile` returns it.
+        travel_profile: A row, as `read_travel_profile_table` returns it.
     """
     access_tag_keys = travel_profile["access_tag_keys"]
     # 1. Mappers write `psv;motorcar` and `psv; motorcar`

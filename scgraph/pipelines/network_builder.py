@@ -260,7 +260,12 @@ def find_pipeline_options(
             f"`OPTIONS` names {without_default}: each name must be a parameter "
             "of `build` with a default"
         )
-    return required, {option: parameters[option].default for option in declared}
+    # The JSON form gives each caller its own copy of a default, in the form that
+    # `_resolve_options` compares
+    return required, {
+        option: json.loads(json.dumps(parameters[option].default))
+        for option in declared
+    }
 
 
 def _resolve_options(
