@@ -182,7 +182,7 @@ These notebooks open in Google Colab. On github.com, the folder [`examples/`](ht
 **Transport in a city**
 
 - [The streets of a city, for a car, a bike and a walker](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/streets_of_a_city.ipynb): build the streets of Boston and Cambridge for each traveller, compare their routes, see the turn restrictions, join the streets to the sea lanes.
-- [Green delivery rounds on the slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb): build the streets of Mexico City for a truck, with their elevations, create a metric of litres of fuel for each of two trucks, choose which truck serves each customer.
+- [Delivery rounds that save fuel on the slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb): build the streets of Mexico City for a truck, with the elevation gain and loss of each edge, plan one delivery round with the fewest km, then with the fewest litres of a truck that gets lighter at each stop, without and with the opening hours of the shops.
 - [Car routes from an OSMnx graph](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/osmnx.ipynb): load a graph of OSMnx, a library that downloads OpenStreetMap data, and compare the fastest and the shortest route.
 
 **Routes in an application**
