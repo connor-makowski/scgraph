@@ -105,10 +105,19 @@ class GeoGraphArrays:
             for name in network_file.ELEVATION_ARRAYS
             if name in arrays
         }
+        # The geograph passes these arrays on to a save, `select` and `join`.
+        # `EdgeClasses` holds the classes. The shapes hold the flags of the
+        # reversed shapes, so a geograph without shapes saves no such flag.
+        arrays_of_loaded_edges = {
+            name: arrays[name]
+            for name in network_file.list_arrays_of_entity(arrays, "edge")
+            if network_file.get_array_format(name).value_without_data is not None
+            and name not in ("edge_class_ids", "edge_has_reversed_shape")
+        }
         geograph._set_edge_arrays(
             edge_arrays,
             arrays.get("edge_class_ids"),
-            arrays.get("edge_is_bridge_or_tunnel"),
+            arrays_of_loaded_edges or None,
             elevations or None,
         )
         if "edge_class_ids" in arrays:
@@ -233,8 +242,8 @@ class GeoGraphArrays:
         self, *, save_shapes: bool
     ) -> dict[str, array | memoryview]:
         """Return the arrays of the edges, the points of the nodes, the class of
-        each edge, the flag of each edge on a bridge or in a tunnel, and the shapes,
-        by the node ids and the edge ids of the geograph.
+        each edge, the arrays of the loaded edges (`_set_edge_arrays`), and the
+        shapes, by the node ids and the edge ids of the geograph.
 
         The arrays have the names of a network file. The arrays that the geograph
         holds come without a copy. The points of the nodes are those of the file,
@@ -266,9 +275,9 @@ class GeoGraphArrays:
         edge_class_ids = self._read_edge_class_ids()
         if edge_class_ids is not None:
             arrays["edge_class_ids"] = edge_class_ids
-        # An edit of the edges drops the flags (`_set_edge_arrays`)
-        if self._edge_is_bridge_or_tunnel is not None:
-            arrays["edge_is_bridge_or_tunnel"] = self._edge_is_bridge_or_tunnel
+        # An edit of the edges drops these arrays (`_set_edge_arrays`)
+        if self._arrays_of_loaded_edges is not None:
+            arrays.update(self._arrays_of_loaded_edges)
         shapes = self.intermediate_nodes if save_shapes else None
         if shapes is not None:
             arrays.update(

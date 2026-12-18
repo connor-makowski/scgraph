@@ -193,7 +193,12 @@ A `GeoGraph` adds these attributes to its `Graph`:
 
 ### Network Arrays: One Form for Every Load and Save
 
-The **network arrays** of a network are its arrays, in a dict by the names of a network file (section 7). `network_file.ARRAYS` gives the format of each name: the entity that has one value in the array (a node, an edge or a shape point), its dtypes, and whether a file holds it. The assembly, the selection and the join read `ARRAYS`, so a new array needs no change in their code. Three arrays never enter a file:
+The **network arrays** of a network are its arrays, in a dict by the names of a network file (section 7). `network_file.ARRAYS` gives the format of each name: the entity that has one value in the array (a node, an edge or a shape point), its dtypes, and whether a file holds it. The format of an array of the edges also has two fields:
+
+* `is_equal_along_chain`: the edges of a contracted chain have one value, and the contracted edge gets it. The class of an edge is such a value: the assembly keeps a node where the class changes.
+* `value_without_data`: the value of an edge that has no data in the array, such as a connector. The lengths and the elevations have their own rules. The join, the hub step of the pipelines and a `GeoGraph` carry another array of the edges only when its format has this value. An edit of the edges of a `GeoGraph` drops these arrays.
+
+The assembly, the selection, the join and a `GeoGraph` read `ARRAYS`, so a new array needs no change in their code. A source that produces a new array of the edges adds its column to `PieceArrays` (`network_assembly/polylines.py`). Three arrays never enter a file:
 
 * `node_mode_ids`: the node mode id of each node. The header gives the count of the nodes of each node mode in its place.
 * `edge_is_bridge_or_tunnel`: 1 for an edge on a bridge or in a tunnel. The elevations read it.

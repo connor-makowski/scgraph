@@ -354,8 +354,9 @@ def join_network_arrays(
             "geographs stay separate networks",
             stacklevel=3,
         )
-    # 4. Copy the arrays of the edges: each array of the edges of a network, with 0
-    # for a network without it. The join drops the weights of the other metrics,
+    # 4. Copy the arrays of the edges: each array of the edges of a network, with its
+    # value without data for a network without it (`append_edges_with_connectors`).
+    # The join drops the weights of the other metrics,
     # and the elevations that a network lacks.
     typecodes_of_arrays_by_edge = {}
     for arrays, _ in networks:
@@ -783,7 +784,8 @@ def append_edges_with_connectors(
     Args:
         joined: The joined arrays, which the function extends. The function fills each
             array of the edges that `joined` holds, such as `metric_length`. An array
-            that the network does not have gets zeros.
+            that the network does not have gets the `value_without_data` of its
+            format (`network_file.ArrayFormat`).
         arrays: The arrays of the network.
         first_node_id: The id in `joined` of the first node of the network. Each node
             id of the network grows by this number.
@@ -799,22 +801,23 @@ def append_edges_with_connectors(
     node_count = len(node_first_edge_ids) - 1
     edge_count = len(arrays["edge_destination_node_ids"])
     values_by_edge = {
-        name: arrays.get(name) or bytes(edge_count)
+        name: (
+            arrays[name]
+            if name in arrays
+            else array(
+                joined[name].typecode,
+                [network_file.get_array_format(name).value_without_data],
+            )
+            * edge_count
+        )
         for name in network_file.list_arrays_of_entity(joined, "edge")
-        if name != "edge_class_ids"
     }
-    if "edge_class_ids" in joined:
-        class_ids = (
-            arrays.get("edge_class_ids")
-            or bytes([network_file.NO_CLASS_ID]) * edge_count
-        )
-        # Without a translation, the class ids of the network serve as they are. A
-        # copy would hold them twice, which costs memory for a world network.
-        values_by_edge["edge_class_ids"] = (
-            class_ids
-            if joined_class_ids is None
-            else bytes(class_ids).translate(joined_class_ids)
-        )
+    # Without a translation, the class ids of the network serve as they are. A
+    # copy would hold them twice, which costs memory for a world network.
+    if "edge_class_ids" in joined and joined_class_ids is not None:
+        values_by_edge["edge_class_ids"] = bytes(
+            values_by_edge["edge_class_ids"]
+        ).translate(joined_class_ids)
     has_shapes = "edge_first_shape_point_ids" in arrays
     if has_shapes:
         starts = arrays["edge_first_shape_point_ids"]
@@ -876,6 +879,13 @@ def _append_connectors(joined, origin_id, edges, class_names, units_per_km):
     name of each connector, by destination id. A connector has no shape point. Its
     elevation changes follow the rule of `compute_elevation_changes_between_ends`.
     """
+    # A connector has no data in the other arrays of the edges: for example, it
+    # is not a bridge, and it has its own shape
+    values_without_data = {
+        name: network_file.get_array_format(name).value_without_data
+        for name in network_file.list_arrays_of_entity(joined, "edge")
+        if name != "edge_class_ids"
+    }
     for destination_id in sorted(edges):
         km, class_name = edges[destination_id]
         joined["edge_destination_node_ids"].append(destination_id)
@@ -886,10 +896,9 @@ def _append_connectors(joined, origin_id, edges, class_names, units_per_km):
                 if class_name is None
                 else class_names.index(class_name)
             )
-        # A connector is not a bridge, and it has its own shape
-        for name in ("edge_is_bridge_or_tunnel", "edge_has_reversed_shape"):
-            if name in joined:
-                joined[name].append(0)
+        for name, value in values_without_data.items():
+            if value is not None:
+                joined[name].append(value)
         if "node_elevations_m" in joined:
             # A node without an elevation holds VOID
             origin_m, destination_m = (
