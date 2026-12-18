@@ -153,7 +153,7 @@ After `add_elevations`, the dict of each edge has three more keys. `get_edges` g
 | `elevation_loss` | The metres that the edge descends along its line |
 | `steepest_grade_percent` | The steepest grade of the edge in its direction, in percent. A metric closes the edges steeper than a limit: `edge_weight_fn=lambda edge: None if edge["steepest_grade_percent"] > 8 else edge["length"]` |
 
-The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: `off_graph_weight_per_km` gives its litres. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [A cargo bike on the hills of San Francisco](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/cargo_bike_on_hills.ipynb) builds the streets of San Francisco with their elevations. It compares the shortest route with the route that uses the least energy, with such a function.
+The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: `off_graph_weight_per_km` gives its litres. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Green delivery rounds on the slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb) builds the streets of Mexico City with their elevations. It plans the rounds of two trucks by km, then by litres, with such a function for each truck.
 
 **A network that already has the elevations.** `geograph.has_elevations` tells whether a geograph has them. These geographs have them without a download:
 
