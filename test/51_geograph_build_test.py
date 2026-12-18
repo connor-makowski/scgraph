@@ -2024,7 +2024,9 @@ def test_each_source_is_recorded_with_the_version_of_its_data(coast_network):
 
 
 def test_the_url_of_each_hub_table_gives_the_table_of_the_repository():
-    # A checkout may change the line ends of a table, so the test compares lines
+    # A changed table needs a new HUB_TABLES_COMMIT. The docstring of
+    # `utils/build_hub_tables.py` gives the procedure. A checkout may change the
+    # line ends of a table, so the test compares lines.
     folder = Path(__file__).parents[1] / "hub_tables"
     names = ("ports", "airports", "flights", "rail_terminals")
     in_repository = {

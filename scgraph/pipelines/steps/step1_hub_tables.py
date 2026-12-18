@@ -36,8 +36,9 @@ from scgraph.network_assembly.network_joining import NODE_MODES_JOINED_BY_HUB
 from scgraph.pipelines.steps.step2_hub_connectors import Hub
 
 # HUB_TABLES_COMMIT is the id of a commit of the scgraph repository. A build downloads
-# the hub tables of this commit. The docstring of `utils/build_hub_tables.py` gives
-# the procedure to change it.
+# the hub tables of this commit. So a changed table has no effect before this id
+# changes, and the commit must stay in the history of `dev`. The docstring of
+# `utils/build_hub_tables.py` gives the procedure to change it.
 HUB_TABLES_COMMIT = "4245f949d89c20b85da9f0f76926d2e0f8910e30"
 
 
