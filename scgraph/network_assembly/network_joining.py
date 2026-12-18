@@ -40,12 +40,15 @@ each node of the junction, so a route that arrives on any of them may take it.
 
 HOW A RUN GOES
 
-1. Join the tables. The rows of the node modes and of the classes join by name. The
-   sources keep their order, and a repeated name gets a suffix: `osm`, then `osm_2`.
+1. Join the tables. The rows of the node modes, of the classes and of the travel
+   profiles join by name. The sources keep their order, and a repeated name gets a
+   suffix: `osm`, then `osm_2`.
 2. Give each node its external id (*External ids*).
 3. Find the connectors of the hubs and of the connection points.
 4. Copy the arrays of the networks, one network after the other. The connectors of
-   a node come after its own edges. The connection points come last.
+   a node come after its own edges. The connection points come last. The class ids
+   and the travel profile access of each network take the ids of the joined tables
+   (`scgraph.network_model.travel_profile_access`).
 5. Number the nodes by node mode, then along the Hilbert curve, as in every network
    file (`assembly.order_nodes`).
 
@@ -118,6 +121,9 @@ from scgraph.network_model.elevations import (
 from scgraph.network_model.node_modes import (
     ROAD_NODE_MODE,
     check_node_mode_count,
+)
+from scgraph.network_model.travel_profile_access import (
+    join_travel_profile_tables,
 )
 from scgraph.network_model.turn_restrictions import find_nodes_of_junction
 from scgraph.search.components import find_strongly_connected_components
@@ -331,6 +337,9 @@ def join_network_arrays(
             ],
         ]
     )
+    travel_profile_table, access_translations = join_travel_profile_tables(
+        [metadata.get("travel_profiles") or [] for _, metadata in networks]
+    )
     # A hub joins only a node of the node mode road or rail. So a geograph whose
     # node modes all lack a name gets a connector only at a connection point.
     geographs_without_node_mode_name = ", ".join(
@@ -395,7 +404,10 @@ def join_network_arrays(
             arrays,
             first_node_ids[network_id],
             connectors,
-            joined_class_ids[network_id],
+            {
+                "edge_class_ids": joined_class_ids[network_id],
+                "edge_travel_profile_access": access_translations[network_id],
+            },
             append_connectors,
         )
     for point_id in range(first_node_ids[-1], len(joined["node_mode_ids"])):
@@ -425,6 +437,7 @@ def join_network_arrays(
         node_mode_ids=node_mode_ids,
         metric_table=[{"name": "length", "units": geograph_units}],
         class_table=class_table if class_table else None,
+        travel_profile_table=travel_profile_table or None,
         # The first network gives the defaults of the off-graph legs
         geograph_defaults=networks[0][1],
     )
@@ -770,7 +783,7 @@ def append_edges_with_connectors(
     arrays: dict[str, array | memoryview],
     first_node_id: int,
     connectors: dict[int, dict],
-    joined_class_ids: bytes | None,
+    translations: dict[str, bytes],
     append_connectors_fn: Callable,
 ) -> None:
     """Append the edges of one network to the joined arrays, and the connectors of
@@ -791,8 +804,11 @@ def append_edges_with_connectors(
             id of the network grows by this number.
         connectors: The connectors of each node, by the id of the node in `joined`. The
             function reads the nodes of this network only.
-        joined_class_ids: The table of `bytes.translate` that gives the class id in
-            `joined` of each class id of the network. None keeps the class ids.
+        translations: The table of `bytes.translate` of each array whose values
+            are ids in a table of `joined`, by the name of the array. It gives the
+            value in `joined` of each value of the network, such as the class id in
+            `joined` of each class id of the network. An array without a
+            translation keeps its values.
         append_connectors_fn: The function that appends the connectors of one node, as
             `append_connectors_fn(joined, origin_id, connectors[origin_id])`. It also
             ends the edges of the node in `node_first_edge_ids`.
@@ -812,12 +828,13 @@ def append_edges_with_connectors(
         )
         for name in network_file.list_arrays_of_entity(joined, "edge")
     }
-    # Without a translation, the class ids of the network serve as they are. A
+    # Without a translation, the values of the network serve as they are. A
     # copy would hold them twice, which costs memory for a world network.
-    if "edge_class_ids" in joined and joined_class_ids is not None:
-        values_by_edge["edge_class_ids"] = bytes(
-            values_by_edge["edge_class_ids"]
-        ).translate(joined_class_ids)
+    for name, translation in translations.items():
+        if name in joined:
+            values_by_edge[name] = bytes(values_by_edge[name]).translate(
+                translation
+            )
     has_shapes = "edge_first_shape_point_ids" in arrays
     if has_shapes:
         starts = arrays["edge_first_shape_point_ids"]

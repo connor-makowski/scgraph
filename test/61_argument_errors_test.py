@@ -13,7 +13,11 @@ from scgraph import GeoGraph, GridGraph
 from scgraph.search.graph import Graph as PyGraph
 from scgraph.sources.geojson import simplify_geojson
 
-from helpers import CppGraph, needs_the_cpp_extension
+from helpers import (
+    CppGraph,
+    needs_the_cpp_extension,
+    write_network_of_two_nodes,
+)
 
 # Three nodes on a line, linked both ways.
 _GRAPH = [{1: 1.0}, {0: 1.0, 2: 1.0}, {1: 1.0}]
@@ -245,6 +249,10 @@ def test_an_alias_of_a_snap_type_is_deprecated(geograph):
         lambda geograph: geograph.select(
             node_modes_cut_by_bbox=[None], min_node_count_of_component=0
         ),
+        # A geograph without travel profiles has no travel profile `foot`
+        lambda geograph: geograph.select(
+            travel_profiles=["foot"], min_node_count_of_component=0
+        ),
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
         lambda geograph: geograph.create_reduction(level_count=0),
         lambda geograph: geograph.create_reduction(
@@ -349,6 +357,24 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
 def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):
     with pytest.raises(TypeError):
         call(geograph)
+
+
+def test_a_route_on_a_geograph_of_two_travel_profiles_raises_and_names_select(
+    tmp_path,
+):
+    geograph = GeoGraph.load_from_scgraph(
+        write_network_of_two_nodes(
+            tmp_path / "street.scgraph",
+            [{"name": "car"}, {"name": "foot"}],
+            [0b11, 0b11],
+        )
+    )
+
+    with pytest.raises(ValueError, match=r"select\(travel_profiles=\[name\]\)"):
+        geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 0.01},
+        )
 
 
 def test_a_reduction_rule_is_passed_by_keyword(graph_class):

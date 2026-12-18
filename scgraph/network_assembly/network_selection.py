@@ -13,6 +13,8 @@ and `derive_network_file` call it. A part keeps:
   of place where the node is, such as `road` or `port`;
 - the edges of the classes of `classes`. The class of an edge is its kind, such as
   `motorway`;
+- the edges that a travel profile of `travel_profiles` may take, such as `foot`
+  (`scgraph.network_model.travel_profile_access`);
 - the nodes inside a bbox. A bbox is a rectangle of latitudes and longitudes:
   `(south, west, north, east)`, in degrees. The bbox cuts only the node modes of
   `node_modes_cut_by_bbox`. The nodes of the other node modes all stay;
@@ -34,14 +36,19 @@ Steps 1 to 3 flag the kept nodes and edges, with one byte for each node and each
 edge of the network. Step 4 then takes the part in one pass.
 
 1. Keep the node modes. A node of a kept node mode is flagged.
-2. Cut by the bbox and by the classes. A node of a node mode that the bbox cuts stays
-   flagged when it is inside the bbox. An edge is flagged when its class is one of
-   `classes`.
+2. Cut by the bbox, by the classes and by the travel profiles. A node of a node mode
+   that the bbox cuts stays flagged when it is inside the bbox. An edge is flagged
+   when its class is one of `classes`, and a travel profile of `travel_profiles` may
+   take it. The access of each edge then names the kept travel profiles only.
 3. Keep each strongly connected component of at least `min_node_count_of_component`
    nodes, as a read of a source does. `select_edges` gives the graph of the flagged
    nodes and edges, and `keep_strongly_connected_components` finds its components.
    An edge between two components is dropped. None keeps the largest component
-   only, and 0 keeps every node and every edge. The chains are not contracted again:
+   only, and 0 keeps every node and every edge. With two travel profiles or more,
+   each travel profile keeps the components of its own edges, in place of the
+   components of all the edges (`assembly.keep_components_of_each_travel_profile`):
+   a search of one travel profile must find a route between two nodes that this
+   profile can take. The chains are not contracted again:
    a junction that lost a road in step 2 stays as a node.
 4. Select the part. `select_edges` keeps the flagged nodes, and each flagged edge
    between two of them in one component (`scgraph/cpp/src/edge_selection.hpp`). An
@@ -51,8 +58,9 @@ edge of the network. Step 4 then takes the part in one pass.
    the kept edge gets its own shape points: the points of the reverse edge, read
    backwards.
 5. Build the header. The node mode table holds the kept node modes, each with the
-   count of its nodes. The class table and the metric table stay whole. Each node
-   keeps its id in the network as its external node id.
+   count of its nodes, and the travel profile table the kept travel profiles. The
+   class table and the metric table stay whole. Each node keeps its id in the
+   network as its external node id.
 
 The nodes and the edges of each node keep their order. So a search visits the edges of
 the part in the order of the network, and two routes of the same length give the same
@@ -93,8 +101,9 @@ WHAT THE HEADER OF A PART RECORDS
   kept, because the header does not record what uses it. For example, the land mask
   of the connectors uses Natural Earth;
 - `selection`: the `node_modes`, the `classes`, the `bbox`, the
-  `node_modes_cut_by_bbox` and the `min_node_count_of_component` of the call. The
-  selection of a part of a part records the last selection only;
+  `node_modes_cut_by_bbox` and the `min_node_count_of_component` of the call, and
+  the `travel_profiles` when the call gives them. The selection of a part of a part
+  records the last selection only;
 - the other keys of the header of the network, except `description`. The description
   of a network names things that the part may not hold.
 """
@@ -110,6 +119,7 @@ from scgraph.infrastructure.argument_checks import check_is_not_string
 from scgraph.infrastructure.step_logs import log_step
 from scgraph.network_assembly import assembly
 from scgraph.network_model import network_file
+from scgraph.network_model.travel_profile_access import select_travel_profiles
 from scgraph.search.components import keep_strongly_connected_components
 from scgraph.network_model.node_modes import (
     build_node_mode_ids,
@@ -174,6 +184,7 @@ def select_part(
     min_node_count_of_component: int | None = (
         MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART
     ),
+    travel_profiles: list[str] | None = None,
 ) -> tuple[dict[str, array | memoryview], dict]:
     """Return the network arrays and the header of a part of a network. The module
     docstring gives the steps.
@@ -193,6 +204,8 @@ def select_part(
         min_node_count_of_component: The smallest number of nodes of a kept strongly
             connected component. None keeps the largest component only. 0 keeps every
             node and every edge.
+        travel_profiles: The names of the travel profiles to keep. None keeps every
+            travel profile.
 
     Returns:
         `(arrays, metadata)` of the part, as `network_file.write` and
@@ -200,16 +213,24 @@ def select_part(
         array of the network, or a view of it.
 
     Raises:
-        TypeError: `node_modes`, `classes` or `node_modes_cut_by_bbox` is a string.
+        TypeError: `node_modes`, `classes`, `node_modes_cut_by_bbox` or
+            `travel_profiles` is a string.
         ValueError: The bbox is not valid (`check_bbox`), or
             `node_modes_cut_by_bbox` is given without a bbox. A name of `node_modes`,
-            `node_modes_cut_by_bbox` or `classes` is not in the network. Or the
-            part holds no node.
+            `node_modes_cut_by_bbox`, `classes` or `travel_profiles` is not in the
+            network, or `travel_profiles` is empty. Or the part holds no node.
     """
     check_is_not_string(classes, "classes")
     if classes is not None:
         classes = list(classes)  # an iterator would be read once only
     is_class_kept = _flag_kept_classes(metadata, classes)
+    check_is_not_string(travel_profiles, "travel_profiles")
+    travel_profile_table = metadata.get("travel_profiles")
+    if travel_profiles is not None:
+        travel_profiles = list(travel_profiles)  # an iterator is read once only
+        travel_profile_table, access_translation = select_travel_profiles(
+            travel_profile_table, travel_profiles
+        )
     if bbox is not None:
         check_bbox(bbox)
     elif node_modes_cut_by_bbox is not None:
@@ -262,9 +283,38 @@ def select_part(
             if is_class_kept is None
             else bytes(part["edge_class_ids"]).translate(is_class_kept)
         )
-        # 3. Keep the strongly connected components
+        if travel_profiles is not None:
+            access = bytes(part["edge_travel_profile_access"]).translate(
+                access_translation
+            )
+            part["edge_travel_profile_access"] = array("B", access)
+            # An edge of the access 0 is open to no travel profile of the part
+            is_open = access.translate(bytes([0]) + bytes([1]) * 255)
+            is_edge_kept = (
+                is_open
+                if is_edge_kept is None
+                else bytes(map(and_, is_edge_kept, is_open))
+            )
+        # 3. Keep the strongly connected components. 0 keeps every node and edge.
         labels = None
-        if min_node_count_of_component != 0:
+        travel_profile_count = len(travel_profile_table or ())
+        if min_node_count_of_component != 0 and travel_profile_count > 1:
+            (
+                part["edge_travel_profile_access"],
+                is_node_kept,
+                is_edge_kept,
+            ) = assembly.keep_components_of_each_travel_profile(
+                part["node_first_edge_ids"],
+                part["edge_destination_node_ids"],
+                part["external_node_ids"],
+                part["node_mode_ids"],
+                part["edge_travel_profile_access"],
+                travel_profile_count,
+                min_node_count_of_component,
+                is_node_kept,
+                is_edge_kept,
+            )
+        elif min_node_count_of_component != 0:
             is_node_kept, labels = _flag_nodes_of_kept_components(
                 part, is_node_kept, is_edge_kept, min_node_count_of_component
             )
@@ -305,6 +355,10 @@ def select_part(
         ),
         "min_node_count_of_component": min_node_count_of_component,
     }
+    # A selection without `travel_profiles` gives the record that a network
+    # without travel profiles gives, so its part has the same file
+    if travel_profiles is not None:
+        build_metadata["selection"]["travel_profiles"] = list(travel_profiles)
     return part, network_file.build_header_metadata(
         build_metadata,
         node_mode_table=kept_node_mode_table,
@@ -318,6 +372,7 @@ def select_part(
         ),
         metric_table=metadata.get("metrics"),
         class_table=metadata.get("classes"),
+        travel_profile_table=travel_profile_table,
         geograph_defaults=metadata,
     )
 

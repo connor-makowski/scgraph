@@ -471,6 +471,32 @@ def test_a_contracted_edge_climbs_what_its_members_climb(tmp_path):
     ) == {(1, 3): (12 + 23, 200, 23), (3, 1): (32 + 21, 200, 32)}
 
 
+def test_a_chain_is_not_contracted_where_its_travel_profiles_change_in_one_direction(
+    tmp_path,
+):
+    # The road 1-2-3 has pieces of 1 km, both ways. Car and foot (bits 0 and 1)
+    # may take each edge, except the edge from 2 to 3: foot only.
+    places = {1: [0, 0], 2: [0, 0.01], 3: [0, 0.02]}
+    pieces = PieceArrays(work_dir=tmp_path)
+    for origin in (1, 2):
+        pieces.append(
+            origin, origin + 1, 1.0, 0, [places[origin], places[origin + 1]], []
+        )
+    graph = assembly.build_graph_from_pieces(pieces)
+    edge_ids = _by_external_node_ids(graph, lambda edge: edge)
+    graph["edge_travel_profile_access"] = array("B", [0b11] * len(edge_ids))
+    graph["edge_travel_profile_access"][edge_ids[2, 3]] = 0b10
+
+    arrays = assembly.assemble_network(
+        graph, max_km_between_nodes=100, min_node_count_of_component=1
+    )
+
+    # Place 2 stays: an edge from 1 to 3 would be open to car
+    assert _by_external_node_ids(
+        arrays, lambda edge: arrays["edge_travel_profile_access"][edge]
+    ) == {(1, 2): 0b11, (2, 1): 0b11, (2, 3): 0b10, (3, 2): 0b11}
+
+
 def test_pieces_with_and_without_a_class_are_refused():
     pieces = PieceArrays()
     pieces.append(1, 2, 1.0, 0, [[0, 0], [0, 0.01]], [], 5)

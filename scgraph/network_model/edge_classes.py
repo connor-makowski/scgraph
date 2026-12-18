@@ -1,4 +1,5 @@
-"""The class of each edge of a GeoGraph, found by the two nodes of the edge.
+"""The class and the travel profile access of each edge of a GeoGraph, found by the
+two nodes of the edge.
 
 This module is internal. Each `GeoGraph` has one `EdgeClasses`.
 
@@ -15,10 +16,13 @@ WORDS
 WHAT IT HOLDS
 
 - The "loaded edges": the edges that a loader or the constructor gave, as the two
-  arrays above, with `edge_class_ids`: the class id of each of them. Only the
-  removal of a node changes these three arrays: it removes the edges of the node.
+  arrays above, with `edge_class_ids`: the class id of each of them. A network with
+  travel profiles also gives `edge_travel_profile_access`: the travel profiles that
+  may take each of them (`scgraph.network_model.travel_profile_access`). Only the
+  removal of a node changes these arrays: it removes the edges of the node.
 - The "added edges": a dict `{(origin id, destination id): class id}` of the
-  edges that an `add_` method of the geograph added.
+  edges that an `add_` method of the geograph added. Every travel profile may take
+  an added edge.
 
 THE IDEA: AN EDGE IS FOUND BY ITS TWO NODES
 
@@ -27,9 +31,10 @@ nodes. So `find_class` takes the two nodes of an edge. It looks in the added
 edges, then in the loaded edges. An edge that is in neither has no class.
 
 A network file and the kernel of the weights per km need one array: the class id
-of each edge of the graph as it is now. `list_edge_class_ids` computes it node by
-node. A node that still has exactly its loaded edges copies their class ids. For
-another node, each edge is found by its two nodes, as in `find_class`.
+of each edge of the graph as it is now. `list_values_of_edges` computes it node by
+node, and the travel profile access of each edge in the same way. A node that still
+has exactly its loaded edges copies their class ids. For another node, each edge is
+found by its two nodes, as in `find_class`.
 
 EXAMPLE
 
@@ -51,15 +56,20 @@ and the added edges are `{(1, 2): 0}`:
     find_class(1, 2) gives the row of motorway    an added edge
     find_class(1, 0) gives the row of no class    not loaded, not added
 
-The graph now has `edge_destination_node_ids = [1, 2, 0, 0]`, and `list_edge_class_ids`
-gives `[1, 0, 255, 0]`. The node 2 still has its loaded edge, and copies its class
-id. The nodes 0 and 1 changed, so each of their edges is found by its two nodes.
+The graph now has `edge_destination_node_ids = [1, 2, 0, 0]`, and
+`list_values_of_edges("edge_class_ids", ...)` gives `[1, 0, 255, 0]`. The node 2
+still has its loaded edge, and copies its class id. The nodes 0 and 1 changed, so
+each of their edges is found by its two nodes.
 """
 
 from array import array
 from collections.abc import Iterable, Sequence
 
-from scgraph.network_model.network_file import NO_CLASS_ID, check_class_count
+from scgraph.network_model.network_file import (
+    NO_CLASS_ID,
+    check_class_count,
+    get_array_format,
+)
 
 # The classes that scgraph knows, each with its edge mode: one row `{"name",
 # "edge_mode"}` for each class (the docstring of `scgraph.pipelines`, *The classes*).
@@ -168,7 +178,8 @@ def _list_class_names(class_table: Iterable[dict]) -> list[str | None]:
 
 
 class EdgeClasses:
-    """The class of each edge of one geograph (see the module docstring)."""
+    """The class and the travel profile access of each edge of one geograph (see
+    the module docstring)."""
 
     def __init__(
         self,
@@ -176,16 +187,20 @@ class EdgeClasses:
         node_first_edge_ids: array | memoryview | None = None,
         edge_destination_node_ids: array | memoryview | None = None,
         edge_class_ids: array | memoryview | None = None,
+        edge_travel_profile_access: array | memoryview | None = None,
     ) -> None:
         """
         Args:
             class_table: The row `{"name", "edge_mode"}` of each class that a loader
                 read. Empty for a geograph without classes.
             node_first_edge_ids: The id of the first loaded edge of each node, then
-                the count of the loaded edges. None for a geograph without classes.
+                the count of the loaded edges. None for a geograph without loaded
+                classes or travel profile access.
             edge_destination_node_ids: The destination of each loaded edge, or None.
             edge_class_ids: The class id of each loaded edge (uint8), 255 for an
-                edge without a class. The three arrays are kept without a copy.
+                edge without a class, or None.
+            edge_travel_profile_access: The travel profile access of each loaded
+                edge (uint8), or None. The arrays are kept without a copy.
 
         Raises:
             ValueError: `class_table` has more than 255 rows.
@@ -193,11 +208,10 @@ class EdgeClasses:
         self.class_table = [dict(class_row) for class_row in class_table]
         check_class_count(len(self.class_table))
         if node_first_edge_ids is None:
-            # A geograph without classes has no loaded edge.
+            # Such a geograph has no loaded edge.
             node_first_edge_ids, edge_destination_node_ids = array(
                 "i", [0]
             ), array("i")
-            edge_class_ids = array("B")
         (
             self._loaded_node_first_edge_ids,
             self._loaded_edge_destination_node_ids,
@@ -205,7 +219,16 @@ class EdgeClasses:
             node_first_edge_ids,
             edge_destination_node_ids,
         )
-        self._loaded_edge_class_ids = edge_class_ids
+        # The class id and the travel profile access of each loaded edge, by the
+        # name of the array. An array that the loader did not give is not here.
+        self._values_of_loaded_edges = {
+            name: values
+            for name, values in (
+                ("edge_class_ids", edge_class_ids),
+                ("edge_travel_profile_access", edge_travel_profile_access),
+            )
+            if values is not None
+        }
         # The class id of each added edge, by (origin id, destination id)
         self._class_ids_of_added_edges = {}
 
@@ -299,49 +322,64 @@ class EdgeClasses:
     def find_class(self, origin_id: int, destination_id: int) -> dict:
         """Return the row `{"name", "edge_mode"}` of the class of the edge from one
         node to another. Both values are None for an edge without a class."""
-        class_id = self._find_class_id(origin_id, destination_id)
+        class_id = self.find_value("edge_class_ids", origin_id, destination_id)
         return (
             _NO_CLASS_ROW
             if class_id == NO_CLASS_ID
             else self.class_table[class_id]
         )
 
-    def _find_class_id(self, origin_id: int, destination_id: int) -> int:
-        # Return the class id of the edge from one node to another: of the added
-        # edge of these nodes, else of their loaded edge, else NO_CLASS_ID.
-        edge = (origin_id, destination_id)
-        if edge in self._class_ids_of_added_edges:
-            return self._class_ids_of_added_edges[edge]
-        edge_id = find_edge_id(
-            self._loaded_node_first_edge_ids,
-            self._loaded_edge_destination_node_ids,
-            origin_id,
-            destination_id,
-        )
-        if edge_id is None:
-            return NO_CLASS_ID
-        return self._loaded_edge_class_ids[edge_id]
+    def find_value(
+        self, array_name: str, origin_id: int, destination_id: int
+    ) -> int:
+        """Return the value of the edge from one node to another in the array
+        `edge_class_ids` or `edge_travel_profile_access`.
 
-    def list_edge_class_ids(
+        The value is that of the added edge of these nodes, else that of their
+        loaded edge. An added edge has the class that its `add_` method gave, and
+        every travel profile. An edge without a value has the `value_without_data`
+        of the array (`network_file.ArrayFormat`): no class, or every travel
+        profile.
+        """
+        edge = (origin_id, destination_id)
+        value_without_data = get_array_format(array_name).value_without_data
+        if edge in self._class_ids_of_added_edges:
+            if array_name == "edge_class_ids":
+                return self._class_ids_of_added_edges[edge]
+            return value_without_data
+        values = self._values_of_loaded_edges.get(array_name)
+        if values is not None:
+            edge_id = find_edge_id(
+                self._loaded_node_first_edge_ids,
+                self._loaded_edge_destination_node_ids,
+                origin_id,
+                destination_id,
+            )
+            if edge_id is not None:
+                return values[edge_id]
+        return value_without_data
+
+    def list_values_of_edges(
         self,
+        array_name: str,
         node_first_edge_ids: array | memoryview,
         edge_destination_node_ids: array | memoryview,
-    ) -> array | memoryview | None:
-        """Return the class id of each edge of a graph, as a network file stores
-        it.
+    ) -> array:
+        """Return the value of each edge of a graph in the array `edge_class_ids`
+        or `edge_travel_profile_access`, as a network file stores it.
 
         Args:
+            array_name: The name of the array.
             node_first_edge_ids: The id of the first edge of each node of the graph,
                 then the count of its edges.
             edge_destination_node_ids: The destination of each edge.
 
         Returns:
-            An array with the class id of each edge at the id of the edge (uint8),
-            255 for an edge without a class. None for a geograph without classes.
+            An array with the value of each edge at the id of the edge (uint8), as
+            `find_value` gives it.
         """
-        if not self.class_table:
-            return None
-        edge_class_ids = array("B")
+        values = array("B")
+        loaded_values = self._values_of_loaded_edges.get(array_name)
         # A slice of a memoryview makes no copy, and two slices compare by their
         # values, in C.
         edge_destination_node_ids = memoryview(edge_destination_node_ids)
@@ -366,22 +404,21 @@ class EdgeClasses:
                 last_loaded_edge_id = loaded_node_first_edge_ids[origin_id + 1]
             loaded_edges = slice(first_loaded_edge_id, last_loaded_edge_id)
             # Most nodes have their loaded edges, in the same order. They take
-            # the class ids of these edges, so that an edit of a few nodes of a
+            # the values of these edges, so that an edit of a few nodes of a
             # large graph does not read each edge in Python.
             if (
-                origin_id not in origins_of_added_edges
+                loaded_values is not None
+                and origin_id not in origins_of_added_edges
                 and destination_ids
                 == loaded_edge_destination_node_ids[loaded_edges]
             ):
-                edge_class_ids.frombytes(
-                    self._loaded_edge_class_ids[loaded_edges]
-                )
+                values.frombytes(loaded_values[loaded_edges])
             else:
                 for destination_id in destination_ids:
-                    edge_class_ids.append(
-                        self._find_class_id(origin_id, destination_id)
+                    values.append(
+                        self.find_value(array_name, origin_id, destination_id)
                     )
-        return edge_class_ids
+        return values
 
     def check_class(self, edge_class: str | None) -> None:
         """Check the class that a caller names.
@@ -428,11 +465,11 @@ class EdgeClasses:
         if node_id >= len(self._loaded_node_first_edge_ids) - 1:
             # A loaded edge goes from a loaded node to a loaded node.
             return
-        node_first_edge_ids, edge_destination_node_ids, edge_class_ids = (
-            array("i", [0]),
-            array("i"),
-            array("B"),
-        )
+        node_first_edge_ids = array("i", [0])
+        edge_destination_node_ids = array("i")
+        values_of_loaded_edges = {
+            name: array("B") for name in self._values_of_loaded_edges
+        }
         for origin_id in range(node_id):
             for edge_id in range(
                 self._loaded_node_first_edge_ids[origin_id],
@@ -442,13 +479,16 @@ class EdgeClasses:
                     edge_destination_node_ids.append(
                         self._loaded_edge_destination_node_ids[edge_id]
                     )
-                    edge_class_ids.append(self._loaded_edge_class_ids[edge_id])
+                    for name, values in values_of_loaded_edges.items():
+                        values.append(
+                            self._values_of_loaded_edges[name][edge_id]
+                        )
             node_first_edge_ids.append(len(edge_destination_node_ids))
         (
             self._loaded_node_first_edge_ids,
             self._loaded_edge_destination_node_ids,
         ) = (node_first_edge_ids, edge_destination_node_ids)
-        self._loaded_edge_class_ids = edge_class_ids
+        self._values_of_loaded_edges = values_of_loaded_edges
 
 
 def join_class_tables(

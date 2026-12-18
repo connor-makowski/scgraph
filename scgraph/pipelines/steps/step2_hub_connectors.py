@@ -383,7 +383,7 @@ def join_networks_at_hubs(
             layer.network,
             first[mode],
             added,
-            None,  # the edges of a layer already have the class ids of `class_table`
+            {},  # the edges of a layer already have the class ids of `class_table`
             lambda joined, origin_id, edges: _append_edges(joined, edges),
         )
         joined["external_node_ids"] += layer.ids

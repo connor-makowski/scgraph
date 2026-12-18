@@ -860,7 +860,12 @@ class GeoGraphMetrics:
         Optional Arguments:
 
         - `metric`: The name of a metric of `metrics`; an unknown name raises a ValueError. None is the `default_metric` of the geograph, which is 'length' unless a loader or the caller set it
+
+        Raises:
+
+        - `ValueError`: The metric is unknown, or the geograph has two travel profiles or more (see `travel_profile_table`). `select(travel_profiles=[name])` gives the network of one travel profile
         """
+        self._check_one_travel_profile()
         if metric is None:
             metric = self.default_metric
         if (

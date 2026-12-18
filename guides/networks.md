@@ -257,6 +257,7 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 | `bbox` | The nodes inside the bounding box `(south, west, north, east)`, in degrees, for the node modes of `node_modes_cut_by_bbox` |
 | `node_modes_cut_by_bbox` | The node modes whose nodes outside the bbox are dropped. The nodes of the other node modes all stay, so a route can leave the bbox by sea or by air. Without this argument, the bbox drops the nodes of every node mode that are outside it |
 | `min_node_count_of_component` | The strongly connected components of at least this number of nodes. A bbox leaves small pieces of roads at its border, and the default drops them. The roads of an island are a separate component, and the default keeps them |
+| `travel_profiles` | The edges that one of these travel profiles may take (*The Travel Profiles of a Network* below) |
 
 The part keeps the metrics, the classes, the elevations and the shapes of its edges. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
 
@@ -274,6 +275,22 @@ rotterdam = {"latitude": 51.92, "longitude": 4.48}
 milan = {"latitude": 45.46, "longitude": 9.19}
 route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hours")
 ```
+
+**The Travel Profiles of a Network.** A travel profile is the rules of one kind of traffic on the roads, such as `car` or `foot` (*The Travel Profiles* below). A network file can hold several travel profiles, and the travel profiles that may take each edge, in its direction. A one-way street is then open to `car` in one direction and to `foot` in both.
+
+- `travel_profile_table` lists the travel profiles of the geograph, one row `{"name": ...}` for each, and `travel_profiles` gives their names.
+- `get_edges` gives the names of the travel profiles that may take each edge, under the key `travel_profiles`.
+- A route runs on the network of one travel profile. On a geograph of two travel profiles or more, `get_route`, `get_weight_matrix`, `get_pareto_routes` and `get_graph_object` raise a `ValueError`.
+- `select(travel_profiles=[name])` gives the network of one travel profile.
+- `select` keeps the strongly connected components of each travel profile, as `min_node_count_of_component` sets them. So a travel profile keeps no fragment of streets that its routes cannot enter or leave.
+
+```py
+# The streets that a person on foot may take, in each direction
+on_foot = streets.select(travel_profiles=["foot"])
+route = on_foot.get_route(origin=origin, destination=destination)
+```
+
+An edge without data on travel profiles is open to every travel profile: a connector of a join, an edge that `add_edge` adds, and each edge of a joined geograph without travel profiles.
 
 **A part as a file.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
 

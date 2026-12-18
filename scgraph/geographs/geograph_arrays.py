@@ -100,13 +100,18 @@ class GeoGraphArrays:
         # The ids are set after the constructor, which would check each id again in
         # a loop over the nodes
         geograph.node_mode_ids = node_mode_ids
+        # The check of a network file, `join` and `select` have checked the table
+        geograph.travel_profile_table = [
+            dict(row) for row in metadata.get("travel_profiles") or ()
+        ]
         elevations = {
             name: arrays[name]
             for name in network_file.ELEVATION_ARRAYS
             if name in arrays
         }
-        # The geograph passes these arrays on to a save, `select` and `join`.
-        # `EdgeClasses` holds the classes. The shapes hold the flags of the
+        # The geograph passes these arrays on to a save, `select` and `join`, until
+        # an edit. `EdgeClasses` holds the classes. It also holds the travel
+        # profile access, which an edit keeps. The shapes hold the flags of the
         # reversed shapes, so a geograph without shapes saves no such flag.
         arrays_of_loaded_edges = {
             name: arrays[name]
@@ -120,9 +125,12 @@ class GeoGraphArrays:
             arrays_of_loaded_edges or None,
             elevations or None,
         )
-        if "edge_class_ids" in arrays:
+        if "edge_class_ids" in arrays or "edge_travel_profile_access" in arrays:
             geograph._edge_classes = EdgeClasses(
-                metadata["classes"], *edge_arrays[:2], arrays["edge_class_ids"]
+                metadata.get("classes", ()),
+                *edge_arrays[:2],
+                arrays.get("edge_class_ids"),
+                arrays.get("edge_travel_profile_access"),
             )
         geograph._metrics = {
             row["name"]: Metric(
@@ -234,6 +242,7 @@ class GeoGraphArrays:
             class_table=(
                 self.class_table if "edge_class_ids" in arrays else None
             ),
+            travel_profile_table=self.travel_profile_table or None,
             geograph_defaults=vars(self),
         )
         return arrays, header
@@ -242,8 +251,9 @@ class GeoGraphArrays:
         self, *, save_shapes: bool
     ) -> dict[str, array | memoryview]:
         """Return the arrays of the edges, the points of the nodes, the class of
-        each edge, the arrays of the loaded edges (`_set_edge_arrays`), and the
-        shapes, by the node ids and the edge ids of the geograph.
+        each edge, the arrays of the loaded edges (`_set_edge_arrays`), the travel
+        profile access of each edge, and the shapes, by the node ids and the edge
+        ids of the geograph.
 
         The arrays have the names of a network file. The arrays that the geograph
         holds come without a copy. The points of the nodes are those of the file,
@@ -278,6 +288,14 @@ class GeoGraphArrays:
         # An edit of the edges drops these arrays (`_set_edge_arrays`)
         if self._arrays_of_loaded_edges is not None:
             arrays.update(self._arrays_of_loaded_edges)
+        if self.travel_profile_table and "edge_travel_profile_access" not in arrays:
+            arrays["edge_travel_profile_access"] = (
+                self._edge_classes.list_values_of_edges(
+                    "edge_travel_profile_access",
+                    node_first_edge_ids,
+                    edge_destination_node_ids,
+                )
+            )
         shapes = self.intermediate_nodes if save_shapes else None
         if shapes is not None:
             arrays.update(

@@ -64,7 +64,7 @@ def build(
     work_dir: str | os.PathLike | None = None,
     cache_dir: str | os.PathLike | None = None,
     offline: bool | None = None,
-) -> tuple[dict, list[dict], list[dict]]:
+) -> tuple[dict, list[dict], list[dict], None]:
     """Build the multimodal network of the world: `osm_region_multimodal.build`, with
     the defaults of this module, and the option `add_elevations`: the released
     networks have the elevations of their nodes and edges. The disk holds one elevation tile

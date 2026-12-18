@@ -154,6 +154,7 @@ class GeoGraphIO:
                     - Note: If False, the resulting file can be loaded with the legacy load_geojson_as_geograph function
                     - Note: If False, each feature has the properties `origin_idx`, `destination_idx` and `distance`, the length of the edge in `geograph_units`
                     - Note: If False and the geograph has classes, each feature also has `edge_class` and `edge_mode`, as `get_edges` gives them
+                    - Note: If False and the geograph has travel profiles, each feature also has `travel_profiles`, as `get_edges` gives them
                     - Note: If False, each feature also has one property `metric_<name>` for each metric of `metrics`, such as `metric_hours`: the weight of the edge in this metric, or null for an edge that the metric closes
             - Default: False
         - `metrics`
@@ -175,6 +176,7 @@ class GeoGraphIO:
             self._read_metric(metric)
         metrics = [metric for metric in metrics if metric != "length"]
         has_classes = bool(self.class_table)
+        has_travel_profiles = bool(self.travel_profile_table)
         if compact:
             head = (
                 '{"type": "GeometryCollection", "geometries": '
@@ -211,6 +213,8 @@ class GeoGraphIO:
                     if has_classes:
                         properties["edge_class"] = edge["edge_class"]
                         properties["edge_mode"] = edge["edge_mode"]
+                    if has_travel_profiles:
+                        properties["travel_profiles"] = edge["travel_profiles"]
                     for metric in metrics:
                         # JSON has no infinity: a closed edge gets null
                         weight = edge["metric_weights"][metric]
@@ -243,7 +247,7 @@ class GeoGraphIO:
         - Only the graph and nodes are saved, not the methods or any other attributes of the GeoGraph class
         - A geograph that follows turn restrictions is also saved with its `external_node_ids`, `node_mode_ids` and `node_mode_table`. A geograph loaded from the file then follows the turn restrictions too
         - Another geograph loses its node modes. A geograph loaded from the file snaps to every node by default, so its routes can change
-        - The format of release 3.6.0 keeps the graph, the nodes and the shapes only. A geograph with classes, with metrics other than `length`, with elevations or with sources gives a `UserWarning` that names what the file loses. `save_as_scgraph` keeps all of them
+        - The format of release 3.6.0 keeps the graph, the nodes and the shapes only. A geograph with classes, with travel profiles, with metrics other than `length`, with elevations or with sources gives a `UserWarning` that names what the file loses. `save_as_scgraph` keeps all of them
 
         Required Arguments:
 
@@ -813,12 +817,13 @@ class GeoGraphIO:
                 arrays["node_first_edge_ids"],
                 arrays["edge_destination_node_ids"],
             )
-            edge_class_ids = edge_classes.list_edge_class_ids(
-                arrays["node_first_edge_ids"], arrays["edge_destination_node_ids"]
-            )
             # An empty class table gives a geograph without classes
-            if edge_class_ids is not None:
-                arrays["edge_class_ids"] = edge_class_ids
+            if edge_classes.class_table:
+                arrays["edge_class_ids"] = edge_classes.list_values_of_edges(
+                    "edge_class_ids",
+                    arrays["node_first_edge_ids"],
+                    arrays["edge_destination_node_ids"],
+                )
         metadata = {
             "classes": data.get("class_table"),
             "metrics": [
@@ -855,7 +860,7 @@ class GeoGraphIO:
 
         Returns:
 
-        - A dict with the keys of the metadata of the file (`metrics`, `sources`, `node_modes` with the `node_count` of each node mode, `classes`, `pipeline`, ...), then `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`, `has_shapes`, `has_external_node_ids` and `has_elevations`
+        - A dict with the keys of the metadata of the file (`metrics`, `sources`, `node_modes` with the `node_count` of each node mode, `classes`, `travel_profiles`, `pipeline`, ...), then `content_sha256`, `format_version`, `nodes`, `edges`, `coordinate_dtype`, `has_shapes`, `has_external_node_ids` and `has_elevations`
             - `nodes` and `edges` are counts. `has_shapes`, `has_external_node_ids` and `has_elevations` are True when the file holds these arrays
             - With `sources`, the dict also has `attribution`, the credit line to cite with results ("credit (license); ..."), and `data_up_to`, the newest `version` of a source that is a date, or None if no source has one
         """
@@ -877,6 +882,8 @@ class GeoGraphIO:
         - `intermediate_nodes` reads the file's edge shapes when asked for, read-only: `intermediate_nodes[i]` is a new mapping {destination: shape} each time, so editing a shape changes nothing and assigning raises a TypeError
         - `external_node_ids` reads the file's node ids, if it has them (otherwise each node's id is its position); `node_mode_ids` and `node_modes` give the node mode of each node
         - `classes` holds the classes of the file, if it has them, and `get_edges` gives the class of each edge
+        - `travel_profile_table` holds the travel profiles of the file, if it has them: one row `{"name": ...}` for each, such as `{"name": "foot"}`. `travel_profiles` gives their names, and `get_edges` gives the travel profiles that may take each edge. Every travel profile may take an edge that an edit adds
+        - A search runs on the network of one travel profile. With two travel profiles or more, `get_route`, `get_weight_matrix`, `get_pareto_routes` and `get_graph_object` raise a ValueError: `select(travel_profiles=[name])` gives the network of one of them
         - A file that holds elevations gives them at once, without a download: `has_elevations` is True, `get_node_elevations` reads them, and `get_edges` gives the elevation changes of each edge (see `add_elevations`)
         - `metrics` holds the metrics of the file, with their weights. These raw metrics have no definition, so an edit of the network removes them with a `UserWarning` (see `add_edge`). `default_metric` is 'length'
         - `metadata` holds what the file says about how the network was built (`sources`, `pipeline`, ...), which `save_as_scgraph` writes back by default
@@ -1181,6 +1188,8 @@ def _list_what_graphjson_loses(geograph: "GeoGraph") -> str:
     lost = []
     if geograph.class_table:
         lost.append("classes")
+    if geograph.travel_profile_table:
+        lost.append("travel profiles")
     if geograph._read_metrics(compute_weights=False):
         lost.append("metrics other than length")
     if geograph.has_elevations:

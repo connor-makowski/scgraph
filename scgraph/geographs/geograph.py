@@ -304,6 +304,10 @@ class GeoGraph(
                 node_first_edge_ids,
                 edge_destination_node_ids,
             )
+        # The travel profiles of the network
+        # (`scgraph/network_model/travel_profile_access.py`). Only a network file
+        # gives them, so `_from_network_arrays` sets them.
+        self.travel_profile_table = []
         self.node_mode_table = (
             [dict(mode) for mode in node_mode_table]
             if node_mode_table
@@ -413,6 +417,7 @@ class GeoGraph(
         min_node_count_of_component: int | None = (
             MIN_NODE_COUNT_OF_COMPONENT_OF_A_PART
         ),
+        travel_profiles: list[str] | None = None,
     ) -> "GeoGraph":
         """
         Function:
@@ -447,6 +452,11 @@ class GeoGraph(
             - Type: int | None
             - What: The smallest number of nodes of a kept strongly connected component, a part where every node can reach every other node. None keeps the largest component only, and 0 keeps every node and every edge, as in the loaders of a source
             - Default: 10. A bbox leaves small fragments of roads at its border. With the default of 10, `select` drops each component of fewer than 10 nodes, so it drops these fragments. The roads of an island are a separate component of more than 10 nodes, so `select` keeps them
+        - `travel_profiles`
+            - Type: list[str] | None
+            - What: The names of the travel profiles to keep (see `travel_profiles`). An edge that none of them may take is dropped. The part lists these travel profiles only, in the order of `travel_profile_table`, and a search runs on a part of one travel profile
+            - Example: `select(travel_profiles=["foot"])` keeps the edges that a person on foot may take
+            - Default: None (every travel profile)
 
         Returns:
 
@@ -454,8 +464,8 @@ class GeoGraph(
 
         Raises:
 
-        - `TypeError` if `node_modes`, `classes` or `node_modes_cut_by_bbox` is a string (give a list of names)
-        - `ValueError` if a name is not a node mode or a class of this geograph
+        - `TypeError` if `node_modes`, `classes`, `node_modes_cut_by_bbox` or `travel_profiles` is a string (give a list of names)
+        - `ValueError` if a name is not a node mode, a class or a travel profile of this geograph, or `travel_profiles` is empty
         - `ValueError` if the south of the bbox is above its north, or its west is beyond its east
         - `ValueError` if `node_modes_cut_by_bbox` is given without `bbox`
         - `ValueError` if the part holds no node
@@ -467,6 +477,7 @@ class GeoGraph(
             bbox=bbox,
             node_modes_cut_by_bbox=node_modes_cut_by_bbox,
             min_node_count_of_component=min_node_count_of_component,
+            travel_profiles=travel_profiles,
         )
         if self.scgraph_file is not None:
             # The name of the file that the geograph was opened from stays true after
@@ -499,6 +510,7 @@ class GeoGraph(
         | External ids | Kept, except where two geographs give one id to two nodes of a node mode name: one of them then gets a new id below zero (`network_joining`, *External ids*) |
         | Node modes | The rows of every geograph, joined by name. A row has `has_turn_restrictions` when one of its rows has it, and cites the sources of all of them |
         | Classes | The rows of every geograph, joined by name, then `road_connector` and `rail_connector` if a connector needs them |
+        | Travel profiles | The rows of every geograph, joined by name. Each edge keeps the travel profiles that may take it. Every travel profile may take a connector, and each edge of a geograph without travel profiles |
         | Shapes, elevations | Kept. The edges of a geograph without shapes have no shape points. The elevations are kept when every geograph has them, else dropped with a warning. A connector climbs from the elevation of one end to the other |
         | Metrics | `length` only. The other metrics are dropped with a warning: create them on the joined geograph |
         | `metadata` | The sources of every geograph, in order. A repeated name gets a suffix, such as `osm_2`. The other records of each geograph are under `joined_from` |
@@ -532,7 +544,7 @@ class GeoGraph(
         - `ValueError` if a name of `hub_node_modes` is not a node mode of hubs
         - `ValueError` if `connection_points` is given with more than two geographs
         - `ValueError` if the geographs have different `geograph_units`
-        - `ValueError` if the joined geograph has more than 256 node modes or more than 255 classes
+        - `ValueError` if the joined geograph has more than 256 node modes, more than 255 classes or more than 8 travel profiles
         - `ValueError` if a class name has two edge modes
         """
         arrays, metadata = network_joining.join_network_arrays(

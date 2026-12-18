@@ -59,7 +59,9 @@ HOW A RUN GOES
    class. So a chain is never contracted across two classes, and a contracted edge has
    the class of its members, the sum of their elevation gains and losses, and the
    steepest of their steepest grades. A node of a junction with several nodes is never
-   removed.
+   removed. A node is also kept where a route through it changes its value in
+   another array of the edges whose format in `network_file.ARRAYS` has
+   `is_equal_along_chain`. This rule compares the values in each direction.
 4. `build_chain_shapes` gives each contracted edge the shape points of its members,
    with the removed nodes between them.
 5. `assemble_network` numbers the nodes by node mode, then along a Hilbert curve. A
@@ -136,8 +138,8 @@ from array import array
 from bisect import bisect_left
 from collections.abc import Sequence
 from functools import reduce
-from itertools import accumulate, compress
-from operator import add
+from itertools import accumulate, chain, compress, repeat
+from operator import add, eq, mul, sub
 from types import SimpleNamespace
 from typing import NamedTuple
 
@@ -302,7 +304,9 @@ def contract_chains_python(
         edge_class_ids: The class of each edge (uint8), or None.
         kept_node_flags: One byte for each node, or None. A node with a byte other
             than 0 is never removed. `assemble_network` gives 1 to each node of a
-            junction with several nodes (`scgraph.network_model.turn_restrictions`).
+            junction with several nodes (`scgraph.network_model.turn_restrictions`),
+            and to each node where an array of the edges changes
+            (`_flag_nodes_to_keep`).
 
     Returns:
         A `ContractedGraph`.
@@ -747,7 +751,9 @@ def assemble_network(
             node_mode_ids=node_mode_ids,
             max_km_between_nodes=max_km_between_nodes,
             edge_class_ids=edge_class_ids,
-            kept_node_flags=_flag_junctions_with_several_nodes(graph),
+            kept_node_flags=_flag_nodes_to_keep(
+                graph, arrays_equal_along_chain
+            ),
         )
         points, edge_first_shape_point_ids = build_chain_shapes(
             graph, member_offsets, members
@@ -855,16 +861,36 @@ def forbid_turns(
     return new
 
 
-def _flag_junctions_with_several_nodes(graph):
-    """Return one byte for each node of `graph`: 1 for a node of a junction with
-    several nodes (`scgraph.network_model.turn_restrictions`), and 0 for any other node. Return
-    None when no junction has several nodes.
+def _flag_nodes_to_keep(graph, arrays_equal_along_chain):
+    """Return one byte for each node of `graph`, or None when every byte is 0.
+    The byte is 1 for a node of a junction with several nodes
+    (`scgraph.network_model.turn_restrictions`). It is also 1 for a node where a
+    route can change its value in one of `arrays_equal_along_chain`, other than
+    the classes. Such a route enters the node from one neighbour and leaves it to
+    another neighbour.
     """
     flags = bytearray(len(graph["external_node_ids"]))
     for junction in list_junctions_with_several_nodes(
         graph["external_node_ids"], graph.get("node_mode_ids")
     ):
         flags[junction.start : junction.stop] = bytes([1]) * len(junction)
+    node_first_edge_ids = graph["node_first_edge_ids"]
+    edge_destination_node_ids = graph["edge_destination_node_ids"]
+    # `contract_chains` compares the classes itself
+    for name, values in arrays_equal_along_chain.items():
+        if name == "edge_class_ids":
+            continue
+        for u in range(len(node_first_edge_ids) - 1):
+            for a in range(node_first_edge_ids[u], node_first_edge_ids[u + 1]):
+                v = edge_destination_node_ids[a]
+                for b in range(
+                    node_first_edge_ids[v], node_first_edge_ids[v + 1]
+                ):
+                    if (
+                        edge_destination_node_ids[b] != u
+                        and values[b] != values[a]
+                    ):
+                        flags[v] = 1
     return array("B", flags) if any(flags) else None
 
 
@@ -969,6 +995,148 @@ def keep_components(
         given.clear()  # freed now, not when the caller lets it go: one copy at a time
         counts.update(count_nodes_and_edges(graph, "kept_"))
     return graph
+
+
+def keep_components_of_each_travel_profile(
+    node_first_edge_ids: array | memoryview,
+    edge_destination_node_ids: array | memoryview,
+    external_node_ids: array | memoryview,
+    node_mode_ids: array | memoryview | None,
+    edge_travel_profile_access: bytes | array | memoryview,
+    travel_profile_count: int,
+    min_node_count_of_component: int | None,
+    is_node_kept: bytes | bytearray | None = None,
+    is_edge_kept: bytes | None = None,
+) -> tuple[array, bytes, bytes]:
+    """Keep the strongly connected components of each travel profile of a graph.
+
+    A search of one travel profile must find a route between two nodes that this
+    profile can take. So each travel profile keeps the strongly connected
+    components of its own edges, as `keep_strongly_connected_components` chooses
+    them. The edges of a travel profile are the kept edges between two kept nodes
+    whose access has the bit of the profile
+    (`scgraph.network_model.travel_profile_access`). An edge outside the kept
+    components of a travel profile loses the bit of this profile. An access of 255,
+    open to every travel profile, that loses a bit gets the bits of the other rows.
+    A junction with a node in a kept component of a travel profile keeps all its
+    nodes for this profile (`keep_junctions_whole`). A node stays when it is in a
+    kept component of one travel profile, and an edge stays when its access is not
+    0. So the largest component of each travel profile stays, also when the
+    components of two travel profiles share no node.
+
+    Example: with the rows car and foot, the edge 0 -> 1 has the access 3 (car
+    and foot), and the edge 1 -> 0 has the access 2 (foot only). With
+    `min_node_count_of_component=2`, car has no component of two nodes, so the
+    edge 0 -> 1 gets the access 2. Foot keeps both edges and both nodes.
+
+    Args:
+        node_first_edge_ids: The id of the first edge of each node, then the count
+            of the edges.
+        edge_destination_node_ids: The destination of each edge.
+        external_node_ids: The external id of each node.
+        node_mode_ids: The node mode id of each node, or None for a graph of one
+            node mode.
+        edge_travel_profile_access: The access of each edge. The function does not
+            change it.
+        travel_profile_count: The count of the rows of the travel profile table, 2
+            or more. A table of one row needs no call: the components of all the
+            edges are the components of its travel profile.
+        min_node_count_of_component: As in `keep_strongly_connected_components`.
+        is_node_kept: One byte for each node: 0 for a dropped node. None keeps
+            every node.
+        is_edge_kept: One byte for each edge: 0 for a dropped edge. None keeps
+            every edge.
+
+    Returns:
+        `(edge_travel_profile_access, is_node_kept, is_edge_kept)`: a new array
+        with the access of each edge (uint8), and one byte for each node and for
+        each edge, 1 for a kept one. A dropped edge has the access 0.
+    """
+    # Each step below is a pass of `map`, `compress` or `translate` in C, without a
+    # loop over the nodes or the edges in Python.
+    access = bytes(edge_travel_profile_access)
+    edge_counts_of_nodes = list(
+        map(sub, node_first_edge_ids[1:], node_first_edge_ids[:-1])
+    )
+    is_kept_edge_between_kept_nodes = (
+        bytes([1]) * len(access) if is_edge_kept is None else is_edge_kept
+    )
+    if is_node_kept is not None:
+        is_kept_edge_between_kept_nodes = bytes(
+            map(
+                min,
+                is_kept_edge_between_kept_nodes,
+                chain.from_iterable(
+                    map(repeat, is_node_kept, edge_counts_of_nodes)
+                ),
+                map(is_node_kept.__getitem__, edge_destination_node_ids),
+            )
+        )
+    is_node_in_kept_component = bytes(len(edge_counts_of_nodes))
+    access_of_every_row = (1 << travel_profile_count) - 1
+    for travel_profile_id in range(travel_profile_count):
+        bit = 1 << travel_profile_id
+        is_edge_of_profile = bytes(
+            map(
+                min,
+                access.translate(
+                    bytes(value & bit and 1 for value in range(256))
+                ),
+                is_kept_edge_between_kept_nodes,
+            )
+        )
+        # The graph of the edges of the travel profile has every node. The id in
+        # this graph of an edge of the network is the count of the edges of the
+        # travel profile before it.
+        edge_ids_in_profile_graph = array(
+            "i", accumulate(is_edge_of_profile, initial=0)
+        )
+        is_in_component, labels = keep_strongly_connected_components(
+            array(
+                "i",
+                map(edge_ids_in_profile_graph.__getitem__, node_first_edge_ids),
+            ),
+            array("i", compress(edge_destination_node_ids, is_edge_of_profile)),
+            min_node_count_of_component,
+        )
+        # A dropped node has no edge of the profile, but may be a component alone
+        if is_node_kept is not None:
+            is_in_component = bytes(map(min, is_in_component, is_node_kept))
+        is_in_kept_component, labels = keep_junctions_whole(
+            external_node_ids, node_mode_ids, is_in_component, labels
+        )
+        is_node_in_kept_component = bytes(
+            map(max, is_node_in_kept_component, is_in_kept_component)
+        )
+        # memoryview casts only to or from bytes: the labels [4, 9] become 8 bytes,
+        # then two int32 again, from the C++ kernel or from Python alike.
+        labels = memoryview(labels).cast("B").cast("i")
+        # An edge of the profile keeps the bit when its two nodes are in one kept
+        # component
+        keeps_bit = map(
+            min,
+            is_edge_of_profile,
+            map(
+                eq,
+                chain.from_iterable(map(repeat, labels, edge_counts_of_nodes)),
+                map(labels.__getitem__, edge_destination_node_ids),
+            ),
+            map(is_in_kept_component.__getitem__, edge_destination_node_ids),
+        )
+        access_without_bit = access.translate(
+            bytes(
+                (access_of_every_row if value == 255 else value) & ~bit
+                for value in range(256)
+            )
+        )
+        # An access is never below its value without the bit. With the bit 1, the
+        # access 3 becomes max(2, 3 * 1) = 3 when the edge keeps the bit, else 2.
+        access = bytes(
+            map(max, access_without_bit, map(mul, access, keeps_bit))
+        )
+    # An edge of the access 0 is open to no travel profile
+    is_edge_open = access.translate(bytes([0]) + bytes([1]) * 255)
+    return array("B", access), is_node_in_kept_component, is_edge_open
 
 
 def order_nodes(
