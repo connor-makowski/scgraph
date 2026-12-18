@@ -143,6 +143,10 @@ class Metric:
     # True when the `edge_weight_fn` of the metric read a value of the elevations
     # of an edge (`ELEVATION_KEYS`) at its last computation
     reads_elevations: bool = False
+    # The id of a travel profile in `travel_profile_table` when the record holds
+    # the weights of the metric for this travel profile: infinity on each edge
+    # that the profile may not take. None for the record of the metric itself.
+    travel_profile_id: int | None = None
 
     def get_info(self) -> dict:
         """Return the info of the metric: what describes it, without its weights."""

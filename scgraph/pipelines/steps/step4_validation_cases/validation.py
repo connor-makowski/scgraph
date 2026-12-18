@@ -394,15 +394,27 @@ def load_validation_cases(
 
 
 def _select_node_modes(geograph: "GeoGraph", node_modes: tuple) -> "GeoGraph":
-    """Return the part of `geograph` with the nodes and edges of `node_modes` only.
-    Return `geograph` itself when it holds no other node mode."""
+    """Return the part of `geograph` with the nodes and edges of `node_modes` only,
+    and with the edges of one travel profile when it has two or more (see
+    `validate_network`). Return `geograph` itself when it holds no other node mode
+    and at most one travel profile."""
     names = {name for name in geograph.node_modes if name is not None}
-    if not node_modes or names <= set(node_modes):
+    travel_profiles = geograph.travel_profiles
+    has_several_travel_profiles = len(travel_profiles) > 1
+    if not has_several_travel_profiles and (
+        not node_modes or names <= set(node_modes)
+    ):
         return geograph
     # Every component stays: a case checks the network as the build wrote it.
     # No reduction: each kind of case other than coverage makes a few queries.
     part = geograph.select(
-        node_modes=sorted(node_modes), min_node_count_of_component=0
+        node_modes=sorted(node_modes) or None,
+        min_node_count_of_component=0,
+        travel_profiles=(
+            ["car" if "car" in travel_profiles else travel_profiles[0]]
+            if has_several_travel_profiles
+            else None
+        ),
     )
     part.remove_reduction()
     return part
@@ -420,7 +432,9 @@ def validate_network(
     The points of a case snap to the nodes of the node modes of its kind: a road node
     for a road distance, any node for a hub. The usual choice of node modes for a
     query does not apply: a hub case starts at the node of its hub, which is not a
-    road node.
+    road node. On a network of two travel profiles or more, the cases are checked
+    on the edges of the travel profile `car` when the network has it, otherwise of
+    its first travel profile, because the reference values are driving routes.
 
     Args:
         geograph: The geograph of a built network, for example the one that

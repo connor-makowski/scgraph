@@ -257,7 +257,7 @@ The arguments of `select` combine with AND. The part keeps a node or an edge onl
 | `bbox` | The nodes inside the bounding box `(south, west, north, east)`, in degrees, for the node modes of `node_modes_cut_by_bbox` |
 | `node_modes_cut_by_bbox` | The node modes whose nodes outside the bbox are dropped. The nodes of the other node modes all stay, so a route can leave the bbox by sea or by air. Without this argument, the bbox drops the nodes of every node mode that are outside it |
 | `min_node_count_of_component` | The strongly connected components of at least this number of nodes. A bbox leaves small pieces of roads at its border, and the default drops them. The roads of an island are a separate component, and the default keeps them |
-| `travel_profiles` | The edges that one of these travel profiles may take (*The Travel Profiles of a Network* below) |
+| `travel_profiles` | The edges that one of these travel profiles may take ([*The Travel Profiles*](#the-travel-profiles) below) |
 
 The part keeps the metrics, the classes, the elevations and the shapes of its edges. It also keeps the records of the sources that its node modes use. A part without an airport does not cite the source `flights`. Its `metadata` records the arguments of the call under `selection`. The code above does not store the geograph of `europe` in a variable, so only the part stays in memory.
 
@@ -276,23 +276,7 @@ milan = {"latitude": 45.46, "longitude": 9.19}
 route = rail.get_route(origin=rotterdam, destination=milan, metric="freight_hours")
 ```
 
-**The Travel Profiles of a Network.** A travel profile is the rules of one kind of traffic on the roads, such as `car` or `foot` (*The Travel Profiles* below). A network file can hold several travel profiles, and the travel profiles that may take each edge, in its direction. A one-way street is then open to `car` in one direction and to `foot` in both. `load_from_osm` and the OpenStreetMap pipelines build such a network in one read of the file:
-
-- `travel_profile_table` lists the travel profiles of the geograph, one row `{"name": ...}` for each, and `travel_profiles` gives their names.
-- `get_edges` gives the names of the travel profiles that may take each edge, under the key `travel_profiles`.
-- A route runs on the network of one travel profile. On a geograph of two travel profiles or more, `get_route`, `get_weight_matrix`, `get_pareto_routes` and `get_graph_object` raise a `ValueError`.
-- `select(travel_profiles=[name])` gives the network of one travel profile.
-- `select` keeps the strongly connected components of each travel profile, as `min_node_count_of_component` sets them. So a travel profile keeps no fragment of streets that its routes cannot enter or leave.
-
-```py
-# The streets of a car and the footways, in one read of the file
-streets = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "foot"])
-# The streets that a person on foot may take, in each direction
-on_foot = streets.select(travel_profiles=["foot"])
-route = on_foot.get_route(origin=origin, destination=destination)
-```
-
-An edge without data on travel profiles is open to every travel profile: a connector of a join, an edge that `add_edge` adds, and each edge of a joined geograph without travel profiles.
+`select(travel_profiles=[name])` gives the network of one travel profile. [*The Travel Profiles*](#the-travel-profiles) below gives the rules of a network of several travel profiles.
 
 **A part as a file.** `derive_network_file` writes a part of a network file as a new network file. It does not create a geograph. It takes the arguments of `select`. It reads the parent file in place, from the disk, so the memory holds only the part. The parent file must come from a pipeline. The header of the derived file records the digest of the parent file, `parent_content_sha256`, and its name, `parent_file_name`. The validation cases of the pipeline then check the derived file.
 
@@ -381,7 +365,7 @@ Two arguments choose the ways of the network:
 - A **travel profile** is the rules of one kind of traffic: which ways are open, in which directions, and which turns are forbidden. The profiles are `"car"`, `"truck"`, `"bike"` and `"foot"`, a person on foot. A profile sets no speed: a metric does. `travel_profiles` names the profiles of the network: `["car"]` by default.
 - `classes` says which classes of ways the network may hold, such as the roads between towns, or every street.
 
-A way is kept when its class is in `classes` and one travel profile may take it. Each edge keeps the travel profiles that may take it, in its direction (*The Travel Profiles of a Network* above).
+A way is kept when its class is in `classes` and one travel profile may take it. Each edge keeps the travel profiles that may take it, in its direction ([*The Travel Profiles*](#the-travel-profiles) below).
 
 The network has one node mode: `road` for roads, paths and ferries, or `rail` for railway lines. So `select(node_modes=["road"])`, `snap_to_node_modes=["road"]` and `GeoGraph.join` work on it as on a released network. The classes of a `way_filter_fn` that scgraph does not know give a node mode without a name. `node_mode` gives the name, such as `node_mode="road"`.
 
@@ -415,7 +399,22 @@ michigan_rail = GeoGraph.load_from_osm("michigan-latest.osm.pbf", classes=RAILWA
 - **Access.** A tag closes a way to the profile that it names: `access=private`, `motor_vehicle=no`, `hgv=no`, `bicycle=no`, `foot=no`. The most specific tag decides, so a way with `access=private` and `foot=yes` is open to a person on foot. A way for local traffic (`destination`, `delivery`, `customers`) stays open, because a trip may start or end there.
 - **Closed by default.** A tag of the profile opens a class that is closed by default to it: `bicycle=yes` opens a footway to a bike. The general tags `access=yes` and `vehicle=yes` do not open it.
 - **Railway lines.** The travel profiles have no effect on them.
-- **Several profiles.** `travel_profiles=["car", "foot"]` gives one network with the ways of both profiles. A footway is open to `foot` only. A one-way street is open to `car` in one direction, and to `foot` in both. `select(travel_profiles=["foot"])` gives the network of `foot`, which a route needs. The travel profile table of the network follows the order of `TRAVEL_PROFILE_TABLE`, whatever the order of the names.
+- **Several profiles.** `travel_profiles=["car", "foot"]` gives one network with the ways of both profiles. A footway is open to `foot` only. A one-way street is open to `car` in one direction, and to `foot` in both. The travel profile table of the network follows the order of `TRAVEL_PROFILE_TABLE`, whatever the order of the names.
+
+A network file can hold several travel profiles. For each edge, it holds the travel profiles that may take the edge, in its direction. `load_from_osm` and the OpenStreetMap pipelines build such a network in one read of the file:
+
+- `travel_profile_table` lists the travel profiles of the geograph, one row `{"name": ...}` for each, and `travel_profiles` gives their names.
+- `get_edges` gives the names of the travel profiles that may take each edge, under the key `travel_profiles`.
+- A query names its travel profile: `get_route(..., travel_profile="foot")`. The route then takes only the edges that this profile may take. The guide [Routing](https://github.com/connor-makowski/scgraph/blob/main/guides/routing.md#the-travel-profile-of-a-query) gives the rules.
+- `select` keeps the strongly connected components of each travel profile, as `min_node_count_of_component` sets them. So a travel profile keeps no fragment of streets that its routes cannot enter or leave.
+- An edge without data on travel profiles is open to every travel profile: a connector of a join, an edge that `add_edge` adds, and each edge of a joined geograph without travel profiles.
+
+```py
+# The streets of a car and the footways, in one read of the file
+streets = GeoGraph.load_from_osm("monaco-latest.osm.pbf", travel_profiles=["car", "foot"])
+# A route on the streets that a person on foot may take, in each direction
+route = streets.get_route(origin=origin, destination=destination, travel_profile="foot")
+```
 
 `scgraph.sources.osm.TRAVEL_PROFILE_TABLE` holds the rules of each profile, with one row for each profile. `travel_profile_rules` gives, by the name of a profile, the fields of its row that change. The field `vehicle` gives the size of a vehicle. A way with a limit below this size, such as a `maxheight` below the height of the vehicle, is closed to this profile.
 
