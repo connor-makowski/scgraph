@@ -351,7 +351,7 @@ shortest = ann_arbor.get_route(origin=origin, destination=destination, metric="l
 
 OSMnx can give several edges from one node to another. The geograph keeps the shortest edge, by length, with its class, its travel time and its shape. It also keeps the shortest edge, by length, of each other class, with a new node at its middle. So the metric `travel_time` holds the travel time of the shortest edge of a class, and another edge of this class may be faster.
 
-The [OSMnx notebook](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/osmnx.ipynb) compares the fastest and the shortest route on a bike network.
+The [OSMnx notebook](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/osmnx.ipynb) compares the fastest and the shortest route on the streets open to cars.
 
 ## Loading an OpenStreetMap File
 
