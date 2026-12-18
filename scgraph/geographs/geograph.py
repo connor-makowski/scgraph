@@ -291,9 +291,9 @@ class GeoGraph(
         # `_read_edge_class_ids` computed it. None before the first call and
         # after an edit.
         self._edge_class_ids = None
-        # 1 for each edge on a bridge or in a tunnel, by edge id, or None
-        # (`_set_edge_arrays`)
-        self._edge_is_bridge_or_tunnel = None
+        # The arrays of the loaded edges that the geograph passes on, by name, or
+        # None (`_set_edge_arrays`)
+        self._arrays_of_loaded_edges = None
         if class_table is not None or edge_classes is not None:
             node_first_edge_ids, edge_destination_node_ids, _ = (
                 self._read_edge_arrays()
@@ -721,7 +721,7 @@ class GeoGraph(
         if targets is None:
             self.graph_object.reset_cache()
             # Drop cached edge arrays and class id array while preserving
-            # `_elevations` and `_edge_is_bridge_or_tunnel`.
+            # `_elevations` and `_arrays_of_loaded_edges`.
             self._edge_arrays = None
             self._edge_class_ids = None
         if "metrics" in selected:

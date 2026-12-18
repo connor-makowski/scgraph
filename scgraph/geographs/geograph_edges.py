@@ -65,7 +65,7 @@ class GeoGraphEdges:
         self._sync_graph_edits()
         if self._edge_arrays is None:
             # Refresh edge arrays without dropping `_elevations` or
-            # `_edge_is_bridge_or_tunnel`, which `reset_cache()` preserves and
+            # `_arrays_of_loaded_edges`, which `reset_cache()` preserves and
             # `_invalidate_metrics_on_edit()` already dropped on a real edit.
             self._edge_arrays = graph._get_edge_arrays()
             self._edge_class_ids = None
@@ -83,14 +83,15 @@ class GeoGraphEdges:
         self,
         edge_arrays: tuple[array | memoryview, ...] | None,
         edge_class_ids: array | memoryview | None = None,
-        edge_is_bridge_or_tunnel: array | None = None,
+        arrays_of_loaded_edges: dict | None = None,
         elevations: dict | None = None,
     ) -> None:
         # Keep the arrays of the edges of `graph_object` for `_read_edge_arrays`:
         # `node_first_edge_ids`, `edge_destination_node_ids` and the lengths. `edge_class_ids` gives the
         # class id of each of these edges when a network file holds it. With
-        # None, `_read_edge_class_ids` computes it. `edge_is_bridge_or_tunnel`
-        # gives 1 for each edge on a bridge or in a tunnel (`load_from_osm`).
+        # None, `_read_edge_class_ids` computes it. `arrays_of_loaded_edges`
+        # gives the other arrays of these edges that the geograph passes on, by
+        # name, such as `edge_is_bridge_or_tunnel` (`load_from_osm`).
         # `elevations` gives the elevation arrays of the network, by their names
         # in a network file, when a network file holds them. `add_elevations`
         # computes them otherwise. An edit calls this method without these
@@ -99,7 +100,7 @@ class GeoGraphEdges:
         self._edge_arrays_graph = self.graph_object
         self._edge_arrays_edit_count = self.graph_object._edit_count
         self._edge_class_ids = edge_class_ids
-        self._edge_is_bridge_or_tunnel = edge_is_bridge_or_tunnel
+        self._arrays_of_loaded_edges = arrays_of_loaded_edges
         self._elevations = elevations
 
     def _read_edge_class_ids(self) -> array | memoryview | None:
