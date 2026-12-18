@@ -106,7 +106,7 @@ europe.create_metric(
 
 **Metrics that read other metrics.** A `weighted_sum_of` or `edge_weight_fn` metric keeps its definition across edits while its input metrics also have definitions. If an input metric is replaced or removed, the dependent metric keeps its old weights and drops its definition. Create it again to use the new input metric, because a later edit removes it as a raw metric.
 
-A weighted sum can also add two metrics of different units: `weighted_sum_of={"co2": 1, "hours": 10}` counts one hour as 10 kg of CO2. A **closed** edge is an edge that no route by the metric takes ([below](#closing-an-edge-mode-a-class-or-an-edge)). An edge closed in one metric of the sum is closed in the sum. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb) tries several coefficients and draws the routes.
+A weighted sum can also add two metrics of different units: `weighted_sum_of={"co2": 1, "hours": 10}` counts one hour as 10 kg of CO2. A **closed** edge is an edge that no route by the metric takes ([below](#closing-an-edge-mode-a-class-or-an-edge)). An edge closed in one metric of the sum is closed in the sum. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb) creates such a sum, and compares its route with the best route of each metric.
 
 **The function.** The function receives one edge as a dict, with the keys `origin_id`, `destination_id`, `length`, `edge_class`, `edge_mode` and `metric_weights`. `metric_weights` holds the weight of the edge in each metric that exists at the call. A geograph with elevations adds the keys of [Routes on Slopes](#routes-on-slopes). The function is called once for each edge, so a function is slower than weights per km.
 
@@ -153,7 +153,7 @@ After `add_elevations`, the dict of each edge has three more keys. `get_edges` g
 | `elevation_loss` | The metres that the edge descends along its line |
 | `steepest_grade_percent` | The steepest grade of the edge in its direction, in percent. A metric closes the edges steeper than a limit: `edge_weight_fn=lambda edge: None if edge["steepest_grade_percent"] > 8 else edge["length"]` |
 
-The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: `off_graph_weight_per_km` gives its litres. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Delivery Rounds that Save Fuel on the Slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb) uses a published fuel model of a truck, with its load, to plan a delivery round.
+The reverse edge of an edge climbs what the edge descends. An off-graph leg climbs nothing: `off_graph_weight_per_km` gives its litres. The numbers of `get_litres` are an example: scgraph gives no fuel model. The notebook [Delivery rounds that save fuel on the slopes of Mexico City](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/fuel_on_slopes.ipynb) uses a published fuel model of a truck, with its load, to plan a delivery round.
 
 **A network that already has the elevations.** `geograph.has_elevations` tells whether a geograph has them. These geographs have them without a download:
 
@@ -191,7 +191,7 @@ for route in routes:
 
 Each route has the keys of a result of `get_route`. The routes are sorted by the weight in the first metric, then in the next ones.
 
-A weighted sum such as `weighted_sum_of={"hours": 10, "co2": 1}` finds one route of the front, and several coefficients find more. But draw the front on a chart of the two weights. Its **convex hull** is the line of straight segments that joins some of its points and has every other point above it. A weighted sum finds only the routes on the convex hull, whatever its coefficient. `get_pareto_routes` also finds the routes above it. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb) draws the two results side by side.
+A weighted sum such as `weighted_sum_of={"hours": 10, "co2": 1}` finds one route of the front, and several coefficients find more. But draw the front on a chart of the two weights. Its **convex hull** is the line of straight segments that joins some of its points and has every other point above it. A weighted sum finds only the routes on the convex hull, whatever its coefficient. `get_pareto_routes` also finds the routes above it. The notebook [Trade-offs between time, cost and CO2](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/time_cost_co2_trade_offs.ipynb) draws the Pareto routes on a chart of two weights, and on a map.
 
 The search keeps several routes at each node, so it takes longer than `get_route` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the route. Three arguments bound the search:
 
