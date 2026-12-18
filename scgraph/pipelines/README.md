@@ -119,15 +119,15 @@ flowchart TD
 #### 1. Downloading the Sources
 
 A **source** is a file that a pipeline reads. `SOURCE_TABLE` of the pipeline lists nine sources, one row for each.
-The runner brings each source into its work folder, calls the pipeline and keeps the network
-file in the cache. The runner downloads five sources
-and copies the four others, which are small tables kept with scgraph.
+The runner downloads each source into its work folder, calls the pipeline and keeps the network
+file in the cache. Four of the sources are the hub tables: the ports, the airports, the rail
+terminals and the flights. They are CSV files of the folder `hub_tables/` of the scgraph repository.
 
 | Source | What it is | Size |
 |---|---|---|
 | `sea` | the sea lanes of Eurostat SeaRoute | 7.0 MB |
 | `land`, `lakes`, `rivers` | Natural Earth, to tell land from water | 3.6, 1.6 and 2.3 MB |
-| `ports`, `airports`, `flights`, `rail_terminals` | the tables of the hubs and of the flights | under 1 MB each |
+| `ports`, `airports`, `flights`, `rail_terminals` | the hub tables | under 1 MB each |
 | `osm` | the Geofabrik extract of Denmark | 498.2 MB |
 
 The runner downloads the extract last. When a small source fails, the large download has not
