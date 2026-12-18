@@ -144,7 +144,7 @@ def build(
     add_elevations: bool = False,
     cache_dir: str | None = None,
     offline: bool | None = None,
-) -> tuple[dict, list[dict], list[dict]]:
+) -> tuple[dict, list[dict], list[dict], None]:
     """Read the ways of the extract with `read_network_arrays`, as
     `GeoGraph.load_from_osm` reads them.
 
@@ -162,8 +162,9 @@ def build(
             is True when the environment variable `SCGRAPH_OFFLINE` is `1`.
 
     Returns:
-        `(arrays, node_mode_table, class_table)`: the arrays of the network file,
-        its node modes and its classes.
+        `(arrays, node_mode_table, class_table, None)`: the arrays of the network
+        file, its node modes and its classes. The network has no travel profile
+        table.
     """
     arrays, node_mode_table, class_table = read_network_arrays(
         files["extract"],
@@ -186,4 +187,4 @@ def build(
     # The elevation of an edge is read along its shape, so the shapes go after
     if not load_shapes:
         del arrays["edge_first_shape_point_ids"], arrays["shape_points"]
-    return arrays, node_mode_table, class_table
+    return arrays, node_mode_table, class_table, None

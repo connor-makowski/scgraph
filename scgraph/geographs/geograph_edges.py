@@ -36,6 +36,25 @@ class GeoGraphEdges:
         """
         return [class_row["name"] for class_row in self.class_table]
 
+    @property
+    def travel_profiles(self) -> list[str]:
+        """
+        The name of each travel profile of the network, in the order of
+        `travel_profile_table`. The list is empty for a geograph without travel
+        profiles.
+        """
+        return [row["name"] for row in self.travel_profile_table]
+
+    def _check_one_travel_profile(self) -> None:
+        # A search reads one weight for each edge, so it cannot keep each travel
+        # profile on the edges that it may take.
+        if len(self.travel_profile_table) > 1:
+            raise ValueError(
+                f"This geograph has the travel profiles {self.travel_profiles}, "
+                "and a search runs on the network of one travel profile. "
+                "select(travel_profiles=[name]) gives the network of one of them"
+            )
+
     def _sync_graph_edits(self) -> bool:
         # Detect edits made directly on `graph_object` (or a replacement of
         # `graph_object`) in O(1), without building CSR arrays. Return True
@@ -110,9 +129,9 @@ class GeoGraphEdges:
         node_first_edge_ids, edge_destination_node_ids, _ = (
             self._read_edge_arrays()
         )
-        if self._edge_class_ids is None:
-            self._edge_class_ids = self._edge_classes.list_edge_class_ids(
-                node_first_edge_ids, edge_destination_node_ids
+        if self._edge_class_ids is None and self.class_table:
+            self._edge_class_ids = self._edge_classes.list_values_of_edges(
+                "edge_class_ids", node_first_edge_ids, edge_destination_node_ids
             )
         return self._edge_class_ids
 
@@ -136,6 +155,7 @@ class GeoGraphEdges:
         - A list with one dictionary for each edge, in the order of the origins: `{"origin_id", "destination_id", "length", "edge_class", "edge_mode", "metric_weights"}`
         - `length` is in `geograph_units`. `edge_class` is the name of the class of the edge and `edge_mode` is the edge mode of that class; both are None for an edge without a class
         - `metric_weights` is a dictionary `{name: weight}`: the weight of the edge in each metric other than `length`; infinity for an edge that is closed in the metric
+        - A geograph with travel profiles (see `travel_profile_table`) also gives `travel_profiles`, the names of the travel profiles that may take the edge in its direction
         - A geograph with elevations (see `has_elevations`) also gives `elevation_gain` and `elevation_loss`, the metres that the edge climbs and descends, and `steepest_grade_percent`, the steepest grade of the edge in its direction. A network file may hold the gains and the losses without the steepest grades: the dictionary then has no `steepest_grade_percent`. `add_elevations` gives the rules
         """
         node_first_edge_ids, edge_destination_node_ids, _ = (
@@ -192,6 +212,8 @@ class GeoGraphEdges:
         only those metrics (excluding any in `computing`) are populated."""
         _, edge_destination_node_ids, lengths = self._read_edge_arrays()
         find_class = self._edge_classes.find_class
+        find_value = self._edge_classes.find_value
+        travel_profiles = self.travel_profiles
         if include_metrics is not None:
             metrics = self._read_metrics(compute_weights=False)
             weights_of_metrics = []
@@ -222,7 +244,7 @@ class GeoGraphEdges:
         for origin_id, edge_id in edges:
             destination_id = edge_destination_node_ids[edge_id]
             class_row = find_class(origin_id, destination_id)
-            yield {
+            edge = {
                 "origin_id": origin_id,
                 "destination_id": destination_id,
                 "length": lengths[edge_id],
@@ -237,6 +259,17 @@ class GeoGraphEdges:
                     for key, values in elevation_values
                 },
             }
+            if travel_profiles:
+                # Bit i of the access is 1 when travel profile i may take the edge
+                access = find_value(
+                    "edge_travel_profile_access", origin_id, destination_id
+                )
+                edge["travel_profiles"] = [
+                    name
+                    for travel_profile_id, name in enumerate(travel_profiles)
+                    if access >> travel_profile_id & 1
+                ]
+            yield edge
 
     def _find_edge_ids_of_path(self, path: list[int]) -> list[int]:
         # The id of each edge of a path

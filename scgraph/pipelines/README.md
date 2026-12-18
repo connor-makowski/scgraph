@@ -610,8 +610,9 @@ Where to read more: the docstring of `fetch_released_file`, in `scgraph/network_
   keyword parameters of `build` that a caller gives to `build_geograph` in `pipeline_options`. The
   cache keeps one network for each set of options. A function `resolve_options` checks them
   before any download. The docstring of `scgraph.pipelines` gives the rule.
-- **What `build` returns.** `build` returns `(arrays, node_mode_table, class_table)`. `arrays`
-  holds the arrays of the network file. The docstring of `scgraph.pipelines` gives the
+- **What `build` returns.** `build` returns `(arrays, node_mode_table, class_table,
+  travel_profile_table)`. `arrays` holds the arrays of the network file. The last value is
+  None for a network without travel profiles. The docstring of `scgraph.pipelines` gives the
   contract.
 - **The node modes of your pipeline.** `node_mode_table` has one dict for each node mode, with
   its `name` and its `source`. A pipeline module that keeps this table in a constant names it

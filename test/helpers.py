@@ -43,6 +43,64 @@ def assert_result(realized, expected):
     assert realized == expected
 
 
+def write_network_of_points_and_edges(
+    path, travel_profile_table, points, edges, lengths=None
+):
+    """Write a network file, as a pipeline writes it, and return its path.
+    `points` holds the (latitude, longitude) of each node. `edges` holds
+    (origin id, destination id, access) by origin id: bit i of the access is set
+    when the travel profile of row i of `travel_profile_table` may take the edge.
+    The length of an edge is the distance of its ends, or its value in
+    `lengths`."""
+    from array import array
+
+    from scgraph.network_model import network_file
+
+    node_first_edge_ids = [0] * (len(points) + 1)
+    for origin_id, _, _ in edges:
+        node_first_edge_ids[origin_id + 1] += 1
+    for node_id in range(len(points)):
+        node_first_edge_ids[node_id + 1] += node_first_edge_ids[node_id]
+    network_file.write(
+        str(path),
+        {
+            "node_first_edge_ids": array("i", node_first_edge_ids),
+            "edge_destination_node_ids": array("i", [d for _, d, _ in edges]),
+            "metric_length": array(
+                "d",
+                lengths
+                or [great_circle_km(points[o], points[d]) for o, d, _ in edges],
+            ),
+            "node_points": array("d", [x for point in points for x in point]),
+            "edge_travel_profile_access": array("B", [a for _, _, a in edges]),
+        },
+        {
+            "crs": "EPSG:4326",
+            "node_order": "hilbert",
+            "metrics": [{"name": "length", "units": "km"}],
+            "travel_profiles": travel_profile_table,
+        },
+    )
+    return str(path)
+
+
+def write_network_of_two_nodes(
+    path, travel_profile_table, edge_travel_profile_access, km=1.0
+):
+    """Write the network file of a street, and return its path. The nodes 0 and 1
+    are on the equator, at the longitudes 0 and 0.01. The edges 0 -> 1 and 1 -> 0
+    are `km` long, and have the travel profile access of
+    `edge_travel_profile_access`, in this order."""
+    access_0_to_1, access_1_to_0 = edge_travel_profile_access
+    return write_network_of_points_and_edges(
+        path,
+        travel_profile_table,
+        [(0.0, 0.0), (0.0, 0.01)],
+        [(0, 1, access_0_to_1), (1, 0, access_1_to_0)],
+        [km, km],
+    )
+
+
 def write_elevation_tile(cache_dir, name, elevations):
     # Write an elevation tile into the folder of the tiles of a cache
     # directory. A tile is gzip of signed 16-bit integers, big-endian, row
@@ -93,7 +151,8 @@ def select_direction_only(way_filter):
 
 def build_main_roads(files, *, work_dir=None):
     """Build the main roads and the vehicle ferries of the OSM file `files["roads"]`,
-    as the arrays of a network file, a node mode table and no class table.
+    as the arrays of a network file, a node mode table, no class table and no
+    travel profile table.
 
     The function is the `build` of a small pipeline for the tests. For the roads
     alone, it runs the steps that the pipeline `osm_region_multimodal` runs for each
@@ -125,4 +184,4 @@ def build_main_roads(files, *, work_dir=None):
         max_km_between_nodes=MAX_KM_BETWEEN_NODES,
         min_node_count_of_component=None,  # only the largest component
     )
-    return arrays, [{"name": None}], None
+    return arrays, [{"name": None}], None, None
