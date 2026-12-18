@@ -97,7 +97,7 @@ A **bucket** holds the nodes whose distance from the origin is in one range. A b
 | `'dijkstra_negative'` | A graph with negative weights. Dijkstra with cycle detection | O(n·m) |
 | `'bellman_ford'` | A graph with negative weights. Slower than Dijkstra | O(n·m) |
 | `'bmssp'` | The [BMSSP algorithm](https://arxiv.org/pdf/2504.17033) of the library [bmsspy](https://github.com/connor-makowski/bmsspy). It needs `pip install "scgraph[bmssp]"` | O(m log^(2/3)(n)) with `use_constant_degree_graph=True` |
-| `'cached_shortest_path'` | Many queries from one origin. It keeps the **shortest path tree** of the origin: the shortest path from the origin to every node | O((n+m) log n) first, O(1) after |
+| `'cached_shortest_path'` | Many queries from one origin. It keeps the **shortest path tree** of the origin: the shortest path from the origin to every node | O((n+m) log n) first, O(path length) after |
 | `'contraction_hierarchy'` | Many queries between any points of a fixed graph with weights of zero or more, after a preprocessing | O(k log k) per query |
 | `'tnr'` | The same need, for long routes: [Transit Node Routing](https://en.wikipedia.org/wiki/Transit_node_routing) | O(1) per long query |
 
@@ -148,6 +148,8 @@ to_london = world_sea.get_route(
     algorithm_fn="cached_shortest_path",
 )
 ```
+
+The first call from an origin takes longer than a query of `dijkstra`. So `cached_shortest_path` saves time only when an origin has many destinations. The geograph keeps one tree for each origin, and no limit bounds this memory. An edit of the network or `reset_cache(["shortest_path_trees"])` frees the trees. On a reduced network, a tree holds one weight for each node that the first level of the reduction keeps.
 
 ### Weight Matrix
 

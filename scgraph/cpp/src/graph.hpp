@@ -128,10 +128,13 @@ private:
     EndOnEachLevel find_entries_on_each_level(std::vector<std::pair<int, double>> entries_of_the_end,
                                                   bool is_destination) const;
     // The route of cached_shortest_path, with the trees of the two maps given: the call reads
-    // the tree of the origin there, and adds it when it is missing. kept_trees holds the trees
-    // on the kept graph of level 1, and trees holds the trees of a graph without a reduction.
+    // the tree of the origin there, and adds it when it is missing. trees holds the trees of a
+    // graph without a reduction. kept_trees holds the trees of a reduced graph, on the kept
+    // graph of the level that max_descent_levels gives: 0 gives level 1, and -1 gives the last
+    // level (ReducedQueryOptions). Every call with one map gives the same max_descent_levels.
     GraphResult find_route_with_trees(const NodeIdVariant& origin_id, const NodeIdVariant& destination_id,
-                                      bool weight_only, std::unordered_map<int, KeptTreeData>& kept_trees,
+                                      bool weight_only, int max_descent_levels,
+                                      std::unordered_map<int, KeptTreeData>& kept_trees,
                                       std::unordered_map<int, TreeData>& trees);
     static KeptTreeData kept_shortest_path_tree(
         const CsrGraph& g,
