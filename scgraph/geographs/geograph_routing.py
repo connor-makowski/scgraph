@@ -58,6 +58,10 @@ if TYPE_CHECKING:  # Only for annotations.
 
 logger = logging.getLogger(__name__)
 
+# `get_pareto_routes` warns when it returns more routes than this count without
+# `max_routes`. A result of this size takes hundreds of MB on a released network.
+_MAX_ROUTE_COUNT_WITHOUT_WARNING = 1000
+
 # What to write in place of each keyword of the route query that release 4.0
 # renamed. The query ignores a keyword that it does not take. It must not ignore
 # one of these: a caller of release 3.6.0 would get a result in another unit or of
@@ -1246,7 +1250,7 @@ class GeoGraphRouting:
             - Each query point snaps to its closest node.
               Sometimes the straight line between the two points is not longer than the line from one of the points to its closest node.
               The result is then this straight line alone, as in `get_route`
-            - The search keeps several routes at each node, so it takes longer than `get_route` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the route. `max_routes` and `dominance_tolerance` bound a large front. `max_search_labels` bounds the memory of the search
+            - The search keeps several routes at each node, so it takes longer than `get_route` and needs more memory. Its time and its memory grow with the count of metrics and with the length of the route. `max_routes` and `dominance_tolerance` bound a large front. A call without `max_routes` that returns more than 1,000 routes warns. `max_search_labels` bounds the memory of the search
             - On a network of roads and of other edge modes, each road node keeps the routes of many combinations of edge modes.
               A label is a route from the origin to one node that the search keeps.
               The count of labels grows with the length of the route.
@@ -1451,6 +1455,18 @@ class GeoGraphRouting:
                     "metric cannot be taken: check the weights of the metrics, "
                     "and `snap_to_node_modes`, which names the node modes that "
                     "the points snap to."
+                )
+            if (
+                max_routes is None
+                and len(paths) > _MAX_ROUTE_COUNT_WITHOUT_WARNING
+            ):
+                warnings.warn(
+                    f"get_pareto_routes returned {len(paths)} routes. Give "
+                    "max_routes to keep the routes with the smallest weights "
+                    f"in {metrics[0]!r}. Or give dominance_tolerance to leave "
+                    "out a route that is close to a returned route in every "
+                    "metric.",
+                    stacklevel=2,
                 )
         return [
             self._build_route_result(
