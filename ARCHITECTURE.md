@@ -571,7 +571,7 @@ flowchart TD
 ### Caches in Memory
 
 **Of a `Graph`.** A cache of a graph holds a structure that the graph built from its edges. `reset_cache(targets=None)` clears the caches of the list below. It keeps the settings that `create_reduction()`, `create_contraction_hierarchy()` and `create_tnr_hierarchy()` saved. The classes `ReductionSettings`, `CHSettings` and `TNRSettings` hold these settings. `add_node`, `remove_node`, `add_edge` and `remove_edge` call `reset_cache()`:
-* the shortest path trees of `cached_shortest_path`. On a reduced graph, the graph keeps trees of the kept graph of the last level, and `get_cache()` gives them with one entry for each node;
+* the shortest path trees of `cached_shortest_path`. On a reduced graph, the graph keeps trees of the kept graph of level 1, and `get_cache()` gives them with one entry for each node;
 * the reduction that the graph reads, with the reduced graphs, the chains and the connections built from it;
 * the kept graph of the reduction, its inverse, and the maps between node ids and kept ids. The first search or the build of a higher level builds the kept graph and the maps. The first bidirectional search builds the inverse. The kept graph holds a copy of the edges of the reduced graph between kept nodes;
 * the graph of the next level (`_second_level_graph`), with its own reduction and its own caches, and so on for each higher level;
