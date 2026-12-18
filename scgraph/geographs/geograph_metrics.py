@@ -35,13 +35,17 @@ import os
 import warnings
 import re
 from array import array
+from math import inf
 from collections.abc import Callable, Iterable, Mapping
 from scgraph.search.graph_backend import Graph
 
 try:
-    from scgraph.cpp import compute_weights_from_km
+    from scgraph.cpp import compute_weighted_sum, compute_weights_from_km
 except ImportError:
-    from scgraph.metrics.metric_weights import compute_weights_from_km
+    from scgraph.metrics.metric_weights import (
+        compute_weighted_sum,
+        compute_weights_from_km,
+    )
 
 
 class GeoGraphMetrics:
@@ -99,6 +103,8 @@ class GeoGraphMetrics:
         # 3. Clear computed weights of recomputable metrics, keeping their
         #    definitions so the next read or `prepare()` computes them lazily.
         self._drop_reduction()
+        self._metrics_for_travel_profiles.clear()
+        self._snap_indexes.drop_indexes_of_travel_profiles()
         if self._elevations is not None:
             warnings.warn(
                 "An edit of the network removed its elevations, because its edges "
@@ -128,10 +134,22 @@ class GeoGraphMetrics:
             )
 
     def _drop_metric_graphs(self) -> None:
-        # Forget the graph of each metric other than `length`, so that no graph
-        # keeps a replaced reduction alive. `get_graph_object` builds it again.
-        for metric_record in self._metrics.values():
+        # Forget the graph of each metric other than `length`, and the graph of
+        # each metric for each travel profile, so that no graph keeps a replaced
+        # reduction alive. `get_graph_object` builds it again.
+        for metric_record in [
+            *self._metrics.values(),
+            *self._metrics_for_travel_profiles.values(),
+        ]:
             metric_record.graph_object = None
+
+    def _drop_metrics_for_travel_profiles(self, names: Iterable[str]) -> None:
+        # Forget the records of these metrics for each travel profile, because
+        # the weights or the definition of these metrics changed
+        for key in [
+            key for key in self._metrics_for_travel_profiles if key[0] in names
+        ]:
+            del self._metrics_for_travel_profiles[key]
 
     def _compute_weights_from_definition(
         self,
@@ -270,10 +288,21 @@ class GeoGraphMetrics:
         return self._metrics
 
     def _read_metric(
-        self, metric: str, *, compute_weights: bool = True
+        self,
+        metric: str,
+        *,
+        compute_weights: bool = True,
+        travel_profile_id: int | None = None,
     ) -> Metric:
         # Return the record of a metric, as `_read_metrics` reads it. The record
-        # of `length` is built without a read of the edges.
+        # of `length` is built without a read of the edges. With
+        # `travel_profile_id`, return the record of the metric for this travel
+        # profile. An unknown metric raises before any record is built.
+        if travel_profile_id is not None:
+            self._read_metric(metric, compute_weights=False)
+            return self._read_metrics_for_travel_profiles()[
+                metric, travel_profile_id
+            ]
         if metric == "length":
             record = self._length_metric
             if (
@@ -311,10 +340,57 @@ class GeoGraphMetrics:
             self._ensure_metric_weights(record)
         return record
 
-    def _read_metric_weights(self, metric: str) -> array | memoryview:
-        # The weight of each edge in a metric, by edge id. The record of
-        # `length` has no weights: they are the lengths of the edges.
-        weights = self._read_metric(metric).weights
+    def _read_metrics_for_travel_profiles(
+        self,
+    ) -> dict[tuple[str, int], Metric]:
+        # The record of each metric for each travel profile that a search
+        # names, by (name of the metric, id of the travel profile). It is empty
+        # on a geograph of one travel profile or none. A call first syncs the
+        # edits of `graph_object`, then builds every record that is missing: so
+        # the routes of a query do not depend on the queries before it.
+        self._sync_graph_edits()
+        records = self._metrics_for_travel_profiles
+        names = ["length", *self._read_metrics()]
+        for travel_profile_id, travel_profile in enumerate(
+            self._list_travel_profiles_of_searches()
+        ):
+            missing_names = [
+                name for name in names if (name, travel_profile_id) not in records
+            ]
+            if travel_profile is None or not missing_names:
+                continue
+            # The weights of each metric, with infinity on each edge that the
+            # travel profile may not take. An open edge keeps its weight bit
+            # for bit, because w * 1 + 0 is w.
+            closing_weights = array(
+                "d",
+                map(
+                    (inf, 0.0).__getitem__,
+                    self._read_edge_is_open_to_travel_profile(travel_profile_id),
+                ),
+            )
+            for name in missing_names:
+                records[name, travel_profile_id] = replace(
+                    self._read_metric(name),
+                    weights=compute_weighted_sum(
+                        [self._read_metric_weights(name), closing_weights],
+                        array("d", [1.0, 1.0]),
+                    ),
+                    min_weight_per_length_unit=None,
+                    graph_object=None,
+                    travel_profile_id=travel_profile_id,
+                )
+        return records
+
+    def _read_metric_weights(
+        self, metric: str, travel_profile_id: int | None = None
+    ) -> array | memoryview:
+        # The weight of each edge in a metric, by edge id, for a travel profile
+        # when `travel_profile_id` is not None. The record of `length` has no
+        # weights: they are the lengths of the edges.
+        weights = self._read_metric(
+            metric, travel_profile_id=travel_profile_id
+        ).weights
         if weights is None:
             return self._read_edge_arrays()[2]
         return weights
@@ -519,6 +595,9 @@ class GeoGraphMetrics:
             )
         # Before replacing `name`, freeze any metric that depended on the
         # previous definition of `name` so it keeps its prior weights.
+        self._drop_metrics_for_travel_profiles(
+            [name, *self._list_metric_names_with_dependents({name})]
+        )
         self._detach_dependent_metrics(name)
         # The metric is kept when every check has passed
         self._metrics[name] = Metric(
@@ -666,6 +745,9 @@ class GeoGraphMetrics:
         if name == "length":
             raise ValueError("The metric 'length' cannot be removed")
         self._read_metric(name, compute_weights=False)
+        self._drop_metrics_for_travel_profiles(
+            self._list_metric_names_with_dependents({name})
+        )
         self._detach_dependent_metrics(name)
         del self._metrics[name]
         self._remove_metric_hierarchies(name)
@@ -782,6 +864,7 @@ class GeoGraphMetrics:
         if names_to_compute_again:
             # The reduction and the graph of each metric hold the old weights
             self._drop_reduction()
+            self._drop_metrics_for_travel_profiles(names_to_compute_again)
 
     def get_node_elevations(
         self,
@@ -847,7 +930,9 @@ class GeoGraphMetrics:
         arrays["node_mode_ids"] = self._read_node_mode_ids()
         return arrays
 
-    def get_graph_object(self, metric: str | None = None) -> Graph:
+    def get_graph_object(
+        self, metric: str | None = None, travel_profile: str | None = None
+    ) -> Graph:
         """
         Function:
 
@@ -855,21 +940,32 @@ class GeoGraphMetrics:
         - For `length`, it is `graph_object`. For another metric, the graph is built at the first call and kept until the metric is created again or removed
         - On a reduced geograph (see `create_reduction`), the graph reads the reduction of the geograph. The first call after `create_reduction(lazy=True)` builds the reduction for the metrics of the geograph. When a metric was created, created again or removed since the build, the call builds the reduction again. A build takes about the time of `create_reduction()` with these metrics.
         - The graph of a metric is also replaced when the reduction is built again or dropped: at `create_reduction()`, at `remove_reduction()`, at an edit, at `reset_cache()`, at `graph_object.reset_cache()`, and when another metric changes. A graph that the caller kept still reads the replaced reduction and keeps it in memory: call `get_graph_object` again after such a change. A new metric made with `weighted_sum_of` needs no new reduction, unless it has `edge_weights` or a metric that it names was created again or removed
+        - With `travel_profile`, the graph holds the weights of the metric for this travel profile: an edge that the profile may not take has the weight infinity, and a search does not take it. The other edges keep the weights of the metric
         - Example: `geograph.get_graph_object("hours").dijkstra(origin_id=0, destination_id=2)`
 
         Optional Arguments:
 
         - `metric`: The name of a metric of `metrics`; an unknown name raises a ValueError. None is the `default_metric` of the geograph, which is 'length' unless a loader or the caller set it
+        - `travel_profile`: The name of a travel profile of `travel_profiles`, as in `get_route`
 
         Raises:
 
-        - `ValueError`: The metric is unknown, or the geograph has two travel profiles or more (see `travel_profile_table`). `select(travel_profiles=[name])` gives the network of one travel profile
+        - `ValueError`: The metric is unknown, or `travel_profile` breaks a rule of `get_route`
         """
-        self._check_one_travel_profile()
+        return self._get_graph_object(
+            metric, self._find_travel_profile_id_of_query(travel_profile)
+        )
+
+    def _get_graph_object(
+        self, metric: str | None, travel_profile_id: int | None
+    ) -> Graph:
+        # The graph of `get_graph_object`, for the travel profile of
+        # `travel_profile_id` that `_find_travel_profile_id_of_query` found
         if metric is None:
             metric = self.default_metric
         if (
             metric == "length"
+            and travel_profile_id is None
             and not self._metrics
             and not self._reduction_metrics
         ):
@@ -883,7 +979,9 @@ class GeoGraphMetrics:
                 )
             ):
                 return graph
-        metric_record = self._read_metric(metric)
+        metric_record = self._read_metric(
+            metric, travel_profile_id=travel_profile_id
+        )
         reduction = self._read_reduction()
         if metric_record.graph_object is None:
             node_first_edge_ids, edge_destination_node_ids, _ = (

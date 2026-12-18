@@ -253,6 +253,14 @@ def test_an_alias_of_a_snap_type_is_deprecated(geograph):
         lambda geograph: geograph.select(
             travel_profiles=["foot"], min_node_count_of_component=0
         ),
+        lambda geograph: geograph.get_route(
+            origin={"latitude": 0, "longitude": 0},
+            destination={"latitude": 0, "longitude": 2},
+            travel_profile="foot",
+        ),
+        lambda geograph: geograph.create_contraction_hierarchy(
+            travel_profile="foot", lazy=True
+        ),
         lambda geograph: geograph.create_reduction(max_node_count_of_chain=0),
         lambda geograph: geograph.create_reduction(level_count=0),
         lambda geograph: geograph.create_reduction(
@@ -379,8 +387,10 @@ def test_a_value_of_the_wrong_type_raises_a_type_error(geograph, call):
         call(geograph)
 
 
-def test_a_route_on_a_geograph_of_two_travel_profiles_raises_and_names_select(
-    tmp_path,
+# A route needs one of the travel profiles, by its name
+@pytest.mark.parametrize("travel_profile", [None, "bike"])
+def test_a_route_on_a_geograph_of_two_travel_profiles_needs_one_of_them_and_lists_them(
+    tmp_path, travel_profile
 ):
     geograph = GeoGraph.load_from_scgraph(
         write_network_of_two_nodes(
@@ -390,10 +400,11 @@ def test_a_route_on_a_geograph_of_two_travel_profiles_raises_and_names_select(
         )
     )
 
-    with pytest.raises(ValueError, match=r"select\(travel_profiles=\[name\]\)"):
+    with pytest.raises(ValueError, match=re.escape("['car', 'foot']")):
         geograph.get_route(
             origin={"latitude": 0, "longitude": 0},
             destination={"latitude": 0, "longitude": 0.01},
+            travel_profile=travel_profile,
         )
 
 

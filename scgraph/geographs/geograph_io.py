@@ -560,8 +560,8 @@ class GeoGraphIO:
                 - Directions: a car, a truck and a bike follow the one-way streets, and leave out a way with `oneway=reversible` or `oneway=alternating`. The tag `oneway:bicycle=no` applies to a bike, and the tag `oneway:foot=yes` applies to a person on foot
                 - Turn restrictions: a car, a truck and a bike follow them. A person on foot follows only a tag such as `restriction:foot`
             - Default: `["car"]` (`scgraph.sources.osm.travel_profiles.DEFAULT_TRAVEL_PROFILES`)
-            - Example: `["car", "foot"]` keeps the streets of a car and the footways. A one-way street gives an edge for car and foot in its direction, and an edge for foot only against it. `select(travel_profiles=["foot"])` gives the network of foot, for a search
-            - Note: The rows of `travel_profile_table` follow the order of `scgraph.sources.osm.TRAVEL_PROFILE_TABLE`, whatever the order of the names. A search on a network of two travel profiles or more raises a ValueError: `select` gives the network of one profile
+            - Example: `["car", "foot"]` keeps the streets of a car and the footways. A one-way street gives an edge for car and foot in its direction, and an edge for foot only against it. A query names its travel profile: `get_route(..., travel_profile="foot")`
+            - Note: The rows of `travel_profile_table` follow the order of `scgraph.sources.osm.TRAVEL_PROFILE_TABLE`, whatever the order of the names. A query on a network of two travel profiles or more names one of them (see `get_route`)
             - Note: The travel profiles have no effect on railway lines: a read of railway lines has no `travel_profile_table`
             - Note: With `way_filter_fn`, the caller decides the open ways and their directions. `travel_profiles` then names one profile, which chooses the turn restrictions only. The network has no `travel_profile_table`
         - `travel_profile_rules`
@@ -899,7 +899,7 @@ class GeoGraphIO:
         - `external_node_ids` reads the file's node ids, if it has them (otherwise each node's id is its position); `node_mode_ids` and `node_modes` give the node mode of each node
         - `classes` holds the classes of the file, if it has them, and `get_edges` gives the class of each edge
         - `travel_profile_table` holds the travel profiles of the file, if it has them: one row `{"name": ...}` for each, such as `{"name": "foot"}`. `travel_profiles` gives their names, and `get_edges` gives the travel profiles that may take each edge. Every travel profile may take an edge that an edit adds
-        - A search runs on the network of one travel profile. With two travel profiles or more, `get_route`, `get_weight_matrix`, `get_pareto_routes` and `get_graph_object` raise a ValueError: `select(travel_profiles=[name])` gives the network of one of them
+        - With two travel profiles or more, a query names one of them, and takes only the edges that this travel profile may take (see `get_route`)
         - A file that holds elevations gives them at once, without a download: `has_elevations` is True, `get_node_elevations` reads them, and `get_edges` gives the elevation changes of each edge (see `add_elevations`)
         - `metrics` holds the metrics of the file, with their weights. These raw metrics have no definition, so an edit of the network removes them with a `UserWarning` (see `add_edge`). `default_metric` is 'length'
         - `metadata` holds what the file says about how the network was built (`sources`, `pipeline`, ...), which `save_as_scgraph` writes back by default
