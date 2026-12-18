@@ -93,10 +93,13 @@ struct EdgeTable {
     std::vector<double> weights;
 };
 
-// edge_class_ids is null for edges without classes: parallel_edges is then empty
+// edge_class_ids and edge_travel_profile_access are null for edges without classes or
+// without access. A missing array counts as one value for every edge. Without both,
+// parallel_edges is empty
 inline EdgeTable build_csr_from_edges(const int64_t* origins, const int64_t* destinations,
                               const double* weights, int64_t edge_count,
-                              const uint8_t* edge_class_ids = nullptr) {
+                              const uint8_t* edge_class_ids = nullptr,
+                              const uint8_t* edge_travel_profile_access = nullptr) {
     if (edge_count > INT32_MAX) throw std::invalid_argument("at most 2**31 - 1 edges");
     // The origins, then the destinations that are not origins (few: most nodes are both)
     EdgeTable table;
@@ -154,9 +157,15 @@ inline EdgeTable build_csr_from_edges(const int64_t* origins, const int64_t* des
     table.edge_destination_node_ids.reserve(edges.size());
     table.weights.reserve(edges.size());
     table.kept.reserve(edges.size());
-    // The shortest edge so far of each class between two nodes, -1 for a class without
-    // an edge. A class is one byte, so 256 entries hold every class
-    std::vector<int64_t> shortest_of_class(256, -1);
+    // The shortest edge so far of each pair (class, access) between two nodes, -1 for a
+    // pair without an edge. A class and an access are one byte each, so 65536 entries
+    // hold every pair
+    const bool has_classes_or_access = edge_class_ids || edge_travel_profile_access;
+    std::vector<int64_t> shortest_of_class_and_access(has_classes_or_access ? 65536 : 0, -1);
+    auto class_and_access = [&](uint32_t edge_id) {
+        return (edge_class_ids ? edge_class_ids[edge_id] << 8 : 0) |
+               (edge_travel_profile_access ? edge_travel_profile_access[edge_id] : 0);
+    };
     int32_t begin = 0;
     for (int32_t u = 0; u < n; ++u) {
         const int32_t end = start[u];
@@ -176,18 +185,20 @@ inline EdgeTable build_csr_from_edges(const int64_t* origins, const int64_t* des
             table.edge_destination_node_ids.push_back(destination_id);
             table.kept.push_back(best);
             table.weights.push_back(weights[best]);
-            if (!edge_class_ids || i - first < 2) continue;
+            if (!has_classes_or_access || i - first < 2) continue;
             // The edges first to i - 1 join the same two nodes, in input order. The
-            // shortest of each class is parallel, except the kept edge
+            // shortest of each pair (class, access) is parallel, except the kept edge
             for (int32_t j = first; j < i; ++j) {
                 const uint32_t edge_id = static_cast<uint32_t>(edges[j]);
-                int64_t& shortest = shortest_of_class[edge_class_ids[edge_id]];
+                int64_t& shortest = shortest_of_class_and_access[class_and_access(edge_id)];
                 if (shortest < 0 || weights[edge_id] < weights[shortest]) shortest = edge_id;
             }
             for (int32_t j = first; j < i; ++j) {
-                int64_t& shortest = shortest_of_class[edge_class_ids[static_cast<uint32_t>(edges[j])]];
+                int64_t& shortest =
+                    shortest_of_class_and_access[class_and_access(static_cast<uint32_t>(edges[j]))];
                 if (shortest >= 0 && shortest != best) table.parallel_edges.push_back(static_cast<int32_t>(shortest));
-                shortest = -1;  // each class once, and the table is empty for the next two nodes
+                // Each pair (class, access) once, and the table is empty for the next two nodes
+                shortest = -1;
             }
         }
         begin = end;
@@ -312,6 +323,26 @@ KeptNodes keep_junctions_whole(const ExternalId* external_node_ids, const uint8_
         first = node;
     }
     return kept;
+}
+
+// The same rule as flag_nodes_where_values_change_python in assembly.py: a node is
+// flagged when an edge a enters it from u, and an edge b leaves it to a node other than
+// u, with values[a] != values[b]
+inline std::vector<uint8_t> flag_nodes_where_values_change(const int32_t* node_first_edge_ids,
+                                                           const int32_t* edge_destination_node_ids,
+                                                           const uint8_t* values, int64_t node_count,
+                                                           int64_t edge_count) {
+    check_first_ids(node_first_edge_ids, node_count, edge_count);
+    std::vector<uint8_t> flags(node_count, 0);
+    for (int64_t u = 0; u < node_count; ++u) {
+        for (int32_t a = node_first_edge_ids[u]; a < node_first_edge_ids[u + 1]; ++a) {
+            const int32_t v = edge_destination_node_ids[a];
+            if (v < 0 || v >= node_count) throw std::out_of_range("destination id out of range");
+            for (int32_t b = node_first_edge_ids[v]; !flags[v] && b < node_first_edge_ids[v + 1]; ++b)
+                flags[v] = edge_destination_node_ids[b] != u && values[b] != values[a];
+        }
+    }
+    return flags;
 }
 
 struct Contracted {

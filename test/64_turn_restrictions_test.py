@@ -10,7 +10,7 @@ from scgraph.sources.osm.reader import (
     list_forbidden_turns,
     read_turn_restrictions,
 )
-from scgraph.sources.osm.travel_profiles import read_travel_profile
+from scgraph.sources.osm.travel_profiles import read_travel_profile_table
 from scgraph.sources.osm.way_filter import build_way_filter
 from scgraph.network_model.turn_restrictions import add_junction_nodes
 from scgraph.network_assembly import assembly
@@ -284,7 +284,7 @@ def test_a_turn_restriction_that_excepts_cars_is_not_applied(
 def test_a_person_on_foot_makes_a_turn_that_a_turn_restriction_forbids_to_cars(
     tmp_path,
 ):
-    streets = _load(tmp_path, NO_LEFT_TURN_AT_B, travel_profile="foot")
+    streets = _load(tmp_path, NO_LEFT_TURN_AT_B, travel_profiles=["foot"])
     # The person on foot turns left at B: the west, middle and north streets
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
@@ -298,7 +298,7 @@ def test_a_person_on_foot_follows_a_turn_restriction_for_persons_on_foot(
         "via": [("node", B)],
         "to": NORTH_STREET,
     }
-    streets = _load(tmp_path, no_left_turn_on_foot, travel_profile="foot")
+    streets = _load(tmp_path, no_left_turn_on_foot, travel_profiles=["foot"])
     # The route goes on to EAST, turns back there, and turns right at B
     assert _km(streets, WEST, NORTH) == pytest.approx(5 * STREET_KM)
 
@@ -307,9 +307,29 @@ def test_a_bike_makes_a_turn_whose_restriction_excepts_bicycles(tmp_path):
     streets = _load(
         tmp_path,
         NO_LEFT_TURN_AT_B | {"except": "bicycle"},
-        travel_profile="bike",
+        travel_profiles=["bike"],
     )
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
+
+
+# One load reads the turn restrictions of car and foot. The turn closes the left
+# turn at B to car only.
+@pytest.mark.parametrize(
+    "travel_profile, expected_km",
+    [("car", 5 * STREET_KM), ("foot", 3 * STREET_KM)],
+)
+def test_a_turn_restriction_closes_a_turn_to_its_travel_profile_only(
+    tmp_path, travel_profile, expected_km
+):
+    streets = _load(
+        tmp_path, NO_LEFT_TURN_AT_B, travel_profiles=["car", "foot"]
+    )
+
+    one_profile = streets.select(
+        travel_profiles=[travel_profile], min_node_count_of_component=None
+    )
+
+    assert _km(one_profile, WEST, NORTH) == pytest.approx(expected_km)
 
 
 NO_LEFT_TURN_FOR_TRUCKS = {
@@ -321,7 +341,9 @@ NO_LEFT_TURN_FOR_TRUCKS = {
 
 
 def test_a_truck_follows_a_turn_restriction_for_trucks(tmp_path):
-    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, travel_profile="truck")
+    streets = _load(
+        tmp_path, NO_LEFT_TURN_FOR_TRUCKS, travel_profiles=["truck"]
+    )
     # The route goes on to EAST, turns back there, and turns right at B
     assert _km(streets, WEST, NORTH) == pytest.approx(5 * STREET_KM)
 
@@ -329,7 +351,7 @@ def test_a_truck_follows_a_turn_restriction_for_trucks(tmp_path):
 def test_a_car_makes_a_turn_that_a_turn_restriction_forbids_to_trucks(
     tmp_path,
 ):
-    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, travel_profile="car")
+    streets = _load(tmp_path, NO_LEFT_TURN_FOR_TRUCKS, travel_profiles=["car"])
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
 
@@ -397,7 +419,7 @@ def test_a_profile_that_follows_no_turn_restriction_makes_every_turn(tmp_path):
     streets = _load(
         tmp_path,
         NO_LEFT_TURN_AT_B,
-        travel_profile_rules={"follows_turn_restrictions": False},
+        travel_profile_rules={"car": {"follows_turn_restrictions": False}},
     )
     assert _km(streets, WEST, NORTH) == pytest.approx(3 * STREET_KM)
 
@@ -480,7 +502,7 @@ def test_a_built_network_keeps_the_junction_of_a_turn_restriction(tmp_path):
             back_street: {"oneway": "yes"},
         },
     )
-    car = read_travel_profile("car")
+    car = read_travel_profile_table(["car"])
     select_roads, _, tag_keys = build_way_filter(["primary"], car)
     pieces = osm.build_way_pieces(
         streets, {"road": select_direction_only(select_roads)}, tag_keys, 2
@@ -564,9 +586,11 @@ def _add_junction_nodes(graph, forbidden_turns):
         edge_destination_node_ids += edges
         weights += edges.values()
         node_first_edge_ids.append(len(weights))
-    first_edge_ids, destination_node_ids, given_node_ids, given_edge_ids = (
+    first_edge_ids, destination_node_ids, given_node_ids, given_edge_ids, _ = (
         add_junction_nodes(
-            node_first_edge_ids, edge_destination_node_ids, forbidden_turns
+            node_first_edge_ids,
+            edge_destination_node_ids,
+            dict.fromkeys(map(tuple, forbidden_turns), 1),
         )
     )
     new_graph = [

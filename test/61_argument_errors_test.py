@@ -268,6 +268,22 @@ def test_an_alias_of_a_snap_type_is_deprecated(geograph):
         # An empty string names no node mode. The loader checks node_mode
         # before it reads the file, so the file "missing" need not exist.
         lambda geograph: GeoGraph.load_from_geojson("missing", node_mode=""),
+        lambda geograph: GeoGraph.load_from_osm(
+            "missing", travel_profiles=["car", "car"]
+        ),
+        # Rules for a travel profile that the load does not read
+        lambda geograph: GeoGraph.load_from_osm(
+            "missing",
+            travel_profiles=["car"],
+            travel_profile_rules={"foot": {"follows_one_way": False}},
+        ),
+        # A way filter gives one direction for every travel profile
+        lambda geograph: GeoGraph.load_from_osm(
+            "missing",
+            travel_profiles=["car", "foot"],
+            way_filter_fn=lambda tags: 0,
+            way_filter_tag_keys=("highway",),
+        ),
     ],
 )
 def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
@@ -342,7 +358,11 @@ def test_a_wrong_argument_of_a_change_raises_a_value_error(geograph, call):
         # A rule of a travel profile has the type of its field in
         # TRAVEL_PROFILE_TABLE
         lambda geograph: GeoGraph.load_from_osm(
-            "a.osm.pbf", travel_profile_rules={"follows_one_way": "yes"}
+            "a.osm.pbf",
+            travel_profile_rules={"car": {"follows_one_way": "yes"}},
+        ),
+        lambda geograph: GeoGraph.load_from_osm(
+            "a.osm.pbf", travel_profiles="car"
         ),
         # math.inf is the value for no cut by length
         lambda geograph: GeoGraph.load_from_osm(
