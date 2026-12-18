@@ -38,7 +38,7 @@ scgraph/               # One folder for each domain; the map of imports is in AR
     src/               # C++20 graph classes and kernels (mirroring the pure-Python kernels of the domain folders); pipelines/ (land_mask)
     bindings/          # nanobind bindings: graph_bindings.cpp, geograph_bindings.cpp, pipelines_bindings.cpp
 test/                  # Numbered pytest files NN_module_feature_test.py; conftest.py (fixtures), helpers.py
-utils/                 # bench.py, compare_versions.py, prettify.py, check_domain_imports.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, docs.py (release only)
+utils/                 # bench.py, compare_versions.py, prettify.py, check_domain_imports.py, check_document_snippets.py, pin_network_release.py, draft_network_release.py, build_hub_tables.py, docs.py (release only)
 noxfile.py, pyproject.toml, CMakeLists.txt  # Test and lint sessions; package, build and lint config; C++20 build
 README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and developer docs
 ```
@@ -53,7 +53,7 @@ README.md, ARCHITECTURE.md, guides/, MIGRATING.md, WRITING.md  # User and develo
 | `uv run utils/bench.py` | Run timing benchmarks (about 40 s) and write `benchmark.md`. Sections in its docstring: `load`, `prepare`, `query`, `distance`, `grid`, `misc`, `snap`, and `synthetic` with `--only` |
 | `python3 utils/compare_versions.py BASE HEAD` | Benchmark two git refs side by side; options in `--help` |
 | `uv run utils/prettify.py` | Remove unused imports (ruff), format (black) |
-| `uv run nox -s lint` | Check `scgraph` and `test` with ruff, the types of `scgraph` with pyrefly, and the imports of `scgraph` with `utils/check_domain_imports.py`. `.github/workflows/tests.yml` runs this session and `tests-3.12` on every pull request |
+| `uv run nox -s lint` | Check `scgraph` and `test` with ruff, the types of `scgraph` with pyrefly, the imports of `scgraph` with `utils/check_domain_imports.py`, and the snippets of the documents with `utils/check_document_snippets.py`. `.github/workflows/tests.yml` runs this session and `tests-3.12` on every pull request |
 
 ## Core Architecture
 
@@ -106,7 +106,7 @@ Tests use pytest (`uv run pytest`). Files are in `test/`, named `NN_module_featu
 ## Coding Conventions
 
 - **Line length**: 80 characters (black config in `pyproject.toml`). **Python version**: 3.11+ (use `X | Y` union syntax, `match`, etc.)
-- **Formatting and checks**: Always run `uv run utils/prettify.py` then `uv run nox -s lint` before committing. A finding of `ruff`, `pyrefly` or `utils/check_domain_imports.py` blocks a PR. The rules and their reasons are in `pyproject.toml`.
+- **Formatting and checks**: Always run `uv run utils/prettify.py` then `uv run nox -s lint` before committing. A finding of `ruff`, `pyrefly`, `utils/check_domain_imports.py` or `utils/check_document_snippets.py` blocks a PR. The rules and their reasons are in `pyproject.toml`.
 - **Names**: A function name starts with a verb (`build_`, `find_`, `select_`, `read_`, `get_`). A function that returns a boolean starts with `is_`, `has_`, `can_` or `should_`. A function that acts and tells whether it could act starts with `try_to_` (`try_to_join_node_to_chains_of_its_neighbors`).
   - A parameter says what it holds, with its unit (`max_km_between_nodes`), and keeps that name in every function and in the C++ binding. A plural noun (`node_modes`, `classes`, `metrics`) is a list of names, as a parameter and as an attribute. The full description is a list of rows, each a dict that starts with `name`: the name of such a list ends with `_table` (`node_mode_table`), and the constructor and the attribute use the same name. An object is passed only for a thing without a name, such as a pipeline module.
   - Internal names: `_name` in Python, `name_` for C++ members. A test helper that only returns data may be named for that data (`_small_graph`).
