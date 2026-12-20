@@ -435,7 +435,7 @@ boston.create_metric(
 )
 ```
 
-The field `vehicle` also takes `width_in_meters`, `length_in_meters`, `weight_in_tonnes` and `axle_load_in_tonnes`. The docstring of `scgraph/sources/osm/travel_profiles.py` gives each rule with its tags and its examples.
+The field `vehicle` also takes `width_in_meters`, `length_in_meters`, `weight_in_tonnes` and `axle_load_in_tonnes`. The docstring of `scgraph/sources/osm/travel_profiles.py` gives each rule with its tags and its examples. The notebook [The same trip, for four vehicles](https://colab.research.google.com/github/connor-makowski/scgraph/blob/main/examples/four_vehicles.ipynb) compares the routes of a car, a bike and two trucks of two sizes.
 
 ### The Classes
 
